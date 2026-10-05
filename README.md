@@ -86,5 +86,3 @@ Booru의 **더보기**, Indexed의 **설정** 하단에서도 개발자 정보�
 불편한 점은 [Discord 커뮤니티](https://discord.gg/vUTGZNMaMB)에 남겨 주세요. 사용한 앱 버전·기기·재현 방법을 적어 주시면 도움이 됩니다.
 
 품번메모는 Apple 및 지원 사이트와 무관한 독립 클라이언트입니다.
-
-<sub>배포: <a href="https://deaum.org">DEAUM</a></sub>
