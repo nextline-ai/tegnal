@@ -1,0 +1,179 @@
+import XCTest
+import GRDB
+@testable import NumberMemo
+
+final class BooruLibraryTests: XCTestCase {
+    func testMultipleSelectionAndFoldersPersistWithoutMixingServers() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let store = try BooruStore(path: path)
+        try store.saveServer(BooruServer.presets[0])
+        let a = store.servers[0], b = store.servers[1]
+        try store.toggleServer(b)
+        XCTAssertEqual(store.selectedServers.map(\.id), [a.id, b.id])
+        let folder = try store.saveFolder(name: "Landscapes")
+        let first = BooruFixtureSource.post(101, server: a), second = BooruFixtureSource.post(101, server: b)
+        try store.saveFavorite(first, folderID: folder)
+        try store.saveFavorite(second)
+        let restored = try BooruStore(path: path)
+        XCTAssertEqual(restored.selectedServerIDs, [a.id, b.id])
+        XCTAssertEqual(restored.favorites(serverIDs: restored.selectedServerIDs).count, 2)
+        XCTAssertEqual(restored.favorites(serverIDs: [a.id, b.id], folderID: folder).map(\.id), [first.id])
+        try restored.setBlacklist("scenery", serverID: a.id)
+        XCTAssertEqual(restored.visibleFavorites().map(\.id), [second.id])
+        try restored.deleteFolder(folder)
+        XCTAssertEqual(restored.folderID(for: first), "unsorted")
+        XCTAssertTrue(restored.isFavorite(first))
+        try restored.toggleServer(a)
+        try restored.toggleServer(b) // The last active server cannot be deselected.
+        XCTAssertEqual(restored.selectedServerIDs, [b.id])
+    }
+
+    func testLegacyFavoritesAndSingleSelectionMigrate() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        do {
+            let db = try DatabaseQueue(path: path)
+            var migrator = DatabaseMigrator()
+            migrator.registerMigration("booru_v1") { db in
+                try db.execute(sql: """
+                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE servers (id TEXT PRIMARY KEY, payload BLOB NOT NULL, position INTEGER NOT NULL);
+                CREATE TABLE favorites (server_id TEXT NOT NULL, post_id INTEGER NOT NULL, payload BLOB NOT NULL, saved_at DOUBLE NOT NULL, PRIMARY KEY(server_id, post_id));
+                CREATE TABLE history (server_id TEXT NOT NULL, query TEXT NOT NULL, used_at DOUBLE NOT NULL, PRIMARY KEY(server_id, query));
+                CREATE TABLE saved_tags (server_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(server_id, name, kind));
+                CREATE INDEX favorite_date ON favorites(server_id, saved_at DESC);
+                """)
+                let server = BooruServer.presets[1]
+                try db.execute(sql: "INSERT INTO servers VALUES (?, ?, 0)", arguments: [server.id, try JSONEncoder().encode(server)])
+                try db.execute(sql: "INSERT INTO favorites VALUES (?, 101, ?, 123)", arguments: [server.id, try JSONEncoder().encode(BooruFixtureSource.post(101, server: server))])
+                try db.execute(sql: "INSERT INTO settings VALUES ('selected_server', ?)", arguments: [server.id])
+            }
+            try migrator.migrate(db)
+        }
+        let store = try BooruStore(path: path)
+        XCTAssertEqual(store.selectedServerIDs, ["gelbooru"])
+        XCTAssertEqual(store.favorites(serverIDs: ["gelbooru"], folderID: "unsorted").count, 1)
+    }
+
+    func testAnimeBoxesMergeIsIdempotentAndPreservesFoldersAndIndexed() throws {
+        let store = try BooruStore()
+        for server in BooruServer.presets { try store.saveServer(server) }
+        let backup = try AnimeBoxesBackup.parse(BooruUITestSupport.importFixture)
+        let indexed = try AppDatabase.inMemory()
+        _ = try indexed.upsertWork(galleryId: 201, title: "Separate")
+        let first = try store.importAnimeBoxes(backup, options: .init())
+        XCTAssertEqual(first.added, 2)
+        XCTAssertEqual(store.selectedServerIDs, ["danbooru", "gelbooru"])
+        XCTAssertEqual(store.favorites(serverIDs: store.selectedServerIDs, folderID: "anime-boxes").count, 2)
+        let post = try XCTUnwrap(store.favorites(serverID: "danbooru").first)
+        let custom = try store.saveFolder(name: "Keep this folder")
+        try store.saveFavorite(post, folderID: custom)
+        let second = try store.importAnimeBoxes(backup, options: .init())
+        XCTAssertEqual(second.added, 0)
+        XCTAssertEqual(second.duplicates, 2)
+        XCTAssertEqual(store.folderID(for: post), custom)
+        XCTAssertEqual(store.servers.count, 3)
+        XCTAssertEqual(store.blacklist(serverID: "danbooru"), "spoilers")
+        XCTAssertTrue(store.history(serverID: "gelbooru").isEmpty, "Imported history outside the default three-day window expires; starred queries remain saved")
+        XCTAssertEqual(store.savedTags(serverID: "danbooru", kind: "search"), ["scenery"])
+        XCTAssertEqual(try indexed.listWorks().map(\.galleryId), [201])
+    }
+
+    func testImportedFavoriteIndexSurvivesReopeningAndTracksRemoval() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let data = Data(String(decoding: BooruUITestSupport.importFixture, as: UTF8.self).replacingOccurrences(of: "201", with: "5194309").utf8)
+        do {
+            let store = try BooruStore(path: path)
+            // Import before the matching servers have been manually configured.
+            _ = try store.importAnimeBoxes(.parse(data), options: .init())
+        }
+        let restored = try BooruStore(path: path)
+        for server in restored.selectedServers {
+            let post = BooruFixtureSource.post(5194309, server: server)
+            XCTAssertTrue(restored.favoriteIDs.contains(post.id))
+            XCTAssertTrue(restored.isFavorite(post))
+            try restored.saveFavorite(post)
+            XCTAssertEqual(restored.favorites(serverID: server.id).count, 1)
+            try restored.toggleFavorite(post)
+            XCTAssertFalse(restored.favoriteIDs.contains(post.id))
+            XCTAssertFalse(restored.isFavorite(post))
+        }
+    }
+
+    func testAnimeBoxesInvalidFileAndUnsupportedEntriesDoNotDestroyData() throws {
+        XCTAssertThrowsError(try AnimeBoxesBackup.parse(Data("{}".utf8)))
+        XCTAssertThrowsError(try AnimeBoxesBackup.parse(Data(#"{"servers":[],"favorites":[],"backupVersion":"99"}"#.utf8)))
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: BooruUITestSupport.importFixture) as? [String: Any])
+        json["servers"] = [["serverName": "Unknown", "url": "https://unknown.invalid", "type": 999]]
+        let invalid = try AnimeBoxesBackup.parse(JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(invalid.skippedServers, 1)
+        XCTAssertEqual(invalid.skippedFavorites, 2)
+        let store = try BooruStore()
+        XCTAssertThrowsError(try store.importAnimeBoxes(invalid, options: .init()))
+        XCTAssertEqual(store.servers, [BooruServer.presets[2]])
+        XCTAssertEqual(store.folders().count, 1)
+        let valid = try AnimeBoxesBackup.parse(BooruUITestSupport.importFixture)
+        var options = AnimeBoxesImportOptions(); options.folderID = "missing"
+        XCTAssertThrowsError(try store.importAnimeBoxes(valid, options: options))
+        XCTAssertEqual(store.favorites(serverIDs: store.servers.map(\.id)).count, 0)
+    }
+
+    func testModePreferencesRemainIndependentAndPreserveLegacyValues() throws {
+        let name = "settings-test-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let db = try AppDatabase.inMemory()
+        let env = AppEnvironment(database: db, browserPreferences: defaults)
+        XCTAssertEqual(env.gridColumns, 2)
+        env.gridColumns = 4; env.appTheme = .light
+        env.defaultTags = "tag:scenery"; env.defaultExcludedTags = "tag:spoilers"
+        env.mode = .booru
+        XCTAssertEqual(env.gridColumns, 3)
+        XCTAssertEqual(env.appTheme, .dark)
+        env.gridColumns = 5; env.appTheme = .system
+        env.mode = .indexed
+        XCTAssertEqual(env.gridColumns, 4)
+        XCTAssertEqual(env.appTheme, .light)
+        let restored = AppEnvironment(database: db, browserPreferences: defaults)
+        XCTAssertEqual(restored.defaultTags, "tag:scenery")
+        XCTAssertEqual(restored.defaultExcludedTags, "tag:spoilers")
+        XCTAssertEqual(restored.gridColumns, 4)
+        restored.mode = .booru
+        XCTAssertEqual(restored.gridColumns, 5)
+        XCTAssertEqual(restored.appTheme, .system)
+    }
+
+    func testIndexedDefaultTagsComposeWithoutLosingLanguageArtistOrSort() {
+        let original = GalleryQuery(language: "japanese", artist: "sample", text: "tag:scenery character:sample", sort: .week)
+        let result = original.applyingDefaults(tags: "tag:scenery\ntag:landscape", excluded: "tag:spoilers -tag:gore")
+        XCTAssertEqual(result.text, "tag:scenery character:sample tag:landscape -tag:spoilers -tag:gore")
+        XCTAssertEqual(result.language, "japanese")
+        XCTAssertEqual(result.artist, "sample")
+        XCTAssertEqual(result.sort, .week)
+        XCTAssertEqual(original.text, "tag:scenery character:sample")
+    }
+
+    @MainActor func testMultiServerPaginationKeepsWorkingWhenOneServerFails() async {
+        let loader = BooruFeedLoader()
+        await loader.load(servers: Array(BooruServer.presets.prefix(2)), source: PartialBooruSource(), query: "", reset: true)
+        XCTAssertEqual(loader.posts.map(\.serverID), ["danbooru"])
+        XCTAssertNotNil(loader.errors["gelbooru"])
+        XCTAssertTrue(loader.hasMore)
+        await loader.load(servers: Array(BooruServer.presets.prefix(2)), source: PartialBooruSource(), query: "", reset: false)
+        XCTAssertEqual(loader.posts.map(\.postID), [1, 2])
+        XCTAssertFalse(loader.hasMore)
+    }
+}
+
+private actor PartialBooruSource: BooruProviding {
+    func posts(server: BooruServer, query: String, page: Int) async throws -> BooruBatch {
+        if server.id == "gelbooru" { throw URLError(.secureConnectionFailed) }
+        return .init(posts: [BooruFixtureSource.post(Int64(page + 1), server: server)], hasMore: page == 0)
+    }
+    func suggestions(server: BooruServer, token: String) async throws -> [BooruTag] { [] }
+    func pools(server: BooruServer, query: String, page: Int) async throws -> [BooruPool] { [] }
+    func poolPosts(server: BooruServer, poolID: Int64, page: Int) async throws -> BooruBatch { .init(posts: [], hasMore: false) }
+    func notes(server: BooruServer, postID: Int64) async throws -> [BooruNote] { [] }
+}
