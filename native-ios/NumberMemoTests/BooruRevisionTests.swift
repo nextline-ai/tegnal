@@ -65,6 +65,15 @@ final class BooruRevisionTests: XCTestCase {
         XCTAssertTrue(empty.selectedServerIDs.isEmpty)
     }
 
+    func testComicsSetupRecognizesOnlySupportedHomeAddresses() {
+        for address in ["indexed.la", "https://indexed.la/", " INDEXED.LA ", "https://indexed.la:443"] {
+            XCTAssertTrue(AppEnvironment.supportsComicsAddress(address), address)
+        }
+        for address in ["", "safebooru.org", "indexed.la.example.com", "https://indexed.la@other.example", "http://indexed.la", "https://indexed.la/posts", "https://indexed.la?site=other", "https://indexed.la:123"] {
+            XCTAssertFalse(AppEnvironment.supportsComicsAddress(address), address)
+        }
+    }
+
     func testReplayingSetupDoesNotRemoveAnExistingConnectionOnATypo() throws {
         let name = "onboarding-test-" + UUID().uuidString
         let preferences = try XCTUnwrap(UserDefaults(suiteName: name))
