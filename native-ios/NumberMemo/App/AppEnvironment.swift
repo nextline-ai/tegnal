@@ -59,7 +59,7 @@ public final class AppEnvironment: @unchecked Sendable {
     public var gridColumns: Int {
         get { mode == .indexed ? indexedColumns : booruColumns }
         set {
-            let value = min(5, max(1, newValue))
+            let value = min(5, max(0, newValue))
             if mode == .indexed { indexedColumns = value } else { booruColumns = value }
             browserPreferences.set(value, forKey: mode == .indexed ? "grid_columns" : "booru.grid_columns")
         }
@@ -132,8 +132,8 @@ public final class AppEnvironment: @unchecked Sendable {
         self.booruTheme = AppTheme(rawValue: browserPreferences.string(forKey: "booru.app_theme") ?? "") ?? .dark
         let indexedColumns = browserPreferences.integer(forKey: "grid_columns")
         let booruColumns = browserPreferences.integer(forKey: "booru.grid_columns")
-        self.indexedColumns = indexedColumns > 0 ? min(5, indexedColumns) : 2
-        self.booruColumns = booruColumns > 0 ? min(5, booruColumns) : 3
+        self.indexedColumns = min(5, max(0, indexedColumns))
+        self.booruColumns = min(5, max(0, booruColumns))
         self.defaultTags = browserPreferences.string(forKey: "indexed.defaultTags") ?? ""
         self.defaultExcludedTags = browserPreferences.string(forKey: "indexed.defaultExcludedTags") ?? ""
 
