@@ -51,7 +51,7 @@ struct ReaderDetailsView: View {
         NavigationStack {
             List {
                 Section { Text(gallery.title).font(.headline).textSelection(.enabled) }
-                NavigationLink { ContentReportView(page: URL(string: IndexedUrls.galleryUrl(for: gallery.id))!) } label: {
+                NavigationLink { ContentReportView(page: URL(string: MangaUrls.galleryUrl(for: gallery.id))!) } label: {
                     Label(L10n.text("Report Content"), systemImage: "flag")
                 }.accessibilityIdentifier("reader.report")
                 LabeledContent(L10n.text("Work Number"), value: String(gallery.id))

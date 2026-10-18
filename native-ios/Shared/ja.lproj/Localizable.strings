@@ -85,9 +85,9 @@
 "Enter Service Address" = "サービスアドレスを入力";
 "Enter a folder name" = "フォルダ名を入力してください";
 "Enter a title" = "タイトルを入力";
-"Enter the correct address (indexed.la) to enable the library and shortcuts." = "対応サイトのアドレスを入力して漫画モードに接続してください。";
+"Enter the correct address (manga.la) to enable the library and shortcuts." = "対応サイトのアドレスを入力して漫画モードに接続してください。";
 "Enter the correct service address in Settings." = "設定で正しいサービスアドレスを入力してください。";
-"Enter the website address to get started.\n(Example: indexed.la)" = "対応サイトのアドレスを入力して漫画モードに接続してください。";
+"Enter the website address to get started.\n(Example: manga.la)" = "対応サイトのアドレスを入力して漫画モードに接続してください。";
 "Exit" = "閉じる";
 "Exit the Work" = "作品を閉じる";
 "Explore" = "探索";
@@ -216,7 +216,7 @@
 "Search, number, or link" = "検索語・番号・リンク";
 "Select the Violet folder" = "Violetフォルダを選択";
 "Select user.db or data.db" = "user.dbまたはdata.dbを選択";
-"Service Enabled (indexed.la)" = "対応サイトのアドレスを入力して漫画モードに接続してください。";
+"Service Enabled (manga.la)" = "対応サイトのアドレスを入力して漫画モードに接続してください。";
 "Settings" = "設定";
 "Show Page Number" = "ページ番号を表示";
 "Show Quick Menu at Bottom" = "下部にクイックメニューを表示";
@@ -293,7 +293,7 @@
 "Add Favorite" = "お気に入りに追加";
 "Add a Server" = "サーバーを追加";
 "Blacklist Tag" = "タグをブロック";
-"Booru favorites, tags, artists and history are stored separately from Indexed, and separately for each server." = "Booruのお気に入り、タグ、作者、検索履歴は漫画モードとは別に、サーバーごとに保存されます。";
+"Booru favorites, tags, artists and history are stored separately from manga mode, and separately for each server." = "Booruのお気に入り、タグ、作者、検索履歴は漫画モードとは別に、サーバーごとに保存されます。";
 "Browse pools or enter a pool ID to open it." = "プールを閲覧するか、プールIDを入力して開けます。";
 "Clear" = "クリア";
 "Clear History" = "履歴を消去";
@@ -374,9 +374,9 @@
 "Cookies" = "Cookie";
 "Reset Cookies" = "Cookieをリセット";
 "Reset Cookies?" = "Cookieをリセットしますか？";
-"Cookies are isolated from Indexed and other Booru servers. Resetting signs you out of this server's validation browser." = "Cookieは漫画モードや他のBooruサーバーから独立しています。リセットするとこのサーバーの認証ブラウザからログアウトします。";
+"Cookies are isolated from manga mode and other Booru servers. Resetting signs you out of this server's validation browser." = "Cookieは漫画モードや他のBooruサーバーから独立しています。リセットするとこのサーバーの認証ブラウザからログアウトします。";
 "Website cookies and cached website data for this server will be removed. Your favorites and API key are kept." = "このサーバーのCookieとサイトキャッシュを削除します。お気に入りとAPIキーは保持されます。";
-"Appearance, grid columns and supported reader preferences are shared with Indexed." = "テーマ、グリッドの列数、共通のビューア設定は漫画モードと共有します。";
+"Appearance, grid columns and supported reader preferences are shared with manga mode." = "テーマ、グリッドの列数、共通のビューア設定は漫画モードと共有します。";
 "Browsing" = "閲覧";
 "Fit Entire Thumbnails" = "サムネイル全体を表示";
 "Load Next Page Automatically" = "次のページを自動で読み込む";
@@ -398,7 +398,7 @@
 "Default Tags" = "既定のタグ";
 "Default Excluded Tags" = "既定の除外タグ";
 "Default Search Tags" = "既定の検索タグ";
-"Applied to every native Indexed search, including artist pages. Separate tags with spaces; use underscores within a tag. Excluded tags are automatically prefixed with a minus sign." = "作家ページを含むすべてのネイティブ漫画モード検索に適用されます。タグはスペースで区切り、タグ内のスペースはアンダースコアにしてください。除外タグにはマイナス記号が自動で付きます。";
+"Applied to every native manga search, including artist pages. Separate tags with spaces; use underscores within a tag. Excluded tags are automatically prefixed with a minus sign." = "作家ページを含むすべてのネイティブ漫画モード検索に適用されます。タグはスペースで区切り、タグ内のスペースはアンダースコアにしてください。除外タグにはマイナス記号が自動で付きます。";
 "Uncategorized" = "未分類";
 "All Favorites" = "すべてのお気に入り";
 "Delete Folder?" = "フォルダを削除しますか？";
@@ -421,7 +421,7 @@
 "Import Tag Blacklist" = "除外タグを読み込む";
 "Use Server Selection from Backup" = "バックアップのサーバー選択を適用";
 "Import" = "読み込む";
-"Existing favorites keep their folders. Shared search history and blacklist rules are copied to each imported server. API credentials and cookies must be set up again in server settings. Indexed data is unchanged." = "既存のお気に入りのフォルダは維持されます。共通の検索履歴と除外タグは各サーバーにコピーされます。API認証情報とCookieはサーバー設定で再設定してください。漫画モードのデータには影響しません。";
+"Existing favorites keep their folders. Shared search history and blacklist rules are copied to each imported server. API credentials and cookies must be set up again in server settings. Manga data is unchanged." = "既存のお気に入りのフォルダは維持されます。共通の検索履歴と除外タグは各サーバーにコピーされます。API認証情報とCookieはサーバー設定で再設定してください。漫画モードのデータには影響しません。";
 "Choose an Anime Boxes .abbj backup (version 1.0)." = "Anime Boxesの.abbjバックアップ（バージョン1.0）を選択してください。";
 "This backup exceeds the 64 MB import limit." = "バックアップが64MBの読み込み上限を超えています。";
 "This backup contains no supported servers." = "このバックアップには対応するサーバーがありません。";
@@ -429,7 +429,7 @@
 "Saved Searches" = "保存した検索";
 "Continue" = "続ける";
 "You can import your data later in Settings." = "後で設定からデータを読み込むこともできます。";
-"Enter the Indexed website address to continue." = "続けるには漫画モードのサイトアドレスを入力してください。";
+"Enter the manga website address to continue." = "続けるには漫画モードのサイトアドレスを入力してください。";
 "Your library, two ways" = "本と画像、\nそれぞれのライブラリ";
 "Choose where to start. Switch between books and images from the top of any tab." = "開始するモードを選んでください。どのタブでも上部の本と画像のアイコンで切り替えられます。";
 "Organize works, follow artists and read with image translation." = "作品と作家を整理して、画像翻訳を使いながら読めます。";
@@ -461,7 +461,7 @@
 "Danbooru limits searches by account level. Regular accounts usually allow up to two tags. For more tags, upgrade on the website and enter your username and API key here. Gelbooru does not have this two-tag limit. Connection errors can have other causes." = "Danbooruでは会員ランクによって検索タグ数が制限されます。通常のアカウントは原則2個までです。さらに多くのタグを使うにはサイトで有料会員になり、このアプリにユーザー名とAPIキーを入力してください。Gelbooruにはこの2タグ制限はありません。接続エラーには別の原因もあります。";
 "Connect your own websites. Books and images keep separate libraries and settings." = "利用するサイトのアドレスを入力してください。本と画像のライブラリと設定はそれぞれ独立しています。";
 "Your reading library is already connected." = "本のライブラリは接続済みです。";
-"Enter the Indexed website address to enable books. You can set it up later." = "漫画モードのアドレスを入力すると本のモードを利用できます。後から設定することもできます。";
+"Enter the manga website address to enable books. You can set it up later." = "漫画モードのアドレスを入力すると本のモードを利用できます。後から設定することもできます。";
 "Switch from the top" = "画面上部でモードを切り替え";
 "Danbooru, Gelbooru, Old Gelbooru (v0.1.11) and Moebooru compatible servers are supported." = "Danbooru、Gelbooru、Old Gelbooru (v0.1.11)、Moebooru互換サーバーに対応しています。";
 

@@ -1,16 +1,35 @@
 import Foundation
 
-public enum IndexedUrls {
-    public static let home = "https://indexed.la/"
+public enum MangaUrls {
+    public static var configuredHome: String {
+        let saved = UserDefaults.standard.string(forKey: "manga.site_address")
+        if let saved, !saved.isEmpty {
+            let clean = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.contains("://") {
+                return clean.hasSuffix("/") ? clean : clean + "/"
+            } else {
+                return "https://\(clean)/"
+            }
+        }
+        return "https://manga.la/"
+    }
+
+    public static var home: String {
+        configuredHome
+    }
+
+    public static var configuredHost: String {
+        URL(string: home)?.host?.lowercased() ?? "manga.la"
+    }
 
     public static func galleryUrl(for galleryId: Int64) -> String {
-        "https://indexed.la/galleries/\(galleryId).html"
+        "\(home)galleries/\(galleryId).html"
     }
 
     public static func artistAllUrl(for artist: String) -> String {
         let trimmed = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? trimmed
-        return "https://indexed.la/artist/\(encoded)-all.html"
+        return "\(home)artist/\(encoded)-all.html"
     }
 
     public static func isTranslatedUrl(_ urlString: String) -> Bool {
@@ -18,36 +37,37 @@ public enum IndexedUrls {
         return host.contains("translate.google") || host.contains("translate.goog")
     }
 
-    public static func originalIndexedUrl(_ urlString: String) -> String? {
+    public static func originalMangaUrl(_ urlString: String) -> String? {
         guard let url = URL(string: urlString) else { return nil }
         if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let nested = components.queryItems?.first(where: { $0.name == "u" })?.value,
-           nested.contains("indexed") {
+           nested.contains("manga") || nested.contains("galleries") || nested.contains("reader") {
             return nested
         }
         let host = url.host?.lowercased() ?? ""
-        if host.contains("indexed-la.translate.goog") {
+        let currentHost = configuredHost
+        if host.contains("-la.translate.goog") || host.contains("manga-la.translate.goog") || host.hasSuffix(".translate.goog") {
             var comp = URLComponents()
             comp.scheme = "https"
-            comp.host = "indexed.la"
+            comp.host = currentHost
             comp.path = url.path
             return comp.string
         }
-        if host.hasSuffix("indexed.la") {
+        if host.hasSuffix(currentHost) || host.hasSuffix("manga.la") {
             return urlString
         }
         return nil
     }
 
-    public static func translatedIndexedUrl(_ urlString: String) -> String {
-        let original = originalIndexedUrl(urlString) ?? urlString
+    public static func translatedMangaUrl(_ urlString: String) -> String {
+        let original = originalMangaUrl(urlString) ?? urlString
         guard let url = URL(string: original), let host = url.host, !host.isEmpty else {
             return original
         }
         let path = url.path.isEmpty ? "/" : url.path
         var comp = URLComponents()
         comp.scheme = "https"
-        comp.host = "indexed-la.translate.goog"
+        comp.host = host.replacingOccurrences(of: ".", with: "-") + ".translate.goog"
         comp.path = path
         comp.queryItems = [
             URLQueryItem(name: "_x_tr_sl", value: "auto"),
@@ -59,8 +79,8 @@ public enum IndexedUrls {
 }
 
 public enum GalleryIDParser {
-    private static let indexedIdRegex: NSRegularExpression = {
-        let pattern = #"indexed(?:\.la|-la\.translate\.goog)/(?:galleries|reader)/(\d{4,10})(?:\.html)?|indexed(?:\.la|-la\.translate\.goog)/[^/\s]+/[^/\s]*-(\d{4,10})\.html"#
+    private static let mangaIdRegex: NSRegularExpression = {
+        let pattern = #"(?:(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}/)?(?:galleries|reader)/(\d{4,10})(?:\.html)?|(?:(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}/)?[^/\s]+/[^/\s]*-(\d{4,10})\.html"#
         return try! NSRegularExpression(pattern: pattern, options: .caseInsensitive)
     }()
 
@@ -74,7 +94,7 @@ public enum GalleryIDParser {
         return try! NSRegularExpression(pattern: pattern, options: [])
     }()
 
-    /// Extracts Indexed gallery IDs from text, URLs, or share payloads.
+    /// Extracts gallery IDs from text, URLs, or share payloads.
     public static func parse(_ raw: String) -> [Int64] {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
@@ -92,7 +112,7 @@ public enum GalleryIDParser {
         func addFrom(_ value: String, depth: Int = 0) {
             guard depth <= 3 else { return }
             let nsValue = value as NSString
-            let matches = indexedIdRegex.matches(in: value, range: NSRange(location: 0, length: nsValue.length))
+            let matches = mangaIdRegex.matches(in: value, range: NSRange(location: 0, length: nsValue.length))
             for match in matches {
                 if match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound {
                     add(nsValue.substring(with: match.range(at: 1)))
@@ -105,7 +125,7 @@ public enum GalleryIDParser {
             for match in nestedMatches {
                 if match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound {
                     let encoded = nsValue.substring(with: match.range(at: 1))
-                    if let decoded = encoded.removingPercentEncoding, decoded.localizedCaseInsensitiveContains("indexed") {
+                    if let decoded = encoded.removingPercentEncoding, (decoded.localizedCaseInsensitiveContains("manga") || decoded.contains("galleries") || decoded.contains("reader")) {
                         addFrom(decoded, depth: depth + 1)
                     }
                 }

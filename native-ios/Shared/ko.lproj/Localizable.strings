@@ -85,9 +85,9 @@
 "Enter Service Address" = "서비스 주소 입력";
 "Enter a folder name" = "폴더 이름을 입력하세요";
 "Enter a title" = "제목을 입력하세요";
-"Enter the correct address (indexed.la) to enable the library and shortcuts." = "지원되는 사이트 주소를 입력하여 만화 모드를 연결하세요.";
+"Enter the correct address (manga.la) to enable the library and shortcuts." = "지원되는 사이트 주소를 입력하여 만화 모드를 연결하세요.";
 "Enter the correct service address in Settings." = "설정에서 서비스 주소를 올바르게 입력해주세요.";
-"Enter the website address to get started.\n(Example: indexed.la)" = "지원되는 사이트 주소를 입력하여 만화 모드를 연결하세요.";
+"Enter the website address to get started.\n(Example: manga.la)" = "지원되는 사이트 주소를 입력하여 만화 모드를 연결하세요.";
 "Exit" = "나가기";
 "Exit the Work" = "작품에서 나가기";
 "Explore" = "탐색";
@@ -216,7 +216,7 @@
 "Search, number, or link" = "검색어, 번호 또는 링크";
 "Select the Violet folder" = "Violet 폴더 선택";
 "Select user.db or data.db" = "user.db 또는 data.db 파일 선택";
-"Service Enabled (indexed.la)" = "지원되는 사이트 주소를 입력하여 만화 모드를 연결하세요.";
+"Service Enabled (manga.la)" = "지원되는 사이트 주소를 입력하여 만화 모드를 연결하세요.";
 "Settings" = "설정";
 "Show Page Number" = "페이지 번호 표시";
 "Show Quick Menu at Bottom" = "하단에 퀵 메뉴 표시";
@@ -293,7 +293,7 @@
 "Add Favorite" = "즐겨찾기 추가";
 "Add a Server" = "서버 추가";
 "Blacklist Tag" = "태그 차단";
-"Booru favorites, tags, artists and history are stored separately from Indexed, and separately for each server." = "Booru의 즐겨찾기, 태그, 작가, 검색 기록은 만화 모드와 분리되며 서버별로도 구분됩니다.";
+"Booru favorites, tags, artists and history are stored separately from manga mode, and separately for each server." = "Booru의 즐겨찾기, 태그, 작가, 검색 기록은 만화 모드와 분리되며 서버별로도 구분됩니다.";
 "Browse pools or enter a pool ID to open it." = "풀을 탐색하거나 풀 ID를 입력해 여세요.";
 "Clear" = "지우기";
 "Clear History" = "기록 지우기";
@@ -374,9 +374,9 @@
 "Cookies" = "쿠키";
 "Reset Cookies" = "쿠키 초기화";
 "Reset Cookies?" = "쿠키를 초기화할까요?";
-"Cookies are isolated from Indexed and other Booru servers. Resetting signs you out of this server's validation browser." = "쿠키는 만화 모드 및 다른 Booru 서버와 분리됩니다. 초기화하면 이 서버의 확인용 브라우저에서 로그아웃됩니다.";
+"Cookies are isolated from manga mode and other Booru servers. Resetting signs you out of this server's validation browser." = "쿠키는 만화 모드 및 다른 Booru 서버와 분리됩니다. 초기화하면 이 서버의 확인용 브라우저에서 로그아웃됩니다.";
 "Website cookies and cached website data for this server will be removed. Your favorites and API key are kept." = "이 서버의 웹사이트 쿠키와 캐시를 삭제합니다. 즐겨찾기와 API 키는 유지됩니다.";
-"Appearance, grid columns and supported reader preferences are shared with Indexed." = "테마, 그리드 열 수, 공통 뷰어 설정은 만화 모드와 공유합니다.";
+"Appearance, grid columns and supported reader preferences are shared with manga mode." = "테마, 그리드 열 수, 공통 뷰어 설정은 만화 모드와 공유합니다.";
 "Browsing" = "탐색";
 "Fit Entire Thumbnails" = "미리보기 이미지 전체 표시";
 "Load Next Page Automatically" = "다음 페이지 자동 불러오기";
@@ -398,7 +398,7 @@
 "Default Tags" = "기본 태그";
 "Default Excluded Tags" = "기본 제외 태그";
 "Default Search Tags" = "기본 검색 태그";
-"Applied to every native Indexed search, including artist pages. Separate tags with spaces; use underscores within a tag. Excluded tags are automatically prefixed with a minus sign." = "작가 페이지를 포함한 모든 네이티브 만화 모드 검색에 적용됩니다. 태그는 공백으로 구분하고, 태그 안의 공백은 밑줄(_)로 입력하세요. 제외 태그에는 빼기(-) 기호가 자동으로 붙습니다.";
+"Applied to every native manga search, including artist pages. Separate tags with spaces; use underscores within a tag. Excluded tags are automatically prefixed with a minus sign." = "작가 페이지를 포함한 모든 네이티브 만화 모드 검색에 적용됩니다. 태그는 공백으로 구분하고, 태그 안의 공백은 밑줄(_)로 입력하세요. 제외 태그에는 빼기(-) 기호가 자동으로 붙습니다.";
 "Uncategorized" = "미분류";
 "All Favorites" = "모든 즐겨찾기";
 "Delete Folder?" = "폴더를 삭제할까요?";
@@ -421,7 +421,7 @@
 "Import Tag Blacklist" = "제외 태그 가져오기";
 "Use Server Selection from Backup" = "백업의 서버 선택 적용";
 "Import" = "가져오기";
-"Existing favorites keep their folders. Shared search history and blacklist rules are copied to each imported server. API credentials and cookies must be set up again in server settings. Indexed data is unchanged." = "기존 즐겨찾기는 원래 폴더를 유지합니다. 공통 검색 기록과 제외 태그는 가져온 각 서버에 복사됩니다. API 인증 정보와 쿠키는 서버 설정에서 다시 등록해 주세요. 만화 모드 데이터에는 영향을 주지 않습니다.";
+"Existing favorites keep their folders. Shared search history and blacklist rules are copied to each imported server. API credentials and cookies must be set up again in server settings. Manga data is unchanged." = "기존 즐겨찾기는 원래 폴더를 유지합니다. 공통 검색 기록과 제외 태그는 가져온 각 서버에 복사됩니다. API 인증 정보와 쿠키는 서버 설정에서 다시 등록해 주세요. 만화 모드 데이터에는 영향을 주지 않습니다.";
 "Choose an Anime Boxes .abbj backup (version 1.0)." = "Anime Boxes의 .abbj 백업 파일(버전 1.0)을 선택하세요.";
 "This backup exceeds the 64 MB import limit." = "백업 파일이 가져오기 제한인 64MB를 초과합니다.";
 "This backup contains no supported servers." = "이 백업에는 지원하는 서버가 없습니다.";
@@ -429,7 +429,7 @@
 "Saved Searches" = "저장한 검색";
 "Continue" = "계속";
 "You can import your data later in Settings." = "나중에 설정에서 데이터를 가져올 수도 있습니다.";
-"Enter the Indexed website address to continue." = "계속하려면 만화 모드 사이트 주소를 입력하세요.";
+"Enter the manga website address to continue." = "계속하려면 만화 모드 사이트 주소를 입력하세요.";
 "Your library, two ways" = "책과 이미지,\n각자의 보관함";
 "Choose where to start. Switch between books and images from the top of any tab." = "시작할 모드를 선택하세요. 어느 탭에서든 상단의 책과 이미지 아이콘으로 전환할 수 있습니다.";
 "Organize works, follow artists and read with image translation." = "작품과 작가를 정리하고, 이미지 번역과 함께 감상하세요.";
@@ -461,7 +461,7 @@
 "Danbooru limits searches by account level. Regular accounts usually allow up to two tags. For more tags, upgrade on the website and enter your username and API key here. Gelbooru does not have this two-tag limit. Connection errors can have other causes." = "Danbooru는 계정 등급에 따라 검색 태그 수를 제한합니다. 일반 계정은 보통 2개까지 사용할 수 있습니다. 더 많은 태그를 사용하려면 웹사이트에서 유료 회원으로 가입한 뒤 이 앱에 사용자 이름과 API 키를 입력하세요. Gelbooru에는 이 2개 태그 제한이 없습니다. 연결 오류는 다른 원인으로도 발생할 수 있습니다.";
 "Connect your own websites. Books and images keep separate libraries and settings." = "사용할 웹사이트 주소를 직접 입력하세요. 책과 이미지는 보관함과 설정이 서로 분리되어 있습니다.";
 "Your reading library is already connected." = "이미 책 라이브러리가 연결되어 있습니다.";
-"Enter the Indexed website address to enable books. You can set it up later." = "만화 모드 주소를 입력하면 책 모드를 사용할 수 있습니다. 나중에 설정할 수도 있습니다.";
+"Enter the manga website address to enable books. You can set it up later." = "만화 모드 주소를 입력하면 책 모드를 사용할 수 있습니다. 나중에 설정할 수도 있습니다.";
 "Switch from the top" = "화면 위에서 모드 전환";
 "Danbooru, Gelbooru, Old Gelbooru (v0.1.11) and Moebooru compatible servers are supported." = "Danbooru, Gelbooru, Old Gelbooru(v0.1.11), Moebooru 호환 서버를 지원합니다.";
 

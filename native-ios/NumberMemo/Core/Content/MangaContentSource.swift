@@ -1,8 +1,8 @@
 import Foundation
 import CryptoKit
 
-actor IndexedContentSource: ContentProviding {
-    static let shared = IndexedContentSource()
+actor MangaContentSource: ContentProviding {
+    static let shared = MangaContentSource()
     private let transport: ContentTransport
     private let base = "https://data.indexed.example/"
     private var documents: [Int64: (NativeGallery, Date)] = [:]
@@ -41,7 +41,7 @@ actor IndexedContentSource: ContentProviding {
             let value = character == " " ? "_" : character == "." ? "dot" : String(character)
             return value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         }.joined(separator: "/")
-        guard let url = URL(string: "https://tagindex.indexed.la/" + field + "/" + chars + ".json") else { throw ContentError.invalidQuery }
+        guard let url = URL(string: "https://tagindex.manga.la/" + field + "/" + chars + ".json") else { throw ContentError.invalidQuery }
         return url
     }
 
