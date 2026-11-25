@@ -110,7 +110,6 @@
  "A step outside your usual taste, by way of %@.": "A step outside your usual taste, by way of %@.",
  "A streak starts today. Come back tomorrow to keep it going.": "A streak starts today. Come back tomorrow to keep it going.",
  "A thread in your favorites": "A thread in your favorites",
- "A work leaves the list once you read it to the last page.": "A work leaves the list once you read it to the last page.",
  "A work saved in more than one folder stays in one of them; no work leaves the library. Tap a folder to keep the work there instead, or skip it. Folders kept with website favorites and smart folders are left as they are.": "A work saved in more than one folder stays in one of them; no work leaves the library. Tap a folder to keep the work there instead, or skip it. Folders kept with website favorites and smart folders are left as they are.",
  "AI": "AI",
  "AI Translation (Beta)": "AI Translation (Beta)",
@@ -2620,5 +2619,9 @@
  "lab.restart.note": "Every card is engraved. Start over to play it again; gems then come at a quarter.",
  "lab.restart.round": "Round %@ · gems ¼",
  "lab.restart.2d.note": "Every lesson is finished. Start over to play it again; gems then come at a quarter.",
- "lab.restart.2d.message": "The path goes back to its first lesson. Gems, experience, badges and what you learned about each tag stay yours; playing again pays a quarter for every lesson, three stars and section."
+ "lab.restart.2d.message": "The path goes back to its first lesson. Gems, experience, badges and what you learned about each tag stay yours; playing again pays a quarter for every lesson, three stars and section.",
+ "A work read to the last page leaves the list when you close it or move on to the next work.": "A work read to the last page leaves the list when you close it or move on to the next work.",
+ "Show %@ More": "Show %@ More",
+ "Show Less": "Show Less",
+ "notice.open": "Open"
 }

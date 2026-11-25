@@ -1584,7 +1584,6 @@
 "Release to Add to Up Next" = "指を離すと「次に読む」に追加";
 "Nothing Up Next" = "「次に読む」は空です";
 "Hold a work in Explore and drag it down to the panel that appears." = "探索で作品を長押ししたまま、下に表示される枠までドラッグしてください。";
-"A work leaves the list once you read it to the last page." = "最後のページまで読んだ作品はリストから外れます。";
 "Delete All" = "すべて削除";
 
 /* Backup reminder, recap, gestures, tag language */
@@ -2824,3 +2823,7 @@
 "lab.restart.round" = "%@周目 · ジェム1/4";
 "lab.restart.2d.note" = "すべてのレッスンを終えました。最初からやり直せます。その場合、ジェムは1/4になります。";
 "lab.restart.2d.message" = "レッスンの道が最初のレッスンに戻ります。これまでのジェム・経験値・バッジ・タグの学習記録はそのままで、やり直し中はレッスン・星3つ・セクションのジェムが1/4になります。";
+"A work read to the last page leaves the list when you close it or move on to the next work." = "最後のページまで読んだ作品は、閉じるか次の作品に進むとリストから外れます。";
+"Show %@ More" = "さらに%@件を表示";
+"Show Less" = "折りたたむ";
+"notice.open" = "開く";

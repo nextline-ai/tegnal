@@ -1584,7 +1584,6 @@
 "Release to Add to Up Next" = "Release to Add to Up Next";
 "Nothing Up Next" = "Nothing Up Next";
 "Hold a work in Explore and drag it down to the panel that appears." = "Hold a work in Explore and drag it down to the panel that appears.";
-"A work leaves the list once you read it to the last page." = "A work leaves the list once you read it to the last page.";
 "Delete All" = "Delete All";
 
 /* Backup reminder, recap, gestures, tag language */
@@ -2824,3 +2823,7 @@
 "lab.restart.round" = "Round %@ · gems ¼";
 "lab.restart.2d.note" = "Every lesson is finished. Start over to play it again; gems then come at a quarter.";
 "lab.restart.2d.message" = "The path goes back to its first lesson. Gems, experience, badges and what you learned about each tag stay yours; playing again pays a quarter for every lesson, three stars and section.";
+"A work read to the last page leaves the list when you close it or move on to the next work." = "A work read to the last page leaves the list when you close it or move on to the next work.";
+"Show %@ More" = "Show %@ More";
+"Show Less" = "Show Less";
+"notice.open" = "Open";

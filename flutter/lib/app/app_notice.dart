@@ -7,12 +7,26 @@ import '../core/addons/addon_market.dart';
 import '../core/lab/lab_course.dart';
 import '../core/lab/lab_shop.dart';
 import '../core/support/l10n.dart';
+import '../presentation/lab/lab_pages.dart';
 
 /// A notice TEGNAL can publish to ask older copies of the app to update (`v1/app/notice.json`, signed with the add-on key).
-/// It applies to builds below the number given for this platform. Ported from `AppNotice.swift`; format in
-/// `docs/features/live-shop.md` §3.
+/// It applies to the builds in the range given for this platform, between optional dates. Ported from `AppNotice.swift`;
+/// format in `docs/features/live-shop.md` §3. Every field after `message` is optional, so it still reads in older apps.
 class AppNotice {
-  const AppNotice({required this.id, required this.level, required this.title, required this.message, this.ios, this.android});
+  const AppNotice({
+    required this.id,
+    required this.level,
+    required this.title,
+    required this.message,
+    this.details,
+    this.updateLabel,
+    this.laterLabel,
+    this.remindDays,
+    this.start,
+    this.end,
+    this.ios,
+    this.android,
+  });
 
   static const format = 'tegnal-app-notice';
   static const schemaVersion = 1;
@@ -24,25 +38,89 @@ class AppNotice {
 
   final String id;
 
-  /// `required`: cannot be closed. `recommended`: can be put off; the same notice is not shown again once put off.
+  /// `required`: cannot be closed. `recommended`: can be put off. `info`: an announcement closed with OK.
   final AppNoticeLevel level;
   final LabText title;
   final LabText message;
+
+  /// What is new, in Markdown. With it the notice opens as a card instead of an alert.
+  final LabText? details;
+
+  /// The button that opens the store (or the address), and the one that closes the notice.
+  final LabText? updateLabel;
+  final LabText? laterLabel;
+
+  /// Days after "Later" before the same notice shows again. Null or 0: never again.
+  final int? remindDays;
+
+  /// First and last days the notice shows, `yyyy-MM-dd` on the device, both included.
+  final String? start;
+  final String? end;
   final AppNoticePlatform? ios;
   final AppNoticePlatform? android;
 
-  /// True when this build is old enough for the notice.
-  bool appliesTo(int build) => build < (android?.below ?? 0);
+  /// True when this build is in the notice's range and [date] (today) is within its days.
+  bool appliesTo(int build, {DateTime? date}) {
+    final android = this.android;
+    if (android == null || build >= android.below || build < (android.atLeast ?? 0)) return false;
+    final now = date ?? DateTime.now();
+    final first = start == null ? null : day(start!);
+    if (first != null && now.isBefore(first)) return false;
+    final last = end == null ? null : day(end!);
+    if (last != null && !now.isBefore(DateTime(last.year, last.month, last.day + 1))) return false;
+    return true;
+  }
+
   String get store {
     final url = android?.url;
     return url != null && url.startsWith('https://') ? url : storeURL;
   }
 
-  AppNotice copyWith({String? id, AppNoticeLevel? level, AppNoticePlatform? android, bool noAndroid = false}) => AppNotice(
+  /// An announcement opens its address only when it gives one; an update always has the store.
+  bool get opensAddress => level != AppNoticeLevel.info || (android?.url?.startsWith('https://') ?? false);
+  bool get hasDetails => details != null && !details!.isEmpty;
+
+  String get actionTitle {
+    final label = updateLabel;
+    if (label != null && !label.isEmpty) return label.text;
+    return L10n.text(level == AppNoticeLevel.info ? 'notice.open' : 'notice.update');
+  }
+
+  String get closeTitle {
+    final label = laterLabel;
+    if (label != null && !label.isEmpty) return label.text;
+    if (level == AppNoticeLevel.info) return L10n.text(opensAddress ? 'Close' : 'OK');
+    return L10n.text('notice.later');
+  }
+
+  /// The start of a `yyyy-MM-dd` day on this device.
+  static DateTime? day(String text) {
+    final parts = text.split('-').map(int.tryParse).toList();
+    if (text.length != 10 || parts.length != 3 || parts.contains(null)) return null;
+    return DateTime(parts[0]!, parts[1]!, parts[2]!);
+  }
+
+  AppNotice copyWith({
+    String? id,
+    AppNoticeLevel? level,
+    AppNoticePlatform? android,
+    bool noAndroid = false,
+    LabText? details,
+    int? remindDays,
+    String? start,
+    String? end,
+    bool undated = false,
+  }) => AppNotice(
     id: id ?? this.id,
     level: level ?? this.level,
     title: title,
     message: message,
+    details: details ?? this.details,
+    updateLabel: updateLabel,
+    laterLabel: laterLabel,
+    remindDays: remindDays ?? this.remindDays,
+    start: undated ? null : start ?? this.start,
+    end: undated ? null : end ?? this.end,
     ios: ios,
     android: noAndroid ? null : android ?? this.android,
   );
@@ -55,11 +133,27 @@ class AppNotice {
       final id = top['id'];
       final level = AppNoticeLevel.values.where((level) => level.name == top['level']).firstOrNull;
       if (schema < 1 || schema > schemaVersion || id is! String || id.isEmpty || id.length > 64 || level == null) throw LabShopError.invalid;
+      String? date(String key) {
+        final value = top[key];
+        if (value == null) return null;
+        if (value is! String || day(value) == null) throw LabShopError.invalid;
+        return value;
+      }
+
+      final remind = top['remindDays'];
+      if (remind != null && (remind is! int || remind < 0)) throw LabShopError.invalid;
+      LabText? text(String key) => top[key] == null ? null : LabText.parse(top[key]);
       return AppNotice(
         id: id,
         level: level,
         title: LabText.parse(top['title']),
         message: LabText.parse(top['message']),
+        details: text('details'),
+        updateLabel: text('updateLabel'),
+        laterLabel: text('laterLabel'),
+        remindDays: remind as int?,
+        start: date('start'),
+        end: date('end'),
         ios: AppNoticePlatform.parse(top['ios']),
         android: AppNoticePlatform.parse(top['android']),
       );
@@ -71,30 +165,46 @@ class AppNotice {
   }
 
   @override
-  bool operator ==(Object other) => other is AppNotice && other.id == id && other.level == level && other.android?.below == android?.below;
+  bool operator ==(Object other) =>
+      other is AppNotice &&
+      other.id == id &&
+      other.level == level &&
+      other.android?.below == android?.below &&
+      other.android?.atLeast == android?.atLeast &&
+      other.remindDays == remindDays &&
+      other.start == start &&
+      other.end == end;
   @override
-  int get hashCode => Object.hash(id, level, android?.below);
+  int get hashCode => Object.hash(id, level, android?.below, android?.atLeast, remindDays, start, end);
 }
 
-enum AppNoticeLevel { required, recommended }
+enum AppNoticeLevel { required, recommended, info }
 
 class AppNoticePlatform {
-  const AppNoticePlatform({required this.below, this.url});
+  const AppNoticePlatform({required this.below, this.atLeast, this.url});
 
   /// Builds below this number see the notice.
   final int below;
+
+  /// Builds at or above this number see it, so one notice can name a range. Null: every older build.
+  final int? atLeast;
   final String? url;
 
   static AppNoticePlatform? parse(Object? json) {
     if (json is! Map || json['below'] is! int) return null;
-    return AppNoticePlatform(below: json['below'] as int, url: json['url'] is String ? json['url'] as String : null);
+    return AppNoticePlatform(
+      below: json['below'] as int,
+      atLeast: json['atLeast'] is int ? json['atLeast'] as int : null,
+      url: json['url'] is String ? json['url'] as String : null,
+    );
   }
 }
 
 /// Reads TEGNAL's update notice when the app opens or comes back, at most once an hour, and holds the one to show.
 class AppNotices extends ChangeNotifier {
-  AppNotices({this.build = 0, Future<List<int>> Function()? fetch, this.putOffStore})
-    : _fetch = fetch ?? (() => AddonMarket.live.fetch(AppNotice.url, AppNotice.maximumBytes * 2));
+  AppNotices({this.build = 0, Future<List<int>> Function()? fetch, this.putOffStore, DateTime Function()? now})
+    : _fetch = fetch ?? (() => AddonMarket.live.fetch(AppNotice.url, AppNotice.maximumBytes * 2)),
+      _now = now ?? DateTime.now;
 
   static final AppNotices shared = AppNotices();
 
@@ -102,13 +212,17 @@ class AppNotices extends ChangeNotifier {
   static const _fixture = String.fromEnvironment('TEGNAL_FIXTURE');
   static const _sample = String.fromEnvironment('TEGNAL_APP_NOTICE');
 
+  /// `TEGNAL_APP_NOTICE_DETAILS=true` adds what is new to the sample, so it opens as a card.
+  static const _sampleDetails = bool.fromEnvironment('TEGNAL_APP_NOTICE_DETAILS');
+
   /// The installed build number (Android's `versionCode`), set when the app starts.
   int build;
   final Future<List<int>> Function() _fetch;
 
-  /// Remembers which notice was put off. Set when the app starts; kept in memory without it.
+  /// Remembers which notice was put off, and when (`id|seconds`). Set when the app starts; kept in memory without it.
   ({String? Function() read, void Function(String) write})? putOffStore;
   String? _putOff;
+  final DateTime Function() _now;
 
   /// The notice to show now, if any.
   AppNotice? current;
@@ -128,6 +242,7 @@ class AppNotices extends ChangeNotifier {
           level: level,
           title: const LabText({'ko': '업데이트가 필요합니다', 'en': 'Update Required'}),
           message: const LabText({'ko': '테스트 알림입니다.', 'en': 'This is a test notice.'}),
+          details: _sampleDetails ? const LabText({'ko': '## 새로운 점\n- 읽기 목록에서 바로 저장\n- 태그 접기', 'en': "## What's New\n- Save from Up Next\n- Folded tags"}) : null,
           android: const AppNoticePlatform(below: 1 << 31),
         ),
       );
@@ -147,21 +262,28 @@ class AppNotices extends ChangeNotifier {
   /// Takes a notice read and decides whether it is shown.
   void show(AppNotice notice) {
     latest = notice;
-    final putOff = putOffStore?.read() ?? _putOff;
-    if (!notice.appliesTo(build) || (notice.level == AppNoticeLevel.recommended && putOff == notice.id)) {
-      current = null;
-    } else {
-      current = notice;
-    }
+    current = notice.appliesTo(build, date: _now()) && !_waiting(notice) ? notice : null;
     notifyListeners();
   }
 
-  /// "Later" on a recommended notice: that notice is not shown again.
+  /// Put off, and its reminder (if any) is not due yet.
+  bool _waiting(AppNotice notice) {
+    if (notice.level == AppNoticeLevel.required) return false;
+    final stored = (putOffStore?.read() ?? _putOff)?.split('|');
+    if (stored == null || stored.first != notice.id) return false;
+    final days = notice.remindDays ?? 0;
+    if (days <= 0) return true;
+    final seconds = stored.length > 1 ? int.tryParse(stored[1]) ?? 0 : 0;
+    return _now().difference(DateTime.fromMillisecondsSinceEpoch(seconds * 1000)) < Duration(days: days);
+  }
+
+  /// "Later" (or OK) on a notice that can be closed: it is not shown again, or not until its reminder is due.
   void putOff() {
     final current = this.current;
-    if (current == null || current.level != AppNoticeLevel.recommended) return;
-    _putOff = current.id;
-    putOffStore?.write(current.id);
+    if (current == null || current.level == AppNoticeLevel.required) return;
+    final value = '${current.id}|${_now().millisecondsSinceEpoch ~/ 1000}';
+    _putOff = value;
+    putOffStore?.write(value);
     this.current = null;
     notifyListeners();
   }
@@ -217,6 +339,16 @@ class _AppNoticeGateState extends State<AppNoticeGate> with WidgetsBindingObserv
         widget.child,
         if (notice != null && notice.level == AppNoticeLevel.required)
           PopScope(canPop: false, child: AppNoticeScreen(notice: notice, update: _update))
+        // What is new reads better as a card than in an alert.
+        else if (notice != null && notice.hasDetails)
+          AppNoticeCard(
+            notice: notice,
+            open: () {
+              _update();
+              notices.putOff();
+            },
+            close: notices.putOff,
+          )
         else if (notice != null)
           ColoredBox(
             color: const Color(0x66000000),
@@ -226,15 +358,16 @@ class _AppNoticeGateState extends State<AppNoticeGate> with WidgetsBindingObserv
                 title: Text(notice.title.text),
                 content: Text(notice.message.text),
                 actions: [
-                  CupertinoDialogAction(onPressed: notices.putOff, child: Text(L10n.text('notice.later'))),
-                  CupertinoDialogAction(
-                    isDefaultAction: true,
-                    onPressed: () {
-                      _update();
-                      notices.putOff();
-                    },
-                    child: Text(L10n.text('notice.update')),
-                  ),
+                  CupertinoDialogAction(onPressed: notices.putOff, child: Text(notice.closeTitle)),
+                  if (notice.opensAddress)
+                    CupertinoDialogAction(
+                      isDefaultAction: true,
+                      onPressed: () {
+                        _update();
+                        notices.putOff();
+                      },
+                      child: Text(notice.actionTitle),
+                    ),
                 ],
               ),
             ),
@@ -275,6 +408,21 @@ class AppNoticeScreen extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 17, color: CupertinoColors.secondaryLabel.resolveFrom(context)),
               ),
+              if (notice.hasDetails) ...[
+                const SizedBox(height: 18),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: ShapeDecoration(
+                      color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
+                      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(20)),
+                    ),
+                    child: SingleChildScrollView(child: LabMarkdown(text: notice.details!.text)),
+                  ),
+                ),
+              ],
               const Spacer(),
               SizedBox(
                 width: double.infinity,
@@ -282,7 +430,102 @@ class AppNoticeScreen extends StatelessWidget {
                   key: const Key('notice.update'),
                   borderRadius: BorderRadius.circular(28),
                   onPressed: update,
-                  child: Text(L10n.text('notice.update'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                  child: Text(notice.actionTitle, style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A notice that tells what is new: its title and message, the Markdown details, and its buttons at the bottom.
+class AppNoticeCard extends StatelessWidget {
+  const AppNoticeCard({super.key, required this.notice, required this.open, required this.close});
+  final AppNotice notice;
+  final VoidCallback open;
+  final VoidCallback close;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = CupertinoTheme.of(context).primaryColor;
+    final media = MediaQuery.of(context);
+    return ColoredBox(
+      color: const Color(0x66000000),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Container(
+          key: const Key('notice.card'),
+          constraints: BoxConstraints(maxWidth: 560, maxHeight: media.size.height * 0.85),
+          decoration: ShapeDecoration(
+            color: CupertinoColors.systemGroupedBackground.resolveFrom(context),
+            shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(34))),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 32, 24, 12),
+                  child: Column(
+                    children: [
+                      Icon(notice.level == AppNoticeLevel.info ? CupertinoIcons.speaker_2_fill : CupertinoIcons.arrow_down_circle_fill, size: 44, color: tint),
+                      const SizedBox(height: 14),
+                      Text(
+                        notice.title.text,
+                        key: const Key('notice.title'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: CupertinoColors.label.resolveFrom(context)),
+                      ),
+                      if (!notice.message.isEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          notice.message.text,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 17, color: CupertinoColors.secondaryLabel.resolveFrom(context)),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: ShapeDecoration(
+                          color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+                          shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(20)),
+                        ),
+                        child: LabMarkdown(text: notice.details!.text),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(24, 8, 24, 20 + media.padding.bottom),
+                child: Column(
+                  children: [
+                    if (notice.opensAddress)
+                      SizedBox(
+                        width: double.infinity,
+                        child: CupertinoButton.filled(
+                          key: const Key('notice.update'),
+                          borderRadius: BorderRadius.circular(28),
+                          onPressed: open,
+                          child: Text(notice.actionTitle, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        ),
+                      ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: CupertinoButton.tinted(
+                        key: const Key('notice.later'),
+                        borderRadius: BorderRadius.circular(28),
+                        onPressed: close,
+                        child: Text(notice.closeTitle),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

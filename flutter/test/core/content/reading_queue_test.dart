@@ -33,8 +33,14 @@ void main() {
     expect([for (final item in ReadingQueue(preferences, covers: covers).items) item.id], [3, 1, 2], reason: 'The order survives a relaunch');
 
     queue.finished(1);
-    expect([for (final item in queue.items) item.id], [3, 2]);
+    expect([for (final item in queue.items) item.id], [3, 1, 2], reason: 'A work read to the end stays while it is open');
+    queue.left(2);
+    expect([for (final item in queue.items) item.id], [3, 1, 2], reason: 'Leaving a work not read to the end keeps it');
+    queue.left(1);
+    expect([for (final item in queue.items) item.id], [3, 2], reason: 'Leaving it takes it out');
     expect(queue.cover(1), isNull);
+    queue.finished(9);
+    expect(queue.readThrough, isEmpty, reason: 'A work not in the list is never marked');
     queue.clear();
     expect(preferences.object(ReadingQueue.key), isNull);
   });
