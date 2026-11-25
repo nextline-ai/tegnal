@@ -574,7 +574,8 @@ final class StudyLessonSession: Identifiable {
         before.today = days.first { $0.day == StudyDay.key(.now) }?.xp ?? 0
         try? store.studyStore.raise(StudyCounter.combo, to: bestCombo)
         try? store.studyStore.earn(earned, lesson: plan.lesson?.id, stars: stars, round: LabStore.shared.tagRound)
-        if plan.lesson != nil {
+        if let lesson = plan.lesson {
+            StoreReview.shared.success("lesson.\(lesson.id)")
             let before = LabStore.shared.balance
             let paid = LabStore.shared.settleTagCourse(in: store.studyStore)
             if paid.total > 0 { gems = StudyGemReward(paid: paid, before: before) }

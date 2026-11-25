@@ -231,6 +231,7 @@ final class LabStore {
         let first = progress.cards[key(episode.id)] == nil
         let pays = self.pays
         if first {
+            StoreReview.shared.success("lab.\(episode.id)")
             progress.cards[key(episode.id)] = LabStore.now
             if pays { progress.cardGems[key(episode.id)] = paid(episode.reward) }
             save()

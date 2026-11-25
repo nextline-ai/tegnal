@@ -87,8 +87,9 @@ enum ReaderResumeBehavior: String, CaseIterable, Identifiable {
         Self(rawValue: defaults.string(forKey: "reader.resumeBehavior") ?? "") ?? .ask
     }
 
+    /// Only the first page read is nothing to continue from, so it opens without asking.
     func opening(initial: Int, saved: Int, resumesProgress: Bool) -> ReaderOpening {
-        guard resumesProgress, initial <= 1, saved > 0 else { return .page(max(1, initial)) }
+        guard resumesProgress, initial <= 1, saved > 1 else { return .page(max(1, initial)) }
         switch self {
         case .ask: return .confirmation(saved)
         case .continueReading: return .page(saved)
@@ -498,17 +499,18 @@ struct RemovedBookmark {
 enum ContentBookmarkAction {
     /// `site` is the website the work is shown from, kept as where it was saved from: the work
     /// has the same number everywhere, but not every website carries it.
-    static func toggle(id: Int64, gallery: NativeGallery?, env: AppEnvironment, images: PageImageStore? = nil, context: DiscoveryContext = .unknown, site: String = ComicSites.active) throws -> WorkSaveResult {
+    /// `known` is what a list already shows of a work whose pages were never loaded, saved until the website fills the rest.
+    static func toggle(id: Int64, gallery: NativeGallery?, env: AppEnvironment, images: PageImageStore? = nil, context: DiscoveryContext = .unknown, site: String = ComicSites.active, known: ReadingQueueItem? = nil) throws -> WorkSaveResult {
         if let work = try env.database.getWork(galleryId: id) {
             let folders = try env.database.folderIDs(galleryId: id)
             try env.database.deleteWork(galleryId: id)
             env.removedBookmarks[id] = RemovedBookmark(folders: folders, note: work.note)
             return .removed(.comics)
         }
-        return try save(id: id, gallery: gallery, env: env, images: images, context: context, site: site)
+        return try save(id: id, gallery: gallery, env: env, images: images, context: context, site: site, known: known)
     }
 
-    static func save(id: Int64, gallery: NativeGallery?, env: AppEnvironment, images: PageImageStore? = nil, context: DiscoveryContext = .unknown, site: String = ComicSites.active) throws -> WorkSaveResult {
+    static func save(id: Int64, gallery: NativeGallery?, env: AppEnvironment, images: PageImageStore? = nil, context: DiscoveryContext = .unknown, site: String = ComicSites.active, known: ReadingQueueItem? = nil) throws -> WorkSaveResult {
         if try env.database.getWork(galleryId: id) != nil { return .unchanged(.comics) }
         let removed = env.removedBookmarks.removeValue(forKey: id)
         let existing = Set(try env.database.listFolders().compactMap(\.id))
@@ -516,9 +518,9 @@ enum ContentBookmarkAction {
         let folder = try restored.first ?? env.database.defaultSaveFolder().id
         env.savedFolders[id] = folder
         _ = try env.database.upsertWork(galleryId: id, folderId: folder,
-            title: gallery?.title, artists: gallery?.artists.joined(separator: ", "),
+            title: gallery?.title ?? known.flatMap { $0.title.isEmpty ? nil : $0.title }, artists: gallery?.artists.joined(separator: ", ") ?? known.flatMap { $0.artists.isEmpty ? nil : $0.artists },
             language: gallery?.language, type: gallery?.type, tags: gallery?.tags.joined(separator: ", "), metadataSource: "remote", site: site,
-            pageCount: gallery?.displayedPageCount, discoveryContext: context)
+            pageCount: gallery?.displayedPageCount ?? known?.pages, discoveryContext: context)
         for folder in restored.dropFirst() { try env.database.addWork(galleryId: id, folderID: folder) }
         if let note = removed?.note { try env.database.setNote(galleryId: id, note: note) }
         if let gallery, let page = gallery.pages.first, let images {

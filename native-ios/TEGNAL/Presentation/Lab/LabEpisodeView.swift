@@ -61,6 +61,8 @@ struct LabEpisodeView: View {
         }
         .environment(\.labMistake) { mistakes += 1; LabHaptic.miss() }
         .labLines()
+        // The rating prompt waits until this screen closes.
+        .storeReviewPlay()
     }
 
     /// After the card is put in the deck: the 보석 it paid on a page of their own, then the season's page when this card finished

@@ -39,6 +39,7 @@ import '../../core/content/recent_works.dart';
 import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
 import '../../core/support/privacy_settings.dart';
+import '../../core/support/store_review.dart';
 
 /// The next page of a feed, handed to an open viewer.
 class BooruViewerBatch {
@@ -178,6 +179,8 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   @override
   void initState() {
     super.initState();
+    // The rating prompt waits until this screen closes.
+    StoreReview.shared.play(this, true);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     ReaderScreen.keepAwake(_keepAwake);
     widget.challenge?.addListener(_challengeChanged);
@@ -190,6 +193,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
 
   @override
   void dispose() {
+    StoreReview.shared.play(this, false);
     _dismiss.dispose();
     widget.challenge?.removeListener(_challengeChanged);
     _loadingTimer?.cancel();

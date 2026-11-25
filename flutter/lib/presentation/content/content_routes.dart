@@ -3,6 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/content/manga_urls.dart';
+import '../../core/content/reading_queue.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/support/preferences.dart';
 import '../../core/taste/taste_models.dart';
@@ -111,6 +112,7 @@ class ContentRoutes {
     resumesProgress: resumesProgress,
     // The open work, which changes when the reader moves on through Up Next.
     bookmark: (gallery) async => toggleBookmark(context, gallery.id, gallery),
+    saveQueued: (sheetContext, item) => toggleBookmark(sheetContext, item.id, null, site: item.site, known: item),
     search: (text) => search(context, text),
     download: downloads == null
         ? null
@@ -124,10 +126,18 @@ class ContentRoutes {
       showAppSheet<void>(context, builder: (context, controller) => DownloadsView(downloads: downloads!, inSheet: true));
 
   /// [site] is the website the work is listed from, when it is not the checked one.
-  void toggleBookmark(BuildContext context, int id, NativeGallery? gallery, {bool aboveTabBar = false, String? site, PageImageStore? images}) => showWorkSaveFeedback(
+  void toggleBookmark(
+    BuildContext context,
+    int id,
+    NativeGallery? gallery, {
+    bool aboveTabBar = false,
+    String? site,
+    PageImageStore? images,
+    ReadingQueueItem? known,
+  }) => showWorkSaveFeedback(
     context,
     WorkSaveFeedback.perform(
-      () => ContentBookmarkAction.toggle(id, gallery: gallery, session: bookmarks, images: images ?? this.images, site: site),
+      () => ContentBookmarkAction.toggle(id, gallery: gallery, session: bookmarks, images: images ?? this.images, site: site, known: known),
       galleryID: id,
     ),
     session: bookmarks,

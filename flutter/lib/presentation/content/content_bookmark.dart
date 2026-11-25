@@ -6,6 +6,7 @@ import '../../core/booru/booru_store.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/content/manga_urls.dart';
+import '../../core/content/reading_queue.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/storage/app_storage.dart';
 import '../../core/storage/folder_rules.dart';
@@ -45,6 +46,8 @@ class BookmarkSession {
 abstract final class ContentBookmarkAction {
   /// [site] is the website the work is shown from, the checked one unless given, kept as where
   /// it was saved from: the work has the same number everywhere, but not every website carries it.
+  /// [known] is what a list already shows of a work whose pages were never loaded, saved until
+  /// the website fills the rest.
   static WorkSaveResult toggle(
     int id, {
     NativeGallery? gallery,
@@ -52,6 +55,7 @@ abstract final class ContentBookmarkAction {
     PageImageStore? images,
     DiscoveryContext? context,
     String? site,
+    ReadingQueueItem? known,
   }) {
     final website = site ?? ComicSites.active;
     final database = session.database;
@@ -62,7 +66,7 @@ abstract final class ContentBookmarkAction {
       session.removedBookmarks[id] = RemovedBookmark(folders: folders, note: work.note);
       return const WorkSaveResult.removed(TasteMode.comics);
     }
-    return save(id, gallery: gallery, session: session, images: images, context: context, site: website);
+    return save(id, gallery: gallery, session: session, images: images, context: context, site: website, known: known);
   }
 
   static WorkSaveResult save(
@@ -72,6 +76,7 @@ abstract final class ContentBookmarkAction {
     PageImageStore? images,
     DiscoveryContext? context,
     String? site,
+    ReadingQueueItem? known,
   }) {
     final website = site ?? ComicSites.active;
     final database = session.database;
@@ -84,14 +89,14 @@ abstract final class ContentBookmarkAction {
     database.upsertWork(
       galleryId: id,
       folderId: folder,
-      title: gallery?.title,
-      artists: gallery?.artists.join(', '),
+      title: gallery?.title ?? (known == null || known.title.isEmpty ? null : known.title),
+      artists: gallery?.artists.join(', ') ?? (known == null || known.artists.isEmpty ? null : known.artists),
       language: gallery?.language,
       type: gallery?.type,
       tags: gallery?.tags.join(', '),
       metadataSource: 'remote',
       site: website,
-      pageCount: gallery?.displayedPageCount,
+      pageCount: gallery?.displayedPageCount ?? known?.pages,
       discoveryContext: context ?? DiscoveryContext.unknown,
     );
     for (final other in restored.skip(1)) {

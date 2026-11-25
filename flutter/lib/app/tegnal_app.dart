@@ -72,6 +72,7 @@ import '../presentation/settings/site_account_section.dart';
 import '../presentation/onboarding/onboarding_view.dart';
 import '../presentation/settings/website_setup.dart';
 import '../core/content/reading_queue.dart';
+import '../core/support/store_review.dart';
 import '../presentation/design/app_sheet.dart';
 import '../presentation/content/reading_queue_views.dart';
 import '../core/content/recent_works.dart';
@@ -343,6 +344,8 @@ class _RootState extends State<_Root> {
         if (!services.isTesting) unawaited(services.booruAccounts.setActive(active && _stage.libraryWarm));
         // The automatic backup every few days, also when the app comes back after days in the background.
         if (!services.isTesting && active) unawaited(services.backups.backUpIfDue());
+        // Days of use, for when a rating may be asked for (`StoreReview`).
+        if (!services.isTesting && active) StoreReview.shared.opened();
         if (!services.isTesting && active) unawaited(_openFromSheetAlert());
       },
     );
@@ -694,6 +697,8 @@ class _RootState extends State<_Root> {
     builder: (sheetContext, controller) => ReadingQueueView(
       queue: services.readingQueue,
       scrollController: controller,
+      isSaved: (id) => _contentRoutes.database.getWork(id) != null,
+      save: (rowContext, item) => _contentRoutes.toggleBookmark(rowContext, item.id, null, site: item.site, known: item),
       read: (id) {
         Navigator.of(sheetContext).pop();
         _readQueued(context, id);

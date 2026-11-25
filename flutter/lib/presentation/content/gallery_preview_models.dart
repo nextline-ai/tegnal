@@ -233,6 +233,9 @@ abstract final class GalleryDetailMetadata {
     ArtworkTagCategory.type,
   ];
 
+  /// A work with many tags shows this many until "more" is pressed, so the page below stays near.
+  static const foldedTags = 16;
+
   /// Groups, series and characters that the work has, in that order.
   static List<ArtworkTagGroup> credits(NativeGallery gallery) {
     final groups = ArtworkTagGroup.make(tags: gallery.tags, mode: AddonMode.comics);
@@ -354,3 +357,15 @@ const double galleryTextInset = 16;
 const double galleryBoxRadius = 26;
 const double galleryRowHeight = 52;
 const double galleryIconColumn = 56;
+
+/// `ArtworkTagFold`: how a long tag list folds, only when it hides a fair number of tags.
+class ArtworkTagFold {
+  const ArtworkTagFold({required this.count, required this.limit});
+  static const slack = 4;
+  final int count;
+  final int? limit;
+
+  bool get folds => limit != null && count > limit! + slack;
+  int get shown => folds ? limit! : count;
+  int get hidden => count - shown;
+}
