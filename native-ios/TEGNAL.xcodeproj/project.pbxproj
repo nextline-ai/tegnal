@@ -164,6 +164,7 @@
 		8251D5F60C29EEC6C8F01098 /* TEGNAL/Core/Taste/TasteSyncCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40D4E140C517DE74300D02DE /* TEGNAL/Core/Taste/TasteSyncCoordinator.swift */; };
 		83BD9B7BFC83E9A55D5F9109 /* LibrarySyncAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B05605CED927549A22B822 /* LibrarySyncAdapter.swift */; };
 		85550D22EF9E90252CD5EFE3 /* TEGNAL/Core/Taste/TasteViewing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E39F651D80EB9A30F62B9E99 /* TEGNAL/Core/Taste/TasteViewing.swift */; };
+		1B9FC2C925DCCFAD9EB7216F /* ImportHubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780C79E9BE5CF048C773ACDA /* ImportHubViews.swift */; };
 		8566DB33557D57EE38DE08D8 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40FFED3CB4EBC6A3BBF7143 /* OnboardingView.swift */; };
 		86FFD91157EB3007DB935A18 /* TEGNAL/Core/Taste/TasteRecapSample.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04AFFBDE81BE4EF1351C9D04 /* TEGNAL/Core/Taste/TasteRecapSample.swift */; };
 		8826DE8461CAEDE1F2881F0A /* WorkCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8549FF66B66E38E3695F64CC /* WorkCardView.swift */; };
@@ -533,6 +534,7 @@
 		D2B9952F64D57C1AFCE5169C /* TEGNAL/Core/Booru/BooruThumbnailDiskCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Booru/BooruThumbnailDiskCache.swift; sourceTree = SOURCE_ROOT; };
 		D2FA926EED9698B4A0FF7B70 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		D4058D8DF59DB2ABCD4E32CC /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		780C79E9BE5CF048C773ACDA /* ImportHubViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportHubViews.swift; sourceTree = "<group>"; };
 		D40FFED3CB4EBC6A3BBF7143 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		D4C14F8DB9B15B1EF5094844 /* CloudSyncSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSyncSection.swift; sourceTree = "<group>"; };
 		D6441A7F7755A6499F663284 /* ReaderPagingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPagingView.swift; sourceTree = "<group>"; };
@@ -809,6 +811,7 @@
 		8B6344CB8C63F8CEE9918E5B /* Onboarding */ = {
 			isa = PBXGroup;
 			children = (
+				780C79E9BE5CF048C773ACDA /* ImportHubViews.swift */,
 				D40FFED3CB4EBC6A3BBF7143 /* OnboardingView.swift */,
 			);
 			path = Onboarding;
@@ -1514,6 +1517,7 @@
 				6956B8456C5B4B35A3530846 /* OtherAppImportView.swift in Sources */,
 				5A1E0C7D2B9F4E6A8C3D1F03 /* BackupReminder.swift in Sources */,
 				DC27734E34274E7E9EE48548 /* LibraryBackup.swift in Sources */,
+				1B9FC2C925DCCFAD9EB7216F /* ImportHubViews.swift in Sources */,
 				8566DB33557D57EE38DE08D8 /* OnboardingView.swift in Sources */,
 				56D47365E51EC209EFAD362B /* PageImageStore.swift in Sources */,
 				5EECFEAB14C80308070211D3 /* ReaderPagingView.swift in Sources */,

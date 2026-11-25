@@ -283,7 +283,7 @@ struct TEGNALApp: App {
             }
             // A signed-in website's favorites wait for the person to choose how they start syncing.
             .appSheet(item: Binding(
-                get: { env.isOnboardingCompleted && !env.sync.needsOffReminder && !stage.coversScreen ? env.favoriteSetupOffer : nil },
+                get: { env.isOnboardingCompleted && !env.sync.needsOffReminder && !stage.coversScreen && env.favoriteSetupShownInPlace == 0 ? env.favoriteSetupOffer : nil },
                 set: { _ in }
             )) { offer in
                 SiteFavoritesSetupSheet(offer: offer, env: env)
@@ -297,7 +297,7 @@ struct TEGNALApp: App {
             }
             // The same for a signed-in image server.
             .appSheet(item: Binding(
-                get: { env.isOnboardingCompleted && !env.sync.needsOffReminder && !stage.coversScreen && env.favoriteSetupOffer == nil && !env.booru.folderStylePending ? env.booruAccounts.setupOffer : nil },
+                get: { env.isOnboardingCompleted && !env.sync.needsOffReminder && !stage.coversScreen && env.favoriteSetupShownInPlace == 0 && env.favoriteSetupOffer == nil && !env.booru.folderStylePending ? env.booruAccounts.setupOffer : nil },
                 set: { _ in }
             )) { offer in
                 SiteFavoritesSetupSheet(offer: offer, sync: env.booruAccounts)

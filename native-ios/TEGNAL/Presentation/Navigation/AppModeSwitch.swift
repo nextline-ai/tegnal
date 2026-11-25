@@ -295,8 +295,8 @@ private struct ImportReminderBanner: View {
                         HStack(spacing: 12) {
                             Image(systemName: "square.and.arrow.down").font(.title3)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(L10n.text("Import from Other Apps")).font(.subheadline.weight(.semibold))
-                                Text(L10n.text("Other Image Viewer") + " · " + L10n.text("Other Comics Viewer")).font(.caption).foregroundStyle(.secondary)
+                                Text(L10n.text("Import Data")).font(.subheadline.weight(.semibold))
+                                Text(L10n.text("Another App · Website Account")).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)
