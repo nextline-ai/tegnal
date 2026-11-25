@@ -105,6 +105,31 @@ import GRDB
         XCTAssertNil(try ViewerDatabase.recognize(text))
     }
 
+    func testOneButtonSendsEachFileToItsOwnLibrary() throws {
+        // A list of work numbers is a comics library.
+        let numbers = temporary(".txt")
+        try Data("6000001\n6000002\n".utf8).write(to: numbers)
+        guard case .comics(let library) = try OtherAppFile.recognize(numbers, isFolder: false) else { return XCTFail("numbers are comics") }
+        XCTAssertEqual(library.workCount, 2)
+        // An image app's bookmark export goes to the image library.
+        let export: [String: Any] = ["version": 1, "data": [
+            ["id": 1, "createdAt": "2024-01-02T03:04:05.000", "sourceUrl": "https://img.example/posts/101", "originalUrl": "https://cdn.img.example/o/101.png"],
+        ]]
+        let bookmarks = temporary(".json")
+        try JSONSerialization.data(withJSONObject: export).write(to: bookmarks)
+        guard case .images(let backup) = try OtherAppFile.recognize(bookmarks, isFolder: false) else { return XCTFail("bookmarks are images") }
+        XCTAssertEqual(backup.favorites.map(\.post.postID), [101])
+        // A viewer's own bookmark database is recognized before anything reads it whole.
+        let viewer = temporary(".db")
+        try DatabaseQueue(path: viewer.path).write { try $0.execute(sql: "CREATE TABLE BookmarkArticle (Id INTEGER)") }
+        guard case .viewerDatabase(let kind, _) = try OtherAppFile.recognize(viewer, isFolder: false) else { return XCTFail("viewer database") }
+        XCTAssertEqual(kind, .bookmarks)
+        // A file neither library can read reports the comics reader's reason.
+        let other = temporary(".txt")
+        try Data("hello world 2024".utf8).write(to: other)
+        XCTAssertThrowsError(try OtherAppFile.recognize(other, isFolder: false)) { XCTAssertNotNil($0 as? OtherAppImportError) }
+    }
+
     // MARK: App data export
 
     func testAppDataExportHistoryKeepsTagsAndKeys() throws {
