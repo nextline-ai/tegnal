@@ -458,6 +458,7 @@ class _RootState extends State<_Root> {
     database: services.database,
     startCoverQueue: services.coverQueue.start,
     libraryChanged: _library.notifyChanged,
+    content: services.content,
   );
 
   late final _taste = TasteContext(

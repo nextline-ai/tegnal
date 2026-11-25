@@ -66,9 +66,28 @@ void main() {
 
     await tester.tap(key('onboarding.continue'));
     await tester.pumpAndSettle();
-    expect(key('onboarding.import'), findsOneWidget);
-    expect(key('onboarding.mangaViewerImport'), findsOneWidget);
+    expect(key('onboarding.appImport'), findsOneWidget);
+    expect(key('onboarding.websiteImport'), findsOneWidget);
     expect(find.text('Continue'), findsOneWidget);
+
+    // Another app's file: one button, whatever app it came from.
+    await tester.tap(key('onboarding.appImport'));
+    await tester.pumpAndSettle();
+    expect(key('otherAppFile.choose'), findsOneWidget);
+    expect(key('otherAppFile.chooseFolder'), findsOneWidget);
+    Navigator.of(tester.element(key('otherAppFile.choose'))).pop();
+    await tester.pumpAndSettle();
+    // A website's account: each connected website signs in here, or one is connected first.
+    await tester.ensureVisible(key('onboarding.websiteImport'));
+    await tester.pumpAndSettle();
+    await tester.tap(key('onboarding.websiteImport'));
+    await tester.pumpAndSettle();
+    expect(key('websiteImport'), findsOneWidget);
+    expect(find.text('Choose How'), findsOneWidget);
+    expect(find.byKey(const Key('websiteImport.add')).evaluate().length + find.byKey(const Key('websiteImport.connect')).evaluate().length, 1);
+    Navigator.of(tester.element(key('websiteImport'))).pop();
+    await tester.pumpAndSettle();
+    expect(key('onboarding.appImport'), findsOneWidget);
 
     await tester.tap(key('onboarding.continue'));
     await tester.pumpAndSettle();
@@ -83,7 +102,7 @@ void main() {
 
     await tester.tap(key('onboarding.back'));
     await tester.pumpAndSettle();
-    expect(key('onboarding.import'), findsOneWidget, reason: 'Back steps back a page');
+    expect(key('onboarding.appImport'), findsOneWidget, reason: 'Back steps back a page');
     await tester.tap(key('onboarding.continue'));
     await tester.pumpAndSettle();
     await tester.tap(key('onboarding.continue'));
@@ -137,6 +156,6 @@ void main() {
 
     await tester.tap(key('onboarding.continue'));
     await tester.pumpAndSettle();
-    expect(key('onboarding.import'), findsOneWidget);
+    expect(key('onboarding.appImport'), findsOneWidget);
   });
 }

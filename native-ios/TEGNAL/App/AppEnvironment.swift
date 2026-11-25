@@ -976,6 +976,9 @@ public final class AppEnvironment: @unchecked Sendable {
     static let favoriteSendsPerSync = 30
     /// A website whose favorites can be synced, waiting for the person to choose how to start.
     public internal(set) var favoriteSetupOffer: SiteFavoritesSetupOffer?
+    /// Pages on screen that ask how a signed-in website's favorites start syncing themselves, as the
+    /// import page does right after a sign-in; the app's own sheet waits while one is shown.
+    var favoriteSetupShownInPlace = 0
 
     /// A website's signed-in account that can keep favorites, by host; nil without one.
     func favoritesAccountHost(_ site: String) -> String? {
