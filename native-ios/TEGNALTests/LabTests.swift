@@ -587,6 +587,88 @@ final class LabTests: XCTestCase {
         XCTAssertNil(old.current, "A notice for the other platform only")
     }
 
+    func testAnUpdateNoticeCanNameABuildRangeDaysARemindIntervalButtonsAndWhatIsNew() throws {
+        let json = """
+            {"format": "tegnal-app-notice", "schemaVersion": 1, "id": "n3", "level": "recommended", "title": "업데이트", "message": "새 버전",
+             "details": {"ko": "## 새로운 점\\n- 하나", "en": "## New\\n- One"}, "updateLabel": {"ko": "지금 받기"}, "laterLabel": {"ko": "다음에"},
+             "remindDays": 3, "start": "2026-12-01", "end": "2026-12-10", "ios": {"below": 50, "atLeast": 45}}
+            """
+        let notice = try AppNotice.decode(Data(json.utf8))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
+        let day = { (text: String) in try XCTUnwrap(AppNotice.day(text, calendar: calendar)) }
+        let inside = try day("2026-12-05")
+        XCTAssertTrue(notice.applies(to: 49, on: inside, calendar: calendar))
+        XCTAssertTrue(notice.applies(to: 45, on: inside, calendar: calendar))
+        XCTAssertFalse(notice.applies(to: 44, on: inside, calendar: calendar), "Below the range")
+        XCTAssertFalse(notice.applies(to: 50, on: inside, calendar: calendar), "New enough")
+        XCTAssertFalse(notice.applies(to: 49, on: try day("2026-11-30"), calendar: calendar), "Before its first day")
+        XCTAssertTrue(notice.applies(to: 49, on: try day("2026-12-10").addingTimeInterval(86_000), calendar: calendar), "The last day is included")
+        XCTAssertFalse(notice.applies(to: 49, on: try day("2026-12-11"), calendar: calendar), "After its last day")
+        XCTAssertTrue(notice.hasDetails)
+        XCTAssertEqual(notice.updateLabel?.resolved("ko"), "지금 받기")
+        XCTAssertThrowsError(try AppNotice.decode(Data(json.replacingOccurrences(of: "2026-12-10", with: "12/10").utf8)), "A day it cannot read")
+
+        var clock = inside
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let notices = AppNotices(defaults: defaults, build: 49, now: { clock }) { Data() }
+        var undated = notice
+        undated.start = nil; undated.end = nil
+        notices.show(undated)
+        XCTAssertNotNil(notices.current)
+        notices.putOff()
+        clock = inside.addingTimeInterval(2 * 86_400)
+        notices.show(undated)
+        XCTAssertNil(notices.current, "Put off, it waits for its reminder")
+        clock = inside.addingTimeInterval(3 * 86_400)
+        notices.show(undated)
+        XCTAssertNotNil(notices.current, "The reminder is due")
+
+        var info = undated
+        info.id = "n4"; info.level = .info; info.ios?.url = nil; info.updateLabel = nil; info.laterLabel = nil; info.remindDays = nil
+        XCTAssertFalse(info.opensAddress, "An announcement without an address only closes")
+        XCTAssertEqual(info.closeTitle, L10n.text("OK"))
+        notices.show(info)
+        notices.putOff()
+        clock = clock.addingTimeInterval(400 * 86_400)
+        notices.show(info)
+        XCTAssertNil(notices.current, "Without a reminder it never comes back")
+    }
+
+    // MARK: - Store review
+
+    func testTheRatingPromptWaitsForDaysSuccessesAndTheEndOfPlay() async throws {
+        var clock = Date(timeIntervalSince1970: 2_000_000_000)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        var asked = 0
+        let review = StoreReview(defaults: defaults, build: 60, now: { clock }) { asked += 1 }
+        review.delay = .milliseconds(10)
+        func use(days: Int) { for _ in 0..<days { review.opened(); clock = clock.addingTimeInterval(86_400) } }
+        use(days: 5)
+        let reader = UUID()
+        review.play(reader, true)
+        review.success("read.1"); review.success("read.1"); review.success("lesson.a")
+        XCTAssertEqual(review.policy.successes, 2, "A work read twice in one session counts once")
+        review.success("lab.e1")
+        review.askIfDue()
+        XCTAssertEqual(asked, 0, "Never while a work is open")
+        review.play(reader, false)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(asked, 1, "Asked a moment after the reader closed")
+        XCTAssertEqual(review.policy.successes, 0)
+
+        review.success("read.2"); review.success("read.3"); review.success("read.4")
+        clock = clock.addingTimeInterval(200 * 86_400)
+        review.askIfDue()
+        XCTAssertEqual(asked, 1, "Not again for the same build")
+
+        let fresh = StoreReview(defaults: try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString)), build: 60, now: { clock }) { asked += 1 }
+        fresh.opened(); fresh.success("a"); fresh.success("b"); fresh.success("c")
+        fresh.askIfDue()
+        XCTAssertEqual(asked, 1, "A new person is not asked in their first days")
+        XCTAssertEqual(StoreReview(defaults: defaults, build: 61, now: { clock }).policy.askedBuild, 60, "The counts survive a relaunch")
+    }
+
     // MARK: - Diagnosis
 
     func testTheDiagnosisPicksTheTypeMostAnswersPointTo() throws {

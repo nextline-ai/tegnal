@@ -57,6 +57,8 @@ struct StudyPlayView: View {
         .confirmationDialog(L10n.text("Leave this lesson?"), isPresented: $confirmingQuit, titleVisibility: .visible) {
             Button(L10n.text("Leave"), role: .destructive) { dismiss() }
         } message: { Text(L10n.text("What you did in this lesson will not be kept.")) }
+        // The rating prompt waits until this screen closes.
+        .storeReviewPlay()
     }
 
     /// Opens a picture in the library's own image viewer, where it can be zoomed, translated, saved and filed.
@@ -1030,6 +1032,8 @@ struct StudyLessonResult: View {
         .sensoryFeedback(.impact(weight: .heavy), trigger: stage) { _, new in (2...4).contains(new) && new - 1 <= session.stars }
         .sensoryFeedback(.success, trigger: stage) { old, new in old == 0 && new > 0 }
         .onAppear(perform: unfold)
+        // The rating prompt waits until this screen closes.
+        .storeReviewPlay()
     }
 
     private var results: some View {

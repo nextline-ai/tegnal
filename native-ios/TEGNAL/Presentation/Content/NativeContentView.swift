@@ -1351,6 +1351,8 @@ private struct GalleryDetailMetadata: View {
     /// before the language; the descriptive tags follow together, set apart by color.
     static let creditCategories: [ArtworkTagCategory] = [.group, .series, .character]
     static let tagCategories: [ArtworkTagCategory] = [.female, .male, .general, .metadata, .type]
+    /// A work with many tags shows this many until "more" is pressed, so the page below stays near.
+    static let foldedTags = 16
     private var tagGroups: [ArtworkTagGroup] { ArtworkTagGroup.make(tags: gallery.tags, mode: .comics) }
     private var credits: [ArtworkTagGroup] {
         let groups = tagGroups
@@ -1426,7 +1428,8 @@ private struct GalleryDetailMetadata: View {
                     action: { search?($0.query.replacingOccurrences(of: " ", with: "_")) },
                     savedQueries: savedTagQueries,
                     save: { saveTag($0.query, kind: SavedCollectionKind(category: $0.category)) },
-                    excludedQueries: excludedQueries, exclude: { exclude($0.query) })
+                    excludedQueries: excludedQueries, exclude: { exclude($0.query) }, collapsesAfter: Self.foldedTags)
+                    .id(gallery.id)
             }
             // Who put the work up, where the website says so. Searches for it differ from site to site, so it copies like the number.
             if let uploader = gallery.uploader?.trimmingCharacters(in: .whitespacesAndNewlines), !uploader.isEmpty {

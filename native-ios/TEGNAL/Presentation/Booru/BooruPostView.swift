@@ -538,6 +538,8 @@ struct BooruPostView: View {
             }
         }
         .background(ReaderExitGesture(enabled: isActive && sheet == nil && !zoomed && !showJump && translationRequest == nil, movesContainer: true, progress: { _ in }, exit: { closeViewer() }))
+        // The rating prompt waits until this screen closes.
+        .storeReviewPlay()
     }
     private var translationMode: ReaderTranslationMode {
         translation.isOn ? .ai : translationRequest != nil ? .standard : .off
