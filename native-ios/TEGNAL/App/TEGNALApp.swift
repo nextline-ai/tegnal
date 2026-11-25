@@ -247,6 +247,8 @@ struct TEGNALApp: App {
             }
             // An update TEGNAL asks for, once the app is open.
             .appNotice(active: scenePhase == .active && !isSplashScreenVisible)
+            // Days of use, for when a rating may be asked for (`StoreReview`).
+            .onChange(of: scenePhase, initial: true) { _, phase in if phase == .active { StoreReview.shared.opened() } }
             .preferredColorScheme(env.appTheme.colorScheme)
             .environment(\.locale, Locale(identifier: L10n.language))
             .id(env.appLanguage)

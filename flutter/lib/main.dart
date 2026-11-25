@@ -61,6 +61,7 @@ import 'core/support/app_platform.dart';
 import 'core/support/privacy_settings.dart';
 import 'presentation/settings/site_account_section.dart';
 import 'presentation/study_mode/study_kit.dart';
+import 'core/support/store_review.dart';
 
 /// `--dart-define=TEGNAL_FIXTURE=on` (or a comma-separated list of [FixtureOption] names,
 /// plus `setup` to start without a connected website, and `onboarding` to open the first-run onboarding) runs offline with the native UI
@@ -259,6 +260,10 @@ Future<AppServices> _launch() async {
   AppNotices.shared
     ..build = int.tryParse(await _build()) ?? 0
     ..putOffStore = (read: () => preferences.defaults.string('app.notice.putOff'), write: (id) => preferences.defaults.set('app.notice.putOff', id));
+  // When a Play rating may be asked for: days of use and what went well, counted from now.
+  StoreReview.shared
+    ..attach(preferences.defaults, build: AppNotices.shared.build)
+    ..opened();
   // Whether AI translation can be on; asked early, as Translate needs the answer.
   unawaited(AITranslationModel.check());
   final localizing = PerfTrace.span('launch localization', () => loadLocalization(preferences.defaults));

@@ -223,7 +223,12 @@ void main() {
       expect(behavior.opening(initial: 1, saved: 0, resumesProgress: true), const ReaderOpening.page(1));
     }
     expect(ReaderResumeBehavior.ask.opening(initial: 1, saved: 20, resumesProgress: true), const ReaderOpening.confirmation(20));
-    expect(ReaderResumeBehavior.ask.opening(initial: 1, saved: 1, resumesProgress: true), const ReaderOpening.confirmation(1));
+    expect(
+      ReaderResumeBehavior.ask.opening(initial: 1, saved: 1, resumesProgress: true),
+      const ReaderOpening.page(1),
+      reason: 'Only the first page read is nothing to continue from',
+    );
+    expect(ReaderResumeBehavior.ask.opening(initial: 1, saved: 2, resumesProgress: true), const ReaderOpening.confirmation(2));
     expect(ReaderResumeBehavior.continueReading.opening(initial: 1, saved: 20, resumesProgress: true), const ReaderOpening.page(20));
     expect(ReaderResumeBehavior.fromBeginning.opening(initial: 1, saved: 20, resumesProgress: true), const ReaderOpening.page(1));
     const pending = ReaderOpening.confirmation(20);

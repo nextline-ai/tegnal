@@ -24,6 +24,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.UUID
+import com.google.android.play.core.review.ReviewManagerFactory
 
 class MainActivity : FlutterActivity() {
     private val privacyCover by lazy(LazyThreadSafetyMode.NONE) { PrivacyCover(this) }
@@ -188,6 +189,14 @@ class MainActivity : FlutterActivity() {
                 }
                 // A Recap card goes to the system share sheet, as the native ShareLink offers it.
                 "shareImage" -> shareImage(call.argument<String>("path"), call.argument<String>("title"), result)
+                // Google Play's in-app rating prompt. Play decides whether it shows; the result says only that the flow ended.
+                "requestReview" -> {
+                    val manager = ReviewManagerFactory.create(this)
+                    manager.requestReviewFlow().addOnCompleteListener { request ->
+                        if (request.isSuccessful) manager.launchReviewFlow(this, request.result).addOnCompleteListener { result.success(true) }
+                        else result.success(false)
+                    }
+                }
                 // `TimeZone.current.identifier`: taste statistics divide days in this zone.
                 "timeZone" -> result.success(java.util.TimeZone.getDefault().id)
                 // The home scene stays silent while the user is already listening to something.

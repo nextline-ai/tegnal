@@ -8,10 +8,13 @@ import 'package:flutter/services.dart';
 
 import '../../core/content/reading_queue.dart';
 import '../../core/support/l10n.dart';
+import '../../core/taste/taste_models.dart';
 import '../design/glass.dart';
+import '../design/system_colors.dart';
 import '../design/grouped_form.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
+import 'content_bookmark.dart';
 
 /// Hands Up Next to every screen and route of the app.
 class ReadingQueueScope extends InheritedNotifier<ReadingQueue> {
@@ -651,10 +654,16 @@ class _PlayButtonState extends State<_PlayButton> {
 
 /// `ReadingQueueView`: the whole list. Reorder, swipe away, or tap a work to read from there on.
 class ReadingQueueView extends StatelessWidget {
-  const ReadingQueueView({super.key, required this.queue, required this.read, this.scrollController});
+  const ReadingQueueView({super.key, required this.queue, required this.read, this.scrollController, this.isSaved, this.save});
   final ReadingQueue queue;
   final ValueChanged<int> read;
   final ScrollController? scrollController;
+
+  /// Whether a work is in the library, for each row's bookmark button.
+  final bool Function(int id)? isSaved;
+
+  /// Saves a work to the library or takes it out, as holding a work does elsewhere.
+  final void Function(BuildContext context, ReadingQueueItem item)? save;
 
   Future<void> _confirmClear(BuildContext context) async {
     final clear = await showCupertinoModalPopup<bool>(
@@ -722,7 +731,15 @@ class ReadingQueueView extends StatelessWidget {
                               color: CupertinoColors.systemRed.resolveFrom(context),
                               child: const Icon(CupertinoIcons.trash, color: Color(0xFFFFFFFF)),
                             ),
-                            child: _QueueRow(queue: queue, item: item, first: index == 0, last: index == items.length - 1, onTap: () => read(item.id)),
+                            child: _QueueRow(
+                              queue: queue,
+                              item: item,
+                              first: index == 0,
+                              last: index == items.length - 1,
+                              onTap: () => read(item.id),
+                              saved: isSaved,
+                              save: save,
+                            ),
                           ),
                         );
                       },
@@ -731,7 +748,10 @@ class ReadingQueueView extends StatelessWidget {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(36, 8, 36, 40),
-                      child: Text(L10n.text('A work leaves the list once you read it to the last page.'), style: TegnalType.style(13, color: secondary)),
+                      child: Text(
+                        L10n.text('A work read to the last page leaves the list when you close it or move on to the next work.'),
+                        style: TegnalType.style(13, color: secondary),
+                      ),
                     ),
                   ),
                 ],
@@ -742,12 +762,14 @@ class ReadingQueueView extends StatelessWidget {
 }
 
 class _QueueRow extends StatelessWidget {
-  const _QueueRow({required this.queue, required this.item, required this.first, required this.last, required this.onTap});
+  const _QueueRow({required this.queue, required this.item, required this.first, required this.last, required this.onTap, this.saved, this.save});
   final ReadingQueue queue;
   final ReadingQueueItem item;
   final bool first;
   final bool last;
   final VoidCallback onTap;
+  final bool Function(int id)? saved;
+  final void Function(BuildContext context, ReadingQueueItem item)? save;
 
   @override
   Widget build(BuildContext context) {
@@ -791,6 +813,7 @@ class _QueueRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (save case final save?) ...[const SizedBox(width: 8), _QueueSaveButton(item: item, saved: saved?.call(item.id) ?? false, save: save)],
           ],
         ),
       ),
@@ -895,5 +918,56 @@ class _ReaderQueueRowState extends State<ReaderQueueRow> with SingleTickerProvid
         ),
       );
     },
+  );
+}
+
+/// The bookmark at the end of a row: yellow and filled while the work is in the library.
+class _QueueSaveButton extends StatefulWidget {
+  const _QueueSaveButton({required this.item, required this.saved, required this.save});
+  final ReadingQueueItem item;
+  final bool saved;
+  final void Function(BuildContext context, ReadingQueueItem item) save;
+
+  @override
+  State<_QueueSaveButton> createState() => _QueueSaveButtonState();
+}
+
+class _QueueSaveButtonState extends State<_QueueSaveButton> {
+  late bool _saved = widget.saved;
+
+  @override
+  void didUpdateWidget(_QueueSaveButton old) {
+    super.didUpdateWidget(old);
+    if (old.saved != widget.saved) _saved = widget.saved;
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: WorkSaveResult.actionTitle(saved: _saved, mode: TasteMode.comics),
+    child: GestureDetector(
+      key: ValueKey('readingQueue.save.${widget.item.id}'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        widget.save(context, widget.item);
+        setState(() => _saved = !_saved);
+      },
+      child: SizedBox(
+        width: 40,
+        height: 44,
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
+            child: Icon(
+              _saved ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
+              key: ValueKey(_saved),
+              size: 22,
+              color: _saved ? SystemColors.yellow.resolveFrom(context) : TegnalColors.secondaryLabel.resolveFrom(context),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 }

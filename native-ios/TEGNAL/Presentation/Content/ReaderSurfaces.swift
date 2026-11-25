@@ -323,6 +323,9 @@ struct ArtworkTagCloud: View {
     var save: ((ArtworkTag) -> Void)? = nil
     var excludedQueries = Set<String>()
     var exclude: ((ArtworkTag) -> Void)? = nil
+    /// When set, a group with many more tags than this shows only this many, with a pill that shows the rest.
+    var collapsesAfter: Int? = nil
+    @State private var expanded = false
     var body: some View {
         VStack(alignment: .leading, spacing: headingStyle == .detail ? 12 : 16) {
             ForEach(groups) { group in
@@ -332,8 +335,9 @@ struct ArtworkTagCloud: View {
                             .font(headingStyle == .detail ? .headline : .caption.weight(.semibold))
                     }
                     if group.tags.isEmpty { MetadataPlaceholder() }
+                    let folded = ArtworkTagFold(count: group.tags.count, limit: collapsesAfter)
                     FlowLayout(spacing: 6) {
-                        ForEach(group.tags) { tag in
+                        ForEach(expanded || !folded.folds ? group.tags : Array(group.tags.prefix(folded.shown))) { tag in
                             ArtworkTagCloudItem(tag: tag, saved: savedQueries.contains(tag.query.replacingOccurrences(of: " ", with: "_")),
                                 destination: destination, action: action, save: save,
                                 excluded: excludedQueries.contains(AppEnvironment.excludedTagRule(tag.query).lowercased()), exclude: exclude)
@@ -341,11 +345,37 @@ struct ArtworkTagCloud: View {
                                 .accessibilityHint(tag.original ?? "")
                                 .accessibilityIdentifier("tags." + group.category.rawValue + "." + tag.query)
                         }
+                        if folded.folds { foldButton(hidden: folded.hidden) }
                     }
                 }
             }
         }
     }
+
+    /// The last pill in a long list: how many more tags there are, or folding them away again.
+    private func foldButton(hidden: Int) -> some View {
+        Button {
+            withAnimation(.snappy) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Text(expanded ? L10n.text("Show Less") : L10n.text("Show %@ More", String(hidden)))
+                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.secondary).modifier(ArtworkTagPill(color: .secondary))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("tags.fold")
+    }
+}
+
+/// How a long tag list folds: only when it hides a fair number of tags, never just one or two.
+struct ArtworkTagFold: Equatable {
+    static let slack = 4
+    let count: Int
+    let limit: Int?
+    var folds: Bool { limit.map { count > $0 + Self.slack } ?? false }
+    var shown: Int { folds ? limit ?? count : count }
+    var hidden: Int { count - shown }
 }
 
 private struct ArtworkTagCloudItem: View {

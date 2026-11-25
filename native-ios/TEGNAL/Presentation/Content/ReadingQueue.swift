@@ -29,7 +29,8 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// Up Next for comics, like a music queue: works held and carried down, or added from a menu,
-/// wait here in order. A work leaves once it is read to its last page or removed.
+/// wait here in order. A work read to its last page stays while it is open, and leaves once the
+/// reader closes it or moves on to another work; removing it takes it away at once.
 @MainActor @Observable final class ReadingQueue {
     static let key = "manga.readingQueue"
     private(set) var items: [ReadingQueueItem] = []
@@ -37,6 +38,8 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     private(set) var arrivals = 0
     /// The work being carried to the drop panel, and where the finger is.
     private(set) var carried: ReadingQueueItem?
+    /// Works read to their last page that are still open in the reader.
+    private(set) var readThrough: Set<Int64> = []
     private(set) var carryLocation: CGPoint = .zero
     private(set) var isOverDropZone = false
     @ObservationIgnored private(set) var carriedCover: UIImage?
@@ -65,6 +68,7 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     func remove(_ id: Int64) {
         guard contains(id) else { return }
         items.removeAll { $0.id == id }
+        readThrough.remove(id)
         try? FileManager.default.removeItem(at: coverURL(id))
         save()
     }
@@ -74,11 +78,21 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     }
     func clear() {
         items.removeAll()
+        readThrough.removeAll()
         try? FileManager.default.removeItem(at: covers)
         save()
     }
-    /// A work read to its last page has been read.
-    func finished(_ id: Int64) { remove(id) }
+    /// A work read to its last page has been read. It stays in the list while it is open, so the
+    /// list and the reader's Up Next bar keep their place until the reader leaves it.
+    func finished(_ id: Int64) {
+        guard contains(id) else { return }
+        readThrough.insert(id)
+    }
+    /// The reader closed the work or moved on: a work it read to the end leaves the list now.
+    func left(_ id: Int64) {
+        guard readThrough.contains(id) else { return }
+        remove(id)
+    }
 
     /// The works from the given one to the end, in the order the reader pages through them.
     func sequence(from id: Int64) -> [Int64] {
@@ -527,6 +541,9 @@ struct ReadingQueueView: View {
     @Environment(\.dismiss) private var dismiss
     let read: (Int64) -> Void
     @State private var confirmingClear = false
+    /// Works in the list that are in the library, read when the list opens and after each change.
+    @State private var saved: Set<Int64> = []
+    @State private var saveFeedback: WorkSaveFeedback?
     private var queue: ReadingQueue { env.readingQueue }
 
     var body: some View {
@@ -539,14 +556,17 @@ struct ReadingQueueView: View {
                     List {
                         Section {
                             ForEach(queue.items) { item in
-                                Button { read(item.id) } label: { row(item) }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("readingQueue.item.\(item.id)")
+                                HStack(spacing: 8) {
+                                    Button { read(item.id) } label: { row(item) }
+                                        .buttonStyle(.plain)
+                                        .accessibilityIdentifier("readingQueue.item.\(item.id)")
+                                    saveButton(item)
+                                }
                             }
                             .onMove { queue.move(fromOffsets: $0, toOffset: $1) }
                             .onDelete { offsets in offsets.map { queue.items[$0].id }.forEach(queue.remove) }
                         } footer: {
-                            Text(L10n.text("A work leaves the list once you read it to the last page."))
+                            Text(L10n.text("A work read to the last page leaves the list when you close it or move on to the next work."))
                         }
                     }
                     .listStyle(.insetGrouped)
@@ -567,7 +587,34 @@ struct ReadingQueueView: View {
             .confirmationDialog(L10n.text("Delete All"), isPresented: $confirmingClear, titleVisibility: .hidden) {
                 Button(L10n.text("Delete All"), role: .destructive) { queue.clear() }
             }
+            .workSaveFeedback($saveFeedback, identifier: "readingQueue.toast")
         }
+        .task(id: queue.items.map(\.id)) { readSaved() }
+    }
+
+    /// Saves the work to the library or takes it out, as holding a work does elsewhere.
+    private func saveButton(_ item: ReadingQueueItem) -> some View {
+        let isSaved = saved.contains(item.id)
+        return Button {
+            saveFeedback = .perform(galleryID: item.id) {
+                try ContentBookmarkAction.toggle(id: item.id, gallery: nil, env: env, site: item.site ?? ComicSites.active, known: item)
+            }
+            readSaved()
+        } label: {
+            Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(isSaved ? Color.yellow : Color.secondary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 40, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(WorkSaveResult.actionTitle(saved: isSaved, mode: .comics))
+        .accessibilityIdentifier("readingQueue.save.\(item.id)")
+    }
+
+    private func readSaved() {
+        saved = Set(queue.items.map(\.id).filter { (try? env.database.getWork(galleryId: $0)) != nil })
     }
 
     private func row(_ item: ReadingQueueItem) -> some View {

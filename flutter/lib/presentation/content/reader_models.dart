@@ -244,7 +244,8 @@ enum ReaderResumeBehavior {
       values.where((behavior) => behavior.name == defaults.string(ReaderSettingKeys.resumeBehavior)).firstOrNull ?? ask;
 
   ReaderOpening opening({required int initial, required int saved, required bool resumesProgress}) {
-    if (!resumesProgress || initial > 1 || saved <= 0) return ReaderOpening.page(math.max(1, initial));
+    // Only the first page read is nothing to continue from, so it opens without asking.
+    if (!resumesProgress || initial > 1 || saved <= 1) return ReaderOpening.page(math.max(1, initial));
     return switch (this) {
       ask => ReaderOpening.confirmation(saved),
       continueReading => ReaderOpening.page(saved),

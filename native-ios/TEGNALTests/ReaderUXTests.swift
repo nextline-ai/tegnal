@@ -413,6 +413,15 @@ final class ReaderUXTests: XCTestCase {
         XCTAssertEqual(MangaThumbnailOpening.stored(in: restored).route(for: 12345, context: context), .discoveredReader(12345, 1, context))
     }
 
+    func testALongTagListFoldsOnlyWhenItHidesSeveralTags() {
+        XCTAssertFalse(ArtworkTagFold(count: 40, limit: nil).folds)
+        XCTAssertFalse(ArtworkTagFold(count: 20, limit: 16).folds, "Hiding four or fewer is not worth a button")
+        let fold = ArtworkTagFold(count: 21, limit: 16)
+        XCTAssertTrue(fold.folds)
+        XCTAssertEqual(fold.shown, 16)
+        XCTAssertEqual(fold.hidden, 5)
+    }
+
     func testReaderResumeChoicesPreserveExplicitPagesAndDefaultToConfirmation() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "reader-resume-\(UUID().uuidString)"))
         XCTAssertEqual(ReaderResumeBehavior.stored(in: defaults), .ask)
@@ -424,7 +433,8 @@ final class ReaderUXTests: XCTestCase {
             XCTAssertEqual(behavior.opening(initial: 1, saved: 0, resumesProgress: true), .page(1))
         }
         XCTAssertEqual(ReaderResumeBehavior.ask.opening(initial: 1, saved: 20, resumesProgress: true), .confirmation(20))
-        XCTAssertEqual(ReaderResumeBehavior.ask.opening(initial: 1, saved: 1, resumesProgress: true), .confirmation(1))
+        XCTAssertEqual(ReaderResumeBehavior.ask.opening(initial: 1, saved: 1, resumesProgress: true), .page(1), "Only the first page read is nothing to continue from")
+        XCTAssertEqual(ReaderResumeBehavior.ask.opening(initial: 1, saved: 2, resumesProgress: true), .confirmation(2))
         XCTAssertEqual(ReaderResumeBehavior.continueReading.opening(initial: 1, saved: 20, resumesProgress: true), .page(20))
         XCTAssertEqual(ReaderResumeBehavior.fromBeginning.opening(initial: 1, saved: 20, resumesProgress: true), .page(1))
         let pending = ReaderOpening.confirmation(20)
@@ -1726,8 +1736,15 @@ private actor ReaderTurnSource: ContentProviding {
         XCTAssertEqual(ReadingQueue(defaults: defaults, covers: covers).items.map(\.id), [3, 1, 2], "The order survives a relaunch")
 
         queue.finished(1)
-        XCTAssertEqual(queue.items.map(\.id), [3, 2])
+        XCTAssertEqual(queue.items.map(\.id), [3, 1, 2], "A work read to the end stays while it is open")
+        queue.left(2)
+        XCTAssertEqual(queue.items.map(\.id), [3, 1, 2], "Leaving a work not read to the end keeps it")
+        queue.left(1)
+        XCTAssertEqual(queue.items.map(\.id), [3, 2], "Leaving it takes it out")
         XCTAssertNil(queue.cover(1))
+        queue.left(1)
+        queue.finished(9)
+        XCTAssertTrue(queue.readThrough.isEmpty, "A work not in the list is never marked")
         queue.clear()
         XCTAssertNil(defaults.data(forKey: ReadingQueue.key))
     }

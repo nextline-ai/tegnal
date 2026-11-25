@@ -110,7 +110,6 @@
  "A step outside your usual taste, by way of %@.": "%@から広がる、いつもの好みの少し外側です。",
  "A streak starts today. Come back tomorrow to keep it going.": "今日から連続学習が始まります。明日も続けましょう。",
  "A thread in your favorites": "お気に入りに共通するもの",
- "A work leaves the list once you read it to the last page.": "最後のページまで読んだ作品はリストから外れます。",
  "A work saved in more than one folder stays in one of them; no work leaves the library. Tap a folder to keep the work there instead, or skip it. Folders kept with website favorites and smart folders are left as they are.": "複数のフォルダに保存された作品を1つのフォルダだけに残します。ライブラリから消える作品はありません。別のフォルダに残すにはそのフォルダをタップし、スキップもできます。ウェブサイトのお気に入りと同期するフォルダとスマートフォルダはそのままです。",
  "AI": "AI翻訳",
  "AI Translation (Beta)": "AI翻訳（ベータ）",
@@ -2620,5 +2619,9 @@
  "lab.restart.note": "すべてのカードを刻みました。最初からやり直せます。そのときジェムは1/4です。",
  "lab.restart.round": "%@周目 · ジェム1/4",
  "lab.restart.2d.note": "すべてのレッスンを終えました。最初からやり直せます。その場合、ジェムは1/4になります。",
- "lab.restart.2d.message": "レッスンの道が最初のレッスンに戻ります。これまでのジェム・経験値・バッジ・タグの学習記録はそのままで、やり直し中はレッスン・星3つ・セクションのジェムが1/4になります。"
+ "lab.restart.2d.message": "レッスンの道が最初のレッスンに戻ります。これまでのジェム・経験値・バッジ・タグの学習記録はそのままで、やり直し中はレッスン・星3つ・セクションのジェムが1/4になります。",
+ "A work read to the last page leaves the list when you close it or move on to the next work.": "最後のページまで読んだ作品は、閉じるか次の作品に進むとリストから外れます。",
+ "Show %@ More": "さらに%@件を表示",
+ "Show Less": "折りたたむ",
+ "notice.open": "開く"
 }
