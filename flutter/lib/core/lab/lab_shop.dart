@@ -6,6 +6,7 @@ import 'package:pointycastle/export.dart';
 
 import '../addons/addon_market.dart';
 import '../addons/addon_models.dart';
+import '../chat/chat_models.dart' show ChatBot;
 import 'lab_course.dart';
 
 // The shop list, read from TEGNAL's server. Ported from `LabShop.swift`; format in `docs/features/live-shop.md`.
@@ -245,13 +246,14 @@ class LabShopItem {
     this.addon,
     this.home,
     this.count,
+    this.bot,
     this.color,
     this.detail,
     this.image,
   });
 
   /// The kinds of goods this app knows how to deliver, and the newest item fields it reads.
-  static const kinds = {'course', 'feature', 'addon', 'home', 'ticket'};
+  static const kinds = {'course', 'feature', 'addon', 'home', 'ticket', 'chatbot'};
   static const fieldsVersion = 1;
 
   /// The courses in the app that the shop sells, by course id, with the item that sells each.
@@ -259,7 +261,7 @@ class LabShopItem {
 
   final String id;
 
-  /// `course`, `feature`, `addon`, `home` or `ticket`.
+  /// `course`, `feature`, `addon`, `home`, `ticket` or `chatbot`.
   final String kind;
 
   /// The version of the item's fields. One newer than the app's asks for an update.
@@ -295,6 +297,9 @@ class LabShopItem {
   /// `ticket`: tickets one purchase brings.
   final int? count;
 
+  /// `chatbot`: the AI chatbot it opens, by bot id (the bot's `product` names this item; `docs/features/chatbots.md` §5).
+  final String? bot;
+
   /// The card's colour, six hexadecimal digits. Null: the colour of its kind (`LabShopStyle`).
   final String? color;
 
@@ -319,6 +324,7 @@ class LabShopItem {
       'addon' => addon?.valid ?? false,
       'home' => home?.valid ?? false,
       'ticket' => (count ?? 0) > 0,
+      'chatbot' => bot != null && ChatBot.validID(bot!),
       _ => false,
     };
   }
@@ -344,6 +350,7 @@ class LabShopItem {
     addon: addon,
     home: home,
     count: count ?? this.count,
+    bot: bot,
     color: color,
     detail: detail,
     image: image,
@@ -391,6 +398,7 @@ class LabShopItem {
       addon: LabShopAddon.parse(json['addon']),
       home: LabShopHome.parse(json['home']),
       count: read<int>('count'),
+      bot: read<String>('bot'),
       color: switch (read<String>('color')) {
         final hex? when LabShopHome.hex(hex) != null => hex,
         _ => null,

@@ -583,6 +583,12 @@ public final class AppEnvironment: @unchecked Sendable {
         return query
     }
 
+    /// AI 챗봇 (beta): made the first time the chatbots open.
+    @MainActor var chat: ChatStore {
+        if let chatStorage { return chatStorage }
+        let value = ChatStore.live(); chatStorage = value; return value
+    }
+    @ObservationIgnored private var chatStorage: ChatStore?
     @MainActor var sync: LibraryCloudSync { syncStorage ?? makeSync() }
     @ObservationIgnored private var syncStorage: LibraryCloudSync?
     @MainActor private func makeSync() -> LibraryCloudSync {

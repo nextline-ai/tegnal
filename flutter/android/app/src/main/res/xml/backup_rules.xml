@@ -7,4 +7,6 @@
     <exclude domain="file" path="drive-sync/" />
     <!-- Automatic backups keep their own copies; the 25 MB quota is not spent on them. -->
     <exclude domain="file" path="Backups/" />
+    <!-- AI chatbot conversations stay on this device only. -->
+    <exclude domain="file" path="Chat/" />
 </full-backup-content>
