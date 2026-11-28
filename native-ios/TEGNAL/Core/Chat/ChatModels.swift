@@ -103,13 +103,25 @@ struct ChatBot: Codable, Equatable, Identifiable, Sendable {
     var images: [ChatBotImage] = []
     /// What `{{user}}` becomes when the user has not set a name. Nil: `{{user}}` is left as written.
     var userName: String?
+    // §8 (dock, novel mode, model choice, continue)
+    /// How answers are shown by default: `chat` (bubbles) or `novel` (full-width prose). The user may switch per bot.
+    var view: ChatView = .chat
+    /// What "이어서 쓰기" sends after an answer cut off by its length limit. Nil or empty: only the note shows.
+    var continueText: String?
+    /// The models and reasoning levels the user may pick from (§8.4). Empty when the server sent none.
+    var models: [String] = []
+    var efforts: [String] = []
+    /// Estimated credits per message for each pick (§8.7, §9.1).
+    var options: ChatBotOptions?
 
     init(id: String, revision: Int = 0, safe: Bool = true, order: Double = 0, name: ChatText, summary: ChatText? = nil, greeting: ChatText? = nil, avatar: String? = nil,
          color: String? = nil, product: String? = nil, minBuild: MinBuild? = nil, capabilities: [String] = [],
-         description: ChatText? = nil, hashtags: [String] = [], starts: [ChatStart] = [], images: [ChatBotImage] = [], userName: String? = nil) {
+         description: ChatText? = nil, hashtags: [String] = [], starts: [ChatStart] = [], images: [ChatBotImage] = [], userName: String? = nil,
+         view: ChatView = .chat, continueText: String? = nil, models: [String] = [], efforts: [String] = [], options: ChatBotOptions? = nil) {
         self.id = id; self.revision = revision; self.safe = safe; self.order = order; self.name = name; self.summary = summary; self.greeting = greeting
         self.avatar = avatar; self.color = color; self.product = product; self.minBuild = minBuild; self.capabilities = capabilities
         self.description = description; self.hashtags = hashtags; self.starts = starts; self.images = images; self.userName = userName
+        self.view = view; self.continueText = continueText; self.models = models; self.efforts = efforts; self.options = options
     }
 
     /// Lenient: optional fields that are malformed are dropped; `id` and `name` must be there.
@@ -133,7 +145,20 @@ struct ChatBot: Codable, Equatable, Identifiable, Sendable {
         starts = ChatLossy.array(c, .starts)
         images = ChatLossy.array(c, .images)
         userName = (try? c.decodeIfPresent(String.self, forKey: .userName)).flatMap { $0 }.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        view = (try? c.decodeIfPresent(ChatView.self, forKey: .view)).flatMap { $0 } ?? .chat
+        continueText = (try? c.decodeIfPresent(String.self, forKey: .continueText)).flatMap { $0 }.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : String($0.prefix(200)) }
+        models = ((try? c.decodeIfPresent([String].self, forKey: .models)) ?? nil)?.filter { !$0.isEmpty } ?? []
+        efforts = ((try? c.decodeIfPresent([String].self, forKey: .efforts)) ?? nil)?.filter { !$0.isEmpty } ?? []
+        options = try? c.decodeIfPresent(ChatBotOptions.self, forKey: .options)
     }
+
+    /// The models to pick from: the priced list, else the plain list.
+    var modelChoices: [String] { options.map { $0.models.map(\.id) }.flatMap { $0.isEmpty ? nil : $0 } ?? models }
+    var effortChoices: [String] { options.map { $0.efforts.map(\.id) }.flatMap { $0.isEmpty ? nil : $0 } ?? efforts }
+    /// Something to choose: the model and reasoning item shows (§8.7).
+    var offersChoice: Bool { modelChoices.count > 1 || effortChoices.count > 1 }
+    var defaultModel: String? { options?.defaultChoice?.model ?? modelChoices.first }
+    var defaultEffort: String? { options?.defaultChoice?.effort ?? effortChoices.first }
 
     /// The start with this id, else the first (as the server picks).
     func start(_ id: String?) -> ChatStart? { starts.first { $0.id == id } ?? starts.first }
@@ -179,6 +204,164 @@ struct ChatBotImage: Codable, Equatable, Sendable {
         if url.host == "fixture.invalid" { return url }
         #endif
         return url.scheme == "https" ? url : nil
+    }
+}
+
+/// How a bot's answers are drawn (§8.3).
+enum ChatView: String, Codable, Sendable, CaseIterable {
+    case chat, novel
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = ChatView(rawValue: raw) ?? .chat
+    }
+}
+
+/// `options` of a bot in `/v1/bots` (§8.7, §9.1): each model and reasoning level with its estimated credits, the default
+/// pair, and `costs[model][effort]` for every pair. A pair's value is read from `costs` only: it cannot be worked out from
+/// the two lists.
+struct ChatBotOptions: Codable, Equatable, Sendable {
+    struct Choice: Codable, Equatable, Sendable { var id: String; var cost: Int? }
+    struct Default: Codable, Equatable, Sendable { var model: String; var effort: String; var cost: Int? }
+    var models: [Choice]
+    var efforts: [Choice]
+    var defaultChoice: Default?
+    var costs: [String: [String: Int]]
+
+    enum CodingKeys: String, CodingKey { case models, efforts, defaultChoice = "default", costs }
+
+    init(models: [Choice] = [], efforts: [Choice] = [], defaultChoice: Default? = nil, costs: [String: [String: Int]] = [:]) {
+        self.models = models; self.efforts = efforts; self.defaultChoice = defaultChoice; self.costs = costs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        models = ChatLossy.array(c, .models)
+        efforts = ChatLossy.array(c, .efforts)
+        defaultChoice = try? c.decodeIfPresent(Default.self, forKey: .defaultChoice)
+        // A pair whose value is not a whole number is left out (unknown), not the whole table.
+        var table: [String: [String: Int]] = [:]
+        if let raw = try? c.decodeIfPresent([String: [String: ChatJSON]].self, forKey: .costs) {
+            for (model, row) in raw {
+                var values: [String: Int] = [:]
+                for (effort, value) in row { if case .number(let n) = value, n >= 0, n.rounded() == n { values[effort] = Int(n) } }
+                if !values.isEmpty { table[model] = values }
+            }
+        }
+        costs = table
+    }
+
+    /// Estimated credits for one message with this pair. Nil when the table does not say (shown as unknown).
+    func cost(model: String, effort: String) -> Int? {
+        if let value = costs[model]?[effort] { return value }
+        if let d = defaultChoice, d.model == model, d.effort == effort { return d.cost }
+        return nil
+    }
+}
+
+/// Credits (§9.1, §10.1): 1 credit = $0.0001. `weekly` is this week's allowance, `weeklyLeft` what is left of it (it does
+/// not carry over), `bonus` what coupons gave (spent after the week's credits, earliest-expiring first). `resetsAt` is when
+/// the week starts again; `bonusExpiresAt` when the earliest bonus runs out (nil without a bonus).
+/// Reads the earlier daily shape too (`daily`, `dailyLeft`), so an older server still shows its numbers.
+struct ChatCredits: Codable, Equatable, Sendable {
+    var weekly: Int
+    var weeklyLeft: Int
+    var bonus: Int
+    var resetsAt: Date?
+    var bonusExpiresAt: Date?
+
+    init(weekly: Int, weeklyLeft: Int, bonus: Int = 0, resetsAt: Date? = nil, bonusExpiresAt: Date? = nil) {
+        self.weekly = weekly; self.weeklyLeft = weeklyLeft; self.bonus = bonus; self.resetsAt = resetsAt; self.bonusExpiresAt = bonusExpiresAt
+    }
+
+    enum CodingKeys: String, CodingKey { case weekly, weeklyLeft, bonus, resetsAt, bonusExpiresAt, daily, dailyLeft }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func int(_ key: CodingKeys) -> Int? { (try? c.decodeIfPresent(Int.self, forKey: key)).flatMap { $0 } }
+        weekly = max(0, int(.weekly) ?? int(.daily) ?? 0)
+        weeklyLeft = max(0, int(.weeklyLeft) ?? int(.dailyLeft) ?? 0)
+        bonus = max(0, int(.bonus) ?? 0)
+        resetsAt = (try? c.decodeIfPresent(String.self, forKey: .resetsAt)).flatMap { $0 }.flatMap(ChatDate.parse)
+        bonusExpiresAt = (try? c.decodeIfPresent(String.self, forKey: .bonusExpiresAt)).flatMap { $0 }.flatMap(ChatDate.parse)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(weekly, forKey: .weekly); try c.encode(weeklyLeft, forKey: .weeklyLeft); try c.encode(bonus, forKey: .bonus)
+        try c.encodeIfPresent(resetsAt.map(ChatDate.format), forKey: .resetsAt)
+        try c.encodeIfPresent(bonusExpiresAt.map(ChatDate.format), forKey: .bonusExpiresAt)
+    }
+
+    /// What can be spent now: the week's credits first, then the bonus.
+    var left: Int { weeklyLeft + bonus }
+}
+
+/// ISO 8601 times on the wire (`2026-12-06T15:00:00Z`, fractions allowed).
+enum ChatDate {
+    static func parse(_ text: String) -> Date? {
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: text) { return date }
+        let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: text)
+    }
+    static func format(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+}
+
+/// Model names as the app shows them (§8.4): `claude-sonnet-5-5` → "Sonnet 5.5" with a word for what it is good at.
+/// An id that does not read that way is shown as it is.
+enum ChatModelName {
+    static func name(_ id: String) -> String {
+        let parts = id.split(separator: "-").map(String.init)
+        guard parts.count >= 3, parts[0] == "claude", let family = parts.dropFirst().first(where: { Int($0) == nil }),
+              ["haiku", "sonnet", "opus"].contains(family) else { return id }
+        let numbers = parts.filter { Int($0) != nil && $0.count <= 2 }
+        guard !numbers.isEmpty else { return id }
+        return family.prefix(1).uppercased() + family.dropFirst() + " " + numbers.prefix(2).joined(separator: ".")
+    }
+    /// 빠름 · 균형 · 정교, or nil for a model the app does not know.
+    static func trait(_ id: String) -> String? {
+        for family in ["haiku", "sonnet", "opus"] where id.contains(family) && name(id) != id { return L10n.text("chat.model.\(family)") }
+        return nil
+    }
+    static func full(_ id: String) -> String { trait(id).map { name(id) + " · " + $0 } ?? name(id) }
+    static func effort(_ id: String) -> String {
+        ["low", "medium", "high"].contains(id) ? L10n.text("chat.effort.\(id)") : id
+    }
+}
+
+/// Novel mode's dialogue colouring (§8.3): text inside "…", “…”, 「…」 and 『…』 (the marks included) is dialogue, the rest
+/// narration. Quotes nest; a closing mark with nothing open stays narration. A quote still open at the end is dialogue to
+/// the end, so while an answer streams nothing already shown ever changes colour. A blank line ends any open quote.
+enum ChatNovel {
+    struct Segment: Equatable, Sendable { var text: String; var dialogue: Bool }
+    private static let pairs: [Character: Character] = ["\"": "\"", "“": "”", "「": "」", "『": "』"]
+
+    /// For each character: true inside a quote.
+    static func flags(_ text: String) -> [Bool] {
+        var stack: [Character] = []
+        var flags: [Bool] = []
+        flags.reserveCapacity(text.count)
+        var previous: Character?
+        for ch in text {
+            if ch == "\n", previous == "\n" { stack.removeAll() }
+            if let top = stack.last, ch == pairs[top]! {
+                flags.append(true); stack.removeLast()
+            } else if pairs[ch] != nil {
+                stack.append(ch); flags.append(true)
+            } else {
+                flags.append(!stack.isEmpty)
+            }
+            previous = ch
+        }
+        return flags
+    }
+
+    static func segments(_ text: String) -> [Segment] {
+        var out: [Segment] = []
+        for (ch, dialogue) in zip(text, flags(text)) {
+            if out.last?.dialogue == dialogue { out[out.count - 1].text.append(ch) } else { out.append(Segment(text: String(ch), dialogue: dialogue)) }
+        }
+        return out
     }
 }
 
@@ -229,15 +412,17 @@ struct ChatBotList: Codable, Equatable, Sendable {
     enum Access: String, Codable, Sendable { case code, open, closed }
 
     var access: Access
-    /// This device entered the invite code: unsafe (tester) bots are listed.
+    /// This device entered a tier code that is still in the settings: unsafe (tester) bots are listed.
     var unlocked: Bool
-    var dailyLimit: Int
-    var remaining: Int
+    /// The tier code's label (§8.5, §9.2), or "" without one.
+    var tier: String
+    /// Today's credits and the bonus (§9.1). Nil when the server sent none.
+    var credits: ChatCredits?
     var notice: ChatText?
     var bots: [ChatBot]
 
-    init(access: Access, unlocked: Bool = false, dailyLimit: Int, remaining: Int, notice: ChatText? = nil, bots: [ChatBot]) {
-        self.access = access; self.unlocked = unlocked; self.dailyLimit = dailyLimit; self.remaining = remaining; self.notice = notice; self.bots = bots
+    init(access: Access, unlocked: Bool = false, tier: String = "", credits: ChatCredits? = nil, notice: ChatText? = nil, bots: [ChatBot]) {
+        self.access = access; self.unlocked = unlocked; self.tier = tier; self.credits = credits; self.notice = notice; self.bots = bots
     }
 
     /// A bot not shaped like one is left out rather than hiding the list; an unknown access reads as closed.
@@ -249,8 +434,8 @@ struct ChatBotList: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         access = (try? c.decode(Access.self, forKey: .access)) ?? .closed
         unlocked = (try? c.decodeIfPresent(Bool.self, forKey: .unlocked)) ?? false
-        dailyLimit = (try? c.decodeIfPresent(Int.self, forKey: .dailyLimit)) ?? 0
-        remaining = (try? c.decodeIfPresent(Int.self, forKey: .remaining)) ?? 0
+        tier = ((try? c.decodeIfPresent(String.self, forKey: .tier)) ?? nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        credits = try? c.decodeIfPresent(ChatCredits.self, forKey: .credits)
         notice = try? c.decodeIfPresent(ChatText.self, forKey: .notice)
         var seen = Set<String>()
         bots = ((try? c.decode([Lossy].self, forKey: .bots)) ?? []).compactMap(\.bot).filter { seen.insert($0.id).inserted }
@@ -296,6 +481,11 @@ struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     var start: String?
     /// User only: the line the app wrote when an exercise from an earlier answer finished (shown as a note, not a bubble).
     var note: Bool?
+    /// Assistant only: the credits this answer cost (§9.1 `done.cost`).
+    var cost: Int?
+
+    /// Ended by its length limit (§8.6): "이어서 쓰기" may follow.
+    var cut: Bool { stop == "max_tokens" }
 
     var refused: Bool { stop == "refusal" }
 }
@@ -316,6 +506,9 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
     var start: String?
     /// §7.2: the user's name (at most 40 characters), when there is one.
     var user: String?
+    /// §8.4: the model and reasoning level picked, when the user picked one.
+    var model: String?
+    var effort: String?
     var messages: [Message]
 
     static let maximumBytes = 64 * 1024
@@ -326,7 +519,7 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
     /// user message with text (the server does the same with its own window); the start's opening message (§7.2) stays
     /// in front while nothing after it had to be dropped. Assistant text has `{{user}}` filled in. Nil when nothing can
     /// be sent.
-    static func make(bot: String, locale: String, start: String? = nil, user: String? = nil, history: [ChatMessage]) -> ChatWireRequest? {
+    static func make(bot: String, locale: String, start: String? = nil, user: String? = nil, model: String? = nil, effort: String? = nil, history: [ChatMessage]) -> ChatWireRequest? {
         let user = user.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatUserName.maximumLength)) }.flatMap { $0.isEmpty ? nil : $0 }
         let all = history.map { message -> Message in
             switch message.role {
@@ -347,11 +540,11 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
             guard first < all.count else { break }
             var messages = Array(all[first...])
             if first == 1, let opening {
-                let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, messages: [opening] + messages)
+                let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, messages: [opening] + messages)
                 if fits(request) { return request }
             }
             messages[0].results = nil
-            let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, messages: messages)
+            let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, messages: messages)
             if fits(request) { return request }
             first += 1
         }
@@ -364,7 +557,8 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
 enum ChatEvent: Equatable, Sendable {
     case text(String)
     case tool(name: String, input: ChatJSON)
-    case done(remaining: Int?, stop: String?)
+    /// `cost`: the credits this answer took; `credits`: what is left after it (§9.1).
+    case done(stop: String?, cost: Int?, credits: ChatCredits?)
     case error(String)
 
     /// Nil for an event this app does not know, or one whose data is not shaped as expected: it is skipped.
@@ -380,9 +574,18 @@ enum ChatEvent: Equatable, Sendable {
             guard let body = try? JSONDecoder().decode(Body.self, from: data) else { return nil }
             self = .tool(name: body.name, input: body.input)
         case "done":
-            struct Body: Decodable { var remaining: Int?; var stop: String? }
+            struct Body: Decodable {
+                var stop: String?; var cost: Int?; var credits: ChatCredits?
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    stop = try? c.decodeIfPresent(String.self, forKey: .stop)
+                    cost = (try? c.decodeIfPresent(Int.self, forKey: .cost)).flatMap { $0 }.map { max(0, $0) }
+                    credits = try? c.decodeIfPresent(ChatCredits.self, forKey: .credits)
+                }
+                enum CodingKeys: String, CodingKey { case stop, cost, credits }
+            }
             let body = try? JSONDecoder().decode(Body.self, from: data)
-            self = .done(remaining: body?.remaining, stop: body?.stop)
+            self = .done(stop: body?.stop, cost: body?.cost, credits: body?.credits)
         case "error":
             struct Body: Decodable { var error: String }
             self = .error((try? JSONDecoder().decode(Body.self, from: data))?.error ?? "upstream")
@@ -394,20 +597,24 @@ enum ChatEvent: Equatable, Sendable {
 // MARK: - Errors (§3)
 
 enum ChatError: Error, Equatable, LocalizedError, Sendable {
-    /// 403 `code` from `/v1/redeem`: the invite code is wrong.
+    /// 403 `code` from `/v1/redeem`: no such code.
     case badCode
+    /// 403 `expired`: the coupon's date has passed.
+    case expired
+    /// 403 `used`: this device already used that coupon.
+    case used
     /// 403 `code` from `/v1/chat`: a tester bot, and this device has not entered the code (or it was withdrawn).
     case needsCode
     /// 403 `closed`: the beta is closed for now.
     case closed
-    /// 403 `full`: no more devices can join.
+    /// 403 `full`: no more devices can join that tier, or the coupon has run out.
     case full
     /// 429 `rate`: too many wrong codes.
     case rate
     /// 401 `token`: this device must join again.
     case token
-    /// 429 `daily`: today's messages are used up.
-    case daily
+    /// 429 `credits` (§9.1): fewer credits left than this message is expected to cost.
+    case credits
     /// 429 `budget`: this month's budget is used up.
     case budget
     /// 404 `bot`: the bot is gone.
@@ -426,7 +633,9 @@ enum ChatError: Error, Equatable, LocalizedError, Sendable {
         case "full": return .full
         case "rate": return .rate
         case "token": return .token
-        case "daily": return .daily
+        case "expired": return .expired
+        case "used": return .used
+        case "credits", "daily": return .credits
         case "budget": return .budget
         case "bot": return .bot
         case "request": return .request
@@ -443,7 +652,9 @@ enum ChatError: Error, Equatable, LocalizedError, Sendable {
         case .full: return L10n.text("chat.error.full")
         case .rate: return L10n.text("chat.error.rate")
         case .token: return L10n.text("chat.error.token")
-        case .daily: return L10n.text("chat.error.daily")
+        case .credits: return L10n.text("chat.error.credits")
+        case .expired: return L10n.text("chat.error.expired")
+        case .used: return L10n.text("chat.error.used")
         case .budget: return L10n.text("chat.error.budget")
         case .bot: return L10n.text("chat.error.bot")
         case .request: return L10n.text("chat.error.request")

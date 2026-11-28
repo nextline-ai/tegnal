@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/chat/chat_models.dart';
 import '../../core/support/l10n.dart';
@@ -417,4 +418,19 @@ class ChatSelectable extends StatelessWidget {
         CupertinoAdaptiveTextSelectionToolbar.buttonItems(anchors: state.contextMenuAnchors, buttonItems: state.contextMenuButtonItems),
     child: child,
   );
+}
+
+/// At most this many characters (grapheme clusters, as Swift counts them).
+class ChatLengthLimit extends TextInputFormatter {
+  ChatLengthLimit(this.maximum);
+  final int maximum;
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue old, TextEditingValue value) {
+    if (value.text.characters.length <= maximum) return value;
+    final text = value.text.characters.take(maximum).toString();
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
 }

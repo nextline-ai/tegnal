@@ -11,8 +11,24 @@ import 'tegnal_theme.dart';
 
 /// One row of a [showContextMenu]. A row with [children] opens them as a submenu.
 class ContextMenuAction {
-  const ContextMenuAction({required this.title, this.icon, this.symbol, this.onSelected, this.destructive = false, this.checked = false, this.children});
+  const ContextMenuAction({
+    required this.title,
+    this.icon,
+    this.symbol,
+    this.onSelected,
+    this.destructive = false,
+    this.checked = false,
+    this.children,
+    this.subtitle,
+    this.startsSection = false,
+  });
   final String title;
+
+  /// A second, quieter line under the title, as a menu `Button` with two `Text`s shows (the current value).
+  final String? subtitle;
+
+  /// A section divider goes above this row, as between `Section`s of a SwiftUI `Menu`.
+  final bool startsSection;
   final IconData? icon;
 
   /// A drawn symbol for SF Symbols without a Cupertino icon.
@@ -46,11 +62,23 @@ Future<void> showContextMenu(
 
 /// A toolbar `Menu` of actions: the same glass panel, growing out of its button without
 /// lifting anything or dimming the screen.
-Future<void> showActionMenu(BuildContext context, {required Rect anchor, required List<ContextMenuAction> actions}) =>
-    Navigator.of(context, rootNavigator: true).push(_ActionMenuRoute(anchor: anchor, actions: actions));
+///
+/// [iconTint] colours the rows' symbols, as a SwiftUI `Menu` under `.tint` draws them.
+Future<void> showActionMenu(BuildContext context, {required Rect anchor, required List<ContextMenuAction> actions, Color? iconTint}) =>
+    Navigator.of(context, rootNavigator: true).push(_ActionMenuRoute(anchor: anchor, actions: actions, iconTint: iconTint));
+
+/// The tint of a menu's symbols, when its screen sets one.
+class _MenuTint extends InheritedWidget {
+  const _MenuTint({required this.color, required super.child});
+  final Color? color;
+  static Color? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_MenuTint>()?.color;
+  @override
+  bool updateShouldNotify(_MenuTint old) => old.color != color;
+}
 
 class _ActionMenuRoute extends PopupRoute<void> {
-  _ActionMenuRoute({required this.anchor, required this.actions});
+  _ActionMenuRoute({required this.anchor, required this.actions, this.iconTint});
+  final Color? iconTint;
   final Rect anchor;
   final List<ContextMenuAction> actions;
 
@@ -66,8 +94,10 @@ class _ActionMenuRoute extends PopupRoute<void> {
   Duration get reverseTransitionDuration => const Duration(milliseconds: 180);
 
   @override
-  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
-      _ActionMenuLayout(anchor: anchor, actions: actions, animation: animation);
+  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) => _MenuTint(
+    color: iconTint,
+    child: _ActionMenuLayout(anchor: anchor, actions: actions, animation: animation),
+  );
 }
 
 class _ActionMenuLayout extends StatefulWidget {
@@ -95,7 +125,8 @@ class _ActionMenuLayoutState extends State<_ActionMenuLayout> {
         textScaler: MediaQuery.textScalerOf(context),
         maxLines: 2,
       )..layout(maxWidth: _menuWidth - 63 - 40);
-      return painter.computeLineMetrics().length > 1 ? _rowHeight + 22 : _rowHeight;
+      final base = painter.computeLineMetrics().length > 1 ? _rowHeight + 22 : _rowHeight;
+      return base + (row.subtitle != null ? 22 : 0) + (row.startsSection ? _sectionGap : 0);
     }
 
     // The panel keeps inside the safe area and scrolls when its rows need more room than that.
@@ -155,6 +186,7 @@ const double _menuWidth = 250;
 const double _radius = 32;
 const double _gap = 17;
 const double _margin = 16;
+const double _sectionGap = 17;
 
 class _ContextMenuRoute extends PopupRoute<void> {
   _ContextMenuRoute({required this.anchor, required this.actions, required this.child, this.preview, this.previewSize, required this.lift});
@@ -344,14 +376,25 @@ class _MenuPanel extends StatelessWidget {
               child: Column(
                 children: [
                   for (final (index, row) in rows.indexed)
-                    _MenuRow(
-                      key: ValueKey('${hasHeader && index == 0}:$index:${row.title}'),
-                      action: row,
-                      style: style,
-                      height: extent(row),
-                      isHeader: hasHeader && index == 0,
-                      onTap: hasHeader && index == 0 ? onBack : () => onSelected(row),
-                    ),
+                    if (row.startsSection && index > 0) ...[
+                      Container(height: 0.5, margin: const EdgeInsets.fromLTRB(28, 8, 28, 8.5), color: TegnalColors.separator.resolveFrom(context)),
+                      _MenuRow(
+                        key: ValueKey('${hasHeader && index == 0}:$index:${row.title}'),
+                        action: row,
+                        style: style,
+                        height: extent(row) - _sectionGap,
+                        isHeader: hasHeader && index == 0,
+                        onTap: hasHeader && index == 0 ? onBack : () => onSelected(row),
+                      ),
+                    ] else
+                      _MenuRow(
+                        key: ValueKey('${hasHeader && index == 0}:$index:${row.title}'),
+                        action: row,
+                        style: style,
+                        height: extent(row) - (row.startsSection ? _sectionGap : 0),
+                        isHeader: hasHeader && index == 0,
+                        onTap: hasHeader && index == 0 ? onBack : () => onSelected(row),
+                      ),
                 ],
               ),
             ),
@@ -414,15 +457,28 @@ class _MenuRowState extends State<_MenuRow> {
                       ? Center(child: action.symbol!(color))
                       : icon == null
                       ? null
-                      : Center(child: Icon(icon, size: 21, color: color)),
+                      : Center(child: Icon(icon, size: 21, color: action.destructive || widget.isHeader ? color : _MenuTint.of(context) ?? color)),
                 ),
                 const SizedBox(width: 13),
                 Expanded(
-                  child: Text(
-                    action.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: widget.isHeader ? widget.style.copyWith(fontWeight: FontWeight.w600) : widget.style.copyWith(color: color),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        action.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: widget.isHeader ? widget.style.copyWith(fontWeight: FontWeight.w600) : widget.style.copyWith(color: color),
+                      ),
+                      if (action.subtitle case final subtitle? when !widget.isHeader)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: widget.style.copyWith(fontSize: 15, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                        ),
+                    ],
                   ),
                 ),
                 if (action.children != null && !widget.isHeader) Icon(CupertinoIcons.chevron_right, size: 15, color: label),
