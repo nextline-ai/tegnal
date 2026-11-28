@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../app/app_lock.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart';
 import '../../core/support/privacy_settings.dart';
 import '../design/grouped_form.dart';
 import 'settings_page.dart';
@@ -114,6 +117,25 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
         FormSection(
           rowColor: row,
           header: Text(L10n.text('Network')),
+          footer: Text(
+            L10n.text(
+              'Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.',
+            ),
+          ),
+          children: [
+            SettingsToggleRow(
+              title: L10n.text('Bypass Network Filtering'),
+              value: NetworkBypass.isOn,
+              onChanged: (value) {
+                _set(NetworkBypass.key, value);
+                unawaited(NetworkBypass.applyStored());
+              },
+            ),
+          ],
+        ),
+        settingsSectionGap,
+        FormSection(
+          rowColor: row,
           footer: Text(
             L10n.text(
               'Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS.',
