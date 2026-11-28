@@ -5,6 +5,8 @@ struct PrivacySecurityView: View {
     @SwiftUI.AppStorage(PrivacySettings.captureProtectionKey, store: ContentPreferences.defaults) private var captureProtection = false
     @SwiftUI.AppStorage(PrivacySettings.encryptedDNSKey, store: ContentPreferences.defaults) private var encryptedDNS = EncryptedDNS.off.rawValue
 
+    @SwiftUI.AppStorage(NetworkBypass.key, store: ContentPreferences.defaults) private var bypass = true
+
     var body: some View {
         Form {
             Section {
@@ -28,17 +30,24 @@ struct PrivacySecurityView: View {
                 }
             }
             Section {
+                Toggle(L10n.text("Bypass Network Filtering"), isOn: $bypass)
+                    .accessibilityIdentifier("privacy.networkBypass")
+            } header: {
+                Text(L10n.text("Network"))
+            } footer: {
+                Text(L10n.text("Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual."))
+            }
+            Section {
                 Picker(L10n.text("Encrypted DNS"), selection: $encryptedDNS) {
                     ForEach(EncryptedDNS.allCases) { Text($0.title).tag($0.rawValue) }
                 }.accessibilityIdentifier("privacy.encryptedDNS")
-            } header: {
-                Text(L10n.text("Network"))
             } footer: {
                 Text(L10n.text("Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS."))
             }
         }
         .navigationTitle(L10n.text("Privacy & Security"))
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: bypass) { _, _ in NetworkBypass.applyStored() }
         .onChange(of: encryptedDNS) { _, _ in EncryptedDNS.applyStored(changed: true) }
         .onChange(of: captureProtection) { _, _ in ScreenCaptureGuard.shared.update() }
     }

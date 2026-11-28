@@ -1,0 +1,190 @@
+import XCTest
+import Network
+@testable import TEGNAL
+
+final class NetworkBypassTests: XCTestCase {
+    /// A TLS 1.2-shaped ClientHello record whose only extension names `host`.
+    static func hello(_ host: String) -> [UInt8] {
+        let name = Array(host.utf8)
+        func short(_ value: Int) -> [UInt8] { [UInt8(value >> 8), UInt8(value & 0xFF)] }
+        let serverName = short(0) + short(name.count + 5) + short(name.count + 3) + [0] + short(name.count) + name
+        let padding = short(21) + short(4) + [0, 0, 0, 0]
+        let extensions = padding + serverName
+        var body: [UInt8] = [3, 3] + [UInt8](repeating: 7, count: 32) + [0]
+        body += short(2) + [0x13, 0x01] + [1, 0] + short(extensions.count) + extensions
+        let handshake = [1, 0] + short(body.count) + body
+        return [0x16, 3, 1] + short(handshake.count) + handshake
+    }
+
+    func testServerNameIsFoundAndNeverWholeInOnePiece() throws {
+        let host = "filtered.example"
+        let record = Self.hello(host)
+        XCTAssertEqual(ClientHelloSplitter.recordLength(record), record.count)
+        let range = try XCTUnwrap(ClientHelloSplitter.serverNameRange(record))
+        XCTAssertEqual(String(decoding: record[range], as: UTF8.self), host)
+
+        let segments = ClientHelloSplitter.pieces(record, mode: .segments)
+        XCTAssertEqual(segments.count, 2)
+        XCTAssertEqual(segments.flatMap { $0 }, record)
+        for piece in segments { XCTAssertFalse(String(decoding: piece, as: UTF8.self).contains(host)) }
+
+        let records = ClientHelloSplitter.pieces(record, mode: .records)
+        XCTAssertEqual(records.count, 2)
+        var joined: [UInt8] = []
+        for piece in records {
+            XCTAssertEqual(ClientHelloSplitter.recordLength(piece), piece.count)
+            XCTAssertEqual(Array(piece[..<3]), Array(record[..<3]))
+            XCTAssertFalse(String(decoding: piece, as: UTF8.self).contains(host))
+            joined += piece[5...]
+        }
+        XCTAssertEqual(joined, Array(record[5...]))
+    }
+
+    func testBrokenHellosAreLeftAlone() {
+        XCTAssertNil(ClientHelloSplitter.recordLength([0x17, 3, 3, 0, 1, 0]))
+        XCTAssertNil(ClientHelloSplitter.serverNameRange([0x16, 3, 1, 0, 2, 1, 0]))
+        let record = Self.hello("a.example")
+        for length in 0..<record.count { _ = ClientHelloSplitter.serverNameRange(Array(record[..<length])) }
+        XCTAssertEqual(ClientHelloSplitter.pieces([0x16, 3, 1], mode: .records), [[0x16, 3, 1]])
+    }
+
+    func testFilteredHostsAreRememberedByWebsiteForAWeek() {
+        let now = Date()
+        FilteredHosts.remember("img.bypass-test.example", now: now)
+        defer { FilteredHosts.forget("bypass-test.example") }
+        XCTAssertTrue(FilteredHosts.contains("www.bypass-test.example", now: now))
+        XCTAssertFalse(FilteredHosts.contains("other-test.example", now: now))
+        XCTAssertFalse(FilteredHosts.contains("www.bypass-test.example", now: now.addingTimeInterval(8 * 24 * 3600)))
+        FilteredHosts.forget("bypass-test.example")
+        XCTAssertFalse(FilteredHosts.contains("www.bypass-test.example", now: now))
+    }
+
+    /// A website on this device: it cuts the first `refusals` connections after reading the hello,
+    /// then answers each later one with what it received, behind a mark.
+    private final class Website: @unchecked Sendable {
+        let listener: NWListener
+        let queue = DispatchQueue(label: "bypass.test.website")
+        var refusals: Int
+        var received: [[UInt8]] = []
+        let expected: Int
+
+        init(refusals: Int, expected: Int) throws {
+            self.refusals = refusals
+            self.expected = expected
+            listener = try NWListener(using: .tcp, on: .any)
+        }
+
+        func start() async -> UInt16 {
+            await withCheckedContinuation { continuation in
+                listener.stateUpdateHandler = { [listener] state in
+                    if case .ready = state { continuation.resume(returning: listener.port?.rawValue ?? 0) }
+                }
+                listener.newConnectionHandler = { [self] connection in
+                    connection.start(queue: queue)
+                    read(connection, [])
+                }
+                listener.start(queue: queue)
+            }
+        }
+
+        private func read(_ connection: NWConnection, _ soFar: [UInt8]) {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [self] data, _, complete, error in
+                let bytes = soFar + [UInt8](data ?? Data())
+                guard bytes.count >= expected || complete || error != nil else { read(connection, bytes); return }
+                received.append(bytes)
+                if refusals > 0 {
+                    refusals -= 1
+                    connection.cancel()
+                } else {
+                    connection.send(content: Data([0xAA] + bytes), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                }
+            }
+        }
+    }
+
+    private func exchange(proxy port: NWEndpoint.Port, target: UInt16, hello: [UInt8]) async throws -> (head: String, body: [UInt8]) {
+        let queue = DispatchQueue(label: "bypass.test.client")
+        let client = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        defer { client.cancel() }
+        client.start(queue: queue)
+        func receive() async throws -> (Data, Bool) {
+            try await withCheckedThrowingContinuation { continuation in
+                client.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, complete, error in
+                    if let error, data == nil { continuation.resume(throwing: error) } else { continuation.resume(returning: (data ?? Data(), complete || error != nil)) }
+                }
+            }
+        }
+        client.send(content: Data("CONNECT 127.0.0.1:\(target) HTTP/1.1\r\nHost: 127.0.0.1:\(target)\r\n\r\n".utf8), completion: .contentProcessed { _ in })
+        var bytes: [UInt8] = []
+        let end = Array("\r\n\r\n".utf8)
+        var headEnd: Int?
+        while headEnd == nil {
+            let (data, complete) = try await receive()
+            bytes += data
+            headEnd = bytes.indices.first { $0 + 4 <= bytes.count && Array(bytes[$0..<$0 + 4]) == end }
+            if complete && headEnd == nil { throw URLError(.networkConnectionLost) }
+        }
+        let head = String(decoding: bytes[..<headEnd!], as: UTF8.self)
+        bytes.removeFirst(headEnd! + 4)
+        guard head.contains(" 200 ") else { return (head, []) }
+        client.send(content: Data(hello), completion: .contentProcessed { _ in })
+        while true {
+            let (data, complete) = try await receive()
+            bytes += data
+            if complete { break }
+        }
+        return (head, bytes)
+    }
+
+    private func started(_ proxy: HelloSplitProxy) async throws -> NWEndpoint.Port {
+        await withCheckedContinuation { continuation in
+            proxy.onReady = { proxy.onReady = nil; continuation.resume() }
+            proxy.start()
+        }
+        return try XCTUnwrap(proxy.port)
+    }
+
+    func testTunnelCarriesTheHelloAndTheAnswer() async throws {
+        let record = Self.hello("filtered.example")
+        let website = try Website(refusals: 0, expected: record.count)
+        let target = await website.start()
+        defer { website.listener.cancel() }
+        let proxy = HelloSplitProxy(patience: 3)
+        let port = try await started(proxy)
+        defer { proxy.stop() }
+
+        let reply = try await exchange(proxy: port, target: target, hello: record)
+        XCTAssertTrue(reply.head.hasPrefix("HTTP/1.1 200"))
+        XCTAssertEqual(reply.body, [0xAA] + ClientHelloSplitter.pieces(record, mode: .records).flatMap { $0 })
+    }
+
+    func testACutConnectionIsTriedAgainAnotherWayAndThatWayIsKept() async throws {
+        let record = Self.hello("filtered.example")
+        let website = try Website(refusals: 1, expected: record.count)
+        let target = await website.start()
+        defer { website.listener.cancel() }
+        let proxy = HelloSplitProxy(patience: 3)
+        var attempts: [HelloSplitProxy.Attempt] = []
+        proxy.onAttempt = { _, attempt in attempts.append(attempt) }
+        let port = try await started(proxy)
+        defer { proxy.stop() }
+
+        let reply = try await exchange(proxy: port, target: target, hello: record)
+        XCTAssertEqual(reply.body, [0xAA] + record)
+        XCTAssertEqual(attempts.map(\.mode), [.records, .segments])
+
+        // The way that worked is the first one tried next time.
+        attempts = []
+        let again = try await exchange(proxy: port, target: target, hello: record)
+        XCTAssertEqual(again.body, [0xAA] + record)
+        XCTAssertEqual(attempts.map(\.mode), [.segments])
+    }
+
+    func testOnlyTunnelsToWebPortsAreAccepted() async throws {
+        let proxy = HelloSplitProxy(patience: 3)
+        let port = try await started(proxy)
+        defer { proxy.stop() }
+        let reply = try await exchange(proxy: port, target: 25, hello: [])
+        XCTAssertTrue(reply.head.hasPrefix("HTTP/1.1 403"))
+    }
+}

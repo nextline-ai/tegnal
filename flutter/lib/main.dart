@@ -60,6 +60,7 @@ import 'core/study/study_guide.dart';
 import 'core/study/study_models.dart';
 import 'core/study/study_path.dart';
 import 'core/support/app_platform.dart';
+import 'core/support/network_bypass.dart';
 import 'core/support/privacy_settings.dart';
 import 'presentation/settings/site_account_section.dart';
 import 'presentation/study_mode/study_kit.dart';
@@ -284,7 +285,10 @@ Future<AppServices> _launch() async {
   SiteAccount.store = secrets;
   // A site whose name a network filters is reached with Encrypted Client Hello after its first
   // cut connection, and the hidden browser page of the site is the last resort.
-  final network = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: EncryptedHelloFetcher(), preferences: preferences.defaults);
+  // The split route comes first because it works on every Android version; ECH follows on Android 14 and later.
+  final filtered = FilteredNetworkFetcher(primary: SplitHelloFetcher(), fallback: EncryptedHelloFetcher());
+  final network = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: filtered, preferences: preferences.defaults);
+  unawaited(NetworkBypass.applyStored());
   ContentTransport.defaultFetcher = () => network;
   if (AppPlatform.hasWebView) {
     ContentTransport.shared = ContentTransport(browserFetch: ContentBrowserTransport.get, browserPost: ContentBrowserTransport.post);

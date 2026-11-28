@@ -99,7 +99,8 @@ actor BooruClient: BooruProviding {
     }
     private var accessResults: [String: AccessResult] = [:]
     private var accessFlights: [String: AccessFlight] = [:]
-    private let session: URLSession
+    private let session: URLSession?
+    private let sessions: RoutedSessions
     private let browserFallback: Bool
     private var autocompleteFallbackUntil: [String: Date] = [:]
     private var wholePools: [String: [Int64]] = [:]
@@ -113,7 +114,8 @@ actor BooruClient: BooruProviding {
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 30
         config.httpMaximumConnectionsPerHost = 4
-        self.session = session ?? URLSession(configuration: config, delegate: BooruRedirectPolicy(), delegateQueue: nil)
+        self.session = session
+        sessions = RoutedSessions(configuration: config, delegate: BooruRedirectPolicy())
     }
 
     /// Credentials are only attached to API calls on the configured server.
@@ -162,7 +164,7 @@ actor BooruClient: BooruProviding {
             (data, response) = try await BooruWebTransport.data(for: request, server: server)
         } else {
             do {
-                let native = try await session.data(for: prepared)
+                let native = if let session { try await session.data(for: prepared) } else { try await sessions.data(for: prepared) }
                 if Self.needsBrowser(native.0, response: native.1), let error = BooruPostAccessError.detect(native.0, server: server) { throw error }
                 if browserFallback, Self.needsBrowser(native.0, response: native.1) {
                     (data, response) = try await BooruWebTransport.data(for: request, server: server)

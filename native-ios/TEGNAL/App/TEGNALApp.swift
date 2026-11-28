@@ -160,6 +160,7 @@ struct TEGNALApp: App {
         #endif
         // Encrypted DNS is the first thing set, before any request leaves the app.
         EncryptedDNS.applyStored()
+        NetworkBypass.applyStored()
         AppAudio.useMediaVolume()
         // Set before launch ends, so a tapped cheat-sheet alert that started the app is still delivered.
         UNUserNotificationCenter.current().delegate = LabSheetAlertDelegate.shared

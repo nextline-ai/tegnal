@@ -378,6 +378,9 @@ class IoHttpFetcher implements HttpFetcher {
 
   final HttpClient _client;
 
+  /// For a fetcher that takes another route to the same websites.
+  HttpClient get client => _client;
+
   @override
   Future<HttpReply> send(HttpExchange request) async {
     final watch = PerfTrace.enabled ? (Stopwatch()..start()) : null;
