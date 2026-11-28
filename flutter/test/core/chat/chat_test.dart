@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/challenge/challenge_engine.dart';
 import 'package:tegnal/core/challenge/challenge_models.dart';
@@ -22,6 +23,7 @@ import 'package:tegnal/core/lab/lab_records.dart';
 import 'package:tegnal/core/lab/lab_shop.dart';
 import 'package:tegnal/core/lab/lab_store.dart';
 import 'package:tegnal/core/support/l10n.dart';
+import 'package:tegnal/presentation/chat/chat_rich_text.dart' show ChatInlineText;
 
 /// Canned HTTP for the client: `respond` for JSON calls, `sse` for the SSE call (status and body pieces).
 class _StubTransport implements ChatTransport {
@@ -47,8 +49,16 @@ const exerciseJSON =
     '{"title":"명암 3단계 크로키","instruction":"밝은 면, 중간, 그림자만 칠해 보세요.","tags":["solo","monochrome","chiaroscuro"],"goal":{"kind":"time","value":300}}';
 Object? get exerciseInput => jsonDecode(exerciseJSON);
 
+const pickerList = '''
+{"access":"code","tier":"","credits":{"weekly":100,"weeklyLeft":90,"bonus":0},"bots":[
+ {"id":"moon-inn","name":"Moon","safe":true,"view":"novel","continueText":"이어서","models":["claude-haiku-5-5","claude-sonnet-5-5"],"efforts":["low","medium","high"],
+  "options":{"models":[{"id":"claude-haiku-5-5","cost":58},{"id":"claude-sonnet-5-5","cost":220}],"efforts":[{"id":"low","cost":150},{"id":"medium","cost":220},{"id":"high","cost":320}],
+             "default":{"model":"claude-sonnet-5-5","effort":"medium","cost":220},
+             "costs":{"claude-haiku-5-5":{"low":40,"medium":58,"high":"lots"},"claude-sonnet-5-5":{"low":150,"high":320}}}},
+ {"id":"croquis-coach","name":"Coach","safe":true,"models":["claude-haiku-5-5"],"efforts":["low"]}]}''';
+
 const characterList = '''
-{"access":"code","dailyLimit":30,"remaining":30,"bots":[{"id":"cafe-haru","name":"Haru","safe":true,"userName":"Guest",
+{"access":"code","tier":"","bots":[{"id":"cafe-haru","name":"Haru","safe":true,"userName":"Guest",
  "starts":[{"id":"rain","title":"Rain","situation":"{{user}} comes in","message":"Hi {{user}}"},
            {"id":"night","title":"Night","situation":"Closing time","message":"Late again, {{user}}?","guide":"Talk","suggestions":["Coffee"]}]}]}''';
 
@@ -126,7 +136,20 @@ void main() {
           'options': ['a', 'b'],
         }),
       );
-      expect(ChatEvent.from(const ChatSSEEvent('done', '{"remaining":3,"stop":"refusal","extra":1}')), const ChatDoneEvent(remaining: 3, stop: 'refusal'));
+      expect(
+        ChatEvent.from(const ChatSSEEvent('done', '{"stop":"refusal","cost":318,"credits":{"daily":100,"dailyLeft":95,"bonus":0},"extra":1}')),
+        const ChatDoneEvent(stop: 'refusal', cost: 318, credits: ChatCredits(weekly: 100, weeklyLeft: 95)),
+        reason: 'The earlier daily shape still reads',
+      );
+      expect(
+        ChatEvent.from(const ChatSSEEvent('done', '{"stop":"end_turn","cost":5,"credits":null}')),
+        const ChatDoneEvent(stop: 'end_turn', cost: 5),
+        reason: 'Credits may be null when the ledger write failed: the last known numbers stay',
+      );
+      expect(
+        ChatEvent.from(const ChatSSEEvent('done', '{"stop":"max_tokens","cost":"x","credits":{"daily":"y"}}')),
+        const ChatDoneEvent(stop: 'max_tokens', credits: ChatCredits(weekly: 0, weeklyLeft: 0)),
+      );
       expect(ChatEvent.from(const ChatSSEEvent('error', '{"error":"upstream"}')), const ChatErrorEvent('upstream'));
       expect(ChatEvent.from(const ChatSSEEvent('thinking', '{}')), isNull, reason: "A later server's event is ignored");
       expect(ChatEvent.from(const ChatSSEEvent('text', 'not json')), isNull);
@@ -150,7 +173,7 @@ void main() {
 
     test('the bot list reads leniently and keeps unknown fields out', () {
       const json = '''
-{"access": "code", "unlocked": true, "dailyLimit": 60, "remaining": 57, "notice": {"ko": "", "en": ""}, "later": [1, 2],
+{"access": "code", "unlocked": true, "tier": " 베타 테스터 ", "credits": {"weekly": 5000, "weeklyLeft": 4120, "bonus": 300, "resetsAt": "2026-12-06T15:00:00Z", "bonusExpiresAt": "2027-05-30T14:59:59.000Z"}, "notice": {"ko": "", "en": ""}, "later": [1, 2],
  "bots": [
   {"id": "croquis-coach", "revision": 3, "safe": true, "order": 10, "name": {"ko": "크로키 코치", "en": "Croquis Coach"},
    "summary": "Weak points in, exercises out", "avatar": "https://addons.nextline.work/v1/chat/croquis-coach/a.webp",
@@ -163,7 +186,10 @@ void main() {
       final list = ChatBotList.parse(jsonDecode(json))!;
       expect(list.access, ChatAccess.code);
       expect(list.unlocked, isTrue);
-      expect(list.remaining, 57);
+      expect(list.tier, '베타 테스터');
+      expect(list.credits?.left, 4420);
+      expect(list.credits?.resetsAt, DateTime.fromMillisecondsSinceEpoch(1796569200 * 1000, isUtc: true), reason: 'Monday 00:00 in Korea');
+      expect(list.credits?.bonusExpiresAt, DateTime.fromMillisecondsSinceEpoch(1811689199 * 1000, isUtc: true), reason: 'Fractions allowed');
       expect(list.notice?.isEmpty, isTrue);
       expect(list.bots.map((bot) => bot.id), ['croquis-coach', 'odd-fields'], reason: 'Malformed and repeated bots are left out');
       final coach = list.bots[0];
@@ -185,6 +211,8 @@ void main() {
       final closed = ChatBotList.parse(jsonDecode('{"access": "paused", "bots": []}'))!;
       expect(closed.access, ChatAccess.closed, reason: 'An access this app does not know reads as closed');
       expect(closed.unlocked, isFalse);
+      expect(closed.tier, '', reason: 'No tier: 일반');
+      expect(closed.credits, isNull, reason: 'Missing credits stay unknown');
     });
 
     test('availability asks for updates and gems', () {
@@ -303,7 +331,10 @@ void main() {
         ('full', 403, ChatError.full),
         ('rate', 429, ChatError.rate),
         ('token', 401, ChatError.token),
-        ('daily', 429, ChatError.daily),
+        ('credits', 429, ChatError.credits),
+        ('daily', 429, ChatError.credits),
+        ('expired', 403, ChatError.expired),
+        ('used', 403, ChatError.used),
         ('budget', 429, ChatError.budget),
         ('bot', 404, ChatError.bot),
         ('request', 400, ChatError.request),
@@ -325,7 +356,7 @@ void main() {
       expect(ChatError.server(500).message, contains('500'));
       expect(ChatError.upstream.retryable, isTrue);
       expect(ChatError.offline.retryable, isTrue);
-      expect(ChatError.daily.retryable, isFalse);
+      expect(ChatError.credits.retryable, isFalse);
       expect(ChatError.request.retryable, isFalse);
     });
 
@@ -337,12 +368,44 @@ void main() {
         return (403, '{"error":"code"}');
       };
       await expectChatError(ChatError.badCode, () => client.redeem(device: 'd', code: 'wrong'));
-      transport.respond = (_) => (200, '{"token":"t","unlocked":true}');
-      expect(await client.redeem(device: 'd', code: 'right'), const ChatRegistration(token: 't', unlocked: true));
+      transport.respond = (request) {
+        expect(request.headers['X-Tegnal-Client'], 'android/${ChatClient.build}', reason: 'Every request says its platform and build');
+        return (
+          200,
+          '{"token":"t","unlocked":true,"tier":"베타 테스터","kind":"tier","granted":0,"credits":{"weekly":5000,"weeklyLeft":5000,"bonus":0,"resetsAt":null,"bonusExpiresAt":null}}',
+        );
+      };
+      expect(
+        await client.redeem(device: 'd', code: 'right'),
+        const ChatRegistration(
+          token: 't',
+          unlocked: true,
+          tier: '베타 테스터',
+          kind: ChatCodeKind.tier,
+          granted: 0,
+          credits: ChatCredits(weekly: 5000, weeklyLeft: 5000),
+        ),
+      );
+      transport.respond = (_) => (
+        200,
+        '{"token":"t","unlocked":false,"tier":"","kind":"coupon","granted":10000,"credits":{"weekly":100,"weeklyLeft":90,"bonus":10000,"bonusExpiresAt":"2027-05-30T14:59:59Z"},"expiresAt":"2027-05-30T14:59:59Z"}',
+      );
+      final coupon = await client.redeem(device: 'd', code: 'gift');
+      expect(coupon.kind, ChatCodeKind.coupon);
+      expect(coupon.granted, 10000);
+      expect(coupon.credits?.left, 10090);
+      expect(coupon.expiresAt, DateTime.fromMillisecondsSinceEpoch(1811689199 * 1000, isUtc: true));
+      transport.respond = (_) => (403, '{"error":"used"}');
+      await expectChatError(ChatError.used, () => client.redeem(device: 'd', code: 'gift'));
       transport.respond = (_) => (200, '{"token":"t"}');
-      expect((await client.redeem(device: 'd')).unlocked, isFalse, reason: 'An answer without unlocked reads as not opened');
+      final older = await client.redeem(device: 'd');
+      expect(older.unlocked, isFalse, reason: 'An answer without unlocked reads as not opened');
+      expect(older.kind, isNull);
+      expect(older.tier, '');
+      expect(older.credits, isNull);
       transport.respond = (request) {
         expect(request.headers['Authorization'], 'Bearer t');
+        expect(request.headers['X-Tegnal-Client'], startsWith('android/'));
         return (401, '{"error":"token"}');
       };
       await expectChatError(ChatError.token, () => client.bots(token: 't'));
@@ -355,24 +418,26 @@ void main() {
         history: [ChatMessage(role: ChatRole.user, text: 'hi')],
       )!;
       Future<void> drain() => client.chat(token: 't', request: request).drain<void>();
-      transport.sse = (_) => (429, ['{"error":"daily"}']);
-      await expectChatError(ChatError.daily, drain);
+      transport.sse = (request) {
+        expect(request.headers['X-Tegnal-Client'], startsWith('android/'));
+        return (429, ['{"error":"credits"}']);
+      };
+      await expectChatError(ChatError.credits, drain);
       transport.sse = (_) => (403, ['{"error":"code"}']);
       await expectChatError(ChatError.needsCode, drain, 'A tester bot on a device without the code');
       transport.sse = (_) => (200, ['event: text\ndata: {"delta":"a"}\n\n', 'event: error\ndata: {"error":"upstream"}\n\n']);
       await expectChatError(ChatError.upstream, drain);
       transport.sse = (_) => (200, ['event: text\ndata: {"delta":"cut"}\n\n']);
       await expectChatError(ChatError.upstream, drain, 'A body that ends without done was cut off');
-      transport.sse = (_) =>
-          (200, ['event: text\ndata: {"de', 'lta":"a"}\n\nevent: ping\ndata: {}\n\nevent: done\ndata: {"remaining":2,"stop":"end_turn"}\n\n']);
-      expect(await client.chat(token: 't', request: request).toList(), const [ChatTextEvent('a'), ChatDoneEvent(remaining: 2, stop: 'end_turn')]);
+      transport.sse = (_) => (200, ['event: text\ndata: {"de', 'lta":"a"}\n\nevent: ping\ndata: {}\n\nevent: done\ndata: {"stop":"end_turn","cost":4}\n\n']);
+      expect(await client.chat(token: 't', request: request).toList(), const [ChatTextEvent('a'), ChatDoneEvent(stop: 'end_turn', cost: 4)]);
     });
   });
 
   // MARK: Store
 
   group('Store', () {
-    test('the device registers itself and the code opens tester bots', () async {
+    test('the device registers itself and a code opens tester bots', () async {
       final (store, transport, credentials, _) = makeStore(token: null);
       expect(store.registered, isFalse);
       final codes = <String?>[];
@@ -381,10 +446,7 @@ void main() {
         if (request.url.path == '/v1/bots') {
           expect(request.headers['Authorization'], 'Bearer tok');
           final tester = unlocked ? ',{"id":"sketch-buddy","safe":false,"name":"Buddy"}' : '';
-          return (
-            200,
-            '{"access":"code","unlocked":$unlocked,"dailyLimit":60,"remaining":60,"bots":[{"id":"croquis-coach","safe":true,"name":"Coach"}$tester]}',
-          );
+          return (200, '{"access":"code","unlocked":$unlocked,"bots":[{"id":"croquis-coach","safe":true,"name":"Coach"}$tester]}');
         }
         final body = _body(request);
         expect(body['device'], credentials.device);
@@ -394,7 +456,7 @@ void main() {
           if (code != 'tegnal') return (403, '{"error":"code"}');
           unlocked = true;
         }
-        return (200, '{"token":"tok","unlocked":$unlocked}');
+        return (200, '{"token":"tok","unlocked":$unlocked,"tier":"${unlocked ? 'Beta' : ''}","kind":${code == null ? 'null' : '"tier"'}}');
       }
 
       transport.respond = respond;
@@ -405,12 +467,13 @@ void main() {
       expect(store.unlocked, isFalse);
       expect(store.list?.bots.map((bot) => bot.id), ['croquis-coach']);
 
-      expect(await store.unlock('wrong'), isFalse);
-      expect(store.unlockError, ChatError.badCode);
+      expect(await store.redeem('wrong'), isFalse);
+      expect(store.redeemError, ChatError.badCode);
       expect(store.unlocked, isFalse);
-      expect(await store.unlock(' tegnal '), isTrue);
+      expect(await store.redeem(' tegnal '), isTrue);
       expect(store.unlocked, isTrue);
-      expect(store.unlockError, isNull);
+      expect(store.redeemError, isNull);
+      expect(store.redeemed?.kind, ChatCodeKind.tier);
       expect(codes, [null, 'wrong', 'tegnal']);
       expect(store.list?.bots.map((bot) => bot.id), ['croquis-coach', 'sketch-buddy'], reason: 'The tester bots are listed after the code');
 
@@ -432,23 +495,27 @@ void main() {
     test('a tester bot without the code asks for it', () async {
       final (store, transport, _, _) = makeStore();
       transport.sse = (_) => (403, ['{"error":"code"}']);
-      store.send('hi', to: 'sketch-buddy');
+      final thread = store.newThread('sketch-buddy');
+      store.send('hi', thread: thread);
       await store.idle();
-      expect(store.failure('sketch-buddy'), ChatError.needsCode);
+      expect(store.failure(thread), ChatError.needsCode);
       expect(ChatError.needsCode.retryable, isFalse, reason: 'Asking again does not help: the code does');
       expect(store.unlocked, isFalse);
     });
 
-    test('the list is saved and shown offline', () async {
+    test('the list and credits are saved and shown offline', () async {
       final (store, transport, credentials, disk) = makeStore();
-      transport.respond = (_) =>
-          (200, '{"access":"code","dailyLimit":60,"remaining":12,"notice":"","bots":[{"id":"croquis-coach","name":"Coach","capabilities":[]}]}');
+      transport.respond = (_) => (
+        200,
+        '{"access":"code","tier":"","credits":{"weekly":100,"weeklyLeft":12,"bonus":0},"notice":"","bots":[{"id":"croquis-coach","name":"Coach","capabilities":[]}]}',
+      );
       await store.refreshBots();
       expect(store.list?.bots.map((bot) => bot.id), ['croquis-coach']);
-      expect(store.remaining, 12);
+      expect(store.credits?.left, 12);
       expect(store.offline, isFalse);
       final later = ChatStore(client: store.client, credentials: credentials, disk: disk);
       expect(later.list?.bots.map((bot) => bot.id), ['croquis-coach'], reason: 'The saved list shows before the server answers');
+      expect(later.credits?.weeklyLeft, 12, reason: 'So do the credits');
       transport.respond = (_) => throw TimeoutException('slow');
       await later.refreshBots();
       expect(later.offline, isTrue);
@@ -456,7 +523,7 @@ void main() {
       expect(later.list?.bots.length, 1);
     });
 
-    test('a conversation streams, is kept on the device, and New Conversation clears it', () async {
+    test('a conversation streams, is kept on the device, and can be deleted', () async {
       final (store, transport, credentials, disk) = makeStore();
       final bodies = <Map<String, Object?>>[];
       transport.sse = (request) {
@@ -468,30 +535,29 @@ void main() {
             'event: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\n',
             'event: tool\ndata: {"name":"choices","input":{"options":["좋아요","다른 거"]}}\n\n',
             'event: tool\ndata: {"name":"hologram","input":{"x":1}}\n\n',
-            'event: done\ndata: {"remaining":41,"stop":"end_turn"}\n\n',
+            'event: done\ndata: {"stop":"end_turn","cost":31,"credits":{"weekly":100,"weeklyLeft":41,"bonus":5}}\n\n',
           ],
         );
       };
-      store.send('  명암이 좀 부족해 ', to: 'croquis-coach');
+      final thread = store.newThread('croquis-coach');
+      store.send('  명암이 좀 부족해 ', thread: thread);
       await store.idle();
-      var messages = store.messages('croquis-coach');
+      var messages = store.messages(thread);
       expect(messages.map((message) => message.role), [ChatRole.user, ChatRole.assistant]);
       expect(messages[0].text, '명암이 좀 부족해');
       expect(messages[1].text, '그럼 해 볼까요?');
       expect(messages[1].tools.map((tool) => tool.name), ['exercise', 'choices', 'hologram'], reason: 'An unknown tool stays in the history');
-      expect(store.remaining, 41);
+      expect(messages[1].cost, 31, reason: 'The answer keeps what it cost');
+      expect(store.credits, const ChatCredits(weekly: 100, weeklyLeft: 41, bonus: 5));
+      expect(store.credits?.left, 46);
       expect((bodies[0]['messages'] as List).length, 1);
+      expect(bodies[0].containsKey('model'), isFalse, reason: "No pick made: the server's default");
 
       // Finishing the exercise asks the coach to react at once, with every tool's result in order.
       final answer = messages[1];
-      store.finishExercise(
-        const ChatExerciseOutcome(completed: true, seconds: 252, goal: 300),
-        tool: answer.tools[0].id,
-        message: answer.id,
-        botID: 'croquis-coach',
-      );
+      store.finishExercise(const ChatExerciseOutcome(completed: true, seconds: 252, goal: 300), tool: answer.tools[0].id, message: answer.id, thread: thread);
       await store.idle();
-      messages = store.messages('croquis-coach');
+      messages = store.messages(thread);
       expect(messages.map((message) => message.role), [ChatRole.user, ChatRole.assistant, ChatRole.user, ChatRole.assistant]);
       expect(messages[2].text, '');
       expect(messages[2].results, ['completed', 'shown', 'shown']);
@@ -502,54 +568,56 @@ void main() {
       // A choice is that tool's result and the next message.
       final second = messages[3];
       final choices = second.tools.firstWhere((tool) => tool.name == 'choices');
-      store.choose('다른 거', tool: choices.id, message: second.id, botID: 'croquis-coach');
+      store.choose('다른 거', tool: choices.id, message: second.id, thread: thread);
       await store.idle();
-      messages = store.messages('croquis-coach');
+      messages = store.messages(thread);
       expect(messages[4].text, '다른 거');
       expect(messages[4].results, ['shown', '다른 거', 'shown']);
 
-      // Kept on the device: another store over the same folder sees it.
+      // Kept on the device: another store over the same folder sees it, in the list too.
       final reopened = ChatStore(client: store.client, credentials: credentials, disk: disk);
-      expect(reopened.messages('croquis-coach'), messages);
-      reopened.newConversation('croquis-coach');
-      expect(reopened.messages('croquis-coach'), isEmpty);
-      expect(
-        ChatStore(client: store.client, credentials: credentials, disk: disk).messages('croquis-coach'),
-        isEmpty,
-        reason: 'Cleared on disk too',
-      );
+      expect(reopened.messages(thread), messages);
+      expect(reopened.recentThreads.map((thread) => thread.id), [thread]);
+      expect(reopened.recentThreads.first.preview, '그럼 해 볼까요?');
+      expect(reopened.recentThreads.first.previewMine, isFalse);
+      reopened.deleteThread(thread);
+      expect(reopened.messages(thread), isEmpty);
+      final again = ChatStore(client: store.client, credentials: credentials, disk: disk);
+      expect(again.messages(thread), isEmpty, reason: 'Deleted on disk too');
+      expect(again.threads, isEmpty);
     });
 
     test('a failed answer keeps the question for retry and a refusal is marked', () async {
       final (store, transport, _, _) = makeStore();
       transport.sse = (_) => (502, ['{"error":"upstream"}']);
-      store.send('hi', to: 'croquis-coach');
+      final thread = store.newThread('croquis-coach');
+      store.send('hi', thread: thread);
       await store.idle();
-      expect(store.failure('croquis-coach'), ChatError.upstream);
-      expect(store.messages('croquis-coach').map((message) => message.role), [ChatRole.user], reason: 'No half answer is kept');
+      expect(store.failure(thread), ChatError.upstream);
+      expect(store.messages(thread).map((message) => message.role), [ChatRole.user], reason: 'No half answer is kept');
       transport.sse = (_) => (
         200,
         [
-          'event: text\ndata: {"delta":"Sorry."}\n\nevent: tool\ndata: {"name":"choices","input":{"options":["a","b"]}}\n\nevent: done\ndata: {"remaining":0,"stop":"refusal"}\n\n',
+          'event: text\ndata: {"delta":"Sorry."}\n\nevent: tool\ndata: {"name":"choices","input":{"options":["a","b"]}}\n\nevent: done\ndata: {"stop":"refusal","cost":2}\n\n',
         ],
       );
-      store.retry('croquis-coach');
+      store.retry(thread);
       await store.idle();
-      expect(store.failure('croquis-coach'), isNull);
-      expect(store.messages('croquis-coach').last.refused, isTrue);
-      expect(store.remaining, 0);
-      transport.sse = (_) => (429, ['{"error":"daily"}']);
-      store.send('again', to: 'croquis-coach');
+      expect(store.failure(thread), isNull);
+      expect(store.messages(thread).last.refused, isTrue);
+      transport.sse = (_) => (429, ['{"error":"credits"}']);
+      store.send('again', thread: thread);
       await store.idle();
-      expect(store.failure('croquis-coach'), ChatError.daily);
+      expect(store.failure(thread), ChatError.credits);
     });
 
     test('a 401 while chatting forgets the token; Try Again registers silently and asks again', () async {
       final (store, transport, credentials, _) = makeStore();
       transport.sse = (_) => (401, ['{"error":"token"}']);
-      store.send('hi', to: 'croquis-coach');
+      final thread = store.newThread('croquis-coach');
+      store.send('hi', thread: thread);
       await store.idle();
-      expect(store.failure('croquis-coach'), ChatError.token);
+      expect(store.failure(thread), ChatError.token);
       expect(store.registered, isFalse);
       expect(credentials.token, isNull);
       transport.respond = (_) => (200, '{"token":"fresh","unlocked":false}');
@@ -558,17 +626,16 @@ void main() {
         used = request.headers['Authorization'];
         return (200, ['event: text\ndata: {"delta":"ok"}\n\nevent: done\ndata: {}\n\n']);
       };
-      store.retry('croquis-coach');
+      store.retry(thread);
       await store.idle();
       await store.idle();
       expect(used, 'Bearer fresh');
-      expect(store.messages('croquis-coach').last.text, 'ok');
+      expect(store.messages(thread).last.text, 'ok');
     });
 
     test('stop keeps what arrived, without its tools', () async {
-      final (store, transport, _, _) = makeStore();
+      final (store, _, _, _) = makeStore();
       final controller = StreamController<List<int>>();
-      transport.sse = (_) => (200, const []);
       final client = ChatClient(base: Uri.parse('https://chat.test'), transport: _ControlledTransport(controller.stream));
       final stopping = ChatStore(
         client: client,
@@ -576,52 +643,398 @@ void main() {
         disk: store.disk,
         locale: () => 'ko',
       );
-      stopping.send('hi', to: 'croquis-coach');
+      final thread = stopping.newThread('croquis-coach');
+      stopping.send('hi', thread: thread);
       controller.add(utf8.encode('event: text\ndata: {"delta":"half "}\n\nevent: tool\ndata: {"name":"choices","input":{"options":["a","b"]}}\n\n'));
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(stopping.streaming?.text, 'half ');
       stopping.cancel();
-      expect(stopping.sendingBot, isNull);
-      expect(stopping.messages('croquis-coach').last.text, 'half ');
-      expect(stopping.messages('croquis-coach').last.tools, isEmpty);
+      expect(stopping.sendingThread, isNull);
+      expect(stopping.messages(thread).last.text, 'half ');
+      expect(stopping.messages(thread).last.tools, isEmpty);
       await controller.close();
     });
 
     test('an exercise left without finishing is sent as shown', () async {
       final (store, transport, _, _) = makeStore();
       transport.sse = (_) => (200, ['event: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\nevent: done\ndata: {}\n\n']);
-      store.send('hands', to: 'croquis-coach');
+      final thread = store.newThread('croquis-coach');
+      store.send('hands', thread: thread);
       await store.idle();
-      store.send('I looked but did not draw', to: 'croquis-coach');
+      store.send('I looked but did not draw', thread: thread);
       await store.idle();
-      expect(store.messages('croquis-coach')[2].results, ['shown']);
+      expect(store.messages(thread)[2].results, ['shown']);
     });
 
     test('the panel shows the running exercise, else one raised, else the latest open one', () async {
       final (store, transport, _, _) = makeStore();
       transport.sse = (_) =>
           (200, ['event: text\ndata: {"delta":"a"}\n\nevent: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\nevent: done\ndata: {}\n\n']);
-      store.send('one', to: 'croquis-coach');
+      final thread = store.newThread('croquis-coach');
+      store.send('one', thread: thread);
       await store.idle();
-      final first = store.messages('croquis-coach')[1];
-      expect(store.panelExercise('croquis-coach')?.tool.id, first.tools[0].id);
-      store.dismissExercise(first.tools[0].id, botID: 'croquis-coach');
-      expect(store.panelExercise('croquis-coach'), isNull, reason: 'Closed before it was started');
+      final first = store.messages(thread)[1];
+      expect(store.panelExercise(thread)?.tool.id, first.tools[0].id);
+      store.dismissExercise(first.tools[0].id, thread: thread);
+      expect(store.panelExercise(thread), isNull, reason: 'Closed before it was started');
       final raise = store.panelRaise;
-      store.showExercise(first.tools[0].id, botID: 'croquis-coach');
-      expect(store.panelExercise('croquis-coach')?.tool.id, first.tools[0].id, reason: 'Raised again from its marker');
+      store.showExercise(first.tools[0].id, thread: thread);
+      expect(store.panelExercise(thread)?.tool.id, first.tools[0].id, reason: 'Raised again from its marker');
       expect(store.panelRaise, raise + 1);
-      store.send('two', to: 'croquis-coach');
+      store.send('two', thread: thread);
       await store.idle();
-      final second = store.messages('croquis-coach')[3];
-      expect(store.panelExercise('croquis-coach')?.tool.id, first.tools[0].id, reason: 'The raised one stays until it is done');
-      store.dismissExercise(first.tools[0].id, botID: 'croquis-coach');
-      expect(store.panelExercise('croquis-coach')?.tool.id, second.tools[0].id);
-      final run = ChatExerciseRun(exercise: ChatExercise.parse(first.tools[0].input)!, botID: 'croquis-coach', messageID: first.id, toolID: first.tools[0].id);
+      final second = store.messages(thread)[3];
+      expect(store.panelExercise(thread)?.tool.id, first.tools[0].id, reason: 'The raised one stays until it is done');
+      store.dismissExercise(first.tools[0].id, thread: thread);
+      expect(store.panelExercise(thread)?.tool.id, second.tools[0].id);
+      final run = ChatExerciseRun(exercise: ChatExercise.parse(first.tools[0].input)!, threadID: thread, messageID: first.id, toolID: first.tools[0].id);
       store.begin(run);
-      expect(store.panelExercise('croquis-coach')?.tool.id, first.tools[0].id, reason: 'The running one comes first');
+      expect(store.panelExercise(thread)?.tool.id, first.tools[0].id, reason: 'The running one comes first');
       store.stopRun();
       run.dispose();
+    });
+  });
+
+  // MARK: Dock, conversations, novel mode, models, credits (§8, §9, §10)
+
+  group('Conversations and credits', () {
+    test('old one-per-bot files become each bot’s first conversation', () {
+      final disk = ChatDisk(Directory('${temporary.path}/Migrate'));
+      final coach = [
+        ChatMessage(role: ChatRole.user, text: '손이 어려워요', date: DateTime.fromMillisecondsSinceEpoch(1000000)),
+        ChatMessage(role: ChatRole.assistant, text: '상자 두 개로 잡아 봐요', stop: 'end_turn', date: DateTime.fromMillisecondsSinceEpoch(2000000), cost: 4),
+      ];
+      final cafe = [
+        ChatMessage(role: ChatRole.assistant, text: '어서 와', date: DateTime.fromMillisecondsSinceEpoch(3000000), start: 'rain'),
+        ChatMessage(role: ChatRole.user, text: '라테', date: DateTime.fromMillisecondsSinceEpoch(4000000)),
+      ];
+      disk.saveLegacy(coach, 'croquis-coach');
+      disk.saveLegacy(cafe, 'cafe-haru');
+      File('${disk.legacyFolder.path}/broken-bot.json').writeAsStringSync('not json');
+      final client = ChatClient(transport: _StubTransport());
+      final store = ChatStore(client: client, credentials: MemoryChatCredentials(), disk: disk);
+      expect(store.threads.map((thread) => thread.bot).toSet(), {'croquis-coach', 'cafe-haru'});
+      expect(store.recentThreads.map((thread) => thread.bot), ['cafe-haru', 'croquis-coach'], reason: 'Ordered by their last message');
+      final coachThread = store.threadsOf('croquis-coach').single;
+      expect(coachThread.id, ChatDisk.legacyID('croquis-coach'));
+      expect(store.messages(coachThread.id).map((message) => message.text), coach.map((message) => message.text));
+      expect(store.messages(coachThread.id).last.cost, 4);
+      expect(coachThread.count, 2);
+      expect(coachThread.preview, '상자 두 개로 잡아 봐요');
+      expect(coachThread.previewMine, isFalse);
+      expect(coachThread.created, DateTime.fromMillisecondsSinceEpoch(1000000));
+      expect(store.messages(ChatDisk.legacyID('cafe-haru')).first.start, 'rain', reason: "The start's opening stays first");
+      expect(disk.legacyConversation('croquis-coach'), isEmpty, reason: 'The old files are gone once moved');
+      expect(File('${disk.legacyFolder.path}/broken-bot.json').existsSync(), isTrue, reason: 'An unreadable file is left alone');
+      expect(store.threadToOpen('croquis-coach'), coachThread.id, reason: 'The card opens it');
+      expect(File('${disk.directory.path}/threads/${coachThread.id.toLowerCase()}.json').existsSync(), isTrue, reason: 'Its file name is the lower-case id');
+
+      // A migration cut short (the old file still there after the move): no second copy.
+      disk.saveLegacy(coach, 'croquis-coach');
+      final again = ChatStore(client: client, credentials: MemoryChatCredentials(), disk: disk);
+      expect(again.threadsOf('croquis-coach').length, 1);
+      expect(disk.legacyConversation('croquis-coach'), isEmpty);
+      // Interrupted before the index was written: the messages file is there, the index is not. It is written once.
+      final other = ChatDisk(Directory('${temporary.path}/Interrupted'));
+      other.saveLegacy(coach, 'croquis-coach');
+      other.saveMessages(coach, ChatDisk.legacyID('croquis-coach'));
+      final third = ChatStore(client: client, credentials: MemoryChatCredentials(), disk: other);
+      expect(third.threadsOf('croquis-coach').length, 1);
+      expect(third.messages(ChatDisk.legacyID('croquis-coach')).length, 2);
+      expect(other.legacyFolder.existsSync(), isFalse, reason: 'The empty old folder is removed');
+    });
+
+    test('the legacy id is the one iOS makes', () {
+      final id = ChatDisk.legacyID('croquis-coach');
+      expect(RegExp(r'^[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$').hasMatch(id), isTrue, reason: 'Version 5, RFC variant');
+      expect(ChatDisk.legacyID('croquis-coach'), id, reason: 'The same every time');
+      expect(ChatDisk.legacyID('cafe-haru'), isNot(id));
+    });
+
+    test('the chat list is newest first and deletions stick', () async {
+      final (store, transport, credentials, disk) = makeStore();
+      transport.sse = (_) => (200, ['event: text\ndata: {"delta":"ok"}\n\nevent: done\ndata: {"stop":"end_turn","cost":3}\n\n']);
+      final a = store.newThread('croquis-coach');
+      expect(store.newThread('croquis-coach'), a, reason: 'An empty conversation waiting is reused');
+      expect(store.recentThreads, isEmpty, reason: 'Empty conversations are not listed');
+      store.send('first', thread: a);
+      await store.idle();
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      final b = store.newThread('cafe-haru');
+      store.send('second', thread: b);
+      await store.idle();
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      final c = store.newThread('croquis-coach');
+      expect(c, isNot(a));
+      store.send('third', thread: c);
+      await store.idle();
+      expect(store.recentThreads.map((thread) => thread.id), [c, b, a]);
+      expect(store.threadsOf('croquis-coach').map((thread) => thread.id), [c, a]);
+      expect(store.threadToOpen('croquis-coach'), c);
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      store.send('more', thread: a);
+      await store.idle();
+      expect(store.recentThreads.first.id, a, reason: 'Talking again brings it to the top');
+      store.deleteThread(b);
+      expect(store.recentThreads.map((thread) => thread.id), [a, c]);
+      store.newThread('star-academy');
+      final reopened = ChatStore(client: store.client, credentials: credentials, disk: disk);
+      expect(reopened.recentThreads.map((thread) => thread.id), [a, c]);
+      expect(reopened.threads.length, 2, reason: 'An empty conversation left behind is not kept');
+      expect(reopened.messages(b), isEmpty);
+      expect(reopened.threadToOpen('cafe-haru'), isNot(b), reason: 'A deleted conversation is never reopened');
+    });
+
+    test('costs are read from the table and missing pairs are unknown', () {
+      final list = ChatBotList.parse(jsonDecode(pickerList))!;
+      final moon = list.bots[0];
+      final options = moon.options!;
+      expect(moon.view, ChatView.novel);
+      expect(moon.continueText, '이어서');
+      expect(options.cost(model: 'claude-haiku-5-5', effort: 'low'), 40);
+      expect(
+        options.cost(model: 'claude-haiku-5-5', effort: 'high'),
+        isNull,
+        reason: 'A value that is not a number is unknown',
+      );
+      expect(
+        options.cost(model: 'claude-sonnet-5-5', effort: 'medium'),
+        220,
+        reason: "Missing from the table: the default pair's own value",
+      );
+      expect(
+        options.cost(model: 'claude-opus-5-5', effort: 'low'),
+        isNull,
+        reason: 'A pair nobody priced stays unknown, never worked out from the lists',
+      );
+      expect(moon.offersChoice, isTrue);
+      expect(moon.defaultModel, 'claude-sonnet-5-5');
+      expect(moon.defaultEffort, 'medium');
+      final coach = list.bots[1];
+      expect(coach.offersChoice, isFalse, reason: 'One model and one effort: nothing to choose');
+      expect(coach.options, isNull);
+      expect(coach.view, ChatView.chat, reason: 'Chat unless the bot says novel');
+      final odd = ChatBot.parse(jsonDecode('{"id":"odd-bot","name":"Odd","view":"comic","continueText":"  ","models":"x"}'))!;
+      expect(odd.view, ChatView.chat);
+      expect(odd.continueText, isNull);
+      expect(odd.models, isEmpty);
+      // Saved and read back for the offline list.
+      final again = ChatBotList.parse(jsonDecode(jsonEncode(list.toJson())))!;
+      expect(again.bots[0].options?.cost(model: 'claude-haiku-5-5', effort: 'low'), 40);
+      expect(again.bots[0].view, ChatView.novel);
+    });
+
+    test('the chosen model and effort travel and price the message', () async {
+      final (store, transport, _, disk) = makeStore();
+      transport.respond = (_) => (200, pickerList);
+      await store.refreshBots();
+      final bot = store.bot('moon-inn')!;
+      expect(store.choiceOf(bot).model, 'claude-sonnet-5-5');
+      expect(store.costOf(bot), 220);
+      expect(store.cheaperChoiceOf(bot)?.cost, 40, reason: 'The cheapest pick the 90 credits left cover');
+      store.setChoice(model: 'claude-haiku-5-5', botID: 'moon-inn');
+      store.setChoice(effort: 'low', botID: 'moon-inn');
+      expect(store.costOf(bot), 40);
+      expect(store.cheaperChoiceOf(bot), isNull, reason: 'Nothing cheaper than the cheapest');
+      var body = <String, Object?>{};
+      transport.sse = (request) {
+        expect(request.headers['X-Tegnal-Client'], startsWith('android/'));
+        body = _body(request);
+        return (
+          200,
+          ['event: text\ndata: {"delta":"…"}\n\nevent: done\ndata: {"stop":"end_turn","cost":41,"credits":{"weekly":100,"weeklyLeft":49,"bonus":0}}\n\n'],
+        );
+      };
+      final thread = store.newThread('moon-inn');
+      store.send('hello', thread: thread);
+      await store.idle();
+      expect(body['model'], 'claude-haiku-5-5');
+      expect(body['effort'], 'low');
+      expect(store.credits?.left, 49);
+      expect(disk.state().models?['moon-inn'], 'claude-haiku-5-5', reason: 'Remembered per bot');
+      // A pick the bot no longer offers falls back to its default and is not sent.
+      store.setChoice(model: 'claude-opus-5-5', botID: 'moon-inn');
+      expect(store.choiceOf(bot).model, 'claude-sonnet-5-5');
+      store.send('again', thread: thread);
+      await store.idle();
+      expect(body.containsKey('model'), isFalse);
+      expect(body['effort'], 'low');
+      // The request itself.
+      final request = ChatWireRequest.make(
+        bot: 'moon-inn',
+        locale: 'ko',
+        model: 'm',
+        effort: 'high',
+        history: [ChatMessage(role: ChatRole.user, text: 'hi')],
+      )!;
+      final object = jsonDecode(utf8.decode(request.encode())) as Map;
+      expect(object['model'], 'm');
+      expect(object['effort'], 'high');
+      // View: the bot's default, then the user's own choice per bot.
+      expect(store.viewOf(bot), ChatView.novel);
+      store.setView(ChatView.chat, botID: 'moon-inn');
+      expect(store.viewOf(bot), ChatView.chat);
+      expect(disk.state().views?['moon-inn'], 'chat');
+    });
+
+    test('model names are friendly and unknown ids show as they are', () {
+      expect(ChatModelName.name('claude-haiku-5-5'), 'Haiku 5.5');
+      expect(ChatModelName.name('claude-sonnet-5-5'), 'Sonnet 5.5');
+      expect(ChatModelName.name('claude-opus-5-5'), 'Opus 5.5');
+      expect(ChatModelName.name('claude-opus-6'), 'Opus 6');
+      expect(ChatModelName.name('gpt-9'), 'gpt-9');
+      expect(ChatModelName.trait('gpt-9'), isNull);
+      expect(ChatModelName.name('claude-mystery-5-5'), 'claude-mystery-5-5');
+      // Korean wording carries word joiners for line breaking; read without them.
+      String plain(String? text) => (text ?? '').replaceAll('\u2060', '');
+      expect(plain(ChatModelName.trait('claude-sonnet-5-5')), '균형');
+      expect(plain(ChatModelName.full('claude-haiku-5-5')), 'Haiku 5.5 · 빠름');
+      expect(plain(ChatModelName.full('claude-opus-5-5')), 'Opus 5.5 · 정교');
+      expect(ChatModelName.effort('turbo'), 'turbo');
+      expect(plain(ChatModelName.effort('medium')), '보통');
+    });
+
+    test('tier and credits read with fields missing', () {
+      final partial = ChatCredits.parse(jsonDecode('{"weekly": 600, "weeklyLeft": -4, "resetsAt": "soon", "bonusExpiresAt": null}'));
+      expect(partial, const ChatCredits(weekly: 600, weeklyLeft: 0), reason: 'Negative counts read as 0, an unreadable time as unknown');
+      expect(ChatCredits.parse(jsonDecode('{"daily": 100, "dailyLeft": 95, "bonus": 7}')), const ChatCredits(weekly: 100, weeklyLeft: 95, bonus: 7));
+      expect(
+        ChatCredits.parse(jsonDecode('{"weekly": 5000, "weeklyLeft": 1, "daily": 100, "dailyLeft": 99}'))?.weekly,
+        5000,
+        reason: 'Weekly wins when both are there',
+      );
+      final saved = ChatCredits(weekly: 5, weeklyLeft: 4, bonus: 3, resetsAt: DateTime.fromMillisecondsSinceEpoch(1796569200 * 1000, isUtc: true));
+      expect(ChatCredits.parse(jsonDecode(jsonEncode(saved.toJson()))), saved, reason: 'Saved with the list and read back');
+      final list = ChatBotList.parse(jsonDecode('{"access":"open","tier":null,"credits":"lots","bots":[]}'))!;
+      expect(list.tier, '');
+      expect(list.credits, isNull);
+    });
+
+    test('novel mode colours dialogue across quote styles', () {
+      List<String> dialogue(String text) => [
+        for (final segment in ChatNovel.segments(text))
+          if (segment.dialogue) segment.text,
+      ];
+      expect(dialogue('그가 말했다. "안녕." 그리고 떠났다.'), ['"안녕."'], reason: 'Straight quotes, marks included');
+      expect(dialogue('“어서 와요.” 그녀가 웃었다.'), ['“어서 와요.”']);
+      expect(dialogue('「잠깐」 그리고 『책』'), ['「잠깐」', '『책』']);
+      expect(dialogue('“그가 「안녕」이라고 했어.” 끝'), ['“그가 「안녕」이라고 했어.”'], reason: 'A quote inside a quote stays dialogue throughout');
+      expect(dialogue('“He said "go" twice.” Then'), ['“He said "go" twice.”'], reason: 'Straight quotes nest in curly ones');
+      expect(dialogue('문을 닫았다.” 끝'), isEmpty, reason: 'A closing mark with nothing open is narration');
+      expect(dialogue('“열린 채로\n\n다음 문단'), ['“열린 채로\n'], reason: 'A blank line ends a quote left open');
+      expect(dialogue('“한 줄\n둘째 줄” 끝'), ['“한 줄\n둘째 줄”'], reason: 'A single line break does not');
+      // Streaming: every prefix colours exactly as the whole text does, so nothing shown ever changes colour.
+      const full = '그녀가 속삭였다. “「비밀」이야. "정말"로.” 그리고 『끝』.\n\n“새 문단';
+      final whole = ChatNovel.flags(full);
+      final characters = full.characters.toList();
+      for (var end = 0; end <= characters.length; end++) {
+        expect(ChatNovel.flags(characters.take(end).join()), whole.take(end).toList(), reason: 'Prefix $end');
+      }
+      expect(ChatNovel.flags('“아직 닫히지').every((flag) => flag), isTrue, reason: 'An open quote is dialogue to the end while it streams');
+      // Applied to Markdown as drawn: the marks are gone, the colours follow the drawn text.
+      final parts = ChatInlineText.coloured(ChatInline.spans('**그가** "안녕" 했다'), novel: true);
+      expect(parts.map((part) => part.$1.text).join(), '그가 "안녕" 했다');
+      expect(parts.where((part) => part.$2 == true).map((part) => part.$1.text), ['"안녕"']);
+      expect(parts.first.$1.bold, isTrue);
+    });
+
+    test('a cut answer offers to continue, closes its fence and survives reopening', () async {
+      final (store, transport, credentials, disk) = makeStore();
+      transport.respond = (_) => (200, pickerList);
+      await store.refreshBots();
+      final sent = <String>[];
+      transport.sse = (request) {
+        final body = _body(request);
+        sent.add(((body['messages'] as List).last as Map)['text'] as String);
+        final stop = sent.length == 1 ? 'max_tokens' : 'end_turn';
+        return (200, ['event: text\ndata: {"delta":"```\\n[상태]\\nHP: 3"}\n\nevent: done\ndata: {"stop":"$stop","cost":300}\n\n']);
+      };
+      final thread = store.newThread('moon-inn');
+      expect(store.continuation(thread), isNull);
+      store.send('들어간다', thread: thread);
+      await store.idle();
+      expect(store.messages(thread).last.cut, isTrue);
+      expect(store.continuation(thread), '이어서');
+      final reopened = ChatStore(client: store.client, credentials: credentials, disk: disk);
+      expect(reopened.continuation(thread), '이어서', reason: 'The cut state is kept with the answer');
+      expect(ChatMarkdown.closingOpenFence('```\n[상태]\nHP: 3'), '```\n[상태]\nHP: 3\n```');
+      expect(ChatMarkdown.closingOpenFence('a\n~~~~\nb\n~~~~\n'), 'a\n~~~~\nb\n~~~~\n', reason: 'A closed block is left alone');
+      expect(ChatMarkdown.closingOpenFence('plain'), 'plain');
+      // The continuation picks up inside the block the cut answer left open.
+      expect(ChatMarkdown.blocks(ChatMarkdown.continuing('호감도 +1\n```\n\n"따뜻하네."', after: '글\n```\n[상태]')), const [
+        ChatCode(language: '', text: '호감도 +1', closed: true),
+        ChatParagraph('"따뜻하네."'),
+      ]);
+      expect(ChatMarkdown.continuing('next', after: 'no block'), 'next');
+      expect(ChatMarkdown.continuing('next'), 'next');
+      store.continueAnswer(thread);
+      await store.idle();
+      expect(sent, ['들어간다', '이어서']);
+      expect(store.continuation(thread), isNull, reason: 'Only the latest answer offers it');
+      // A bot without continueText: the note only.
+      final coach = store.newThread('croquis-coach');
+      store.send('x', thread: coach);
+      await store.idle();
+      transport.sse = (_) => (200, ['event: text\ndata: {"delta":"long"}\n\nevent: done\ndata: {"stop":"max_tokens"}\n\n']);
+      store.send('y', thread: coach);
+      await store.idle();
+      expect(store.continuation(coach), '');
+      store.continueAnswer(coach);
+      expect(store.messages(coach).length, 4, reason: 'Nothing is sent without text to send');
+    });
+
+    test('regenerate replaces the last answer only when nothing is lost', () async {
+      final (store, transport, _, _) = makeStore();
+      final asked = <List<String>>[];
+      var answers = 0;
+      transport.sse = (request) {
+        asked.add([for (final message in _body(request)['messages'] as List) (message as Map)['text'] as String]);
+        answers += 1;
+        return (
+          200,
+          ['event: text\ndata: {"delta":"answer $answers"}\n\nevent: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\nevent: done\ndata: {}\n\n'],
+        );
+      };
+      final thread = store.newThread('croquis-coach');
+      expect(store.canRegenerate(thread), isFalse, reason: 'No answer yet');
+      store.send('shading', thread: thread);
+      await store.idle();
+      expect(store.canRegenerate(thread), isTrue);
+      store.regenerate(thread);
+      await store.idle();
+      expect(store.messages(thread).map((message) => message.text), ['shading', 'answer 2'], reason: 'The old answer is gone, the question is the same');
+      expect(asked.last, ['shading']);
+      // A finished exercise on the answer: regenerating would lose it.
+      final answer = store.messages(thread)[1];
+      store.finishExercise(const ChatExerciseOutcome(completed: true, seconds: 10, goal: 300), tool: answer.tools[0].id, message: answer.id, thread: thread);
+      await store.idle();
+      expect(store.canRegenerate(thread), isFalse, reason: 'The last turn carried a finished exercise');
+      store.regenerate(thread);
+      expect(store.messages(thread).length, 4);
+      // The user talks again: offered again.
+      store.send('next', thread: thread);
+      await store.idle();
+      expect(store.canRegenerate(thread), isTrue);
+      // A failed question has no answer to replace.
+      transport.sse = (_) => (502, ['{"error":"upstream"}']);
+      store.send('fails', thread: thread);
+      await store.idle();
+      expect(store.canRegenerate(thread), isFalse);
+    });
+
+    test('names: per bot, then 내 정보, then the bot’s own', () async {
+      final (store, transport, _, disk) = makeStore();
+      transport.respond = (_) => (200, characterList);
+      await store.refreshBots();
+      final bot = store.bot('cafe-haru')!;
+      expect(store.userName(bot), 'Guest');
+      store.setDefaultUserName(' Jun ');
+      expect(store.userName(bot), 'Jun');
+      store.setUserName('Mina', botID: 'cafe-haru');
+      expect(store.userName(bot), 'Mina');
+      store.setUserName('', botID: 'cafe-haru');
+      expect(store.userName(bot), 'Jun');
+      expect(disk.state().defaultUserName, 'Jun');
     });
   });
 
@@ -734,11 +1147,12 @@ void main() {
     test('a running exercise uses the roulette engine and tells the coach', () async {
       final (store, transport, _, _) = makeStore();
       transport.sse = (_) => (200, ['event: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\nevent: done\ndata: {}\n\n']);
-      store.send('shading', to: 'croquis-coach');
+      final thread = store.newThread('croquis-coach');
+      store.send('shading', thread: thread);
       await store.idle();
-      final answer = store.messages('croquis-coach')[1];
+      final answer = store.messages(thread)[1];
       final exercise = ChatExercise.parse(answer.tools[0].input)!;
-      final run = ChatExerciseRun(exercise: exercise, botID: 'croquis-coach', messageID: answer.id, toolID: answer.tools[0].id);
+      final run = ChatExerciseRun(exercise: exercise, threadID: thread, messageID: answer.id, toolID: answer.tools[0].id);
       store.begin(run);
       expect(run.paused, isFalse, reason: 'Start starts the clock');
       run.togglePause();
@@ -747,15 +1161,15 @@ void main() {
       expect(run.paused, isFalse);
       // The user talks to the coach mid-exercise: the tool is answered as shown.
       transport.sse = (_) => (200, ['event: text\ndata: {"delta":"Keep going"}\n\nevent: done\ndata: {}\n\n']);
-      store.send('is this right?', to: 'croquis-coach');
+      store.send('is this right?', thread: thread);
       await store.idle();
-      expect(store.messages('croquis-coach')[2].results, ['shown']);
+      expect(store.messages(thread)[2].results, ['shown']);
       expect(store.run, same(run), reason: 'The exercise keeps running while the user talks');
       // Done later: the coach hears it as a note, since the tool was already answered.
       store.finishRun(completed: true);
       await store.idle();
       expect(store.run, isNull);
-      final messages = store.messages('croquis-coach');
+      final messages = store.messages(thread);
       expect(messages[4].note, isTrue);
       expect(messages[4].text, isNotEmpty);
       expect(messages[4].text, isNot(contains('⁠')), reason: 'The note goes to the server without layout joiners');
@@ -815,9 +1229,10 @@ void main() {
       transport.respond = (_) => (200, characterList);
       await store.refreshBots();
       final bot = store.bot('cafe-haru')!;
-      expect(store.startOf(bot)?.id, 'rain', reason: 'The first start until one is chosen');
+      final thread = store.threadToOpen('cafe-haru');
+      expect(store.startOf(bot, thread: thread)?.id, 'rain', reason: 'The first start until one is chosen');
       store.setStart('night', botID: 'cafe-haru');
-      expect(store.startOf(bot)?.id, 'night');
+      expect(store.startOf(bot, thread: thread)?.id, 'night');
       expect(store.userName(bot), 'Guest', reason: "The bot's default name");
       store.setUserName(' Mina ', botID: 'cafe-haru');
       expect(store.userName(bot), 'Mina');
@@ -827,9 +1242,9 @@ void main() {
         body = _body(request);
         return (200, ['event: text\ndata: {"delta":"*smiles*"}\n\nevent: done\ndata: {}\n\n']);
       };
-      store.send('hello', to: 'cafe-haru');
+      store.send('hello', thread: thread);
       await store.idle();
-      final messages = store.messages('cafe-haru');
+      final messages = store.messages(thread);
       expect(messages.map((message) => message.role), [ChatRole.assistant, ChatRole.user, ChatRole.assistant]);
       expect(messages[0].start, 'night');
       expect(messages[0].text, 'Late again, {{user}}?', reason: 'Kept as the settings wrote it');
@@ -840,9 +1255,11 @@ void main() {
       expect(sent.first['text'], 'Late again, Mina?', reason: 'The opening message goes first, with the name filled in');
       // Choosing another start now changes nothing in this conversation, only the next one.
       store.setStart('rain', botID: 'cafe-haru');
-      expect(store.startOf(bot)?.id, 'night');
-      store.newConversation('cafe-haru', start: 'rain');
-      expect(store.startOf(bot)?.id, 'rain');
+      expect(store.startOf(bot, thread: thread)?.id, 'night');
+      final next = store.newThread('cafe-haru', start: 'rain');
+      expect(next, isNot(thread));
+      expect(store.startOf(bot, thread: next)?.id, 'rain');
+      expect(store.threadToOpen('cafe-haru'), thread, reason: 'A card opens the latest conversation with something in it');
       expect(disk.state().userNames?['cafe-haru'], 'Mina', reason: 'Kept per bot on the device');
     });
 
@@ -984,14 +1401,39 @@ Tail''';
       locale: () => 'ko',
     );
     await store.refreshBots();
-    expect(store.list?.bots.map((bot) => bot.id), ['croquis-coach', 'pose-mentor', 'voice-tutor', 'cafe-haru', 'star-academy']);
-    store.send('명암', to: 'croquis-coach');
+    expect(store.list?.bots.map((bot) => bot.id), ['croquis-coach', 'pose-mentor', 'voice-tutor', 'cafe-haru', 'star-academy', 'moon-inn']);
+    expect(store.credits?.left, 640);
+    expect(store.credits?.resetsAt?.weekday, DateTime.sunday, reason: 'Monday 00:00 in Korea is Sunday 15:00 UTC');
+    final coach = store.newThread('croquis-coach');
+    store.send('명암', thread: coach);
     await store.idle();
-    expect(store.panelExercise('croquis-coach')?.exercise.title, '명암 3단계 크로키');
-    store.send('카페', to: 'cafe-haru');
+    expect(store.panelExercise(coach)?.exercise.title, '명암 3단계 크로키');
+    final cafe = store.newThread('cafe-haru');
+    store.send('카페', thread: cafe);
     await store.idle();
-    expect(store.messages('cafe-haru').first.start, 'rainy');
-    expect(store.messages('cafe-haru').last.text, contains('<img name="라테">'));
+    expect(store.messages(cafe).first.start, 'rainy');
+    expect(store.messages(cafe).last.text, contains('<img name="라테">'));
+    final moon = store.newThread('moon-inn');
+    store.send('들어간다', thread: moon);
+    await store.idle();
+    expect(store.messages(moon).last.cut, isTrue);
+    store.continueAnswer(moon);
+    await store.idle();
+    expect(store.messages(moon).last.cut, isFalse);
+    expect(await store.redeem('coupon'), isTrue);
+    expect(store.redeemed?.kind, ChatCodeKind.coupon);
+    expect(store.credits?.bonus, 10000);
+    expect(await store.redeem('coupon'), isFalse);
+    expect(store.redeemError, ChatError.used);
+    expect(await store.redeem('fixture'), isTrue);
+    expect(store.tier, '베타 테스터');
+    expect(store.list?.bots.map((bot) => bot.id), contains('sketch-buddy'));
+    // The seeded conversations, one of them migrated from the old file.
+    final seeded = ChatDisk(Directory('${temporary.path}/Seeded'));
+    ChatFixture.seed(seeded);
+    final reopened = ChatStore(client: store.client, credentials: MemoryChatCredentials(), disk: seeded);
+    expect(reopened.recentThreads.map((thread) => thread.bot), ['moon-inn', 'star-academy', 'croquis-coach', 'cafe-haru', 'cafe-haru']);
+    expect(reopened.messages(reopened.recentThreads.first.id).last.cut, isTrue);
   });
 }
 

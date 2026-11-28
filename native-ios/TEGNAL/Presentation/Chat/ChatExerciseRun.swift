@@ -6,7 +6,8 @@ import UIKit
 /// user's servers or folder, blocked tags and rating filters. Only the views are the chat's.
 @MainActor @Observable
 final class ChatExerciseRun {
-    let botID: String
+    /// The conversation it belongs to.
+    let threadID: UUID
     let messageID: UUID
     let toolID: UUID
     let exercise: ChatExercise
@@ -21,8 +22,8 @@ final class ChatExerciseRun {
     @ObservationIgnored private weak var booru: BooruStore?
     @ObservationIgnored private var source: (any BooruProviding)?
 
-    init(exercise: ChatExercise, botID: String, messageID: UUID, toolID: UUID) throws {
-        self.exercise = exercise; self.botID = botID; self.messageID = messageID; self.toolID = toolID
+    init(exercise: ChatExercise, threadID: UUID, messageID: UUID, toolID: UUID) throws {
+        self.exercise = exercise; self.threadID = threadID; self.messageID = messageID; self.toolID = toolID
         tags = exercise.tags
         controller = try ChallengeSessionController(preset: exercise.mission(), title: exercise.title)
     }

@@ -3,7 +3,7 @@ import SwiftUI
 /// A tool under an answer. A tool this app does not know, or whose input does not read, shows nothing.
 struct ChatToolView: View {
     let chat: ChatStore
-    let botID: String
+    let thread: UUID
     let message: ChatMessage
     let tool: ChatToolCall
     /// Only the latest answer's buttons act on the conversation.
@@ -14,14 +14,14 @@ struct ChatToolView: View {
         switch tool.name {
         case ChatCapability.exercise.rawValue:
             if let exercise = ChatExercise(tool.input) {
-                ChatExerciseMarker(exercise: exercise, tool: tool, messageID: message.id, botID: botID, chat: chat, source: source, tint: tint)
+                ChatExerciseMarker(exercise: exercise, tool: tool, messageID: message.id, thread: thread, chat: chat, source: source, tint: tint)
             }
         case ChatCapability.images.rawValue:
             if let images = ChatImages(tool.input) { ChatImagesStrip(images: images, chat: chat, source: source) }
         case ChatCapability.choices.rawValue:
             if let choices = ChatChoices(tool.input) {
-                ChatChoicesView(choices: choices, chosen: tool.result, enabled: latest && !chat.isSending(botID) && !chat.closed, tint: tint) { option in
-                    chat.choose(option, tool: tool.id, in: message.id, botID: botID)
+                ChatChoicesView(choices: choices, chosen: tool.result, enabled: latest && !chat.isSending(thread) && !chat.closed, tint: tint) { option in
+                    chat.choose(option, tool: tool.id, in: message.id, thread: thread)
                 }
             }
         default: EmptyView()
@@ -117,7 +117,7 @@ struct ChatExerciseMarker: View {
     let exercise: ChatExercise
     let tool: ChatToolCall
     let messageID: UUID
-    let botID: String
+    let thread: UUID
     let chat: ChatStore
     let source: any BooruProviding
     let tint: Color
@@ -138,7 +138,7 @@ struct ChatExerciseMarker: View {
             }
             Spacer(minLength: 8)
             if finished {
-                Button(L10n.text("chat.exercise.again")) { chat.startExercise(exercise, tool: tool.id, in: messageID, botID: botID, booru: booru, source: source) }
+                Button(L10n.text("chat.exercise.again")) { chat.startExercise(exercise, tool: tool.id, in: messageID, thread: thread, booru: booru, source: source) }
                     .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(tint)
                     .accessibilityIdentifier("chat.exercise.again")
             } else {
@@ -149,7 +149,7 @@ struct ChatExerciseMarker: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
         .overlay(Capsule().strokeBorder(tint.opacity(running == nil ? 0.15 : 0.5)))
         .contentShape(Capsule())
-        .onTapGesture { if !finished { chat.showExercise(tool.id, in: messageID, botID: botID) } }
+        .onTapGesture { if !finished { chat.showExercise(tool.id, in: messageID, thread: thread) } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(finished ? [] : .isButton)
         .accessibilityIdentifier("chat.exercise.marker")
@@ -193,7 +193,7 @@ struct ChatExercisePanel: View {
     let exercise: ChatExercise
     let toolID: UUID
     let messageID: UUID
-    let botID: String
+    let thread: UUID
     let chat: ChatStore
     let source: any BooruProviding
     let tint: Color
@@ -341,7 +341,7 @@ struct ChatExercisePanel: View {
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(tint)
                 .accessibilityIdentifier("chat.exercise.start")
-                Button { chat.dismissExercise(toolID, botID: botID) } label: {
+                Button { chat.dismissExercise(toolID, thread: thread) } label: {
                     Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.secondary).frame(width: 30, height: 30)
                         .background(Color(uiColor: .tertiarySystemFill), in: Circle())
                 }
@@ -492,7 +492,7 @@ struct ChatExercisePanel: View {
     }
 
     private func start() {
-        chat.startExercise(exercise, tool: toolID, in: messageID, botID: botID, booru: booru, source: source)
+        chat.startExercise(exercise, tool: toolID, in: messageID, thread: thread, booru: booru, source: source)
         if chat.run == nil { failed = L10n.text("chat.error.upstream") }
         else { detent = .full }
     }
@@ -566,7 +566,7 @@ struct ChatReferenceThumbnail: View {
     }
 }
 
-/// The usual picture viewer, with the exercise's clock on top instead of the roulette's.
+/// The usual picture viewer, with the exercise as a small pill on top instead of the roulette's controls.
 struct ChatExerciseViewer: View {
     let post: BooruPost
     let run: ChatExerciseRun
@@ -578,65 +578,124 @@ struct ChatExerciseViewer: View {
             BooruPostView(post: post, posts: run.loader.visiblePosts, server: server, source: place.feed, loadMore: {
                 await run.loadMore()
                 return BooruViewerBatch(posts: run.loader.visiblePosts, hasMore: run.loader.hasMore, failure: run.loader.error)
-            }, challenge: run.controller, challengeControls: AnyView(
-                ChatExerciseBar(run: run, chat: chat, tint: tint, showsDone: true)
-                    .frame(maxWidth: 420).padding(.horizontal, 12).padding(.top, 24)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            ))
+            }, challenge: run.controller, challengeControls: AnyView(ChatExercisePill(run: run, chat: chat, tint: tint)))
         }
     }
 }
 
-/// The running exercise in one line: title, clock or count, pause, and Done — on top of the picture viewer.
-struct ChatExerciseBar: View {
+/// The running exercise over the picture viewer (§9.3): a small pill with the time or count left. A tap opens it in place
+/// to pause or resume (or count one more), Done and Skip; a tap anywhere else, or a few quiet seconds, folds it again.
+/// Folded, it never finishes the exercise.
+struct ChatExercisePill: View {
     let run: ChatExerciseRun
     let chat: ChatStore
     let tint: Color
-    var showsDone = false
-    var open: (() -> Void)?
+    @State private var open = false
+    /// Goes up with every touch inside the open pill, restarting the wait before it folds.
+    @State private var touched = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
     var body: some View {
-        HStack(spacing: 10) {
-            Button { open?() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "pencil.and.scribble").foregroundStyle(tint).accessibilityHidden(true)
-                    Text(run.exercise.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if run.isTime {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text(ChatExerciseText.clock(run.remaining(at: context.date)))
-                                .font(.subheadline.weight(.semibold)).monospacedDigit()
-                                .foregroundStyle(run.paused ? .secondary : .primary)
-                        }
-                    } else {
-                        Text(L10n.text("chat.count.of", String(run.count), String(run.exercise.goal.value))).font(.subheadline.weight(.semibold)).monospacedDigit()
-                    }
+        ZStack(alignment: .topTrailing) {
+            if open {
+                // Anywhere else folds it; nothing underneath is touched by that tap.
+                Color.black.opacity(0.001).ignoresSafeArea()
+                    .onTapGesture { fold() }
+                    .accessibilityHidden(true)
+            }
+            pill
+                .padding(.horizontal, 14).padding(.top, 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: open ? .infinity : nil, alignment: .topTrailing)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: open)
+        .task(id: open ? touched : -1) {
+            // VoiceOver users fold it themselves.
+            guard open, !voiceOver else { return }
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { fold() }
+        }
+        .tint(tint)
+    }
+
+    private var pill: some View {
+        HStack(spacing: open ? 6 : 0) {
+            Button { if open { fold() } else { open = true; touched += 1 } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: run.goalReached ? "checkmark.circle.fill" : run.paused ? "pause.circle.fill" : "timer")
+                        .foregroundStyle(run.goalReached ? tint : .white.opacity(0.85))
+                    reading
                 }
-                .contentShape(Rectangle())
+                .font(.subheadline.weight(.semibold)).monospacedDigit()
+                .padding(.horizontal, 12).frame(height: 36)
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .allowsHitTesting(open != nil)
-            .accessibilityIdentifier("chat.exercise.bar")
-            if run.isTime {
-                Button { run.togglePause() } label: { Image(systemName: run.paused ? "play.fill" : "pause.fill").frame(width: 32, height: 32) }
-                    .buttonStyle(.borderless).tint(tint).disabled(run.goalReached)
-                    .accessibilityLabel(L10n.text(run.paused ? "chat.exercise.resume" : "chat.exercise.pause"))
-            } else {
-                Button { run.adjust(1) } label: { Image(systemName: "plus").frame(width: 32, height: 32) }
-                    .buttonStyle(.borderless).tint(tint)
-                    .accessibilityLabel(L10n.text("Increase Count"))
-            }
-            if showsDone {
-                Button { chat.finishRun(completed: true) } label: { Image(systemName: "checkmark.circle.fill").font(.title3).frame(width: 32, height: 32) }
-                    .buttonStyle(.borderless).tint(tint)
-                    .accessibilityLabel(L10n.text("chat.exercise.done"))
+            .accessibilityLabel(run.exercise.title)
+            .accessibilityValue(accessibilityReading)
+            .accessibilityHint(L10n.text(open ? "chat.pill.fold" : "chat.pill.open"))
+            .accessibilityIdentifier("chat.exercise.pill")
+            if open {
+                if run.isTime {
+                    control(run.paused ? "play.fill" : "pause.fill", L10n.text(run.paused ? "chat.exercise.resume" : "chat.exercise.pause")) { run.togglePause() }
+                        .disabled(run.goalReached)
+                } else {
+                    control("plus", L10n.text("Increase Count")) { run.adjust(1) }
+                }
+                Button { chat.finishRun(completed: true) } label: {
+                    Label(L10n.text("chat.exercise.done"), systemImage: "checkmark").font(.subheadline.weight(.bold)).labelStyle(.titleAndIcon)
+                        .padding(.horizontal, 12).frame(height: 32)
+                        .foregroundStyle(.white).background(tint, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat.exercise.pillDone")
+                Button { chat.finishRun(completed: false) } label: {
+                    Text(L10n.text("chat.exercise.skip")).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                        .padding(.horizontal, 8).frame(height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat.exercise.pillSkip")
+                .padding(.trailing, 4)
             }
         }
-        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 6)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-        .overlay(Capsule().strokeBorder(tint.opacity(run.goalReached ? 0.7 : 0.35)))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .padding(2)
+        .foregroundStyle(.white)
+        .background(.ultraThinMaterial, in: Capsule())
+        .background(Color.black.opacity(0.35), in: Capsule())
+        .overlay(Capsule().strokeBorder(tint.opacity(run.goalReached ? 0.8 : 0.4)))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+        .environment(\.colorScheme, .dark)
+        .simultaneousGesture(TapGesture().onEnded { touched += 1 })
         .accessibilityElement(children: .contain)
     }
+
+    @ViewBuilder private var reading: some View {
+        if run.isTime {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(ChatExerciseText.clock(run.remaining(at: context.date)))
+                    .foregroundStyle(run.paused ? .white.opacity(0.6) : .white)
+                    .contentTransition(.numericText(countsDown: true))
+            }
+        } else {
+            Text(L10n.text("chat.count.of", String(run.count), String(run.exercise.goal.value)))
+        }
+    }
+
+    private var accessibilityReading: String {
+        run.isTime ? L10n.text("chat.exercise.left", ChatExerciseText.duration(run.remaining(at: Date())))
+                   : L10n.text("chat.count.of", String(run.count), String(run.exercise.goal.value))
+    }
+
+    private func control(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.subheadline.weight(.bold)).frame(width: 32, height: 32)
+                .background(Color.white.opacity(0.14), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func fold() { open = false }
 }
 
 /// Where the pictures come from: servers or a saved folder (the user's own image settings still apply).

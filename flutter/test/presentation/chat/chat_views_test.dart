@@ -1,19 +1,29 @@
-// The chatbot screens: the exercise marker's states and the exercise panel's two resting heights
-// (`ChatToolViews.swift`'s marker and panel).
+// The chatbot screens: the exercise marker's states and the exercise panel's two resting heights, the area with its own
+// dock, the card → page → conversation flow, the page's action, the viewer pill, and the settings tile
+// (`ChatToolViews.swift`, `ChatAreaViews.swift`, `ChatBotInfoView.swift`, `SettingsIconTile`).
 
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/app/app_notice.dart';
+import 'package:tegnal/core/chat/chat_capabilities.dart';
 import 'package:tegnal/core/chat/chat_client.dart';
+import 'package:tegnal/core/chat/chat_exercise_run.dart';
 import 'package:tegnal/core/chat/chat_fixture.dart';
 import 'package:tegnal/core/chat/chat_models.dart';
 import 'package:tegnal/core/chat/chat_store.dart';
 import 'package:tegnal/core/support/l10n.dart';
+import 'package:tegnal/presentation/chat/chat_area_views.dart';
+import 'package:tegnal/presentation/chat/chat_bot_info_view.dart';
 import 'package:tegnal/presentation/chat/chat_conversation_view.dart';
+import 'package:tegnal/presentation/chat/chat_tool_views.dart';
 import 'package:tegnal/presentation/chat/chat_views.dart';
+import 'package:tegnal/presentation/design/context_menu.dart';
+import 'package:tegnal/presentation/design/system_colors.dart';
 import 'package:tegnal/presentation/design/tegnal_theme.dart';
+import 'package:tegnal/presentation/settings/settings_rows.dart';
 
 import '../study/study_test_support.dart';
 
@@ -22,53 +32,114 @@ const exerciseJSON =
 
 void main() {
   setUpAll(() {
+    // A build that runs every fixture bot but the one that needs a later app (its unknown capability).
+    AppNotices.shared.build = 99;
     L10n.language = 'ko';
     L10n.table = (jsonDecode(File('assets/l10n/ko.json').readAsStringSync()) as Map).cast<String, String>();
   });
 
   String plain(String text) => text.replaceAll('⁠', '');
 
-  /// A store with the fixture's bot list saved and one coach answer that proposes an exercise.
-  ChatStore store(Directory folder, {ChatToolCall? tool}) {
+  /// The fixture's bot list as the server would send it, with [edit] applied to its device first.
+  ChatBotList fixtureList({void Function(ChatFixtureDevice device)? edit, bool? unlocked}) {
+    final device = ChatFixtureDevice();
+    edit?.call(device);
+    final list = ChatBotList.parse(jsonDecode(ChatFixtureTransport.bots(device)))!;
+    if (unlocked == null) return list;
+    return ChatBotList(access: list.access, unlocked: unlocked, tier: list.tier, credits: list.credits, notice: list.notice, bots: list.bots);
+  }
+
+  /// A store with the fixture's bot list saved and, when [tool] or [coach] asks, one coach conversation whose answer
+  /// proposes an exercise. Returns the store and that conversation's id.
+  (ChatStore, String?) store(Directory folder, {ChatToolCall? tool, bool coach = true, ChatBotList? list}) {
     final disk = ChatDisk(folder);
     disk.saveState(disk.state()..noticeAccepted = true);
-    disk.saveBots(ChatBotList.parse(jsonDecode(ChatFixtureTransport.bots(unlocked: false)))!);
-    disk.saveConversation([
-      ChatMessage(role: ChatRole.user, text: '명암이 부족해'),
-      ChatMessage(
-        role: ChatRole.assistant,
-        text: '명암 연습을 해 볼까요?',
-        tools: [tool ?? ChatToolCall(name: 'exercise', input: jsonDecode(exerciseJSON))],
+    disk.saveBots(list ?? fixtureList());
+    String? id;
+    if (coach) {
+      final messages = [
+        ChatMessage(role: ChatRole.user, text: '명암이 부족해'),
+        ChatMessage(
+          role: ChatRole.assistant,
+          text: '명암 연습을 해 볼까요?',
+          tools: [tool ?? ChatToolCall(name: 'exercise', input: jsonDecode(exerciseJSON))],
+        ),
+      ];
+      final thread = ChatThread(bot: 'croquis-coach', count: messages.length, preview: '명암 연습을 해 볼까요?');
+      disk.saveMessages(messages, thread.id);
+      disk.saveThreads([thread]);
+      id = thread.id;
+    }
+    final ChatTransport transport = list == null ? (ChatFixtureTransport(cannedEverything: true)..pace = Duration.zero) : _Offline();
+    return (
+      ChatStore(
+        client: ChatClient(transport: transport),
+        credentials: MemoryChatCredentials(token: 't'),
+        disk: disk,
       ),
-    ], 'croquis-coach');
-    return ChatStore(
-      client: ChatClient(transport: ChatFixtureTransport(cannedEverything: true)),
-      credentials: MemoryChatCredentials(token: 't'),
-      disk: disk,
+      id,
     );
   }
 
-  Future<(ChatStore, StudyHarness)> pumpConversation(WidgetTester tester, {ChatToolCall? tool}) async {
-    final harness = StudyHarness();
-    final folder = Directory.systemTemp.createTempSync('chat-view-');
-    addTearDown(() => folder.deleteSync(recursive: true));
-    final chat = store(folder, tool: tool);
+  void phone(WidgetTester tester) {
     tester.view.physicalSize = const Size(1206, 2622);
     tester.view.devicePixelRatio = 3;
     tester.view.padding = const FakeViewPadding(top: 62 * 3, bottom: 34 * 3);
     addTearDown(tester.view.reset);
+  }
+
+  Directory folder() {
+    final folder = Directory.systemTemp.createTempSync('chat-view-');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    return folder;
+  }
+
+  Future<(ChatStore, String, StudyHarness)> pumpConversation(WidgetTester tester, {ChatToolCall? tool}) async {
+    final harness = StudyHarness();
+    final (chat, thread) = store(folder(), tool: tool);
+    phone(tester);
     await tester.pumpWidget(
       CupertinoApp(
         theme: tegnalTheme(Brightness.dark),
-        home: ChatConversationView(chat: chat, botID: 'croquis-coach', booru: harness.booru),
+        home: ChatConversationView(chat: chat, thread: thread!, booru: harness.booru),
       ),
     );
     await tester.pump();
+    return (chat, thread, harness);
+  }
+
+  /// The chatbot area as the settings row opens it.
+  Future<(ChatStore, StudyHarness)> pumpArea(WidgetTester tester, {ChatBotList? list, bool coach = false}) async {
+    final harness = StudyHarness();
+    final (chat, _) = store(folder(), coach: coach, list: list);
+    phone(tester);
+    await tester.pumpWidget(
+      CupertinoApp(
+        theme: tegnalTheme(Brightness.dark),
+        home: Builder(
+          builder: (context) => CupertinoPageScaffold(
+            child: Center(
+              child: ChatSettingsRow(
+                onTap: () => openChatArea(context, booru: harness.booru, chat: chat),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('booru.chatLink')));
+    await tester.pumpAndSettle();
     return (chat, harness);
   }
 
+  Future<void> settle(WidgetTester tester) async {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('the marker shows proposed, running, finished and skipped', (tester) async {
-    final (chat, _) = await pumpConversation(tester);
+    final (chat, _, _) = await pumpConversation(tester);
     final marker = find.byKey(const Key('chat.exercise.marker'));
     expect(marker, findsOneWidget);
     String state() => plain(tester.widgetList<Text>(find.descendant(of: marker, matching: find.byType(Text))).map((text) => text.data).join('|'));
@@ -113,7 +184,7 @@ void main() {
   });
 
   testWidgets('the panel rests at peek or full, and full reaches the top inset', (tester) async {
-    final (chat, _) = await pumpConversation(tester);
+    final (chat, thread, _) = await pumpConversation(tester);
     final panel = find.byKey(const Key('chat.exercise.panel'));
     final input = find.byKey(const Key('chat.input'));
     await tester.pumpAndSettle();
@@ -123,7 +194,7 @@ void main() {
     await tester.tap(find.byKey(const Key('chat.exercise.start')));
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(tester.getTopLeft(panel).dy, closeTo(62, 0.5), reason: 'Start raises it to full, up to the top inset');
-    expect(find.byKey(const Key('chat.new')).hitTestable(), findsNothing, reason: 'Full hides the bar');
+    expect(find.byKey(const Key('chat.more')).hitTestable(), findsNothing, reason: 'Full hides the bar');
     expect(find.byKey(const Key('chat.exercise.clock')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('chat.panel.grabber')));
@@ -152,51 +223,233 @@ void main() {
     await tester.tap(find.byKey(const Key('chat.exercise.peekDone')));
     await tester.pump();
     expect(chat.run, isNull);
-    expect(chat.messages('croquis-coach')[1].tools.first.result, 'completed');
+    expect(chat.messages(thread)[1].tools.first.result, 'completed');
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
     expect(panel, findsNothing);
     await tester.runAsync(() => chat.idle());
     await tester.pumpAndSettle();
   });
 
-  testWidgets('the settings row and the card grid', (tester) async {
-    final harness = StudyHarness();
-    final folder = Directory.systemTemp.createTempSync('chat-grid-');
-    addTearDown(() => folder.deleteSync(recursive: true));
-    final chat = store(folder);
-    tester.view.physicalSize = const Size(1206, 2622);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
+  testWidgets('the More menu lists its rows in order and hides what cannot be done', (tester) async {
+    final (chat, thread, _) = await pumpConversation(tester);
+    await tester.tap(find.byKey(const Key('chat.more')));
+    await tester.pumpAndSettle();
+    final state = tester.state<State<ChatConversationView>>(find.byType(ChatConversationView));
+    List<String> titles() => [for (final action in (state as dynamic).moreActions() as List<ContextMenuAction>) plain(action.title)];
+    // The coach offers one model and one effort: no 모델·추론; its answer can be made again.
+    expect(titles(), ['새 대화', '대화 목록', '다시 생성', '보기', '내 이름', '챗봇 정보', '이 대화 삭제']);
+    expect(find.text(L10n.text('chat.more.regenerate')), findsOneWidget, reason: 'The menu is on screen');
+    await tester.tapAt(const Offset(20, 600));
+    await tester.pumpAndSettle();
+    chat.deleteThread(thread);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the settings row opens the area with its own dock and tabs', (tester) async {
+    final (chat, _) = await pumpArea(tester, coach: true);
+    expect(find.byKey(const Key('chat.area')), findsOneWidget);
+    expect(find.byKey(const Key('booru.chatLink')).hitTestable(), findsNothing, reason: 'The area covers settings');
+    for (final tab in ['characters', 'chats', 'me']) {
+      expect(find.byKey(Key('chat.tab.$tab')), findsOneWidget);
+    }
+    // The personal tab stands apart at the right end.
+    expect(tester.getCenter(find.byKey(const Key('chat.tab.me'))).dx, greaterThan(tester.getCenter(find.byKey(const Key('chat.tab.chats'))).dx + 100));
+    // Square cards, the name and line under the picture, no ⓘ.
+    final coach = tester.getRect(find.byKey(const Key('chat.bot.croquis-coach')));
+    final mentor = tester.getRect(find.byKey(const Key('chat.bot.pose-mentor')));
+    expect(coach.top, mentor.top);
+    expect(coach.width, closeTo(178, 1));
+    expect(coach.height, greaterThan(coach.width + 30), reason: 'The picture is square and the text sits under it');
+    expect(find.byKey(const Key('chat.info.croquis-coach')), findsNothing);
+    expect(find.text(L10n.text('chat.card.locked')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('chat.tab.chats')));
+    await tester.pumpAndSettle();
+    expect(find.text(L10n.text('chat.tab.chats')), findsWidgets);
+    expect(find.byType(ChatThreadRow), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('chat.tab.me')));
+    await tester.pumpAndSettle();
+    expect(plain(tester.widget<Text>(find.byKey(const Key('chat.me.tier'))).data!), '일반');
+    expect(find.byKey(const Key('chat.me.credits')), findsOneWidget);
+    expect(find.byKey(const Key('chat.code')), findsOneWidget);
+    expect(chat.credits?.weeklyLeft, 640);
+    await settle(tester);
+  });
+
+  testWidgets('a card opens the page; talking opens the conversation; the dock steps aside', (tester) async {
+    final (chat, _) = await pumpArea(tester);
+    await tester.tap(find.byKey(const Key('chat.bot.cafe-haru')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat.page')), findsOneWidget);
+    expect(chat.threads, isEmpty, reason: 'A card never starts a conversation by itself');
+    expect(find.byKey(const Key('chat.tab.chats')).hitTestable(), findsNothing, reason: 'No dock on the page');
+    expect(plain(tester.widget<Text>(find.byKey(const Key('chat.page.name'))).data!), '카페 하루');
+    expect(find.byKey(const Key('chat.page.view')), findsOneWidget);
+    expect(find.byKey(const Key('chat.page.model')), findsOneWidget, reason: 'Two models to choose from');
+
+    await tester.tap(find.byKey(const Key('chat.page.talk')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat.input')), findsOneWidget);
+    expect(chat.threads.length, 1);
+    expect(find.byKey(const Key('chat.tab.chats')).hitTestable(), findsNothing, reason: 'No dock in a conversation');
+
+    // Back twice: the grid and the dock again.
+    await tester.tap(find.byKey(const Key('chat.back')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('chat.page.backButton')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat.tab.chats')).hitTestable(), findsOneWidget);
+    await settle(tester);
+  });
+
+  testWidgets('the page shows what stands in the way, in order', (tester) async {
+    Future<void> page(String bot, {ChatBotList? list}) async {
+      await tester.pumpWidget(const SizedBox());
+      await pumpArea(tester, list: list);
+      await tester.dragUntilVisible(find.byKey(Key('chat.bot.$bot')), find.byType(CustomScrollView), const Offset(0, -200));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('chat.bot.$bot')));
+      await tester.pumpAndSettle();
+    }
+
+    await page('pose-mentor');
+    expect(find.byKey(const Key('chat.page.shop')), findsOneWidget, reason: 'Locked: the shop');
+    await page('voice-tutor');
+    expect(find.byKey(const Key('chat.page.update')), findsOneWidget, reason: 'Needs an update: the store');
+    expect(find.byKey(const Key('chat.page.view')), findsNothing, reason: 'Nothing to set for a bot this app cannot run');
+    // A tester bot listed on a device without a tier (`access` is code): the code.
+    await page('sketch-buddy', list: fixtureList(edit: (device) => device.setTier('Beta', weekly: 10), unlocked: false));
+    expect(find.byKey(const Key('chat.page.code')), findsOneWidget);
+    // Paused: a disabled 대화하기 with the note.
+    await page('cafe-haru', list: fixtureList(edit: (device) => device.access = 'closed'));
+    final talk = find.byKey(const Key('chat.page.talk'));
+    expect(talk, findsOneWidget);
+    expect(tester.widget<GestureDetector>(talk).onTap, isNull);
+    expect(find.text(L10n.text('chat.list.closed')), findsWidgets);
+    await settle(tester);
+  });
+
+  testWidgets('with conversations the page continues the latest, and 새 대화 sits beside it', (tester) async {
+    final (chat, _) = await pumpArea(tester, coach: true);
+    await tester.tap(find.byKey(const Key('chat.bot.croquis-coach')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat.page.continue')), findsOneWidget);
+    expect(find.byKey(const Key('chat.page.new')), findsOneWidget);
+    expect(find.byKey(const Key('chat.page.thread.0')), findsOneWidget, reason: '이전 대화');
+    await tester.tap(find.byKey(const Key('chat.page.continue')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat.exercise.marker')), findsOneWidget, reason: 'The latest conversation opened');
+    expect(chat.threads.length, 1);
+    await settle(tester);
+  });
+
+  testWidgets('over a conversation the page returns to it and marks it', (tester) async {
+    final (chat, thread, harness) = await pumpConversation(tester);
+    String? opened;
     await tester.pumpWidget(
       CupertinoApp(
         theme: tegnalTheme(Brightness.dark),
-        home: Builder(
-          builder: (context) => CupertinoPageScaffold(
-            child: Center(
-              child: ChatSettingsRow(
-                onTap: () => Navigator.of(context).push(
-                  CupertinoPageRoute<void>(
-                    builder: (_) => ChatHomeView(booru: harness.booru, chat: chat),
-                  ),
-                ),
-              ),
+        home: ChatBotPage(botID: 'croquis-coach', chat: chat, booru: harness.booru, over: thread, open: (id) => opened = id),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat.page.back')), findsOneWidget);
+    expect(find.byKey(const Key('chat.page.close')), findsOneWidget);
+    expect(find.text(plain(L10n.text('chat.page.current'))).evaluate().isNotEmpty || find.text(L10n.text('chat.page.current')).evaluate().isNotEmpty, isTrue);
+    expect(opened, isNull);
+  });
+
+  testWidgets('the viewer pill opens in place; folded it never finishes the exercise', (tester) async {
+    final (chat, thread) = store(folder());
+    final answer = chat.messages(thread!)[1];
+    final run = ChatExerciseRun(exercise: ChatExercise.parse(answer.tools[0].input)!, threadID: thread, messageID: answer.id, toolID: answer.tools[0].id);
+    chat.begin(run);
+    phone(tester);
+    await tester.pumpWidget(
+      CupertinoApp(
+        theme: tegnalTheme(Brightness.dark),
+        home: Stack(
+          children: [
+            const Positioned.fill(child: ColoredBox(color: Color(0xFF000000))),
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: ChatExercisePill(run: run, chat: chat, tint: const Color(0xFF8E5CF6)),
             ),
+          ],
+        ),
+      ),
+    );
+    final pill = find.byKey(const Key('chat.exercise.pill'));
+    expect(find.byKey(const Key('chat.exercise.pillDone')), findsNothing, reason: 'Folded: only the time');
+    expect(tester.getSize(pill).width, lessThan(120), reason: 'A small pill, not the wide bar');
+    await tester.tap(pill);
+    await tester.pump();
+    expect(chat.run, same(run), reason: 'Tapping the folded pill only opens it');
+    expect(find.byKey(const Key('chat.exercise.pillDone')), findsOneWidget);
+    // A tap anywhere else folds it, and finishes nothing.
+    await tester.tapAt(const Offset(60, 700));
+    await tester.pump();
+    expect(find.byKey(const Key('chat.exercise.pillDone')), findsNothing);
+    expect(chat.run, same(run));
+    // Open, then left alone: it folds after a few quiet seconds.
+    await tester.tap(pill);
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byKey(const Key('chat.exercise.pillDone')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byKey(const Key('chat.exercise.pillDone')), findsNothing);
+    // Open: Done finishes it.
+    await tester.tap(pill);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('chat.exercise.pillDone')));
+    await tester.pump();
+    expect(chat.run, isNull);
+    expect(chat.messages(thread)[1].tools.first.result, 'completed');
+    await tester.runAsync(() => chat.idle());
+    await tester.pumpWidget(const SizedBox());
+    run.dispose();
+  });
+
+  testWidgets('settings tiles are the iOS tile: 29 pt, the system tint, a white symbol at 52 %', (tester) async {
+    await tester.pumpWidget(
+      CupertinoApp(
+        theme: tegnalTheme(Brightness.dark),
+        home: CupertinoPageScaffold(
+          child: ListView(
+            children: [
+              SettingsLinkRow(title: 'Pools', icon: CupertinoIcons.rectangle_stack_fill, tile: SystemColors.brown, onTap: () {}),
+              ChatSettingsRow(onTap: () {}),
+            ],
           ),
         ),
       ),
     );
-    expect(find.text(L10n.text('chat.beta')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('booru.chatLink')));
-    await tester.pumpAndSettle();
-    // The saved list shows at once: two columns of 3:4 cards on a phone.
-    final coach = tester.getRect(find.byKey(const Key('chat.bot.croquis-coach')));
-    final mentor = tester.getRect(find.byKey(const Key('chat.bot.pose-mentor')));
-    expect(coach.top, mentor.top);
-    expect(coach.width, closeTo(179, 1));
-    expect(coach.height / coach.width, closeTo(4 / 3, 0.01));
-    expect(find.text(L10n.text('chat.card.locked')), findsOneWidget);
-    expect(find.text(L10n.text('chat.card.update')), findsWidgets);
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
-    await tester.pumpAndSettle();
+    final tiles = find.byType(SettingsIconTile);
+    expect(tiles, findsNWidgets(2));
+    final pools = tester.widget<SettingsIconTile>(tiles.first);
+    final context = tester.element(tiles.first);
+    expect(pools.tint, SystemColors.brown.resolveFrom(context), reason: "The system colour for the screen's appearance");
+    expect(tester.getSize(tiles.first), const Size(29, 29));
+    final icon = tester.widget<Icon>(find.descendant(of: tiles.first, matching: find.byType(Icon)));
+    expect(icon.size, closeTo(29 * 0.52, 0.01));
+    expect(icon.color, const Color(0xFFFFFFFF));
+    expect(icon.fontWeight, FontWeight.w600);
+    // Centred 28 pt into the row (16 + 12), the title at 56 pt, as iOS lays a `Label` with a tile.
+    expect(tester.getCenter(tiles.first).dx, closeTo(28, 0.5));
+    expect(tester.getTopLeft(find.text('Pools')).dx, closeTo(56, 0.5));
+    final chat = tester.widget<SettingsIconTile>(tiles.last);
+    expect(chat.tint, SystemColors.indigo.resolveFrom(context));
+    expect(chat.icon, CupertinoIcons.ellipses_bubble_fill);
+    expect(find.text(L10n.text('chat.beta')), findsOneWidget, reason: 'The beta badge is the trailing value');
   });
+}
+
+/// A server out of reach: the saved list stays on screen.
+class _Offline implements ChatTransport {
+  @override
+  Future<(int, List<int>)> data(ChatHttpRequest request) async => throw const SocketException('offline');
+  @override
+  Future<(int, Stream<List<int>>)> stream(ChatHttpRequest request) async => throw const SocketException('offline');
 }

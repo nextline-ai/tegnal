@@ -1,17 +1,39 @@
 import SwiftUI
 import UIKit
 
-/// An answer drawn as Markdown (§7.7) with the bot's pictures where it wrote `<img name="…">` (§7.5).
+/// How novel mode sets its page (§8.3).
+enum ChatNovelStyle {
+    /// The body size before Dynamic Type: a step above chat bubbles (17).
+    static let bodySize: CGFloat = 18
+    /// Extra space between lines, as a share of the body size: lines sit about 1.7 apart.
+    static let lineSpacing: CGFloat = 0.5
+    /// Between paragraphs: about one line.
+    static let blockGap: CGFloat = 20
+    /// The widest the text runs (about 34 Hangul or 70 Latin characters a line) on iPad and Mac.
+    static let measure: CGFloat = 640
+    /// Narration: a soft grey that still reads easily; dialogue is the full text colour (white in the dark).
+    static let narration = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.6) : UIColor(white: 0, alpha: 0.55) })
+    static let dialogue = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .white : .label })
+}
+
+/// An answer drawn as Markdown (§7.7) with the bot's pictures where it wrote `<img name="…">` (§7.5). In novel style
+/// (§8.3) the text is larger and airier and dialogue stands out from narration.
 struct ChatRichText: View {
+    enum Style { case chat, novel }
     let text: String
     var images: [ChatBotImage] = []
     var tint: Color = .accentColor
     /// Narration (a start's situation) reads quieter.
     var secondary = false
+    var style: Style = .chat
+    @ScaledMetric(relativeTo: .body) private var novelSize = ChatNovelStyle.bodySize
+
+    private var novel: Bool { style == .novel }
+    private var bodyFont: Font { novel ? .system(size: novelSize) : .body }
 
     var body: some View {
         let blocks = ChatMarkdown.blocks(ChatImageTags.hidingIncomplete(text))
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: novel ? ChatNovelStyle.blockGap * novelSize / ChatNovelStyle.bodySize : 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in view(block) }
         }
         .foregroundStyle(secondary ? .secondary : .primary)
@@ -20,54 +42,79 @@ struct ChatRichText: View {
     @ViewBuilder private func view(_ block: ChatMarkdown.Block) -> some View {
         switch block {
         case .heading(let level, let text):
-            inline(text, font: level <= 1 ? .title3.weight(.bold) : level == 2 ? .headline : .subheadline.weight(.semibold))
+            if novel {
+                inline(text, font: .system(size: novelSize * (level <= 1 ? 1.3 : level == 2 ? 1.15 : 1.0), weight: .semibold), plain: true)
+                    .padding(.top, level <= 2 ? novelSize * 0.4 : 0)
+            } else {
+                inline(text, font: level <= 1 ? .title3.weight(.bold) : level == 2 ? .headline : .subheadline.weight(.semibold))
+            }
         case .paragraph(let text):
-            inline(text, font: .body)
+            inline(text, font: bodyFont)
         case .quote(let text):
             HStack(alignment: .top, spacing: 10) {
                 Capsule().fill(tint.opacity(0.5)).frame(width: 3)
-                inline(text, font: .body).foregroundStyle(.secondary)
+                inline(text, font: bodyFont).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .list(let ordered, let start, let items):
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: novel ? 8 : 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(ordered ? "\(start + index)." : "•").font(.body.monospacedDigit()).foregroundStyle(.secondary)
-                        inline(item, font: .body)
+                        Text(ordered ? "\(start + index)." : "•").font(bodyFont.monospacedDigit()).foregroundStyle(.secondary)
+                        inline(item, font: bodyFont)
                     }
                 }
             }
+        case .code(_, let text, _) where novel:
+            // On the novel page a status window wraps: its lines are short prose, and sideways scrolling hides them.
+            Text(ChatImageTags.plain(text))
+                .font(.system(size: novelSize * 0.8, design: .monospaced))
+                .lineSpacing(3)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.25)))
+                .accessibilityIdentifier("chat.codeBlock")
         case .code(_, let text, _):
+            // Status windows in a chat bubble keep their columns and scroll sideways.
             ScrollView(.horizontal) {
                 Text(ChatImageTags.plain(text))
-                    .font(.system(.footnote, design: .monospaced))
+                    .font(novel ? .system(size: novelSize * 0.8, design: .monospaced) : .system(.footnote, design: .monospaced))
+                    .lineSpacing(novel ? 3 : 0)
+                    .foregroundStyle(.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(12)
+                    .padding(novel ? 14 : 12)
             }
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(novel ? tint.opacity(0.25) : .clear))
+            .accessibilityIdentifier("chat.codeBlock")
         case .rule:
-            Divider().padding(.vertical, 4)
+            if novel {
+                Text("⁂").font(.system(size: novelSize)).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(.vertical, 4)
+            } else {
+                Divider().padding(.vertical, 4)
+            }
         }
     }
 
     /// One block's text, with any pictures in it set between the lines.
-    @ViewBuilder private func inline(_ text: String, font: Font) -> some View {
+    @ViewBuilder private func inline(_ text: String, font: Font, plain: Bool = false) -> some View {
         let pieces = ChatImageTags.pieces(text, known: { name in images.contains { $0.name == name } })
         if pieces.count == 1, case .text(let only) = pieces[0] {
-            Text(Self.attributed(only)).font(font).fixedSize(horizontal: false, vertical: true)
+            line(only, font: font, plain: plain)
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: novel ? 14 : 8) {
                 ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
                     switch piece {
                     case .text(let part):
                         let trimmed = part.trimmingCharacters(in: .newlines)
-                        if !trimmed.trimmingCharacters(in: .whitespaces).isEmpty {
-                            Text(Self.attributed(trimmed)).font(font).fixedSize(horizontal: false, vertical: true)
-                        }
+                        if !trimmed.trimmingCharacters(in: .whitespaces).isEmpty { line(trimmed, font: font, plain: plain) }
                     case .image(let name):
                         if let link = images.first(where: { $0.name == name })?.link { ChatBotPicture(url: link, name: name) }
                     }
@@ -76,9 +123,49 @@ struct ChatRichText: View {
         }
     }
 
+    private func line(_ text: String, font: Font, plain: Bool) -> some View {
+        Text(novel && !plain && !secondary ? Self.novelAttributed(text) : Self.attributed(text))
+            .font(font)
+            .lineSpacing(novel ? novelSize * ChatNovelStyle.lineSpacing : 0)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     /// Inline Markdown (bold, italics, code, links); line breaks kept.
     static func attributed(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+    }
+
+    /// Novel mode: the same, with dialogue in the full text colour and narration in grey (`ChatNovel`). The colouring reads
+    /// the text as drawn (Markdown marks gone), one block at a time.
+    static func novelAttributed(_ text: String) -> AttributedString {
+        var result = attributed(text)
+        var index = result.startIndex
+        for segment in ChatNovel.segments(String(result.characters)) {
+            let end = result.characters.index(index, offsetBy: segment.text.count)
+            result[index..<end].foregroundColor = segment.dialogue ? ChatNovelStyle.dialogue : ChatNovelStyle.narration
+            index = end
+        }
+        return result
+    }
+}
+
+/// Novel mode: what the user said, as a quiet inset line between the paragraphs.
+struct ChatNovelUserLine: View {
+    let text: String
+    let tint: Color
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Capsule().fill(tint.opacity(0.55)).frame(width: 2.5)
+            Text(ChatRichText.attributed(text)).font(.callout).foregroundStyle(.secondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.leading, 14).padding(.vertical, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.text("chat.you") + ": " + text)
+        .accessibilityIdentifier("chat.novel.user")
     }
 }
 

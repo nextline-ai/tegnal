@@ -82,6 +82,32 @@ enum ChatMarkdown {
         return blocks
     }
 
+    /// The fence of a code block still open at the end of the text, if any.
+    static func openFence(_ text: String) -> String? {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var open: String?
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let current = open {
+                if trimmed.hasPrefix(current) && trimmed.drop(while: { $0 == current.first }).trimmingCharacters(in: .whitespaces).isEmpty { open = nil }
+            } else if let marker = fence(trimmed) { open = marker }
+        }
+        return open
+    }
+
+    /// An answer cut off by its length limit (§8.6) may stop inside a code block: the block is closed so it draws whole.
+    static func closingOpenFence(_ text: String) -> String {
+        guard let open = openFence(text) else { return text }
+        return text + (text.hasSuffix("\n") ? "" : "\n") + open
+    }
+
+    /// The answer that continues a cut one (§8.6) carries on inside the code block the cut one left open: it is drawn
+    /// with that block opened again in front, so its closing fence closes it instead of opening a new one.
+    static func continuing(_ text: String, after cut: String?) -> String {
+        guard let cut, let open = openFence(cut) else { return text }
+        return open + "\n" + text
+    }
+
     private static func fence(_ line: String) -> String? {
         for marker in ["```", "~~~"] where line.hasPrefix(marker) {
             let run = String(line.prefix(while: { $0 == marker.first }))

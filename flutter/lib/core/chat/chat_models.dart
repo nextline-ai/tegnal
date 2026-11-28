@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
 import 'package:collection/collection.dart';
@@ -109,6 +110,11 @@ class ChatBot {
     this.starts = const [],
     this.images = const [],
     this.userName,
+    this.view = ChatView.chat,
+    this.continueText,
+    this.models = const [],
+    this.efforts = const [],
+    this.options,
   });
 
   final String id;
@@ -143,6 +149,36 @@ class ChatBot {
   /// What `{{user}}` becomes when the user has not set a name. Null: `{{user}}` is left as written.
   final String? userName;
 
+  // §8 (dock, novel mode, model choice, continue)
+  /// How answers are shown by default: `chat` (bubbles) or `novel` (full-width prose). The user may switch per bot.
+  final ChatView view;
+
+  /// What "이어서 쓰기" sends after an answer cut off by its length limit. Null or empty: only the note shows.
+  final String? continueText;
+
+  /// The models and reasoning levels the user may pick from (§8.4). Empty when the server sent none.
+  final List<String> models;
+  final List<String> efforts;
+
+  /// Estimated credits per message for each pick (§8.7, §9.1).
+  final ChatBotOptions? options;
+
+  /// The models to pick from: the priced list, else the plain list.
+  List<String> get modelChoices {
+    final priced = [for (final choice in options?.models ?? const <ChatChoice>[]) choice.id];
+    return priced.isEmpty ? models : priced;
+  }
+
+  List<String> get effortChoices {
+    final priced = [for (final choice in options?.efforts ?? const <ChatChoice>[]) choice.id];
+    return priced.isEmpty ? efforts : priced;
+  }
+
+  /// Something to choose: the model and reasoning item shows (§8.7).
+  bool get offersChoice => modelChoices.length > 1 || effortChoices.length > 1;
+  String? get defaultModel => options?.defaultChoice?.model ?? modelChoices.firstOrNull;
+  String? get defaultEffort => options?.defaultChoice?.effort ?? effortChoices.firstOrNull;
+
   static final _hex = RegExp(r'^[0-9a-fA-F]{6}$');
 
   /// Lenient: optional fields that are malformed are dropped; `id` and `name` must be there. Null otherwise.
@@ -156,6 +192,7 @@ class ChatBot {
     final color = _string(map['color']);
     final product = _string(map['product']);
     final userName = _string(map['userName']);
+    final continueText = _string(map['continueText']);
     return ChatBot(
       id: id,
       name: name,
@@ -174,6 +211,11 @@ class ChatBot {
       starts: [for (final item in map['starts'] is List ? map['starts'] as List : const []) ?ChatStart.parse(item)],
       images: [for (final item in map['images'] is List ? map['images'] as List : const []) ?ChatBotImage.parse(item)],
       userName: userName == null || userName.trim().isEmpty ? null : userName,
+      view: ChatView.values.where((view) => view.name == map['view']).firstOrNull ?? ChatView.chat,
+      continueText: continueText == null || continueText.trim().isEmpty ? null : continueText.characters.take(200).toString(),
+      models: (_strings(map['models']) ?? const []).where((id) => id.isNotEmpty).toList(),
+      efforts: (_strings(map['efforts']) ?? const []).where((id) => id.isNotEmpty).toList(),
+      options: ChatBotOptions.parse(map['options']),
     );
   }
 
@@ -195,6 +237,11 @@ class ChatBot {
     'starts': [for (final start in starts) start.toJson()],
     'images': [for (final image in images) image.toJson()],
     'userName': ?userName,
+    'view': view.name,
+    'continueText': ?continueText,
+    'models': models,
+    'efforts': efforts,
+    'options': ?options?.toJson(),
   };
 
   /// The start with this id, else the first (as the server picks).
@@ -256,6 +303,225 @@ class ChatBotImage {
     if (parsed == null) return null;
     if (parsed.host == ChatFixtureHost.name) return parsed;
     return parsed.scheme == 'https' ? parsed : null;
+  }
+}
+
+/// How a bot's answers are drawn (§8.3).
+enum ChatView { chat, novel }
+
+/// One model or reasoning level in `options`, with its estimated credits.
+class ChatChoice {
+  const ChatChoice({required this.id, this.cost});
+  final String id;
+  final int? cost;
+  static ChatChoice? parse(Object? json) {
+    final map = _object(json);
+    final id = _string(map?['id']);
+    return map == null || id == null ? null : ChatChoice(id: id, cost: _int(map['cost']));
+  }
+
+  Map<String, Object?> toJson() => {'id': id, 'cost': ?cost};
+}
+
+/// The pick a bot starts with, and its estimate.
+class ChatDefaultChoice {
+  const ChatDefaultChoice({required this.model, required this.effort, this.cost});
+  final String model;
+  final String effort;
+  final int? cost;
+  static ChatDefaultChoice? parse(Object? json) {
+    final map = _object(json);
+    final model = _string(map?['model']), effort = _string(map?['effort']);
+    return map == null || model == null || effort == null ? null : ChatDefaultChoice(model: model, effort: effort, cost: _int(map['cost']));
+  }
+
+  Map<String, Object?> toJson() => {'model': model, 'effort': effort, 'cost': ?cost};
+}
+
+/// `options` of a bot in `/v1/bots` (§8.7, §9.1): each model and reasoning level with its estimated credits, the default
+/// pair, and `costs[model][effort]` for every pair. A pair's value is read from `costs` only: it cannot be worked out from
+/// the two lists.
+class ChatBotOptions {
+  const ChatBotOptions({this.models = const [], this.efforts = const [], this.defaultChoice, this.costs = const {}});
+  final List<ChatChoice> models;
+  final List<ChatChoice> efforts;
+  final ChatDefaultChoice? defaultChoice;
+  final Map<String, Map<String, int>> costs;
+
+  static ChatBotOptions? parse(Object? json) {
+    final map = _object(json);
+    if (map == null) return null;
+    // A pair whose value is not a whole number is left out (unknown), not the whole table.
+    final table = <String, Map<String, int>>{};
+    if (_object(map['costs']) case final raw?) {
+      for (final MapEntry(key: model, value: row) in raw.entries) {
+        final values = <String, int>{};
+        for (final MapEntry(key: effort, value: value) in (_object(row) ?? const <String, Object?>{}).entries) {
+          if (value is num && value >= 0 && value == value.roundToDouble()) values[effort] = value.toInt();
+        }
+        if (values.isNotEmpty) table[model] = values;
+      }
+    }
+    return ChatBotOptions(
+      models: [for (final item in map['models'] is List ? map['models'] as List : const []) ?ChatChoice.parse(item)],
+      efforts: [for (final item in map['efforts'] is List ? map['efforts'] as List : const []) ?ChatChoice.parse(item)],
+      defaultChoice: ChatDefaultChoice.parse(map['default']),
+      costs: table,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'models': [for (final choice in models) choice.toJson()],
+    'efforts': [for (final choice in efforts) choice.toJson()],
+    'default': ?defaultChoice?.toJson(),
+    'costs': costs,
+  };
+
+  /// Estimated credits for one message with this pair. Null when the table does not say (shown as unknown).
+  int? cost({required String model, required String effort}) {
+    if (costs[model]?[effort] case final value?) return value;
+    final pick = defaultChoice;
+    if (pick != null && pick.model == model && pick.effort == effort) return pick.cost;
+    return null;
+  }
+}
+
+/// Credits (§9.1, §10.1): 1 credit = $0.0001. `weekly` is this week's allowance, `weeklyLeft` what is left of it (it does
+/// not carry over), `bonus` what coupons gave (spent after the week's credits, earliest-expiring first). `resetsAt` is when
+/// the week starts again; `bonusExpiresAt` when the earliest bonus runs out (null without a bonus).
+/// Reads the earlier daily shape too (`daily`, `dailyLeft`), so an older server still shows its numbers.
+class ChatCredits {
+  const ChatCredits({required this.weekly, required this.weeklyLeft, this.bonus = 0, this.resetsAt, this.bonusExpiresAt});
+  final int weekly;
+  final int weeklyLeft;
+  final int bonus;
+  final DateTime? resetsAt;
+  final DateTime? bonusExpiresAt;
+
+  static ChatCredits? parse(Object? json) {
+    final map = _object(json);
+    if (map == null) return null;
+    int count(String key, [String? older]) => math.max(0, _int(map[key]) ?? (older == null ? null : _int(map[older])) ?? 0);
+    return ChatCredits(
+      weekly: count('weekly', 'daily'),
+      weeklyLeft: count('weeklyLeft', 'dailyLeft'),
+      bonus: count('bonus'),
+      resetsAt: ChatDate.parse(map['resetsAt']),
+      bonusExpiresAt: ChatDate.parse(map['bonusExpiresAt']),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'weekly': weekly,
+    'weeklyLeft': weeklyLeft,
+    'bonus': bonus,
+    'resetsAt': ?(resetsAt == null ? null : ChatDate.format(resetsAt!)),
+    'bonusExpiresAt': ?(bonusExpiresAt == null ? null : ChatDate.format(bonusExpiresAt!)),
+  };
+
+  /// What can be spent now: the week's credits first, then the bonus.
+  int get left => weeklyLeft + bonus;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChatCredits &&
+      other.weekly == weekly &&
+      other.weeklyLeft == weeklyLeft &&
+      other.bonus == bonus &&
+      other.resetsAt == resetsAt &&
+      other.bonusExpiresAt == bonusExpiresAt;
+  @override
+  int get hashCode => Object.hash(weekly, weeklyLeft, bonus, resetsAt, bonusExpiresAt);
+  @override
+  String toString() => 'ChatCredits($weekly, $weeklyLeft, $bonus, $resetsAt, $bonusExpiresAt)';
+}
+
+/// ISO 8601 times on the wire (`2026-12-06T15:00:00Z`, fractions allowed).
+abstract final class ChatDate {
+  static final _shape = RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$');
+  static DateTime? parse(Object? value) => value is String && _shape.hasMatch(value) ? DateTime.tryParse(value)?.toUtc() : null;
+  static String format(DateTime date) {
+    final text = date.toUtc().toIso8601String();
+    return '${text.substring(0, 19)}Z';
+  }
+}
+
+/// Model names as the app shows them (§8.4): `claude-sonnet-5-5` → "Sonnet 5.5" with a word for what it is good at.
+/// An id that does not read that way is shown as it is.
+abstract final class ChatModelName {
+  static const _families = ['haiku', 'sonnet', 'opus'];
+  static bool _number(String part) => int.tryParse(part) != null;
+
+  static String name(String id) {
+    final parts = id.split('-').where((part) => part.isNotEmpty).toList();
+    if (parts.length < 3 || parts[0] != 'claude') return id;
+    final family = parts.skip(1).where((part) => !_number(part)).firstOrNull;
+    if (family == null || !_families.contains(family)) return id;
+    final numbers = parts.where((part) => _number(part) && part.length <= 2).toList();
+    if (numbers.isEmpty) return id;
+    return '${family[0].toUpperCase()}${family.substring(1)} ${numbers.take(2).join('.')}';
+  }
+
+  /// 빠름 · 균형 · 정교, or null for a model the app does not know.
+  static String? trait(String id) {
+    for (final family in _families) {
+      if (id.contains(family) && name(id) != id) return L10n.text('chat.model.$family');
+    }
+    return null;
+  }
+
+  static String full(String id) {
+    final trait = ChatModelName.trait(id);
+    return trait == null ? name(id) : '${name(id)} · $trait';
+  }
+
+  static String effort(String id) => const ['low', 'medium', 'high'].contains(id) ? L10n.text('chat.effort.$id') : id;
+}
+
+/// Novel mode's dialogue colouring (§8.3): text inside "…", “…”, 「…」 and 『…』 (the marks included) is dialogue, the rest
+/// narration. Quotes nest; a closing mark with nothing open stays narration. A quote still open at the end is dialogue to
+/// the end, so while an answer streams nothing already shown ever changes colour. A blank line ends any open quote.
+abstract final class ChatNovel {
+  static const _pairs = {'"': '"', '“': '”', '「': '」', '『': '』'};
+
+  /// For each character (grapheme cluster, as Swift counts them): true inside a quote.
+  static List<bool> flags(String text) {
+    final stack = <String>[];
+    final flags = <bool>[];
+    String? previous;
+    for (final ch in text.characters) {
+      if (ch == '\n' && previous == '\n') stack.clear();
+      if (stack.isNotEmpty && ch == _pairs[stack.last]) {
+        flags.add(true);
+        stack.removeLast();
+      } else if (_pairs.containsKey(ch)) {
+        stack.add(ch);
+        flags.add(true);
+      } else {
+        flags.add(stack.isNotEmpty);
+      }
+      previous = ch;
+    }
+    return flags;
+  }
+
+  static List<({String text, bool dialogue})> segments(String text) {
+    final out = <({String text, bool dialogue})>[];
+    final marks = flags(text);
+    var index = 0;
+    final buffer = StringBuffer();
+    bool? current;
+    for (final ch in text.characters) {
+      final dialogue = marks[index++];
+      if (current != null && current != dialogue) {
+        out.add((text: buffer.toString(), dialogue: current));
+        buffer.clear();
+      }
+      current = dialogue;
+      buffer.write(ch);
+    }
+    if (current != null) out.add((text: buffer.toString(), dialogue: current));
+    return out;
   }
 }
 
@@ -324,13 +590,17 @@ enum ChatAccess { code, open, closed }
 
 /// `GET /v1/bots`.
 class ChatBotList {
-  ChatBotList({required this.access, this.unlocked = false, required this.dailyLimit, required this.remaining, this.notice, required this.bots});
+  ChatBotList({required this.access, this.unlocked = false, this.tier = '', this.credits, this.notice, required this.bots});
   final ChatAccess access;
 
-  /// This device entered the invite code: unsafe (tester) bots are listed.
+  /// This device entered a tier code that is still in the settings: unsafe (tester) bots are listed.
   final bool unlocked;
-  final int dailyLimit;
-  final int remaining;
+
+  /// The tier code's label (§8.5, §9.2), or "" without one.
+  final String tier;
+
+  /// This week's credits and the bonus (§9.1, §10.1). Null when the server sent none.
+  final ChatCredits? credits;
   final ChatText? notice;
   final List<ChatBot> bots;
 
@@ -342,8 +612,8 @@ class ChatBotList {
     return ChatBotList(
       access: ChatAccess.values.where((access) => access.name == map['access']).firstOrNull ?? ChatAccess.closed,
       unlocked: _bool(map['unlocked']) ?? false,
-      dailyLimit: _int(map['dailyLimit']) ?? 0,
-      remaining: _int(map['remaining']) ?? 0,
+      tier: _string(map['tier'])?.trim() ?? '',
+      credits: ChatCredits.parse(map['credits']),
       notice: ChatText.parse(map['notice']),
       bots: [
         for (final item in map['bots'] is List ? map['bots'] as List : const [])
@@ -355,8 +625,8 @@ class ChatBotList {
   Map<String, Object?> toJson() => {
     'access': access.name,
     'unlocked': unlocked,
-    'dailyLimit': dailyLimit,
-    'remaining': remaining,
+    'tier': tier,
+    'credits': ?credits?.toJson(),
     'notice': ?notice?.toJson(),
     'bots': [for (final bot in bots) bot.toJson()],
   };
@@ -424,10 +694,20 @@ class ChatToolCall {
 enum ChatRole { user, assistant }
 
 class ChatMessage {
-  ChatMessage({String? id, required this.role, required this.text, List<ChatToolCall>? tools, this.results, this.stop, DateTime? date, this.start, this.note})
-    : id = id ?? uuidString(),
-      tools = tools ?? [],
-      date = date ?? DateTime.now();
+  ChatMessage({
+    String? id,
+    required this.role,
+    required this.text,
+    List<ChatToolCall>? tools,
+    this.results,
+    this.stop,
+    DateTime? date,
+    this.start,
+    this.note,
+    this.cost,
+  }) : id = id ?? uuidString(),
+       tools = tools ?? [],
+       date = date ?? DateTime.now();
 
   final String id;
   final ChatRole role;
@@ -449,6 +729,12 @@ class ChatMessage {
   /// User only: the line the app wrote when an exercise from an earlier answer finished (shown as a note, not a bubble).
   bool? note;
 
+  /// Assistant only: the credits this answer cost (§9.1 `done.cost`).
+  int? cost;
+
+  /// Ended by its length limit (§8.6): "이어서 쓰기" may follow.
+  bool get cut => stop == 'max_tokens';
+
   bool get refused => stop == 'refusal';
 
   static ChatMessage? parse(Object? json) {
@@ -467,6 +753,7 @@ class ChatMessage {
       date: date is num ? DateTime.fromMicrosecondsSinceEpoch((date * 1e6).round()) : null,
       start: _string(map['start']),
       note: _bool(map['note']),
+      cost: _int(map['cost']),
     );
   }
 
@@ -480,6 +767,7 @@ class ChatMessage {
     'date': date.microsecondsSinceEpoch / 1e6,
     'start': ?start,
     'note': ?note,
+    'cost': ?cost,
   };
 
   ChatMessage copy() => ChatMessage.parse(toJson())!;
@@ -511,7 +799,7 @@ class ChatWireMessage {
 }
 
 class ChatWireRequest {
-  ChatWireRequest({required this.bot, required this.locale, this.start, this.user, required this.messages});
+  ChatWireRequest({required this.bot, required this.locale, this.start, this.user, this.model, this.effort, required this.messages});
   final String bot;
   final String locale;
 
@@ -520,6 +808,10 @@ class ChatWireRequest {
 
   /// §7.2: the user's name (at most 40 characters), when there is one.
   final String? user;
+
+  /// §8.4: the model and reasoning level picked, when the user picked one.
+  final String? model;
+  final String? effort;
   final List<ChatWireMessage> messages;
 
   static const maximumBytes = 64 * 1024;
@@ -531,6 +823,8 @@ class ChatWireRequest {
     'locale': locale,
     'start': ?start,
     'user': ?user,
+    'model': ?model,
+    'effort': ?effort,
     'messages': [for (final message in messages) message.toJson()],
   };
 
@@ -540,7 +834,15 @@ class ChatWireRequest {
   /// user message with text (the server does the same with its own window); the start's opening message (§7.2) stays
   /// in front while nothing after it had to be dropped. Assistant text has `{{user}}` filled in. Null when nothing can
   /// be sent.
-  static ChatWireRequest? make({required String bot, required String locale, String? start, String? user, required List<ChatMessage> history}) {
+  static ChatWireRequest? make({
+    required String bot,
+    required String locale,
+    String? start,
+    String? user,
+    String? model,
+    String? effort,
+    required List<ChatMessage> history,
+  }) {
     final trimmedUser = user?.trim().characters.take(ChatUserName.maximumLength).toString();
     final name = trimmedUser == null || trimmedUser.isEmpty ? null : trimmedUser;
     ChatWireMessage wire(ChatMessage message) => switch (message.role) {
@@ -571,13 +873,15 @@ class ChatWireRequest {
           locale: locale,
           start: start,
           user: name,
+          model: model,
+          effort: effort,
           messages: [opening, for (final message in history.skip(first)) wire(message)],
         );
         if (fits(request)) return request;
       }
       final messages = [for (final message in history.skip(first)) wire(message)];
       messages[0].results = null;
-      final request = ChatWireRequest(bot: bot, locale: locale, start: start, user: name, messages: messages);
+      final request = ChatWireRequest(bot: bot, locale: locale, start: start, user: name, model: model, effort: effort, messages: messages);
       if (fits(request)) return request;
       first += 1;
     }
@@ -620,7 +924,8 @@ sealed class ChatEvent {
         final name = _string(map?['name']);
         return name == null || map == null || !map.containsKey('input') ? null : ChatToolEvent(name, map['input']);
       case 'done':
-        return ChatDoneEvent(remaining: _int(map?['remaining']), stop: _string(map?['stop']));
+        final cost = _int(map?['cost']);
+        return ChatDoneEvent(stop: _string(map?['stop']), cost: cost == null ? null : math.max(0, cost), credits: ChatCredits.parse(map?['credits']));
       case 'error':
         return ChatErrorEvent(_string(map?['error']) ?? 'upstream');
       default:
@@ -652,16 +957,19 @@ class ChatToolEvent extends ChatEvent {
   String toString() => 'tool($name, $input)';
 }
 
+/// `cost`: the credits this answer took; `credits`: what is left after it (§9.1). `credits` may be null (the last known
+/// numbers stay).
 class ChatDoneEvent extends ChatEvent {
-  const ChatDoneEvent({this.remaining, this.stop});
-  final int? remaining;
+  const ChatDoneEvent({this.stop, this.cost, this.credits});
   final String? stop;
+  final int? cost;
+  final ChatCredits? credits;
   @override
-  bool operator ==(Object other) => other is ChatDoneEvent && other.remaining == remaining && other.stop == stop;
+  bool operator ==(Object other) => other is ChatDoneEvent && other.stop == stop && other.cost == cost && other.credits == credits;
   @override
-  int get hashCode => Object.hash(remaining, stop);
+  int get hashCode => Object.hash(stop, cost, credits);
   @override
-  String toString() => 'done($remaining, $stop)';
+  String toString() => 'done($stop, $cost, $credits)';
 }
 
 class ChatErrorEvent extends ChatEvent {
@@ -676,8 +984,14 @@ class ChatErrorEvent extends ChatEvent {
 // MARK: - Errors (§3)
 
 enum ChatErrorKind {
-  /// 403 `code` from `/v1/redeem`: the invite code is wrong.
+  /// 403 `code` from `/v1/redeem`: no such code.
   badCode,
+
+  /// 403 `expired`: the coupon's date has passed.
+  expired,
+
+  /// 403 `used`: this device already used that coupon.
+  used,
 
   /// 403 `code` from `/v1/chat`: a tester bot, and this device has not entered the code (or it was withdrawn).
   needsCode,
@@ -685,7 +999,7 @@ enum ChatErrorKind {
   /// 403 `closed`: the beta is closed for now.
   closed,
 
-  /// 403 `full`: no more devices can join.
+  /// 403 `full`: no more devices can join that tier, or the coupon has run out.
   full,
 
   /// 429 `rate`: too many wrong codes.
@@ -694,8 +1008,8 @@ enum ChatErrorKind {
   /// 401 `token`: this device must join again.
   token,
 
-  /// 429 `daily`: today's messages are used up.
-  daily,
+  /// 429 `credits` (§9.1): fewer credits left than this message is expected to cost.
+  credits,
 
   /// 429 `budget`: this month's budget is used up.
   budget,
@@ -725,7 +1039,9 @@ class ChatError implements Exception {
   static const full = ChatError(ChatErrorKind.full);
   static const rate = ChatError(ChatErrorKind.rate);
   static const token = ChatError(ChatErrorKind.token);
-  static const daily = ChatError(ChatErrorKind.daily);
+  static const credits = ChatError(ChatErrorKind.credits);
+  static const expired = ChatError(ChatErrorKind.expired);
+  static const used = ChatError(ChatErrorKind.used);
   static const budget = ChatError(ChatErrorKind.budget);
   static const bot = ChatError(ChatErrorKind.bot);
   static const request = ChatError(ChatErrorKind.request);
@@ -739,7 +1055,9 @@ class ChatError implements Exception {
     'full' => full,
     'rate' => rate,
     'token' => token,
-    'daily' => daily,
+    'expired' => expired,
+    'used' => used,
+    'credits' || 'daily' => credits,
     'budget' => budget,
     'bot' => bot,
     'request' => request,
