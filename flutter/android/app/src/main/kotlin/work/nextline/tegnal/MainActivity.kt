@@ -1,6 +1,9 @@
 package work.nextline.tegnal
 
 import android.app.Activity
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
 import android.app.KeyguardManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -219,6 +222,17 @@ class MainActivity : FlutterActivity() {
                     result.success(proxy?.takeIf { !it.host.isNullOrEmpty() && it.port > 0 }?.let {
                         mapOf("host" to it.host, "port" to it.port, "exclusions" to (it.exclusionList?.toList() ?: emptyList<String>()))
                     })
+                }
+                // Web pages go through the app's own proxy (the port), or the system's route again (null).
+                "webProxy" -> {
+                    val port = call.arguments as? Int
+                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) result.success(false)
+                    else {
+                        val done = Runnable { result.success(true) }
+                        if (port == null) ProxyController.getInstance().clearProxyOverride({ it.run() }, done)
+                        else ProxyController.getInstance().setProxyOverride(
+                            ProxyConfig.Builder().addProxyRule("127.0.0.1:$port", ProxyConfig.MATCH_HTTPS).addDirect().build(), { it.run() }, done)
+                    }
                 }
                 // App lock: only offered when the device itself has a screen lock.
                 "canAuthenticate" -> result.success(getSystemService(KeyguardManager::class.java)?.isKeyguardSecure == true)
