@@ -20,6 +20,7 @@ import 'core/booru/booru_fixture_source.dart';
 import 'core/booru/booru_image_cache.dart';
 import 'core/booru/booru_models.dart';
 import 'core/booru/booru_store.dart';
+import 'core/chat/chat_store.dart' show ChatDisk;
 import 'core/lab/lab_course.dart';
 import 'core/lab/lab_goods.dart';
 import 'core/lab/lab_sheet.dart';
@@ -297,6 +298,8 @@ Future<AppServices> _launch() async {
   if (AppPlatform.hasWebView) BooruWebTransport.factory = WebViewBooruPage.new;
   BooruWebTransport.preferences = preferences.defaults;
   final support = await loadingSupport;
+  // The AI chatbots keep their conversations in `Chat/` there, left out of every backup.
+  ChatDisk.supportDirectory = support;
   // Keys of numbered works and where works opened elsewhere outlive the session.
   GalleryKeys.shared = GalleryKeys(file: GalleryKeys.defaultFile(support));
   // The list of where works last opened made them stay there after switching websites.
@@ -352,6 +355,8 @@ Future<AppServices> _launchFixture() async {
   // As the native UI tests do, the reader guide stays hidden unless `readerHelp` asks for it.
   ReaderPreferences.defaults.set('reader.helpHidden', !_fixture.split(',').map((name) => name.trim()).contains('readerHelp'));
   ReaderPreferences.install(preferences);
+  // Builds that need a later app (the chatbots' `minBuild`) compare this build, as a real launch does.
+  AppNotices.shared.build = int.tryParse(await _build()) ?? 0;
   await loadLocalization(preferences.defaults);
   await StudyCurriculum.loadBundled();
   await StudyGuide.loadBundled();
