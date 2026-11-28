@@ -205,6 +205,7 @@ abstract final class SettingsCatalog {
       // Privacy & Security
       const SettingsItem('privacy.incognito', 'Incognito Mode', p, keywords: 'private history'),
       const SettingsItem('privacy.capture', 'Hide During Screen Recording', p, keywords: 'screenshot mirror'),
+      const SettingsItem('privacy.bypass', 'Bypass Network Filtering', p, keywords: 'network block sni vpn https unicorn'),
       const SettingsItem('privacy.dns', 'Encrypted DNS', p, keywords: 'network dns'),
       // Help & About
       const SettingsItem('help.onboarding', 'Replay Onboarding', h, keywords: 'tutorial'),

@@ -73,6 +73,8 @@ flutter {
 }
 
 dependencies {
+    // The in-app proxy for web pages (ProxyController); the web view plugin already brings this library.
+    implementation("androidx.webkit:webkit:1.15.0")
     // On-device image translation (ML Kit). Text recognition models arrive through Google Play
     // services; translation models download once per language pair. No app server is involved.
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")

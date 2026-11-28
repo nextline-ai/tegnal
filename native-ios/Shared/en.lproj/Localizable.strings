@@ -1907,9 +1907,11 @@
 "Covers the app while the screen is being recorded or mirrored. The app switcher always shows the cover instead of your library." = "Covers the app while the screen is being recorded or mirrored. The app switcher always shows the cover instead of your library.";
 "App Lock" = "App Lock";
 "Touch and hold TEGNAL on the Home Screen, then choose Require Face ID. The app then asks for Face ID or your passcode each time it opens." = "Touch and hold TEGNAL on the Home Screen, then choose Require Face ID. The app then asks for Face ID or your passcode each time it opens.";
+"Bypass Network Filtering" = "Bypass Network Filtering";
+"Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual." = "Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.";
 "Encrypted DNS" = "Encrypted DNS";
 "Network" = "Network";
-"Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS." = "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS.";
+"Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it." = "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.";
 "This backup is locked with a password." = "This backup is locked with a password.";
 "The password is incorrect." = "The password is incorrect.";
 "Export with Password…" = "Export with Password…";

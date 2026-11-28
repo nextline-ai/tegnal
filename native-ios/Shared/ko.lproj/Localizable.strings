@@ -1907,9 +1907,11 @@
 "Covers the app while the screen is being recorded or mirrored. The app switcher always shows the cover instead of your library." = "화면을 녹화하거나 미러링하는 동안 앱을 가립니다. 앱 전환기에는 항상 보관함 대신 가림 화면이 보입니다.";
 "App Lock" = "앱 잠금";
 "Touch and hold TEGNAL on the Home Screen, then choose Require Face ID. The app then asks for Face ID or your passcode each time it opens." = "홈 화면에서 TEGNAL을 길게 누른 뒤 ‘Face ID 필요’를 고르세요. 그러면 앱을 열 때마다 Face ID나 암호를 요구합니다.";
+"Bypass Network Filtering" = "네트워크 차단 우회";
+"Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual." = "네트워크가 이름으로 차단하는 웹사이트에 별도의 VPN이나 우회 앱 없이 연결합니다. 연결의 첫 부분을 나누어 보내고 주소는 암호화된 DNS로 조회합니다. 웹사이트 인증서 확인은 그대로 유지됩니다.";
 "Encrypted DNS" = "암호화된 DNS";
 "Network" = "네트워크";
-"Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS." = "웹사이트 주소를 암호화된 연결로 조회해 네트워크가 보거나 바꿀 수 없게 합니다. 웹사이트 확인과 앱 내 브라우저는 시스템 DNS를 씁니다.";
+"Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it." = "웹사이트 주소를 암호화된 연결로 조회해 네트워크가 보거나 바꿀 수 없게 합니다. 자동은 네트워크 차단 우회에 필요한 곳에서만 사용합니다.";
 "This backup is locked with a password." = "이 백업은 암호로 잠겨 있습니다.";
 "The password is incorrect." = "암호가 맞지 않습니다.";
 "Export with Password…" = "암호를 걸어 내보내기…";
