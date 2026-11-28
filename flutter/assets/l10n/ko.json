@@ -1052,7 +1052,7 @@
  "Longest streak: %@ days": "최장 연속 활동 %@일",
  "Look In": "찾아볼 폴더",
  "Look up “%@” on the server": "서버에서 “%@” 찾아보기",
- "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS.": "웹사이트 주소를 암호화된 연결로 조회해 네트워크가 보거나 바꿀 수 없게 합니다. 웹사이트 확인과 앱 내 브라우저는 시스템 DNS를 씁니다.",
+ "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.": "웹사이트 주소를 암호화된 연결로 조회해 네트워크가 보거나 바꿀 수 없게 합니다. 자동은 네트워크 차단 우회에 필요한 곳에서만 사용합니다.",
  "Made on this device from your own activity. Nothing is uploaded to build it.": "내 활동으로 이 기기에서 만듭니다. 만드는 과정에서 아무것도 업로드하지 않습니다.",
  "Make a folder": "폴더로 묶기",
  "Make it yours in three steps": "세 단계로 나만의 게임 만들기",

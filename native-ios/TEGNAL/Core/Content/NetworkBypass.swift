@@ -15,6 +15,10 @@ enum NetworkBypass {
     /// Starts or stops the proxy to match the stored choice. Called at launch, when the app
     /// returns to the front, and when the choice changes.
     static func applyStored() {
+        // Off is not a choice while the bypass is on, so a stored Off becomes Auto.
+        if isOn, ContentPreferences.defaults.string(forKey: PrivacySettings.encryptedDNSKey) == EncryptedDNS.off.rawValue {
+            ContentPreferences.defaults.set(EncryptedDNS.automatic.rawValue, forKey: PrivacySettings.encryptedDNSKey)
+        }
         if isOn && !ContentPreferences.isIsolated { proxy.start() } else { proxy.stop() }
     }
 
@@ -296,7 +300,7 @@ final class HelloSplitProxy: @unchecked Sendable {
         let parameters = NWParameters(tls: nil, tcp: tcp)
         guard encryptedDNS else { return parameters }
         // The person's own resolver when they chose one; otherwise the first on the list.
-        let choice = EncryptedDNS.current == .off ? EncryptedDNS.cloudflare : EncryptedDNS.current
+        let choice = EncryptedDNS.current.resolver == nil ? EncryptedDNS.cloudflare : EncryptedDNS.current
         let context = lock.withLock { () -> NWParameters.PrivacyContext? in
             if let context = contexts[choice] { return context }
             guard let url = choice.resolver else { return nil }

@@ -1052,7 +1052,7 @@
  "Longest streak: %@ days": "Longest streak: %@ days",
  "Look In": "Look In",
  "Look up “%@” on the server": "Look up “%@” on the server",
- "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS.": "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS.",
+ "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.": "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.",
  "Made on this device from your own activity. Nothing is uploaded to build it.": "Made on this device from your own activity. Nothing is uploaded to build it.",
  "Make a folder": "Make a folder",
  "Make it yours in three steps": "Make it yours in three steps",

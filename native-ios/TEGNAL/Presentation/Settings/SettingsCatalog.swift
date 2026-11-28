@@ -362,8 +362,11 @@ enum SettingsCatalog {
                   control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn) },
                                  set: { _, value in privacy().set(value == "on", forKey: NetworkBypass.key); NetworkBypass.applyStored() })))
         add(.init(id: "privacy.dns", titleKey: "Encrypted DNS", category: .privacy, keywords: "network dns",
-                  control: .init(kind: .choice(EncryptedDNS.allCases.map { ($0.rawValue, $0.title) }), get: { _ in privacy().string(forKey: PrivacySettings.encryptedDNSKey) ?? EncryptedDNS.off.rawValue },
-                                 set: { _, value in privacy().set(value, forKey: PrivacySettings.encryptedDNSKey); EncryptedDNS.applyStored(changed: true) })))
+                  control: .init(kind: .choice(EncryptedDNS.choices.map { ($0.rawValue, $0.title) }), get: { _ in EncryptedDNS.current.rawValue },
+                                 set: { _, value in
+                                     guard EncryptedDNS.choices.contains(where: { $0.rawValue == value }) else { return }
+                                     privacy().set(value, forKey: PrivacySettings.encryptedDNSKey); EncryptedDNS.applyStored(changed: true)
+                                 })))
         add(.init(id: "privacy.lock", titleKey: "App Lock", category: .privacy, keywords: "face id passcode"))
 
         // Help & About
