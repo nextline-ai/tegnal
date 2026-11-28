@@ -36,6 +36,7 @@ import '../settings/website_setup.dart';
 import 'booru_account_views.dart';
 import 'booru_common.dart';
 import '../challenge/challenge_library_view.dart';
+import '../chat/chat_views.dart';
 import 'booru_feed_view.dart';
 import '../design/alert_dialog.dart';
 import '../content/image_translation.dart';
@@ -218,6 +219,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                           symbol: (_) => DiceSymbol(color: SystemColors.purple.resolveFrom(context)),
                           onTap: () => _push((context) => ChallengeLibraryView(booru: _booru)),
                         ),
+                        ChatSettingsRow(onTap: () => _push((context) => ChatHomeView(booru: _booru))),
                         if (store.servers.isNotEmpty)
                           SettingsLinkRow(
                             title: L10n.text('Pools'),

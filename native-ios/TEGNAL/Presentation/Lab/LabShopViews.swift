@@ -5,7 +5,7 @@ import UIKit
 
 /// The shop's goods each have a colour (`LabShopItem.color`, else their kind's) and a symbol, from which their art is drawn.
 enum LabShopStyle {
-    static let kindColors = ["course": "6B4EFF", "feature": "0A84FF", "addon": "2F9E62", "home": "E8743B", "ticket": "C9971C"]
+    static let kindColors = ["course": "6B4EFF", "feature": "0A84FF", "addon": "2F9E62", "home": "E8743B", "ticket": "C9971C", "chatbot": "8E5CF6"]
 
     static func hex(_ item: LabShopItem) -> String { item.color ?? kindColors[item.kind] ?? "636366" }
     static func color(_ item: LabShopItem) -> Color { Color(labHex: hex(item)) }
@@ -574,7 +574,7 @@ struct LabShopItemSheet: View {
         } else {
             // Nothing more to do with it here: say where it is used, and close.
             wide(L10n.text("OK"), prominent: true, id: "lab.shop.done.\(item.id)") { dismiss() }
-            Text(L10n.text(item.feature == LabFeature.promptAnalyzer.rawValue ? "prompt.offer.bought" : "lab.shop.owned"))
+            Text(L10n.text(item.feature == LabFeature.promptAnalyzer.rawValue ? "prompt.offer.bought" : item.kind == "chatbot" ? "chat.shop.owned" : "lab.shop.owned"))
                 .font(.system(size: 12)).foregroundStyle(.secondary)
         }
     }

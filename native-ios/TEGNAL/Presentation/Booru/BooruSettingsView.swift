@@ -361,6 +361,8 @@ struct BooruMoreView: View {
             NavigationLink { ChallengeLibraryView(source: source) } label: {
                 Label { Text(L10n.text("Challenge Roulette")) } icon: { SettingsIconTile(symbol: "dice.fill", tint: .purple) }
             }.accessibilityIdentifier("booru.challengesLink")
+            NavigationLink { ChatHomeView(source: source) } label: { ChatSettingsLabel() }
+                .accessibilityIdentifier("booru.chatLink")
             if !store.servers.isEmpty {
                 NavigationLink {
                     if store.selectedServers.count == 1, let server = store.selectedServer { BooruPoolsView(server: server, source: source) }
