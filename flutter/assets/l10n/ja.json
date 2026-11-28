@@ -1052,7 +1052,7 @@
  "Longest streak: %@ days": "最長連続活動 %@日",
  "Look In": "探すフォルダ",
  "Look up “%@” on the server": "サーバーで「%@」を調べる",
- "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS.": "ウェブサイトのアドレスを暗号化された接続で問い合わせ、ネットワークから見られたり書き換えられたりしないようにします。ウェブサイトの確認とアプリ内ブラウザはシステムのDNSを使います。",
+ "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.": "ウェブサイトのアドレスを暗号化された接続で問い合わせ、ネットワークから見られたり書き換えられたりしないようにします。自動は、ネットワーク制限の回避に必要なところでだけ使います。",
  "Made on this device from your own activity. Nothing is uploaded to build it.": "自分の活動からこのデバイス上で作成します。作成時に何もアップロードしません。",
  "Make a folder": "フォルダにまとめる",
  "Make it yours in three steps": "3ステップで自分だけのゲーム",

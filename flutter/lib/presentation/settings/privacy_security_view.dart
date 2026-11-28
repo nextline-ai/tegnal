@@ -127,8 +127,9 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
               title: L10n.text('Bypass Network Filtering'),
               value: NetworkBypass.isOn,
               onChanged: (value) {
-                _set(NetworkBypass.key, value);
-                unawaited(NetworkBypass.applyStored());
+                ContentPreferences.defaults.set(NetworkBypass.key, value);
+                unawaited(NetworkBypass.applyStored().then((_) => mounted ? setState(() {}) : null));
+                setState(() {});
               },
             ),
           ],
@@ -138,13 +139,13 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
           rowColor: row,
           footer: Text(
             L10n.text(
-              'Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS.',
+              'Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.',
             ),
           ),
           children: [
             SettingsPickerRow<EncryptedDNS>(
               title: L10n.text('Encrypted DNS'),
-              options: [for (final choice in EncryptedDNS.values) (choice, choice.title)],
+              options: [for (final choice in EncryptedDNS.choices) (choice, choice.title)],
               selected: EncryptedDNS.current,
               onSelected: (value) => _set(PrivacySettings.encryptedDNSKey, value.name),
             ),

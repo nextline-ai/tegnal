@@ -26,6 +26,10 @@ abstract final class NetworkBypass {
   /// Starts or stops the proxy to match the stored choice, and points web pages at it: they have
   /// no second try of their own, so they always take the route.
   static Future<void> applyStored() async {
+    // Off is not a choice while the bypass is on, so a stored Off becomes Auto.
+    if (isOn && ContentPreferences.defaults.string(PrivacySettings.encryptedDNSKey) == EncryptedDNS.off.name) {
+      ContentPreferences.defaults.set(PrivacySettings.encryptedDNSKey, EncryptedDNS.automatic.name);
+    }
     if (isOn && !ContentPreferences.isIsolated) {
       await proxy.start();
     } else {
@@ -260,7 +264,7 @@ class HelloSplitProxy {
     Object target = host;
     if (encryptedDNS && InternetAddress.tryParse(host) == null) {
       // The person's own resolver when they chose one; otherwise the first on the list.
-      final choice = EncryptedDNS.current == EncryptedDNS.off ? EncryptedDNS.cloudflare : EncryptedDNS.current;
+      final choice = EncryptedDNS.current.endpoint == null ? EncryptedDNS.cloudflare : EncryptedDNS.current;
       final address = await (_resolver ?? NetworkPrivacy.resolver).lookup(host, choice);
       if (address == null) return null;
       target = address;

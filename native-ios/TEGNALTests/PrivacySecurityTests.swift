@@ -62,11 +62,29 @@ import GRDB
     }
 
     func testEncryptedDNSChoicesHaveResolversAndAddresses() {
-        for choice in EncryptedDNS.allCases where choice != .off {
+        for choice in EncryptedDNS.allCases where choice != .off && choice != .automatic {
             XCTAssertEqual(choice.resolver?.scheme, "https")
             XCTAssertFalse(choice.bootstrapAddresses.isEmpty)
         }
         XCTAssertNil(EncryptedDNS.off.resolver)
+        XCTAssertNil(EncryptedDNS.automatic.resolver)
+
+        // Auto is the default, and Off is not a choice while the bypass is on.
+        let defaults = ContentPreferences.defaults
+        let saved = (defaults.object(forKey: PrivacySettings.encryptedDNSKey), defaults.object(forKey: NetworkBypass.key))
+        defer { defaults.set(saved.0, forKey: PrivacySettings.encryptedDNSKey); defaults.set(saved.1, forKey: NetworkBypass.key) }
+        defaults.removeObject(forKey: PrivacySettings.encryptedDNSKey)
+        defaults.set(true, forKey: NetworkBypass.key)
+        XCTAssertEqual(EncryptedDNS.current, .automatic)
+        XCTAssertFalse(EncryptedDNS.choices.contains(.off))
+        defaults.set(EncryptedDNS.off.rawValue, forKey: PrivacySettings.encryptedDNSKey)
+        XCTAssertEqual(EncryptedDNS.current, .automatic)
+        defaults.set(false, forKey: NetworkBypass.key)
+        XCTAssertEqual(EncryptedDNS.current, .off)
+        XCTAssertTrue(EncryptedDNS.choices.contains(.off))
+        defaults.set(true, forKey: NetworkBypass.key)
+        NetworkBypass.applyStored()
+        XCTAssertEqual(defaults.string(forKey: PrivacySettings.encryptedDNSKey), EncryptedDNS.automatic.rawValue)
     }
 
     static let androidLocked = """
