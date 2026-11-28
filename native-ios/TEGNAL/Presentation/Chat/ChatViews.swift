@@ -2,15 +2,17 @@ import SwiftUI
 
 // AI 챗봇 (beta): the settings row, the invite-code gate, the one-time notice and the bot list (`docs/features/chatbots.md` §5).
 
-/// The row under Challenge Roulette in image-mode settings, with its beta badge.
+/// The row under Challenge Roulette in image-mode settings: the same tile and label as its neighbours; the beta badge is
+/// the row's trailing value, where other rows show theirs.
 struct ChatSettingsLabel: View {
     var body: some View {
-        Label {
-            HStack(spacing: 6) {
-                Text(L10n.text("chat.title"))
-                ChatBetaBadge()
-            }
-        } icon: { SettingsIconTile(symbol: "bubble.left.and.text.bubble.right.fill", tint: .indigo) }
+        // `ellipsis.message.fill` is about as wide as its neighbours' symbols (dice, server rack); the two-bubble symbol
+        // used before filled the tile edge to edge at the shared scale.
+        LabeledContent {
+            ChatBetaBadge()
+        } label: {
+            Label { Text(L10n.text("chat.title")).foregroundStyle(.primary) } icon: { SettingsIconTile(symbol: "ellipsis.message.fill", tint: .indigo) }
+        }
         .accessibilityElement(children: .combine)
     }
 }
@@ -35,62 +37,88 @@ struct ChatBetaBadge: View {
     }
 }
 
-/// Where the row leads: the bot list, for everyone. The device registers itself without a code (§5).
-struct ChatHomeView: View {
-    let source: any BooruProviding
-    @Environment(AppEnvironment.self) private var env
+// MARK: - Codes
+
+/// One field for every code (§9.2): a tier code switches this device's tier (opening tester bots), a coupon adds bonus
+/// credits once. Says what the code did, or why it did nothing.
+struct ChatCodeField: View {
+    let chat: ChatStore
+    var focusOnAppear = false
+    var done: (() -> Void)?
+    @State private var code = ""
+    @FocusState private var focused: Bool
+
     var body: some View {
-        ChatBotListView(chat: env.chat, source: source)
-            .navigationTitle(L10n.text("chat.title"))
-            .navigationBarTitleDisplayMode(.inline)
+        Section {
+            HStack(spacing: 10) {
+                TextField(L10n.text("chat.code.field"), text: $code)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .submitLabel(.done).focused($focused)
+                    .onSubmit(apply)
+                    .onChange(of: code) { _, value in if !value.isEmpty { chat.clearRedeemResult() } }
+                    .accessibilityIdentifier("chat.code")
+                if chat.redeeming { ProgressView() }
+                else {
+                    Button(L10n.text("chat.code.apply"), action: apply)
+                        .buttonStyle(.borderless).fontWeight(.semibold)
+                        .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("chat.codeApply")
+                }
+            }
+        } header: { Text(L10n.text("chat.code.title")) } footer: {
+            if let error = chat.redeemError {
+                Label(error.localizedDescription, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                    .accessibilityIdentifier("chat.codeError")
+            } else if let done = chat.redeemed, done.kind != nil {
+                Label(Self.result(done), systemImage: done.kind == .coupon ? "gift.fill" : "checkmark.seal.fill").foregroundStyle(.green)
+                    .accessibilityIdentifier("chat.codeResult")
+            } else {
+                Text(L10n.text("chat.code.hint"))
+            }
+        }
+        .onAppear {
+            if focusOnAppear { focused = true }
+            chat.clearRedeemResult()
+            #if DEBUG
+            if code.isEmpty, let draft = ChatUITestSupport.codeDraft { code = draft }
+            #endif
+        }
+    }
+
+    static func result(_ answer: ChatClient.Registration) -> String {
+        switch answer.kind {
+        case .coupon:
+            let granted = L10n.text("chat.code.coupon", (answer.granted ?? 0).formatted())
+            return answer.expiresAt.map { granted + " " + L10n.text("chat.code.couponUntil", $0.formatted(date: .long, time: .omitted)) } ?? granted
+        case .tier: return answer.tier.isEmpty ? L10n.text("chat.code.tierPlain") : L10n.text("chat.code.tier", answer.tier)
+        case nil: return ""
+        }
+    }
+
+    private func apply() {
+        Task {
+            if await chat.redeem(code: code) {
+                code = ""
+                if let done { try? await Task.sleep(for: .seconds(1.2)); done() }
+            }
+        }
     }
 }
 
-// MARK: - Invite code
-
-/// One field: the shared invite code that opens the tester chatbots on this device.
+/// The code field on its own, for a tester bot that asked for a code mid-conversation.
 struct ChatCodeSheet: View {
     let chat: ChatStore
-    @State private var code = ""
-    @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField(L10n.text("chat.code.field"), text: $code)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .submitLabel(.done).focused($focused)
-                        .onSubmit(unlock)
-                        .onChange(of: code) { _, _ in chat.clearUnlockError() }
-                        .accessibilityIdentifier("chat.code")
-                } header: {
-                    Text(L10n.text("chat.code.body")).textCase(nil).font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 6)
-                } footer: {
-                    if let error = chat.unlockError {
-                        Label(error.localizedDescription, systemImage: "exclamationmark.circle").foregroundStyle(.red)
-                            .accessibilityIdentifier("chat.codeError")
-                    }
-                }
+                Section { } footer: { Text(L10n.text("chat.code.body")) }
+                ChatCodeField(chat: chat, focusOnAppear: true) { if chat.unlocked { dismiss() } }
             }
             .navigationTitle(L10n.text("chat.code.title")).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    if chat.unlocking { ProgressView() }
-                    else {
-                        Button(L10n.text("chat.code.open"), action: unlock)
-                            .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .accessibilityIdentifier("chat.codeOpen")
-                    }
-                }
-            }
-            .onAppear { focused = true; chat.clearUnlockError() }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Close")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
-    }
-    private func unlock() {
-        Task { if await chat.unlock(code: code) { dismiss() } }
     }
 }
 
@@ -131,14 +159,14 @@ struct ChatNoticeView: View {
 
 // MARK: - Bots
 
+/// The 캐릭터 tab (§8.1): the bots as a grid of cards. A card opens the bot's latest conversation (or a new one); a locked
+/// one opens its shop item, an outdated one the App Store.
 struct ChatBotListView: View {
     let chat: ChatStore
-    let source: any BooruProviding
+    let open: (String) -> Void
+    /// Goes to 내 정보, where the code is entered.
+    let showMe: () -> Void
     @State private var lab = LabStore.shared
-    @State private var shopItem: ShopItemID?
-    @State private var enteringCode = false
-    @State private var infoBot: ChatBot?
-    @Environment(\.openURL) private var openURL
     var body: some View {
         Group {
             if let list = chat.list {
@@ -146,16 +174,19 @@ struct ChatBotListView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         banners(list)
                         // Two columns on a phone, more as the width grows (iPad, Mac).
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 230), spacing: 12, alignment: .top)], spacing: 12) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 14, alignment: .top)], spacing: 18) {
                             ForEach(list.bots) { bot in card(bot) }
                         }
                         if list.bots.isEmpty {
                             ContentUnavailableView(L10n.text("chat.list.empty"), systemImage: "bubble.left.and.bubble.right")
                         }
-                        codeRow
-                        if list.dailyLimit > 0, let remaining = chat.remaining {
-                            Label(L10n.text("chat.list.remaining", String(remaining), String(list.dailyLimit)), systemImage: "bubble.left.and.text.bubble.right")
-                                .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 2)
+                        if !chat.unlocked {
+                            Button(action: showMe) {
+                                Label(L10n.text("chat.code.hintShort"), systemImage: "key.fill").font(.footnote.weight(.medium))
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.top, 8)
+                            .accessibilityIdentifier("chat.enterCode")
                         }
                     }
                     .padding(16).frame(maxWidth: 1100).frame(maxWidth: .infinity)
@@ -171,38 +202,9 @@ struct ChatBotListView: View {
                 ProgressView(L10n.text("Loading"))
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))
         .task { await chat.refreshBots() }
-        .appSheet(item: $shopItem) { LabShopItemSheet(itemID: $0.id) }
-        .appSheet(isPresented: $enteringCode) { ChatCodeSheet(chat: chat) }
-        .appSheet(item: $infoBot) { ChatBotInfoView(bot: $0, chat: chat) }
-    }
-
-    /// Under the bots: the invite code for the tester chatbots, or that they are open on this device.
-    @ViewBuilder private var codeRow: some View {
-        if chat.unlocked {
-            Label(L10n.text("chat.code.unlocked"), systemImage: "checkmark.seal.fill").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity).padding(.top, 6)
-                .accessibilityIdentifier("chat.unlocked")
-        } else {
-            Button { enteringCode = true } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "key.fill").font(.body.weight(.semibold)).foregroundStyle(.orange)
-                        .frame(width: 34, height: 34).background(Color.orange.opacity(0.14), in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("chat.code.title")).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                        Text(L10n.text("chat.code.hint")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                .padding(12)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            }
-            .buttonStyle(.plain).padding(.top, 6)
-            .accessibilityIdentifier("chat.enterCode")
-        }
     }
 
     @ViewBuilder private func banners(_ list: ChatBotList) -> some View {
@@ -212,9 +214,6 @@ struct ChatBotListView: View {
         if chat.offline {
             banner("wifi.slash", L10n.text("chat.list.offline"), tint: .secondary).accessibilityIdentifier("chat.offline")
         }
-        if let notice = list.notice, !notice.isEmpty {
-            banner("megaphone.fill", notice.text, tint: .indigo).accessibilityIdentifier("chat.notice")
-        }
     }
 
     private func banner(_ symbol: String, _ text: String, tint: Color) -> some View {
@@ -223,82 +222,60 @@ struct ChatBotListView: View {
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    /// Tapping a card opens the conversation (or the shop / the store for a locked or outdated bot); the ⓘ in its
-    /// corner and the long-press menu open the bot's page.
-    @ViewBuilder private func card(_ bot: ChatBot) -> some View {
-        let availability = ChatBotAvailability.of(bot, build: AppNotice.build, owns: lab.owns)
-        cardLink(bot, availability)
-            .overlay(alignment: .topTrailing) {
-                Button { infoBot = bot } label: {
-                    Image(systemName: "info").font(.footnote.weight(.bold)).foregroundStyle(.white)
-                        .frame(width: 28, height: 28).background(.black.opacity(0.35), in: Circle())
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).padding(2)
-                .accessibilityLabel(L10n.text("chat.info.open", bot.name.text))
-                .accessibilityIdentifier("chat.info.\(bot.id)")
-            }
-            .contextMenu {
-                Button(L10n.text("chat.info.title"), systemImage: "info.circle") { infoBot = bot }
-            }
-    }
-
-    @ViewBuilder private func cardLink(_ bot: ChatBot, _ availability: ChatBotAvailability) -> some View {
-        switch availability {
-        case .available:
-            NavigationLink { ChatConversationView(chat: chat, botID: bot.id, source: source) } label: {
-                ChatBotCard(bot: bot, availability: availability)
-            }.buttonStyle(.plain).accessibilityIdentifier("chat.bot.\(bot.id)")
-        case .locked(let product):
-            Button { shopItem = ShopItemID(id: product) } label: { ChatBotCard(bot: bot, availability: availability) }
-                .buttonStyle(.plain).accessibilityIdentifier("chat.bot.\(bot.id)")
-        case .needsUpdate:
-            Button { openURL(AppNotices.shared.storeURL) } label: { ChatBotCard(bot: bot, availability: availability) }
-                .buttonStyle(.plain).accessibilityIdentifier("chat.bot.\(bot.id)")
-        }
+    /// Tapping a card opens the bot's page, whatever its state: the page says what can be done (talk, buy, update).
+    private func card(_ bot: ChatBot) -> some View {
+        Button { open(bot.id) } label: { ChatBotCard(bot: bot, availability: ChatBotAvailability.of(bot, build: AppNotice.build, owns: lab.owns)) }
+            .buttonStyle(ChatCardPressStyle())
+            .accessibilityIdentifier("chat.bot.\(bot.id)")
     }
 }
 
-/// A bot as a portrait card: its picture (or a designed placeholder) fills it, the name and one line over a gradient at the
-/// bottom, and small badges for a tester bot, a gem lock or an update.
+/// A card pressed: it sinks a little.
+struct ChatCardPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.97 : 1).animation(.snappy(duration: 0.18), value: configuration.isPressed)
+    }
+}
+
+/// A bot as a card (§9.3): its square picture (or a designed placeholder) on top, small badges in the picture's corners
+/// (tester, gem lock, update), and the name and its line below, never over the picture.
 struct ChatBotCard: View {
     let bot: ChatBot
     let availability: ChatBotAvailability
     var body: some View {
         let color = ChatAvatar.color(bot)
-        ChatBotCover(bot: bot)
-            .aspectRatio(3 / 4, contentMode: .fit)
-            .overlay(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(bot.name.text).font(.headline).foregroundStyle(.white).lineLimit(2)
-                    if let summary = bot.summary, !summary.isEmpty {
-                        Text(summary.text).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            ChatBotCover(bot: bot)
+                .aspectRatio(1, contentMode: .fit)
+                .saturation(availability == .needsUpdate ? 0.4 : 1)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+                .overlay(alignment: .topLeading) {
+                    if !bot.safe { badge(Text(L10n.text("chat.tester")), fill: .orange) }
+                }
+                .overlay(alignment: .bottomLeading) {
                     switch availability {
                     case .available: EmptyView()
-                    case .locked:
-                        Label(L10n.text("chat.card.locked"), systemImage: "lock.fill").font(.caption2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
-                            .padding(.horizontal, 7).padding(.vertical, 3).background(color.opacity(0.9), in: Capsule()).padding(.top, 3)
-                    case .needsUpdate:
-                        Label(L10n.text("chat.card.update"), systemImage: "arrow.down.app").font(.caption2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
-                            .padding(.horizontal, 7).padding(.vertical, 3).background(Color.orange.opacity(0.9), in: Capsule()).padding(.top, 3)
+                    case .locked: badge(Text(Image(systemName: "lock.fill")) + Text(" ") + Text(L10n.text("chat.card.locked")), fill: color)
+                    case .needsUpdate: badge(Text(Image(systemName: "arrow.down.app")) + Text(" ") + Text(L10n.text("chat.card.update")), fill: .orange)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12).padding(.top, 36).padding(.bottom, 12)
-                .background(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.55), .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(bot.name.text).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                Text(bot.summary?.text ?? " ").font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
             }
-            .overlay(alignment: .topLeading) {
-                if !bot.safe {
-                    Text(L10n.text("chat.tester")).font(.caption2.weight(.bold)).foregroundStyle(.white)
-                        .padding(.horizontal, 7).padding(.vertical, 3).background(Color.orange, in: Capsule()).padding(10)
-                }
-            }
-            .saturation(availability == .needsUpdate ? 0.4 : 1)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.08)))
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .accessibilityElement(children: .combine)
+            .padding(.horizontal, 2)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func badge(_ text: Text, fill: Color) -> some View {
+        text.font(.caption2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
+            .padding(.horizontal, 6).padding(.vertical, 2.5)
+            .background(fill.opacity(0.92), in: Capsule())
+            .padding(8)
     }
 }
 
@@ -318,9 +295,9 @@ struct ChatBotCover: View {
                         RadialGradient(colors: [.white.opacity(0.3), .white.opacity(0)], center: UnitPoint(x: 0.2, y: 0.1), startRadius: 0, endRadius: side)
                         Image(systemName: "bubble.left.fill").font(.system(size: side * 0.9)).foregroundStyle(.white.opacity(0.07))
                             .rotationEffect(.degrees(-12)).offset(x: side * 0.32, y: side * 0.05)
-                        Text(String(bot.name.text.prefix(1))).font(.system(size: side * 0.42, weight: .heavy, design: .rounded))
+                        Text(String(bot.name.text.prefix(1))).font(.system(size: side * 0.4, weight: .heavy, design: .rounded))
                             .foregroundStyle(.white.opacity(0.95)).shadow(color: .black.opacity(0.2), radius: 10, y: 4)
-                            .offset(y: -side * 0.12)
+                            .offset(y: -side * 0.02)
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height)
                 }

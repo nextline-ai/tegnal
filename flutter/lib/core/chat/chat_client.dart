@@ -112,14 +112,37 @@ bool _isNetwork(Object error) =>
 
 // MARK: - Client (§3)
 
+/// What a code was (§9.2): a tier code (the device's tier changed) or a coupon (bonus credits).
+enum ChatCodeKind { tier, coupon }
+
+/// `POST /v1/redeem` (§9.2). `kind` says what the code was: `tier` (the device's tier changed to [tier]) or `coupon`
+/// ([granted] bonus credits). Without a code both are null.
 class ChatRegistration {
-  const ChatRegistration({required this.token, required this.unlocked});
+  const ChatRegistration({required this.token, required this.unlocked, this.tier = '', this.kind, this.granted, this.credits, this.expiresAt});
   final String token;
   final bool unlocked;
+  final String tier;
+  final ChatCodeKind? kind;
+  final int? granted;
+  final ChatCredits? credits;
+
+  /// A coupon's bonus: when this grant runs out (§10.2).
+  final DateTime? expiresAt;
+
   @override
-  bool operator ==(Object other) => other is ChatRegistration && other.token == token && other.unlocked == unlocked;
+  bool operator ==(Object other) =>
+      other is ChatRegistration &&
+      other.token == token &&
+      other.unlocked == unlocked &&
+      other.tier == tier &&
+      other.kind == kind &&
+      other.granted == granted &&
+      other.credits == credits &&
+      other.expiresAt == expiresAt;
   @override
-  int get hashCode => Object.hash(token, unlocked);
+  int get hashCode => Object.hash(token, unlocked, tier, kind, granted, credits, expiresAt);
+  @override
+  String toString() => 'ChatRegistration($unlocked, $tier, $kind, $granted, $credits, $expiresAt)';
 }
 
 class ChatClient {
@@ -129,20 +152,47 @@ class ChatClient {
 
   Uri _url(String path) => base.resolve(path);
 
-  /// `POST /v1/redeem`. Without a code it registers this device (safe bots); with one it also opens the tester bots.
-  /// Calling it again for a registered device gives the same answer; an opened device stays opened.
+  /// The installed build (Android's `versionCode`), set when the app starts.
+  static int build = 0;
+
+  /// `X-Tegnal-Client` on every request (§10.3): the platform and build, for the dashboard.
+  static String get clientTag => 'android/$build';
+
+  /// `POST /v1/redeem`. Without a code it registers this device (safe bots); with one it is a tier code (switches the
+  /// device's tier, opening the tester bots) or a coupon (bonus credits, once). Calling it again without a code gives
+  /// the same answer.
   Future<ChatRegistration> redeem({required String device, String? code}) async {
     final data = await _send(
-      ChatHttpRequest(method: 'POST', url: _url('v1/redeem'), headers: _json, body: utf8.encode(jsonEncode({'device': device, 'code': ?code}))),
+      ChatHttpRequest(
+        method: 'POST',
+        url: _url('v1/redeem'),
+        headers: {'X-Tegnal-Client': clientTag, ..._json},
+        body: utf8.encode(jsonEncode({'device': device, 'code': ?code})),
+      ),
     );
     final answer = _decode(data);
     if (answer is! Map || answer['token'] is! String || (answer['token'] as String).isEmpty) throw ChatError.server(200);
-    return ChatRegistration(token: answer['token'] as String, unlocked: answer['unlocked'] == true);
+    final tier = answer['tier'], granted = answer['granted'], expires = answer['expiresAt'];
+    return ChatRegistration(
+      token: answer['token'] as String,
+      unlocked: answer['unlocked'] == true,
+      tier: tier is String ? tier : '',
+      kind: ChatCodeKind.values.where((kind) => kind.name == answer['kind']).firstOrNull,
+      granted: granted is int ? granted : (granted is double && granted == granted.roundToDouble() ? granted.toInt() : null),
+      credits: ChatCredits.parse(answer['credits']),
+      expiresAt: ChatDate.parse(expires),
+    );
   }
 
   /// `GET /v1/bots`.
   Future<ChatBotList> bots({required String token}) async {
-    final data = await _send(ChatHttpRequest(method: 'GET', url: _url('v1/bots'), headers: {'Authorization': 'Bearer $token', 'Accept': 'application/json'}));
+    final data = await _send(
+      ChatHttpRequest(
+        method: 'GET',
+        url: _url('v1/bots'),
+        headers: {'X-Tegnal-Client': clientTag, 'Authorization': 'Bearer $token', 'Accept': 'application/json'},
+      ),
+    );
     return ChatBotList.parse(_decode(data)) ?? (throw ChatError.server(200));
   }
 
@@ -166,7 +216,7 @@ class ChatClient {
           ChatHttpRequest(
             method: 'POST',
             url: _url('v1/chat'),
-            headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json', 'Accept': 'text/event-stream'},
+            headers: {'X-Tegnal-Client': clientTag, 'Authorization': 'Bearer $token', 'Content-Type': 'application/json', 'Accept': 'text/event-stream'},
             body: request.encode(),
             timeout: const Duration(seconds: 90),
           ),

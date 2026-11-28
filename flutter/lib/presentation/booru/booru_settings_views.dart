@@ -36,6 +36,7 @@ import '../settings/website_setup.dart';
 import 'booru_account_views.dart';
 import 'booru_common.dart';
 import '../challenge/challenge_library_view.dart';
+import '../chat/chat_area_views.dart';
 import '../chat/chat_views.dart';
 import 'booru_feed_view.dart';
 import '../design/alert_dialog.dart';
@@ -212,18 +213,22 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                         SettingsLinkRow(
                           title: L10n.text('Servers'),
                           symbol: (color) => ServerRackSymbol(color: color),
+                          tile: SystemColors.blue,
                           onTap: () => _push((context) => BooruServersView(booru: _booru, content: _deps.content)),
                         ),
                         SettingsLinkRow(
                           title: L10n.text('Challenge Roulette'),
-                          symbol: (_) => DiceSymbol(color: SystemColors.purple.resolveFrom(context)),
+                          symbol: (color) => DiceSymbol(color: color),
+                          tile: SystemColors.purple,
                           onTap: () => _push((context) => ChallengeLibraryView(booru: _booru)),
                         ),
-                        ChatSettingsRow(onTap: () => _push((context) => ChatHomeView(booru: _booru))),
+                        // The chatbots open as their own space over everything, with their own dock (§8.1).
+                        ChatSettingsRow(onTap: () => openChatArea(context, booru: _booru)),
                         if (store.servers.isNotEmpty)
                           SettingsLinkRow(
                             title: L10n.text('Pools'),
-                            icon: CupertinoIcons.rectangle_stack,
+                            icon: CupertinoIcons.rectangle_stack_fill,
+                            tile: SystemColors.brown,
                             onTap: () => _push(
                               (context) => store.selectedServers.length == 1
                                   ? BooruPoolsView(booru: _booru, server: store.selectedServers.first)

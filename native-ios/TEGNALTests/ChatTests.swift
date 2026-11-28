@@ -41,7 +41,11 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(ChatEvent(.init(event: "text", data: #"{"delta":"a"}"#)), .text("a"))
         XCTAssertEqual(ChatEvent(.init(event: "tool", data: #"{"name":"choices","input":{"options":["a","b"]}}"#)),
                        .tool(name: "choices", input: .object(["options": .array([.string("a"), .string("b")])])))
-        XCTAssertEqual(ChatEvent(.init(event: "done", data: #"{"remaining":3,"stop":"refusal","extra":1}"#)), .done(remaining: 3, stop: "refusal"))
+        XCTAssertEqual(ChatEvent(.init(event: "done", data: #"{"stop":"refusal","cost":318,"credits":{"daily":100,"dailyLeft":95,"bonus":0},"extra":1}"#)),
+                       .done(stop: "refusal", cost: 318, credits: ChatCredits(weekly: 100, weeklyLeft: 95, bonus: 0)), "The earlier daily shape still reads")
+        XCTAssertEqual(ChatEvent(.init(event: "done", data: #"{"stop":"end_turn","cost":5,"credits":null}"#)), .done(stop: "end_turn", cost: 5, credits: nil),
+                       "Credits may be null when the ledger write failed: the last known numbers stay")
+        XCTAssertEqual(ChatEvent(.init(event: "done", data: #"{"stop":"max_tokens","cost":"x","credits":{"daily":"y"}}"#)), .done(stop: "max_tokens", cost: nil, credits: ChatCredits(weekly: 0, weeklyLeft: 0, bonus: 0)))
         XCTAssertEqual(ChatEvent(.init(event: "error", data: #"{"error":"upstream"}"#)), .error("upstream"))
         XCTAssertNil(ChatEvent(.init(event: "thinking", data: "{}")), "A later server's event is ignored")
         XCTAssertNil(ChatEvent(.init(event: "text", data: "not json")))
@@ -63,7 +67,7 @@ final class ChatTests: XCTestCase {
 
     func testBotListReadsLenientlyAndKeepsUnknownFieldsOut() throws {
         let json = """
-            {"access": "code", "unlocked": true, "dailyLimit": 60, "remaining": 57, "notice": {"ko": "", "en": ""}, "later": [1, 2],
+            {"access": "code", "unlocked": true, "tier": " 베타 테스터 ", "credits": {"weekly": 5000, "weeklyLeft": 4120, "bonus": 300, "resetsAt": "2026-12-06T15:00:00Z", "bonusExpiresAt": "2027-05-30T14:59:59.000Z"}, "notice": {"ko": "", "en": ""}, "later": [1, 2],
              "bots": [
               {"id": "croquis-coach", "revision": 3, "safe": true, "order": 10, "name": {"ko": "크로키 코치", "en": "Croquis Coach"},
                "summary": "Weak points in, exercises out", "avatar": "https://addons.nextline.work/v1/chat/croquis-coach/a.webp",
@@ -77,7 +81,9 @@ final class ChatTests: XCTestCase {
         let list = try JSONDecoder().decode(ChatBotList.self, from: Data(json.utf8))
         XCTAssertEqual(list.access, .code)
         XCTAssertTrue(list.unlocked)
-        XCTAssertEqual(list.remaining, 57)
+        XCTAssertEqual(list.tier, "베타 테스터"); XCTAssertEqual(list.credits?.left, 4420)
+        XCTAssertEqual(list.credits?.resetsAt, Date(timeIntervalSince1970: 1_796_569_200), "Monday 00:00 in Korea")
+        XCTAssertEqual(list.credits?.bonusExpiresAt, Date(timeIntervalSince1970: 1_811_689_199), "Fractions allowed")
         XCTAssertEqual(list.notice?.isEmpty, true)
         XCTAssertEqual(list.bots.map(\.id), ["croquis-coach", "odd-fields"], "Malformed and repeated bots are left out")
         let coach = list.bots[0]
@@ -96,6 +102,7 @@ final class ChatTests: XCTestCase {
         let closed = try JSONDecoder().decode(ChatBotList.self, from: Data(#"{"access": "paused", "bots": []}"#.utf8))
         XCTAssertEqual(closed.access, .closed, "An access this app does not know reads as closed")
         XCTAssertFalse(closed.unlocked)
+        XCTAssertEqual(closed.tier, "", "No tier: 일반"); XCTAssertNil(closed.credits, "Missing credits stay unknown")
     }
 
     func testAvailabilityAsksForUpdatesAndGems() {
@@ -167,7 +174,7 @@ final class ChatTests: XCTestCase {
     func testErrorCodesMapToTypedErrorsWithMessages() {
         let cases: [(String?, Int, ChatError)] = [
             ("code", 403, .badCode), ("closed", 403, .closed), ("full", 403, .full), ("rate", 429, .rate), ("token", 401, .token),
-            ("daily", 429, .daily), ("budget", 429, .budget), ("bot", 404, .bot), ("request", 400, .request), ("upstream", 502, .upstream),
+            ("credits", 429, .credits), ("daily", 429, .credits), ("expired", 403, .expired), ("used", 403, .used), ("budget", 429, .budget), ("bot", 404, .bot), ("request", 400, .request), ("upstream", 502, .upstream),
             (nil, 401, .token), ("new_code", 418, .server(418)), (nil, 500, .server(500)),
         ]
         for (code, status, expected) in cases {
@@ -175,7 +182,7 @@ final class ChatTests: XCTestCase {
             XCTAssertFalse(expected.localizedDescription.hasPrefix("chat.error."), "\(expected) has a localized message")
         }
         XCTAssertTrue(ChatError.upstream.retryable); XCTAssertTrue(ChatError.offline.retryable)
-        XCTAssertFalse(ChatError.daily.retryable); XCTAssertFalse(ChatError.request.retryable)
+        XCTAssertFalse(ChatError.credits.retryable); XCTAssertFalse(ChatError.request.retryable)
     }
 
     func testClientMapsHTTPErrorsStreamEndingsAndLostConnections() async throws {
@@ -186,12 +193,19 @@ final class ChatTests: XCTestCase {
             return (403, #"{"error":"code"}"#)
         }
         await assertThrows(.badCode) { _ = try await client.redeem(device: "d", code: "wrong") }
-        transport.respond = { _ in (200, #"{"token":"t","unlocked":true}"#) }
+        transport.respond = { _ in (200, #"{"token":"t","unlocked":true,"tier":"베타 테스터","kind":"tier","granted":0,"credits":{"weekly":5000,"weeklyLeft":5000,"bonus":0,"resetsAt":null,"bonusExpiresAt":null}}"#) }
         let registration = try await client.redeem(device: "d", code: "right")
-        XCTAssertEqual(registration, .init(token: "t", unlocked: true))
+        XCTAssertEqual(registration, .init(token: "t", unlocked: true, tier: "베타 테스터", kind: .tier, granted: 0, credits: .init(weekly: 5000, weeklyLeft: 5000)))
+        transport.respond = { _ in (200, #"{"token":"t","unlocked":false,"tier":"","kind":"coupon","granted":10000,"credits":{"weekly":100,"weeklyLeft":90,"bonus":10000,"bonusExpiresAt":"2027-05-30T14:59:59Z"},"expiresAt":"2027-05-30T14:59:59Z"}"#) }
+        let coupon = try await client.redeem(device: "d", code: "gift")
+        XCTAssertEqual(coupon.kind, .coupon); XCTAssertEqual(coupon.granted, 10000); XCTAssertEqual(coupon.credits?.left, 10090)
+        XCTAssertEqual(coupon.expiresAt, Date(timeIntervalSince1970: 1_811_689_199))
+        transport.respond = { _ in (403, #"{"error":"used"}"#) }
+        await assertThrows(.used) { _ = try await client.redeem(device: "d", code: "gift") }
         transport.respond = { _ in (200, #"{"token":"t"}"#) }
         let older = try await client.redeem(device: "d", code: nil)
         XCTAssertFalse(older.unlocked, "An answer without unlocked reads as not opened")
+        XCTAssertNil(older.kind); XCTAssertEqual(older.tier, ""); XCTAssertNil(older.credits)
         transport.respond = { request in
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer t")
             return (401, #"{"error":"token"}"#)
@@ -201,18 +215,18 @@ final class ChatTests: XCTestCase {
         await assertThrows(.offline) { _ = try await client.bots(token: "t") }
 
         let request = try XCTUnwrap(ChatWireRequest.make(bot: "croquis-coach", locale: "en", history: [.init(role: .user, text: "hi")]))
-        transport.sse = { _ in (429, [#"{"error":"daily"}"#]) }
-        await assertThrows(.daily) { for try await _ in client.chat(token: "t", request: request) {} }
+        transport.sse = { _ in (429, [#"{"error":"credits"}"#]) }
+        await assertThrows(.credits) { for try await _ in client.chat(token: "t", request: request) {} }
         transport.sse = { _ in (403, [#"{"error":"code"}"#]) }
         await assertThrows(.needsCode, "A tester bot on a device without the code") { for try await _ in client.chat(token: "t", request: request) {} }
         transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"a\"}\n\n", "event: error\ndata: {\"error\":\"upstream\"}\n\n"]) }
         await assertThrows(.upstream) { for try await _ in client.chat(token: "t", request: request) {} }
         transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"cut\"}\n\n"]) }
         await assertThrows(.upstream, "A body that ends without done was cut off") { for try await _ in client.chat(token: "t", request: request) {} }
-        transport.sse = { _ in (200, ["event: text\ndata: {\"de", "lta\":\"a\"}\n\nevent: ping\ndata: {}\n\nevent: done\ndata: {\"remaining\":2,\"stop\":\"end_turn\"}\n\n"]) }
+        transport.sse = { _ in (200, ["event: text\ndata: {\"de", "lta\":\"a\"}\n\nevent: ping\ndata: {}\n\nevent: done\ndata: {\"stop\":\"end_turn\",\"cost\":4}\n\n"]) }
         var events: [ChatEvent] = []
         for try await event in client.chat(token: "t", request: request) { events.append(event) }
-        XCTAssertEqual(events, [.text("a"), .done(remaining: 2, stop: "end_turn")])
+        XCTAssertEqual(events, [.text("a"), .done(stop: "end_turn", cost: 4, credits: nil)])
     }
 
     // MARK: Store
@@ -223,6 +237,7 @@ final class ChatTests: XCTestCase {
         var codes: [String?] = []
         var unlocked = false
         transport.respond = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Tegnal-Client"), "ios/\(AppNotice.build)", "Every request says its platform and build")
             if request.url?.path == "/v1/bots" {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
                 let tester = unlocked ? #",{"id":"sketch-buddy","safe":false,"name":"Buddy"}"# : ""
@@ -232,17 +247,17 @@ final class ChatTests: XCTestCase {
             XCTAssertEqual(body?["device"], credentials.device)
             codes.append(body?["code"])
             if let code = body?["code"] { guard code == "tegnal" else { return (403, #"{"error":"code"}"#) }; unlocked = true }
-            return (200, #"{"token":"tok","unlocked":\#(unlocked)}"#)
+            return (200, #"{"token":"tok","unlocked":\#(unlocked),"tier":"\#(unlocked ? "Beta" : "")","kind":\#(body?["code"] == nil ? "null" : "\"tier\"")}"#)
         }
         await store.refreshBots()
         XCTAssertTrue(store.registered, "Opening the list registers the device without a code")
         XCTAssertEqual(codes, [nil]); XCTAssertEqual(credentials.token, "tok")
         XCTAssertFalse(store.unlocked); XCTAssertEqual(store.list?.bots.map(\.id), ["croquis-coach"])
 
-        let wrong = await store.unlock(code: "wrong")
-        XCTAssertFalse(wrong); XCTAssertEqual(store.unlockError, .badCode); XCTAssertFalse(store.unlocked)
-        let right = await store.unlock(code: " tegnal ")
-        XCTAssertTrue(right); XCTAssertTrue(store.unlocked); XCTAssertNil(store.unlockError)
+        let wrong = await store.redeem(code: "wrong")
+        XCTAssertFalse(wrong); XCTAssertEqual(store.redeemError, .badCode); XCTAssertFalse(store.unlocked)
+        let right = await store.redeem(code: " tegnal ")
+        XCTAssertTrue(right); XCTAssertTrue(store.unlocked); XCTAssertNil(store.redeemError)
         XCTAssertEqual(codes, [nil, "wrong", "tegnal"])
         XCTAssertEqual(store.list?.bots.map(\.id), ["croquis-coach", "sketch-buddy"], "The tester bots are listed after the code")
 
@@ -260,26 +275,28 @@ final class ChatTests: XCTestCase {
     func testATesterBotWithoutTheCodeAsksForIt() async throws {
         let (store, transport, _, _) = makeStore()
         transport.sse = { _ in (403, [#"{"error":"code"}"#]) }
-        store.send("hi", to: "sketch-buddy")
+        let thread = store.newThread(bot: "sketch-buddy")
+        store.send("hi", in: thread)
         await waitUntilIdle(store)
-        XCTAssertEqual(store.failure("sketch-buddy"), .needsCode)
+        XCTAssertEqual(store.failure(thread), .needsCode)
         XCTAssertFalse(ChatError.needsCode.retryable, "Asking again does not help: the code does")
         XCTAssertFalse(store.unlocked)
     }
 
     func testTheListIsSavedAndShownOffline() async throws {
         let (store, transport, credentials, disk) = makeStore()
-        transport.respond = { _ in (200, #"{"access":"code","dailyLimit":60,"remaining":12,"notice":"","bots":[{"id":"croquis-coach","name":"Coach","capabilities":[]}]}"#) }
+        transport.respond = { _ in (200, #"{"access":"code","tier":"","credits":{"weekly":100,"weeklyLeft":12,"bonus":0},"notice":"","bots":[{"id":"croquis-coach","name":"Coach","capabilities":[]}]}"#) }
         await store.refreshBots()
-        XCTAssertEqual(store.list?.bots.map(\.id), ["croquis-coach"]); XCTAssertEqual(store.remaining, 12); XCTAssertFalse(store.offline)
+        XCTAssertEqual(store.list?.bots.map(\.id), ["croquis-coach"]); XCTAssertEqual(store.credits?.left, 12); XCTAssertFalse(store.offline)
         let later = ChatStore(client: store.client, credentials: credentials, disk: disk)
         XCTAssertEqual(later.list?.bots.map(\.id), ["croquis-coach"], "The saved list shows before the server answers")
+        XCTAssertEqual(later.credits?.weeklyLeft, 12, "So do the credits")
         transport.respond = { _ in throw URLError(.timedOut) }
         await later.refreshBots()
         XCTAssertTrue(later.offline); XCTAssertEqual(later.listError, .offline); XCTAssertEqual(later.list?.bots.count, 1)
     }
 
-    func testAConversationStreamsIsKeptOnTheDeviceAndNewConversationClearsIt() async throws {
+    func testAConversationStreamsIsKeptOnTheDeviceAndCanBeDeleted() async throws {
         let (store, transport, credentials, disk) = makeStore()
         var bodies: [[String: Any]] = []
         transport.sse = { request in
@@ -289,24 +306,27 @@ final class ChatTests: XCTestCase {
                 "event: tool\ndata: {\"name\":\"exercise\",\"input\":\(Self.exerciseJSON)}\n\n",
                 "event: tool\ndata: {\"name\":\"choices\",\"input\":{\"options\":[\"좋아요\",\"다른 거\"]}}\n\n",
                 "event: tool\ndata: {\"name\":\"hologram\",\"input\":{\"x\":1}}\n\n",
-                "event: done\ndata: {\"remaining\":41,\"stop\":\"end_turn\"}\n\n",
+                "event: done\ndata: {\"stop\":\"end_turn\",\"cost\":31,\"credits\":{\"weekly\":100,\"weeklyLeft\":41,\"bonus\":5}}\n\n",
             ])
         }
-        store.send("  명암이 좀 부족해 ", to: "croquis-coach")
+        let thread = store.newThread(bot: "croquis-coach")
+        store.send("  명암이 좀 부족해 ", in: thread)
         await waitUntilIdle(store)
-        var messages = store.messages("croquis-coach")
+        var messages = store.messages(thread)
         XCTAssertEqual(messages.map(\.role), [.user, .assistant])
         XCTAssertEqual(messages[0].text, "명암이 좀 부족해")
         XCTAssertEqual(messages[1].text, "그럼 해 볼까요?")
         XCTAssertEqual(messages[1].tools.map(\.name), ["exercise", "choices", "hologram"], "An unknown tool stays in the history")
-        XCTAssertEqual(store.remaining, 41)
+        XCTAssertEqual(messages[1].cost, 31, "The answer keeps what it cost")
+        XCTAssertEqual(store.credits, ChatCredits(weekly: 100, weeklyLeft: 41, bonus: 5)); XCTAssertEqual(store.credits?.left, 46)
         XCTAssertEqual((bodies[0]["messages"] as? [[String: Any]])?.count, 1)
+        XCTAssertNil(bodies[0]["model"], "No pick made: the server's default")
 
         // Finishing the exercise asks the coach to react at once, with every tool's result in order.
         let answer = messages[1]
-        store.finishExercise(.init(completed: true, seconds: 252, goal: 300), kind: .time, tool: answer.tools[0].id, in: answer.id, botID: "croquis-coach")
+        store.finishExercise(.init(completed: true, seconds: 252, goal: 300), kind: .time, tool: answer.tools[0].id, in: answer.id, thread: thread)
         await waitUntilIdle(store)
-        messages = store.messages("croquis-coach")
+        messages = store.messages(thread)
         XCTAssertEqual(messages.map(\.role), [.user, .assistant, .user, .assistant])
         XCTAssertEqual(messages[2].text, ""); XCTAssertEqual(messages[2].results, ["completed", "shown", "shown"])
         XCTAssertEqual(messages[1].tools[0].result, "completed")
@@ -317,50 +337,55 @@ final class ChatTests: XCTestCase {
         // A choice is that tool's result and the next message.
         let second = messages[3]
         let choices = try XCTUnwrap(second.tools.first { $0.name == "choices" })
-        store.choose("다른 거", tool: choices.id, in: second.id, botID: "croquis-coach")
+        store.choose("다른 거", tool: choices.id, in: second.id, thread: thread)
         await waitUntilIdle(store)
-        messages = store.messages("croquis-coach")
+        messages = store.messages(thread)
         XCTAssertEqual(messages[4].text, "다른 거"); XCTAssertEqual(messages[4].results, ["shown", "다른 거", "shown"])
 
-        // Kept on the device: another store over the same folder sees it.
+        // Kept on the device: another store over the same folder sees it, in the list too.
         let reopened = ChatStore(client: store.client, credentials: credentials, disk: disk)
         // Dates go through seconds since 1970 and may differ in the last bits; everything else is the same.
         func undated(_ list: [ChatMessage]) -> [ChatMessage] { list.map { var m = $0; m.date = .distantPast; return m } }
-        XCTAssertEqual(undated(reopened.messages("croquis-coach")), undated(messages))
-        XCTAssertEqual(zip(reopened.messages("croquis-coach"), messages).map { abs($0.date.timeIntervalSince($1.date)) < 0.001 }, Array(repeating: true, count: messages.count))
-        reopened.newConversation("croquis-coach")
-        XCTAssertEqual(reopened.messages("croquis-coach"), [])
-        XCTAssertEqual(ChatStore(client: store.client, credentials: credentials, disk: disk).messages("croquis-coach"), [], "Cleared on disk too")
+        XCTAssertEqual(undated(reopened.messages(thread)), undated(messages))
+        XCTAssertEqual(zip(reopened.messages(thread), messages).map { abs($0.date.timeIntervalSince($1.date)) < 0.001 }, Array(repeating: true, count: messages.count))
+        XCTAssertEqual(reopened.recentThreads.map(\.id), [thread])
+        XCTAssertEqual(reopened.recentThreads.first?.preview, "그럼 해 볼까요?"); XCTAssertEqual(reopened.recentThreads.first?.previewMine, false)
+        reopened.deleteThread(thread)
+        XCTAssertEqual(reopened.messages(thread), [])
+        let again = ChatStore(client: store.client, credentials: credentials, disk: disk)
+        XCTAssertEqual(again.messages(thread), [], "Deleted on disk too")
+        XCTAssertTrue(again.threads.isEmpty)
     }
 
     func testAFailedAnswerKeepsTheQuestionForRetryAndARefusalIsMarked() async throws {
         let (store, transport, _, _) = makeStore()
+        let thread = store.newThread(bot: "croquis-coach")
         transport.sse = { _ in (502, [#"{"error":"upstream"}"#]) }
-        store.send("hi", to: "croquis-coach")
+        store.send("hi", in: thread)
         await waitUntilIdle(store)
-        XCTAssertEqual(store.failure("croquis-coach"), .upstream)
-        XCTAssertEqual(store.messages("croquis-coach").map(\.role), [.user], "No half answer is kept")
-        transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"Sorry.\"}\n\nevent: tool\ndata: {\"name\":\"choices\",\"input\":{\"options\":[\"a\",\"b\"]}}\n\nevent: done\ndata: {\"remaining\":0,\"stop\":\"refusal\"}\n\n"]) }
-        store.retry("croquis-coach")
+        XCTAssertEqual(store.failure(thread), .upstream)
+        XCTAssertEqual(store.messages(thread).map(\.role), [.user], "No half answer is kept")
+        transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"Sorry.\"}\n\nevent: tool\ndata: {\"name\":\"choices\",\"input\":{\"options\":[\"a\",\"b\"]}}\n\nevent: done\ndata: {\"stop\":\"refusal\",\"cost\":2}\n\n"]) }
+        store.retry(thread)
         await waitUntilIdle(store)
-        XCTAssertNil(store.failure("croquis-coach"))
-        XCTAssertEqual(store.messages("croquis-coach").last?.refused, true)
-        XCTAssertEqual(store.remaining, 0)
-        transport.sse = { _ in (429, [#"{"error":"daily"}"#]) }
-        store.send("again", to: "croquis-coach")
+        XCTAssertNil(store.failure(thread))
+        XCTAssertEqual(store.messages(thread).last?.refused, true)
+        transport.sse = { _ in (429, [#"{"error":"credits"}"#]) }
+        store.send("again", in: thread)
         await waitUntilIdle(store)
-        XCTAssertEqual(store.failure("croquis-coach"), .daily)
-        XCTAssertFalse(ChatError.daily.retryable)
+        XCTAssertEqual(store.failure(thread), .credits)
+        XCTAssertFalse(ChatError.credits.retryable)
     }
 
     func testAnExerciseLeftWithoutFinishingIsSentAsShown() async throws {
         let (store, transport, _, _) = makeStore()
+        let thread = store.newThread(bot: "croquis-coach")
         transport.sse = { _ in (200, ["event: tool\ndata: {\"name\":\"exercise\",\"input\":\(Self.exerciseJSON)}\n\nevent: done\ndata: {}\n\n"]) }
-        store.send("hands", to: "croquis-coach")
+        store.send("hands", in: thread)
         await waitUntilIdle(store)
-        store.send("I looked but did not draw", to: "croquis-coach")
+        store.send("I looked but did not draw", in: thread)
         await waitUntilIdle(store)
-        XCTAssertEqual(store.messages("croquis-coach")[2].results, ["shown"])
+        XCTAssertEqual(store.messages(thread)[2].results, ["shown"])
     }
 
     // MARK: Exercise
@@ -432,27 +457,28 @@ final class ChatTests: XCTestCase {
 
     func testARunningExerciseUsesTheRouletteEngineAndTellsTheCoach() async throws {
         let (store, transport, _, _) = makeStore()
+        let thread = store.newThread(bot: "croquis-coach")
         transport.sse = { _ in (200, ["event: tool\ndata: {\"name\":\"exercise\",\"input\":\(Self.exerciseJSON)}\n\nevent: done\ndata: {}\n\n"]) }
-        store.send("shading", to: "croquis-coach")
+        store.send("shading", in: thread)
         await waitUntilIdle(store)
-        let answer = store.messages("croquis-coach")[1]
+        let answer = store.messages(thread)[1]
         let exercise = try XCTUnwrap(ChatExercise(answer.tools[0].input))
-        let run = try ChatExerciseRun(exercise: exercise, botID: "croquis-coach", messageID: answer.id, toolID: answer.tools[0].id)
+        let run = try ChatExerciseRun(exercise: exercise, threadID: thread, messageID: answer.id, toolID: answer.tools[0].id)
         store.begin(run)
         XCTAssertFalse(run.paused, "Start starts the clock")
         run.togglePause(); XCTAssertTrue(run.paused)
         run.togglePause(); XCTAssertFalse(run.paused)
         // The user talks to the coach mid-exercise: the tool is answered as shown.
         transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"Keep going\"}\n\nevent: done\ndata: {}\n\n"]) }
-        store.send("is this right?", to: "croquis-coach")
+        store.send("is this right?", in: thread)
         await waitUntilIdle(store)
-        XCTAssertEqual(store.messages("croquis-coach")[2].results, ["shown"])
+        XCTAssertEqual(store.messages(thread)[2].results, ["shown"])
         XCTAssertTrue(store.run === run, "The exercise keeps running while the user talks")
         // Done later: the coach hears it as a note, since the tool was already answered.
         store.finishRun(completed: true)
         await waitUntilIdle(store)
         XCTAssertNil(store.run)
-        let messages = store.messages("croquis-coach")
+        let messages = store.messages(thread)
         XCTAssertEqual(messages[4].note, true)
         XCTAssertFalse(messages[4].text.isEmpty)
         XCTAssertEqual(messages[1].tools[0].result, "completed")
@@ -505,9 +531,10 @@ final class ChatTests: XCTestCase {
         transport.respond = { _ in (200, Self.characterList) }
         await store.refreshBots()
         let bot = try XCTUnwrap(store.bot("cafe-haru"))
-        XCTAssertEqual(store.start(of: bot)?.id, "rain", "The first start until one is chosen")
+        let thread = store.threadToOpen(bot: "cafe-haru")
+        XCTAssertEqual(store.start(of: bot, in: thread)?.id, "rain", "The first start until one is chosen")
         store.setStart("night", botID: "cafe-haru")
-        XCTAssertEqual(store.start(of: bot)?.id, "night")
+        XCTAssertEqual(store.start(of: bot, in: thread)?.id, "night")
         XCTAssertEqual(store.userName(for: bot), "Guest", "The bot's default name")
         store.setUserName(" Mina ", botID: "cafe-haru")
         XCTAssertEqual(store.userName(for: bot), "Mina")
@@ -517,9 +544,9 @@ final class ChatTests: XCTestCase {
             body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
             return (200, ["event: text\ndata: {\"delta\":\"*smiles*\"}\n\nevent: done\ndata: {}\n\n"])
         }
-        store.send("hello", to: "cafe-haru")
+        store.send("hello", in: thread)
         await waitUntilIdle(store)
-        let messages = store.messages("cafe-haru")
+        let messages = store.messages(thread)
         XCTAssertEqual(messages.map(\.role), [.assistant, .user, .assistant])
         XCTAssertEqual(messages[0].start, "night"); XCTAssertEqual(messages[0].text, "Late again, {{user}}?", "Kept as the settings wrote it")
         XCTAssertEqual(body["start"] as? String, "night")
@@ -529,9 +556,11 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(sent.first?["text"] as? String, "Late again, Mina?", "The opening message goes first, with the name filled in")
         // Choosing another start now changes nothing in this conversation, only the next one.
         store.setStart("rain", botID: "cafe-haru")
-        XCTAssertEqual(store.start(of: bot)?.id, "night")
-        store.newConversation("cafe-haru", start: "rain")
-        XCTAssertEqual(store.start(of: bot)?.id, "rain")
+        XCTAssertEqual(store.start(of: bot, in: thread)?.id, "night")
+        let next = store.newThread(bot: "cafe-haru", start: "rain")
+        XCTAssertNotEqual(next, thread)
+        XCTAssertEqual(store.start(of: bot, in: next)?.id, "rain")
+        XCTAssertEqual(store.threadToOpen(bot: "cafe-haru"), thread, "A card opens the latest conversation with something in it")
         XCTAssertEqual(disk.state().userNames?["cafe-haru"], "Mina", "Kept per bot on the device")
     }
 
@@ -638,6 +667,253 @@ final class ChatTests: XCTestCase {
         XCTAssertFalse(LabShopStyle.kind(item).isEmpty)
     }
 
+    // MARK: Dock, conversations, novel mode, models, credits (§8, §9)
+
+    func testOldOnePerBotFilesBecomeEachBotsFirstConversation() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ChatTests-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let disk = ChatDisk(directory: folder)
+        let coach = [ChatMessage(role: .user, text: "손이 어려워요", date: Date(timeIntervalSince1970: 1_000)),
+                     ChatMessage(role: .assistant, text: "상자 두 개로 잡아 봐요", stop: "end_turn", date: Date(timeIntervalSince1970: 2_000), cost: 4)]
+        let cafe = [ChatMessage(role: .assistant, text: "어서 와", date: Date(timeIntervalSince1970: 3_000), start: "rain"),
+                    ChatMessage(role: .user, text: "라테", date: Date(timeIntervalSince1970: 4_000))]
+        disk.saveLegacy(coach, botID: "croquis-coach")
+        disk.saveLegacy(cafe, botID: "cafe-haru")
+        try Data("not json".utf8).write(to: disk.legacyFolder.appending(path: "broken-bot.json"))
+        let store = ChatStore(client: ChatClient(transport: StubChatTransport()), credentials: ChatMemoryCredentials(), disk: disk)
+        XCTAssertEqual(Set(store.threads.map(\.bot)), ["croquis-coach", "cafe-haru"])
+        XCTAssertEqual(store.recentThreads.map(\.bot), ["cafe-haru", "croquis-coach"], "Ordered by their last message")
+        let coachThread = try XCTUnwrap(store.threads(of: "croquis-coach").first)
+        XCTAssertEqual(coachThread.id, ChatDisk.legacyID("croquis-coach"))
+        XCTAssertEqual(store.messages(coachThread.id).map(\.text), coach.map(\.text))
+        XCTAssertEqual(store.messages(coachThread.id).last?.cost, 4)
+        XCTAssertEqual(coachThread.count, 2); XCTAssertEqual(coachThread.preview, "상자 두 개로 잡아 봐요"); XCTAssertFalse(coachThread.previewMine)
+        XCTAssertEqual(coachThread.created, Date(timeIntervalSince1970: 1_000))
+        XCTAssertEqual(store.messages(ChatDisk.legacyID("cafe-haru")).first?.start, "rain", "The start's opening stays first")
+        XCTAssertTrue(disk.legacyConversation("croquis-coach").isEmpty, "The old files are gone once moved")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: disk.legacyFolder.appending(path: "broken-bot.json").path), "An unreadable file is left alone")
+        XCTAssertEqual(store.threadToOpen(bot: "croquis-coach"), coachThread.id, "The card opens it")
+
+        // A migration cut short (the old file still there after the move): no second copy.
+        disk.saveLegacy(coach, botID: "croquis-coach")
+        let again = ChatStore(client: store.client, credentials: ChatMemoryCredentials(), disk: disk)
+        XCTAssertEqual(again.threads(of: "croquis-coach").count, 1)
+        XCTAssertTrue(disk.legacyConversation("croquis-coach").isEmpty)
+    }
+
+    func testTheChatListIsNewestFirstAndDeletionsStick() async throws {
+        let (store, transport, credentials, disk) = makeStore()
+        transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"ok\"}\n\nevent: done\ndata: {\"stop\":\"end_turn\",\"cost\":3}\n\n"]) }
+        let a = store.newThread(bot: "croquis-coach")
+        XCTAssertEqual(store.newThread(bot: "croquis-coach"), a, "An empty conversation waiting is reused")
+        XCTAssertTrue(store.recentThreads.isEmpty, "Empty conversations are not listed")
+        store.send("first", in: a); await waitUntilIdle(store)
+        let b = store.newThread(bot: "cafe-haru")
+        store.send("second", in: b); await waitUntilIdle(store)
+        let c = store.newThread(bot: "croquis-coach")
+        XCTAssertNotEqual(c, a)
+        store.send("third", in: c); await waitUntilIdle(store)
+        XCTAssertEqual(store.recentThreads.map(\.id), [c, b, a])
+        XCTAssertEqual(store.threads(of: "croquis-coach").map(\.id), [c, a])
+        XCTAssertEqual(store.threadToOpen(bot: "croquis-coach"), c)
+        store.send("more", in: a); await waitUntilIdle(store)
+        XCTAssertEqual(store.recentThreads.first?.id, a, "Talking again brings it to the top")
+        store.deleteThread(b)
+        XCTAssertEqual(store.recentThreads.map(\.id), [a, c])
+        _ = store.newThread(bot: "star-academy")
+        let reopened = ChatStore(client: store.client, credentials: credentials, disk: disk)
+        XCTAssertEqual(reopened.recentThreads.map(\.id), [a, c])
+        XCTAssertEqual(reopened.threads.count, 2, "An empty conversation left behind is not kept")
+        XCTAssertTrue(reopened.messages(b).isEmpty)
+        XCTAssertNotEqual(reopened.threadToOpen(bot: "cafe-haru"), b, "A deleted conversation is never reopened")
+    }
+
+    static let pickerList = #"""
+        {"access":"code","tier":"","credits":{"weekly":100,"weeklyLeft":90,"bonus":0},"bots":[
+         {"id":"moon-inn","name":"Moon","safe":true,"view":"novel","continueText":"이어서","models":["claude-haiku-5-5","claude-sonnet-5-5"],"efforts":["low","medium","high"],
+          "options":{"models":[{"id":"claude-haiku-5-5","cost":58},{"id":"claude-sonnet-5-5","cost":220}],"efforts":[{"id":"low","cost":150},{"id":"medium","cost":220},{"id":"high","cost":320}],
+                     "default":{"model":"claude-sonnet-5-5","effort":"medium","cost":220},
+                     "costs":{"claude-haiku-5-5":{"low":40,"medium":58,"high":"lots"},"claude-sonnet-5-5":{"low":150,"high":320}}}},
+         {"id":"croquis-coach","name":"Coach","safe":true,"models":["claude-haiku-5-5"],"efforts":["low"]}]}
+        """#
+
+    func testCostsAreReadFromTheTableAndMissingPairsAreUnknown() throws {
+        let list = try JSONDecoder().decode(ChatBotList.self, from: Data(Self.pickerList.utf8))
+        let moon = list.bots[0]
+        let options = try XCTUnwrap(moon.options)
+        XCTAssertEqual(moon.view, .novel); XCTAssertEqual(moon.continueText, "이어서")
+        XCTAssertEqual(options.cost(model: "claude-haiku-5-5", effort: "low"), 40)
+        XCTAssertNil(options.cost(model: "claude-haiku-5-5", effort: "high"), "A value that is not a number is unknown")
+        XCTAssertEqual(options.cost(model: "claude-sonnet-5-5", effort: "medium"), 220, "Missing from the table: the default pair's own value")
+        XCTAssertNil(options.cost(model: "claude-opus-5-5", effort: "low"), "A pair nobody priced stays unknown, never worked out from the lists")
+        XCTAssertTrue(moon.offersChoice); XCTAssertEqual(moon.defaultModel, "claude-sonnet-5-5"); XCTAssertEqual(moon.defaultEffort, "medium")
+        let coach = list.bots[1]
+        XCTAssertFalse(coach.offersChoice, "One model and one effort: nothing to choose")
+        XCTAssertNil(coach.options); XCTAssertEqual(coach.view, .chat, "Chat unless the bot says novel")
+        let odd = try JSONDecoder().decode(ChatBot.self, from: Data(#"{"id":"odd-bot","name":"Odd","view":"comic","continueText":"  ","models":"x"}"#.utf8))
+        XCTAssertEqual(odd.view, .chat); XCTAssertNil(odd.continueText); XCTAssertEqual(odd.models, [])
+    }
+
+    func testTheChosenModelAndEffortTravelAndPriceTheMessage() async throws {
+        let (store, transport, _, disk) = makeStore()
+        transport.respond = { _ in (200, Self.pickerList) }
+        await store.refreshBots()
+        let bot = try XCTUnwrap(store.bot("moon-inn"))
+        XCTAssertEqual(store.choice(for: bot).model, "claude-sonnet-5-5")
+        XCTAssertEqual(store.cost(for: bot), 220)
+        XCTAssertEqual(store.cheaperChoice(for: bot)?.cost, 40, "The cheapest pick the 90 credits left cover")
+        store.setChoice(model: "claude-haiku-5-5", botID: "moon-inn")
+        store.setChoice(effort: "low", botID: "moon-inn")
+        XCTAssertEqual(store.cost(for: bot), 40)
+        XCTAssertNil(store.cheaperChoice(for: bot), "Nothing cheaper than the cheapest")
+        var body: [String: Any] = [:]
+        transport.sse = { request in
+            XCTAssertTrue(request.value(forHTTPHeaderField: "X-Tegnal-Client")?.hasPrefix("ios/") == true)
+            body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            return (200, ["event: text\ndata: {\"delta\":\"…\"}\n\nevent: done\ndata: {\"stop\":\"end_turn\",\"cost\":41,\"credits\":{\"weekly\":100,\"weeklyLeft\":49,\"bonus\":0}}\n\n"])
+        }
+        let thread = store.newThread(bot: "moon-inn")
+        store.send("hello", in: thread); await waitUntilIdle(store)
+        XCTAssertEqual(body["model"] as? String, "claude-haiku-5-5"); XCTAssertEqual(body["effort"] as? String, "low")
+        XCTAssertEqual(store.credits?.left, 49)
+        XCTAssertEqual(disk.state().models?["moon-inn"], "claude-haiku-5-5", "Remembered per bot")
+        // A pick the bot no longer offers falls back to its default and is not sent.
+        store.setChoice(model: "claude-opus-5-5", botID: "moon-inn")
+        XCTAssertEqual(store.choice(for: bot).model, "claude-sonnet-5-5")
+        store.send("again", in: thread); await waitUntilIdle(store)
+        XCTAssertNil(body["model"]); XCTAssertEqual(body["effort"] as? String, "low")
+        // The request itself.
+        let request = try XCTUnwrap(ChatWireRequest.make(bot: "moon-inn", locale: "ko", model: "m", effort: "high", history: [.init(role: .user, text: "hi")]))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        XCTAssertEqual(object["model"] as? String, "m"); XCTAssertEqual(object["effort"] as? String, "high")
+        // View: the bot's default, then the user's own choice per bot.
+        XCTAssertEqual(store.view(for: bot), .novel)
+        store.setView(.chat, botID: "moon-inn")
+        XCTAssertEqual(store.view(for: bot), .chat); XCTAssertEqual(disk.state().views?["moon-inn"], "chat")
+    }
+
+    func testModelNamesAreFriendlyAndUnknownIdsShowAsTheyAre() {
+        XCTAssertEqual(ChatModelName.name("claude-haiku-5-5"), "Haiku 5.5")
+        XCTAssertEqual(ChatModelName.name("claude-sonnet-5-5"), "Sonnet 5.5")
+        XCTAssertEqual(ChatModelName.name("claude-opus-5-5"), "Opus 5.5")
+        XCTAssertEqual(ChatModelName.name("claude-opus-6"), "Opus 6")
+        XCTAssertEqual(ChatModelName.name("gpt-9"), "gpt-9"); XCTAssertNil(ChatModelName.trait("gpt-9"))
+        XCTAssertEqual(ChatModelName.name("claude-mystery-5-5"), "claude-mystery-5-5")
+        XCTAssertNotNil(ChatModelName.trait("claude-sonnet-5-5"))
+        XCTAssertTrue(ChatModelName.full("claude-haiku-5-5").hasPrefix("Haiku 5.5 · "))
+        XCTAssertEqual(ChatModelName.effort("turbo"), "turbo")
+    }
+
+    func testTierAndCreditsReadWithFieldsMissing() throws {
+        let partial = try JSONDecoder().decode(ChatCredits.self, from: Data(#"{"weekly": 600, "weeklyLeft": -4, "resetsAt": "soon", "bonusExpiresAt": null}"#.utf8))
+        XCTAssertEqual(partial, ChatCredits(weekly: 600, weeklyLeft: 0, bonus: 0), "Negative counts read as 0, an unreadable time as unknown")
+        let older = try JSONDecoder().decode(ChatCredits.self, from: Data(#"{"daily": 100, "dailyLeft": 95, "bonus": 7}"#.utf8))
+        XCTAssertEqual(older, ChatCredits(weekly: 100, weeklyLeft: 95, bonus: 7), "The daily shape of an older server")
+        let both = try JSONDecoder().decode(ChatCredits.self, from: Data(#"{"weekly": 5000, "weeklyLeft": 1, "daily": 100, "dailyLeft": 99}"#.utf8))
+        XCTAssertEqual(both.weekly, 5000, "Weekly wins when both are there")
+        let saved = ChatCredits(weekly: 5, weeklyLeft: 4, bonus: 3, resetsAt: Date(timeIntervalSince1970: 1_796_569_200))
+        XCTAssertEqual(try JSONDecoder().decode(ChatCredits.self, from: JSONEncoder().encode(saved)), saved, "Saved with the list and read back")
+        let list = try JSONDecoder().decode(ChatBotList.self, from: Data(#"{"access":"open","tier":null,"credits":"lots","bots":[]}"#.utf8))
+        XCTAssertEqual(list.tier, ""); XCTAssertNil(list.credits)
+    }
+
+    func testNovelModeColoursDialogueAcrossQuoteStyles() {
+        func dialogue(_ text: String) -> [String] { ChatNovel.segments(text).filter(\.dialogue).map(\.text) }
+        XCTAssertEqual(dialogue(#"그가 말했다. "안녕." 그리고 떠났다."#), [#""안녕.""#], "Straight quotes, marks included")
+        XCTAssertEqual(dialogue("“어서 와요.” 그녀가 웃었다."), ["“어서 와요.”"])
+        XCTAssertEqual(dialogue("「잠깐」 그리고 『책』"), ["「잠깐」", "『책』"])
+        XCTAssertEqual(dialogue("“그가 「안녕」이라고 했어.” 끝"), ["“그가 「안녕」이라고 했어.”"], "A quote inside a quote stays dialogue throughout")
+        XCTAssertEqual(dialogue(#"“He said "go" twice.” Then"#), [#"“He said "go" twice.”"#], "Straight quotes nest in curly ones")
+        XCTAssertEqual(dialogue("문을 닫았다.” 끝"), [], "A closing mark with nothing open is narration")
+        XCTAssertEqual(dialogue("“열린 채로\n\n다음 문단"), ["“열린 채로\n"], "A blank line ends a quote left open")
+        XCTAssertEqual(dialogue("“한 줄\n둘째 줄” 끝"), ["“한 줄\n둘째 줄”"], "A single line break does not")
+        // Streaming: every prefix colours exactly as the whole text does, so nothing shown ever changes colour.
+        let full = "그녀가 속삭였다. “「비밀」이야. \"정말\"로.” 그리고 『끝』.\n\n“새 문단"
+        let whole = ChatNovel.flags(full)
+        for end in 0...full.count {
+            XCTAssertEqual(ChatNovel.flags(String(full.prefix(end))), Array(whole.prefix(end)), "Prefix \(end)")
+        }
+        XCTAssertTrue(ChatNovel.flags("“아직 닫히지").allSatisfy { $0 }, "An open quote is dialogue to the end while it streams")
+        // Applied to Markdown as drawn: the marks are gone, the colours follow the drawn text.
+        let attributed = ChatRichText.novelAttributed(#"**그가** "안녕" 했다"#)
+        XCTAssertEqual(String(attributed.characters), #"그가 "안녕" 했다"#)
+        let colours = attributed.runs.map { String(attributed[$0.range].characters) }
+        XCTAssertTrue(colours.contains(#""안녕""#))
+    }
+
+    func testACutAnswerOffersToContinueClosesItsFenceAndSurvivesReopening() async throws {
+        let (store, transport, credentials, disk) = makeStore()
+        transport.respond = { _ in (200, Self.pickerList) }
+        await store.refreshBots()
+        var sent: [String] = []
+        transport.sse = { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            sent.append(((body["messages"] as? [[String: Any]])?.last?["text"] as? String) ?? "")
+            let stop = sent.count == 1 ? "max_tokens" : "end_turn"
+            return (200, ["event: text\ndata: {\"delta\":\"```\\n[상태]\\nHP: 3\"}\n\nevent: done\ndata: {\"stop\":\"\(stop)\",\"cost\":300}\n\n"])
+        }
+        let thread = store.newThread(bot: "moon-inn")
+        XCTAssertNil(store.continuation(thread))
+        store.send("들어간다", in: thread); await waitUntilIdle(store)
+        XCTAssertEqual(store.messages(thread).last?.cut, true)
+        XCTAssertEqual(store.continuation(thread), "이어서")
+        let reopened = ChatStore(client: store.client, credentials: credentials, disk: disk)
+        XCTAssertEqual(reopened.continuation(thread), "이어서", "The cut state is kept with the answer")
+        XCTAssertEqual(ChatMarkdown.closingOpenFence("```\n[상태]\nHP: 3"), "```\n[상태]\nHP: 3\n```")
+        XCTAssertEqual(ChatMarkdown.closingOpenFence("a\n~~~~\nb\n~~~~\n"), "a\n~~~~\nb\n~~~~\n", "A closed block is left alone")
+        XCTAssertEqual(ChatMarkdown.closingOpenFence("plain"), "plain")
+        // The continuation picks up inside the block the cut answer left open.
+        XCTAssertEqual(ChatMarkdown.blocks(ChatMarkdown.continuing("호감도 +1\n```\n\n\"따뜻하네.\"", after: "글\n```\n[상태]")),
+                       [.code(language: "", text: "호감도 +1", closed: true), .paragraph("\"따뜻하네.\"")])
+        XCTAssertEqual(ChatMarkdown.continuing("next", after: "no block"), "next")
+        XCTAssertEqual(ChatMarkdown.continuing("next", after: nil), "next")
+        store.continueAnswer(thread); await waitUntilIdle(store)
+        XCTAssertEqual(sent, ["들어간다", "이어서"])
+        XCTAssertNil(store.continuation(thread), "Only the latest answer offers it")
+        XCTAssertFalse(store.messages(thread)[1].cut && store.messages(thread).last?.id == store.messages(thread)[1].id)
+        // A bot without continueText: the note only.
+        let coach = store.newThread(bot: "croquis-coach")
+        store.send("x", in: coach); await waitUntilIdle(store)
+        transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"long\"}\n\nevent: done\ndata: {\"stop\":\"max_tokens\"}\n\n"]) }
+        store.send("y", in: coach); await waitUntilIdle(store)
+        XCTAssertEqual(store.continuation(coach), "")
+        store.continueAnswer(coach)
+        XCTAssertEqual(store.messages(coach).count, 4, "Nothing is sent without text to send")
+    }
+
+    func testRegenerateReplacesTheLastAnswerOnlyWhenNothingIsLost() async throws {
+        let (store, transport, _, _) = makeStore()
+        var asked: [[String]] = []
+        var answers = 0
+        transport.sse = { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            asked.append(((body["messages"] as? [[String: Any]]) ?? []).map { $0["text"] as? String ?? "" })
+            answers += 1
+            return (200, ["event: text\ndata: {\"delta\":\"answer \(answers)\"}\n\nevent: tool\ndata: {\"name\":\"exercise\",\"input\":\(Self.exerciseJSON)}\n\nevent: done\ndata: {}\n\n"])
+        }
+        let thread = store.newThread(bot: "croquis-coach")
+        XCTAssertFalse(store.canRegenerate(thread), "No answer yet")
+        store.send("shading", in: thread); await waitUntilIdle(store)
+        XCTAssertTrue(store.canRegenerate(thread))
+        store.regenerate(thread); await waitUntilIdle(store)
+        XCTAssertEqual(store.messages(thread).map(\.text), ["shading", "answer 2"], "The old answer is gone, the question is the same")
+        XCTAssertEqual(asked.last, ["shading"])
+        // A finished exercise on the answer: regenerating would lose it.
+        let answer = store.messages(thread)[1]
+        store.finishExercise(.init(completed: true, seconds: 10, goal: 300), kind: .time, tool: answer.tools[0].id, in: answer.id, thread: thread)
+        await waitUntilIdle(store)
+        XCTAssertFalse(store.canRegenerate(thread), "The last turn carried a finished exercise")
+        store.regenerate(thread)
+        XCTAssertEqual(store.messages(thread).count, 4)
+        // The user talks again: offered again.
+        store.send("next", in: thread); await waitUntilIdle(store)
+        XCTAssertTrue(store.canRegenerate(thread))
+        // A failed question has no answer to replace.
+        transport.sse = { _ in (502, [#"{"error":"upstream"}"#]) }
+        store.send("fails", in: thread); await waitUntilIdle(store)
+        XCTAssertFalse(store.canRegenerate(thread))
+    }
+
     // MARK: Helpers
 
     static let exerciseJSON = #"{"title":"명암 3단계 크로키","instruction":"밝은 면, 중간, 그림자만 칠해 보세요.","tags":["solo","monochrome","chiaroscuro"],"goal":{"kind":"time","value":300}}"#
@@ -657,7 +933,7 @@ final class ChatTests: XCTestCase {
     private func waitUntilIdle(_ store: ChatStore, file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<200 {
             await Task.yield()
-            if store.sendingBot == nil { return }
+            if store.sendingThread == nil { return }
             try? await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("The answer never finished", file: file, line: line)

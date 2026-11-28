@@ -27,7 +27,7 @@ class ChatToolView extends StatelessWidget {
   const ChatToolView({
     super.key,
     required this.chat,
-    required this.botID,
+    required this.thread,
     required this.message,
     required this.tool,
     required this.latest,
@@ -35,7 +35,9 @@ class ChatToolView extends StatelessWidget {
     required this.tint,
   });
   final ChatStore chat;
-  final String botID;
+
+  /// The conversation this belongs to.
+  final String thread;
   final ChatMessage message;
   final ChatToolCall tool;
 
@@ -50,7 +52,7 @@ class ChatToolView extends StatelessWidget {
       case 'exercise':
         final exercise = ChatExercise.parse(tool.input);
         if (exercise == null) return const SizedBox.shrink();
-        return ChatExerciseMarker(exercise: exercise, tool: tool, messageID: message.id, botID: botID, chat: chat, booru: booru, tint: tint);
+        return ChatExerciseMarker(exercise: exercise, tool: tool, messageID: message.id, thread: thread, chat: chat, booru: booru, tint: tint);
       case 'images':
         final images = ChatImages.parse(tool.input);
         if (images == null) return const SizedBox.shrink();
@@ -58,7 +60,7 @@ class ChatToolView extends StatelessWidget {
       case 'choices':
         final choices = ChatChoices.parse(tool.input);
         if (choices == null) return const SizedBox.shrink();
-        final enabled = latest && !chat.isSending(botID) && !chat.closed;
+        final enabled = latest && !chat.isSending(thread) && !chat.closed;
         return Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -70,7 +72,7 @@ class ChatToolView extends StatelessWidget {
                 tint: tint,
                 selected: tool.result == option,
                 enabled: enabled,
-                onPressed: () => chat.choose(option, tool: tool.id, message: message.id, botID: botID),
+                onPressed: () => chat.choose(option, tool: tool.id, message: message.id, thread: thread),
               ),
           ],
         );
@@ -90,7 +92,7 @@ class ChatExerciseMarker extends StatelessWidget {
     required this.exercise,
     required this.tool,
     required this.messageID,
-    required this.botID,
+    required this.thread,
     required this.chat,
     required this.booru,
     required this.tint,
@@ -98,7 +100,9 @@ class ChatExerciseMarker extends StatelessWidget {
   final ChatExercise exercise;
   final ChatToolCall tool;
   final String messageID;
-  final String botID;
+
+  /// The conversation this belongs to.
+  final String thread;
   final ChatStore chat;
   final BooruContext booru;
   final Color tint;
@@ -140,7 +144,7 @@ class ChatExerciseMarker extends StatelessWidget {
       child: GestureDetector(
         key: const Key('chat.exercise.marker'),
         behavior: HitTestBehavior.opaque,
-        onTap: finished ? null : () => chat.showExercise(tool.id, botID: botID),
+        onTap: finished ? null : () => chat.showExercise(tool.id, thread: thread),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: ShapeDecoration(
@@ -187,7 +191,7 @@ class ChatExerciseMarker extends StatelessWidget {
                   title: L10n.text('chat.exercise.again'),
                   tint: tint,
                   small: true,
-                  onPressed: () => chat.startExercise(exercise, tool: tool.id, message: messageID, botID: botID, booru: booru.store, source: booru.source),
+                  onPressed: () => chat.startExercise(exercise, tool: tool.id, message: messageID, thread: thread, booru: booru.store, source: booru.source),
                 )
               else
                 Padding(
@@ -216,7 +220,7 @@ class ChatExercisePanel extends StatefulWidget {
     required this.exercise,
     required this.toolID,
     required this.messageID,
-    required this.botID,
+    required this.thread,
     required this.chat,
     required this.booru,
     required this.tint,
@@ -227,7 +231,9 @@ class ChatExercisePanel extends StatefulWidget {
   final ChatExercise exercise;
   final String toolID;
   final String messageID;
-  final String botID;
+
+  /// The conversation this belongs to.
+  final String thread;
   final ChatStore chat;
   final BooruContext booru;
   final Color tint;
@@ -456,7 +462,7 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
                 child: GestureDetector(
                   key: const Key('chat.exercise.dismiss'),
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => chat.dismissExercise(widget.toolID, botID: widget.botID),
+                  onTap: () => chat.dismissExercise(widget.toolID, thread: widget.thread),
                   child: Container(
                     width: 30,
                     height: 30,
@@ -477,7 +483,7 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
       exercise,
       tool: widget.toolID,
       message: widget.messageID,
-      botID: widget.botID,
+      thread: widget.thread,
       booru: widget.booru.store,
       source: widget.booru.source,
     );
@@ -770,19 +776,7 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
       discovery: DiscoveryContext(),
       source: place.feed,
       challenge: run.controller,
-      challengeControls: ListenableBuilder(
-        listenable: run,
-        builder: (context, _) => Padding(
-          padding: EdgeInsets.fromLTRB(12, 24 + MediaQuery.paddingOf(context).top, 12, 0),
-          child: Align(
-            alignment: Alignment.topRight,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: ChatExerciseBar(run: run, chat: chat, tint: tint, showsDone: true),
-            ),
-          ),
-        ),
-      ),
+      challengeControls: ChatExercisePill(run: run, chat: chat, tint: tint),
       loadMore: () async {
         await run.loadMore();
         return BooruViewerBatch(posts: run.loader.visiblePosts, hasMore: run.loader.hasMore, failure: run.loader.error);
@@ -923,73 +917,201 @@ class ChatReferenceThumbnail extends StatelessWidget {
   }
 }
 
-/// The running exercise in one line: title, clock or count, pause, and Done — on top of the picture viewer.
-class ChatExerciseBar extends StatelessWidget {
-  const ChatExerciseBar({super.key, required this.run, required this.chat, required this.tint, this.showsDone = false});
+/// The running exercise over the picture viewer (§9.3): a small pill with the time or count left. A tap opens it in place
+/// to pause or resume (or count one more), Done and Skip; a tap anywhere else, or a few quiet seconds, folds it again.
+/// Folded, it never finishes the exercise.
+class ChatExercisePill extends StatefulWidget {
+  const ChatExercisePill({super.key, required this.run, required this.chat, required this.tint});
   final ChatExerciseRun run;
   final ChatStore chat;
   final Color tint;
-  final bool showsDone;
+
+  /// How long the open pill waits, untouched, before it folds.
+  static const quiet = Duration(seconds: 6);
+
+  @override
+  State<ChatExercisePill> createState() => _ChatExercisePillState();
+}
+
+class _ChatExercisePillState extends State<ChatExercisePill> {
+  bool _open = false;
+  Timer? _fold;
+
+  ChatExerciseRun get run => widget.run;
+
+  @override
+  void dispose() {
+    _fold?.cancel();
+    super.dispose();
+  }
+
+  /// Every touch inside the open pill restarts the wait before it folds. Screen-reader users fold it themselves.
+  void _touched() {
+    _fold?.cancel();
+    if (!_open || MediaQuery.accessibleNavigationOf(context)) return;
+    _fold = Timer(ChatExercisePill.quiet, () {
+      if (mounted) setState(() => _open = false);
+    });
+  }
+
+  void _setOpen(bool open) {
+    setState(() => _open = open);
+    _touched();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final label = TegnalColors.label.resolveFrom(context);
-    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
-    Widget icon(IconData symbol, String text, VoidCallback? action, {double size = 17}) => Semantics(
+    final top = MediaQuery.paddingOf(context).top;
+    final pill = Padding(
+      padding: EdgeInsets.fromLTRB(14, top + 20, 14, 0),
+      child: Align(
+        alignment: Alignment.topRight,
+        child: ListenableBuilder(listenable: run, builder: (context, _) => _pill(context)),
+      ),
+    );
+    if (!_open) return pill;
+    // Anywhere else folds it; nothing underneath is touched by that tap.
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(key: const Key('chat.exercise.pillOutside'), behavior: HitTestBehavior.opaque, onTap: () => _setOpen(false)),
+          ),
+          pill,
+        ],
+      ),
+    );
+  }
+
+  Widget _pill(BuildContext context) {
+    const white = Color(0xFFFFFFFF);
+    final tint = widget.tint;
+    final reading = run.isTime ? ChatExerciseText.clock(run.remaining()) : L10n.text('chat.count.of', ['${run.count}', '${run.exercise.goalValue}']);
+    final figures = TegnalType.style(
+      15,
+      weight: FontWeight.w600,
+      color: run.isTime && run.paused ? white.withValues(alpha: 0.6) : white,
+    ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+    Widget control(IconData icon, String label, VoidCallback? action) => Semantics(
       button: true,
-      label: text,
+      label: label,
+      enabled: action != null,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: action,
-        child: SizedBox(
-          width: 36,
-          height: 36,
-          child: Icon(symbol, size: size, color: action == null ? secondary : tint),
+        onTap: action == null
+            ? null
+            : () {
+                action();
+                _touched();
+              },
+        child: Opacity(
+          opacity: action == null ? 0.4 : 1,
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(color: white.withValues(alpha: 0.14), shape: BoxShape.circle),
+            child: Icon(icon, size: 15, color: white, fontWeight: FontWeight.w700),
+          ),
         ),
       ),
     );
     return Container(
-      key: const Key('chat.exercise.bar'),
-      padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+      padding: const EdgeInsets.all(2),
       decoration: ShapeDecoration(
-        color: ChatColors.surface.resolveFrom(context),
+        color: const Color(0xFF000000).withValues(alpha: 0.55),
         shape: StadiumBorder(
-          side: BorderSide(color: tint.withValues(alpha: run.goalReached ? 0.7 : 0.35)),
+          side: BorderSide(color: tint.withValues(alpha: run.goalReached ? 0.8 : 0.4)),
         ),
-        shadows: [BoxShadow(color: const Color(0xFF000000).withValues(alpha: 0.18), blurRadius: 20, offset: const Offset(0, 4))],
+        shadows: [BoxShadow(color: const Color(0xFF000000).withValues(alpha: 0.25), blurRadius: 16, offset: const Offset(0, 3))],
       ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(CupertinoIcons.pencil, size: 17, color: tint),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              run.exercise.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TegnalType.style(15, weight: FontWeight.w600, color: label),
+          Semantics(
+            button: true,
+            label: run.exercise.title,
+            value: run.isTime ? L10n.text('chat.exercise.left', [ChatExerciseText.duration(run.remaining())]) : reading,
+            hint: L10n.text(_open ? 'chat.pill.fold' : 'chat.pill.open'),
+            excludeSemantics: true,
+            child: GestureDetector(
+              key: const Key('chat.exercise.pill'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _setOpen(!_open),
+              child: SizedBox(
+                height: 36,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        run.goalReached
+                            ? CupertinoIcons.checkmark_circle_fill
+                            : (run.isTime && run.paused ? CupertinoIcons.pause_circle_fill : CupertinoIcons.timer),
+                        size: 16,
+                        color: run.goalReached ? tint : white.withValues(alpha: 0.85),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(reading, style: figures),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
-          const SizedBox(width: 4),
-          Text(
-            run.isTime ? ChatExerciseText.clock(run.remaining()) : L10n.text('chat.count.of', ['${run.count}', '${run.exercise.goalValue}']),
-            style: TegnalType.style(
-              15,
-              weight: FontWeight.w600,
-              color: run.paused ? secondary : label,
-            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-          ),
-          const SizedBox(width: 4),
-          if (run.isTime)
-            icon(
-              run.paused ? CupertinoIcons.play_fill : CupertinoIcons.pause_fill,
-              L10n.text(run.paused ? 'chat.exercise.resume' : 'chat.exercise.pause'),
-              run.goalReached ? null : run.togglePause,
-            )
-          else
-            icon(CupertinoIcons.plus, L10n.text('Increase Count'), () => run.adjust(1)),
-          if (showsDone) icon(CupertinoIcons.checkmark_circle_fill, L10n.text('chat.exercise.done'), () => chat.finishRun(completed: true), size: 22),
+          if (_open) ...[
+            const SizedBox(width: 6),
+            if (run.isTime)
+              control(
+                run.paused ? CupertinoIcons.play_fill : CupertinoIcons.pause_fill,
+                L10n.text(run.paused ? 'chat.exercise.resume' : 'chat.exercise.pause'),
+                run.goalReached ? null : run.togglePause,
+              )
+            else
+              control(CupertinoIcons.plus, L10n.text('Increase Count'), () => run.adjust(1)),
+            const SizedBox(width: 6),
+            Semantics(
+              button: true,
+              label: L10n.text('chat.exercise.done'),
+              excludeSemantics: true,
+              child: GestureDetector(
+                key: const Key('chat.exercise.pillDone'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.chat.finishRun(completed: true),
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: ShapeDecoration(color: tint, shape: const StadiumBorder()),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(CupertinoIcons.checkmark, size: 14, color: white, fontWeight: FontWeight.w700),
+                      const SizedBox(width: 4),
+                      Text(
+                        L10n.text('chat.exercise.done'),
+                        style: TegnalType.style(15, weight: FontWeight.w700, color: white),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              key: const Key('chat.exercise.pillSkip'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => widget.chat.finishRun(completed: false),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 12, 7),
+                child: Text(
+                  L10n.text('chat.exercise.skip'),
+                  style: TegnalType.style(15, weight: FontWeight.w600, color: white.withValues(alpha: 0.8)),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

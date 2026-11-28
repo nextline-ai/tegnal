@@ -178,6 +178,34 @@ abstract final class ChatMarkdown {
     return blocks;
   }
 
+  /// The fence of a code block still open at the end of the text, if any.
+  static String? openFence(String text) {
+    String? open;
+    for (final line in text.replaceAll('\r\n', '\n').split('\n')) {
+      final trimmed = _trimSpaces(line);
+      if (open != null) {
+        if (trimmed.startsWith(open) && trimmed.replaceFirst(RegExp('^${RegExp.escape(open[0])}+'), '').trim().isEmpty) open = null;
+      } else if (_fence(trimmed) case final marker?) {
+        open = marker;
+      }
+    }
+    return open;
+  }
+
+  /// An answer cut off by its length limit (§8.6) may stop inside a code block: the block is closed so it draws whole.
+  static String closingOpenFence(String text) {
+    final open = openFence(text);
+    if (open == null) return text;
+    return '$text${text.endsWith('\n') ? '' : '\n'}$open';
+  }
+
+  /// The answer that continues a cut one (§8.6) carries on inside the code block the cut one left open: it is drawn
+  /// with that block opened again in front, so its closing fence closes it instead of opening a new one.
+  static String continuing(String text, {String? after}) {
+    final open = after == null ? null : openFence(after);
+    return open == null ? text : '$open\n$text';
+  }
+
   static String? _fence(String line) {
     for (final marker in ['```', '~~~']) {
       if (line.startsWith(marker)) return RegExp('^${RegExp.escape(marker[0])}+').firstMatch(line)![0];
