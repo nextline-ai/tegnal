@@ -69,23 +69,41 @@ struct ChatClient: Sendable {
         self.base = base; self.transport = transport
     }
 
-    struct Registration: Equatable, Sendable { var token: String; var unlocked: Bool }
+    /// `POST /v1/redeem` (§9.2). `kind` says what the code was: `tier` (the device's tier changed to `tier`) or `coupon`
+    /// (`granted` bonus credits). Without a code both are nil.
+    struct Registration: Equatable, Sendable {
+        enum Kind: String, Decodable, Sendable { case tier, coupon }
+        var token: String
+        var unlocked: Bool
+        var tier: String = ""
+        var kind: Kind?
+        var granted: Int?
+        var credits: ChatCredits?
+        /// A coupon's bonus: when this grant runs out (§10.2).
+        var expiresAt: Date?
+    }
 
-    /// `POST /v1/redeem`. Without a code it registers this device (safe bots); with one it also opens the tester bots.
-    /// Calling it again for a registered device gives the same answer; an opened device stays opened.
+    /// `POST /v1/redeem`. Without a code it registers this device (safe bots); with one it is a tier code (switches the
+    /// device's tier, opening the tester bots) or a coupon (bonus credits, once). Calling it again without a code gives
+    /// the same answer.
     func redeem(device: String, code: String?) async throws -> Registration {
         struct Body: Encodable { var device: String; var code: String? }
-        struct Answer: Decodable { var token: String; var unlocked: Bool? }
+        struct Answer: Decodable {
+            var token: String; var unlocked: Bool?; var tier: String?; var kind: String?; var granted: Int?; var credits: ChatCredits?; var expiresAt: String?
+        }
         var request = post("v1/redeem")
         request.httpBody = try JSONEncoder().encode(Body(device: device, code: code))
         let data = try await send(request)
         guard let answer = try? JSONDecoder().decode(Answer.self, from: data), !answer.token.isEmpty else { throw ChatError.server(200) }
-        return Registration(token: answer.token, unlocked: answer.unlocked ?? false)
+        return Registration(token: answer.token, unlocked: answer.unlocked ?? false, tier: answer.tier ?? "",
+                            kind: answer.kind.flatMap(Registration.Kind.init(rawValue:)), granted: answer.granted, credits: answer.credits,
+                            expiresAt: answer.expiresAt.flatMap(ChatDate.parse))
     }
 
     /// `GET /v1/bots`.
     func bots(token: String) async throws -> ChatBotList {
         var request = URLRequest(url: base.appending(path: "v1/bots"))
+        request.setValue(Self.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 20
@@ -132,9 +150,13 @@ struct ChatClient: Sendable {
         }
     }
 
+    /// `X-Tegnal-Client` on every request (§10.3): the platform and build, for the dashboard.
+    static var clientTag: String { "ios/\(AppNotice.build)" }
+
     private func post(_ path: String) -> URLRequest {
         var request = URLRequest(url: base.appending(path: path))
         request.httpMethod = "POST"
+        request.setValue(Self.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 20

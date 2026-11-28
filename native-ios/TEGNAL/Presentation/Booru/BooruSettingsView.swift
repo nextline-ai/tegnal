@@ -352,6 +352,7 @@ struct BooruMoreView: View {
     let source: any BooruProviding
     @Environment(AppEnvironment.self) private var env
     @Environment(BooruStore.self) private var store
+    @State private var chatOpen = false
     var body: some View {
         SettingsHome(booru: true) {
             // The servers and the places they lead come first, as an account does in the system Settings app.
@@ -361,8 +362,8 @@ struct BooruMoreView: View {
             NavigationLink { ChallengeLibraryView(source: source) } label: {
                 Label { Text(L10n.text("Challenge Roulette")) } icon: { SettingsIconTile(symbol: "dice.fill", tint: .purple) }
             }.accessibilityIdentifier("booru.challengesLink")
-            NavigationLink { ChatHomeView(source: source) } label: { ChatSettingsLabel() }
-                .accessibilityIdentifier("booru.chatLink")
+            // The chatbots open as their own space over everything, with their own dock (§8.1).
+            ChatSettingsEntry(open: $chatOpen)
             if !store.servers.isEmpty {
                 NavigationLink {
                     if store.selectedServers.count == 1, let server = store.selectedServer { BooruPoolsView(server: server, source: source) }
@@ -374,5 +375,6 @@ struct BooruMoreView: View {
         }
         .onAppear { env.presentDiscordInvitationIfDue() }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { BooruServerMenu() } }
+        .chatArea(isPresented: $chatOpen, source: source)
     }
 }

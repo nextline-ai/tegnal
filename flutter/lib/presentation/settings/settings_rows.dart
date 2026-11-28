@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import '../design/grouped_form.dart';
 import '../design/ios_controls.dart';
@@ -28,6 +29,60 @@ const double settingsHelpRowHeight = 61;
 /// The leading width of a `Label` row: the symbol centers 28 pt in, the title starts at 56 pt.
 const double settingsIconInset = 56;
 
+/// The coloured tile before a settings row's title, as `SettingsIconTile` draws it on iOS (and the system Settings
+/// app): 29 pt, growing with the text size, a continuous rounded square of radius 0.24 × its side filled with the system
+/// tint, and a white semibold symbol at 52 % of its side.
+class SettingsIconTile extends StatelessWidget {
+  const SettingsIconTile({super.key, this.icon, this.glyph, required this.tint, this.size = 29}) : assert(icon != null || glyph != null);
+
+  /// The Cupertino icon nearest the iOS SF Symbol.
+  final IconData? icon;
+
+  /// A drawn white symbol of the given size, for SF Symbols without a Cupertino icon.
+  final Widget Function(double size)? glyph;
+
+  /// A system colour ([SystemColors]), resolved for the current appearance.
+  final Color tint;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final side = MediaQuery.textScalerOf(context).scale(size);
+    return ExcludeSemantics(
+      child: Container(
+        width: side,
+        height: side,
+        alignment: Alignment.center,
+        decoration: ShapeDecoration(
+          color: tint,
+          shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(side * 0.24)),
+        ),
+        child: glyph?.call(side * 0.52) ?? Icon(icon, size: side * 0.52, color: const Color(0xFFFFFFFF), fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+/// A [SettingsIconTile] in a row's 24 pt leading slot, centred 28 pt in so the title still starts at
+/// [settingsIconInset], as iOS lays out a `Label` with a tile.
+class SettingsLeadingTile extends StatelessWidget {
+  const SettingsLeadingTile({super.key, this.icon, this.glyph, required this.tint});
+  final IconData? icon;
+  final Widget Function(double size)? glyph;
+  final Color tint;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 24,
+    child: OverflowBox(
+      maxWidth: double.infinity,
+      maxHeight: double.infinity,
+      fit: OverflowBoxFit.deferToChild,
+      child: SettingsIconTile(icon: icon, glyph: glyph, tint: tint),
+    ),
+  );
+}
+
 /// `Label` in a settings list: a tinted symbol before the title, with a chevron for links.
 /// Buttons tint their titles; navigation links keep them in the label color.
 class SettingsLinkRow extends StatelessWidget implements FormSeparatorInset {
@@ -43,10 +98,18 @@ class SettingsLinkRow extends StatelessWidget implements FormSeparatorInset {
     this.destructive = false,
     this.help,
     this.color,
+    this.tile,
+    this.trailing,
   });
 
   /// The tint of the icon and tinted title when a screen sets its own.
   final Color? color;
+
+  /// Draws [icon] as a [SettingsIconTile] in this system colour, as the iOS settings lists do.
+  final CupertinoDynamicColor? tile;
+
+  /// Shown before the value and chevron (a badge such as 베타).
+  final Widget? trailing;
   final String title;
 
   /// A help button after the title, as `SettingsInfoButton` beside a button.
@@ -76,7 +139,19 @@ class SettingsLinkRow extends StatelessWidget implements FormSeparatorInset {
         opacity: enabled ? 1 : 0.4,
         child: Row(
           children: [
-            if (hasIcon) ...[
+            if (tile != null && hasIcon) ...[
+              SettingsLeadingTile(
+                icon: icon,
+                glyph: symbol == null
+                    ? null
+                    : (size) => SizedBox.square(
+                        dimension: size,
+                        child: FittedBox(child: symbol!(const Color(0xFFFFFFFF))),
+                      ),
+                tint: tile!.resolveFrom(context),
+              ),
+              const SizedBox(width: 16),
+            ] else if (hasIcon) ...[
               SizedBox(
                 width: 24,
                 child: Center(child: symbol?.call(tint) ?? Icon(icon, size: 22, color: tint)),
@@ -92,6 +167,7 @@ class SettingsLinkRow extends StatelessWidget implements FormSeparatorInset {
                       style: TegnalType.style(17, color: tinted || destructive ? tint : TegnalColors.label.resolveFrom(context)),
                     ),
             ),
+            if (trailing != null) ...[trailing!, const SizedBox(width: 6)],
             if (value != null) ...[
               Text(value!, style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context))),
               const SizedBox(width: 6),

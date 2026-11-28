@@ -21,13 +21,14 @@ import 'chat_store.dart';
 /// ([ChallengeSessionController.preset]); the reference images are the image feed's loader with the user's servers or
 /// folder, blocked tags and rating filters. Only the views are the chat's.
 class ChatExerciseRun extends ChangeNotifier {
-  ChatExerciseRun({required this.exercise, required this.botID, required this.messageID, required this.toolID, DateTime Function()? now})
+  ChatExerciseRun({required this.exercise, required this.threadID, required this.messageID, required this.toolID, DateTime Function()? now})
     : tags = exercise.tags,
       controller = ChallengeSessionController.preset(exercise.mission(), title: exercise.title, now: now) {
     controller.addListener(notifyListeners);
   }
 
-  final String botID;
+  /// The conversation it belongs to.
+  final String threadID;
   final String messageID;
   final String toolID;
   final ChatExercise exercise;

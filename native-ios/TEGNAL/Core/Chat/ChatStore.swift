@@ -1,8 +1,42 @@
+import CryptoKit
 import Foundation
 import Observation
 
-/// What the chatbots keep on this device, in `Application Support/Chat/`: the last bot list (so it shows offline), one
-/// conversation per bot, and small settings. Never part of TEGNAL's backups or sync, and excluded from device backups.
+/// One conversation with a bot, as the chat list shows it (§8.1). Its messages are in their own file.
+struct ChatThread: Codable, Equatable, Identifiable, Sendable {
+    var id: UUID
+    var bot: String
+    /// The bot's name when the conversation was last written, for a bot no longer listed.
+    var botName: String?
+    var created: Date
+    var updated: Date
+    var count: Int
+    /// The last line, plain (no pictures or Markdown marks), at most 160 characters.
+    var preview: String
+    /// The last line is the user's.
+    var previewMine: Bool
+
+    init(id: UUID = UUID(), bot: String, botName: String? = nil, created: Date = Date(), updated: Date? = nil, count: Int = 0, preview: String = "", previewMine: Bool = false) {
+        self.id = id; self.bot = bot; self.botName = botName; self.created = created; self.updated = updated ?? created
+        self.count = count; self.preview = preview; self.previewMine = previewMine
+    }
+
+    /// The list's line for these messages: the last one with something to read.
+    static func preview(_ messages: [ChatMessage]) -> (text: String, mine: Bool) {
+        for message in messages.reversed() {
+            let plain = ChatImageTags.plain(message.text)
+                .replacingOccurrences(of: #"[*_`#>]+"#, with: "", options: .regularExpression)
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !plain.isEmpty { return (String(plain.prefix(160)), message.role == .user) }
+        }
+        return ("", false)
+    }
+}
+
+/// What the chatbots keep on this device, in `Application Support/Chat/`: the last bot list (so it shows offline), the
+/// conversations (`threads/index.json` and one `threads/<id>.json` per conversation), and small settings. Never part of
+/// TEGNAL's backups or sync, and excluded from device backups. Before §8 each bot had one conversation in
+/// `conversations/<bot>.json`; those move into the new store once, as that bot's first conversation.
 struct ChatDisk: Sendable {
     struct State: Codable, Equatable, Sendable {
         /// The notice that conversation text goes to Anthropic was accepted.
@@ -15,6 +49,13 @@ struct ChatDisk: Sendable {
         var starts: [String: String]?
         /// Per bot: the user's own name for `{{user}}` (§7.7).
         var userNames: [String: String]?
+        /// The name used for every bot without its own (내 정보, §8.1).
+        var defaultUserName: String?
+        /// Per bot: chat or novel, when the user switched it (§8.3).
+        var views: [String: String]?
+        /// Per bot: the model and reasoning level picked (§8.4).
+        var models: [String: String]?
+        var efforts: [String: String]?
     }
 
     let directory: URL
@@ -24,7 +65,9 @@ struct ChatDisk: Sendable {
         return ChatDisk(directory: base.appending(path: "Chat", directoryHint: .isDirectory))
     }
 
-    private var conversations: URL { directory.appending(path: "conversations", directoryHint: .isDirectory) }
+    /// Before §8: one file per bot.
+    var legacyFolder: URL { directory.appending(path: "conversations", directoryHint: .isDirectory) }
+    private var threadFolder: URL { directory.appending(path: "threads", directoryHint: .isDirectory) }
 
     func state() -> State { read(State.self, directory.appending(path: "state.json")) ?? State() }
     func save(_ state: State) { write(state, directory.appending(path: "state.json")) }
@@ -32,14 +75,59 @@ struct ChatDisk: Sendable {
     func bots() -> ChatBotList? { read(ChatBotList.self, directory.appending(path: "bots.json")) }
     func save(_ list: ChatBotList) { write(list, directory.appending(path: "bots.json")) }
 
-    func conversation(_ botID: String) -> [ChatMessage] {
-        guard ChatBot.validID(botID) else { return [] }
-        return read([ChatMessage].self, conversations.appending(path: botID + ".json")) ?? []
+    func threads() -> [ChatThread] { read([ChatThread].self, threadFolder.appending(path: "index.json")) ?? [] }
+    func save(_ threads: [ChatThread]) { write(threads, threadFolder.appending(path: "index.json")) }
+
+    func messages(_ thread: UUID) -> [ChatMessage] {
+        read([ChatMessage].self, threadFolder.appending(path: thread.uuidString.lowercased() + ".json")) ?? []
     }
-    func save(_ messages: [ChatMessage], botID: String) {
-        guard ChatBot.validID(botID) else { return }
-        let file = conversations.appending(path: botID + ".json")
+    func save(_ messages: [ChatMessage], thread: UUID) {
+        let file = threadFolder.appending(path: thread.uuidString.lowercased() + ".json")
         if messages.isEmpty { try? FileManager.default.removeItem(at: file) } else { write(messages, file) }
+    }
+
+    /// The old one-per-bot file, for the migration and tests.
+    func legacyConversation(_ botID: String) -> [ChatMessage] {
+        guard ChatBot.validID(botID) else { return [] }
+        return read([ChatMessage].self, legacyFolder.appending(path: botID + ".json")) ?? []
+    }
+    func saveLegacy(_ messages: [ChatMessage], botID: String) {
+        guard ChatBot.validID(botID) else { return }
+        write(messages, legacyFolder.appending(path: botID + ".json"))
+    }
+
+    /// The id a bot's old conversation gets: the same every time, so a migration cut short never makes it twice.
+    static func legacyID(_ botID: String) -> UUID {
+        var bytes = Array(SHA256.hash(data: Data(("tegnal.chat.legacy:" + botID).utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50; bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
+    /// Moves each `conversations/<bot>.json` into the thread store as that bot's conversation, then removes the old file
+    /// (only once the new one and the index are written). Unreadable or empty old files are left alone.
+    func migrateLegacy(into threads: inout [ChatThread]) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: legacyFolder, includingPropertiesForKeys: nil) else { return }
+        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.pathExtension == "json" {
+            let botID = file.deletingPathExtension().lastPathComponent
+            guard ChatBot.validID(botID) else { continue }
+            let id = Self.legacyID(botID)
+            if !threads.contains(where: { $0.id == id }) {
+                guard let messages = read([ChatMessage].self, file) else { continue }
+                if !messages.isEmpty {
+                    save(messages, thread: id)
+                    guard self.messages(id).count == messages.count else { continue }
+                    let preview = ChatThread.preview(messages)
+                    threads.append(ChatThread(id: id, bot: botID, created: messages.first?.date ?? Date(), updated: messages.last?.date,
+                                              count: messages.count, preview: preview.text, previewMine: preview.mine))
+                    save(threads)
+                }
+            }
+            try? FileManager.default.removeItem(at: file)
+        }
+        if (try? FileManager.default.contentsOfDirectory(atPath: legacyFolder.path))?.isEmpty == true {
+            try? FileManager.default.removeItem(at: legacyFolder)
+        }
     }
 
     private func read<T: Decodable>(_ type: T.Type, _ file: URL) -> T? {
@@ -61,7 +149,8 @@ struct ChatDisk: Sendable {
     }
 }
 
-/// The chatbots: registering this device, the invite code, the bot list, and each bot's conversation (`docs/features/chatbots.md` §5).
+/// The chatbots: registering this device, codes, the bot list, credits, and the conversations (`docs/features/chatbots.md`
+/// §5, §8, §9). Conversations are keyed by their own id; several may belong to one bot.
 @MainActor @Observable
 final class ChatStore {
     let client: ChatClient
@@ -71,7 +160,7 @@ final class ChatStore {
 
     /// The server gave this device a token (it registers itself, without a code).
     private(set) var registered: Bool
-    /// This device entered the invite code: the tester (unsafe) bots are listed.
+    /// This device entered a tier code: the tester (unsafe) bots are listed.
     private(set) var unlocked: Bool
     private(set) var state: ChatDisk.State
     private(set) var list: ChatBotList?
@@ -79,18 +168,22 @@ final class ChatStore {
     private(set) var offline = false
     private(set) var loadingList = false
     private(set) var listError: ChatError?
-    /// The invite code is being checked.
-    private(set) var unlocking = false
-    private(set) var unlockError: ChatError?
-    /// Messages left today, from the last list or answer.
-    private(set) var remaining: Int?
+    /// A code is being checked.
+    private(set) var redeeming = false
+    private(set) var redeemError: ChatError?
+    /// What the last code did (a tier change or a coupon), for the line under the field.
+    private(set) var redeemed: ChatClient.Registration?
+    /// Credits now, from the last list, code or answer (§9.1).
+    private(set) var credits: ChatCredits?
 
-    private var conversations: [String: [ChatMessage]] = [:]
-    /// The bot whose answer is arriving.
-    private(set) var sendingBot: String?
+    /// Every conversation, empty ones included (a new one waits for its first message).
+    private(set) var threads: [ChatThread]
+    private var conversations: [UUID: [ChatMessage]] = [:]
+    /// The conversation whose answer is arriving.
+    private(set) var sendingThread: UUID?
     /// The answer as it arrives; joins the conversation when it is done.
     private(set) var streaming: ChatMessage?
-    private(set) var failures: [String: ChatError] = [:]
+    private(set) var failures: [UUID: ChatError] = [:]
     @ObservationIgnored private var task: Task<Void, Never>?
 
     init(client: ChatClient, credentials: any ChatCredentials, disk: ChatDisk, locale: @escaping () -> String = { L10n.language }) {
@@ -100,22 +193,32 @@ final class ChatStore {
         let saved = disk.bots()
         list = saved
         unlocked = saved?.unlocked ?? false
-        remaining = saved?.remaining
+        credits = saved?.credits
+        var threads = disk.threads()
+        disk.migrateLegacy(into: &threads)
+        // A conversation opened and left before its first message is not kept.
+        let kept = threads.filter { $0.count > 0 }
+        if kept.count != threads.count { disk.save(kept) }
+        self.threads = kept
     }
 
     /// The app's store: the real server and keychain, or the debug fixture (`ChatUITestSupport`).
     static func live() -> ChatStore {
         #if DEBUG
         if let fixture = ChatUITestSupport.store() { return fixture }
-        #endif
+        let store = ChatStore(client: ChatClient(), credentials: ChatKeychain.shared, disk: .standard)
+        ChatUITestSupport.redeemHidden(store)
+        return store
+        #else
         return ChatStore(client: ChatClient(), credentials: ChatKeychain.shared, disk: .standard)
+        #endif
     }
 
-    var lowThreshold: Int { 5 }
-    var dailyLimit: Int { list?.dailyLimit ?? 0 }
     var closed: Bool { list?.access == .closed }
+    /// The tier's label, or "" (일반).
+    var tier: String { list?.tier ?? "" }
 
-    // MARK: Registering and the invite code
+    // MARK: Registering and codes
 
     /// Registers this device without a code, once it has no token: everyone may use the safe bots (§5).
     @discardableResult
@@ -132,31 +235,34 @@ final class ChatStore {
         }
     }
 
-    /// The invite code: opens the tester bots on this device, then lists them.
-    func unlock(code: String) async -> Bool {
+    /// A tier code or a coupon (§9.2), then the list again (a tier may open bots, and credits change).
+    @discardableResult
+    func redeem(code: String) async -> Bool {
         let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !code.isEmpty, !unlocking else { return false }
-        unlocking = true; unlockError = nil
-        defer { unlocking = false }
+        guard !code.isEmpty, !redeeming else { return false }
+        redeeming = true; redeemError = nil; redeemed = nil
+        defer { redeeming = false }
         do {
             let answer = try await client.redeem(device: credentials.device, code: code)
             adopt(answer)
-            guard answer.unlocked else { unlockError = .badCode; return false }
+            unlocked = answer.unlocked
+            redeemed = answer
         } catch {
-            unlockError = error as? ChatError ?? .offline
+            redeemError = error as? ChatError ?? .offline
             return false
         }
         await refreshBots()
         return true
     }
 
-    /// The code is being edited: the last error no longer applies.
-    func clearUnlockError() { unlockError = nil }
+    /// The code is being edited: the last result no longer applies.
+    func clearRedeemResult() { redeemError = nil; redeemed = nil }
 
     private func adopt(_ answer: ChatClient.Registration) {
         credentials.token = answer.token
         registered = true
         if answer.unlocked { unlocked = true }
+        if let fresh = answer.credits { credits = fresh }
     }
 
     /// The server no longer knows this device's token: the next request registers it again.
@@ -172,22 +278,28 @@ final class ChatStore {
 
     // MARK: Bots
 
+    /// A refresh asked for while one runs (a code was entered meanwhile): the running one goes once more when done, so
+    /// the list never stays as it was before the code.
+    @ObservationIgnored private var refreshAgain = false
+
     func refreshBots() async {
-        guard !loadingList else { return }
+        guard !loadingList else { refreshAgain = true; return }
         loadingList = true
         defer { loadingList = false }
+        repeat {
+            refreshAgain = false
+            await loadList()
+        } while refreshAgain
+    }
+
+    private func loadList() async {
         guard await register(), let token = credentials.token else { return }
         do {
-            let fresh = try await client.bots(token: token)
-            list = fresh; offline = false; listError = nil; remaining = fresh.remaining; unlocked = fresh.unlocked
-            disk.save(fresh)
+            adopt(list: try await client.bots(token: token))
         } catch ChatError.token {
             // Registered again at once, then listed with the new token.
             forget()
-            if await register(), let token = credentials.token, let fresh = try? await client.bots(token: token) {
-                list = fresh; offline = false; listError = nil; remaining = fresh.remaining; unlocked = fresh.unlocked
-                disk.save(fresh)
-            }
+            if await register(), let token = credentials.token, let fresh = try? await client.bots(token: token) { adopt(list: fresh) }
         } catch {
             let failure = error as? ChatError ?? .offline
             offline = list != nil
@@ -195,41 +307,81 @@ final class ChatStore {
         }
     }
 
+    private func adopt(list fresh: ChatBotList) {
+        list = fresh; offline = false; listError = nil; unlocked = fresh.unlocked
+        if let fresh = fresh.credits { credits = fresh }
+        disk.save(fresh)
+    }
+
     func bot(_ id: String) -> ChatBot? { list?.bots.first { $0.id == id } }
 
-    // MARK: The conversation
+    // MARK: Conversations (§8.1)
 
-    func messages(_ botID: String) -> [ChatMessage] {
-        if let messages = conversations[botID] { return messages }
-        let messages = disk.conversation(botID)
-        conversations[botID] = messages
+    /// The chat list: conversations with something in them, newest first.
+    var recentThreads: [ChatThread] { threads.filter { $0.count > 0 }.sorted { $0.updated > $1.updated } }
+    func threads(of botID: String) -> [ChatThread] { recentThreads.filter { $0.bot == botID } }
+    func thread(_ id: UUID) -> ChatThread? { threads.first { $0.id == id } }
+    func botID(of thread: UUID) -> String? { self.thread(thread)?.bot }
+    func bot(of thread: UUID) -> ChatBot? { botID(of: thread).flatMap(bot) }
+
+    /// A new, empty conversation with this bot; with a start chosen for it when given.
+    @discardableResult
+    func newThread(bot botID: String, start: String? = nil) -> UUID {
+        if let start { setStart(start, botID: botID) }
+        // An empty one already waiting is reused rather than piling up.
+        if let empty = threads.first(where: { $0.bot == botID && $0.count == 0 }) { return empty.id }
+        let thread = ChatThread(bot: botID, botName: bot(botID)?.name.text)
+        threads.append(thread)
+        disk.save(threads)
+        return thread.id
+    }
+
+    /// What a bot's card opens: its most recent conversation with something in it, else a new one (or the empty one
+    /// already waiting).
+    func threadToOpen(bot botID: String) -> UUID {
+        threads(of: botID).first?.id ?? newThread(bot: botID)
+    }
+
+    /// Deletes a conversation for good (an answer still arriving or an exercise running in it is stopped first).
+    func deleteThread(_ id: UUID) {
+        if sendingThread == id { cancel() }
+        if run?.threadID == id { stopRun() }
+        failures[id] = nil
+        conversations[id] = nil
+        disk.save([], thread: id)
+        threads.removeAll { $0.id == id }
+        disk.save(threads)
+    }
+
+    func messages(_ thread: UUID) -> [ChatMessage] {
+        if let messages = conversations[thread] { return messages }
+        let messages = disk.messages(thread)
+        conversations[thread] = messages
         return messages
     }
 
-    private func setMessages(_ messages: [ChatMessage], _ botID: String) {
-        conversations[botID] = messages
-        disk.save(messages, botID: botID)
+    private func setMessages(_ messages: [ChatMessage], _ id: UUID) {
+        conversations[id] = messages
+        disk.save(messages, thread: id)
+        guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
+        let preview = ChatThread.preview(messages)
+        threads[index].count = messages.count
+        threads[index].preview = preview.text
+        threads[index].previewMine = preview.mine
+        threads[index].updated = Date()
+        if let name = bot(threads[index].bot)?.name.text { threads[index].botName = name }
+        disk.save(threads)
     }
 
-    func failure(_ botID: String) -> ChatError? { failures[botID] }
-    func isSending(_ botID: String) -> Bool { sendingBot == botID }
-
-    /// "새 대화": the conversation is cleared (an answer still arriving or an exercise running is stopped first), with the
-    /// start chosen for the next one when given.
-    func newConversation(_ botID: String, start: String? = nil) {
-        if sendingBot == botID { cancel() }
-        if run?.botID == botID { stopRun() }
-        failures[botID] = nil
-        if let start { setStart(start, botID: botID) }
-        setMessages([], botID)
-    }
+    func failure(_ thread: UUID) -> ChatError? { failures[thread] }
+    func isSending(_ thread: UUID) -> Bool { sendingThread == thread }
 
     // MARK: Starts and the user's name (§7)
 
     /// The start this conversation uses: the one its first message opened with, else the one chosen for the next.
-    func start(of bot: ChatBot) -> ChatStart? {
+    func start(of bot: ChatBot, in thread: UUID?) -> ChatStart? {
         guard !bot.starts.isEmpty else { return nil }
-        if let first = messages(bot.id).first, let id = first.start { return bot.start(id) }
+        if let thread, let first = messages(thread).first, let id = first.start { return bot.start(id) }
         return bot.start(state.starts?[bot.id])
     }
 
@@ -240,20 +392,80 @@ final class ChatStore {
         disk.save(state)
     }
 
-    /// The name the user set for this bot, else the bot's own default.
-    func userName(for bot: ChatBot) -> String? { customUserName(bot.id) ?? bot.userName }
+    /// The name the user set for this bot, else the one set for every bot, else the bot's own default.
+    func userName(for bot: ChatBot) -> String? { customUserName(bot.id) ?? defaultUserName ?? bot.userName }
     func customUserName(_ botID: String) -> String? { state.userNames?[botID].flatMap { $0.isEmpty ? nil : $0 } }
+    var defaultUserName: String? { state.defaultUserName.flatMap { $0.isEmpty ? nil : $0 } }
 
     func setUserName(_ name: String, botID: String) {
-        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatUserName.maximumLength))
+        let name = Self.cleanName(name)
         var names = state.userNames ?? [:]
         names[botID] = name.isEmpty ? nil : name
         state.userNames = names
         disk.save(state)
     }
 
+    func setDefaultUserName(_ name: String) {
+        let name = Self.cleanName(name)
+        state.defaultUserName = name.isEmpty ? nil : name
+        disk.save(state)
+    }
+
+    private static func cleanName(_ name: String) -> String {
+        String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatUserName.maximumLength))
+    }
+
     /// Text the bot's settings or answers show, with `{{user}}` filled in.
     func display(_ text: String, bot: ChatBot) -> String { ChatUserName.apply(text, name: userName(for: bot)) }
+
+    // MARK: View, model and credits (§8.3, §8.4, §9)
+
+    func view(for bot: ChatBot) -> ChatView { state.views?[bot.id].flatMap(ChatView.init(rawValue:)) ?? bot.view }
+    func setView(_ view: ChatView, botID: String) {
+        var views = state.views ?? [:]
+        views[botID] = view.rawValue
+        state.views = views
+        disk.save(state)
+    }
+
+    /// The pick for this bot: the remembered one while the bot still offers it, else the bot's default.
+    func choice(for bot: ChatBot) -> (model: String?, effort: String?) {
+        let model = state.models?[bot.id].flatMap { bot.modelChoices.contains($0) ? $0 : nil } ?? bot.defaultModel
+        let effort = state.efforts?[bot.id].flatMap { bot.effortChoices.contains($0) ? $0 : nil } ?? bot.defaultEffort
+        return (model, effort)
+    }
+
+    /// What the request carries: only a pick the user made and the bot still offers (else the server's default).
+    func requestChoice(for bot: ChatBot) -> (model: String?, effort: String?) {
+        (state.models?[bot.id].flatMap { bot.modelChoices.contains($0) ? $0 : nil },
+         state.efforts?[bot.id].flatMap { bot.effortChoices.contains($0) ? $0 : nil })
+    }
+
+    func setChoice(model: String? = nil, effort: String? = nil, botID: String) {
+        if let model { var models = state.models ?? [:]; models[botID] = model; state.models = models }
+        if let effort { var efforts = state.efforts ?? [:]; efforts[botID] = effort; state.efforts = efforts }
+        disk.save(state)
+    }
+
+    /// Average credits per message with the current pick (the server's estimate, §10.3).
+    func cost(for bot: ChatBot) -> Int? {
+        let pick = choice(for: bot)
+        guard let model = pick.model, let effort = pick.effort else { return bot.options?.defaultChoice?.cost }
+        return bot.options?.cost(model: model, effort: effort)
+    }
+
+    /// The cheapest other pick that the credits left still cover, when it is cheaper than the current one.
+    func cheaperChoice(for bot: ChatBot) -> (model: String, effort: String, cost: Int)? {
+        guard let options = bot.options, let current = cost(for: bot), let left = credits?.left else { return nil }
+        var best: (String, String, Int)?
+        for model in bot.modelChoices { for effort in bot.effortChoices {
+            guard let value = options.cost(model: model, effort: effort), value < current, value <= left else { continue }
+            if best == nil || value < best!.2 { best = (model, effort, value) }
+        } }
+        return best.map { (model: $0.0, effort: $0.1, cost: $0.2) }
+    }
+
+    // MARK: Sending
 
     /// The results the next user message carries: one per tool of the assistant message it follows (§3.1).
     static func pendingResults(_ messages: [ChatMessage]) -> [String]? {
@@ -263,52 +475,86 @@ final class ChatStore {
 
     /// Sends what the user wrote. Empty text is sent only when it carries tool results (an exercise finished). The first
     /// message to a bot with starts puts the chosen start's opening message in front of it (§7.1).
-    func send(_ text: String, to botID: String, note: Bool = false) {
-        guard sendingBot == nil, !closed else { return }
+    func send(_ text: String, in thread: UUID, note: Bool = false) {
+        guard sendingThread == nil, !closed, let botID = botID(of: thread) else { return }
         let text = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatWireRequest.maximumUserText))
-        var messages = messages(botID)
-        if messages.isEmpty, let bot = bot(botID), let start = start(of: bot) {
+        var messages = messages(thread)
+        if messages.isEmpty, let bot = bot(botID), let start = start(of: bot, in: thread) {
             messages.append(ChatMessage(role: .assistant, text: start.message, start: start.id))
         }
         let results = Self.pendingResults(messages)
         guard !text.isEmpty || results != nil else { return }
         messages.append(ChatMessage(role: .user, text: text, results: results, note: note ? true : nil))
-        setMessages(messages, botID)
-        stream(botID)
+        setMessages(messages, thread)
+        stream(thread)
     }
 
     /// Asks again after a failure; the last message is the user's, so the same history goes again.
-    func retry(_ botID: String) {
-        guard sendingBot == nil, messages(botID).last?.role == .user else { return }
-        stream(botID)
+    func retry(_ thread: UUID) {
+        guard sendingThread == nil, messages(thread).last?.role == .user else { return }
+        stream(thread)
     }
 
-    /// After the invite code was entered for a tester bot's `needsCode`.
-    func clearFailure(_ botID: String) { failures[botID] = nil }
+    /// "다시 생성" (§8.2) is offered: the last message is an answer to something the user wrote, and neither that message
+    /// nor the answer carries a finished exercise (its result would be lost).
+    func canRegenerate(_ thread: UUID) -> Bool {
+        let messages = messages(thread)
+        guard sendingThread == nil, !closed, messages.count >= 2, let last = messages.last, last.role == .assistant, last.start == nil else { return false }
+        let asked = messages[messages.count - 2]
+        guard asked.role == .user, asked.note != true, !asked.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if asked.results?.contains(where: { $0 == "completed" || $0 == "skipped" }) == true { return false }
+        if last.tools.contains(where: { $0.outcome != nil || $0.result == "completed" || $0.result == "skipped" }) { return false }
+        return true
+    }
+
+    /// Removes the last answer and sends the same question again (it costs credits again).
+    func regenerate(_ thread: UUID) {
+        guard canRegenerate(thread) else { return }
+        var messages = messages(thread)
+        let removed = messages.removeLast()
+        if run?.messageID == removed.id { stopRun() }
+        setMessages(messages, thread)
+        stream(thread)
+    }
+
+    /// The latest answer was cut by its length limit (§8.6): what "이어서 쓰기" would send, or "" when the bot set nothing
+    /// (only the note shows). Nil when there is nothing to continue.
+    func continuation(_ thread: UUID) -> String? {
+        guard let last = messages(thread).last, last.role == .assistant, last.cut, let bot = bot(of: thread) else { return nil }
+        return bot.continueText ?? ""
+    }
+
+    func continueAnswer(_ thread: UUID) {
+        guard let text = continuation(thread), !text.isEmpty else { return }
+        send(text, in: thread)
+    }
+
+    /// After a code was entered for a tester bot's `needsCode`.
+    func clearFailure(_ thread: UUID) { failures[thread] = nil }
 
     func cancel() { task?.cancel() }
 
     /// A choice under an answer: it becomes that tool's result and the user's next message.
-    func choose(_ option: String, tool toolID: UUID, in messageID: UUID, botID: String) {
-        guard sendingBot == nil else { return }
-        setResult(option, tool: toolID, in: messageID, botID: botID)
-        send(option, to: botID)
+    func choose(_ option: String, tool toolID: UUID, in messageID: UUID, thread: UUID) {
+        guard sendingThread == nil else { return }
+        setResult(option, tool: toolID, in: messageID, thread: thread)
+        send(option, in: thread)
     }
 
     /// An exercise was completed or skipped. On the latest answer the coach is told through the tool's result right away.
     /// When the user talked on meanwhile, the tool was already answered (`shown`), so a short note says how it went.
-    func finishExercise(_ outcome: ChatExerciseOutcome, kind: ChallengeGoalRule.Mode, tool toolID: UUID, in messageID: UUID, botID: String) {
-        setResult(outcome.completed ? "completed" : "skipped", outcome: outcome, tool: toolID, in: messageID, botID: botID)
-        if messages(botID).last?.id == messageID { send("", to: botID) }
-        else { send(ChatExerciseText.note(outcome, kind: kind), to: botID, note: true) }
+    func finishExercise(_ outcome: ChatExerciseOutcome, kind: ChallengeGoalRule.Mode, tool toolID: UUID, in messageID: UUID, thread: UUID) {
+        setResult(outcome.completed ? "completed" : "skipped", outcome: outcome, tool: toolID, in: messageID, thread: thread)
+        if messages(thread).last?.id == messageID { send("", in: thread) }
+        else { send(ChatExerciseText.note(outcome, kind: kind), in: thread, note: true) }
     }
 
-    private func setResult(_ result: String, outcome: ChatExerciseOutcome? = nil, tool toolID: UUID, in messageID: UUID, botID: String) {
-        var messages = messages(botID)
+    private func setResult(_ result: String, outcome: ChatExerciseOutcome? = nil, tool toolID: UUID, in messageID: UUID, thread: UUID) {
+        var messages = messages(thread)
         guard let m = messages.firstIndex(where: { $0.id == messageID }), let t = messages[m].tools.firstIndex(where: { $0.id == toolID }) else { return }
         messages[m].tools[t].result = String(result.prefix(ChatWireRequest.maximumResultText))
         if let outcome { messages[m].tools[t].outcome = outcome }
-        setMessages(messages, botID)
+        setMessages(messages, thread)
     }
 
     // MARK: The running exercise
@@ -324,24 +570,24 @@ final class ChatStore {
 
     /// Exercises closed before they were started (this launch only; the tool goes back as `shown`).
     private(set) var dismissedExercises: Set<UUID> = []
-    /// Per bot: an exercise raised from its marker in the transcript.
-    private(set) var shownExercise: [String: UUID] = [:]
+    /// Per conversation: an exercise raised from its marker in the transcript.
+    private(set) var shownExercise: [UUID: UUID] = [:]
     /// Goes up each time the panel should rise to show its exercise in full.
     private(set) var panelRaise = 0
 
     /// The exercise the panel over a conversation shows: the running one, else one raised from its marker, else the
     /// latest answer's exercise that was neither started, finished nor closed.
-    func panelExercise(_ botID: String) -> (message: ChatMessage, tool: ChatToolCall, exercise: ChatExercise)? {
-        let messages = messages(botID)
+    func panelExercise(_ thread: UUID) -> (message: ChatMessage, tool: ChatToolCall, exercise: ChatExercise)? {
+        let messages = messages(thread)
         func find(_ toolID: UUID) -> (ChatMessage, ChatToolCall, ChatExercise)? {
             for message in messages.reversed() {
                 if let tool = message.tools.first(where: { $0.id == toolID }), let exercise = ChatExercise(tool.input) { return (message, tool, exercise) }
             }
             return nil
         }
-        if let run, run.botID == botID, let found = find(run.toolID) { return found }
+        if let run, run.threadID == thread, let found = find(run.toolID) { return found }
         func open(_ tool: ChatToolCall) -> Bool { tool.result == nil && tool.outcome == nil && !dismissedExercises.contains(tool.id) }
-        if let id = shownExercise[botID], let found = find(id), open(found.1) { return found }
+        if let id = shownExercise[thread], let found = find(id), open(found.1) { return found }
         guard let last = messages.last(where: { $0.role == .assistant }) else { return nil }
         for tool in last.tools where tool.name == ChatCapability.exercise.rawValue && open(tool) {
             if let exercise = ChatExercise(tool.input) { return (last, tool, exercise) }
@@ -350,23 +596,23 @@ final class ChatStore {
     }
 
     /// The marker was tapped: the panel shows that exercise and rises.
-    func showExercise(_ toolID: UUID, in messageID: UUID, botID: String) {
+    func showExercise(_ toolID: UUID, in messageID: UUID, thread: UUID) {
         dismissedExercises.remove(toolID)
-        if run?.toolID != toolID { shownExercise[botID] = toolID }
+        if run?.toolID != toolID { shownExercise[thread] = toolID }
         panelRaise += 1
     }
 
     /// The close button on an exercise not started yet.
-    func dismissExercise(_ toolID: UUID, botID: String) {
+    func dismissExercise(_ toolID: UUID, thread: UUID) {
         dismissedExercises.insert(toolID)
-        if shownExercise[botID] == toolID { shownExercise[botID] = nil }
+        if shownExercise[thread] == toolID { shownExercise[thread] = nil }
     }
 
     /// Start (or Do it again): the exercise runs on the roulette's session engine, with its reference images.
-    func startExercise(_ exercise: ChatExercise, tool toolID: UUID, in messageID: UUID, botID: String, booru: BooruStore, source: any BooruProviding) {
-        guard let run = try? ChatExerciseRun(exercise: exercise, botID: botID, messageID: messageID, toolID: toolID) else { return }
+    func startExercise(_ exercise: ChatExercise, tool toolID: UUID, in messageID: UUID, thread: UUID, booru: BooruStore, source: any BooruProviding) {
+        guard let run = try? ChatExerciseRun(exercise: exercise, threadID: thread, messageID: messageID, toolID: toolID) else { return }
         run.prepare(chat: self, booru: booru, source: source)
-        shownExercise[botID] = nil
+        shownExercise[thread] = nil
         begin(run)
         panelRaise += 1
     }
@@ -378,37 +624,40 @@ final class ChatStore {
         // Idle closes a picture viewer opened from the exercise, as it does for the roulette.
         run.controller.skip()
         stopRun()
-        finishExercise(outcome, kind: run.exercise.kind, tool: run.toolID, in: run.messageID, botID: run.botID)
+        finishExercise(outcome, kind: run.exercise.kind, tool: run.toolID, in: run.messageID, thread: run.threadID)
     }
 
-    /// Stops the running exercise without a result (another one started, or the conversation was cleared).
+    /// Stops the running exercise without a result (another one started, or the conversation was deleted).
     func stopRun() {
         run?.end()
         run = nil
     }
 
-    private func stream(_ botID: String) {
+    private func stream(_ thread: UUID) {
+        guard let botID = botID(of: thread) else { return }
         guard let token = credentials.token else {
             // Not registered (yet, or any more): register silently, then ask.
-            failures[botID] = nil
-            sendingBot = botID
+            failures[thread] = nil
+            sendingThread = thread
             streaming = ChatMessage(role: .assistant, text: "")
             Task { [weak self] in
                 guard let self else { return }
                 let ok = await self.register()
-                self.sendingBot = nil; self.streaming = nil
-                if ok, self.credentials.token != nil { self.stream(botID) } else { self.failures[botID] = self.listError ?? .offline }
+                self.sendingThread = nil; self.streaming = nil
+                if ok, self.credentials.token != nil { self.stream(thread) } else { self.failures[thread] = self.listError ?? .offline }
             }
             return
         }
         let bot = bot(botID)
-        let start = bot.flatMap { start(of: $0) }?.id
+        let start = bot.flatMap { start(of: $0, in: thread) }?.id
         let user = bot.flatMap { userName(for: $0) }
-        guard let request = ChatWireRequest.make(bot: botID, locale: locale(), start: start, user: user, history: messages(botID)) else {
-            failures[botID] = .request; return
+        let pick: (model: String?, effort: String?) = bot.map(requestChoice) ?? (nil, nil)
+        guard let request = ChatWireRequest.make(bot: botID, locale: locale(), start: start, user: user, model: pick.model, effort: pick.effort,
+                                                 history: messages(thread)) else {
+            failures[thread] = .request; return
         }
-        failures[botID] = nil
-        sendingBot = botID
+        failures[thread] = nil
+        sendingThread = thread
         streaming = ChatMessage(role: .assistant, text: "")
         let client = client
         task = Task { [weak self] in
@@ -420,9 +669,10 @@ final class ChatStore {
                     switch event {
                     case .text(let delta): self.streaming?.text += delta
                     case .tool(let name, let input): self.streaming?.tools.append(ChatToolCall(name: name, input: input))
-                    case .done(let remaining, let stop):
+                    case .done(let stop, let cost, let credits):
                         self.streaming?.stop = stop
-                        if let remaining { self.remaining = remaining }
+                        self.streaming?.cost = cost
+                        if let credits { self.credits = credits }
                     case .error: break
                     }
                 }
@@ -432,19 +682,20 @@ final class ChatStore {
             } catch {
                 failure = error as? ChatError ?? .upstream
             }
-            self?.finishStream(botID, failure: failure, cancelled: cancelled)
+            self?.finishStream(thread, failure: failure, cancelled: cancelled)
         }
     }
 
-    private func finishStream(_ botID: String, failure: ChatError?, cancelled: Bool) {
-        defer { streaming = nil; sendingBot = nil; task = nil }
+    private func finishStream(_ thread: UUID, failure: ChatError?, cancelled: Bool) {
+        defer { streaming = nil; sendingThread = nil; task = nil }
         guard var answer = streaming else { return }
         if let failure {
             // The answer is dropped so the same question can be asked again.
-            failures[botID] = failure
-            if failure == .daily { remaining = 0 }
+            failures[thread] = failure
             if failure == .token { forget() }
             if failure == .needsCode { unlocked = false }
+            // Not enough credits: the list says how many are left (it costs nothing).
+            if failure == .credits { Task { await refreshBots() } }
             return
         }
         if cancelled {
@@ -452,9 +703,9 @@ final class ChatStore {
             answer.tools = []
             guard !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         }
-        var messages = messages(botID)
+        var messages = messages(thread)
         messages.append(answer)
-        setMessages(messages, botID)
+        setMessages(messages, thread)
     }
 
     // MARK: Exercise image source

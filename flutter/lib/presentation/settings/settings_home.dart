@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
@@ -6,6 +7,7 @@ import '../design/grouped_form.dart';
 import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
+import 'settings_rows.dart';
 
 /// `SettingsCategory`: the pages Settings is divided into, as the system Settings app divides
 /// its own. The top level lists only these, the ones that change the most first.
@@ -29,16 +31,16 @@ enum SettingsCategory {
 
   /// The white glyph inside the page's tile.
   Widget glyph(double size) => switch (this) {
-    SettingsCategory.browsing => Icon(CupertinoIcons.search, size: size, color: CupertinoColors.white),
-    SettingsCategory.viewer => Icon(CupertinoIcons.book_fill, size: size, color: CupertinoColors.white),
-    SettingsCategory.appearance => Icon(CupertinoIcons.square_grid_2x2_fill, size: size, color: CupertinoColors.white),
-    SettingsCategory.language => Icon(CupertinoIcons.chat_bubble_text_fill, size: size, color: CupertinoColors.white),
+    SettingsCategory.browsing => Icon(CupertinoIcons.search, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.viewer => Icon(CupertinoIcons.book_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.appearance => Icon(CupertinoIcons.square_grid_2x2_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.language => Icon(CupertinoIcons.t_bubble_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.library => ExternalDriveSymbol(size: size, color: CupertinoColors.white),
-    SettingsCategory.taste => Icon(CupertinoIcons.sparkles, size: size, color: CupertinoColors.white),
+    SettingsCategory.taste => Icon(CupertinoIcons.sparkles, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.addons => PuzzlePieceSymbol(size: size, color: CupertinoColors.white),
-    SettingsCategory.start => Icon(CupertinoIcons.power, size: size, color: CupertinoColors.white),
-    SettingsCategory.privacy => Icon(CupertinoIcons.hand_raised_fill, size: size, color: CupertinoColors.white),
-    SettingsCategory.help => Icon(CupertinoIcons.question, size: size, color: CupertinoColors.white),
+    SettingsCategory.start => Icon(CupertinoIcons.power, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.privacy => Icon(CupertinoIcons.hand_raised_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.help => Icon(CupertinoIcons.question, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
   };
 
   /// Top-level groups, in order: what changes every visit first, help last.
@@ -49,26 +51,6 @@ enum SettingsCategory {
     [start, privacy],
     [help],
   ];
-}
-
-/// `SettingsIconTile`: the colored square the system Settings app draws beside each page.
-class SettingsIconTile extends StatelessWidget {
-  const SettingsIconTile({super.key, required this.color, required this.glyph});
-  final Color color;
-  final Widget Function(double size) glyph;
-
-  static const size = 29.0;
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(size * 0.24)),
-      alignment: Alignment.center,
-      child: glyph(size * 0.56),
-    ),
-  );
 }
 
 /// A row that leads with a tile, as the top level of Settings lists its pages.
@@ -82,7 +64,7 @@ class SettingsTileRow extends StatelessWidget implements FormSeparatorInset {
   final bool chevron;
 
   @override
-  double get separatorInset => 16 + SettingsIconTile.size + 14;
+  double get separatorInset => settingsIconInset;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -93,8 +75,12 @@ class SettingsTileRow extends StatelessWidget implements FormSeparatorInset {
       separatorInset: separatorInset,
       child: Row(
         children: [
-          tile,
-          const SizedBox(width: 14),
+          // Centred 28 pt in, the title at 56 pt, as iOS lays out a `Label` with a tile.
+          SizedBox(
+            width: 24,
+            child: OverflowBox(maxWidth: double.infinity, maxHeight: double.infinity, fit: OverflowBoxFit.deferToChild, child: tile),
+          ),
+          const SizedBox(width: 16),
           Expanded(
             child: subtitle == null
                 ? Text(title, style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context)))
@@ -261,7 +247,15 @@ abstract final class SettingsCatalog {
 /// `SettingsHome`: Settings' top level for either mode. A search field, the mode's own
 /// connection rows, then a short list of pages, those that change the most first.
 class SettingsHome extends StatefulWidget {
-  const SettingsHome({super.key, required this.booru, required this.top, required this.open, this.leading = const [], this.bottom = const [], this.addonsCount});
+  const SettingsHome({
+    super.key,
+    required this.booru,
+    required this.top,
+    required this.open,
+    this.leading = const [],
+    this.bottom = const [],
+    this.addonsCount,
+  });
   final bool booru;
 
   /// The website or server rows, first as an account is in the system Settings app.
@@ -304,7 +298,7 @@ class _SettingsHomeState extends State<SettingsHome> {
     onTap: () => widget.open(category),
   );
 
-  Widget _tile(SettingsCategory category) => SettingsIconTile(color: category.tint.resolveFrom(context), glyph: category.glyph);
+  Widget _tile(SettingsCategory category) => SettingsIconTile(tint: category.tint.resolveFrom(context), glyph: category.glyph);
 
   @override
   Widget build(BuildContext context) {
