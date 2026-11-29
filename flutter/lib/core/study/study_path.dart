@@ -16,6 +16,7 @@ import 'study_engine.dart';
 import 'study_models.dart';
 import 'study_session.dart';
 import 'study_store.dart';
+import '../support/store_review.dart';
 
 // MARK: - The path
 
@@ -1080,7 +1081,8 @@ class StudyLessonSession extends ChangeNotifier {
     } on Object {
       // The result is still shown when it cannot be saved.
     }
-    if (plan.lesson != null) {
+    if (plan.lesson case final lesson?) {
+      StoreReview.shared.success('lesson.${lesson.id}');
       final before = LabStore.shared.balance;
       final paid = LabStore.shared.settleTagCourse(store.studyStore);
       if (paid.total > 0) _gems = StudyGemReward(paid: paid, before: before);

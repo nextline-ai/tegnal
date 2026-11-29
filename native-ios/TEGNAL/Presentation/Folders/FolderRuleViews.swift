@@ -426,13 +426,17 @@ struct FolderPickerSheet: View {
     var booru = false
     /// The image's server, which a folder made here belongs to.
     var booruServerID: String? = nil
+    /// A library that keeps its own folders makes one from the name alone, with no smart folder switch.
+    var named: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var creating = false
+    @State private var naming = false
+    @State private var draft = ""
 
     var body: some View {
         NavigationStack {
             List {
-                Button { creating = true } label: {
+                Button { if named != nil { naming = true } else { creating = true } } label: {
                     Label(L10n.text("Create New Folder…"), systemImage: "folder.badge.plus")
                 }
                 .accessibilityIdentifier(identifier + ".create")
@@ -455,6 +459,9 @@ struct FolderPickerSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel")) { dismiss() } } }
             .newFolderPrompt(isPresented: $creating, booru: booru, booruServerID: booruServerID) { identity in
                 create(identity); dismiss()
+            }
+            .background {
+                FolderNameAlert(isPresented: $naming, name: $draft) { name in named?(name); dismiss() }.frame(width: 0, height: 0)
             }
         }
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)

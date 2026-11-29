@@ -27,6 +27,7 @@ enum ComicsBrowserProfile {
     static func configuration(forHost host: String) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore(forHost: host)
+        NetworkBypass.apply(to: configuration.websiteDataStore)
         return configuration
     }
 

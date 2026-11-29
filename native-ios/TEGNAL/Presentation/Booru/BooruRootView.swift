@@ -44,7 +44,7 @@ struct BooruRootView: View {
                             if store.selectedServers.isEmpty { BooruNoSelectionView() }
                             else { BooruFeedView(servers: store.selectedServers, source: source, startup: startup) }
                         }
-                            .toolbar { ToolbarItem(placement: .topBarTrailing) { BooruServerMenu() } }
+                            .toolbar { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { BooruServerMenu(compact: true) } } }
                     }
                 }.appRootHeader("Explore")
             },
@@ -127,6 +127,7 @@ struct WebsiteImportLinks: View {
 
 struct BooruServerMenu: View {
     var compact = false
+    @State private var connecting = false
     @Environment(BooruStore.self) private var store
     var body: some View {
         Menu {
@@ -137,10 +138,14 @@ struct BooruServerMenu: View {
                     store.perform { try store.toggleServer(server) }
                 }))
             }
+            Divider()
+            Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }
         } label: {
             Image(systemName: "server.rack").font(.system(size: 17, weight: .medium))
                 .frame(width: compact ? nil : 36, height: compact ? nil : 44)
-        }.menuActionDismissBehavior(.disabled).accessibilityLabel(L10n.text("Servers") + ": " + (store.selectedServerIDs.isEmpty ? L10n.text("None") : store.selectedServers.map(\.displayName).joined(separator: ", "))).accessibilityIdentifier("booru.server")
+        }.menuActionDismissBehavior(.disabled)
+            .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
+            .accessibilityLabel(L10n.text("Servers") + ": " + (store.selectedServerIDs.isEmpty ? L10n.text("None") : store.selectedServers.map(\.displayName).joined(separator: ", "))).accessibilityIdentifier("booru.server")
     }
 }
 

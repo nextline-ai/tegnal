@@ -8,6 +8,7 @@ import 'package:tegnal/core/booru/booru_models.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/content/site_account.dart';
 import 'package:tegnal/core/migration/manga_viewer_import.dart';
+import 'package:tegnal/core/migration/other_app_file.dart';
 import 'package:tegnal/core/migration/other_app_import.dart';
 import 'package:tegnal/core/migration/violet_import.dart';
 import 'package:tegnal/core/storage/app_database.dart';
@@ -131,6 +132,32 @@ void main() {
       expect(database.getWork(1002)?.title, isNull);
       expect(database.getWork(1002)!.folders, hasLength(1));
     });
+  });
+
+  test('one button sends each file to its own library', () {
+    // A list of work numbers is a comics library.
+    final numbers = File('${temp.path}/numbers.txt')..writeAsStringSync('6000001\n6000002\n');
+    expect((OtherAppFile.recognize(numbers) as OtherAppComics).library.workCount, 2);
+    // An image app's bookmark export goes to the image library.
+    final bookmarks = File('${temp.path}/bookmarks.json')
+      ..writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'data': [
+            {'id': 1, 'createdAt': '2024-01-02T03:04:05.000', 'sourceUrl': 'https://img.example/posts/101', 'originalUrl': 'https://cdn.img.example/o/101.png'},
+          ],
+        }),
+      );
+    expect((OtherAppFile.recognize(bookmarks) as OtherAppImages).backup.favorites.map((favorite) => favorite.post.postID), [101]);
+    // A viewer's own bookmark database is recognized before anything reads it whole.
+    final viewer = '${temp.path}/viewer.db';
+    SqlDatabase.open(viewer)
+      ..execute('CREATE TABLE BookmarkArticle (Id INTEGER)')
+      ..close();
+    expect((OtherAppFile.recognize(File(viewer)) as OtherAppViewerDatabase).kind, ViewerDatabase.bookmarks);
+    // A file neither library can read reports the comics reader's reason.
+    final other = File('${temp.path}/other.txt')..writeAsStringSync('hello world 2024');
+    expect(() => OtherAppFile.recognize(other), throwsA(isA<OtherAppImportError>()));
   });
 
   test('app data export history keeps tags and keys', () {

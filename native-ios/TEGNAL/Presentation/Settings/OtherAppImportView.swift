@@ -51,6 +51,14 @@ struct OtherAppImportView: View {
     @State private var status: String?
     @State private var saved = 0
 
+    /// Opens on a file already read, as one picked where any app's file is taken.
+    init(library: OtherAppLibrary? = nil, database: (kind: ViewerDatabase, url: URL)? = nil) {
+        _library = State(initialValue: library)
+        _database = State(initialValue: database)
+        // A file that only remembers what was read imports that history by default.
+        _options = State(initialValue: OtherAppImportOptions(includeHistory: library.map { $0.workCount == 0 && !$0.history.isEmpty } ?? false))
+    }
+
     var body: some View {
         Form {
             Section {

@@ -28,8 +28,9 @@ class FolderPickerSheet extends StatelessWidget {
     super.key,
     required this.rows,
     required this.pick,
-    required this.library,
+    this.library,
     required this.create,
+    this.named,
     this.booru = false,
     this.error,
     this.scrollController,
@@ -38,7 +39,10 @@ class FolderPickerSheet extends StatelessWidget {
   final ValueChanged<FolderPickerRow> pick;
 
   /// Where a new folder is made, with the same prompt as everywhere else.
-  final SmartFolderLibrary library;
+  final SmartFolderLibrary? library;
+
+  /// A library that keeps its own folders makes one from the name alone, with no smart folder switch.
+  final ValueChanged<String>? named;
   final bool booru;
 
   /// Files the work in a folder just made, by its identity.
@@ -47,6 +51,14 @@ class FolderPickerSheet extends StatelessWidget {
   final ScrollController? scrollController;
 
   Future<void> _create(BuildContext context) async {
+    if (named case final named?) {
+      final result = await showFolderNamePrompt(context);
+      if (!context.mounted || result == null || result.name.isEmpty) return;
+      named(result.name);
+      return;
+    }
+    final library = this.library;
+    if (library == null) return;
     final identity = await createFolderWithPrompt(context, library: library, booru: booru);
     if (!context.mounted || identity == null) return;
     create(identity);

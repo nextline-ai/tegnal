@@ -183,6 +183,9 @@ public struct NativeContentView: View {
 /// Picks the connected comics websites Explore lists together, as image mode picks servers.
 struct ComicSiteMenu: View {
     @Environment(AppEnvironment.self) private var env
+    @State private var connecting = false
+    /// Saved offers adding a work by its number here, so its bar keeps two icons as the other libraries' do.
+    var addWork: (() -> Void)? = nil
     var body: some View {
         let listed = env.listedComicSites
         Menu {
@@ -192,10 +195,15 @@ struct ComicSiteMenu: View {
                     env.toggleListedComicSite(site)
                 }))
             }
+            Divider()
+            if let addWork { Button(L10n.text("Add Work Number"), systemImage: "number", action: addWork).accessibilityIdentifier("manga.addWork") }
+            Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }
         } label: {
-            Label(L10n.text("Website"), systemImage: "globe")
+            // The same mark in every library: which websites this screen shows.
+            Image(systemName: "server.rack").font(.system(size: 17, weight: .medium))
         }
         .menuActionDismissBehavior(.disabled)
+        .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
         .accessibilityLabel(L10n.text("Website") + ": " + (listed.isEmpty ? L10n.text("No websites selected") : listed.joined(separator: ", ")))
         .accessibilityIdentifier("content.siteMenu")
     }
@@ -610,9 +618,7 @@ private struct GalleryFeedView: View {
             ToolbarItem(placement: .topBarLeading) {
                 LiquidGlassTitleCapsule(artist ?? (query.text.isEmpty ? L10n.text("Explore") : L10n.text("Search Results")))
             }
-            if env.comicSites.count > 1 {
-                ToolbarItem(placement: .topBarTrailing) { ComicSiteMenu() }
-            }
+            ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { ComicSiteMenu() } }
         }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: isActive) {
@@ -1351,6 +1357,8 @@ private struct GalleryDetailMetadata: View {
     /// before the language; the descriptive tags follow together, set apart by color.
     static let creditCategories: [ArtworkTagCategory] = [.group, .series, .character]
     static let tagCategories: [ArtworkTagCategory] = [.female, .male, .general, .metadata, .type]
+    /// A work with many tags shows this many until "more" is pressed, so the page below stays near.
+    static let foldedTags = 16
     private var tagGroups: [ArtworkTagGroup] { ArtworkTagGroup.make(tags: gallery.tags, mode: .comics) }
     private var credits: [ArtworkTagGroup] {
         let groups = tagGroups
@@ -1426,7 +1434,8 @@ private struct GalleryDetailMetadata: View {
                     action: { search?($0.query.replacingOccurrences(of: " ", with: "_")) },
                     savedQueries: savedTagQueries,
                     save: { saveTag($0.query, kind: SavedCollectionKind(category: $0.category)) },
-                    excludedQueries: excludedQueries, exclude: { exclude($0.query) })
+                    excludedQueries: excludedQueries, exclude: { exclude($0.query) }, collapsesAfter: Self.foldedTags)
+                    .id(gallery.id)
             }
             // Who put the work up, where the website says so. Searches for it differ from site to site, so it copies like the number.
             if let uploader = gallery.uploader?.trimmingCharacters(in: .whitespacesAndNewlines), !uploader.isEmpty {

@@ -73,9 +73,10 @@ struct TasteDashboard: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 AppToolbarActions {
-                    if mode == .booru { BooruServerMenu(compact: true) }
                     NavigationLink { TasteSettingsView(mode: mode, source: source, tuner: .init(feed: feed, refresh: refresh)) } label: { Image(systemName: "slider.horizontal.3") }
                         .accessibilityLabel(L10n.text("Settings")).accessibilityIdentifier("taste.settings")
+                    // Last in every library's capsule: which websites this screen shows.
+                    if mode == .booru { BooruServerMenu(compact: true) } else if isRoot { ComicSiteMenu() }
                 }
             }
             if isRoot {

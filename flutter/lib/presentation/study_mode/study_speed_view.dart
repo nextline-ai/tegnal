@@ -11,6 +11,7 @@ import '../study/study_result_view.dart' show StudyConfetti;
 import 'study_award_views.dart' show StudyFitText;
 import 'study_kit.dart';
 import 'study_reactions.dart';
+import '../../core/support/store_review.dart';
 
 // A minute of quick questions on tags already met. Ported from the view part of `StudySpeedView.swift`; the round
 // itself is `StudySpeedRound` in `core/study/study_speed.dart`.
@@ -47,6 +48,8 @@ class _StudySpeedViewState extends State<StudySpeedView> {
   @override
   void initState() {
     super.initState();
+    // The rating prompt waits until this screen closes.
+    StoreReview.shared.play(this, true);
     _round.addListener(_changed);
     if (_round.phase == StudySpeedPhase.playing) _tick();
   }
@@ -62,6 +65,7 @@ class _StudySpeedViewState extends State<StudySpeedView> {
 
   @override
   void dispose() {
+    StoreReview.shared.play(this, false);
     _round.removeListener(_changed);
     _clock?.cancel();
     _next?.cancel();
