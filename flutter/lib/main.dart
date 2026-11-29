@@ -11,6 +11,11 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player_media_kit/video_player_media_kit.dart';
 
+import 'core/video/video_account.dart';
+import 'core/video/video_downloads.dart';
+import 'core/video/video_store.dart';
+import 'core/video/video_thumbnail_cache.dart';
+
 import 'app/localization.dart';
 import 'app/privacy_cover.dart';
 import 'app/tegnal_app.dart';
@@ -179,7 +184,7 @@ Future<void> main() async {
     TegnalApp(
       services: services,
       initialTab: AppTab.values.where((tab) => tab.name == _tab).firstOrNull ?? AppTab.folders,
-      initialMode: _mode == 'booru' ? AppMode.booru : AppMode.manga,
+      initialMode: AppMode.values.where((mode) => mode.name == _mode).firstOrNull ?? AppMode.manga,
       homeFreeze: kReleaseMode || _home == 'on' ? '' : _home,
     ),
   );
@@ -324,6 +329,8 @@ Future<AppServices> _launch() async {
   TagCourse.symbolExists = StudyGlyph.knows;
   LearningCourses.shared.attach(Directory('${support.path}/LearningCourses'));
   booru.addListener(LabStore.shared.reload);
+  VideoAccount.store = secrets;
+  _attachVideo(booru, caches: caches, support: support);
   final thumbnails = BooruImageCache.sharedThumbnails = BooruImageCache.thumbnails(caches);
   // Each disk cache indexes its folder on another isolate from the start: scanned on the main thread at the first image,
   // a full cache on a slow tablet held up input past Android's limit (Play vitals ANR, 1.6.1).
@@ -386,6 +393,7 @@ Future<AppServices> _launchFixture() async {
   final booru = BooruStore.inMemory(preferences: preferences);
   LabStore.shared.attach(booru.database);
   booru.addListener(LabStore.shared.reload);
+  _attachVideo(booru, caches: Directory('${Directory.systemTemp.path}/fixture-video'), support: Directory('${Directory.systemTemp.path}/fixture-video'));
   if (_mode == 'booru' || names.any(_tasteFixtures.contains)) {
     // The taste fixtures save their own favorites below; seeding them here too would undo them.
     BooruFixtureEnvironment.seed(booru, options: booruOptions.difference({BooruFixtureOption.tasteRich}));
@@ -429,3 +437,24 @@ Future<AppServices> _launchFixture() async {
 /// `TEGNAL_FIXTURE` names for the taste, recap and challenge tests (`--taste-ui-rich`,
 /// `--taste-recap-test`, `--taste-sole-exclusion-test`, `--taste-recap-demo`, `--challenge-ui-test`).
 const _tasteFixtures = {'tasteRich', 'tasteRecap', 'tasteSoleExclusion', 'tasteRecapDemo', 'challenges'};
+
+/// Video mode's library lives in the image database, so it travels with it; a sync or a restored
+/// backup that changed the database is read again. Pictures of library videos are kept for good.
+void _attachVideo(BooruStore booru, {required Directory caches, required Directory support}) {
+  final pictures = VideoThumbnailCache.shared = VideoThumbnailCache(
+    directory: Directory('${caches.path}/VideoThumbnails'),
+    keptDirectory: Directory('${support.path}/VideoPictures'),
+  );
+  final store = VideoStore.shared
+    ..keepPicture = pictures.keep
+    ..releasePicture = pictures.release
+    ..attach(booru.database);
+  // Offline videos: their own folder, left out of backups and sync.
+  VideoDownloads.shared = VideoDownloads(database: booru.database, directory: Directory('${support.path}/VideoDownloads'));
+  var revision = booru.revision;
+  booru.addListener(() {
+    if (booru.revision == revision) return;
+    revision = booru.revision;
+    store.reload();
+  });
+}

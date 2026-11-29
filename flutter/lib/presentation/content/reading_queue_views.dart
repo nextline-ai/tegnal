@@ -43,6 +43,18 @@ const _cardFill = CupertinoDynamicColor.withBrightness(color: Color(0xFFFFFFFF),
 /// The Up Next bar's height: half again the system's accessory bar.
 const double readingQueueBarHeight = 72;
 
+/// What a held card is carried with to an Up Next panel: comics mode's list, or video mode's.
+class WorkCarry {
+  const WorkCarry({required this.isCarrying, required this.move, required this.end});
+  final bool Function() isCarrying;
+
+  /// The finger moved while carrying; the first call picks the card up.
+  final void Function(Offset location) move;
+
+  /// The finger let go; true when the card joined the list.
+  final bool Function() end;
+}
+
 /// `WorkHoldModifier`: holding a work bookmarks it while the finger is still down; moving soon
 /// after the hold carries it down to the Up Next panel instead. While it is held the list under
 /// it does not scroll, since the hold has won the gesture.
@@ -57,9 +69,13 @@ class WorkHold extends StatefulWidget {
     this.item,
     this.image,
     this.cover,
+    this.carry,
   });
   final Widget child;
   final VoidCallback onTap;
+
+  /// A library that keeps its own Up Next carries with this instead of [queue].
+  final WorkCarry? carry;
 
   /// What a hold does when the work is not carried; a bookmark unless chosen otherwise.
   final VoidCallback bookmark;
@@ -94,7 +110,7 @@ class _WorkHoldState extends State<WorkHold> {
   Offset _start = Offset.zero;
   Timer? _decision;
 
-  bool get _carries => widget.queue != null && widget.item != null;
+  bool get _carries => widget.carry != null || (widget.queue != null && widget.item != null);
 
   void _began(LongPressStartDetails details) {
     _start = details.globalPosition;
@@ -118,18 +134,24 @@ class _WorkHoldState extends State<WorkHold> {
   }
 
   void _moved(LongPressMoveUpdateDetails details) {
-    final queue = widget.queue;
-    if (queue == null) return;
+    final queue = widget.queue, carry = widget.carry;
+    if (queue == null && carry == null) return;
     if (_phase == _HoldPhase.deciding && (details.globalPosition - _start).distance > WorkHold.carryDistance) {
       _decision?.cancel();
       _phase = _HoldPhase.carrying;
       HapticFeedback.lightImpact();
-      queue.beginCarry(widget.item!(), image: widget.image?.call(), cover: widget.cover?.call(), at: details.globalPosition);
+      if (carry != null) {
+        carry.move(details.globalPosition);
+      } else {
+        queue!.beginCarry(widget.item!(), image: widget.image?.call(), cover: widget.cover?.call(), at: details.globalPosition);
+      }
       setState(() {});
     } else if (_phase == _HoldPhase.carrying) {
-      queue.moveCarry(details.globalPosition);
+      carry != null ? carry.move(details.globalPosition) : queue!.moveCarry(details.globalPosition);
     }
   }
+
+  bool _endCarry() => widget.carry?.end() ?? widget.queue?.endCarry() ?? false;
 
   void _ended() {
     _decision?.cancel();
@@ -142,7 +164,7 @@ class _WorkHoldState extends State<WorkHold> {
         HapticFeedback.mediumImpact();
         widget.bookmark();
       case _HoldPhase.carrying:
-        if (widget.queue?.endCarry() ?? false) HapticFeedback.heavyImpact();
+        if (_endCarry()) HapticFeedback.heavyImpact();
       case _HoldPhase.bookmarked || _HoldPhase.idle:
         break;
     }
@@ -150,7 +172,7 @@ class _WorkHoldState extends State<WorkHold> {
 
   void _cancelled() {
     _decision?.cancel();
-    if (_phase == _HoldPhase.carrying) widget.queue?.endCarry();
+    if (_phase == _HoldPhase.carrying) _endCarry();
     _phase = _HoldPhase.idle;
     if (mounted) setState(() => _pressed = false);
   }
@@ -159,7 +181,7 @@ class _WorkHoldState extends State<WorkHold> {
   void dispose() {
     _decision?.cancel();
     // A cell scrolled away or rebuilt mid-gesture never reports the gesture's end.
-    if (_phase == _HoldPhase.carrying) widget.queue?.endCarry();
+    if (_phase == _HoldPhase.carrying) _endCarry();
     super.dispose();
   }
 
@@ -366,7 +388,12 @@ class _ReadingQueueCarryOverlayState extends State<ReadingQueueCarryOverlay> {
                   child: AnimatedOpacity(
                     opacity: active ? 1 : 0,
                     duration: const Duration(milliseconds: 220),
-                    child: _DropPanel(key: _panelKey, over: over, count: queue.items.length),
+                    child: ReadingQueueDropPanel(
+                      key: _panelKey,
+                      over: over,
+                      title: L10n.text(over ? 'Release to Add to Up Next' : 'Drag Here to Read Later'),
+                      count: queue.items.isEmpty ? null : L10n.text('Up Next · %@', ['${queue.items.length}']),
+                    ),
                   ),
                 ),
               ),
@@ -397,10 +424,14 @@ class _ReadingQueueCarryOverlayState extends State<ReadingQueueCarryOverlay> {
   }
 }
 
-class _DropPanel extends StatelessWidget {
-  const _DropPanel({super.key, required this.over, required this.count});
+/// The panel a carried card is let go on. Comics and video mode word it for their own lists.
+class ReadingQueueDropPanel extends StatelessWidget {
+  const ReadingQueueDropPanel({super.key, required this.over, required this.title, this.count});
   final bool over;
-  final int count;
+  final String title;
+
+  /// How many already wait, when any do.
+  final String? count;
 
   @override
   Widget build(BuildContext context) {
@@ -436,14 +467,14 @@ class _DropPanel extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Text(
-                    L10n.text(over ? 'Release to Add to Up Next' : 'Drag Here to Read Later'),
+                    title,
                     textAlign: TextAlign.center,
                     style: TegnalType.style(15, weight: FontWeight.w600, color: color),
                   ),
                 ),
-                if (count > 0) ...[
+                if (count case final count?) ...[
                   const SizedBox(height: 7),
-                  Text(L10n.text('Up Next · %@', ['$count']), style: TegnalType.style(12, color: over ? tint.withValues(alpha: 0.8) : secondary)),
+                  Text(count, style: TegnalType.style(12, color: over ? tint.withValues(alpha: 0.8) : secondary)),
                 ],
               ],
             ),
@@ -599,7 +630,7 @@ class _ReadingQueueBarState extends State<ReadingQueueBar> {
               label: L10n.text('Read Next'),
               excludeSemantics: true,
               // A round button like the quick menu's, so it reads as the play control.
-              child: _PlayButton(onTap: () => widget.read(next.id), color: label),
+              child: ReadingQueuePlayButton(onTap: () => widget.read(next.id), color: label),
             ),
             const SizedBox(width: 10),
           ],
@@ -610,16 +641,20 @@ class _ReadingQueueBarState extends State<ReadingQueueBar> {
 }
 
 /// The bar's play control: a filled circle that presses down as the quick menu's buttons do.
-class _PlayButton extends StatefulWidget {
-  const _PlayButton({required this.onTap, required this.color});
+class ReadingQueuePlayButton extends StatefulWidget {
+  const ReadingQueuePlayButton({super.key, required this.onTap, required this.color, this.icon = CupertinoIcons.play_fill, this.ring});
   final VoidCallback onTap;
   final Color color;
+  final IconData icon;
+
+  /// Drawn around the circle: video mode's small player rings it with how far the video has played.
+  final Widget? ring;
 
   @override
-  State<_PlayButton> createState() => _PlayButtonState();
+  State<ReadingQueuePlayButton> createState() => _ReadingQueuePlayButtonState();
 }
 
-class _PlayButtonState extends State<_PlayButton> {
+class _ReadingQueuePlayButtonState extends State<ReadingQueuePlayButton> {
   bool _pressed = false;
 
   @override
@@ -643,7 +678,13 @@ class _PlayButtonState extends State<_PlayButton> {
               width: 44,
               height: 44,
               decoration: ShapeDecoration(color: widget.color.withValues(alpha: 0.15), shape: const CircleBorder()),
-              child: Icon(CupertinoIcons.play_fill, size: 18, color: widget.color),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Icon(widget.icon, size: 18, color: widget.color),
+                  if (widget.ring case final ring?) Positioned.fill(child: ring),
+                ],
+              ),
             ),
           ),
         ),

@@ -15,6 +15,8 @@ import '../support/sql_database.dart';
 import '../support/swift_json.dart';
 import '../taste/taste_models.dart';
 import '../taste/taste_store.dart';
+import '../video/video_downloads.dart';
+import '../video/video_store.dart';
 import 'booru_models.dart';
 import '../support/privacy_settings.dart';
 
@@ -289,6 +291,10 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
     migrations.registerMigration('booru_v18_addon_origin', AddonStore.migrateOrigin);
     migrations.registerMigration('booru_v19_system_folder_colors', AppDatabase.adoptFolderPalette);
     migrations.registerMigration('booru_v20_lab_records', LabDatabaseRecords.migrate);
+    // Video mode's library lives here too (see video_store.dart).
+    migrations.registerMigration('booru_v21_video', VideoStore.migrate);
+    migrations.registerMigration('booru_v22_video_library', VideoStore.migrateLibrary);
+    migrations.registerMigration('booru_v23_video_downloads', VideoDownloads.migrate);
     return migrations;
   }
 
