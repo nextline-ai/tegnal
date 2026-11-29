@@ -205,7 +205,7 @@ class VideoRootPages {
     return Stack(
       children: [
         Positioned.fill(child: _QueueAccessory(hidden: state.tab == AppTab.settings)),
-        const Positioned.fill(child: VideoPlayerOverlay()),
+        if (_playback.host == VideoHost.videoMode) const Positioned.fill(child: VideoPlayerOverlay()),
         const Positioned.fill(child: _VideoCarryOverlay()),
       ],
     );

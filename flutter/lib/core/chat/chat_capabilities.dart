@@ -12,9 +12,18 @@ import 'chat_models.dart';
 Map<String, Object?>? _map(Object? value) => value is Map ? value.map((key, value) => MapEntry('$key', value)) : null;
 List<String>? _strings(Object? value) => value is List && value.every((item) => item is String) ? value.cast<String>() : null;
 
-/// `exercise`: one drawing exercise, played with Challenge Roulette's timer, counter and reference images.
+/// `exercise`: one drawing exercise, played with Challenge Roulette's timer, counter and reference images — or, with
+/// `media: "video"` (§11.2), reference videos found by `query` in video mode.
 class ChatExercise {
-  const ChatExercise({required this.title, required this.instruction, required this.tags, required this.goalKind, required this.goalValue});
+  const ChatExercise({
+    required this.title,
+    required this.instruction,
+    required this.tags,
+    required this.goalKind,
+    required this.goalValue,
+    this.media,
+    this.query,
+  });
   final String title;
   final String instruction;
   final List<String> tags;
@@ -23,7 +32,18 @@ class ChatExercise {
   final String goalKind;
   final int goalValue;
 
-  /// Null unless the input has the shape and limits §4 gives (the server checks the same before sending it).
+  /// `image` (or absent) or `video`.
+  final String? media;
+
+  /// The video search, for `media: "video"`.
+  final String? query;
+
+  /// Reference videos instead of images (§11.2).
+  bool get isVideo => media == 'video';
+  String get videoQuery => query?.trim() ?? '';
+
+  /// Null unless the input has the shape and limits §4 and §11 give (the server checks the same before sending it). Any
+  /// atomic tag reads (§11.3); a video exercise needs a query.
   static ChatExercise? parse(Object? input) {
     final map = _map(input);
     final title = map?['title'], instruction = map?['instruction'], tags = _strings(map?['tags']), goal = _map(map?['goal']);
@@ -38,7 +58,18 @@ class ChatExercise {
       default:
         return null;
     }
-    return ChatExercise(title: title, instruction: instruction, tags: tags, goalKind: kind, goalValue: whole);
+    final media = map?['media'], query = map?['query'];
+    if ((media != null && media is! String) || (query != null && query is! String)) return null;
+    final mediaText = media as String?, queryText = query as String?;
+    switch (mediaText ?? 'image') {
+      case 'image':
+        break;
+      case 'video' when ChatVideos.validQuery(queryText):
+        break;
+      default:
+        return null;
+    }
+    return ChatExercise(title: title, instruction: instruction, tags: tags, goalKind: kind, goalValue: whole, media: mediaText, query: queryText);
   }
 
   ChallengeGoalMode get kind => goalKind == 'count' ? ChallengeGoalMode.count : ChallengeGoalMode.time;
@@ -61,9 +92,11 @@ class ChatExercise {
       other.instruction == instruction &&
       const ListEquality<String>().equals(other.tags, tags) &&
       other.goalKind == goalKind &&
-      other.goalValue == goalValue;
+      other.goalValue == goalValue &&
+      other.media == media &&
+      other.query == query;
   @override
-  int get hashCode => Object.hash(title, instruction, Object.hashAll(tags), goalKind, goalValue);
+  int get hashCode => Object.hash(title, instruction, Object.hashAll(tags), goalKind, goalValue, media, query);
 }
 
 /// `images`: a few pictures for the tags, inside the conversation.
@@ -78,6 +111,33 @@ class ChatImages {
     if (tags == null || caption is! String || tags.isEmpty || tags.length > 3 || !tags.every(ChatTags.atomic)) return null;
     return ChatImages(tags: tags, caption: caption);
   }
+}
+
+/// `videos` (§11.2): a few videos for a search, inside the conversation, from video mode.
+class ChatVideos {
+  const ChatVideos({required this.query, required this.caption});
+  final String query;
+  final String caption;
+
+  static const maximumQuery = 80;
+
+  static ChatVideos? parse(Object? input) {
+    final map = _map(input);
+    final query = map?['query'], caption = map?['caption'];
+    if (query is! String || caption is! String || !validQuery(query)) return null;
+    return ChatVideos(query: query, caption: caption);
+  }
+
+  /// A search the server would send: 1–80 characters once trimmed.
+  static bool validQuery(String? query) {
+    final trimmed = query?.trim();
+    return trimmed != null && trimmed.isNotEmpty && trimmed.characters.length <= maximumQuery;
+  }
+
+  @override
+  bool operator ==(Object other) => other is ChatVideos && other.query == query && other.caption == caption;
+  @override
+  int get hashCode => Object.hash(query, caption);
 }
 
 /// `choices`: replies offered as buttons under the answer.
@@ -96,7 +156,8 @@ class ChatChoices {
 abstract final class ChatTags {
   static final _space = RegExp(r'\s');
 
-  /// The challenge's rule: no spaces, `:`, braces, or `-`/`~` in front, so a tag never changes the user's own filters.
+  /// The challenge's rule: no spaces, `:`, braces, or `-`/`~` in front, so a tag never changes the user's own filters. Since
+  /// §11.3 this is the only rule: a tag need not be in the bot's list (an artist's name, say).
   static bool atomic(String tag) =>
       tag.isNotEmpty &&
       tag.characters.length <= 64 &&

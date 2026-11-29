@@ -13,13 +13,15 @@ import '../challenge/challenge_engine.dart';
 import '../challenge/challenge_models.dart';
 import '../challenge/challenge_reference.dart';
 import '../support/l10n.dart';
+import '../video/video_models.dart';
 import 'chat_capabilities.dart';
 import 'chat_models.dart';
 import 'chat_store.dart';
 
 /// An exercise running inside a conversation. The timing is Challenge Roulette's own session engine
 /// ([ChallengeSessionController.preset]); the reference images are the image feed's loader with the user's servers or
-/// folder, blocked tags and rating filters. Only the views are the chat's.
+/// folder, blocked tags and rating filters — or, for a video exercise (§11.2), video mode's search for the exercise's
+/// query. Only the views are the chat's.
 class ChatExerciseRun extends ChangeNotifier {
   ChatExerciseRun({required this.exercise, required this.threadID, required this.messageID, required this.toolID, DateTime Function()? now})
     : tags = exercise.tags,
@@ -44,6 +46,16 @@ class ChatExerciseRun extends ChangeNotifier {
   BooruStore? _booru;
   BooruProviding? _source;
   bool _ended = false;
+
+  /// §11.2: the reference videos of a video exercise, from the first page of video mode's search.
+  List<VideoItem> videos = [];
+
+  /// The search failed (the website could not be read).
+  VideoError? videoFailure;
+
+  /// Video mode cannot be used now (Safe Mode, or no video website): nothing is searched.
+  bool videoUnavailable = false;
+  VideoProviding? videoSource;
 
   bool get isTime => exercise.kind == ChallengeGoalMode.time;
 
@@ -99,7 +111,11 @@ class ChatExerciseRun extends ChangeNotifier {
 
   // MARK: Reference images
 
-  void prepare({required ChatStore chat, required BooruStore booru, required BooruProviding source}) {
+  void prepare({required ChatStore chat, required BooruStore booru, required BooruProviding source, VideoProviding? videos}) {
+    if (exercise.isVideo) {
+      _prepareVideos(videos);
+      return;
+    }
     _booru = booru;
     _source = source;
     place = ChatImageSource(chat: chat, store: booru, source: source);
@@ -123,6 +139,35 @@ class ChatExerciseRun extends ChangeNotifier {
       if (!identical(previous, loader)) previous.dispose();
       notifyListeners();
     });
+  }
+
+  /// The first page of video mode's search for the query; no fallback (a search is one query, not tags to drop).
+  void _prepareVideos(VideoProviding? provider) {
+    final generation = ++_search;
+    if (provider == null) {
+      videoUnavailable = true;
+      searching = false;
+      notifyListeners();
+      return;
+    }
+    videoSource = provider;
+    searching = true;
+    videoFailure = null;
+    notifyListeners();
+    ChatVideoSearch.search(exercise.videoQuery, provider).then(
+      (items) {
+        if (generation != _search || _ended) return;
+        videos = items;
+        searching = false;
+        notifyListeners();
+      },
+      onError: (Object error) {
+        if (generation != _search || _ended) return;
+        videoFailure = error is VideoError ? error : const VideoError(VideoErrorKind.unreadable);
+        searching = false;
+        notifyListeners();
+      },
+    );
   }
 
   void useTags(List<String> tags) {
@@ -209,4 +254,12 @@ class ChatImageSource {
     // Nothing anywhere: the full tags' search, so its empty state or error shows.
     return (tags: found, loader: chosen ?? first ?? BooruFeedLoader());
   }
+}
+
+/// Video mode's search as the chats use it (§11.2): the first page for the query, the website's own order (Featured), at
+/// most [limit] videos. Nothing is recorded in video mode's search history.
+abstract final class ChatVideoSearch {
+  static const limit = 12;
+  static Future<List<VideoItem>> search(String query, VideoProviding source) async =>
+      (await source.feed(VideoFeedRequest(scope: VideoSearchScope(query)), 1)).items.take(limit).toList();
 }

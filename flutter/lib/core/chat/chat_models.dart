@@ -540,13 +540,24 @@ abstract final class ChatUserName {
   }
 }
 
-/// The capabilities this app has code for (§4). A bot that needs any other asks for an update.
+/// The capabilities this app has code for (§4, §11). A bot that needs any other asks for an update.
 enum ChatCapability {
   exercise,
   images,
+  videos,
   choices;
 
   static final known = {for (final value in values) value.name};
+}
+
+/// §11.2: what this app tells the server it can do right now, with every chat request. `videos` only while video mode is
+/// usable (Safe Mode off and a video website connected, as video mode itself decides); otherwise nothing, and the request is
+/// what an older app sends.
+abstract final class ChatSupports {
+  static const videos = 'videos';
+  static List<String> current({required bool safeMode, required int videoSites}) =>
+      videoUsable(safeMode: safeMode, videoSites: videoSites) ? const [videos] : const [];
+  static bool videoUsable({required bool safeMode, required int videoSites}) => !safeMode && videoSites > 0;
 }
 
 /// What a bot's card can do now.
@@ -799,7 +810,7 @@ class ChatWireMessage {
 }
 
 class ChatWireRequest {
-  ChatWireRequest({required this.bot, required this.locale, this.start, this.user, this.model, this.effort, required this.messages});
+  ChatWireRequest({required this.bot, required this.locale, this.start, this.user, this.model, this.effort, this.supports, required this.messages});
   final String bot;
   final String locale;
 
@@ -812,6 +823,9 @@ class ChatWireRequest {
   /// §8.4: the model and reasoning level picked, when the user picked one.
   final String? model;
   final String? effort;
+
+  /// §11.2: what this app can do now (`["videos"]`), or null (left out of the body).
+  final List<String>? supports;
   final List<ChatWireMessage> messages;
 
   static const maximumBytes = 64 * 1024;
@@ -825,6 +839,7 @@ class ChatWireRequest {
     'user': ?user,
     'model': ?model,
     'effort': ?effort,
+    'supports': ?supports,
     'messages': [for (final message in messages) message.toJson()],
   };
 
@@ -841,8 +856,10 @@ class ChatWireRequest {
     String? user,
     String? model,
     String? effort,
+    List<String> supports = const [],
     required List<ChatMessage> history,
   }) {
+    final offered = supports.isEmpty ? null : supports;
     final trimmedUser = user?.trim().characters.take(ChatUserName.maximumLength).toString();
     final name = trimmedUser == null || trimmedUser.isEmpty ? null : trimmedUser;
     ChatWireMessage wire(ChatMessage message) => switch (message.role) {
@@ -875,13 +892,14 @@ class ChatWireRequest {
           user: name,
           model: model,
           effort: effort,
+          supports: offered,
           messages: [opening, for (final message in history.skip(first)) wire(message)],
         );
         if (fits(request)) return request;
       }
       final messages = [for (final message in history.skip(first)) wire(message)];
       messages[0].results = null;
-      final request = ChatWireRequest(bot: bot, locale: locale, start: start, user: name, model: model, effort: effort, messages: messages);
+      final request = ChatWireRequest(bot: bot, locale: locale, start: start, user: name, model: model, effort: effort, supports: offered, messages: messages);
       if (fits(request)) return request;
       first += 1;
     }
