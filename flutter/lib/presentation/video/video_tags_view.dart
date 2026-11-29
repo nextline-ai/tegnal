@@ -11,7 +11,6 @@ import '../../core/video/video_store.dart';
 import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
 import '../design/context_menu.dart';
-import '../design/glass.dart';
 import '../design/grouped_form.dart';
 import '../design/pull_down_menu.dart';
 import '../design/symbols.dart';
@@ -351,8 +350,8 @@ class _VideoTagsViewState extends State<VideoTagsView> {
               state: VideoRouter.shared.state!,
               trailing: ToolbarGroup(
                 children: [
-                  const VideoSiteMenuButton(grouped: true),
                   CollectionsEditButton(editing: _editing, onPressed: () => setState(() => _editing = !_editing)),
+                  const VideoSiteMenuButton(grouped: true),
                 ],
               ),
             ),
@@ -824,15 +823,11 @@ class _VideoSmartViewState extends State<VideoSmartView> {
               title: L10n.text('Smart'),
               state: VideoRouter.shared.state!,
               showsBanner: false,
-              trailing: Glass.circle(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _manage,
-                  child: SizedBox.square(
-                    dimension: 44,
-                    child: Icon(CupertinoIcons.slider_horizontal_3, size: 20, color: TegnalColors.label.resolveFrom(context)),
-                  ),
-                ),
+              trailing: ToolbarGroup(
+                children: [
+                  ToolbarIconButton(label: L10n.text('Settings'), icon: CupertinoIcons.slider_horizontal_3, onPressed: _manage),
+                  const VideoSiteMenuButton(grouped: true),
+                ],
               ),
             ),
           ),

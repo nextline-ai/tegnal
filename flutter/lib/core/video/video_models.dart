@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../support/swift_json.dart';
+import 'tube_parser.dart';
 
 // Video mode's models, ported from `VideoModels.swift`. Their JSON is the Swift `Codable` shape, so a
 // payload written by either app reads in the other: required keys always present, optionals left out when empty.
@@ -15,7 +16,9 @@ enum VideoEngine {
   static VideoEngine? recognizing(String html) {
     // Lists of cards that carry a video key, a category list by number, and the player's variables.
     const marks = ['data-video-vkey', 'pcVideoListItem', 'videoCategory', 'flashvars_', 'data-mediabook'];
-    return marks.where(html.contains).length >= 2 ? VideoEngine.tube : null;
+    if (marks.where(html.contains).length >= 2) return VideoEngine.tube;
+    // The check this kind of website puts in front of a new visitor is its own, and the reader answers it.
+    return TubeParser.isChallenge(html) ? VideoEngine.tube : null;
   }
 }
 

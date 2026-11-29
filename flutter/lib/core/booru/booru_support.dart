@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
 import '../content/manga_urls.dart';
+import '../content/website_detection.dart';
 import '../support/l10n.dart';
 import '../support/preferences.dart';
 import '../taste/taste_models.dart';
@@ -427,7 +428,24 @@ sealed class ServerType {
 
   /// Loads the website's home page with [loadHTML] and recognizes it. Throws when the website could
   /// not be reached at all; returns null when it answered with a page of no known kind.
-  static Future<ServerType?> detect(Uri url, {required Future<String> Function(Uri url) loadHTML}) async => recognizing(await loadHTML(url));
+  static Future<ServerType?> detect(Uri url, {required Future<String> Function(Uri url) loadHTML, Duration wait = const Duration(seconds: 3)}) =>
+      WebsiteDetection.detect<ServerType>(
+        url,
+        load: loadHTML,
+        recognizing: recognizing,
+        knownAs: (kind) => kind == 'comics' ? comics : const VideoServerType(VideoEngine.tube),
+        probe: (html) => VideoEngine.recognizing(html) == null ? null : const VideoServerType(VideoEngine.tube),
+        wait: wait,
+      );
+
+  /// `ServerType.known(host:)`: a website known beforehand by the digest of its domain.
+  static ServerType? known(String? host) => switch (WebsiteDetection.known(host)) {
+    'comics' => comics,
+    'video' => const VideoServerType(VideoEngine.tube),
+    _ => null,
+  };
+
+  static bool isGate(String html) => WebsiteDetection.isGate(html);
 
   @override
   bool operator ==(Object other) => other is ServerType && other.id == id;

@@ -309,6 +309,8 @@ class _RootState extends State<_Root> {
   @override
   void initState() {
     super.initState();
+    // Every library's site menu ends with Connect a Website, which opens the one shared sheet.
+    WebsiteConnect.open = (context) => showWebsiteConnectionEditor(context, content: services.content, state: state, booru: services.booru);
     // Safe Mode keeps Saved and Explore to Safebooru; images saved from other servers stay hidden.
     services.booru.safeMode = () => _booru.safeMode;
     services.booru.applySafeMode();
@@ -765,7 +767,12 @@ class _RootState extends State<_Root> {
           active: state.mode == AppMode.manga && state.tab == AppTab.artists,
           builder: (context) => safe
               ? SafeModeComicsPlaceholder(state: state, title: 'Tags')
-              : CollectionsView(state: state, routes: _library, preferences: services.preferences.defaults),
+              : CollectionsView(
+                  state: state,
+                  routes: _library,
+                  preferences: services.preferences.defaults,
+                  headerActions: [ComicSiteMenu(content: services.content, grouped: true)],
+                ),
         ),
         AppTab.settings: TabNavigator(
           active: state.mode == AppMode.manga && state.tab == AppTab.settings,
