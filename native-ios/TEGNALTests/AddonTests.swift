@@ -324,6 +324,27 @@ final class AddonTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(AddonListing.self, from: JSONSerialization.data(withJSONObject: missing)), "An entry with no mode is left out")
     }
 
+    /// Each official add-on says which mode it works in: the catalog's `scope` when it has one, else its mode, so catalogs
+    /// published before the field keep their labels; an installed add-on is labelled by its file's mode.
+    func testAddOnsSayWhichModeTheyWorkIn() throws {
+        let data = file(Self.translations)
+        var raw = listing(data)
+        let entry = try JSONDecoder().decode(AddonListing.self, from: JSONSerialization.data(withJSONObject: raw))
+        XCTAssertNil(entry.scope)
+        XCTAssertEqual(entry.goodsScope, LabGoodsScope(entry.mode), "Without a scope the mode says it")
+        raw["mode"] = "comics"
+        XCTAssertEqual(try JSONDecoder().decode(AddonListing.self, from: JSONSerialization.data(withJSONObject: raw)).goodsScope, .comics)
+        raw["scope"] = "both"
+        XCTAssertEqual(try JSONDecoder().decode(AddonListing.self, from: JSONSerialization.data(withJSONObject: raw)).goodsScope, .viewing)
+        raw["scope"] = "somewhere-new"
+        XCTAssertEqual(try JSONDecoder().decode(AddonListing.self, from: JSONSerialization.data(withJSONObject: raw)).goodsScope, .comics,
+                       "A scope this app does not know falls back to the mode")
+        XCTAssertEqual(LabGoodsScope(AddonMode.images), .images)
+        for scope in LabGoodsScope.allCases {
+            XCTAssertNotEqual(L10n.text("addon.scope." + scope.rawValue), "addon.scope." + scope.rawValue, "\(scope) has a label")
+        }
+    }
+
     // MARK: - Comics tag names and searches
 
     private func comicsTranslations() throws -> AddonEffects {

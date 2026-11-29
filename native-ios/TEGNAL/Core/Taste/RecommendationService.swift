@@ -121,6 +121,8 @@ struct RecommendationService {
         // Maximal marginal relevance discourages near-duplicate tag combinations.
         // Small jitter varies equally useful choices without discarding relevance.
         let rankingTags = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, $0.rankingTags ?? Set($0.item.eligibleTags)) })
+        // One artist should not take over a page: each recent pick by the same artist costs a little.
+        let authors = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, Set(($0.item.credits ?? []).filter { $0.hasPrefix("artist:") })) })
         var remaining = unique
         let jitter = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, shuffled ? Double.random(in: 0.9...1.1) : 1) })
         var result: [TasteRecommendation] = []
@@ -132,13 +134,15 @@ struct RecommendationService {
             let pool = eligible.isEmpty ? remaining : eligible
             func utility(_ candidate: TasteRecommendation) -> Double {
                 let tags = rankingTags[candidate.id] ?? []
-                var overlap = 0.0
+                var overlap = 0.0, repeats = 0
+                let artists = authors[candidate.id] ?? []
                 for other in result.suffix(8) where other.item.source == candidate.item.source {
                     let theirs = rankingTags[other.id] ?? []
                     let intersection = tags.reduce(0) { $0 + (theirs.contains($1) ? 1 : 0) }
                     overlap = max(overlap, Double(intersection) / Double(max(1, tags.count + theirs.count - intersection)))
+                    if !artists.isEmpty, !artists.isDisjoint(with: authors[other.id] ?? []) { repeats += 1 }
                 }
-                return 0.8 * candidate.score / maximum * jitter[candidate.id, default: 1] - 0.2 * overlap
+                return 0.8 * candidate.score / maximum * jitter[candidate.id, default: 1] - 0.2 * overlap - 0.1 * Double(min(3, repeats))
             }
             // Compute each utility once; max(by:) otherwise recomputes both
             // sides (and their tag intersections) for every comparison.
@@ -254,7 +258,7 @@ struct RecommendationService {
                                         catch { detailFailures = true; continue }
                                     }
                                     guard env.booru.isVisible(post), !blacklist.contains(post) else { continue }
-                                    let item = TasteItem(source: server.canonicalAddress, id: post.postID, tags: post.tags, metadata: post.metadataTags ?? [])
+                                    let item = TasteItem(source: server.canonicalAddress, id: post.postID, tags: post.tags, metadata: post.metadataTags ?? [], credits: TasteItem.credits(artists: post.artists, categories: post.tagCategories))
                                     let eligible = Set(item.eligibleTags)
                                     guard terms.allSatisfy(eligible.contains), preferences.includedTags.allSatisfy(names.contains) else { continue }
                                     let rankingTags = eligible.filter { control.allows($0, source: item.source, mode: mode) }
@@ -313,8 +317,10 @@ struct RecommendationService {
                     for gallery in galleries {
                         let id = gallery.id
                         try Task.checkCancellation()
-                        guard !savedAfterLoading.contains(id), !savedWorks.contains(gallery) else { continue }
-                        let item = TasteItem(source: MangaUrls.source, id: id, tags: gallery.tags)
+                        // Another language version of a work marked not interested stays away too.
+                        guard !savedAfterLoading.contains(id), !savedWorks.contains(gallery),
+                              !(gallery.versions ?? []).contains(where: { dismissed.contains(MangaUrls.source + "#" + String($0.id)) }) else { continue }
+                        let item = TasteItem(source: MangaUrls.source, id: id, tags: gallery.tags, credits: TasteItem.credits(artists: gallery.artists))
                         let eligible = Set(item.eligibleTags)
                         // The site's artist search already matched; galleries credit people apart from tags.
                         let credited = seed.name.isEmpty || ["artist:", "series:", "character:"].contains(where: seed.name.hasPrefix)

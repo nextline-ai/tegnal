@@ -30,6 +30,8 @@ import 'reader_pager.dart';
 import 'reader_translation.dart';
 import '../design/alert_dialog.dart';
 import '../../core/taste/taste_models.dart';
+import '../../core/taste/taste_library.dart';
+import '../../core/taste/taste_viewing.dart';
 import 'content_bookmark.dart';
 import 'reading_queue_views.dart';
 import '../../core/content/reading_queue.dart';
@@ -40,6 +42,10 @@ import '../../core/content/site_fallback_content.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
+import '../browser/in_app_manga_browser_view.dart' show shareBrowserAddress;
+import '../settings/settings_rows.dart' show SettingsLinkRow;
+import '../settings/settings_view.dart' show ViewerGestureSettings;
+import '../design/announce.dart';
 
 /// Opens the reader full screen over everything, as `fullScreenCover` does.
 Future<void> openReader(
@@ -190,6 +196,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   late final AppLifecycleListener _lifecycle;
   bool _foreground = true;
 
+  /// Reading time and pages for taste learning; fewer than two pages is not a read.
+  final _viewing = TasteViewingSession();
+
   Preferences get _defaults => widget.preferences;
   String get _mode => _defaults.string('reader.mode') ?? ReaderMode.horizontal.rawValue;
   bool get _rtl => _defaults.boolean('reader.rtl') ?? false;
@@ -256,14 +265,34 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         _foreground = state == AppLifecycleState.resumed;
+        _foreground ? _viewing.resume() : _viewing.pause();
         _syncPrefetch();
       },
     );
     _load();
   }
 
+  /// Counts the visible page toward this reading.
+  void _showViewingPage() {
+    final gallery = _gallery;
+    if (gallery == null || gallery.pages.isEmpty) return;
+    _viewing.show(_current, isLast: _current + _count >= gallery.pages.length);
+  }
+
+  void _recordViewing() {
+    final gallery = _gallery;
+    final dwell = _viewing.finish(null, gallery?.pages.length);
+    if (gallery == null || dwell == null) return;
+    try {
+      widget.database.recordDwell(dwell, id: gallery.id, tags: gallery.tags, context: DiscoveryContext.unknown, artists: gallery.artists);
+    } on Object {
+      // Taste learning never interrupts closing the reader.
+    }
+  }
+
   @override
   void dispose() {
+    _recordViewing();
     StoreReview.shared.play(this, false);
     // Closed, or another work took its place: a work read to the end leaves Up Next now.
     _queue?.left(widget.galleryID);
@@ -294,6 +323,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
           _current = ReaderLayout.initialPage(_opening.initialPage, saved: 0, total: gallery.pages.length, count: _pagesPerSpread);
           _gallery = gallery;
         });
+        _viewing.resume();
+        _showViewingPage();
         // Opened straight into the reader, the work information that says so was skipped.
         final source = widget.source;
         final site = source is SiteFallbackContent ? source.servingSite(widget.galleryID) : null;
@@ -364,6 +395,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       _current = start;
       _zoomedPages.clear();
     });
+    _showViewingPage();
     _markReadIfLast();
     _saveProgress();
     _scheduleAuto();
@@ -467,6 +499,33 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     });
   }
 
+  /// A hold, double tap or two-finger tap on a page does what Gestures in the Viewer says.
+  void _viewerGesture(ViewerGesture gesture) {
+    final action = gesture.action();
+    final gallery = _gallery;
+    if (action != ViewerAction.bookmark && action != ViewerAction.none) HapticFeedback.lightImpact();
+    switch (action) {
+      case ViewerAction.bookmark || ViewerAction.favorite:
+        _bookmark();
+      case ViewerAction.download:
+        if (gallery != null && widget.download != null) widget.download!(context, gallery);
+      case ViewerAction.share:
+        final address = MangaUrls.galleryUrl(widget.galleryID);
+        if (address.isNotEmpty) shareBrowserAddress(address);
+      case ViewerAction.details || ViewerAction.folder:
+        if (gallery != null) _openInformation();
+      case ViewerAction.previews:
+        if (gallery != null) _openPreviews();
+      case ViewerAction.menu:
+        _setMenu(!_menuVisible);
+        _scheduleAuto();
+      case ViewerAction.translate:
+        if (gallery != null && AppPlatform.hasImageTranslation) _translate();
+      case ViewerAction.zoom || ViewerAction.none:
+        break;
+    }
+  }
+
   Future<void> _bookmark() async {
     final gallery = _gallery;
     if (gallery == null) return;
@@ -509,8 +568,10 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   Future<void> _sheet(Widget Function(BuildContext context, ScrollController controller) builder) async {
     setState(() => _sheetOpen = true);
     _autoTimer?.cancel();
+    _viewing.pause();
     await showAppSheet<void>(context, grabber: true, builder: builder);
     if (!mounted) return;
+    _viewing.resume();
     setState(() {
       _sheetOpen = false;
       if (_pendingGuide) {
@@ -911,6 +972,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   }
 
   void _showToast(String message) {
+    announce(context, message);
     _toastTimer?.cancel();
     setState(() => _toast = message);
     _toastTimer = Timer(const Duration(seconds: 2), () {
@@ -932,11 +994,12 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         current: _current,
         onPageChanged: _pageChanged,
         tap: _tapped,
-        bookmark: _bookmark,
+        gesture: _viewerGesture,
         count: _count,
         rtl: _rtl,
         onZoomChanged: zoomChanged,
         isActive: _active,
+        move: _move,
       );
     }
     return ReaderPager(
@@ -948,10 +1011,11 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       current: _current,
       onPageChanged: _pageChanged,
       tap: _tapped,
-      bookmark: _bookmark,
+      gesture: _viewerGesture,
       count: _count,
       onZoomChanged: zoomChanged,
       isActive: _active,
+      move: _move,
     );
   }
 
@@ -1195,7 +1259,7 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
   void initState() {
     super.initState();
     // Whether this device has the model AI translation needs, asked again as it may have arrived.
-    if (!widget.booru) AITranslationModel.check().then((_) => mounted ? setState(() {}) : null);
+    AITranslationModel.check().then((_) => mounted ? setState(() {}) : null);
   }
 
   /// AI translation turns on only where the on-device AI model is; elsewhere it says why.
@@ -1297,13 +1361,14 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
                 value: _bool('reader.tapNavigation', true),
                 onChanged: (value) => _set('reader.tapNavigation', value),
               ),
-              _ToggleRow(
-                title: L10n.text('Double Tap to Zoom'),
-                help: widget.booru
-                    ? 'Turn off so quick taps on the sides never zoom in. Images then change without waiting for a second tap. Pinch still zooms.'
-                    : 'Turn off so quick taps on the sides never zoom in. Pages then turn without waiting for a second tap. Pinch still zooms.',
-                value: _bool(ReaderPreferences.doubleTapZoomKey, true),
-                onChanged: (value) => _set(ReaderPreferences.doubleTapZoomKey, value),
+              SettingsLinkRow(
+                key: const ValueKey('reader.settings.gestures'),
+                title: L10n.text('Gestures in the Viewer'),
+                onTap: () async {
+                  await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ViewerGestureSettings(booru: widget.booru)));
+                  if (mounted) setState(() {});
+                  widget.onChanged?.call();
+                },
               ),
             ],
           ),
@@ -1338,24 +1403,20 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
             FormSection(
               prominentHeader: true,
               header: Text(L10n.text('Translation')),
-              footer: widget.booru
-                  ? null
-                  : switch (AITranslationModel.status) {
-                      AITranslationModel.unavailable => Text(
-                        L10n.text(
-                          'This device doesn’t have the on-device AI model that AI translation needs. Translate uses the standard on-device translation.',
-                        ),
-                      ),
-                      AITranslationModel.available => null,
-                      _ => Text(L10n.text('The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.')),
-                    },
+              footer: switch (AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
+                final note? => Text(L10n.text(note)),
+                null => null,
+              },
               children: [
+                // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
+                _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
                 if (!widget.booru)
                   _ToggleRow(
                     title: L10n.text('AI Translation (Beta)'),
                     help: 'Keeps translation on while you turn pages. Each page shows the standard translation at once, then the on-device AI’s reading of the whole page with the lines before it replaces it. Turn this off to translate one page at a time.',
                     value: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
-                    onChanged: _setAITranslation,
+                    // Off and greyed where the model cannot run; the footer says why.
+                    onChanged: AITranslationModel.checked && !AITranslationModel.usable ? null : _setAITranslation,
                   ),
                 _PickerRow<TranslationBackground>(
                   title: L10n.text('AI Translation Background'),
@@ -1601,11 +1662,54 @@ class _PickerRow<T> extends StatelessWidget {
                 ],
               ),
             ),
-            Text(current, style: TegnalType.style(17, color: secondary)),
+            // A long choice or Larger Text wraps the value instead of pushing the row off the screen.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.45),
+              child: Text(current, textAlign: TextAlign.end, style: TegnalType.style(17, color: secondary)),
+            ),
             const SizedBox(width: 4),
             Icon(CupertinoIcons.chevron_up_chevron_down, size: 15, color: secondary),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The Translation section's first row: whether Gemini Nano, the on-device AI model, runs on this
+/// device, as a title with its state in secondary text, like a `LabeledContent` row.
+class _AIModelRow extends StatelessWidget {
+  const _AIModelRow({required this.status, required this.checked});
+  final String status;
+  final bool checked;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = L10n.text('On-Device AI Model');
+    return FormRow(
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(child: Text(title)),
+                const SizedBox(width: 4),
+                FormHelpButton(
+                  title: title,
+                  message: L10n.text(
+                    'AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            L10n.text(AITranslationModel.label(status, checked: checked)),
+            key: const ValueKey('reader.settings.aiModelStatus'),
+            style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+          ),
+        ],
       ),
     );
   }

@@ -7,6 +7,7 @@ import '../design/grouped_form.dart';
 import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
+import '../home/home_stage.dart';
 import 'settings_rows.dart';
 
 /// `SettingsCategory`: the pages Settings is divided into, as the system Settings app divides
@@ -17,6 +18,7 @@ enum SettingsCategory {
   appearance('Appearance & Layout', SystemColors.indigo),
   language('Language & Translation', SystemColors.teal),
   library('Library & Storage', SystemColors.gray),
+  importData('Import Data', SystemColors.cyan),
   taste('Taste Analysis', SystemColors.pink),
   addons('Add-ons', SystemColors.purple),
   start('Start & Safe Mode', SystemColors.green),
@@ -36,6 +38,7 @@ enum SettingsCategory {
     SettingsCategory.appearance => Icon(CupertinoIcons.square_grid_2x2_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.language => Icon(CupertinoIcons.t_bubble_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.library => ExternalDriveSymbol(size: size, color: CupertinoColors.white),
+    SettingsCategory.importData => Icon(CupertinoIcons.square_arrow_down_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.taste => Icon(CupertinoIcons.sparkles, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.addons => PuzzlePieceSymbol(size: size, color: CupertinoColors.white),
     SettingsCategory.start => Icon(CupertinoIcons.power, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
@@ -48,6 +51,7 @@ enum SettingsCategory {
   static const groups = [
     [browsing, viewer, appearance, language],
     [library, taste],
+    [importData],
     [start, privacy],
     [help],
   ];
@@ -152,6 +156,7 @@ abstract final class SettingsCatalog {
       const SettingsItem('reader.rtl', 'Read Right to Left', v, keywords: 'manga direction rtl'),
       const SettingsItem('reader.tapNavigation', 'Tap the Sides to Turn Pages', v),
       const SettingsItem('reader.doubleTapZoom', 'Double Tap to Zoom', v),
+      const SettingsItem('reader.gestures', 'Gestures in the Viewer', v, keywords: 'hold long press two fingers double tap'),
       if (booru) ...const [
         SettingsItem('reader.notes', 'Show Notes on Images', v),
         SettingsItem('reader.original', 'Load Original Images', v, keywords: 'quality data'),
@@ -196,6 +201,7 @@ abstract final class SettingsCatalog {
       const SettingsItem('library.classify', 'Classify into Folders', lib, keywords: 'folder organize'),
       SettingsItem('library.cache', booru ? 'Clear Image Cache' : 'Image Cache', lib, keywords: 'cache storage space'),
       if (AppPlatform.hasDriveSync) const SettingsItem('library.sync', 'Google Drive', lib, keywords: 'sync backup cloud'),
+      const SettingsItem('import.data', 'Import Data', SettingsCategory.importData, keywords: 'import migrate move other app another viewer comics image backup file'),
       const SettingsItem('taste', 'Taste Analysis', SettingsCategory.taste, keywords: 'recommendation'),
       const SettingsItem('addons', 'Add-ons', SettingsCategory.addons, keywords: 'addon plugin extension'),
       // Start & Safe Mode
@@ -299,6 +305,18 @@ class _SettingsHomeState extends State<SettingsHome> {
     onTap: () => widget.open(category),
   );
 
+  /// Whether the home scene is in use and can be returned to.
+  bool get _homeShown => HomeStage.shared.enabled && HomeStage.shared.goHome != null;
+
+  /// Back to the home scene, the same journey as the swipe from the bottom.
+  Widget _homeRow() => SettingsTileRow(
+    key: const Key('settings.home'),
+    title: L10n.text('Back to the Start'),
+    tile: SettingsIconTile(tint: SystemColors.green.resolveFrom(context), icon: CupertinoIcons.house_fill),
+    chevron: false,
+    onTap: () => HomeStage.shared.goHome?.call(),
+  );
+
   Widget _tile(SettingsCategory category) => SettingsIconTile(tint: category.tint.resolveFrom(context), glyph: category.glyph);
 
   @override
@@ -338,7 +356,17 @@ class _SettingsHomeState extends State<SettingsHome> {
           FormSection(rowColor: row, children: [...widget.top, _pageRow(SettingsCategory.addons)]),
           for (final group in SettingsCategory.groups) ...[
             const SizedBox(height: 28),
-            FormSection(rowColor: row, children: [for (final category in group) _pageRow(category)]),
+            FormSection(
+              rowColor: row,
+              children: [
+                for (final category in group) ...[
+                  _pageRow(category),
+                  // A button for the way back the swipe takes, under the page that sets how the app starts. Only where
+                  // the home scene is in use.
+                  if (category == SettingsCategory.start && _homeShown) _homeRow(),
+                ],
+              ],
+            ),
           ],
           if (widget.bottom.isNotEmpty) ...[const SizedBox(height: 28), ...widget.bottom],
         ],

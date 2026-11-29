@@ -183,29 +183,17 @@ public struct NativeContentView: View {
 /// Picks the connected comics websites Explore lists together, as image mode picks servers.
 struct ComicSiteMenu: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var connecting = false
     /// Saved offers adding a work by its number here, so its bar keeps two icons as the other libraries' do.
     var addWork: (() -> Void)? = nil
     var body: some View {
         let listed = env.listedComicSites
-        Menu {
-            ForEach(env.comicSites, id: \.self) { site in
-                Toggle(site, isOn: Binding(get: { listed.contains(site) }, set: { selected in
-                    guard selected != env.listedComicSites.contains(site) else { return }
-                    env.toggleListedComicSite(site)
-                }))
-            }
-            Divider()
+        // Image mode's server menu, listing the connected comics websites.
+        LibrarySiteMenu(sites: env.comicSites.map { .init(id: $0, name: $0) },
+                        picking: .several(isOn: { env.listedComicSites.contains($0) }, set: { site, _ in env.toggleListedComicSite(site) }),
+                        accessibilityLabel: L10n.text("Website") + ": " + (listed.isEmpty ? L10n.text("No websites selected") : listed.joined(separator: ", ")),
+                        identifier: "content.siteMenu") {
             if let addWork { Button(L10n.text("Add Work Number"), systemImage: "number", action: addWork).accessibilityIdentifier("manga.addWork") }
-            Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }
-        } label: {
-            // The same mark in every library: which websites this screen shows.
-            Image(systemName: "server.rack").font(.system(size: 17, weight: .medium))
         }
-        .menuActionDismissBehavior(.disabled)
-        .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
-        .accessibilityLabel(L10n.text("Website") + ": " + (listed.isEmpty ? L10n.text("No websites selected") : listed.joined(separator: ", ")))
-        .accessibilityIdentifier("content.siteMenu")
     }
 }
 
@@ -349,12 +337,11 @@ private struct GalleryFeedView: View {
     let navigate: (ContentRoute) -> Void
     @State private var query: GalleryQuery
     @State private var searchText: String
-    @State private var isSearchBarVisible = true
     @FocusState private var isSearchFocused: Bool
     @State private var confirmingHistoryClear = false
+    @State private var choosingPage = false
     @State private var suggestions: [TagSuggestion] = []
     @State private var suggesting = false
-    @State private var searchScroll = ScrollSearchVisibility()
     @State private var paginationViewport = GalleryPaginationViewport()
     @State private var searchViewportHeight: CGFloat = 0
     @State private var footerVisible = false
@@ -438,8 +425,9 @@ private struct GalleryFeedView: View {
     var body: some View {
         let visibleEntries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
         ScrollViewReader { scrollProxy in
-        ZStack(alignment: .top) {
-        ScrollView {
+        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", submit: submitSearch) {
+            searchPanel
+        } content: {
             LazyVStack(spacing: 8) {
                 ViewThatFits(in: .horizontal) {
                     HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu }
@@ -447,6 +435,9 @@ private struct GalleryFeedView: View {
                         HStack { languageMenu; Spacer(minLength: 0); sortMenu }
                         categoryMenu
                     }
+                }.id("content.top")
+                if loader.firstPage > 1 && !picksNoSite {
+                    ExplorePageHeader(page: loader.firstPage, identifier: "content.page", previous: { jump(to: loader.firstPage - 1) }, first: { jump(to: 1) })
                 }
                 if picksNoSite {
                     ComicNoSiteSelectionView().padding(.top, 40)
@@ -519,7 +510,7 @@ private struct GalleryFeedView: View {
                     updateFooterVisibility()
                 }
                 }
-            }.padding(.horizontal, 16).padding(.bottom, 16).padding(.top, 8).padding(.top, 56)
+            }.padding(.horizontal, 16).padding(.bottom, 16).padding(.top, 8)
         }
         .coordinateSpace(name: "gallery.feedViewport")
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -528,58 +519,11 @@ private struct GalleryFeedView: View {
             updateFooterVisibility()
         }
         .scrollDismissesKeyboard(.interactively)
-        .trackScrollGeometry { oldY, newY in
-            if let visible = searchScroll.update(oldY: oldY, newY: newY, focused: isSearchFocused) {
-                isSearchBarVisible = visible
-            }
-        }
-        VStack(spacing: 0) {
-            ScrollSearchBar(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", submit: submitSearch)
-            if (isSearchFocused || confirmingHistoryClear) && searchText.isEmpty {
-                SearchHistoryPanel(history: history, saved: savedSearches, open: { searchText = $0; submitSearch() }, star: { query in
-                    do { try env.database.toggleSavedSearch(query); reloadSearches() } catch { toast = error.localizedDescription }
-                }, remove: { query in
-                    do { try env.database.deleteSearch(query); reloadSearches() } catch { toast = error.localizedDescription }
-                }, confirmingClear: $confirmingHistoryClear).searchResultsPanel(height: SearchHistoryPanel.height(availableHeight: searchViewportHeight))
-            } else if isSearchFocused, !suggestions.isEmpty {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(suggestions) { item in
-                            Button {
-                                if let context = TagCompletionContext(searchText) { searchText = context.inserting(item) }
-                                else if let context = AddonSearchCompletion(searchText) { searchText = context.inserting(item.token) }
-                                suggestions = []
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Text(item.namespace).font(.caption).foregroundStyle(.secondary)
-                                    // A translation add-on's words come first, with the tag itself beside them.
-                                    if let words = item.words ?? AddonRuntime.shared.translation(item.token, mode: .comics) {
-                                        Text(words).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
-                                        Text(item.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    } else {
-                                        Text(item.name).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
-                                    }
-                                    Spacer(minLength: 4)
-                                    if let count = item.count { Text(count.formatted()).font(.caption).foregroundStyle(.secondary) }
-                                }.searchSuggestionRow()
-                            }.buttonStyle(.plain).accessibilityIdentifier("content.suggestion.\(item.token)")
-                            if item.id != suggestions.last?.id { Divider() }
-                        }
-                    }
-                }.searchResultsPanel(height: min(280, CGFloat(suggestions.count) * 47))
-            } else if isSearchFocused && suggesting {
-                ProgressView().frame(maxWidth: .infinity).searchResultsPanel(height: 60)
-                    .accessibilityLabel(L10n.text("Finding tags"))
-            }
-        }
-        .offset(y: isSearchBarVisible ? 0 : -60).opacity(isSearchBarVisible ? 1 : 0)
-        .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
         .searchHistoryClearAlert(isPresented: $confirmingHistoryClear) {
             do { try env.database.clearSearchHistory(); reloadSearches() } catch { toast = error.localizedDescription }
         }
-        }
-        .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
-        .onChange(of: isSearchFocused) { _, focused in if focused { isSearchBarVisible = true; reloadSearches() } }
+        .pageJumpPrompt(isPresented: $choosingPage, jump: loader.pageJump, suggested: loader.lastLoadedPage + 1) { jump(to: $0) }
+        .onChange(of: isSearchFocused) { _, focused in if focused { reloadSearches() } }
         .onChange(of: query.language) { _, language in
             if browsesArtist { ArtistBrowsing.language = language }
             else if browsesTag && query.text == initialText { TagBrowsing.language = language }
@@ -608,6 +552,7 @@ private struct GalleryFeedView: View {
             if let toast { Text(toast).font(.subheadline.bold()).padding(14).background(.regularMaterial, in: Capsule()).padding().accessibilityIdentifier("content.toast") }
         }
         .workSaveFeedback($saveFeedback, identifier: "content.toast")
+        .announcesNotice(toast)
         .task(id: toast) {
             guard toast != nil else { return }
             do { try await Task.sleep(for: .seconds(2)); toast = nil } catch {}
@@ -618,7 +563,14 @@ private struct GalleryFeedView: View {
             ToolbarItem(placement: .topBarLeading) {
                 LiquidGlassTitleCapsule(artist ?? (query.text.isEmpty ? L10n.text("Explore") : L10n.text("Search Results")))
             }
-            ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { ComicSiteMenu() } }
+            ToolbarItem(placement: .topBarTrailing) {
+                AppToolbarActions {
+                    ExploreJumpMenu(jump: picksNoSite || env.listsSeveralComicSites ? .unavailable : loader.pageJump, firstPage: loader.firstPage, identifier: "content.jump",
+                                    top: { isSearchFocused = false; scrollProxy.scrollTo("content.top", anchor: .top) },
+                                    choosePage: { isSearchFocused = false; choosingPage = true }, first: { jump(to: 1) })
+                    ComicSiteMenu()
+                }
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: isActive) {
@@ -671,6 +623,52 @@ private struct GalleryFeedView: View {
         }
         }
 
+    }
+
+    /// What shows under the search field while it has focus: history, or tags matching what is typed.
+    @ViewBuilder private var searchPanel: some View {
+            if (isSearchFocused || confirmingHistoryClear) && searchText.isEmpty {
+                SearchHistoryPanel(history: history, saved: savedSearches, open: { searchText = $0; submitSearch() }, star: { query in
+                    do { try env.database.toggleSavedSearch(query); reloadSearches() } catch { toast = error.localizedDescription }
+                }, remove: { query in
+                    do { try env.database.deleteSearch(query); reloadSearches() } catch { toast = error.localizedDescription }
+                }, confirmingClear: $confirmingHistoryClear).searchResultsPanel(height: SearchHistoryPanel.height(availableHeight: searchViewportHeight))
+            } else if isSearchFocused, !suggestions.isEmpty {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(suggestions) { item in
+                            Button {
+                                if let context = TagCompletionContext(searchText) { searchText = context.inserting(item) }
+                                else if let context = AddonSearchCompletion(searchText) { searchText = context.inserting(item.token) }
+                                suggestions = []
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text(item.namespace).font(.caption).foregroundStyle(.secondary)
+                                    // A translation add-on's words come first, with the tag itself beside them.
+                                    if let words = item.words ?? AddonRuntime.shared.translation(item.token, mode: .comics) {
+                                        Text(words).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
+                                        Text(item.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    } else {
+                                        Text(item.name).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if let count = item.count { Text(count.formatted()).font(.caption).foregroundStyle(.secondary) }
+                                }.searchSuggestionRow()
+                            }.buttonStyle(.plain).accessibilityIdentifier("content.suggestion.\(item.token)")
+                            if item.id != suggestions.last?.id { Divider() }
+                        }
+                    }
+                }.searchResultsPanel(height: min(280, CGFloat(suggestions.count) * 47))
+            } else if isSearchFocused && suggesting {
+                ProgressView().frame(maxWidth: .infinity).searchResultsPanel(height: 60)
+                    .accessibilityLabel(L10n.text("Finding tags"))
+            }
+    }
+
+    /// Goes straight to a page with the one request that page takes.
+    private func jump(to page: Int) {
+        guard !picksNoSite, !env.listsSeveralComicSites, let page = loader.pageJump.page(page) else { return }
+        loader.load(effectiveQuery, reset: true, site: env.mangaSiteAddress, startPage: page)
     }
 
     private struct FeedLine: Identifiable {
@@ -1868,6 +1866,14 @@ final class GalleryFeedLoader {
     private var currentQuery: GalleryQuery?
     private var currentSite: String?
     private var lastReset = true
+    /// Works a page, as the list asks the website for them.
+    static let pageSize = 24
+    /// The page the list starts on: 1, or the page a jump went to.
+    private(set) var firstPage = 1
+    /// Whether the list can go straight to a page, and how far.
+    private(set) var pageJump: PageJump = .unavailable
+    /// The last page shown so far.
+    var lastLoadedPage: Int { max(firstPage, PageJump.page(offset: nextOffset - 1, pageSize: Self.pageSize)) }
     private(set) var items: [FeedItem] = []
     var ids: [Int64] { items.map(\.id) }
     private(set) var didLoad = false
@@ -1951,7 +1957,9 @@ final class GalleryFeedLoader {
 
     /// `combinedSites` lists those websites together instead of the checked one. Without
     /// either it or `site`, the list goes on as it is.
-    @discardableResult func load(_ query: GalleryQuery, reset: Bool, useLaunchPage: Bool = false, site: String? = nil, combinedSites: [String]? = nil) -> Task<Void, Never> {
+    /// `startPage` opens the list on that page with the one request its page takes; a changed
+    /// search or website starts from page 1, a refresh stays on the page it started on.
+    @discardableResult func load(_ query: GalleryQuery, reset: Bool, useLaunchPage: Bool = false, site: String? = nil, combinedSites: [String]? = nil, startPage: Int? = nil) -> Task<Void, Never> {
         guard !suspended else { return Task {} }
         let combinedSites = (combinedSites == nil && site == nil ? self.combinedSites : combinedSites).flatMap { $0.count > 1 ? $0 : nil }
         let site = combinedSites.map { "*" + $0.joined(separator: ",") } ?? site ?? currentSite ?? MangaUrls.configuredHost
@@ -1964,6 +1972,17 @@ final class GalleryFeedLoader {
             previousCoverIndex = nil
             retainedCoverIDs.removeAll()
             items = []; nextOffset = 0; hasMore = false; previews.removeAll(); didLoad = false
+            if startPage == nil { firstPage = 1 }
+        }
+        if let startPage {
+            // A jump replaces what the list shows with the page it went to.
+            if !changedQuery {
+                stopPrefetch(cancelCovers: true)
+                prefetchWindow.removeAll(); previousCoverIndex = nil; retainedCoverIDs.removeAll()
+                items = []; previews.removeAll(); hasMore = false
+            }
+            firstPage = max(1, startPage)
+            nextOffset = PageJump.offset(page: firstPage, pageSize: Self.pageSize)
         }
         currentQuery = query
         currentSite = site
@@ -1974,15 +1993,18 @@ final class GalleryFeedLoader {
         generation = token
         loading = true
         error = nil
-        let offset = reset ? 0 : nextOffset
+        let offset = reset ? PageJump.offset(page: firstPage, pageSize: Self.pageSize) : nextOffset
         let source = source
-        let startup = combinedSites == nil ? startup : nil
+        let startup = combinedSites == nil && firstPage == 1 ? startup : nil
+        let pageSize = Self.pageSize
         let combined = combined
         let request = Task { [weak self] in
             do {
                 let batch: CombinedBatch
+                // Several websites merged into one list have no shared page numbers.
+                var jump = PageJump.unavailable
                 if let combinedSites {
-                    batch = try await combined.list(query, sites: combinedSites, offset: offset, count: 24)
+                    batch = try await combined.list(query, sites: combinedSites, offset: offset, count: pageSize)
                 } else {
                     let single: GalleryBatch
                     if reset, useLaunchPage, let startup {
@@ -1990,9 +2012,10 @@ final class GalleryFeedLoader {
                     } else {
                         if reset, let startup { await startup.invalidateManga(query: query, site: site) }
                         try Task.checkCancellation()
-                        single = try await source.list(query, offset: offset, count: 24)
+                        single = try await source.list(query, offset: offset, count: pageSize)
                     }
                     batch = CombinedBatch(items: single.ids.map { FeedItem(id: $0, site: site) }, hasMore: single.hasMore)
+                    if reset { jump = await source.pageJump(for: query, pageSize: pageSize).limited(toTotal: single.total, pageSize: pageSize) }
                 }
                 try Task.checkCancellation()
                 guard let self, self.generation == token else { return }
@@ -2011,6 +2034,7 @@ final class GalleryFeedLoader {
                 }
                 self.items = updated
                 self.didLoad = true
+                if reset { self.pageJump = jump }
                 if reset && useLaunchPage { startup?.didPublishManga(query: query, site: site) }
                 self.nextOffset = offset + batch.items.count
                 self.hasMore = batch.hasMore && !batch.items.isEmpty && (reset || !incoming.isEmpty)

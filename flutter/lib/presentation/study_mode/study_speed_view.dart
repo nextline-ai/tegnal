@@ -285,7 +285,7 @@ class _StudySpeedViewState extends State<StudySpeedView> {
         child: StudyPressButton(
           key: Key('study.speed.choice.$index'),
           color: !answered ? theme.primary : (right ? theme.good : theme.sunken),
-          ink: !answered || right ? _white : theme.muted,
+          ink: !answered ? _white : (right ? studyInkOn(theme.good) : theme.muted),
           radius: 18,
           onPressed: () => _tap(index),
           child: ConstrainedBox(

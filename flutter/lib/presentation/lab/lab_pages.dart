@@ -22,6 +22,7 @@ import '../design/tegnal_theme.dart';
 import '../study_mode/study_kit.dart';
 import 'creator_view.dart';
 import 'lab_kit.dart';
+import 'lab_obtain_ceremony.dart' show obtainWithCeremony;
 
 // The cheat sheet, the 망작 gallery, the shop and the diagnosis. Ported from `LabPages.swift`.
 
@@ -244,7 +245,8 @@ class LabSheetStamp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const red = Color(0xFFD0432A);
+    // A deeper red on light paper, for 4.5:1.
+    final red = CupertinoTheme.brightnessOf(context) == Brightness.dark ? const Color(0xFFD0432A) : const Color(0xFFB23520);
     return Semantics(
       key: const Key('lab.sheet.stamp'),
       label: L10n.text('lab.sheet.stamp', [edition.stamp]),
@@ -1023,7 +1025,7 @@ class _DashedFrame extends CustomPainter {
 
 // MARK: - Shop
 
-/// Asks before spending 보석, then buys. True when bought.
+/// Asks before spending 보석, then buys through the unboxing ceremony ([obtainWithCeremony]). True when bought.
 Future<bool> confirmLabPurchase(BuildContext context, LabShopItem item) async {
   final store = LabStore.shared;
   final yes = await showCupertinoDialog<bool>(
@@ -1041,12 +1043,8 @@ Future<bool> confirmLabPurchase(BuildContext context, LabShopItem item) async {
       ],
     ),
   );
-  if (yes != true) return false;
-  if (store.buy(item).isBought) {
-    LabHaptic.pass();
-    return true;
-  }
-  return false;
+  if (yes != true || !context.mounted) return false;
+  return obtainWithCeremony(context, item);
 }
 
 // MARK: - Diagnosis

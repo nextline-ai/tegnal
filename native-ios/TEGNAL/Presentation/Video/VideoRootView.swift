@@ -202,7 +202,7 @@ struct VideoQueueAccessory: View {
                         HStack(spacing: 10) {
                             Color.black.frame(width: 89, height: 50).overlay { VideoThumbnail(item: next) }
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .phaseAnimator([1.0, 1.12, 1.0], trigger: bounce) { cover, scale in cover.scaleEffect(scale) }
+                                .phaseAnimator([1.0, 1.12, 1.0], trigger: bounce) { cover, scale in cover.scaleEffect(UIAccessibility.isReduceMotionEnabled ? 1 : scale) }
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(next.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                                 Text(L10n.text("video.upNextCount", String(store.queue.count))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -356,23 +356,14 @@ private struct VideoCarryCard: View {
 /// Chooses which connected video website is browsed, where image mode keeps its server menu.
 struct VideoSiteMenu: View {
     var compact = false
-    @State private var connecting = false
     private var store: VideoStore { .shared }
     var body: some View {
-        Menu {
-            Picker(L10n.text("Servers"), selection: Binding(get: { store.selectedSite?.id ?? "" }, set: { id in
-                if let site = store.sites.first(where: { $0.id == id }) { store.select(site) }
-            })) {
-                ForEach(store.sites) { Text($0.name).tag($0.id) }
-            }
-            Divider()
-            Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }
-        } label: {
-            Image(systemName: "server.rack").font(.system(size: 17, weight: .medium))
-                .frame(width: compact ? nil : 36, height: compact ? nil : 44)
-        }
-        .accessibilityLabel(L10n.text("Servers") + ": " + (store.selectedSite?.name ?? L10n.text("None")))
-        .accessibilityIdentifier("video.site")
-        .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
+        // Image mode's server menu; one video website is browsed at a time.
+        LibrarySiteMenu(sites: store.sites.map { .init(id: $0.id, name: $0.name) },
+                        picking: .one(selected: store.selectedSite?.id, select: { id in
+                            if let site = store.sites.first(where: { $0.id == id }) { store.select(site) }
+                        }), compact: compact,
+                        accessibilityLabel: L10n.text("Servers") + ": " + (store.selectedSite?.name ?? L10n.text("None")),
+                        identifier: "video.site")
     }
 }

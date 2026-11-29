@@ -352,6 +352,8 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
         clipsToBounds = true
         addSubview(scroll)
         scroll.usesExternalGestures = true
+        // Over a translation a double tap only zooms, unless it was turned off; other gestures stay with the viewer.
+        scroll.setGestureActions([.doubleTap: ViewerGesture.doubleTap.action() == .none ? .none : .zoom], force: true)
         scroll.pinchGestureRecognizer?.isEnabled = false
         for gesture in scroll.gestureRecognizers ?? [] {
             if gesture is UILongPressGestureRecognizer || (gesture as? UITapGestureRecognizer)?.numberOfTapsRequired == 1 {

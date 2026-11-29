@@ -215,6 +215,9 @@ actor DocumentCatalogSource {
         }
     }
 
+    /// The furthest a list request may start; a page jump goes no further.
+    nonisolated static let maximumOffset = 5000
+
     nonisolated static func searchURL(_ query: GalleryQuery, site: String, offset: Int? = nil,
                                       nextID: Int64? = nil, nextViews: Int64? = nil, now: Date = .now, restrictCategories: Set<Int>? = nil) throws -> URL {
         guard var components = URLComponents(string: site + "ajax/search") else { throw ContentError.invalidQuery }
@@ -237,7 +240,7 @@ actor DocumentCatalogSource {
             items.append(.init(name: nextViews == nil ? "next-id" : "next-views-id", value: String(nextID)))
             if let nextViews { items.append(.init(name: "next-views", value: String(nextViews))) }
         } else if let offset, offset > 0 {
-            guard offset <= 5000 else { throw ContentError.invalidQuery }
+            guard offset <= maximumOffset else { throw ContentError.invalidQuery }
             items.append(.init(name: "offset", value: String(offset)))
         }
         components.queryItems = items

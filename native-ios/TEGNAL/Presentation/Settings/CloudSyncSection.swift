@@ -445,6 +445,8 @@ private struct HoldToConfirmButton: View {
     let action: () -> Void
     @State private var progress: CGFloat = 0
     @State private var pressing = false
+    /// VoiceOver, Switch Control and Voice Control press the button rather than hold it: they confirm in an alert instead.
+    @State private var confirming = false
 
     var body: some View {
         Text(L10n.text(pressing ? "Keep Holding…" : title))
@@ -470,8 +472,12 @@ private struct HoldToConfirmButton: View {
             .sensoryFeedback(.impact(weight: .light), trigger: pressing) { _, new in new }
             .accessibilityElement()
             .accessibilityLabel(L10n.text(title))
-            .accessibilityHint(L10n.text("Touch and hold the button for %@ seconds. Letting go early cancels.", String(Int(duration))))
             .accessibilityAddTraits(.isButton)
+            .accessibilityAction { confirming = true }
             .accessibilityIdentifier("icloudOff.hold")
+            .alert(L10n.text(title), isPresented: $confirming) {
+                Button(L10n.text("Turn Off"), role: .destructive) { action() }
+                Button(L10n.text("Cancel"), role: .cancel) {}
+            }
     }
 }

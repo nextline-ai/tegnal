@@ -35,6 +35,13 @@ class BooruFeedLoader extends ChangeNotifier {
   bool get hasMore => _remaining.any((id) => !errors.containsKey(id));
 
   var _pages = <String, int>{};
+
+  /// The page the list starts on: 1, or the page a jump went to.
+  int get firstPage => _firstPage;
+  var _firstPage = 1;
+
+  /// The last page shown so far, of the server that has shown the most.
+  int get lastLoadedPage => _pages.values.fold(_firstPage, (last, page) => page > last ? page : last);
   var _pageFingerprints = <String, List<int>>{};
   var _remaining = <String>{};
   var _generation = 0;
@@ -102,6 +109,7 @@ class BooruFeedLoader extends ChangeNotifier {
     int? poolID,
     BooruSort sort = BooruSort.latest,
     required bool reset,
+    int startPage = 1,
     String? contentID,
     BooruLaunchPages? startup,
     bool useLaunchPage = false,
@@ -112,7 +120,11 @@ class BooruFeedLoader extends ChangeNotifier {
     final token = _generation;
     bool stale() => token != _generation || _cancelled == token;
     unsupportedSort = false;
-    final nextPages = reset ? <String, int>{} : {..._pages};
+    // `startPage` opens the list on that page: each server is asked for that page alone, with the
+    // page number its own pager sends. A pool pages on from where it starts.
+    final start = poolID == null ? (startPage < 1 ? 1 : startPage) : 1;
+    if (reset) _firstPage = start;
+    final nextPages = reset ? <String, int>{for (final server in servers) server.id: start - 1} : {..._pages};
     final nextFingerprints = reset ? <String, List<int>>{} : {..._pageFingerprints};
     final nextPosts = reset ? <BooruPost>[] : [...posts];
     final seen = nextPosts.map((post) => post.id).toSet();
@@ -134,7 +146,7 @@ class BooruFeedLoader extends ChangeNotifier {
             final BooruBatch batch;
             if (poolID != null) {
               batch = await source.poolPosts(server, poolID, page);
-            } else if (reset && useLaunchPage && startup != null) {
+            } else if (reset && useLaunchPage && start == 1 && startup != null) {
               batch = await startup.booruPage(server, query, sort, initialConsumer: true);
             } else {
               if (reset && startup != null) await startup.invalidateBooru(server, query, sort);
@@ -211,7 +223,7 @@ class BooruFeedLoader extends ChangeNotifier {
       didLoad = true;
       if (reset && useLaunchPage) {
         for (final server in servers) {
-          if (nextPages.containsKey(server.id)) startup?.didPublishBooru(server, query, sort);
+          if ((nextPages[server.id] ?? 0) > start - 1) startup?.didPublishBooru(server, query, sort);
         }
       }
     } finally {

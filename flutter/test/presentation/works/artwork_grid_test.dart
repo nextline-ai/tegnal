@@ -3,6 +3,8 @@
 // testAutomaticAndManualColumnsFollowContainerWidth measures WorkGridLayout, which arrives with the saved works.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/presentation/library/folders_view.dart' show FolderBentoFrame;
+import 'package:tegnal/presentation/video/video_library_view.dart' show VideoFolderCard;
 import 'package:tegnal/presentation/works/artwork_grid.dart';
 
 void main() {
@@ -131,5 +133,64 @@ void main() {
     expect((await size(65, titles: false, artists: false)).height, closeTo(65 / 0.72, 0.6));
     expect((await size(65, titles: false)).height, greaterThan(65 / 0.72));
     expect((await size(65, artists: false)).height, greaterThan(65 / 0.72));
+  });
+
+  // testFolderTilesAreSquareAtEveryWidth: Saved's folder tiles are squares in every mode, their
+  // names inside the square.
+  testWidgets('folder tiles are square at every width', (tester) async {
+    Future<Size> size(double width, Widget Function(ArtworkCellStyle style) tile) async {
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: tile(ArtworkCellStyle(width: width)),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.byType(AspectRatio).first);
+    }
+
+    for (final width in [120.0, 180.0, 240.0, 360.0]) {
+      final comics = await size(
+        width,
+        (style) => FolderBentoFrame(color: 0xFF0A84FF, title: 'Folder', count: 3, style: style, cell: (index, text) => FolderBentoFrame.emptyCell(style, text)),
+      );
+      expect(comics.height, closeTo(width, 1), reason: 'width $width');
+    }
+    // Image and video folders are drawn by the same frame.
+    final video = await size(200, (style) => VideoFolderCard(title: 'Travel', color: 0xFF34C759, items: const [], count: 0, style: style));
+    expect(video.height, closeTo(200, 1));
+    final server = await size(
+      200,
+      (style) => FolderBentoFrame(
+        color: 0xFFFFCC00,
+        title: 'Folder',
+        count: 3,
+        detail: 'Server',
+        style: style,
+        cell: (index, text) => FolderBentoFrame.emptyCell(style, text),
+      ),
+    );
+    expect(server.height, closeTo(200, 1));
+    expect(find.text('Server'), findsOneWidget, reason: 'the server takes the count’s place');
+  });
+
+  // testSavedGridGeometrySetsTheTileForEverythingOnTheTab: the folder grid sets the size of
+  // everything else on Saved, and keeps the tablet rule: wider tiles, not more phone-sized ones.
+  test('Saved grid geometry sets the tile for everything on the tab', () {
+    final phone = ArtworkGridGeometry.folders(width: 402, chosen: 0, accessibility: false, removesPadding: false);
+    expect(phone.count, 2);
+    expect(phone.folderTile.width, phone.folderTile.height);
+    expect(phone.folderTile.width, phone.cellWidth);
+    final pad = ArtworkGridGeometry.folders(width: 1032, chosen: 0, accessibility: false, removesPadding: false);
+    expect(pad.cellWidth, greaterThanOrEqualTo(240), reason: 'tablet folders keep their 240 pt minimum');
+    expect(pad.count, 3);
+    expect(pad.folderTile.width, pad.folderTile.height);
+    expect(ArtworkGridGeometry.folders(width: 1032, chosen: 0, regular: false, accessibility: false, removesPadding: false).count, 5);
+    final large = ArtworkGridGeometry.folders(width: 402, chosen: 3, accessibility: true, removesPadding: false);
+    expect(large.count, 1, reason: 'accessibility sizes show one tile a row');
   });
 }

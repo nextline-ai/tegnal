@@ -266,6 +266,10 @@ final class SiteFallbackContent: ContentProviding, WorkExtrasProviding, @uncheck
         try await primary.list(query, offset: offset, count: count)
     }
 
+    func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump {
+        await primary.pageJump(for: query, pageSize: pageSize)
+    }
+
     /// Ratings and comments come from the website the work was read from.
     private func extrasSource(for id: Int64) -> (any WorkExtrasProviding)? {
         let site = lock.withLock { serving[id] } ?? sites().active

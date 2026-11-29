@@ -655,6 +655,37 @@ final class UpdateBackupTests: XCTestCase {
         try close(memo, booru)
     }
 
+    func testViewerGesturesComeBackWithARestoreAndAnOlderBackupGivesTheDefaults() throws {
+        let setup = makeSetup()
+        let comics = UserDefaults(suiteName: setup.preferences[BackupEntry.standardPreferences]!)!
+        let images = UserDefaults(suiteName: setup.preferences[BackupEntry.booruPreferences]!)!
+        // A backup made before viewer gestures existed.
+        try makeLibrary(setup, works: [1])
+        let older: URL
+        do { let (memo, booru) = try openLibrary(setup); older = try manualBackup(setup, memo: memo, booru: booru); try close(memo, booru) }
+        ViewerGesture.hold.choose(.share, in: comics)
+        ViewerGesture.doubleTap.choose(.bookmark, in: comics)
+        ViewerGesture.twoFingerTap.choose(.folder, booru: true, in: images)
+        let backup: URL
+        do { let (memo, booru) = try openLibrary(setup); backup = try manualBackup(setup, memo: memo, booru: booru); try close(memo, booru) }
+        for gesture in ViewerGesture.allCases { gesture.choose(gesture.standard(), in: comics); gesture.choose(gesture.standard(booru: true), booru: true, in: images) }
+
+        var prepared = try UpdateBackup.prepareRestore(backup, setup: setup)
+        try UpdateBackup.stageRestore(prepared.folder, manifest: prepared.manifest, setup: setup)
+        XCTAssertEqual(UpdateBackup.runAtLaunch(setup).restored, true)
+        XCTAssertEqual(ViewerGesture.hold.action(in: comics), .share)
+        XCTAssertEqual(ViewerGesture.doubleTap.action(in: comics), .bookmark)
+        XCTAssertEqual(ViewerGesture.twoFingerTap.action(booru: true, in: images), .folder)
+
+        prepared = try UpdateBackup.prepareRestore(older, setup: setup)
+        try UpdateBackup.stageRestore(prepared.folder, manifest: prepared.manifest, setup: setup)
+        XCTAssertEqual(UpdateBackup.runAtLaunch(setup).restored, true)
+        for gesture in ViewerGesture.allCases {
+            XCTAssertEqual(gesture.action(in: comics), gesture.standard(), gesture.rawValue)
+            XCTAssertEqual(gesture.action(booru: true, in: images), gesture.standard(booru: true), gesture.rawValue)
+        }
+    }
+
     func testNewestSafetyAndManualBackupsSurviveLaterPasses() {
         // The protected update backups alone are over the limit.
         let items = [item("p1", .patch, day: 1, mb: 40), item("p2", .patch, day: 2, mb: 40), item("min3", .minor, day: 3, mb: 40),

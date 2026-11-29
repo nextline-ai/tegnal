@@ -30,8 +30,6 @@ public struct WorksGridView: View {
     @State private var workPendingMoveToNewFolder: Work?
     @State private var showNewFolderAlert = false
     @State private var toastMessage: String?
-    @State private var isSearchBarVisible = true
-    @State private var searchScroll = ScrollSearchVisibility()
     @State private var showJumpSheet = false
     @State private var pendingJump: Int64?
     @State private var composingFolder = false
@@ -56,10 +54,10 @@ public struct WorksGridView: View {
 
     public var body: some View {
         ScrollViewReader { proxy in
-        ZStack(alignment: .top) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: 56).id("works.top")
+        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "works.search") {
+            EmptyView()
+        } content: {
+                    Color.clear.frame(height: 0).id("works.top")
 
                     if categories.count > 1 || !category.isEmpty {
                         HStack { categoryMenu; Spacer(minLength: 0) }.padding(.horizontal, 16).padding(.bottom, 8)
@@ -91,8 +89,11 @@ public struct WorksGridView: View {
                                         } else { open(work) }
                                     }
                                     .overlay(alignment: .topTrailing) {
-                                        if selecting { Image(systemName: selection.contains(work.galleryId) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false) }
+                                        if selecting { Image(systemName: selection.contains(work.galleryId) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false).accessibilityHidden(true) }
                                     }
+                                    // The card is pressed like a button; while selecting, it says whether it is chosen.
+                                    .accessibilityAddTraits(selecting && selection.contains(work.galleryId) ? [.isButton, .isSelected] : .isButton)
+                                    .accessibilityActions { workAccessibilityActions(for: work) }
                                     .contextMenu {
                                         workContextMenu(for: work)
                                     } preview: {
@@ -102,19 +103,8 @@ public struct WorksGridView: View {
                             }
                         }
                     }
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .trackScrollGeometry { oldY, newY in
-                handleScrollGeometry(oldY: oldY, newY: newY)
-            }
-
-            standardSearchBar
-                .offset(y: isSearchBarVisible ? 0 : -60)
-                .opacity(isSearchBarVisible ? 1 : 0)
-                .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
         }
-        .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
+        .scrollDismissesKeyboard(.interactively)
         .onChange(of: category) { applyCategory() }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -197,13 +187,9 @@ public struct WorksGridView: View {
                     } label: { Image(systemName: "arrow.up.arrow.down") }
                     .frame(height: 32)
                     .disabled(works.isEmpty).accessibilityLabel(L10n.text("Quick Jump")).accessibilityIdentifier("works.jump")
-                    Button {
-                        showAddSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .frame(height: 32)
-                    .accessibilityIdentifier("works.add")
+                    // The site menu ends the bar here as on every library screen; adding a work by
+                    // its number is in it, as on Saved.
+                    ComicSiteMenu(addWork: { showAddSheet = true })
                     }
                 }
             }
@@ -362,6 +348,7 @@ public struct WorksGridView: View {
 
     private func showToast(_ message: String) {
         toastMessage = message
+        AccessibilityNotification.Announcement(message).post()
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if toastMessage == message {
@@ -414,6 +401,18 @@ public struct WorksGridView: View {
         guard work.thumbStatus == "ready", let path = work.thumbPath else { return nil }
         return LocalThumbnailCache.shared.image(forPath: path) ?? UIImage(contentsOfFile: path)
     }
+    /// The hold menu's commands, for VoiceOver's Actions and Voice Control. A folder is chosen in the menu itself.
+    @ViewBuilder private func workAccessibilityActions(for work: Work) -> some View {
+        if env.readingQueue.contains(work.galleryId) {
+            Button(L10n.text("Remove from Up Next")) { env.readingQueue.remove(work.galleryId) }
+        } else {
+            Button(L10n.text("Add to Up Next")) { _ = env.readingQueue.add(ReadingQueueItem(work: work), cover: Self.cover(of: work)) }
+        }
+        Button(L10n.text("Work Details")) { selectedDetailGalleryId = work.galleryId }
+        Button(L10n.text("Find works with a similar art style")) { similarity = .init(work: work) }
+        Button(L10n.text("Delete")) { workPendingDelete = work }
+    }
+
     @ViewBuilder
     private func workContextMenu(for work: Work) -> some View {
         if env.readingQueue.contains(work.galleryId) {
@@ -467,16 +466,6 @@ public struct WorksGridView: View {
             workPendingDelete = work
         } label: {
             Label(L10n.text("Delete"), systemImage: "trash")
-        }
-    }
-
-    private var standardSearchBar: some View {
-        ScrollSearchBar(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "works.search")
-    }
-
-    private func handleScrollGeometry(oldY: CGFloat, newY: CGFloat) {
-        if let visible = searchScroll.update(oldY: oldY, newY: newY, focused: isSearchFocused) {
-            isSearchBarVisible = visible
         }
     }
 
@@ -538,6 +527,224 @@ final class ScrollSearchVisibility {
     }
 }
 
+/// Where the shared search field sits in a list, and when it tucks itself away.
+enum SearchFieldPlacement {
+    /// The field's full height in the list: the capsule and its margins.
+    static let height: CGFloat = 56
+
+    /// Where a list resting near its top settles: shown when pulled down past half the field, tucked
+    /// away otherwise. Nil once the list rests below the field, or with the field fully in view or out.
+    /// `revealed` is how much of the field shows above the content.
+    static func settle(revealed: CGFloat) -> Bool? {
+        guard revealed > 0.5, revealed < height - 0.5 else { return nil }
+        return revealed >= height / 2
+    }
+
+    /// Whether a list that has just appeared or grown should tuck the field away: only while nobody
+    /// has used the list or the field yet, nothing is typed, and the field still shows.
+    static func tucksAway(settled: Bool, focused: Bool, text: String, revealed: CGFloat) -> Bool {
+        !settled && !focused && text.isEmpty && revealed > 0.5
+    }
+
+    /// How opaque the field is while partly revealed: clear once a third of it is under the bar.
+    static func opacity(revealed: CGFloat) -> Double {
+        Double(min(1, max(0, (3 * revealed - height) / (2 * height))))
+    }
+}
+
+/// Every viewing-mode list's search field, in all three modes: it sits above the content, out of
+/// sight until the list is pulled down at its top, and scrolls away with the content, as the system's
+/// search field does. What it offers under itself while it has focus differs by screen; the field
+/// and how it shows does not.
+struct SearchScrollView<Content: View, Panel: View>: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+    let prompt: String
+    let identifier: String
+    /// A list that cannot be searched shows its content alone.
+    var showsField = true
+    var submit: () -> Void = {}
+    /// Shown under the field while it has focus, such as search history or suggestions.
+    @ViewBuilder var panel: () -> Panel
+    @ViewBuilder var content: () -> Content
+
+    /// Read on every frame of a scroll, so kept out of SwiftUI's state: the content is not redrawn as it moves.
+    @State private var tracker = SearchFieldTracker()
+    private let space = "search.scroll"
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    if showsField {
+                        SearchFieldFade(tracker: tracker, focused: focused.wrappedValue) {
+                            ScrollSearchBar(text: $text, focused: focused, prompt: prompt, identifier: identifier, submit: submit)
+                        }
+                        .id(SearchScrollAnchor.field)
+                    }
+                    Color.clear.frame(height: 0).id(SearchScrollAnchor.content)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(space)).minY } action: { [tracker] in tracker.revealed = $0 }
+                    VStack(spacing: 0) { content() }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in tuckAway(proxy) }
+                }
+            }
+            .coordinateSpace(name: space)
+            .modifier(SearchFieldSettling(tracker: tracker, enabled: showsField) { show in
+                tracker.settled = true
+                withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(show ? SearchScrollAnchor.field : SearchScrollAnchor.content, anchor: .top) }
+            } interacted: { [tracker] in tracker.settled = true })
+            .overlay(alignment: .top) {
+                if showsField { panel().padding(.top, SearchFieldPlacement.height) }
+            }
+            .onAppear { tuckAway(proxy) }
+            .onChange(of: focused.wrappedValue) { _, isFocused in
+                guard isFocused, showsField else { return }
+                tracker.settled = true
+                withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(SearchScrollAnchor.field, anchor: .top) }
+            }
+        }
+    }
+
+    private func tuckAway(_ proxy: ScrollViewProxy) {
+        guard showsField, SearchFieldPlacement.tucksAway(settled: tracker.settled, focused: focused.wrappedValue, text: text, revealed: tracker.revealed) else { return }
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { proxy.scrollTo(SearchScrollAnchor.content, anchor: .top) }
+        // Once tucked away, it stays where the person leaves it.
+        Task { @MainActor [tracker] in if tracker.revealed <= 0.5 { tracker.settled = true } }
+    }
+}
+
+private enum SearchScrollAnchor: Hashable { case field, content }
+
+/// Only the field itself reads `revealed` while drawing, so a scroll redraws the field alone.
+@Observable private final class SearchFieldTracker {
+    /// How much of the field shows above the content.
+    var revealed: CGFloat = SearchFieldPlacement.height
+    /// Set once the list has been used, so the field never tucks itself away under the person's finger.
+    @ObservationIgnored var settled = false
+}
+
+/// The field fades as it slides under the bar, so a tucked-away field never shows through it.
+private struct SearchFieldFade<Field: View>: View {
+    let tracker: SearchFieldTracker
+    let focused: Bool
+    @ViewBuilder let field: () -> Field
+    var body: some View {
+        let opacity = focused ? 1 : SearchFieldPlacement.opacity(revealed: tracker.revealed)
+        // Still reachable by VoiceOver, which scrolls it into view.
+        field().opacity(opacity)
+    }
+}
+
+/// After a scroll comes to rest near the top, the field shows fully or tucks away, never half.
+private struct SearchFieldSettling: ViewModifier {
+    let tracker: SearchFieldTracker
+    let enabled: Bool
+    let settle: (Bool) -> Void
+    let interacted: () -> Void
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), enabled {
+            content.onScrollPhaseChange { _, phase in
+                if phase == .interacting { interacted() }
+                if phase == .idle, let show = SearchFieldPlacement.settle(revealed: tracker.revealed) { settle(show) }
+            }
+        } else { content }
+    }
+}
+
+/// Explore's Quick Jump in every mode, before the site menu: back to the top, or straight to a page
+/// the way the website's own pager goes there. A website that pages its list by a cursor says so.
+struct ExploreJumpMenu: View {
+    let jump: PageJump
+    /// The page the list starts on.
+    let firstPage: Int
+    let identifier: String
+    let top: () -> Void
+    let choosePage: () -> Void
+    let first: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line", action: top)
+            if jump.isAvailable {
+                Button(L10n.text("Go to Page…"), systemImage: "number", action: choosePage)
+                    .accessibilityIdentifier(identifier + ".page")
+                if firstPage > 1 {
+                    Button(L10n.text("First Page"), systemImage: "arrow.uturn.backward", action: first)
+                        .accessibilityIdentifier(identifier + ".first")
+                }
+            } else {
+                Button {} label: {
+                    Text(L10n.text("Go to Page…"))
+                    Text(L10n.text("This website doesn't number the pages of this list."))
+                }.disabled(true)
+            }
+        } label: { Image(systemName: "arrow.up.arrow.down") }
+        .frame(height: 32)
+        .accessibilityLabel(L10n.text("Quick Jump"))
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Above a list opened past its first page: the page it starts on, and the way back.
+struct ExplorePageHeader: View {
+    let page: Int
+    let identifier: String
+    let previous: () -> Void
+    let first: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: previous) { Label(L10n.text("Previous Page"), systemImage: "chevron.backward").labelStyle(.iconOnly).frame(width: 40, height: 40) }
+                .accessibilityIdentifier(identifier + ".previous")
+            Spacer(minLength: 0)
+            Text(L10n.text("Page %@", page.formatted())).font(.subheadline.weight(.semibold)).monospacedDigit()
+                .accessibilityIdentifier(identifier)
+            Spacer(minLength: 0)
+            Button(L10n.text("First Page"), action: first).font(.subheadline)
+                .padding(.horizontal, 12).frame(minHeight: 40)
+                .accessibilityIdentifier(identifier + ".first")
+        }
+        .padding(.horizontal, 4)
+        .background(.quaternary.opacity(0.5), in: Capsule())
+    }
+}
+
+extension View {
+    /// Asks which page to go to, as the reader asks.
+    func pageJumpPrompt(isPresented: Binding<Bool>, jump: PageJump, suggested: Int, go: @escaping (Int) -> Void) -> some View {
+        modifier(PageJumpPrompt(isPresented: isPresented, jump: jump, suggested: suggested, go: go))
+    }
+}
+
+private struct PageJumpPrompt: ViewModifier {
+    @Binding var isPresented: Bool
+    let jump: PageJump
+    let suggested: Int
+    let go: (Int) -> Void
+    @State private var text = ""
+    /// Shown only once the field holds the suggested page, which an alert reads as it opens.
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert(L10n.text("Go to Page"), isPresented: Binding(get: { shown }, set: { shown = $0; if !$0 { isPresented = false } })) {
+                TextField(L10n.text("Page Number"), text: $text).keyboardType(.numberPad)
+                    .accessibilityIdentifier("pageJump.field")
+                Button(L10n.text("Go")) {
+                    if let typed = Int(text.trimmingCharacters(in: .whitespaces)), let page = jump.page(typed) { go(page) }
+                }.accessibilityIdentifier("pageJump.go")
+                Button(L10n.text("Cancel"), role: .cancel) {}
+            } message: {
+                Text(jump.lastPage.map { L10n.text("Enter a page from 1 to %@.", $0.formatted()) } ?? L10n.text("Enter a page number."))
+            }
+            .onChange(of: isPresented) { _, asked in
+                if asked { text = String(jump.page(suggested) ?? 1) }
+                shown = asked
+            }
+    }
+}
+
 /// Shared by library and Explore so scrolling and search appearance stay consistent.
 struct ScrollSearchBar: View {
     @Binding var text: String
@@ -545,11 +752,14 @@ struct ScrollSearchBar: View {
     let prompt: String
     let identifier: String
     var submit: () -> Void = {}
+    /// Grows with the text size, to a point: past it the field would no longer fit the bar it scrolls under.
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 16
     var body: some View {
+        let size = min(fontSize, 28)
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").font(.system(size: size, weight: .medium)).foregroundStyle(.secondary).accessibilityHidden(true)
             TextField(prompt, text: $text)
-                .font(.system(size: 16)).textFieldStyle(.plain)
+                .font(.system(size: size)).textFieldStyle(.plain)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .focused(focused).submitLabel(.search).onSubmit(submit)
                 .accessibilityIdentifier(identifier)
@@ -558,8 +768,10 @@ struct ScrollSearchBar: View {
             } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 32, height: 40).contentShape(Rectangle()) }
                 .buttonStyle(.plain).opacity((focused.wrappedValue || !text.isEmpty) ? 1 : 0)
                 .accessibilityLabel(L10n.text("Clear Search"))
+                // Invisible until there is something to clear, and then only for VoiceOver too.
+                .accessibilityHidden(!(focused.wrappedValue || !text.isEmpty))
         }
-        .padding(.horizontal, 14).frame(height: 44).glassCapsule(isInteractive: true)
+        .padding(.horizontal, 14).frame(minHeight: 44).glassCapsule(isInteractive: true)
         .padding(.horizontal, 16).padding(.vertical, 6)
     }
 }

@@ -366,7 +366,12 @@ void main() {
       await tester.tap(key('booru.prompt'));
       await tester.pumpAndSettle();
       await tester.tap(key('lab.shop.buy.feature.prompt-analyzer'));
-      await tester.pump(const Duration(seconds: 1));
+      // The unboxing ceremony takes its time (its rays keep turning, so the screen never settles), then says where it works.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 2));
+      expect(key('lab.scope.images'), findsOneWidget, reason: 'The prompt analyzer says it is for image mode');
+      await tester.tap(key('lab.obtain.continue'));
       await tester.pumpAndSettle();
       expect(lab.unlocked(LabFeature.promptAnalyzer), isTrue);
       expect(lab.balance, 800);

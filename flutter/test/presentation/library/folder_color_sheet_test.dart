@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/content/fixture_content_source.dart';
 import 'package:tegnal/core/downloads/download_store.dart';
 import 'package:tegnal/core/storage/folder_palette.dart';
+import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/presentation/design/app_sheet.dart';
 import 'package:tegnal/presentation/library/folder_color_sheet.dart';
 import 'package:tegnal/presentation/settings/download_location_view.dart';
@@ -44,23 +45,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Reading color'), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp(r'^Color \d+$')), findsNWidgets(13));
+    expect(find.bySemanticsLabel(RegExp(FolderPalette.names.map((name) => '^${RegExp.escape(L10n.text(name))}\$').join('|'))), findsNWidgets(13));
     for (final color in FolderPalette.colors) {
       expect(find.byKey(ValueKey(color)), findsOneWidget);
     }
-    expect(tester.getSemantics(find.bySemanticsLabel('Color 1')), isSemantics(isSelected: true));
+    expect(tester.getSemantics(find.bySemanticsLabel(L10n.text('color.red'))), isSemantics(isSelected: true));
 
     // The folder's own color does nothing; another recolors it and takes the mark.
-    await tester.tap(find.bySemanticsLabel('Color 1'));
+    await tester.tap(find.bySemanticsLabel(L10n.text('color.red')));
     await tester.pumpAndSettle();
     expect(picked, isEmpty);
-    await tester.tap(find.bySemanticsLabel('Color 2'));
+    await tester.tap(find.bySemanticsLabel(L10n.text('color.orange')));
     await tester.pumpAndSettle();
     expect(picked, [FolderPalette.orange]);
     expect(find.byKey(ValueKey('preview-${FolderPalette.orange}')), findsOneWidget);
-    expect(tester.getSemantics(find.bySemanticsLabel('Color 2')), isSemantics(isSelected: true));
-    expect(tester.getSemantics(find.bySemanticsLabel('Color 1')), isSemantics(isSelected: false));
-    expect(find.bySemanticsLabel(RegExp(r'^Color \d+$')), findsNWidgets(13), reason: 'every color stays');
+    expect(tester.getSemantics(find.bySemanticsLabel(L10n.text('color.orange'))), isSemantics(isSelected: true));
+    expect(tester.getSemantics(find.bySemanticsLabel(L10n.text('color.red'))), isSemantics(isSelected: false));
+    expect(find.bySemanticsLabel(RegExp(FolderPalette.names.map((name) => '^${RegExp.escape(L10n.text(name))}\$').join('|'))), findsNWidgets(13), reason: 'every color stays');
   });
 
   testWidgets('the download location page lists the device folder and offers a move', (tester) async {

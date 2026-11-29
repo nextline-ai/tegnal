@@ -3,6 +3,7 @@ import '../../core/addons/addon_models.dart';
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
 import '../../core/content/site_fallback_content.dart';
@@ -11,6 +12,7 @@ import '../../core/content/gallery_content.dart';
 import '../../core/storage/folder_rules.dart';
 import '../../core/support/l10n.dart';
 import '../../domain/models.dart';
+import '../content/explore_view.dart' show ComicSiteMenu;
 import '../content/gallery_preview_models.dart';
 import '../design/context_menu.dart';
 import '../design/symbols.dart';
@@ -49,12 +51,9 @@ class _WorksGridViewState extends State<WorksGridView> {
   late final _search = TextEditingController(text: widget.search ?? '');
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
-  final _visibility = ScrollSearchVisibility();
   final _keys = <int, GlobalKey>{};
   StreamSubscription<int>? _changes;
   Timer? _debounce;
-  double _lastOffset = 0;
-  bool _searchVisible = true;
 
   List<Work> _scopeWorks = [];
   List<Work> _works = [];
@@ -73,10 +72,6 @@ class _WorksGridViewState extends State<WorksGridView> {
     _changes = widget.routes.database.changes.listen((_) => _reload());
     widget.routes.changes.addListener(_reload);
     _search.addListener(_searchChanged);
-    _searchFocus.addListener(() {
-      if (_searchFocus.hasFocus && !_searchVisible) setState(() => _searchVisible = true);
-    });
-    _scroll.addListener(_scrolled);
   }
 
   @override
@@ -120,13 +115,6 @@ class _WorksGridViewState extends State<WorksGridView> {
     _categories = [for (final entry in counts.entries) (key: entry.key, count: entry.value)]
       ..sort((a, b) => a.count != b.count ? b.count.compareTo(a.count) : a.key.compareTo(b.key));
     _works = _category.isEmpty ? _scopeWorks : _scopeWorks.where((work) => GalleryCategory.key(work.type ?? '') == _category).toList();
-  }
-
-  void _scrolled() {
-    final offset = _scroll.offset;
-    final visible = _visibility.update(oldY: _lastOffset, newY: offset, focused: _searchFocus.hasFocus);
-    _lastOffset = offset;
-    if (visible != null && visible != _searchVisible) setState(() => _searchVisible = visible);
   }
 
   void _open(Work work) {
@@ -253,6 +241,31 @@ class _WorksGridViewState extends State<WorksGridView> {
     }
   }
 
+  /// The hold menu's choices TalkBack offers on a card: Up Next, details, moving (through the menu, which lists the
+  /// folders) and delete.
+  Map<CustomSemanticsAction, VoidCallback> _workActions(BuildContext cardContext, Work work) {
+    final id = work.galleryId;
+    final queue = ReadingQueueScope.read(context);
+    return {
+      if (queue != null && queue.contains(id)) CustomSemanticsAction(label: L10n.text('Remove from Up Next')): () => queue.remove(id),
+      if (queue != null && !queue.contains(id))
+        CustomSemanticsAction(label: L10n.text('Add to Up Next')): () => queue.add(
+          ReadingQueueItem.fromGallery(
+            id: id,
+            title: work.hasTitle ? work.title : null,
+            artists: work.artists,
+            language: work.language,
+            type: work.type,
+            site: work.site,
+            pages: work.pageCount,
+          ),
+        ),
+      CustomSemanticsAction(label: L10n.text('Work Details')): () => widget.routes.openDetails(context, id),
+      CustomSemanticsAction(label: L10n.text('Move to Another Folder')): () => _workMenu(cardContext, work),
+      CustomSemanticsAction(label: L10n.text('Delete')): () => _confirmDelete(work),
+    };
+  }
+
   void _workMenu(BuildContext cardContext, Work work) {
     final id = work.galleryId;
     showContextMenu(
@@ -331,11 +344,7 @@ class _WorksGridViewState extends State<WorksGridView> {
       buttonContext,
       anchor: anchorOf(buttonContext),
       actions: [
-        ContextMenuAction(
-          title: L10n.text('Jump to Top'),
-          icon: CupertinoIcons.arrow_up_to_line,
-          onSelected: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut),
-        ),
+        ContextMenuAction(title: L10n.text('Jump to Top'), icon: CupertinoIcons.arrow_up_to_line, onSelected: () => SearchScrollView.scrollToContent(_scroll)),
         ContextMenuAction(
           title: L10n.text('Jump to Bottom'),
           icon: CupertinoIcons.arrow_down_to_line,
@@ -416,7 +425,9 @@ class _WorksGridViewState extends State<WorksGridView> {
             onPressed: _works.isEmpty ? null : () => _jumpMenu(context),
           ),
         ),
-        ToolbarIconButton(label: L10n.text('Add Work Number'), icon: CupertinoIcons.plus, size: 24, onPressed: () => widget.routes.addWork(context)),
+        // The site menu ends the bar here as on every library screen; adding a work by its number
+        // is in it, as on Saved.
+        ComicSiteMenu(content: widget.routes.content, grouped: true, addWork: () => widget.routes.addWork(context)),
       ],
     );
   }
@@ -453,11 +464,13 @@ class _WorksGridViewState extends State<WorksGridView> {
       child: Stack(
         children: [
           Positioned.fill(
-            child: CustomScrollView(
+            child: SearchScrollView(
               controller: _scroll,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              top: barBottom,
+              text: _search,
+              focusNode: _searchFocus,
+              prompt: L10n.text('Search works'),
               slivers: [
-                SliverToBoxAdapter(child: SizedBox(height: barBottom + 56)),
                 if (_categories.length > 1 || _category.isNotEmpty)
                   SliverPadding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -493,20 +506,29 @@ class _WorksGridViewState extends State<WorksGridView> {
                       final key = _keys.putIfAbsent(work.galleryId, GlobalKey.new);
                       return Builder(
                         key: key,
-                        builder: (cardContext) => GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _open(work),
-                          onLongPress: _selecting ? null : () => _workMenu(cardContext, work),
-                          child: Stack(
-                            children: [
-                              WorkCard(work: work, style: style),
-                              if (_selecting)
-                                Positioned(
-                                  top: style.inset(10),
-                                  right: style.inset(10),
-                                  child: SelectionMark(selected: _selection.contains(work.galleryId), size: style.fontSize(22, minimum: 12)),
-                                ),
-                            ],
+                        builder: (cardContext) => MergeSemantics(
+                          // One element per work: its card's words, a button, chosen or not while selecting, and the
+                          // hold menu's main choices as actions.
+                          child: Semantics(
+                            button: true,
+                            selected: _selecting ? _selection.contains(work.galleryId) : null,
+                            customSemanticsActions: _selecting ? null : _workActions(cardContext, work),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _open(work),
+                              onLongPress: _selecting ? null : () => _workMenu(cardContext, work),
+                              child: Stack(
+                                children: [
+                                  WorkCard(work: work, style: style),
+                                  if (_selecting)
+                                    Positioned(
+                                      top: style.inset(10),
+                                      right: style.inset(10),
+                                      child: SelectionMark(selected: _selection.contains(work.galleryId), size: style.fontSize(22, minimum: 12)),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       );
@@ -514,24 +536,6 @@ class _WorksGridViewState extends State<WorksGridView> {
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: tabBarClearance(context))),
               ],
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: barBottom,
-            child: AnimatedSlide(
-              offset: Offset(0, _searchVisible ? 0 : -60 / 56),
-              duration: Duration(milliseconds: _searchVisible ? 350 : 320),
-              curve: _searchVisible ? Curves.easeOutBack : Curves.easeInOut,
-              child: AnimatedOpacity(
-                opacity: _searchVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 250),
-                child: IgnorePointer(
-                  ignoring: !_searchVisible,
-                  child: ScrollSearchBar(controller: _search, focusNode: _searchFocus, prompt: L10n.text('Search works')),
-                ),
-              ),
             ),
           ),
           Positioned(

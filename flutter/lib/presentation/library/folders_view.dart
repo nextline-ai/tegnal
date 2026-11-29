@@ -16,6 +16,7 @@ import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import '../settings/recent_works_page.dart';
 import '../works/artwork_grid.dart';
+import '../works/search_controls.dart';
 import 'folder_name_prompt.dart';
 import 'library_routes.dart';
 import 'local_thumbnail.dart';
@@ -34,6 +35,7 @@ class FoldersView extends StatefulWidget {
 class _FoldersViewState extends State<FoldersView> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
+  final _scroll = ScrollController();
   List<Folder> _folders = [];
   Map<int, List<Work>> _previews = {};
 
@@ -66,6 +68,7 @@ class _FoldersViewState extends State<FoldersView> {
     widget.routes.changes.removeListener(_reload);
     _search.dispose();
     _searchFocus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -216,20 +219,14 @@ class _FoldersViewState extends State<FoldersView> {
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => _searchFocus.unfocus(),
-              child: CustomScrollView(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              child: SearchScrollView(
+                controller: _scroll,
+                top: top,
+                text: _search,
+                focusNode: _searchFocus,
+                prompt: L10n.text('Search saved works'),
+                onSubmitted: _submitSearch,
                 slivers: [
-                  SliverPadding(
-                    padding: EdgeInsets.only(top: top),
-                    sliver: SliverToBoxAdapter(
-                      child: LibrarySearchField(
-                        controller: _search,
-                        focusNode: _searchFocus,
-                        prompt: L10n.text('Search saved works'),
-                        onSubmitted: _submitSearch,
-                      ),
-                    ),
-                  ),
                   if (_folders.isEmpty && !_showsRecents)
                     SliverToBoxAdapter(
                       child: Padding(
@@ -246,7 +243,6 @@ class _FoldersViewState extends State<FoldersView> {
                       folders: true,
                       itemCount: _folders.length + (_showsRecents ? 1 : 0),
                       preferences: widget.routes.folderGrid,
-                      topMarginScale: 26 / 16,
                       itemBuilder: (context, index, style) {
                         final recents = _recents;
                         if (_showsRecents && recents != null) {
@@ -391,7 +387,8 @@ class RecentWorksFolderCard extends StatelessWidget {
   }
 }
 
-/// The comics folder card's frame: a 2×2 preview above the caption, on the folder's color.
+/// The folder card of every library: a square tile, a 2×2 preview above the caption, on the
+/// folder's color.
 class FolderBentoFrame extends StatelessWidget {
   const FolderBentoFrame({
     super.key,
@@ -401,11 +398,15 @@ class FolderBentoFrame extends StatelessWidget {
     required this.count,
     required this.style,
     required this.cell,
+    this.detail,
     this.isGlobal = false,
   });
   final int color;
   final String title;
   final bool isSmart;
+
+  /// Shown in the count's place: the server an image folder belongs to, when several are chosen.
+  final String? detail;
 
   /// A folder shown under every website, marked with the globe image mode's global folders wear.
   final bool isGlobal;
@@ -467,41 +468,43 @@ class FolderBentoFrame extends StatelessWidget {
     final text = textColor(color);
     return Semantics(
       button: true,
-      label: '$title${isSmart ? ' ${L10n.text('Smart Folder')}' : ''}, $count',
+      label: '$title${isSmart ? ' ${L10n.text('Smart Folder')}' : ''}${isGlobal ? ', ${L10n.text('Global Folder')}' : ''}, ${detail ?? count}',
       excludeSemantics: true,
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: Color(color),
-          shape: shape,
-          shadows: [BoxShadow(color: const Color(0x1A000000), blurRadius: style.inset(8) * 2, offset: Offset(0, style.inset(3)))],
-        ),
-        child: ClipRSuperellipse(
-          borderRadius: radius,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AspectRatio(
-                aspectRatio: 1.25,
-                child: Padding(
-                  padding: EdgeInsets.all(style.inset(6)),
-                  child: Column(
-                    children: [
-                      for (final row in [0, 2]) ...[
-                        if (row > 0) SizedBox(height: inset),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              for (final index in [row, row + 1]) ...[if (index > row) SizedBox(width: inset), Expanded(child: cell(index, text))],
-                            ],
+      child: AspectRatio(
+        // A square tile, the preview taking what the caption leaves of it.
+        aspectRatio: 1,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: Color(color),
+            shape: shape,
+            shadows: [BoxShadow(color: const Color(0x1A000000), blurRadius: style.inset(8) * 2, offset: Offset(0, style.inset(3)))],
+          ),
+          child: ClipRSuperellipse(
+            borderRadius: radius,
+            child: Column(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.all(style.inset(6)),
+                    child: Column(
+                      children: [
+                        for (final row in [0, 2]) ...[
+                          if (row > 0) SizedBox(height: inset),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                for (final index in [row, row + 1]) ...[if (index > row) SizedBox(width: inset), Expanded(child: cell(index, text))],
+                              ],
+                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-              FolderCardCaption(title: title, isSmart: isSmart, count: count, color: text, style: style, isGlobal: isGlobal),
-            ],
+                FolderCardCaption(title: title, isSmart: isSmart, count: count, color: text, style: style, detail: detail, isGlobal: isGlobal),
+              ],
+            ),
           ),
         ),
       ),

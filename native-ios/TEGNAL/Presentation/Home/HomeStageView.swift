@@ -283,7 +283,8 @@ import UIKit
         CATransaction.begin(); CATransaction.setDisableActions(true)
         // On the way back the dust and the stars pass the other way.
         drift.setAffineTransform(CGAffineTransform(scaleX: 1, y: returning ? -1 : 1))
-        drift.birthRate = 1
+        // With motion reduced the places fade into each other, and nothing drifts past.
+        drift.birthRate = UIAccessibility.isReduceMotionEnabled ? 0 : 1
         drift.beginTime = CACurrentMediaTime() - 3
         CATransaction.commit()
     }

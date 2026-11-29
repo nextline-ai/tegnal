@@ -23,8 +23,12 @@ struct HomeRootView: View {
 /// The few words laid over the scene: where each pull leads, the music switch, and the way back.
 private struct HomeChrome: View {
     let stage: HomeStage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @State private var breathing = false
     @State private var showsWayBack = false
+    @ScaledMetric(relativeTo: .subheadline) private var noticeSize = 14
 
     var body: some View {
         ZStack {
@@ -49,7 +53,7 @@ private struct HomeChrome: View {
                 Spacer(minLength: 0)
                 if stage.pull > 0, rising { pulling(rising: true).padding(.bottom, 104) }
                 else if showsWayBack, !stage.coversScreen, stage.pull == 0 {
-                    notice(rising ? "Swipe up from the bottom bar to return to the start" : "Pull down from the top to return to the start", symbol: rising ? "arrow.up" : "arrow.down")
+                    notice(wayBackKey(rising: rising), symbol: rising ? "arrow.up" : "arrow.down")
                         .padding(.bottom, rising ? 104 : 92)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -62,6 +66,12 @@ private struct HomeChrome: View {
             // The way back is told the first few times a place is reached.
             guard !covered, stage.place != .home, stage.takeReturnHint() else { return }
             withAnimation(.snappy) { showsWayBack = true }
+            // The notice passes on its own; VoiceOver hears it once, in words that name a button rather than a swipe.
+            if voiceOver {
+                var words = AttributedString(L10n.text(wayBackKey(rising: stage.place == .study)))
+                words.accessibilitySpeechAnnouncementPriority = .low
+                AccessibilityNotification.Announcement(words).post()
+            }
             Task {
                 try? await Task.sleep(for: .seconds(4))
                 withAnimation(.easeOut(duration: 0.5)) { showsWayBack = false }
@@ -76,7 +86,7 @@ private struct HomeChrome: View {
             VStack(spacing: 5) {
                 if !study { arrow("chevron.compact.up", rising: true) }
                 Text(L10n.text(study ? "Learning Mode" : "Viewing Mode"))
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .font(.system(.footnote, design: .rounded, weight: .semibold))
                     .tracking(2.5)
                 if study { arrow("chevron.compact.down", rising: false) }
             }
@@ -87,15 +97,17 @@ private struct HomeChrome: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(study ? "home.study" : "home.library")
-        .accessibilityHint(L10n.text(study ? "Swipe down anywhere to open." : "Swipe up anywhere to open."))
+        // VoiceOver and Switch Control open it with the button itself; the swipe is for a finger on the scene.
+        .accessibilityHint(voiceOver || switchControl ? "" : L10n.text(study ? "Swipe down anywhere to open." : "Swipe up anywhere to open."))
     }
 
     private func arrow(_ symbol: String, rising: Bool) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 26, weight: .light))
-            .offset(y: breathing ? (rising ? -5 : 5) : 0)
-            .opacity(breathing ? 1 : 0.55)
-            .animation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true), value: breathing)
+            // With motion reduced the arrow rests where it is fully shown, rather than breathing for ever.
+            .offset(y: breathing && !reduceMotion ? (rising ? -5 : 5) : 0)
+            .opacity(breathing || reduceMotion ? 1 : 0.55)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 1.5).repeatForever(autoreverses: true), value: breathing)
             .accessibilityHidden(true)
     }
 
@@ -120,12 +132,20 @@ private struct HomeChrome: View {
         .buttonStyle(.plain)
         .padding(.trailing, 10).padding(.top, 4)
         .accessibilityLabel(L10n.text(stage.muted ? "Turn Music On" : "Turn Music Off"))
+        .accessibilityShowsLargeContentViewer()
         .accessibilityIdentifier("home.music")
+    }
+
+    /// Told the first few times a place is reached. With VoiceOver or Switch Control the way back is a button, so it names that.
+    private func wayBackKey(rising: Bool) -> String {
+        if voiceOver || switchControl { return rising ? "home.wayBack.learning.button" : "home.wayBack.viewing.button" }
+        return rising ? "Swipe up from the bottom bar to return to the start" : "Pull down from the top to return to the start"
     }
 
     private func notice(_ key: String, symbol: String) -> some View {
         Label(L10n.text(key), systemImage: symbol)
-            .font(.system(size: 14, weight: .semibold, design: .rounded))
+            .font(.system(size: noticeSize, weight: .semibold, design: .rounded))
+            .multilineTextAlignment(.center)
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.vertical, 10)
             .background(.black.opacity(0.55), in: Capsule())

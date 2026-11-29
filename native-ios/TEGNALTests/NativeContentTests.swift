@@ -487,6 +487,85 @@ final class NativeContentTests: XCTestCase {
     }
 }
 
+/// Explore's page jump and the shared search field of every viewing-mode list.
+extension NativeContentTests {
+    /// Comics page jumps per kind of website, known by structure: only where a page costs one request.
+    func testPageJumpIsOfferedOnlyWhereAPageCostsOneRequest() {
+        let plain = GalleryQuery(language: "korean")
+        let merged = GalleryQuery(language: "korean", allowsLanguageExceptions: true)
+        XCTAssertEqual(PageJump.comics(backend: .indexed, query: plain, pageSize: 24), .numbered(lastPage: nil))
+        XCTAssertEqual(PageJump.comics(backend: .indexed, query: merged, pageSize: 24), .unavailable, "Merging a language with every language's visual collections reads several lists from the start")
+        var searched = merged; searched.text = "female:sample"
+        XCTAssertEqual(PageJump.comics(backend: .indexed, query: searched, pageSize: 24), .numbered(lastPage: nil), "A search is worked out once; its pages are slices")
+        XCTAssertEqual(PageJump.comics(backend: .document, query: plain, pageSize: 24), .numbered(lastPage: 209))
+        XCTAssertEqual(PageJump.comics(backend: .document, query: merged, pageSize: 24), .unavailable)
+        XCTAssertEqual(PageJump.comics(backend: .keyed, query: plain, pageSize: 24), .unavailable, "A cursor cannot reach page N without reading every page before it")
+        // Page 5 of an indexed list is one range of its list file, four bytes a work.
+        XCTAssertEqual(MangaContentSource.indexRange(offset: PageJump.offset(page: 5, pageSize: 24), count: 24), 384..<480)
+        XCTAssertEqual(PageJump.numbered(lastPage: 40).page(99), 40)
+        XCTAssertEqual(PageJump.numbered(lastPage: nil).page(0), 1)
+        XCTAssertNil(PageJump.unavailable.page(3))
+        XCTAssertEqual(PageJump.numbered(lastPage: 209).limited(toTotal: 100, pageSize: 24), .numbered(lastPage: 5))
+        XCTAssertEqual(PageJump.page(offset: 119, pageSize: 24), 5)
+    }
+
+    /// A jump asks the website for that page alone, once; a refresh stays on it; a new search starts from page 1.
+    @MainActor func testExploreJumpAsksForThatPageOnceAndANewSearchStartsOver() async {
+        let source = PageRecordingSource()
+        let loader = GalleryFeedLoader(source: source)
+        await loader.load(GalleryQuery(), reset: true, site: "catalog.example").value
+        await loader.load(GalleryQuery(), reset: true, site: "catalog.example", startPage: 5).value
+        var calls = await source.calls
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls.last?.offset, 96)
+        XCTAssertEqual(calls.last?.count, 24)
+        XCTAssertEqual(loader.firstPage, 5)
+        XCTAssertEqual(loader.ids.first, 96)
+        XCTAssertEqual(loader.pageJump, .numbered(lastPage: 42), "The website's total of 1,000 works makes 42 pages")
+        XCTAssertEqual(loader.lastLoadedPage, 5)
+        await loader.load(GalleryQuery(), reset: false).value
+        calls = await source.calls
+        XCTAssertEqual(calls.last?.offset, 120, "Scrolling on reads the next page")
+        XCTAssertEqual(loader.lastLoadedPage, 6)
+        await loader.load(GalleryQuery(), reset: true, site: "catalog.example").value
+        calls = await source.calls
+        XCTAssertEqual(calls.last?.offset, 96, "A refresh stays on the page the list starts on")
+        await loader.load(GalleryQuery(text: "tag"), reset: true, site: "catalog.example").value
+        calls = await source.calls
+        XCTAssertEqual(calls.last?.offset, 0)
+        XCTAssertEqual(loader.firstPage, 1)
+    }
+
+    /// The field shows when pulled more than half out, and tucks itself away only before the list is used.
+    func testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse() {
+        XCTAssertNil(SearchFieldPlacement.settle(revealed: 0))
+        XCTAssertNil(SearchFieldPlacement.settle(revealed: SearchFieldPlacement.height))
+        XCTAssertEqual(SearchFieldPlacement.settle(revealed: 40), true)
+        XCTAssertEqual(SearchFieldPlacement.settle(revealed: 12), false)
+        XCTAssertNil(SearchFieldPlacement.settle(revealed: -200), "Scrolled down the list, nothing moves")
+        XCTAssertTrue(SearchFieldPlacement.tucksAway(settled: false, focused: false, text: "", revealed: 56))
+        XCTAssertFalse(SearchFieldPlacement.tucksAway(settled: true, focused: false, text: "", revealed: 56))
+        XCTAssertFalse(SearchFieldPlacement.tucksAway(settled: false, focused: true, text: "", revealed: 56))
+        XCTAssertFalse(SearchFieldPlacement.tucksAway(settled: false, focused: false, text: "tag", revealed: 56), "A typed search keeps its field in view")
+        XCTAssertFalse(SearchFieldPlacement.tucksAway(settled: false, focused: false, text: "", revealed: 0))
+        XCTAssertEqual(SearchFieldPlacement.opacity(revealed: 0), 0, "Tucked away, nothing of it shows through the bar")
+        XCTAssertEqual(SearchFieldPlacement.opacity(revealed: SearchFieldPlacement.height), 1)
+        XCTAssertEqual(SearchFieldPlacement.opacity(revealed: -300), 0)
+    }
+}
+
+private actor PageRecordingSource: ContentProviding {
+    private(set) var calls: [(offset: Int, count: Int)] = []
+    func suggestions(for token: String) async throws -> [TagSuggestion] { [] }
+    func gallery(_ id: Int64) async throws -> NativeGallery { throw ContentError.galleryNotFound }
+    func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch {
+        calls.append((offset, count))
+        return GalleryBatch(ids: (offset..<min(1000, offset + count)).map(Int64.init), hasMore: offset + count < 1000, total: 1000)
+    }
+    func image(_ page: GalleryPage, galleryID: Int64, thumbnail: Bool) async throws -> Data { Data() }
+    func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump { .numbered(lastPage: nil) }
+}
+
 /// Opt in via the NativeContentDeviceValidation scheme. These tests never display or persist content.
 final class NativeContentLiveTests: XCTestCase {
     @MainActor func testLiveBrowserLoadsWebsiteWithoutNativeAdapter() async throws {

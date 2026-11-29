@@ -3,7 +3,7 @@ import SwiftUI
 /// The pages Settings is divided into, as the system Settings app divides its own. The top level
 /// lists only these, the ones that change the most first.
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case browsing, viewer, appearance, language, library, taste, addons, start, privacy, help
+    case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, help
     var id: String { rawValue }
 
     var titleKey: String {
@@ -13,6 +13,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: "Appearance & Layout"
         case .language: "Language & Translation"
         case .library: "Library & Storage"
+        case .importData: "Import Data"
         case .taste: "Taste Analysis"
         case .addons: "Add-ons"
         case .start: "Start & Safe Mode"
@@ -29,6 +30,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: "square.grid.2x2.fill"
         case .language: "character.bubble.fill"
         case .library: "externaldrive.fill"
+        case .importData: "square.and.arrow.down.fill"
         case .taste: "sparkles"
         case .addons: "puzzlepiece.extension.fill"
         case .start: "power"
@@ -45,6 +47,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: .indigo
         case .language: .teal
         case .library: .gray
+        case .importData: .cyan
         case .taste: .pink
         case .addons: .purple
         case .start: .green
@@ -58,6 +61,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     static let groups: [[SettingsCategory]] = [
         [.browsing, .viewer, .appearance, .language],
         [.library, .taste],
+        [.importData],
         [.start, .privacy],
         [.help],
     ]
@@ -255,6 +259,15 @@ enum SettingsCatalog {
                   control: .toggle(reader, "reader.tapNavigation", default: true)))
         add(.init(id: "reader.doubleTapZoom", titleKey: "Double Tap to Zoom", category: .viewer,
                   control: .toggle(reader, ReaderPreferences.doubleTapZoomKey, default: true)))
+        add(.init(id: "reader.gestures", titleKey: "Gestures in the Viewer", category: .viewer, keywords: "hold long press two fingers"))
+        // The double tap stays with Double Tap to Zoom above, which it follows.
+        for gesture in [ViewerGesture.hold, .twoFingerTap] {
+            let choices = gesture.choices(booru: booru)
+            add(.init(id: "reader.gesture." + gesture.rawValue, titleKey: "Gestures in the Viewer", detailKey: gesture == .hold ? "Touch and Hold" : "Two-Finger Tap",
+                      category: .viewer, hint: "what this gesture does on a page in the viewer",
+                      control: .choice({ ViewerGesture.store(booru: booru) }, gesture.key, default: gesture.standard(booru: booru).rawValue, choices.map { ($0.rawValue, $0.title) }),
+                      listed: false))
+        }
         if booru {
             add(.init(id: "reader.notes", titleKey: "Show Notes on Images", category: .viewer, control: .toggle(reader, "booru.showNotes", default: true)))
             add(.init(id: "reader.original", titleKey: "Load Original Images", category: .viewer, hint: "full-size files, more data", keywords: "quality data",
@@ -341,6 +354,7 @@ enum SettingsCatalog {
         add(.init(id: "library.classify", titleKey: "Classify into Folders", category: .library, keywords: "folder organize"))
         add(.init(id: "library.cache", titleKey: booru ? "Clear Image Cache" : "Image Cache", category: .library, keywords: "cache storage space"))
 
+        add(.init(id: "import.data", titleKey: "Import Data", category: .importData, keywords: "import migrate move other app another reader comics image backup file"))
         add(.init(id: "taste", titleKey: "Taste Analysis", category: .taste, keywords: "recommendation"))
         add(.init(id: "addons", titleKey: "Add-ons", category: .addons, keywords: "addon plugin extension"))
 
@@ -358,6 +372,9 @@ enum SettingsCatalog {
         add(.init(id: "privacy.capture", titleKey: "Hide During Screen Recording", category: .privacy, keywords: "screenshot mirror",
                   control: .init(kind: .toggle, get: { _ in onOff(privacy().bool(forKey: PrivacySettings.captureProtectionKey)) },
                                  set: { _, value in privacy().set(value == "on", forKey: PrivacySettings.captureProtectionKey); ScreenCaptureGuard.shared.update() })))
+        add(.init(id: "privacy.siri", titleKey: "siri.settings.library", category: .privacy, hint: "saved comics and folders can be found in Spotlight and Siri", keywords: "siri spotlight search apple intelligence shortcuts",
+                  control: .init(kind: .toggle, get: { _ in onOff(privacy().bool(forKey: SiriLibraryIndex.key)) },
+                                 set: { env, value in privacy().set(value == "on", forKey: SiriLibraryIndex.key); SiriLibraryIndex.refresh(env: env) })))
         add(.init(id: "privacy.bypass", titleKey: "Bypass Network Filtering", category: .privacy, hint: "blocked websites connect without a separate VPN or bypass app", keywords: "network block sni vpn https unicorn",
                   control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn) },
                                  set: { _, value in privacy().set(value == "on", forKey: NetworkBypass.key); NetworkBypass.applyStored() })))

@@ -60,6 +60,20 @@ struct ArtworkGridGeometry: Equatable {
     /// A video's picture is wide where a cover is tall, so one fills a phone's width and takes about
     /// the height of a row of covers; wider windows fit more side by side.
     static let videoMinimum: CGFloat = 300
+
+    /// The narrowest a folder tile in Saved may be before Automatic drops a column: wider on an iPad,
+    /// whose folders are fine at that size.
+    static func folderMinimum(regular: Bool) -> CGFloat { regular ? 240 : 160 }
+
+    /// Saved's grid in every mode: its folder tiles and whatever else the tab shows take this size.
+    static func folders(width: CGFloat, chosen: Int, regular: Bool, accessibility: Bool, removesPadding: Bool) -> ArtworkGridGeometry {
+        let minimum = folderMinimum(regular: regular)
+        let columns = accessibility ? 1 : Self.columns(chosen: chosen, width: width, minimum: minimum)
+        return ArtworkGridGeometry(width: width, columns: columns, minimum: minimum, removesPadding: removesPadding, maximumColumns: 12)
+    }
+
+    /// A folder tile is square, as tall as it is wide, its name inside the square.
+    var folderTile: CGSize { CGSize(width: cellWidth, height: cellWidth) }
 }
 
 private struct ArtworkCellStyleKey: EnvironmentKey { static let defaultValue = ArtworkCellStyle() }
@@ -86,12 +100,7 @@ struct ArtworkGrid<Content: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 390
     var body: some View {
-        let chosen = kind == .folders ? env.folderColumns(for: mode) : env.gridColumns(for: mode)
-        let wide = mode == .video && kind == .artwork
-        let minimum = kind == .folders ? (sizeClass == .regular ? 240 : 160) : wide ? ArtworkGridGeometry.videoMinimum : ArtworkGridGeometry.artworkMinimum(width: width)
-        let columns = typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: chosen, width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2)
-        let geometry = ArtworkGridGeometry(width: width, columns: columns, minimum: minimum,
-            removesPadding: env.removesGridPadding(for: mode), maximumColumns: 12)
+        let geometry = resolvedGeometry
         let style = ArtworkCellStyle(width: geometry.cellWidth, removesPadding: env.removesGridPadding(for: mode),
             showsTitle: mode != .manga || env.showsMangaTitles, showsArtists: mode != .manga || env.showsMangaArtists,
             showsCategory: mode == .manga && env.showsMangaCategories, columns: geometry.count, spacing: geometry.spacing)
@@ -112,6 +121,18 @@ struct ArtworkGrid<Content: View>: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs(width - $0) > 0.5 { width = $0 } }
         .padding(.horizontal, -surroundingPadding)
     }
+
+    private var resolvedGeometry: ArtworkGridGeometry {
+        if kind == .folders {
+            return .folders(width: width, chosen: env.folderColumns(for: mode), regular: sizeClass == .regular,
+                            accessibility: typeSize.isAccessibilitySize, removesPadding: env.removesGridPadding(for: mode))
+        }
+        let wide = mode == .video
+        let minimum = wide ? ArtworkGridGeometry.videoMinimum : ArtworkGridGeometry.artworkMinimum(width: width)
+        let columns = typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.gridColumns(for: mode), width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2)
+        return ArtworkGridGeometry(width: width, columns: columns, minimum: minimum,
+            removesPadding: env.removesGridPadding(for: mode), maximumColumns: 12)
+    }
 }
 
 /// Shared cover ratio, language badge and typography for local and remote galleries.
@@ -120,6 +141,7 @@ struct GalleryCardLayout<Cover: View>: View {
     @ScaledMetric(relativeTo: .subheadline) private var titleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var badgeSize: CGFloat = 11
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let artists: String
     let language: String
@@ -130,6 +152,8 @@ struct GalleryCardLayout<Cover: View>: View {
     var recommendationTag: String? = nil
     @ViewBuilder let cover: () -> Cover
     private var category: String { type.isEmpty ? "" : GalleryCategory.title(type) }
+    /// Words shrink with a narrow card, except at the larger text sizes someone chose to read them by.
+    private func textSize(_ value: CGFloat, minimum: CGFloat = 8) -> CGFloat { typeSize >= .xxLarge ? value : style.fontSize(value, minimum: minimum) }
     var body: some View {
         VStack(alignment: .leading, spacing: style.inset(6)) {
             ZStack(alignment: .bottom) {
@@ -144,11 +168,11 @@ struct GalleryCardLayout<Cover: View>: View {
             }.clipShape(RoundedRectangle(cornerRadius: style.radius(12), style: .continuous))
             if style.showsTitle || style.showsArtists && !artists.isEmpty || recommendationTag != nil {
                 VStack(alignment: .leading, spacing: style.inset(2)) {
-                    if style.showsTitle { Text(title).font(.system(size: style.fontSize(titleSize, minimum: 10), weight: .medium)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.primary) }
+                    if style.showsTitle { Text(title).font(.system(size: textSize(titleSize, minimum: 10), weight: .medium)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.primary) }
                     if let recommendationTag {
-                        Label(recommendationTag, systemImage: "number").font(.system(size: style.fontSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(style.width < 110 ? 1 : 2)
+                        Label(recommendationTag, systemImage: "number").font(.system(size: textSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(style.width < 110 ? 1 : 2)
                     }
-                    if style.showsArtists && !artists.isEmpty { Text(artists).font(.system(size: style.fontSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(1) }
+                    if style.showsArtists && !artists.isEmpty { Text(artists).font(.system(size: textSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(1) }
                 }.padding(.horizontal, style.inset(2))
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
@@ -174,16 +198,16 @@ struct GalleryCardLayout<Cover: View>: View {
         HStack(spacing: style.inset(4)) {
             if let pageCount { Text(String(pageCount)).monospacedDigit() }
             if pageCount != nil && !language.isEmpty {
-                Rectangle().fill(.primary.opacity(0.55)).frame(width: 1, height: style.fontSize(badgeSize) * 0.85)
+                Rectangle().fill(.primary.opacity(0.55)).frame(width: 1, height: textSize(badgeSize) * 0.85)
             }
             if !language.isEmpty { Text(language) }
         }
-        .font(.system(size: style.fontSize(badgeSize), weight: .bold)).lineLimit(1).fixedSize()
+        .font(.system(size: textSize(badgeSize), weight: .bold)).lineLimit(1).fixedSize()
         .padding(.horizontal, style.inset(6)).padding(.vertical, style.inset(2))
     }
 
     private func badge(_ text: String) -> some View {
-        Text(text).font(.system(size: style.fontSize(badgeSize), weight: .bold)).lineLimit(1).fixedSize()
+        Text(text).font(.system(size: textSize(badgeSize), weight: .bold)).lineLimit(1).fixedSize()
             .padding(.horizontal, style.inset(6)).padding(.vertical, style.inset(2))
     }
 }

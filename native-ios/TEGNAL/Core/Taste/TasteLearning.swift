@@ -183,6 +183,110 @@ struct TasteShelfPlan: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Every weight of the taste model in one place. Flutter's `TasteWeights` holds the same
+/// numbers; both apps' tests pin the results. Reasoning: docs/features/taste-algorithm.md.
+enum TasteWeights {
+    /// A dislike fades more slowly than a like: half its pull after three months.
+    static let dislikeHalfLife = 90.0
+    /// Not interested lands mostly on who made the work.
+    static let artistShare = 0.8
+    /// A circle beside named artists; with no artist named, the circle takes `artistShare`.
+    static let groupShare = 0.3
+    static let seriesShare = 0.15
+    static let characterShare = 0.05
+    /// Per tag and per *further* artist: the first artist behind a disliked tag adds nothing.
+    static let tagShare = 0.15
+    /// A comic opened and left on its first page, by an artist never read or saved.
+    static let bounce = 0.1
+    /// Fewer pages than this was not a read.
+    static let readPages = 2
+    /// Later readings of a work add this share of a first reading, at most `rereads` times.
+    static let reread = 0.35
+    static let rereads = 2
+    /// Image viewing: only deliberate actions count; a bare view is worth nothing.
+    static let actions: [String: Double] = ["zoom": 0.2, "download": 0.5, "share": 0.5]
+    static let actionCap = 0.7
+    /// How much an everywhere tag is discounted (1 would discount it to nothing).
+    static let ubiquity = 0.8
+    /// Credits that name nobody in particular.
+    static let anonymous: Set<String> = ["anonymous", "unknown", "unknown_artist", "artist_request", "original"]
+
+    /// A comic reading's worth: zero below two pages, then depth, pace and finishing.
+    static func read(_ dwell: TasteDwell) -> Double {
+        guard dwell.pages >= readPages else { return 0 }
+        let depth = dwell.total.map { min(1, Double(dwell.pages) / Double(max(readPages, $0))) } ?? min(1, Double(dwell.pages) / 24)
+        let pace = min(1, dwell.seconds / 45)
+        return pace * (0.2 + 0.4 * depth + (dwell.finished ? 0.2 : 0))
+    }
+    /// An image viewing's worth: only what was done with it.
+    static func image(_ dwell: TasteDwell) -> Double {
+        min(actionCap, Set(dwell.actions ?? []).sorted().reduce(0) { $0 + (actions[$1] ?? 0) })
+    }
+}
+
+/// The parts of a work a signal can land on. Credits come from the work's own record
+/// (`TasteItem.credits`), the saved library, namespaced comics tags and, on image sites,
+/// tags that are known artist names. Everything else is a plain tag.
+struct TasteFacets: Sendable {
+    var artists: [String] = []
+    var groups: [String] = []
+    var series: [String] = []
+    var characters: [String] = []
+    var tags: [String] = []
+    /// Who stands behind the work when tag dislikes are corroborated: its artists, else its
+    /// circle, else the work itself (an unknown artist is never assumed to be a known one).
+    var author: String
+
+    init(key: String, item: TasteItem, tags: [String], library: RecapWorkInfo?, knownArtists: Set<String>) {
+        var artists: [String] = [], groups: [String] = [], series: [String] = [], characters: [String] = []
+        func add(_ list: inout [String], _ name: String) {
+            let value = TasteTagPolicy.normalize(name)
+            if !value.isEmpty, !TasteWeights.anonymous.contains(value), !list.contains(value) { list.append(value) }
+        }
+        for credit in item.credits ?? [] {
+            guard let colon = credit.firstIndex(of: ":") else { continue }
+            let name = String(credit[credit.index(after: colon)...])
+            switch credit[..<colon] {
+            case "artist": add(&artists, name)
+            case "series": add(&series, name)
+            case "character": add(&characters, name)
+            case "group": add(&groups, name)
+            default: break
+            }
+        }
+        library?.artists.forEach { add(&artists, $0) }
+        library?.series.forEach { add(&series, $0) }
+        library?.characters.forEach { add(&characters, $0) }
+        var plain: [String] = []
+        for tag in tags {
+            if let colon = tag.firstIndex(of: ":") {
+                let name = String(tag[tag.index(after: colon)...])
+                switch tag[..<colon] {
+                case "artist": add(&artists, name); continue
+                case "group": add(&groups, name); continue
+                case "series", "parody": add(&series, name); continue
+                case "character": add(&characters, name); continue
+                default: break
+                }
+            }
+            if knownArtists.contains(tag) { add(&artists, tag); continue }
+            plain.append(tag)
+        }
+        let credited = Set(artists + series + characters + groups)
+        self.artists = artists; self.groups = groups; self.series = series; self.characters = characters
+        self.tags = plain.filter { !credited.contains($0) }
+        author = !artists.isEmpty ? "artist:" + artists.sorted().joined(separator: ",")
+            : !groups.isEmpty ? "group:" + groups.sorted().joined(separator: ",") : "work:" + key
+    }
+    static func key(source: String, role: String, name: String) -> String { TasteControl.tagKey(source: source, tag: role + ":" + name) }
+    /// Facet keys: authors (artists and circles), series and characters.
+    func keys(source: String) -> (authors: [String], series: [String], characters: [String]) {
+        (artists.map { Self.key(source: source, role: "artist", name: $0) } + groups.map { Self.key(source: source, role: "group", name: $0) },
+         series.map { Self.key(source: source, role: "series", name: $0) },
+         characters.map { Self.key(source: source, role: "character", name: $0) })
+    }
+}
+
 /// What the app has learned, rebuilt from history on every refresh. Nothing here
 /// is sent anywhere, and every number traces back to events the person can delete.
 struct TasteLearning: Sendable {
@@ -193,8 +297,16 @@ struct TasteLearning: Sendable {
     private(set) var pairs: [(first: TasteLearnedTag, second: TasteLearnedTag, count: Int)] = []
     private(set) var seen = Set<String>()
     private(set) var dismissed = Set<String>()
-    private var penalties: [String: Double] = [:]
+    /// Decayed negative evidence by facet key (`TasteFacets.key`).
+    private(set) var aversion: [String: Double] = [:]
+    /// Decayed positive evidence by the same facet keys, which a dislike is weighed against.
+    private(set) var fondness: [String: Double] = [:]
+    /// Corroborated tag dislike by tag key.
+    private(set) var tagAversion: [String: Double] = [:]
     private var personOf: [String: [TasteLearnedPerson]] = [:]
+    private var knownArtists: [String: Set<String>] = [:]
+    private var frequency: [String: Int] = [:]
+    private var corpus = 0
     private let boosts: [String: Int]
     let level: Int
     private var peak = 1.0
@@ -206,12 +318,34 @@ struct TasteLearning: Sendable {
         boosts = control.tasteBoosts ?? [:]
         level = min(2, max(0, control.discoveryLevel ?? 1))
         let clock = now.timeIntervalSince1970
-        func decay(_ at: Double) -> Double { pow(0.5, max(0, clock - at) / 86400 / Self.halfLife) }
-        var learned: [String: TasteLearnedTag] = [:], persons: [String: TasteLearnedPerson] = [:]
+        func decay(_ at: Double, _ halfLife: Double = Self.halfLife) -> Double { pow(0.5, max(0, clock - at) / 86400 / halfLife) }
+        // First pass: who is known as an artist, and how common each tag is among the works met.
+        var artists: [String: Set<String>] = [:], works: [String: Set<String>] = [:]
+        for (key, info) in index.library {
+            guard let hash = key.lastIndex(of: "#") else { continue }
+            artists[String(key[..<hash]), default: []].formUnion(info.artists.map(TasteTagPolicy.normalize))
+        }
+        for entry in index.entries where entry.kind != .search {
+            for credit in entry.item.credits ?? [] where credit.hasPrefix("artist:") { artists[entry.item.source, default: []].insert(String(credit.dropFirst(7))) }
+            if entry.signal == nil, [.save, .seed, .imported, .open].contains(entry.kind) { works[entry.key, default: []].formUnion(entry.tags) }
+        }
+        artists = artists.mapValues { $0.subtracting(TasteWeights.anonymous) }
+        knownArtists = artists
+        for (key, names) in works {
+            let source = key.lastIndex(of: "#").map { String(key[..<$0]) } ?? ""
+            for name in names { frequency[TasteControl.tagKey(source: source, tag: name), default: 0] += 1 }
+        }
+        corpus = works.count
+        func facets(_ entry: RecapIndex.Entry) -> TasteFacets {
+            TasteFacets(key: entry.key, item: entry.item, tags: entry.tags, library: index.library[entry.key], knownArtists: artists[entry.item.source] ?? [])
+        }
+
+        var learned: [String: TasteLearnedTag] = [:], persons: [String: TasteLearnedPerson] = [:], liked: [String: Double] = [:]
         var active: [String: RecapIndex.Entry] = [:]
         var together: [String: Int] = [:]
-        var restored = Set<String>()
         var savedCredit: [String: (amount: Double, recent: Bool)] = [:]
+        var reads: [String: Int] = [:], engaged = Set<String>()
+        var dismissals: [String: RecapIndex.Entry] = [:], bounces: [String: RecapIndex.Entry] = [:]
         func credit(_ entry: RecapIndex.Entry, _ amount: Double, saved: Bool) {
             for name in entry.tags {
                 let key = TasteControl.tagKey(source: entry.item.source, tag: name)
@@ -220,6 +354,8 @@ struct TasteLearning: Sendable {
                 if saved { tag.saves += 1; if clock - entry.at < 30 * 86400 { tag.recent += 1 } }
                 learned[key] = tag
             }
+            let parts = facets(entry).keys(source: entry.item.source)
+            for key in parts.authors + parts.series + parts.characters { liked[key, default: 0] += amount }
             guard let info = index.library[entry.key] else { return }
             func credited(_ name: String, _ role: RecapPerson.Role) {
                 guard !["anonymous", "unknown", "original"].contains(TasteTagPolicy.normalize(name)) else { return }
@@ -240,7 +376,7 @@ struct TasteLearning: Sendable {
                 let amount = (entry.context.preferenceAction ? 1 : 0.7) * fade
                 credit(entry, amount, saved: true)
                 savedCredit[entry.key] = (amount, clock - entry.at < 30 * 86400)
-                active[entry.key] = entry
+                active[entry.key] = entry; engaged.insert(entry.key)
                 if clock - entry.at < 120 * 86400 {
                     let names = entry.tags.prefix(16)
                     for (offset, first) in names.enumerated() {
@@ -250,7 +386,7 @@ struct TasteLearning: Sendable {
             case .seed, .imported:
                 // A library arriving all at once says little about today.
                 let amount = 0.2 * max(fade, 0.25)
-                credit(entry, amount, saved: true); active[entry.key] = entry
+                credit(entry, amount, saved: true); active[entry.key] = entry; engaged.insert(entry.key)
                 savedCredit[entry.key] = (amount, clock - entry.at < 30 * 86400)
             case .remove:
                 // Unsaving takes back exactly what the save gave.
@@ -265,19 +401,58 @@ struct TasteLearning: Sendable {
                 active[entry.key] = nil
             case .open:
                 if entry.signal == TasteSignal.dismissed.rawValue {
-                    dismissed.insert(entry.key); restored.remove(entry.key)
-                    for name in entry.tags { penalties[TasteControl.tagKey(source: entry.item.source, tag: name), default: 0] += 0.35 * fade }
+                    // Only the latest word on a work counts, so an undo takes it back exactly.
+                    dismissed.insert(entry.key); dismissals[entry.key] = entry
                 } else if entry.signal == TasteSignal.restored.rawValue {
-                    restored.insert(entry.key); dismissed.remove(entry.key)
-                    for name in entry.tags { penalties[TasteControl.tagKey(source: entry.item.source, tag: name), default: 0] -= 0.35 * fade }
+                    dismissed.remove(entry.key); dismissals[entry.key] = nil
                 } else {
                     seen.insert(entry.key)
-                    if let dwell = entry.dwell, dwell.seconds >= 20 {
-                        credit(entry, (min(1, dwell.seconds / 240) * 0.6 + (dwell.finished ? 0.3 : 0)) * fade, saved: false)
+                    guard let dwell = entry.dwell else { break }
+                    if index.mode == .comics {
+                        // Fewer than two pages was not a read. A first reading counts fully,
+                        // later ones (re-reads, resumed reading) add a smaller share.
+                        let value = TasteWeights.read(dwell)
+                        guard value > 0 else { if dwell.pages < TasteWeights.readPages { bounces[entry.key] = entry }; break }
+                        let count = reads[entry.key, default: 0]; reads[entry.key] = count + 1
+                        engaged.insert(entry.key)
+                        let share = count == 0 ? 1 : count <= TasteWeights.rereads ? TasteWeights.reread : 0
+                        if share > 0 { credit(entry, value * share * fade, saved: false) }
+                    } else {
+                        // Having viewed an image is not liking it: only what was done with it counts.
+                        let value = TasteWeights.image(dwell)
+                        if value > 0 { credit(entry, value * fade, saved: false); engaged.insert(entry.key) }
                     }
                 }
             default: break
             }
+        }
+        fondness = liked
+        var aversion: [String: Double] = [:], votes: [String: [String: Double]] = [:]
+        for entry in dismissals.values.sorted(by: { $0.key < $1.key }) {
+            let fade = decay(entry.at, TasteWeights.dislikeHalfLife), parts = facets(entry), source = entry.item.source
+            func spread(_ names: [String], _ role: String, _ share: Double) {
+                for name in names { aversion[TasteFacets.key(source: source, role: role, name: name), default: 0] += share * fade / Double(names.count) }
+            }
+            if parts.artists.isEmpty { spread(parts.groups, "group", TasteWeights.artistShare) }
+            else { spread(parts.artists, "artist", TasteWeights.artistShare); spread(parts.groups, "group", TasteWeights.groupShare) }
+            spread(parts.series, "series", TasteWeights.seriesShare)
+            spread(parts.characters, "character", TasteWeights.characterShare)
+            for name in parts.tags {
+                let tag = TasteControl.tagKey(source: source, tag: name)
+                votes[tag, default: [:]][parts.author] = max(votes[tag]?[parts.author] ?? 0, fade)
+            }
+        }
+        for (key, entry) in bounces.sorted(by: { $0.key < $1.key }) where !engaged.contains(key) && dismissals[key] == nil {
+            let parts = facets(entry), fade = decay(entry.at)
+            let names = parts.artists.isEmpty ? parts.groups.map { ("group", $0) } : parts.artists.map { ("artist", $0) }
+            for (role, name) in names { aversion[TasteFacets.key(source: entry.item.source, role: role, name: name), default: 0] += TasteWeights.bounce * fade / Double(names.count) }
+        }
+        self.aversion = aversion
+        for (tag, authors) in votes {
+            // The strongest artist behind a tag is set aside: one artist's works say nothing
+            // about the tag itself. Each further artist adds a share.
+            let total = authors.values.sorted().dropLast().reduce(0, +)
+            if total > 0 { tagAversion[tag] = TasteWeights.tagShare * Self.informativeness(frequency[tag] ?? 0, corpus: corpus) * total }
         }
         tags = learned
         peak = max(1, learned.values.map(\.weight).max() ?? 1)
@@ -296,6 +471,31 @@ struct TasteLearning: Sendable {
             let lift = Double(count) * total / Double(max(1, first.saves) * max(1, second.saves))
             return lift >= 1.2 && max(first.saves, second.saves) * 5 < active.count * 4 + 5 ? (first, second, count) : nil
         }.sorted { $0.2 == $1.2 ? $0.0.id + $0.1.id < $1.0.id + $1.1.id : $0.2 > $1.2 }.map { (first: $0.0, second: $0.1, count: $0.2) }
+    }
+
+    /// 1 for a tag met on a single work, falling toward 0.2 for a tag on every work met.
+    static func informativeness(_ frequency: Int, corpus: Int) -> Double {
+        1 - TasteWeights.ubiquity * Double(max(0, frequency - 1)) / Double(corpus + 3)
+    }
+    func informativeness(_ key: String) -> Double { Self.informativeness(frequency[key] ?? 0, corpus: corpus) }
+    /// A dislike in 0..<1 shrunk toward nothing: one event moves it only part of the way,
+    /// and liking the same thing offsets it.
+    static func shrunk(_ negative: Double, against positive: Double) -> Double {
+        negative <= 0 ? 0 : negative / (negative + max(0, positive) + 1)
+    }
+    /// How much the person avoids a facet (`TasteFacets.key`).
+    func dislike(_ key: String) -> Double { Self.shrunk(aversion[key] ?? 0, against: fondness[key] ?? 0) }
+    func artistDislike(source: String, name: String) -> Double { dislike(TasteFacets.key(source: source, role: "artist", name: TasteTagPolicy.normalize(name))) }
+    func tagDislike(source: String, tag: String) -> Double {
+        let key = TasteControl.tagKey(source: source, tag: tag)
+        return Self.shrunk(tagAversion[key] ?? 0, against: tags[key]?.weight ?? 0)
+    }
+    /// Someone passed on more than enjoyed loses their shelf and their credit in reasons.
+    func isAverse(_ person: TasteLearnedPerson) -> Bool {
+        dislike(TasteFacets.key(source: person.source, role: person.role.rawValue, name: TasteTagPolicy.normalize(person.name))) >= 0.2
+    }
+    func facets(_ item: TasteItem, tags names: [String]) -> TasteFacets {
+        TasteFacets(key: item.key, item: item, tags: names, library: nil, knownArtists: knownArtists[item.source] ?? [])
     }
 
     func boost(_ key: String) -> Int { boosts[key] ?? 0 }
@@ -333,7 +533,7 @@ struct TasteLearning: Sendable {
         func tag(_ learned: TasteLearnedTag) -> TasteTag { .init(source: learned.source, name: learned.name, general: learned.saves) }
         let allowed = Set(sources)
         pool.append(recentTags.filter { allowed.contains($0.source) }.prefix(4).map { .init(kind: .recent, source: $0.source, seed: tag($0), why: .recent($0.name)) })
-        pool.append(people.filter { allowed.contains($0.source) && boost($0.key) >= 0 }.prefix(5).map {
+        pool.append(people.filter { allowed.contains($0.source) && boost($0.key) >= 0 && !isAverse($0) }.prefix(5).map {
             .init(kind: .person, source: $0.source, seed: .init(source: $0.source, name: $0.query, general: $0.saves), why: .person($0.name, $0.role, $0.saves))
         })
         pool.append(pairs.filter { allowed.contains($0.first.source) }.prefix(4).map {
@@ -361,10 +561,11 @@ struct TasteLearning: Sendable {
             let key = TasteControl.tagKey(source: source, tag: name)
             let learned = tags[key]
             if let learned, learned.weight > 0 {
-                known += 1; affinity += min(learned.weight, peak)
+                // A tag on nearly every work met says little, so it lends less.
+                known += 1; affinity += min(learned.weight, peak) * informativeness(key)
                 if personOf[key] == nil { factors.append(.init(kind: .tag, name: name, key: key, strength: learned.weight / peak)) }
             }
-            if let person = personOf[key]?.first {
+            if let person = personOf[key]?.first, !isAverse(person) {
                 if credited == nil || person.weight > credited!.weight { credited = person }
             }
             let steered = boosts[key] ?? 0
@@ -372,13 +573,19 @@ struct TasteLearning: Sendable {
                 explicit += steered > 0 ? 0.3 : -0.6
                 factors.append(.init(kind: steered > 0 ? .boosted : .reduced, name: name, key: key, strength: 1))
             }
-            penalty += penalties[key, default: 0]
+            penalty += tagDislike(source: source, tag: name)
         }
+        // Not interested mostly marks who made a work, so that weighs most.
+        let parts = facets(candidate.item, tags: names.sorted()).keys(source: source)
+        let author = parts.authors.map(dislike).max() ?? 0
+        let series = parts.series.map(dislike).max() ?? 0
+        let character = parts.characters.map(dislike).max() ?? 0
         let spread = sqrt(Double(max(1, names.count)))
         let novelty = names.isEmpty ? 0 : 1 - Double(known) / Double(names.count)
         result.novel = !names.isEmpty && novelty >= 0.6
         let reach = (Double(level) - 1) * 0.3 * novelty
-        result.score = candidate.score + 0.6 * affinity / peak / spread + (credited == nil ? 0 : 0.2) + explicit - 0.5 * penalty / spread + reach
+        result.score = candidate.score + 0.6 * affinity / peak / spread + (credited == nil ? 0 : 0.2) + explicit - 0.5 * penalty / spread
+            - 1.0 * author - 0.3 * series - 0.1 * character + reach
         if let credited { factors.append(.init(kind: .person, name: credited.name, key: credited.key, strength: min(1, credited.weight / peak))) }
         result.factors = Array(factors.sorted { $0.strength == $1.strength ? $0.id < $1.id : $0.strength > $1.strength }.prefix(6))
         result.why = override ?? explanation(for: candidate, credited: credited, novel: result.novel)

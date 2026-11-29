@@ -23,6 +23,8 @@ class SiteContent extends ContentProviding implements WorkExtrasProviding {
   Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count}) =>
       SiteScope.run(site, () => _inner.list(query, offset: offset, count: count));
   @override
+  Future<PageJump> pageJump(GalleryQuery query, {required int pageSize}) => SiteScope.run(site, () => _inner.pageJump(query, pageSize: pageSize));
+  @override
   Future<Uint8List> image(GalleryPage page, {required int galleryID, required bool thumbnail}) =>
       SiteScope.run(site, () => _inner.image(page, galleryID: galleryID, thumbnail: thumbnail));
   @override

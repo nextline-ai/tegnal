@@ -9,10 +9,11 @@ import '../../core/booru/booru_client.dart';
 import '../../core/booru/booru_models.dart';
 import '../../core/booru/booru_support.dart';
 import '../../core/challenge/challenge_engine.dart';
+import '../../core/content/gallery_content.dart' show PageJump;
 import '../../core/support/l10n.dart';
 import '../../core/support/swift_json.dart' show uuidString;
 import '../../core/taste/taste_models.dart';
-import '../content/explore_view.dart' show ContentUnavailable, ScrollSearchVisibility;
+import '../content/explore_view.dart' show ContentUnavailable;
 import '../content/work_save_feedback.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart' show GlassTextButton, SheetNavigationBar;
@@ -24,6 +25,7 @@ import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/search_controls.dart';
+import '../works/works_models.dart' show ScrollSearchVisibility;
 import 'booru_common.dart';
 import 'booru_embedded_browser_view.dart';
 import 'booru_post_view.dart';
@@ -88,10 +90,15 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   late final _search = TextEditingController(text: widget.initialQuery);
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
+
+  /// A challenge's feed pins its search field under the bar once scrolled past its introduction.
   final _visibility = ScrollSearchVisibility();
   final _keys = <String, GlobalKey>{};
   double _lastOffset = 0;
   bool _searchBarVisible = true;
+
+  /// The page a jump went to, for the list it was made in; any other list starts on page 1.
+  ({String key, int page})? _jumped;
   late String _query = widget.initialQuery;
   BooruSort _sort = BooruSort.latest;
   BooruSort _acceptedSort = BooruSort.latest;
@@ -276,6 +283,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
       poolID: widget.pool?.id,
       sort: requested,
       reset: reset,
+      startPage: _startPage,
       contentID: _requestKey,
       onGoldRestricted: _booru.store.recordGoldRestrictions,
     );
@@ -297,11 +305,11 @@ class _BooruFeedViewState extends State<BooruFeedView> {
       final barBottom = rootContentTop(context, pushed: widget.onBack != null);
       final pinned = slot != null && slot.attached && slot.localToGlobal(Offset.zero).dy <= barBottom;
       if (pinned != _searchSlotPinned) setState(() => _searchSlotPinned = pinned);
+      final offset = _scroll.offset;
+      final visible = _visibility.update(oldY: _lastOffset, newY: offset, focused: _searchFocus.hasFocus);
+      _lastOffset = offset;
+      if (visible != null && visible != _searchBarVisible) setState(() => _searchBarVisible = visible);
     }
-    final offset = _scroll.offset;
-    final visible = _visibility.update(_lastOffset, offset, focused: _searchFocus.hasFocus);
-    _lastOffset = offset;
-    if (visible != null && visible != _searchBarVisible) setState(() => _searchBarVisible = visible);
     // The Load More footer reaching the screen asks for the next page, as the native footer does.
     if (_scroll.position.extentAfter < 200 && _loader.hasMore && !_loader.loading && _loader.visiblePosts.isNotEmpty) _load(reset: false);
   }
@@ -378,6 +386,49 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     }
   }
 
+  /// The list a jump is kept for: what is searched, its order and the servers asked.
+  String get _pageKey => '$_effectiveQuery|${_sort.rawValue}|${_servers.map((server) => server.id).join(',')}';
+  int get _startPage => _jumped?.key == _pageKey ? _jumped?.page ?? 1 : 1;
+  PageJump get _pageJump => widget.challenge == null
+      ? booruPageJump(engines: [for (final server in _servers) server.engine], pool: widget.pool != null)
+      : const PageJump.unavailable();
+
+  /// Goes straight to a page: each server is asked for that one page.
+  void _jump(int page) {
+    final target = _pageJump.page(page);
+    if (target == null) return;
+    setState(() => _jumped = (key: _pageKey, page: target));
+    _load(reset: true);
+    if (_scroll.hasClients) _scroll.jumpTo(SearchScrollView.contentOffset(showsField: true).clamp(0.0, _scroll.position.maxScrollExtent));
+  }
+
+  Future<void> _choosePage() async {
+    _searchFocus.unfocus();
+    final page = await showPageJumpPrompt(context, jump: _pageJump, suggested: _loader.lastLoadedPage + 1);
+    if (page != null && mounted) _jump(page);
+  }
+
+  /// Quick Jump, then the server menu on Explore's own list; a pushed list is bound to its
+  /// servers, so the menu would not govern it. A pool or a challenge's feed has neither.
+  Widget? _trailing() {
+    if (widget.pool != null || widget.challenge != null) return null;
+    return ToolbarGroup(
+      children: [
+        ExploreJumpMenu(
+          jump: _pageJump,
+          firstPage: _loader.firstPage,
+          top: () {
+            _searchFocus.unfocus();
+            SearchScrollView.scrollToContent(_scroll);
+          },
+          choosePage: _choosePage,
+          first: () => _jump(1),
+        ),
+        if (widget.showsServerMenu) BooruServerMenuButton(store: _booru.store, grouped: true),
+      ],
+    );
+  }
+
   List<String> get _history {
     final seen = <String>{};
     return [
@@ -437,7 +488,36 @@ class _BooruFeedViewState extends State<BooruFeedView> {
         children: [
           if (_browsing)
             Positioned.fill(top: barBottom, child: _browser(tabBarClearance(context) - 16))
+          else if (widget.header == null)
+            // The shared search field above the list, as in every library; a pool lists without one.
+            SearchScrollView(
+              controller: _scroll,
+              top: barBottom,
+              text: _search,
+              focusNode: _searchFocus,
+              prompt: L10n.text('Search tags'),
+              showsField: pool == null,
+              onSubmitted: _submit,
+              onRefresh: _refresh,
+              physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+              panel: pool == null ? _searchPanel(media) : null,
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(16, pool == null ? 8 : 16, 16, 0),
+                  sliver: SliverToBoxAdapter(child: pool == null ? _filters() : const SizedBox.shrink()),
+                ),
+                if (_loader.firstPage > 1 && pool == null)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: ExplorePageHeader(page: _loader.firstPage, previous: () => _jump(_loader.firstPage - 1), first: () => _jump(1)),
+                    ),
+                  ),
+                ..._feedSlivers(context, posts, pool),
+              ],
+            )
           else
+            // A challenge's feed: its introduction on top and the search field under it, pinned once scrolled past.
             CustomScrollView(
               controller: _scroll,
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -455,32 +535,13 @@ class _BooruFeedViewState extends State<BooruFeedView> {
                   ),
                 ],
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(16, widget.header != null ? 8 : barBottom + (pool == null ? 8 + 56 : 16), 16, 0),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   sliver: SliverToBoxAdapter(child: pool == null ? _filters() : const SizedBox.shrink()),
                 ),
-                SliverToBoxAdapter(child: SizedBox(height: pool == null ? 8 : 0)),
-                SliverPadding(
-                  padding: EdgeInsets.zero,
-                  sliver: BooruPostGridSliver(
-                    booru: _booru,
-                    posts: posts,
-                    showsFavorite: true,
-                    topMarginScale: pool == null ? 0.5 : 1,
-                    prefetch: _prefetch,
-                    itemKey: (id) => _keys.putIfAbsent(id, GlobalKey.new),
-                    open: _open,
-                    hold: _hold,
-                    holdSaves: true,
-                    fileIntoFolder: (context, post) => showBooruFolderPicker(context, booru: _booru, post: post, discovery: _discovery),
-                  ),
-                ),
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + tabBarClearance(context)),
-                  sliver: SliverToBoxAdapter(child: _footer(context)),
-                ),
+                ..._feedSlivers(context, posts, pool),
               ],
             ),
-          if (!_browsing && pool == null && (widget.header == null || _searchSlotPinned))
+          if (!_browsing && pool == null && widget.header != null && _searchSlotPinned)
             Positioned(
               left: 0,
               right: 0,
@@ -500,100 +561,126 @@ class _BooruFeedViewState extends State<BooruFeedView> {
             left: 0,
             right: 0,
             top: 0,
-            child:
-                widget.bar ??
-                RootHeader(
-                  title: title,
-                  state: _booru.state,
-                  onBack: widget.onBack,
-                  trailing: widget.showsServerMenu ? BooruServerMenuButton(store: _booru.store) : null,
-                ),
+            child: widget.bar ?? RootHeader(title: title, state: _booru.state, onBack: widget.onBack, trailing: _trailing()),
           ),
         ],
       ),
     );
   }
 
+  /// The grid and its footer, under the filters.
+  List<Widget> _feedSlivers(BuildContext context, List<BooruPost> posts, BooruPool? pool) => [
+    SliverToBoxAdapter(child: SizedBox(height: pool == null ? 8 : 0)),
+    SliverPadding(
+      padding: EdgeInsets.zero,
+      sliver: BooruPostGridSliver(
+        booru: _booru,
+        posts: posts,
+        showsFavorite: true,
+        topMarginScale: pool == null ? 0.5 : 1,
+        prefetch: _prefetch,
+        itemKey: (id) => _keys.putIfAbsent(id, GlobalKey.new),
+        open: _open,
+        hold: _hold,
+        holdSaves: true,
+        fileIntoFolder: (context, post) => showBooruFolderPicker(context, booru: _booru, post: post, discovery: _discovery),
+      ),
+    ),
+    SliverPadding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + tabBarClearance(context)),
+      sliver: SliverToBoxAdapter(child: _footer(context)),
+    ),
+  ];
+
   Widget _searchArea(MediaQueryData media) {
+    final panel = _searchPanel(media);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ScrollSearchBar(controller: _search, focusNode: _searchFocus, prompt: L10n.text('Search tags'), onSubmitted: _submit),
+        ?panel,
+      ],
+    );
+  }
+
+  /// What shows under the search field while it has focus: history, or tags matching what is typed.
+  Widget? _searchPanel(MediaQueryData media) {
     final available = media.size.height - media.padding.top - rootBarHeight - media.viewInsets.bottom;
     final focused = _searchFocus.hasFocus;
     final empty = _search.text.isEmpty;
     final history = focused && empty ? _history : const <String>[];
     final saved = focused && empty ? _savedSearches : const <String>[];
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ScrollSearchBar(controller: _search, focusNode: _searchFocus, prompt: L10n.text('Search tags'), onSubmitted: _submit),
-        if (focused && empty && (history.isNotEmpty || saved.isNotEmpty))
-          SearchResultsPanel(
-            height: SearchHistoryPanel.height(available),
-            child: SearchHistoryPanel(
-              history: history,
-              saved: saved,
-              open: (query) {
-                _search.text = query;
-                _submit(query);
-              },
-              star: (query) => setState(() {
-                final store = _booru.store;
-                final allSaved = _servers.every((server) => store.savedTags(server.id, kind: 'search').contains(query));
-                for (final server in _servers) {
-                  if (allSaved || !store.savedTags(server.id, kind: 'search').contains(query)) store.toggleTag(query, serverID: server.id, kind: 'search');
-                }
-              }),
-              remove: (query) => setState(() {
-                for (final server in _servers) {
-                  _booru.store.deleteSearch(query, serverID: server.id);
-                }
-              }),
-              clear: () => setState(() {
-                for (final server in _servers) {
-                  _booru.store.clearHistory(server.id);
-                }
-              }),
-            ),
-          )
-        else if (focused && !empty && (_suggestions.isNotEmpty || _suggesting || _suggestionError != null))
-          SearchResultsPanel(
-            height: (_suggestions.length * 47.0).clamp(60, 280),
-            child: ListView(
-              padding: EdgeInsets.zero,
-              children: [
-                for (final (index, tag) in _suggestions.indexed) ...[
-                  if (index > 0) Container(height: 0.5, color: TegnalColors.separator.resolveFrom(context)),
-                  _SuggestionRow(
-                    tag: tag,
-                    onTap: () {
-                      final String text;
-                      if (BooruCompletion.parse(_search.text) case final completion?) {
-                        text = completion.inserting(tag.name);
-                      } else if (AddonSearchCompletion.parse(_search.text) case final completion?) {
-                        text = completion.inserting(tag.name);
-                      } else {
-                        return;
-                      }
-                      _search.value = TextEditingValue(
-                        text: text,
-                        selection: TextSelection.collapsed(offset: text.length),
-                      );
-                    },
-                  ),
-                ],
-                if (_suggesting)
-                  Semantics(
-                    label: L10n.text('Finding tags'),
-                    child: const Padding(padding: EdgeInsets.all(16), child: CupertinoActivityIndicator()),
-                  ),
-                if (_suggestionError != null)
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(_suggestionError!, style: TegnalType.style(12, color: TegnalColors.secondaryLabel.resolveFrom(context))),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
+    if (focused && empty && (history.isNotEmpty || saved.isNotEmpty)) {
+      return SearchResultsPanel(
+        height: SearchHistoryPanel.height(available),
+        child: SearchHistoryPanel(
+          history: history,
+          saved: saved,
+          open: (query) {
+            _search.text = query;
+            _submit(query);
+          },
+          star: (query) => setState(() {
+            final store = _booru.store;
+            final allSaved = _servers.every((server) => store.savedTags(server.id, kind: 'search').contains(query));
+            for (final server in _servers) {
+              if (allSaved || !store.savedTags(server.id, kind: 'search').contains(query)) store.toggleTag(query, serverID: server.id, kind: 'search');
+            }
+          }),
+          remove: (query) => setState(() {
+            for (final server in _servers) {
+              _booru.store.deleteSearch(query, serverID: server.id);
+            }
+          }),
+          clear: () => setState(() {
+            for (final server in _servers) {
+              _booru.store.clearHistory(server.id);
+            }
+          }),
+        ),
+      );
+    }
+    if (focused && !empty && (_suggestions.isNotEmpty || _suggesting || _suggestionError != null)) {
+      return SearchResultsPanel(
+        height: (_suggestions.length * 47.0).clamp(60, 280),
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            for (final (index, tag) in _suggestions.indexed) ...[
+              if (index > 0) Container(height: 0.5, color: TegnalColors.separator.resolveFrom(context)),
+              _SuggestionRow(
+                tag: tag,
+                onTap: () {
+                  final String text;
+                  if (BooruCompletion.parse(_search.text) case final completion?) {
+                    text = completion.inserting(tag.name);
+                  } else if (AddonSearchCompletion.parse(_search.text) case final completion?) {
+                    text = completion.inserting(tag.name);
+                  } else {
+                    return;
+                  }
+                  _search.value = TextEditingValue(
+                    text: text,
+                    selection: TextSelection.collapsed(offset: text.length),
+                  );
+                },
+              ),
+            ],
+            if (_suggesting)
+              Semantics(
+                label: L10n.text('Finding tags'),
+                child: const Padding(padding: EdgeInsets.all(16), child: CupertinoActivityIndicator()),
+              ),
+            if (_suggestionError != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(_suggestionError!, style: TegnalType.style(12, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+              ),
+          ],
+        ),
+      );
+    }
+    return null;
   }
 
   Widget _filters() => Row(
