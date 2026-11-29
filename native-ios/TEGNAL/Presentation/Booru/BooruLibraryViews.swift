@@ -106,7 +106,7 @@ struct BooruSavedServersView: View {
                         }
                     }
                 }.listStyle(.insetGrouped)
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { BooruServerMenu() } }
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { BooruServerMenu(compact: true) } } }
             }
         }
     }
@@ -141,7 +141,7 @@ struct ComicsPoolsView: View {
             if store.selectedServers.isEmpty { BooruNoSelectionView() }
             else if store.selectedServers.count == 1, let server = store.selectedServer { BooruPoolsView(server: server, source: source, comicsMode: connects).id(server.id) }
             else { BooruPoolServersView(source: source) }
-        }.toolbar { ToolbarItem(placement: .topBarTrailing) { BooruServerMenu() } }
+        }.toolbar { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { BooruServerMenu(compact: true) } } }
             .environment(\.booruBrowsingMode, .manga)
     }
 }

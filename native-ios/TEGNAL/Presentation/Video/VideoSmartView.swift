@@ -63,8 +63,11 @@ struct VideoSmartView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { managing = true } label: { Image(systemName: "slider.horizontal.3") }
-                    .accessibilityLabel(L10n.text("Settings")).accessibilityIdentifier("video.smart.settings")
+                AppToolbarActions {
+                    Button { managing = true } label: { Image(systemName: "slider.horizontal.3") }
+                        .accessibilityLabel(L10n.text("Settings")).accessibilityIdentifier("video.smart.settings")
+                    VideoSiteMenu(compact: true)
+                }
             }
         }
         .appSheet(isPresented: $managing) { VideoInterestsView() }

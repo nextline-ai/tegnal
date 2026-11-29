@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 private struct ServerEdit: Identifiable {
     let id = UUID()
@@ -101,13 +102,72 @@ enum ServerType: Hashable, Identifiable, Sendable {
         return nil
     }
 
+    /// A website known beforehand, by the digest of its domain: these greet a first visitor with a
+    /// check or a sign-in page, which says nothing about what is behind it. Digests, never names.
+    static func known(host: String?) -> Self? {
+        let labels = BooruServer.bareHost(host ?? "").split(separator: ".")
+        guard labels.count >= 2 else { return nil }
+        let digest = SHA256.hash(data: Data(labels.suffix(2).joined(separator: ".").utf8)).map { String(format: "%02x", $0) }.joined()
+        if knownComics.contains(digest) { return .comics }
+        if knownVideo.contains(digest) { return .video(.tube) }
+        return nil
+    }
+    private static let knownComics: Set<String> = [
+        "18a79419bbf79acdbb5373ec92b740e97544190c818551fabb8cb8cbfa089be4",
+        "1b047e60dd887a4f010dc3ee0c3305b011d3ee6e40b8cd8d7a70c5fe74efc955",
+        "3eb2fe8d6f00dba0f737d0c6996400f0b2bd7b989f0d2922dadaaca1f3dddfe6",
+        "6d28064055636bffaf59e71045943debcd9daf018ac4d7a2b6479433d75af76a",
+        "f7421b694fd09a397504ec051a72405a9c582df17678d2371165d7c28ae3da82",
+    ]
+    private static let knownVideo: Set<String> = [
+        "f451a0ce975dbd22a62bd8204a25038ba485ac621a6f2fe2c605d7f3025c7a29",
+    ]
+
+    /// A page that stands in front of the website: a browser check, or a sign-in form. The website's
+    /// own pages may come once the check passes, or at another address.
+    static func isGate(_ html: String) -> Bool {
+        let checks = ["Just a moment", "challenge-platform", "cf-chl", "cf_chl", "Checking your browser", "captcha", "turnstile", "leastFactor"]
+        if checks.contains(where: { html.range(of: $0, options: .caseInsensitive) != nil }) { return true }
+        if html.range(of: #"<input[^>]+type=["']?password"#, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        // A page with next to nothing on it is a redirect or a shell still to be filled in.
+        return html.count < 600
+    }
+
+    /// Addresses that show a website's own lists even when its front page is a gate, by kind of website.
+    private static let probes: [(path: String, recognize: (String) -> ServerType?)] = [
+        ("/video", { VideoEngine.recognizing($0).map(ServerType.video) }),
+        ("/categories", { VideoEngine.recognizing($0).map(ServerType.video) }),
+    ]
+
     /// Throws when the website could not be reached at all; returns nil when it answered with a page of no known kind.
-    @MainActor static func detect(at url: URL, loadHTML: (URL) async throws -> String = { try await ContentBrowserTransport.inspectWebsite(at: $0) }) async throws -> Self? {
+    ///
+    /// In order: a website known beforehand; what the front page is made of; and, when the front page
+    /// is a gate, the same page again once the check has had time to pass, then a few addresses that
+    /// list a website's content directly. Each step is one request, a few seconds apart.
+    @MainActor static func detect(at url: URL, wait: Duration = .seconds(3), loadHTML: (URL) async throws -> String = { try await ContentBrowserTransport.inspectWebsite(at: $0) }) async throws -> Self? {
         if let engine = BooruEngine.suggested(for: url) { return .booru(engine) }
+        if let known = known(host: url.host) { return known }
+        var load = loadHTML
         #if DEBUG
-        if ContentUITestSupport.enabled { return recognizing(try await ContentUITestSupport.websiteHTML(for: url)) }
+        if ContentUITestSupport.enabled { load = { try await ContentUITestSupport.websiteHTML(for: $0) } }
         #endif
-        return recognizing(try await loadHTML(url))
+        var html = try await load(url)
+        if let type = recognizing(html) { return type }
+        guard isGate(html) else { return nil }
+        // The in-app browser keeps what a passed check gave it, so the page behind the gate may now show.
+        for _ in 0..<2 {
+            try await Task.sleep(for: wait)
+            guard let again = try? await load(url) else { break }
+            html = again
+            if let type = recognizing(html) { return type }
+            if !isGate(html) { return nil }
+        }
+        for probe in probes {
+            guard let address = URL(string: probe.path, relativeTo: url)?.absoluteURL, let page = try? await load(address) else { continue }
+            if let type = probe.recognize(page) ?? recognizing(page) { return type }
+            try await Task.sleep(for: wait)
+        }
+        return nil
     }
 }
 

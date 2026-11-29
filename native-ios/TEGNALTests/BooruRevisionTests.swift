@@ -130,15 +130,15 @@ final class BooruRevisionTests: XCTestCase {
 
     @MainActor func testWebsitesOfNoKnownKindAreNotAssumedToBeComics() async throws {
         for address in ["https://comics.la", "https://test.la", "https://custom.example"] {
-            let type = try await ServerType.detect(at: URL(string: address)!, loadHTML: { _ in "<html>Unrecognized</html>" })
+            let type = try await ServerType.detect(at: URL(string: address)!, wait: .zero, loadHTML: { _ in "<html>Unrecognized</html>" })
             XCTAssertNil(type, "A page of no known kind is reported as such; its mode is then chosen by hand")
         }
         // A website that cannot be reached is a different answer from one that is not recognized.
         do {
-            _ = try await ServerType.detect(at: URL(string: "https://custom.example")!, loadHTML: { _ in throw URLError(.cannotConnectToHost) })
+            _ = try await ServerType.detect(at: URL(string: "https://custom.example")!, wait: .zero, loadHTML: { _ in throw URLError(.cannotConnectToHost) })
             XCTFail("An unreachable website throws")
         } catch {}
-        let video = try await ServerType.detect(at: URL(string: "https://custom.example")!, loadHTML: { _ in
+        let video = try await ServerType.detect(at: URL(string: "https://custom.example")!, wait: .zero, loadHTML: { _ in
             #"<ul id="videoCategory"><li class="catPic" data-category="1"></li></ul><li class="pcVideoListItem" data-video-vkey="k1"></li>"#
         })
         XCTAssertEqual(video, .video(.tube), "A video website is known by what its pages are made of")
@@ -167,6 +167,40 @@ final class BooruRevisionTests: XCTestCase {
         }
     }
 
+    @MainActor func testDetectionLooksPastABrowserCheckOrASignInPage() async throws {
+        let address = URL(string: "https://gated.example")!
+        // The check passes on its own: the same page, asked again, is the website.
+        var asked = 0
+        let afterCheck = try await ServerType.detect(at: address, wait: .zero, loadHTML: { _ in
+            asked += 1
+            return asked == 1 ? "<html><title>Just a moment...</title><script src=\"/cdn-cgi/challenge-platform/x.js\"></script></html>"
+                : #"<script src="/js/index.search.tail.js"></script>"#
+        })
+        XCTAssertEqual(afterCheck, .comics)
+        XCTAssertEqual(asked, 2)
+        // The front page stays a sign-in form, but the website's own list address shows what it is.
+        var requested: [String] = []
+        let behindSignIn = try await ServerType.detect(at: address, wait: .zero, loadHTML: { url in
+            requested.append(url.path)
+            if url.path == "/video" { return #"<ul id="videoCategory"></ul><li class="pcVideoListItem" data-video-vkey="k"></li>"# }
+            return String(repeating: "<div>Sign in</div>", count: 60) + #"<form><input type="password" name="p"></form>"#
+        })
+        XCTAssertEqual(behindSignIn, .video(.tube))
+        XCTAssertEqual(requested.last, "/video", "Asked only as far as it took")
+        XCTAssertLessThanOrEqual(requested.count, 4)
+        // A full page of no known kind is not a gate: one request, and it is unknown.
+        var plain = 0
+        let ordinary = String(repeating: "<p>An ordinary website with nothing the app reads.</p>", count: 30)
+        let unknown = try await ServerType.detect(at: address, wait: .zero, loadHTML: { _ in plain += 1; return ordinary })
+        XCTAssertNil(unknown)
+        XCTAssertEqual(plain, 1)
+        XCTAssertFalse(ServerType.isGate(ordinary))
+        XCTAssertTrue(ServerType.isGate("<html></html>"))
+        // Websites known beforehand are known by a digest of their address; a made-up one is not among them.
+        XCTAssertNil(ServerType.known(host: "www.gated.example"))
+        XCTAssertNil(ServerType.known(host: nil))
+    }
+
     @MainActor func testWebsiteDetectionUsesResponseAndPreservesTheExistingConnection() async throws {
         let keys = ["manga.site_address", "manga.resolved_protocol", "manga.resolved_data_host", "manga.resolved_cdn_host", "manga.resolved_backend_site"]
         let previous = keys.map { ($0, MangaUrls.preferences.object(forKey: $0)) }
@@ -182,7 +216,7 @@ final class BooruRevisionTests: XCTestCase {
         XCTAssertEqual(type, .comics)
         XCTAssertEqual(MangaUrls.configuredHost, "existing.example")
         XCTAssertEqual(MangaUrls.dataHost, before)
-        let unknown = try await ServerType.detect(at: address, loadHTML: { _ in "<html>Unknown</html>" })
+        let unknown = try await ServerType.detect(at: address, wait: .zero, loadHTML: { _ in "<html>Unknown</html>" })
         XCTAssertNil(unknown, "An unknown response registers nothing")
         XCTAssertEqual(MangaUrls.configuredHost, "existing.example")
     }
