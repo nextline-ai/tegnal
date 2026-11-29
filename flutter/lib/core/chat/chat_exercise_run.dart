@@ -55,6 +55,10 @@ class ChatExerciseRun extends ChangeNotifier {
 
   /// Video mode cannot be used now (Safe Mode, or no video website): nothing is searched.
   bool videoUnavailable = false;
+
+  /// The video search is under way (the image search is [searching]).
+  bool searchingVideos = false;
+  int _videoSearch = 0;
   VideoProviding? videoSource;
 
   bool get isTime => exercise.kind == ChallengeGoalMode.time;
@@ -82,6 +86,7 @@ class ChatExerciseRun extends ChangeNotifier {
     _ticking?.cancel();
     _ticking = null;
     _search += 1;
+    _videoSearch += 1;
   }
 
   void togglePause() => controller.toggleTimer();
@@ -112,8 +117,10 @@ class ChatExerciseRun extends ChangeNotifier {
   // MARK: Reference images
 
   void prepare({required ChatStore chat, required BooruStore booru, required BooruProviding source, VideoProviding? videos}) {
-    if (exercise.isVideo) {
-      _prepareVideos(videos);
+    if (exercise.hasVideos) _prepareVideos(videos);
+    if (!exercise.hasImages) {
+      searching = false;
+      notifyListeners();
       return;
     }
     _booru = booru;
@@ -143,28 +150,28 @@ class ChatExerciseRun extends ChangeNotifier {
 
   /// The first page of video mode's search for the query; no fallback (a search is one query, not tags to drop).
   void _prepareVideos(VideoProviding? provider) {
-    final generation = ++_search;
+    final generation = ++_videoSearch;
     if (provider == null) {
       videoUnavailable = true;
-      searching = false;
+      searchingVideos = false;
       notifyListeners();
       return;
     }
     videoSource = provider;
-    searching = true;
+    searchingVideos = true;
     videoFailure = null;
     notifyListeners();
     ChatVideoSearch.search(exercise.videoQuery, provider).then(
       (items) {
-        if (generation != _search || _ended) return;
+        if (generation != _videoSearch || _ended) return;
         videos = items;
-        searching = false;
+        searchingVideos = false;
         notifyListeners();
       },
       onError: (Object error) {
-        if (generation != _search || _ended) return;
+        if (generation != _videoSearch || _ended) return;
         videoFailure = error is VideoError ? error : const VideoError(VideoErrorKind.unreadable);
-        searching = false;
+        searchingVideos = false;
         notifyListeners();
       },
     );

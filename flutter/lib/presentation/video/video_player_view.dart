@@ -59,9 +59,16 @@ class VideoPlayerOverlay extends StatefulWidget {
   State<VideoPlayerOverlay> createState() => _VideoPlayerOverlayState();
 }
 
-class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTickerProviderStateMixin {
+class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProviderStateMixin {
   /// 0 is the full player, 1 the bar; a pull moves between them under the finger.
   late final _shape = AnimationController(vsync: this, duration: const Duration(milliseconds: 380), value: 1);
+
+  /// The details sheet under the picture (2026-11-30, owner): 0 raised (as the player always laid them out), 1 lowered to a
+  /// peek of the title, giving the video the screen. Kept while the player is open; a newly opened player starts raised.
+  late final _sheet = AnimationController(vsync: this, duration: const Duration(milliseconds: 380), value: 0);
+
+  /// The lowered sheet: its grabber and the title's first line with the line under it.
+  static const sheetPeek = 96.0;
   bool _immersed = false;
   Offset _miniDrag = Offset.zero;
   VideoStage _stage = VideoStage.hidden;
@@ -80,6 +87,7 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
   void dispose() {
     _playback.removeListener(_changed);
     _shape.dispose();
+    _sheet.dispose();
     super.dispose();
   }
 
@@ -94,8 +102,18 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
         if (_immersed) _leaveImmersion();
         _shape.animateTo(1, curve: Curves.easeOutCubic);
       }
+      if (stage == VideoStage.hidden) _sheet.value = 0;
     }
     setState(() {});
+  }
+
+  /// Raises (0) or lowers (1) the sheet, without motion when Reduce Motion is on.
+  void _settleSheet(double target) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _sheet.value = target;
+    } else {
+      _sheet.animateTo(target, curve: Curves.easeOutCubic);
+    }
   }
 
   void _toggleImmersion(bool sideways) {
@@ -149,9 +167,12 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
     final full = _playback.stage == VideoStage.full;
     final immersive = full && (_immersed || sideways);
     final vertical = _playback.detail?.isVertical == true;
-    final fullVideo = immersive
-        ? Offset.zero & size
-        : Rect.fromLTWH(0, safe.top, size.width, math.min(size.width * (vertical ? 4 / 5 : 9 / 16), size.height * (vertical ? 0.6 : 0.5)));
+    // Raised, the picture keeps the film shape at the top (an upright video gets more room), the details sheet under it.
+    // Lowered, the sheet is a peek at the bottom and the picture takes all the room above it.
+    final raisedVideo = Rect.fromLTWH(0, safe.top, size.width, math.min(size.width * (vertical ? 4 / 5 : 9 / 16), size.height * (vertical ? 0.6 : 0.5)));
+    final peek = MediaQuery.textScalerOf(context).scale(sheetPeek) + safe.bottom;
+    final sheetRaisedTop = raisedVideo.bottom, sheetLoweredTop = math.max(raisedVideo.bottom, size.height - peek);
+    final loweredVideo = Rect.fromLTWH(0, safe.top, size.width, math.max(raisedVideo.height, sheetLoweredTop - safe.top - 8));
     final barWidth = math.min(size.width - 42, 560.0);
     final bar = Rect.fromLTWH((size.width - barWidth) / 2, size.height - rootAccessoryBottom(context) - readingQueueBarHeight, barWidth, readingQueueBarHeight);
     final miniVideo = Rect.fromLTWH(bar.left + 14, bar.top + (bar.height - 50) / 2, 89, 50);
@@ -164,9 +185,12 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
         immersive ? _toggleImmersion(sideways) : _playback.minimize();
       },
       child: AnimatedBuilder(
-        animation: _shape,
+        animation: Listenable.merge([_shape, _sheet]),
         builder: (context, _) {
           final progress = _shape.value;
+          final lowered = _sheet.value;
+          final sheetTop = sheetRaisedTop + (sheetLoweredTop - sheetRaisedTop) * lowered;
+          final fullVideo = immersive ? Offset.zero & size : _blend(raisedVideo, loweredVideo, lowered);
           final video = _blend(fullVideo, miniVideo, progress);
           return Stack(
             children: [
@@ -181,15 +205,15 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
                 Positioned(
                   left: 0,
                   right: 0,
-                  top: fullVideo.bottom + progress * size.height * 0.4,
-                  height: math.max(0, size.height - fullVideo.bottom),
+                  top: sheetTop + progress * size.height * 0.4,
+                  height: math.max(0, size.height - sheetTop),
                   child: IgnorePointer(
                     ignoring: !full || progress > 0,
                     child: Opacity(
                       opacity: (1 - progress * 2.2).clamp(0.0, 1.0),
                       child: CupertinoTheme(
                         data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
-                        child: VideoPlayerDetails(item: item),
+                        child: _detailsSheet(item, travel: sheetLoweredTop - sheetRaisedTop),
                       ),
                     ),
                   ),
@@ -235,6 +259,76 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
             ],
           );
         },
+      ),
+    );
+  }
+
+  /// The details as a sheet with a grabber: its header (grabber and title) moves it between raised and lowered, as the chat's
+  /// exercise panel moves — two heights, the nearer one after a flick, no middle. The picture's own gestures are untouched
+  /// (they are on the picture), and the details scroll on their own under the header.
+  Widget _detailsSheet(VideoItem item, {required double travel}) {
+    final raised = _sheet.value < 0.5;
+    void toggle(bool raise) => _settleSheet(raise ? 0 : 1);
+    return DecoratedBox(
+      key: const Key('video.details'),
+      decoration: const ShapeDecoration(
+        // The raised surface of a sheet (lighter than the black around the picture), so its edge reads.
+        color: Color(0xFF1C1C1E),
+        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragUpdate: (details) => _sheet.value = (_sheet.value + details.delta.dy / math.max(1, travel)).clamp(0.0, 1.0),
+            onVerticalDragEnd: (details) {
+              // Nearer resting height, with the flick's speed counted in.
+              final target = _sheet.value + details.velocity.pixelsPerSecond.dy * 0.2 / math.max(1, travel);
+              toggle(target < 0.5);
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  key: const Key('video.details.grabber'),
+                  label: L10n.text('video.details'),
+                  value: L10n.text(raised ? 'video.details.raised' : 'video.details.lowered'),
+                  increasedValue: L10n.text('video.details.raised'),
+                  decreasedValue: L10n.text('video.details.lowered'),
+                  hint: L10n.text('video.details.hint'),
+                  onIncrease: () => toggle(true),
+                  onDecrease: () => toggle(false),
+                  onTap: () => toggle(!raised),
+                  excludeSemantics: true,
+                  child: SizedBox(
+                    height: 18,
+                    child: Center(
+                      child: Container(
+                        width: 36,
+                        height: 5,
+                        decoration: ShapeDecoration(color: TegnalColors.tertiaryLabel.resolveFrom(context), shape: const StadiumBorder()),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: VideoDetailsHeading(item: item, compact: !raised, raise: () => toggle(true)),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: IgnorePointer(
+              ignoring: !raised,
+              child: Opacity(
+                opacity: (1 - _sheet.value * 3).clamp(0.0, 1.0),
+                child: VideoPlayerDetails(item: item, showsHeading: false),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1045,6 +1139,9 @@ Future<void> showVideoOptionsMenu(BuildContext context) {
           startsSection: true,
           onSelected: playback.togglePictureInPicture,
         ),
+      if (playback.item case final item?)
+        // Sharing lives here, not beside Save (2026-11-30, owner).
+        ContextMenuAction(title: L10n.text('Share'), icon: CupertinoIcons.square_arrow_up, startsSection: true, onSelected: () => VideoActions.share(item.key)),
       ContextMenuAction(
         title: L10n.text('Sleep Timer'),
         icon: playback.sleepsAt == null ? CupertinoIcons.moon_zzz : CupertinoIcons.moon_zzz_fill,
@@ -1491,9 +1588,74 @@ class _CountdownPainter extends CustomPainter {
 /// Everything about the playing video, under the picture, laid out as Work Information lays out a
 /// work: what it is and who posted it, one row of actions, then a headed section for each kind of
 /// thing: its most-watched moments, who is in it, its categories and tags, and what plays next.
-class VideoPlayerDetails extends StatefulWidget {
-  const VideoPlayerDetails({super.key, required this.item});
+/// The details sheet's header: the title (two lines, all of it on a tap; one line while the sheet is lowered) and the line of
+/// counts under it.
+class VideoDetailsHeading extends StatefulWidget {
+  const VideoDetailsHeading({super.key, required this.item, this.compact = false, this.raise});
   final VideoItem item;
+  final bool compact;
+
+  /// A tap on the lowered sheet's title raises it.
+  final VoidCallback? raise;
+
+  @override
+  State<VideoDetailsHeading> createState() => _VideoDetailsHeadingState();
+}
+
+class _VideoDetailsHeadingState extends State<VideoDetailsHeading> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(VideoDetailsHeading old) {
+    super.didUpdateWidget(old);
+    if (old.item.id != widget.item.id) _expanded = false;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: VideoPlayback.shared,
+    builder: (context, _) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.compact ? widget.raise?.call() : setState(() => _expanded = !_expanded),
+            child: Text(
+              widget.item.title,
+              key: const Key('video.title'),
+              maxLines: widget.compact ? 1 : (_expanded ? null : 2),
+              overflow: widget.compact || !_expanded ? TextOverflow.ellipsis : null,
+              style: TegnalType.style(20, weight: FontWeight.w700, color: TegnalColors.label.resolveFrom(context)),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            videoDetailsMeta(widget.item, VideoPlayback.shared.detail),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Views, the share that liked it and when it was added, on one line.
+String videoDetailsMeta(VideoItem item, VideoDetail? detail) => [
+  if (item.views case final views?) VideoText.views(views),
+  if (detail?.item.rating ?? item.rating case final rating?) L10n.text('%@%% liked', ['$rating']),
+  if (detail?.uploaded case final date?) VideoText.relative(date.millisecondsSinceEpoch / 1000) else ?item.added,
+].join(' · ');
+
+class VideoPlayerDetails extends StatefulWidget {
+  const VideoPlayerDetails({super.key, required this.item, this.showsHeading = true});
+  final VideoItem item;
+
+  /// The title and counts on top; off in the player's sheet, whose header carries them.
+  final bool showsHeading;
 
   /// A long list of tags shows this many until asked for the rest.
   static const foldedTags = 12;
@@ -1562,14 +1724,7 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
     ],
   );
 
-  String _meta(VideoDetail? detail) {
-    final item = widget.item;
-    return [
-      if (item.views case final views?) VideoText.views(views),
-      if (detail?.item.rating ?? item.rating case final rating?) L10n.text('%@%% liked', ['$rating']),
-      if (detail?.uploaded case final date?) VideoText.relative(date.millisecondsSinceEpoch / 1000) else ?item.added,
-    ].join(' · ');
-  }
+  String _meta(VideoDetail? detail) => videoDetailsMeta(widget.item, detail);
 
   Widget _pill(String title, Color color, VoidCallback open, {VideoTopic? topic}) => ArtworkTagPill(
     color: color,
@@ -1632,7 +1787,8 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
     );
   }
 
-  /// Saving is the one thing most people do here; sharing sits beside it. Speed, quality and the rest are the picture's own menu.
+  /// Saving is the one thing most people do here; keeping the file sits beside it, as tall. Sharing, speed, quality and the
+  /// rest are the picture's own menu.
   Widget _actions() {
     final item = widget.item;
     final saved = _store.isSaved(item);
@@ -1678,12 +1834,6 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
           ),
         ),
         for (final extra in VideoPlayerDetails.extraActions(context, item)) ...[const SizedBox(width: 10), extra],
-        const SizedBox(width: 10),
-        VideoPress(
-          label: L10n.text('Share'),
-          onTap: () => VideoActions.share(item.key),
-          child: bordered(Icon(CupertinoIcons.square_arrow_up, size: 18, color: tint)),
-        ),
       ],
     );
   }
@@ -1802,31 +1952,34 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
       final placeholder = TegnalColors.coverPlaceholder.resolveFrom(context);
       const gap = SizedBox(height: 22);
       return ColoredBox(
-        color: TegnalColors.background.resolveFrom(context),
+        // In the player's sheet the sheet's own surface shows through.
+        color: widget.showsHeading ? TegnalColors.background.resolveFrom(context) : const Color(0x00000000),
         child: ListView(
           controller: _scroll,
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 28 + MediaQuery.paddingOf(context).bottom),
+          padding: EdgeInsets.fromLTRB(16, widget.showsHeading ? 16 : 2, 16, 28 + MediaQuery.paddingOf(context).bottom),
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  GestureDetector(
-                    onTap: () => setState(() => _expanded = !_expanded),
-                    child: Text(
-                      item.title,
-                      maxLines: _expanded ? null : 2,
-                      overflow: _expanded ? null : TextOverflow.ellipsis,
-                      style: TegnalType.style(20, weight: FontWeight.w700),
+            if (widget.showsHeading) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    GestureDetector(
+                      onTap: () => setState(() => _expanded = !_expanded),
+                      child: Text(
+                        item.title,
+                        maxLines: _expanded ? null : 2,
+                        overflow: _expanded ? null : TextOverflow.ellipsis,
+                        style: TegnalType.style(20, weight: FontWeight.w700),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(_meta(detail), style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),
-                ],
+                    const SizedBox(height: 6),
+                    Text(_meta(detail), style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
+              const SizedBox(height: 14),
+            ],
             if (uploader != null) ...[_uploader(uploader), const SizedBox(height: 14)],
             _actions(),
             if (detail != null) ...[

@@ -1221,17 +1221,26 @@ void main() {
         }),
         isNotNull,
       );
-      final video = ChatExercise.parse(input({'media': 'video', 'query': ' figure drawing '}))!;
-      expect(video.isVideo, isTrue);
+      // §11.2 revised: references are what the exercise carries — tags and/or a query.
+      final video = ChatExercise.parse(input({'query': ' figure drawing '}))!;
+      expect(video.hasVideos, isTrue);
+      expect(video.hasImages, isFalse);
       expect(video.videoQuery, 'figure drawing');
-      expect(video.mission().tags, isEmpty, reason: 'A video exercise has no image search');
-      expect(ChatExercise.parse(input({'media': 'video'})), isNull, reason: 'A video exercise needs a query');
+      final both = ChatExercise.parse(input({'query': 'figure drawing'}, tags: ['solo']))!;
+      expect(both.hasVideos && both.hasImages, isTrue, reason: 'Both kinds of references');
+      final neither = ChatExercise.parse(input({'query': ''}))!;
+      expect(neither.hasVideos, isFalse);
+      expect(neither.hasImages, isTrue, reason: 'Neither: the image feed, as before §11');
+      expect(ChatExercise.parse(input({'query': '가' * 81})), isNull);
+      expect(ChatExercise.parse(input({'query': '가' * 80})), isNotNull);
+      // The first §11 builds stored `media`; those still read.
+      final legacy = ChatExercise.parse(input({'media': 'video', 'query': 'figure drawing'}))!;
+      expect(legacy.hasVideos && !legacy.hasImages, isTrue);
+      expect(ChatExercise.parse(input({'media': 'video'})), isNull, reason: 'An old video exercise needs its query');
       expect(ChatExercise.parse(input({'media': 'video', 'query': '  '})), isNull);
-      expect(ChatExercise.parse(input({'media': 'video', 'query': '가' * 81})), isNull);
-      expect(ChatExercise.parse(input({'media': 'video', 'query': '가' * 80})), isNotNull);
       expect(ChatExercise.parse(input({'media': 'audio', 'query': 'q'})), isNull, reason: 'Only image or video');
-      expect(ChatExercise.parse(input({'media': 'image', 'query': ''}))!.isVideo, isFalse);
-      expect(ChatExercise.parse(exerciseInput)!.isVideo, isFalse, reason: 'No media: an image exercise, as before');
+      expect(ChatExercise.parse(input({'media': 'image', 'query': ''}))!.hasVideos, isFalse);
+      expect(ChatExercise.parse(exerciseInput)!.hasVideos, isFalse, reason: 'No query: images only, as before');
       expect(ChatVideos.parse({'query': 'croquis', 'caption': 'c'}), const ChatVideos(query: 'croquis', caption: 'c'));
       expect(ChatVideos.parse({'query': '', 'caption': 'c'}), isNull);
       expect(ChatVideos.parse({'caption': 'c'}), isNull);
@@ -1272,25 +1281,40 @@ void main() {
       final exercise = ChatExercise.parse(input({'media': 'video', 'query': 'figure drawing'}))!;
       final run = ChatExerciseRun(exercise: exercise, threadID: 't', messageID: 'm', toolID: 'x');
       run.prepare(chat: store, booru: booru, source: BooruClient(), videos: ChatFixtureVideos.shared);
-      for (var i = 0; i < 100 && run.searching; i++) {
+      for (var i = 0; i < 100 && run.searchingVideos; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
-      expect(run.searching, isFalse);
+      expect(run.searchingVideos, isFalse);
       expect(run.videos.length, ChatVideoSearch.limit, reason: "The first page of video mode's search, at most twelve");
       expect(run.videoFailure, isNull);
       expect(run.place, isNull, reason: 'No image search for a video exercise');
 
       final empty = ChatExerciseRun(exercise: ChatExercise.parse(input({'media': 'video', 'query': 'empty'}))!, threadID: 't', messageID: 'm', toolID: 'y');
       empty.prepare(chat: store, booru: booru, source: BooruClient(), videos: ChatFixtureVideos.shared);
-      for (var i = 0; i < 100 && empty.searching; i++) {
+      for (var i = 0; i < 100 && empty.searchingVideos; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect(empty.videos, isEmpty);
 
+      // Both kinds: the image search and the video search each run.
+      final both = ChatExerciseRun(
+        exercise: ChatExercise.parse(input({'query': 'figure drawing'}, tags: ['solo']))!,
+        threadID: 't',
+        messageID: 'm',
+        toolID: 'w',
+      );
+      both.prepare(chat: store, booru: booru, source: BooruClient(), videos: ChatFixtureVideos.shared);
+      expect(both.place, isNotNull, reason: 'Tags: the image search runs too');
+      for (var i = 0; i < 100 && both.searchingVideos; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(both.videos.length, ChatVideoSearch.limit);
+      both.dispose();
+
       final off = ChatExerciseRun(exercise: exercise, threadID: 't', messageID: 'm', toolID: 'z');
       off.prepare(chat: store, booru: booru, source: BooruClient());
       expect(off.videoUnavailable, isTrue, reason: 'Video mode cannot be used now: a quiet state, never a search');
-      expect(off.searching, isFalse);
+      expect(off.searchingVideos, isFalse);
       for (final value in [run, empty, off]) {
         value.dispose();
       }

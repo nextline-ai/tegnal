@@ -421,19 +421,21 @@ struct VideoItemMenu: View {
 /// Keeps a video on the device, and shows how that is going: a ring while it comes, a tick once it is whole.
 struct VideoDownloadButton: View {
     let item: VideoItem
+    /// The label's inside height (and least width), to stand as tall as a button beside it; nil keeps its own size.
+    var side: CGFloat?
     private var downloads: VideoDownloads { .shared }
     var body: some View {
         let entry = downloads.download(for: item)
         Group {
             switch entry?.state {
             case nil:
-                Button { downloads.add(item); UISelectionFeedbackGenerator().selectionChanged() } label: { Image(systemName: "arrow.down.circle").font(.headline) }
+                Button { downloads.add(item); UISelectionFeedbackGenerator().selectionChanged() } label: { Image(systemName: "arrow.down.circle").font(.headline).frame(minWidth: side, minHeight: side) }
             case .failed?:
-                Button { downloads.add(item) } label: { Image(systemName: "exclamationmark.arrow.circlepath").font(.headline) }.tint(.orange)
+                Button { downloads.add(item) } label: { Image(systemName: "exclamationmark.arrow.circlepath").font(.headline).frame(minWidth: side, minHeight: side) }.tint(.orange)
             case .done?:
                 Menu {
                     Button(role: .destructive) { downloads.remove(item) } label: { Label(L10n.text("video.removeDownload"), systemImage: "trash") }
-                } label: { Image(systemName: "checkmark.circle.fill").font(.headline) }.tint(.green)
+                } label: { Image(systemName: "checkmark.circle.fill").font(.headline).frame(minWidth: side, minHeight: side) }.tint(.green)
             case .waiting?, .loading?:
                 Menu {
                     Button(role: .destructive) { downloads.remove(item) } label: { Label(L10n.text("Cancel"), systemImage: "xmark") }
@@ -444,6 +446,7 @@ struct VideoDownloadButton: View {
                             .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
                     }
                     .frame(width: 20, height: 20)
+                    .frame(minWidth: side, minHeight: side)
                     .animation(.linear(duration: 0.2), value: downloads.progress)
                 }
             }
