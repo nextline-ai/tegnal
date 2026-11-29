@@ -1434,6 +1434,9 @@ final class BooruUITests: XCTestCase {
         let media = element(app, "booru.media")
         let state = element(app, "booru.viewerState")
         XCTAssertTrue(state.waitForExistence(timeout: 10))
+        // A tap before the image is ready is not a tap on the image.
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'ready'"), object: element(app, "booru.mediaStatus"))
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
         media.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.6)).tap()
         expectation(for: NSPredicate(format: "label == '102:fit'"), evaluatedWith: state); waitForExpectations(timeout: 5)
         media.swipeRight()
@@ -1463,15 +1466,15 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         selectMode(app, "manga")
         app.tabBars.buttons["Settings"].tap()
-        app.swipeUp()
-        app.buttons["Reader Settings"].tap()
-        XCTAssertEqual(element(app, "reader.settings.rtl").value as? String, "0")
+        app.openSettingsPage("viewer")
+        XCTAssertEqual(app.settingsRow("reader.settings.rtl").value as? String, "0")
     }
 
     func testImageExploreHeaderAndSearchAcrossAppearances() {
         let app = launch(extra: ["--challenge-scroll-test"])
         for title in ["Light Mode", "Dark Mode"] {
             app.tabBars.buttons["Settings"].tap()
+            app.openSettingsPage("appearance")
             let theme = app.buttons[title]
             XCTAssertTrue(theme.waitForExistence(timeout: 5))
             theme.tap()
