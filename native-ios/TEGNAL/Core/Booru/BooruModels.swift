@@ -461,6 +461,17 @@ extension BooruPost {
 }
 
 struct UnsupportedBooruSort: Error {}
+extension PageJump {
+    /// Image servers number their pages (`page`, or `pid` on Gelbooru's kinds; an offset on their
+    /// public pages), so any page is one request a server, the one their own pager makes. Danbooru
+    /// stops ordinary accounts at page 1,000. A pool's later pages start where the page before
+    /// says, so a pool has no jump.
+    static func booru(engines: [BooruEngine], pool: Bool) -> PageJump {
+        guard !pool, !engines.isEmpty else { return .unavailable }
+        return .numbered(lastPage: engines.contains(.danbooru) ? BooruClient.danbooruLastPage : nil)
+    }
+}
+
 enum BooruSortValidation {
     private static func isSortRejection(_ error: Error) -> Bool {
         guard let error = error as? BooruError else { return false }

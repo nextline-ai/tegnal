@@ -10,7 +10,6 @@ import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
 import '../../core/video/video_store.dart';
 import '../../core/video/video_thumbnail_cache.dart';
-import '../content/explore_view.dart' show ScrollSearchVisibility;
 import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
 import '../design/context_menu.dart';
@@ -21,7 +20,7 @@ import '../design/tegnal_theme.dart';
 import '../library/folder_color_sheet.dart';
 import '../library/folder_name_prompt.dart';
 import '../library/folder_order_view.dart';
-import '../library/folders_view.dart' show ContentUnavailable, FolderBentoFrame, LibrarySearchField, PressableCard, anchorOf, recentFolderColor;
+import '../library/folders_view.dart' show ContentUnavailable, FolderBentoFrame, PressableCard, anchorOf, recentFolderColor;
 import '../navigation/app_header.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_rows.dart';
@@ -135,6 +134,7 @@ class VideoSavedView extends StatefulWidget {
 class _VideoSavedViewState extends State<VideoSavedView> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
+  final _scroll = ScrollController();
   VideoStore get _store => VideoStore.shared;
 
   @override
@@ -150,6 +150,7 @@ class _VideoSavedViewState extends State<VideoSavedView> {
     VideoDownloads.shared.removeListener(_changed);
     _search.dispose();
     _searchFocus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -253,33 +254,41 @@ class _VideoSavedViewState extends State<VideoSavedView> {
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => _searchFocus.unfocus(),
-              child: CustomScrollView(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              child: SearchScrollView(
+                controller: _scroll,
+                top: top,
+                text: _search,
+                focusNode: _searchFocus,
+                prompt: L10n.text('Search saved videos'),
+                onSubmitted: (text) {
+                  final query = text.trim();
+                  if (query.isNotEmpty) _push(() => VideoFolderContentsView(kind: VideoContentsKind.search, query: query));
+                },
                 slivers: [
-                  SliverPadding(
-                    padding: EdgeInsets.only(top: top),
-                    sliver: SliverToBoxAdapter(
-                      child: LibrarySearchField(
-                        controller: _search,
-                        focusNode: _searchFocus,
-                        prompt: L10n.text('Search saved videos'),
-                        onSubmitted: (text) {
-                          final query = text.trim();
-                          if (query.isNotEmpty) _push(() => VideoFolderContentsView(kind: VideoContentsKind.search, query: query));
-                        },
-                      ),
-                    ),
-                  ),
                   if (_store.continuing.isNotEmpty)
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                      sliver: SliverToBoxAdapter(
-                        child: _ContinueCard(openHistory: () => _push(() => const VideoFolderContentsView(kind: VideoContentsKind.history))),
-                      ),
+                    SliverLayoutBuilder(
+                      builder: (context, constraints) {
+                        // The strip's videos are as wide as the folder tiles under it.
+                        final geometry = ArtworkGridGeometry.folders(
+                          width: constraints.crossAxisExtent,
+                          chosen: VideoGrid.folderColumns,
+                          accessibility: ArtworkGridGeometry.accessibilityText(MediaQuery.textScalerOf(context).scale(1)),
+                          removesPadding: VideoGrid.preferences.removesPadding,
+                        );
+                        return SliverPadding(
+                          padding: EdgeInsets.fromLTRB(geometry.margin, 8, geometry.margin, 0),
+                          sliver: SliverToBoxAdapter(
+                            child: _ContinueCard(
+                              geometry: geometry,
+                              removesPadding: VideoGrid.preferences.removesPadding,
+                              openHistory: () => _push(() => const VideoFolderContentsView(kind: VideoContentsKind.history)),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ArtworkGridSliver(
                     folders: true,
-                    topMarginScale: 26 / 16,
                     itemCount: folders.length + leading,
                     preferences: ArtworkGridPreferences(columns: VideoGrid.folderColumns, removesPadding: VideoGrid.preferences.removesPadding),
                     itemBuilder: (context, index, style) {
@@ -356,8 +365,13 @@ List<Widget Function(ArtworkCellStyle style)> Function(BuildContext context, voi
 ) => const [];
 
 /// Videos left part-way, in a strip above the folders, drawn as Explore draws an artist's run of works.
+/// Its videos are as wide as a folder tile, so the strip and the folders read as one grid.
 class _ContinueCard extends StatelessWidget {
-  const _ContinueCard({required this.openHistory});
+  const _ContinueCard({required this.geometry, required this.removesPadding, required this.openHistory});
+
+  /// The folder grid's geometry: the width of each video and the gap between them.
+  final ArtworkGridGeometry geometry;
+  final bool removesPadding;
   final VoidCallback openHistory;
 
   @override
@@ -408,12 +422,12 @@ class _ContinueCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (final (index, watch) in watches.indexed) ...[
-                  if (index > 0) const SizedBox(width: 12),
+                  if (index > 0) SizedBox(width: geometry.spacing < 8 ? 8 : geometry.spacing),
                   SizedBox(
-                    width: 200,
+                    width: geometry.folderTile.width,
                     child: VideoLibraryCell(
                       item: watch.item,
-                      style: const ArtworkCellStyle(width: 200),
+                      style: ArtworkCellStyle(width: geometry.cellWidth, removesPadding: removesPadding, spacing: geometry.spacing),
                       showsSaved: true,
                       caption: L10n.text('%@ left', [VideoFormat.duration((watch.duration - watch.position).clamp(0, double.infinity).toInt())]),
                       menu: (context) => videoItemMenu(
@@ -462,9 +476,6 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
   late final _search = TextEditingController(text: widget.query);
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
-  final _visibility = ScrollSearchVisibility();
-  double _lastOffset = 0;
-  bool _searchVisible = true;
   bool _selecting = false;
   Set<String> _selection = {};
 
@@ -478,14 +489,6 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
     _store.addListener(_changed);
     if (_isDownloads) VideoDownloads.shared.addListener(_changed);
     _search.addListener(_changed);
-    _searchFocus.addListener(() {
-      if (_searchFocus.hasFocus) setState(() => _searchVisible = true);
-    });
-    _scroll.addListener(() {
-      final visible = _visibility.update(_lastOffset, _scroll.offset, focused: _searchFocus.hasFocus);
-      _lastOffset = _scroll.offset;
-      if (visible != null && visible != _searchVisible) setState(() => _searchVisible = visible);
-    });
   }
 
   @override
@@ -563,8 +566,19 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
     _done();
   }
 
+  // As comics' folders lay out their bar: Select, Quick Jump, then the site menu last.
   Widget _toolbar(List<({VideoItem item, String? caption})> entries) => ToolbarGroup(
     children: [
+      ToolbarIconButton(
+        label: L10n.text(_selecting ? 'Done' : 'Select'),
+        icon: _selecting ? CupertinoIcons.xmark : CupertinoIcons.checkmark_circle,
+        onPressed: entries.isEmpty && !_selecting
+            ? null
+            : () => setState(() {
+                _selecting = !_selecting;
+                _selection = {};
+              }),
+      ),
       if (_selecting) ...[
         ToolbarIconButton(
           label: L10n.text('Select All'),
@@ -595,7 +609,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
             ),
           ),
         ToolbarIconButton(label: L10n.text('Delete'), icon: CupertinoIcons.trash, onPressed: _selection.isEmpty ? null : () => _confirmDelete(entries)),
-      ] else
+      ] else ...[
         Builder(
           builder: (buttonContext) => ToolbarIconButton(
             label: L10n.text('Quick Jump'),
@@ -609,7 +623,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
                       ContextMenuAction(
                         title: L10n.text('Jump to Top'),
                         icon: CupertinoIcons.arrow_up_to_line,
-                        onSelected: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut),
+                        onSelected: () => SearchScrollView.scrollToContent(_scroll),
                       ),
                       ContextMenuAction(
                         title: L10n.text('Jump to Bottom'),
@@ -621,16 +635,8 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
                   ),
           ),
         ),
-      ToolbarIconButton(
-        label: L10n.text(_selecting ? 'Done' : 'Select'),
-        icon: _selecting ? CupertinoIcons.xmark : CupertinoIcons.checkmark_circle,
-        onPressed: entries.isEmpty && !_selecting
-            ? null
-            : () => setState(() {
-                _selecting = !_selecting;
-                _selection = {};
-              }),
-      ),
+        const VideoSiteMenuButton(grouped: true),
+      ],
     ],
   );
 
@@ -669,11 +675,13 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
       child: Stack(
         children: [
           Positioned.fill(
-            child: CustomScrollView(
+            child: SearchScrollView(
               controller: _scroll,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              top: barBottom,
+              text: _search,
+              focusNode: _searchFocus,
+              prompt: L10n.text(_isHistory || _isDownloads ? 'Search videos' : 'Search saved videos'),
               slivers: [
-                SliverToBoxAdapter(child: SizedBox(height: barBottom + 56)),
                 if (entries.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(padding: const EdgeInsets.only(top: 48), child: empty()),
@@ -710,28 +718,6 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: VideoClearance.bottom(context))),
               ],
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: barBottom,
-            child: AnimatedSlide(
-              offset: Offset(0, _searchVisible ? 0 : -60 / 56),
-              duration: Duration(milliseconds: _searchVisible ? 350 : 320),
-              curve: _searchVisible ? Curves.easeOutBack : Curves.easeInOut,
-              child: AnimatedOpacity(
-                opacity: _searchVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 250),
-                child: IgnorePointer(
-                  ignoring: !_searchVisible,
-                  child: ScrollSearchBar(
-                    controller: _search,
-                    focusNode: _searchFocus,
-                    prompt: L10n.text(_isHistory || _isDownloads ? 'Search videos' : 'Search saved videos'),
-                  ),
-                ),
-              ),
             ),
           ),
           Positioned(

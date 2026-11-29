@@ -24,8 +24,12 @@ import 'package:tegnal/core/content/content_errors.dart';
 import 'package:tegnal/core/content/content_transport.dart';
 import 'package:tegnal/core/content/gallery_content.dart';
 import 'package:tegnal/core/content/manga_content_source.dart';
+import 'package:tegnal/core/content/manga_urls.dart' show MangaBackend;
 import 'package:tegnal/core/storage/app_database.dart';
 import 'package:tegnal/core/support/preferences.dart';
+import 'package:tegnal/presentation/content/gallery_feed_loader.dart';
+import 'package:tegnal/presentation/content/page_image_store.dart';
+import 'package:tegnal/presentation/works/search_controls.dart' show SearchFieldPlacement;
 
 import 'content_test_support.dart';
 
@@ -64,7 +68,116 @@ class _RelatedSource extends ContentProviding {
   Future<Uint8List> image(GalleryPage page, {required int galleryID, required bool thumbnail}) async => Uint8List(0);
 }
 
+/// Explore's list for the page jump: 1,000 works, any page in one request, each call recorded.
+class _PageRecordingSource extends ContentProviding {
+  final calls = <({int offset, int count})>[];
+
+  @override
+  Future<NativeGallery> gallery(int id) async => throw ContentError.galleryNotFound;
+
+  @override
+  Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count}) async {
+    calls.add((offset: offset, count: count));
+    final end = offset + count < 1000 ? offset + count : 1000;
+    return GalleryBatch(ids: [for (var id = offset; id < end; id++) id], hasMore: offset + count < 1000, total: 1000);
+  }
+
+  @override
+  Future<Uint8List> image(GalleryPage page, {required int galleryID, required bool thumbnail}) async => Uint8List(0);
+
+  @override
+  Future<PageJump> pageJump(GalleryQuery query, {required int pageSize}) async => const PageJump.numbered();
+}
+
 void main() {
+  // Explore's page jump and the shared search field of every viewing-mode list
+  // (NativeContentTests' page jump and search field tests).
+  group('page jump', () {
+    // testPageJumpIsOfferedOnlyWhereAPageCostsOneRequest: per kind of website, known by structure.
+    test('is offered only where a page costs one request', () {
+      const plain = GalleryQuery(language: 'korean');
+      const merged = GalleryQuery(language: 'korean', allowsLanguageExceptions: true);
+      expect(PageJump.comics(backend: MangaBackend.indexed, query: plain, pageSize: 24), const PageJump.numbered());
+      expect(
+        PageJump.comics(backend: MangaBackend.indexed, query: merged, pageSize: 24),
+        const PageJump.unavailable(),
+        reason: "merging a language with every language's visual collections reads several lists from the start",
+      );
+      expect(
+        PageJump.comics(
+          backend: MangaBackend.indexed,
+          query: merged.copyWith(text: 'female:sample'),
+          pageSize: 24,
+        ),
+        const PageJump.numbered(),
+        reason: 'a search is worked out once; its pages are slices',
+      );
+      expect(PageJump.comics(backend: MangaBackend.document, query: plain, pageSize: 24), const PageJump.numbered(lastPage: 209));
+      expect(PageJump.comics(backend: MangaBackend.document, query: merged, pageSize: 24), const PageJump.unavailable());
+      expect(
+        PageJump.comics(backend: MangaBackend.keyed, query: plain, pageSize: 24),
+        const PageJump.unavailable(),
+        reason: 'a cursor cannot reach page N without reading every page before it',
+      );
+      // Page 5 of an indexed list is one range of its list file, four bytes a work.
+      expect(MangaContentSource.indexRange(offset: PageJump.offset(page: 5, pageSize: 24), count: 24), (384, 480));
+      expect(const PageJump.numbered(lastPage: 40).page(99), 40);
+      expect(const PageJump.numbered().page(0), 1);
+      expect(const PageJump.unavailable().page(3), isNull);
+      expect(const PageJump.numbered(lastPage: 209).limited(total: 100, pageSize: 24), const PageJump.numbered(lastPage: 5));
+      expect(PageJump.pageAt(offset: 119, pageSize: 24), 5);
+    });
+
+    // testExploreJumpAsksForThatPageOnceAndANewSearchStartsOver.
+    test('asks the website for that page alone, once; a refresh stays on it and a new search starts over', () async {
+      final source = _PageRecordingSource();
+      final loader = GalleryFeedLoader(
+        source: source,
+        images: PageImageStore(source: source),
+      );
+      addTearDown(loader.dispose);
+      await loader.load(const GalleryQuery(), reset: true, site: 'catalog.example');
+      await loader.load(const GalleryQuery(), reset: true, site: 'catalog.example', startPage: 5);
+      expect(source.calls.length, 2);
+      expect(source.calls.last.offset, 96);
+      expect(source.calls.last.count, 24);
+      expect(loader.firstPage, 5);
+      expect(loader.ids.first, 96);
+      expect(loader.pageJump, const PageJump.numbered(lastPage: 42), reason: "the website's total of 1,000 works makes 42 pages");
+      expect(loader.lastLoadedPage, 5);
+      await loader.load(const GalleryQuery(), reset: false);
+      expect(source.calls.last.offset, 120, reason: 'scrolling on reads the next page');
+      expect(loader.lastLoadedPage, 6);
+      await loader.load(const GalleryQuery(), reset: true, site: 'catalog.example');
+      expect(source.calls.last.offset, 96, reason: 'a refresh stays on the page the list starts on');
+      await loader.load(const GalleryQuery(text: 'tag'), reset: true, site: 'catalog.example');
+      expect(source.calls.last.offset, 0);
+      expect(loader.firstPage, 1);
+    });
+
+    // testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse.
+    test('the search field settles whole and tucks away only before the list is used', () {
+      expect(SearchFieldPlacement.settle(0), isNull);
+      expect(SearchFieldPlacement.settle(SearchFieldPlacement.height), isNull);
+      expect(SearchFieldPlacement.settle(40), isTrue);
+      expect(SearchFieldPlacement.settle(12), isFalse);
+      expect(SearchFieldPlacement.settle(-200), isNull, reason: 'scrolled down the list, nothing moves');
+      expect(SearchFieldPlacement.tucksAway(settled: false, focused: false, text: '', revealed: 56), isTrue);
+      expect(SearchFieldPlacement.tucksAway(settled: true, focused: false, text: '', revealed: 56), isFalse);
+      expect(SearchFieldPlacement.tucksAway(settled: false, focused: true, text: '', revealed: 56), isFalse);
+      expect(
+        SearchFieldPlacement.tucksAway(settled: false, focused: false, text: 'tag', revealed: 56),
+        isFalse,
+        reason: 'a typed search keeps its field in view',
+      );
+      expect(SearchFieldPlacement.tucksAway(settled: false, focused: false, text: '', revealed: 0), isFalse);
+      // It fades as it slides under the glass bar, so a tucked-away field never shows through it.
+      expect(SearchFieldPlacement.opacity(0), 0);
+      expect(SearchFieldPlacement.opacity(SearchFieldPlacement.height), 1);
+      expect(SearchFieldPlacement.opacity(-300), 0);
+    });
+  });
+
   setUp(() => resetContent(site: 'comics.example'));
 
   test('language exceptions default off and persist into launch queries', () {

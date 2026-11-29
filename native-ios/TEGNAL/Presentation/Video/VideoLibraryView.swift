@@ -56,14 +56,31 @@ struct VideoSavedView: View {
     @State private var reordering = false
     @State private var searchText = ""
     @State private var searchResults: VideoSavedSearch?
+    @FocusState private var searchFocused: Bool
+    @State private var width: CGFloat = 390
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @SwiftUI.AppStorage("video.showsRecentInSaved", store: ContentPreferences.defaults) private var showsRecent = true
     private var store: VideoStore { .shared }
     private var folders: [VideoFolder] { store.shownFolders(unfiledName: L10n.text("Uncategorized")) }
 
     var body: some View {
-        ScrollView {
+        let geometry = ArtworkGridGeometry.folders(width: width, chosen: env.folderColumns(for: .video), regular: sizeClass == .regular,
+                                                   accessibility: typeSize.isAccessibilitySize, removesPadding: env.removesGridPadding(for: .video))
+        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search saved videos"), identifier: "video.savedSearch", submit: {
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !query.isEmpty { searchResults = VideoSavedSearch(query: query) }
+        }) {
+            EmptyView()
+        } content: {
             VStack(spacing: 0) {
-                if !store.continuing.isEmpty { VideoContinueCard().padding(.horizontal, 16).padding(.top, 8) }
+                if !store.continuing.isEmpty {
+                    // The strip's videos are as wide as the folder tiles under it.
+                    VideoContinueCard(geometry: geometry)
+                        .environment(\.artworkCellStyle, ArtworkCellStyle(width: geometry.cellWidth, removesPadding: env.removesGridPadding(for: .video), spacing: geometry.spacing))
+                        .padding(.horizontal, geometry.margin).padding(.top, 8)
+                }
                 ArtworkGrid(mode: .video, kind: .folders) { _ in
                     if showsRecent {
                         NavigationLink(value: VideoRoute.history) {
@@ -90,12 +107,8 @@ struct VideoSavedView: View {
                 }
             }
         }
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L10n.text("Search saved videos"))
-        .autocorrectionDisabled().textInputAutocapitalization(.never)
-        .onSubmit(of: .search) {
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !query.isEmpty { searchResults = VideoSavedSearch(query: query) }
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs(width - $0) > 0.5 { width = $0 } }
+        .scrollDismissesKeyboard(.interactively)
         .navigationDestination(item: $searchResults) { VideoFolderContentsView(kind: .search($0.query)) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -168,7 +181,10 @@ struct VideoFolderCard: View {
 }
 
 /// Videos left part-way, in a strip above the folders, drawn as Explore draws an artist's run of works.
+/// Its videos are as wide as a folder tile, so the strip and the folders read as one grid.
 private struct VideoContinueCard: View {
+    /// The folder grid's geometry: the width of each video and the gap between them.
+    let geometry: ArtworkGridGeometry
     private var store: VideoStore { .shared }
     var body: some View {
         let watches = Array(store.continuing.prefix(12))
@@ -187,13 +203,13 @@ private struct VideoContinueCard: View {
             .buttonStyle(.plain).padding(.horizontal, 12)
             .accessibilityElement(children: .combine)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .top, spacing: max(8, geometry.spacing)) {
                     ForEach(watches) { watch in
                         VideoLibraryCell(item: watch.item, caption: L10n.text("%@ left", VideoFormat.duration(Int(max(0, watch.duration - watch.position)))), showsSaved: true) {
                             VideoItemMenu(item: watch.item, openUploader: { VideoRouter.shared.open($0) })
                             Button(role: .destructive) { store.forget(watch.item) } label: { Label(L10n.text("Remove from History"), systemImage: "clock.badge.xmark") }
                         }
-                        .frame(width: 200)
+                        .frame(width: geometry.folderTile.width)
                     }
                 }.padding(.horizontal, 12)
             }
@@ -215,8 +231,6 @@ struct VideoFolderContentsView: View {
     @State private var selecting = false
     @State private var selection = Set<String>()
     @State private var confirmingDelete = false
-    @State private var isSearchBarVisible = true
-    @State private var searchScroll = ScrollSearchVisibility()
     @FocusState private var searchFocused: Bool
     private var store: VideoStore { .shared }
 
@@ -255,8 +269,9 @@ struct VideoFolderContentsView: View {
     var body: some View {
         let entries = entries
         ScrollViewReader { proxy in
-            ZStack(alignment: .top) {
-                ScrollView {
+            SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch") {
+                EmptyView()
+            } content: {
                     Group {
                         if entries.isEmpty, !query.isEmpty {
                             ContentUnavailableView.search(text: query).padding(.top, 48)
@@ -278,18 +293,9 @@ struct VideoFolderContentsView: View {
                                 }
                             }
                         }
-                    }.padding(.top, 56)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .trackScrollGeometry { oldY, newY in
-                    if let visible = searchScroll.update(oldY: oldY, newY: newY, focused: searchFocused) { isSearchBarVisible = visible }
-                }
-                ScrollSearchBar(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch")
-                    .offset(y: isSearchBarVisible ? 0 : -60).opacity(isSearchBarVisible ? 1 : 0)
-                    .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
+                    }
             }
-            .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
-            .onChange(of: searchFocused) { _, focused in if focused { isSearchBarVisible = true } }
+            .scrollDismissesKeyboard(.interactively)
             .onAppear {
                 guard !queryLoaded else { return }
                 queryLoaded = true
@@ -299,7 +305,11 @@ struct VideoFolderContentsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 2) {
+                    // As comics' folders lay out their bar: Select, Quick Jump, then the site menu last.
+                    AppToolbarActions {
+                        Button { selecting.toggle(); selection.removeAll() } label: { Image(systemName: selecting ? "xmark" : "checkmark.circle") }
+                            .disabled(entries.isEmpty && !selecting)
+                            .accessibilityLabel(L10n.text(selecting ? "Done" : "Select")).accessibilityIdentifier("video.select")
                         if selecting {
                             Button { selection = Set(entries.map(\.id)) } label: { Image(systemName: "checkmark.circle.fill") }.accessibilityLabel(L10n.text("Select All"))
                             if !isHistory, !isDownloads {
@@ -316,10 +326,8 @@ struct VideoFolderContentsView: View {
                                 Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { if let first = entries.first { proxy.scrollTo(first.id, anchor: .top) } }
                                 Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { if let last = entries.last { proxy.scrollTo(last.id, anchor: .bottom) } }
                             } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(entries.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
+                            VideoSiteMenu(compact: true)
                         }
-                        Button { selecting.toggle(); selection.removeAll() } label: { Image(systemName: selecting ? "xmark" : "checkmark.circle") }
-                            .disabled(entries.isEmpty && !selecting)
-                            .accessibilityLabel(L10n.text(selecting ? "Done" : "Select")).accessibilityIdentifier("video.select")
                     }
                 }
             }

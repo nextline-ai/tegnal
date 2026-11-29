@@ -3202,3 +3202,8 @@
 "video.account.import" = "お気に入りと登録を取り込む";
 "video.account.favoritesFolder" = "サイトのお気に入り";
 "video.account.imported" = "動画 %1$@本を保存し、%2$@人をフォローしました。";
+"Go to Page…" = "ページへ移動…";
+"First Page" = "最初のページ";
+"This website doesn't number the pages of this list." = "このウェブサイトはこの一覧にページ番号を付けていません。";
+"Enter a page from 1 to %@." = "1から%@までのページを入力してください。";
+"Enter a page number." = "ページ番号を入力してください。";

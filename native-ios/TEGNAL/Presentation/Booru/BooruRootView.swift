@@ -42,9 +42,9 @@ struct BooruRootView: View {
                     else {
                         Group {
                             if store.selectedServers.isEmpty { BooruNoSelectionView() }
-                            else { BooruFeedView(servers: store.selectedServers, source: source, startup: startup) }
+                            else { BooruFeedView(servers: store.selectedServers, source: source, startup: startup, isRoot: true) }
                         }
-                            .toolbar { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { BooruServerMenu(compact: true) } } }
+                            .toolbar { if store.selectedServers.isEmpty { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { BooruServerMenu(compact: true) } } } }
                     }
                 }.appRootHeader("Explore")
             },
@@ -125,27 +125,86 @@ struct WebsiteImportLinks: View {
     }
 }
 
-struct BooruServerMenu: View {
-    var compact = false
+/// The server-rack menu at the end of every library screen's bar, in all three modes: which of the
+/// connected websites the screen shows, anything the screen adds, and Connect a Website. Image mode's
+/// server menu, with the websites and how they are picked given by each mode.
+struct LibrarySiteMenu<Extra: View>: View {
+    struct Site: Identifiable {
+        let id: String
+        let name: String
+    }
+    enum Picking {
+        /// Any number at once, each a switch; the menu stays open while they are flipped.
+        case several(isOn: (String) -> Bool, set: (String, Bool) -> Void)
+        /// One at a time.
+        case one(selected: String?, select: (String) -> Void)
+    }
+    let sites: [Site]
+    let picking: Picking
+    var compact = true
+    /// What VoiceOver reads: the kind of list, then what is chosen.
+    let accessibilityLabel: String
+    let identifier: String
+    @ViewBuilder var extra: () -> Extra
     @State private var connecting = false
-    @Environment(BooruStore.self) private var store
+
     var body: some View {
-        Menu {
-            // Safe Mode offers Safebooru alone.
-            ForEach(store.selectableServers) { server in
-                Toggle(server.displayName, isOn: Binding(get: { store.selectedServerIDs.contains(server.id) }, set: { selected in
-                    guard selected != store.selectedServerIDs.contains(server.id) else { return }
-                    store.perform { try store.toggleServer(server) }
-                }))
+        Group {
+            switch picking {
+            case .several(let isOn, let set):
+                menu {
+                    ForEach(sites) { site in
+                        Toggle(site.name, isOn: Binding(get: { isOn(site.id) }, set: { selected in
+                            guard selected != isOn(site.id) else { return }
+                            set(site.id, selected)
+                        }))
+                    }
+                }.menuActionDismissBehavior(.disabled)
+            case .one(let selected, let select):
+                menu {
+                    Picker(L10n.text("Servers"), selection: Binding(get: { selected ?? "" }, set: { select($0) })) {
+                        ForEach(sites) { Text($0.name).tag($0.id) }
+                    }
+                }
             }
+        }
+        .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func menu<Choices: View>(@ViewBuilder _ choices: () -> Choices) -> some View {
+        Menu {
+            choices()
             Divider()
+            extra()
             Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }
         } label: {
+            // The same mark in every library: which websites this screen shows.
             Image(systemName: "server.rack").font(.system(size: 17, weight: .medium))
                 .frame(width: compact ? nil : 36, height: compact ? nil : 44)
-        }.menuActionDismissBehavior(.disabled)
-            .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
-            .accessibilityLabel(L10n.text("Servers") + ": " + (store.selectedServerIDs.isEmpty ? L10n.text("None") : store.selectedServers.map(\.displayName).joined(separator: ", "))).accessibilityIdentifier("booru.server")
+        }
+    }
+}
+
+extension LibrarySiteMenu where Extra == EmptyView {
+    init(sites: [Site], picking: Picking, compact: Bool = true, accessibilityLabel: String, identifier: String) {
+        self.init(sites: sites, picking: picking, compact: compact, accessibilityLabel: accessibilityLabel, identifier: identifier) { EmptyView() }
+    }
+}
+
+struct BooruServerMenu: View {
+    var compact = false
+    @Environment(BooruStore.self) private var store
+    var body: some View {
+        // Safe Mode offers Safebooru alone.
+        LibrarySiteMenu(sites: store.selectableServers.map { .init(id: $0.id, name: $0.displayName) },
+                        picking: .several(isOn: { store.selectedServerIDs.contains($0) }, set: { id, _ in
+                            guard let server = store.selectableServers.first(where: { $0.id == id }) else { return }
+                            store.perform { try store.toggleServer(server) }
+                        }), compact: compact,
+                        accessibilityLabel: L10n.text("Servers") + ": " + (store.selectedServerIDs.isEmpty ? L10n.text("None") : store.selectedServers.map(\.displayName).joined(separator: ", ")),
+                        identifier: "booru.server")
     }
 }
 
@@ -161,6 +220,10 @@ final class BooruFeedLoader {
     var error: String? { errors.values.first }
     var hasMore: Bool { remaining.contains { errors[$0] == nil } }
     private var pages: [String: Int] = [:]
+    /// The page the list starts on: 1, or the page a jump went to.
+    private(set) var firstPage = 1
+    /// The last page shown so far, of the server that has shown the most.
+    var lastLoadedPage: Int { max(firstPage, pages.values.max() ?? firstPage) }
     private var pageFingerprints: [String: [Int64]] = [:]
     private var remaining = Set<String>()
     private var generation = UUID()
@@ -196,12 +259,16 @@ final class BooruFeedLoader {
         await load(servers: [server], source: source, query: query, poolID: poolID, reset: reset)
     }
 
-    func load(servers: [BooruServer], source: any BooruProviding, query: String, poolID: Int64? = nil, sort: BooruSort = .latest, reset: Bool, contentID: String? = nil, startup: LaunchFeedWarmup? = nil, useLaunchPage: Bool = false, onGoldRestricted: ((String, [Int64]) -> Void)? = nil) async {
+    /// `startPage` opens the list on that page: each server is asked for that page alone, with the
+    /// page number its own pager sends.
+    func load(servers: [BooruServer], source: any BooruProviding, query: String, poolID: Int64? = nil, sort: BooruSort = .latest, reset: Bool, startPage: Int = 1, contentID: String? = nil, startup: LaunchFeedWarmup? = nil, useLaunchPage: Bool = false, onGoldRestricted: ((String, [Int64]) -> Void)? = nil) async {
         if !reset && (loading || !hasMore) { return }
         if reset { generation = UUID() }
         let token = generation
         unsupportedSort = false
-        var nextPages = reset ? [:] : pages
+        let startPage = poolID == nil ? max(1, startPage) : 1
+        if reset { firstPage = startPage }
+        var nextPages = reset ? Dictionary(servers.map { ($0.id, startPage - 1) }, uniquingKeysWith: { first, _ in first }) : pages
         var nextFingerprints = reset ? [:] : pageFingerprints
         var nextPosts = reset ? [] : posts
         var seen = Set(nextPosts.map(\.id))
@@ -216,7 +283,7 @@ final class BooruFeedLoader {
                     do {
                         let batch: BooruBatch
                         if let poolID { batch = try await source.poolPosts(server: server, poolID: poolID, page: page) }
-                        else if reset, useLaunchPage, let startup {
+                        else if reset, useLaunchPage, startPage == 1, let startup {
                             batch = try await startup.booruPage(server: server, query: query, sort: sort, initialConsumer: true)
                         } else {
                             if reset, let startup { await startup.invalidateBooru(server: server, query: query, sort: sort) }
@@ -276,6 +343,8 @@ struct BooruFeedView: View {
     var pool: BooruPool?
     var challenge: ChallengeSessionController?
     var header: AnyView?
+    /// Explore's own list, whose bar ends in the server menu.
+    var isRoot = false
     @State private var challengeBrowser = false
     @Environment(BooruStore.self) private var store
     @Environment(AppEnvironment.self) private var env
@@ -303,6 +372,9 @@ struct BooruFeedView: View {
     @State private var sortMessage: String?
     @State private var isSearchBarVisible = true
     @State private var searchScroll = ScrollSearchVisibility()
+    /// The page a jump went to, for the list it was made in; any other list starts on page 1.
+    @State private var jumped: PageJumpTarget?
+    @State private var choosingPage = false
     @State private var scrollPosition = BooruFeedScrollPosition()
     @State private var searchViewportHeight: CGFloat = 0
     @State private var searchSlotPinned = false
@@ -320,8 +392,8 @@ struct BooruFeedView: View {
     init(server: BooruServer, source: any BooruProviding, initialQuery: String = "", pool: BooruPool? = nil) {
         self.init(servers: [server], source: source, initialQuery: initialQuery, pool: pool)
     }
-    init(servers: [BooruServer], source: any BooruProviding, initialQuery: String = "", pool: BooruPool? = nil, challenge: ChallengeSessionController? = nil, header: AnyView? = nil, startup: LaunchFeedWarmup? = nil) {
-        self.servers = servers; self.source = source; self.pool = pool
+    init(servers: [BooruServer], source: any BooruProviding, initialQuery: String = "", pool: BooruPool? = nil, challenge: ChallengeSessionController? = nil, header: AnyView? = nil, startup: LaunchFeedWarmup? = nil, isRoot: Bool = false) {
+        self.servers = servers; self.source = source; self.pool = pool; self.isRoot = isRoot
         self.startup = startup
         self.challenge = challenge; self.header = header
         _searchText = State(initialValue: initialQuery); _query = State(initialValue: initialQuery)
@@ -361,6 +433,18 @@ struct BooruFeedView: View {
             }.tint(.purple)
         }
         .appSheet(item: $accountServer) { WebsiteConnectionEditor(server: $0) }
+        .toolbar {
+            if pool == nil && challenge == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    AppToolbarActions {
+                        ExploreJumpMenu(jump: pageJump, firstPage: loader.firstPage, identifier: "booru.jump",
+                                        top: { searchFocused = false; scrollProxy.scrollTo("booru.top", anchor: .top) },
+                                        choosePage: { searchFocused = false; choosingPage = true }, first: { jump(to: 1) })
+                        if isRoot { BooruServerMenu(compact: true) }
+                    }
+                }
+            }
+        }
         .onAppear {
             let loader = loader
             viewerReturn = { [weak loader] opened, viewed in
@@ -384,8 +468,64 @@ struct BooruFeedView: View {
         }
     }
     private var nativeFeed: some View {
-        ZStack(alignment: .top) {
-            ScrollView {
+        Group {
+            if header == nil {
+                // The shared search field above the list, as in every library; a pool lists without one.
+                SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search tags"), identifier: "booru.search", showsField: pool == nil, submit: { submit(searchText) }) {
+                    searchPanel
+                } content: {
+                    feedContent
+                }
+                .coordinateSpace(name: "booru.feedViewport")
+                .clearTopScrollEdge()
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await refresh() }
+                .searchHistoryClearAlert(isPresented: $confirmingHistoryClear) {
+                    store.perform { for server in servers { try store.clearHistory(serverID: server.id) } }
+                }
+            } else { headedFeed }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            scrollPosition.viewportHeight = height
+            searchViewportHeight = height
+            updateFooterVisibility()
+        }
+        .task(id: "\(paginationFooterVisible):\(loader.loading):\(loader.posts.count):\(requestKey):\(isActive)") {
+            guard paginationFooterVisible, isActive, !loader.loading, loader.hasMore, !visiblePosts.isEmpty, selectedPost == nil else { return }
+            // Let appended rows lay out before deciding whether the same footer
+            // still reaches the viewport after a refresh or page completion.
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            guard paginationFooterVisible, isActive, !loader.loading, loader.hasMore, !visiblePosts.isEmpty, selectedPost == nil else { return }
+            // Loading changes this task's identity. The request owns its lifetime
+            // just like the grid's existing pagination action.
+            Task { await load(reset: false) }
+        }
+        .onChange(of: servers) { _, _ in
+            updateBlacklists()
+            if !sortOptions.contains(sort) { sort = .latest; acceptedSort = .latest }
+        }
+        .onChange(of: store.revision) { _, _ in updateBlacklists() }
+        .onChange(of: store.confirmedGoldRestrictedIDs) { _, ids in loader.setExcludedPostIDs(ids) }
+        .task(id: requestKey + ":\(isActive)") {
+            guard isActive else { return }
+            updateBlacklists()
+            guard loadedRequest != requestKey else { return }
+            let key = requestKey
+            // A scene cancellation may leave a successfully published partial
+            // first page. Preserve that page and its cursor when returning.
+            if loader.didLoad && loader.contentID == key { loadedRequest = key; return }
+            await load(reset: true, useLaunchPage: env.booruSearchRevision == 0 && loadedRequest == nil && !loader.didLoad && retry == 0 && query.isEmpty && sort == .latest)
+            if !Task.isCancelled && !loader.unsupportedSort { loadedRequest = key }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .booruClientValidated)) { if let id = $0.object as? String, servers.contains(where: { $0.id == id }) { retry += 1 } }
+        .transientMessage($sortMessage)
+        .task(id: "\(searchFocused):\(searchText):\(requestKey)") { await complete() }
+        .pageJumpPrompt(isPresented: $choosingPage, jump: pageJump, suggested: loader.lastLoadedPage + 1) { jump(to: $0) }
+    }
+
+    private var feedContent: some View {
               VStack(spacing: 0) {
                 GeometryReader { proxy in
                     Color.clear.preference(key: BooruFeedOffsetKey.self, value: proxy.frame(in: .named("booru.feedViewport")).minY)
@@ -402,7 +542,10 @@ struct BooruFeedView: View {
                             }
                         }
                     }
-                    if pool == nil { filters }
+                    if pool == nil { filters.id("booru.top") }
+                    if loader.firstPage > 1 && pool == nil {
+                        ExplorePageHeader(page: loader.firstPage, identifier: "booru.page", previous: { jump(to: loader.firstPage - 1) }, first: { jump(to: 1) })
+                    }
                     BooruPostGrid(posts: visiblePosts, showsFavoriteIndicator: true, surroundingPadding: 16, topMarginScale: pool == nil ? 0.5 : 1, prefetch: {
                         if loader.hasMore && !loader.loading { Task { await load(reset: false) } }
                     }, feedback: { saveFeedback = $0 }) { viewerPosition = $0; selectedPost = $0; challenge?.select($0) }.environment(\.discoveryContext, discovery)
@@ -449,9 +592,13 @@ struct BooruFeedView: View {
                             }
                     }
                 }.padding(.horizontal, 16).padding(.bottom, 16).padding(.top, pool == nil ? 8 : 16)
-                    .padding(.top, pool == nil && header == nil ? 56 : 0)
               }
-            }
+    }
+
+    /// A challenge's feed: its introduction on top and the search field under it, pinned once scrolled past.
+    private var headedFeed: some View {
+        ZStack(alignment: .top) {
+            ScrollView { feedContent }
             .coordinateSpace(name: "booru.feedViewport")
             .clearTopScrollEdge()
             .scrollDismissesKeyboard(.interactively)
@@ -471,67 +618,35 @@ struct BooruFeedView: View {
                     if pinned != searchSlotPinned { searchSlotPinned = pinned }
                 }
             }
-            .refreshable {
-                let value = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if query != value { query = value }
-                else {
-                    // SwiftUI can cancel its refresh action while the scroll view updates.
-                    // Keep this user-requested refresh alive until the result is committed.
-                    await Task { await load(reset: true) }.value
-                }
-            }
-            if pool == nil && (header == nil || searchSlotPinned) {
+            .refreshable { await refresh() }
+            if pool == nil && searchSlotPinned {
                 searchControls
                     .offset(y: isSearchBarVisible ? 0 : -60).opacity(isSearchBarVisible ? 1 : 0)
                     .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-        } action: { height in
-            scrollPosition.viewportHeight = height
-            searchViewportHeight = height
-            updateFooterVisibility()
-        }
-        .task(id: "\(paginationFooterVisible):\(loader.loading):\(loader.posts.count):\(requestKey):\(isActive)") {
-            guard paginationFooterVisible, isActive, !loader.loading, loader.hasMore, !visiblePosts.isEmpty, selectedPost == nil else { return }
-            // Let appended rows lay out before deciding whether the same footer
-            // still reaches the viewport after a refresh or page completion.
-            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-            guard paginationFooterVisible, isActive, !loader.loading, loader.hasMore, !visiblePosts.isEmpty, selectedPost == nil else { return }
-            // Loading changes this task's identity. The request owns its lifetime
-            // just like the grid's existing pagination action.
-            Task { await load(reset: false) }
-        }
         .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
         .onChange(of: searchFocused) { _, focused in if focused { isSearchBarVisible = true } }
-        .onChange(of: servers) { _, _ in
-            updateBlacklists()
-            if !sortOptions.contains(sort) { sort = .latest; acceptedSort = .latest }
+    }
+
+    private func refresh() async {
+        let value = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query != value { query = value }
+        else {
+            // SwiftUI can cancel its refresh action while the scroll view updates.
+            // Keep this user-requested refresh alive until the result is committed.
+            await Task { await load(reset: true) }.value
         }
-        .onChange(of: store.revision) { _, _ in updateBlacklists() }
-        .onChange(of: store.confirmedGoldRestrictedIDs) { _, ids in loader.setExcludedPostIDs(ids) }
-        .task(id: requestKey + ":\(isActive)") {
-            guard isActive else { return }
-            updateBlacklists()
-            guard loadedRequest != requestKey else { return }
-            let key = requestKey
-            // A scene cancellation may leave a successfully published partial
-            // first page. Preserve that page and its cursor when returning.
-            if loader.didLoad && loader.contentID == key { loadedRequest = key; return }
-            await load(reset: true, useLaunchPage: env.booruSearchRevision == 0 && loadedRequest == nil && !loader.didLoad && retry == 0 && query.isEmpty && sort == .latest)
-            if !Task.isCancelled && !loader.unsupportedSort { loadedRequest = key }
+    }
+    @ViewBuilder private var searchPanel: some View {
+        if (searchFocused || confirmingHistoryClear) && (searchText.isEmpty && (!searchHistory.isEmpty || !savedSearches.isEmpty) || !suggestions.isEmpty || suggestionError != nil || suggesting) {
+            searchSuggestions.searchResultsPanel(height: searchText.isEmpty ? SearchHistoryPanel.height(availableHeight: searchViewportHeight) : max(60, min(280, CGFloat(suggestions.count) * 47)))
         }
-        .onReceive(NotificationCenter.default.publisher(for: .booruClientValidated)) { if let id = $0.object as? String, servers.contains(where: { $0.id == id }) { retry += 1 } }
-        .transientMessage($sortMessage)
-        .task(id: "\(searchFocused):\(searchText):\(requestKey)") { await complete() }
     }
     private var searchControls: some View {
         VStack(spacing: 0) {
             ScrollSearchBar(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search tags"), identifier: "booru.search") { submit(searchText) }
-            if (searchFocused || confirmingHistoryClear) && (searchText.isEmpty && (!searchHistory.isEmpty || !savedSearches.isEmpty) || !suggestions.isEmpty || suggestionError != nil || suggesting) {
-                searchSuggestions.searchResultsPanel(height: searchText.isEmpty ? SearchHistoryPanel.height(availableHeight: searchViewportHeight) : max(60, min(280, CGFloat(suggestions.count) * 47)))
-            }
+            searchPanel
         }
         .searchHistoryClearAlert(isPresented: $confirmingHistoryClear) {
             store.perform { for server in servers { try store.clearHistory(serverID: server.id) } }
@@ -605,11 +720,21 @@ struct BooruFeedView: View {
         } }
         if query == value { retry += 1 } else { query = value }
     }
+    /// The list a jump is kept for: what is searched, its order and the servers asked.
+    private var pageKey: String { effectiveQuery + "|\(sort.rawValue)|" + servers.map(\.id).joined(separator: ",") }
+    private var startPage: Int { jumped?.key == pageKey ? jumped?.page ?? 1 : 1 }
+    private var pageJump: PageJump { challenge == nil ? PageJump.booru(engines: servers.map(\.engine), pool: pool != nil) : .unavailable }
+    /// Goes straight to a page: each server is asked for that one page.
+    private func jump(to page: Int) {
+        guard let page = pageJump.page(page) else { return }
+        jumped = PageJumpTarget(key: pageKey, page: page)
+        Task { await load(reset: true) }
+    }
     private func load(reset: Bool, useLaunchPage: Bool = false) async {
         guard isActive else { return }
         let requested = sort
-        await loader.load(servers: servers, source: source, query: effectiveQuery, poolID: pool?.id, sort: requested, reset: reset,
-                          contentID: requestKey, startup: startup, useLaunchPage: useLaunchPage,
+        await loader.load(servers: servers, source: source, query: effectiveQuery, poolID: pool?.id, sort: requested, reset: reset, startPage: startPage,
+                          contentID: requestKey, startup: startup, useLaunchPage: useLaunchPage && startPage == 1,
                           onGoldRestricted: { store.recordGoldRestrictions(serverID: $0, postIDs: $1) })
         guard !Task.isCancelled, sort == requested else { return }
         if loader.unsupportedSort {
@@ -802,6 +927,11 @@ struct BooruNoSelectionView: View {
     }
 }
 
+
+struct PageJumpTarget: Equatable {
+    let key: String
+    let page: Int
+}
 
 private final class BooruFeedScrollPosition {
     var y: CGFloat = 0

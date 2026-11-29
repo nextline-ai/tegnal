@@ -23,6 +23,9 @@ final class SiteContent: ContentProviding, WorkExtrasProviding, Sendable {
     func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch {
         try await SiteScope.$site.withValue(site) { try await inner.list(query, offset: offset, count: count) }
     }
+    func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump {
+        await SiteScope.$site.withValue(site) { await inner.pageJump(for: query, pageSize: pageSize) }
+    }
     func image(_ page: GalleryPage, galleryID: Int64, thumbnail: Bool) async throws -> Data {
         try await SiteScope.$site.withValue(site) { try await inner.image(page, galleryID: galleryID, thumbnail: thumbnail) }
     }

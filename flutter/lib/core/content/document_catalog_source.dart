@@ -290,6 +290,9 @@ class DocumentCatalogSource {
     ];
   }
 
+  /// The furthest a list request may start; a page jump goes no further.
+  static const maximumOffset = 5000;
+
   static Uri searchURL(GalleryQuery query, {required String site, int? offset, int? nextID, int? nextViews, DateTime? now, Set<int>? restrictCategories}) {
     final terms = splitWhitespace(query.text).where((term) => !term.startsWith('-')).map(_remoteTerm).toList();
     if (query.language != 'all') terms.add('language:${query.language}');
@@ -315,7 +318,7 @@ class DocumentCatalogSource {
       items.add((nextViews == null ? 'next-id' : 'next-views-id', '$nextID'));
       if (nextViews != null) items.add(('next-views', '$nextViews'));
     } else if (offset != null && offset > 0) {
-      if (offset > 5000) throw ContentError.invalidQuery;
+      if (offset > maximumOffset) throw ContentError.invalidQuery;
       items.add(('offset', '$offset'));
     }
     return ContentURL.withQueryItems('${site}ajax/search', items);

@@ -598,6 +598,46 @@ private actor Requests {
     func add(_ request: URLRequest) { all.append(request) }
 }
 
+/// Explore's page jump in video mode.
+extension VideoTests {
+    func testPageJumpReadsThatPageAloneWithTheWebsitesOwnPageNumber() async {
+        XCTAssertTrue(TubeParser.feedURL(VideoFeedRequest(scope: .search("sample")), page: 6).absoluteString.contains("page=6"))
+        XCTAssertFalse(TubeParser.feedURL(VideoFeedRequest(scope: .browse), page: 1).absoluteString.contains("page="))
+        XCTAssertEqual(PageJump.video(.home), .unavailable, "The front page is one page only")
+        XCTAssertEqual(PageJump.video(.browse), .numbered(lastPage: nil))
+        let source = PageRecordingVideoSource(), loader = VideoFeedLoader()
+        let request = VideoFeedRequest(scope: .browse)
+        await loader.load(request, source: source, startPage: 6)
+        var pages = await source.pages
+        XCTAssertEqual(pages, [6], "One request, never the pages before it")
+        XCTAssertEqual(loader.firstPage, 6)
+        XCTAssertEqual(loader.page, 6)
+        await loader.load(request, source: source)
+        pages = await source.pages
+        XCTAssertEqual(pages.last, 1)
+        XCTAssertEqual(loader.firstPage, 1)
+        await loader.load(VideoFeedRequest(scope: .home), source: source, startPage: 4)
+        pages = await source.pages
+        XCTAssertEqual(pages.last, 1, "A list with no pages opens on its one page")
+    }
+}
+
+private actor PageRecordingVideoSource: VideoProviding {
+    private(set) var pages: [Int] = []
+    nonisolated var playbackHeaders: [String: String] { [:] }
+    func feed(_ request: VideoFeedRequest, page: Int) async throws -> VideoPage {
+        pages.append(page)
+        return VideoPage(items: (0..<4).map { VideoItem(key: "p\(page)v\($0)", title: "Video \($0)", duration: 60) }, hasMore: true, total: 400)
+    }
+    func detail(key: String) async throws -> VideoDetail { throw VideoError.unreadable }
+    func related(_ detail: VideoDetail) async throws -> [VideoItem] { [] }
+    func files(_ detail: VideoDetail) async throws -> [VideoStream] { [] }
+    func categories() async throws -> [VideoCategory] { [] }
+    func suggestions(_ text: String) async throws -> VideoSuggestions { VideoSuggestions() }
+    func trending() async throws -> [String] { [] }
+    func profile(_ person: VideoPerson) async throws -> VideoPerson { person }
+}
+
 private actor Counter {
     private var count = 0
     func enter() -> Int { count += 1; return count }
