@@ -60,6 +60,7 @@ class SettingsDependencies {
     this.openTasteSettings,
     this.safeMode,
     this.openAddons,
+    this.openImportData,
     this.recentWorks,
     this.openWork,
   });
@@ -78,6 +79,9 @@ class SettingsDependencies {
 
   /// Opens the Add-ons screen: a page of Settings' top level, and a link beside the default search tags.
   final void Function(BuildContext context)? openAddons;
+
+  /// Opens the Import Data screen onboarding shows: a page of Settings' top level.
+  final void Function(BuildContext context)? openImportData;
 
   final AppState state;
   final ContentEnvironment content;
@@ -144,6 +148,8 @@ class _SettingsViewState extends State<SettingsView> {
         _deps.openTasteSettings?.call(context);
       case SettingsCategory.addons:
         _deps.openAddons?.call(context);
+      case SettingsCategory.importData:
+        _deps.openImportData?.call(context);
       case SettingsCategory.privacy:
         navigator.push(CupertinoPageRoute<void>(builder: (_) => const PrivacySecurityView()));
       default:
@@ -499,7 +505,7 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
       ],
-      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy => const [],
+      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.importData => const [],
     };
     if (category == SettingsCategory.viewer) {
       return ReaderSettingsView(preferences: ReaderPreferences.defaults, page: true);
@@ -835,7 +841,7 @@ class DeveloperSection extends StatelessWidget {
         onTap: () => launchUrl(destination, mode: LaunchMode.externalApplication),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 400),
-          child: Image.asset('assets/developer/${service}_button_$suffix.png', fit: BoxFit.contain),
+          child: Image.asset('assets/developer/${service}_button_$suffix.webp', fit: BoxFit.contain),
         ),
       ),
     );
@@ -851,7 +857,7 @@ class DeveloperSection extends StatelessWidget {
               child: SizedBox(
                 width: 230,
                 height: 64,
-                child: Image.asset(dark ? 'assets/developer/nextline_logo_dark.png' : 'assets/developer/nextline_logo_light.png', fit: BoxFit.contain),
+                child: Image.asset(dark ? 'assets/developer/nextline_logo_dark.webp' : 'assets/developer/nextline_logo_light.webp', fit: BoxFit.contain),
               ),
             ),
           ),

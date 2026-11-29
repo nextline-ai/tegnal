@@ -756,7 +756,7 @@ enum StudyMascotPose {
   final String fileName;
 
   /// The asset of the drawing.
-  String get asset => 'assets/study/mascot/StudyMascot-$fileName.png';
+  String get asset => 'assets/study/mascot/StudyMascot-$fileName.webp';
 
   /// True for the drawings that show the guide from the waist up.
   bool get isBust => this != cheer && this != fullBody;
