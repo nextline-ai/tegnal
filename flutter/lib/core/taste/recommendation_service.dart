@@ -301,6 +301,8 @@ abstract final class RecommendationService {
     // Maximal marginal relevance discourages near-duplicate tag combinations.
     // Small jitter varies equally useful choices without discarding relevance.
     final rankingTags = {for (final item in unique) item.id: item.rankingTags ?? item.item.eligibleTags.toSet()};
+    // One artist should not take over a page: each recent pick by the same artist costs a little.
+    final authors = {for (final item in unique) item.id: (item.item.credits ?? const <String>[]).where((credit) => credit.startsWith('artist:')).toSet()};
     final remaining = [...unique];
     final generator = random ?? math.Random();
     final jitter = {for (final item in unique) item.id: shuffled ? 0.9 + generator.nextDouble() * 0.2 : 1.0};
@@ -313,13 +315,16 @@ abstract final class RecommendationService {
       double utility(TasteRecommendation candidate) {
         final tags = rankingTags[candidate.id] ?? const <String>{};
         var overlap = 0.0;
+        var repeats = 0;
+        final artists = authors[candidate.id] ?? const <String>{};
         for (final other in result.skip(math.max(0, result.length - 8))) {
           if (other.item.source != candidate.item.source) continue;
           final theirs = rankingTags[other.id] ?? const <String>{};
           final intersection = tags.where(theirs.contains).length;
           overlap = math.max(overlap, intersection / math.max(1, tags.length + theirs.length - intersection));
+          if (artists.isNotEmpty && artists.any((authors[other.id] ?? const <String>{}).contains)) repeats += 1;
         }
-        return 0.8 * candidate.score / maximum * (jitter[candidate.id] ?? 1) - 0.2 * overlap;
+        return 0.8 * candidate.score / maximum * (jitter[candidate.id] ?? 1) - 0.2 * overlap - 0.1 * math.min(3, repeats);
       }
 
       TasteRecommendation? next;
@@ -482,7 +487,9 @@ abstract final class RecommendationService {
           final savedAfterLoading = _savedComicIDs(galleries.map((gallery) => gallery.id).toList(), env.database);
           for (final gallery in galleries) {
             if (savedAfterLoading.contains(gallery.id) || savedWorks.contains(gallery)) continue;
-            final item = TasteItem(source: source, id: gallery.id, tags: gallery.tags);
+            // Another language version of a work marked not interested stays away too.
+            if ((gallery.versions ?? const []).any((version) => dismissed.contains('$source#${version.id}'))) continue;
+            final item = TasteItem(source: source, id: gallery.id, tags: gallery.tags, credits: TasteItem.creditsOf(artists: gallery.artists));
             final eligible = item.eligibleTags.toSet();
             // The site's artist search already matched; galleries credit people apart from tags.
             final credited = seed.name.isEmpty || const ['artist:', 'series:', 'character:'].any(seed.name.startsWith);
@@ -600,7 +607,13 @@ abstract final class RecommendationService {
             }
           }
           if (!env.booru.isVisible(post) || blacklist.contains(post)) continue;
-          final item = TasteItem(source: server.canonicalAddress, id: post.postID, tags: post.tags, metadata: post.metadataTags ?? const []);
+          final item = TasteItem(
+            source: server.canonicalAddress,
+            id: post.postID,
+            tags: post.tags,
+            metadata: post.metadataTags ?? const [],
+            credits: TasteItem.creditsOf(artists: post.artists, categories: post.tagCategories),
+          );
           final eligible = item.eligibleTags.toSet();
           if (!terms.every(eligible.contains) || !preferences.includedTags.every(names.contains)) continue;
           final rankingTags = eligible.where((tag) => control.allows(tag, source: item.source, mode: mode)).toSet();
