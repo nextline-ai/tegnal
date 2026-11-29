@@ -57,7 +57,11 @@ struct SettingsHome<Top: View>: View {
                     SettingsCategoryRow(category: .addons, booru: booru)
                 }
                 ForEach(Array(SettingsCategory.groups.enumerated()), id: \.offset) { _, group in
-                    Section { ForEach(group) { SettingsCategoryRow(category: $0, booru: booru) } }
+                    Section {
+                        ForEach(group) { SettingsCategoryRow(category: $0, booru: booru) }
+                        // The pull down from the top bar has a button too, for VoiceOver, Voice Control and Switch Control.
+                        if group.contains(.start), HomeStage.shared.enabled { BackToStartRow() }
+                    }
                 }
                 DeveloperInfoSection()
             } else {
@@ -301,6 +305,17 @@ struct SettingsIconTile: View {
             .frame(width: size, height: size)
             .background(tint, in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
             .accessibilityHidden(true)
+    }
+}
+
+/// Goes back to the home scene, as pulling the library down from its top bar does.
+struct BackToStartRow: View {
+    var body: some View {
+        Button { HomeStage.shared.goHome?() } label: {
+            Label { Text(L10n.text("Back to the Start")).foregroundStyle(.primary) } icon: { SettingsIconTile(symbol: "house.fill", tint: .green) }
+        }
+        .accessibilityInputLabels([L10n.text("Back to the Start"), L10n.text("Home Screen")])
+        .accessibilityIdentifier("settings.backToStart")
     }
 }
 

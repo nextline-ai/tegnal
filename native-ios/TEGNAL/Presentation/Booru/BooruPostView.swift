@@ -475,6 +475,7 @@ struct BooruPostView: View {
                 if video && !videoMenuHintSeen { videoMenuHintSeen = true; toast = L10n.text("Tap with two fingers for the video menu") }
             }
             .workSaveFeedback($saveFeedback, identifier: "booru.toast")
+            .announcesNotice(toast)
             .task(id: toast) {
                 guard toast != nil else { return }
                 do { try await Task.sleep(for: .seconds(2)); toast = nil } catch {}

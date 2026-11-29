@@ -352,8 +352,10 @@ struct RecentWorksView: View {
                                         } else { opened = entry }
                                     }
                                     .overlay(alignment: .topTrailing) {
-                                        if selecting { Image(systemName: selection.contains(entry.id) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false) }
+                                        if selecting { Image(systemName: selection.contains(entry.id) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false).accessibilityHidden(true) }
                                     }
+                                    .accessibilityAddTraits(selecting && selection.contains(entry.id) ? [.isButton, .isSelected] : .isButton)
+                                    .accessibilityAction(named: L10n.text("Remove")) { recents.remove(entry.id) }
                                     .contextMenu {
                                         Button(L10n.text("Remove"), systemImage: "trash", role: .destructive) { recents.remove(entry.id) }
                                     }

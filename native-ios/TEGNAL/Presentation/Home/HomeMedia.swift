@@ -131,6 +131,9 @@ enum HomeFraming {
         sceneChange = NotificationCenter.default.addObserver(forName: HomeScenes.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.swapScene() }
         }
+        for name in [UIAccessibility.reduceMotionStatusDidChangeNotification, UIAccessibility.videoAutoplayStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(motionSettingChanged), name: name, object: nil)
+        }
     }
 
     private var sceneChange: NSObjectProtocol?
@@ -146,7 +149,7 @@ enum HomeFraming {
         let playing = player.rate > 0
         player.removeAllItems()
         for _ in 0..<2 { player.insert(AVPlayerItem(asset: asset), after: nil) }
-        if playing || (cleared && wantsPlayback) { player.play() }
+        if (playing || (cleared && wantsPlayback)), !Self.holdsStill { player.play() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -155,7 +158,8 @@ enum HomeFraming {
         guard let loop = HomeMediaFile.url("home_loop", "mp4") else { return }
         let asset = AVURLAsset(url: loop)
         loopAsset = asset
-        if let intro = HomeMediaFile.url("home_intro", "mp4") { player.insert(AVPlayerItem(asset: AVURLAsset(url: intro)), after: nil) }
+        // Held still, the scene shows its loop's first frame; the opening film is then left out too.
+        if !Self.holdsStill, let intro = HomeMediaFile.url("home_intro", "mp4") { player.insert(AVPlayerItem(asset: AVURLAsset(url: intro)), after: nil) }
         for _ in 0..<2 { player.insert(AVPlayerItem(asset: asset), after: nil) }
         // Each time the loop ends, another copy joins the queue behind the one now playing: no gap, no seek.
         ending = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -224,7 +228,7 @@ enum HomeFraming {
             self.veil.removeFromSuperview()
             self.clearing = nil
             self.cleared = true
-            if self.wantsPlayback { self.player.play() }
+            if self.wantsPlayback, !Self.holdsStill { self.player.play() }
             completion()
         }
         clearing = animator
@@ -234,7 +238,15 @@ enum HomeFraming {
     /// The film plays while the scene is watched. Before the blur has cleared it waits on its first frame.
     func play() {
         wantsPlayback = true
-        if cleared { player.play() }
+        if cleared, !Self.holdsStill { player.play() }
+    }
+
+    /// With Reduce Motion on, or video autoplay turned off in Accessibility settings, the film stands still on one frame.
+    static var holdsStill: Bool { UIAccessibility.isReduceMotionEnabled || !UIAccessibility.isVideoAutoplayEnabled }
+
+    /// Either setting may change while the scene is on screen.
+    @objc private func motionSettingChanged() {
+        if Self.holdsStill { player.pause() } else if wantsPlayback, cleared { player.play() }
     }
 
     func pause() {

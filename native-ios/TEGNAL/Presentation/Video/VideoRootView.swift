@@ -202,7 +202,7 @@ struct VideoQueueAccessory: View {
                         HStack(spacing: 10) {
                             Color.black.frame(width: 89, height: 50).overlay { VideoThumbnail(item: next) }
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .phaseAnimator([1.0, 1.12, 1.0], trigger: bounce) { cover, scale in cover.scaleEffect(scale) }
+                                .phaseAnimator([1.0, 1.12, 1.0], trigger: bounce) { cover, scale in cover.scaleEffect(UIAccessibility.isReduceMotionEnabled ? 1 : scale) }
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(next.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                                 Text(L10n.text("video.upNextCount", String(store.queue.count))).font(.caption).foregroundStyle(.secondary).lineLimit(1)

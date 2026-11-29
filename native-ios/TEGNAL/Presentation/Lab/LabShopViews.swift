@@ -266,6 +266,9 @@ struct LabShopContent: View {
         .contentShape(Rectangle())
         .onTapGesture { opened = ShopItemID(id: item.id) }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { opened = ShopItemID(id: item.id) }
+        .accessibilityIdentifier("lab.shop.goal")
     }
 
     // MARK: Status

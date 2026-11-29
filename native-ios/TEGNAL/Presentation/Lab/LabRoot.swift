@@ -358,7 +358,8 @@ struct LabDeckView: View {
             .opacity(hidden(depth) ? 0 : 1)
             // A strip too thin to read fans the deck out rather than opening its card.
             .overlay {
-                if compact(depth) { Color.clear.contentShape(Rectangle()).onTapGesture { fan(true) } }
+                // VoiceOver and Voice Control reach the card itself; the fan button above the deck does this for them.
+                if compact(depth) { Color.clear.contentShape(Rectangle()).onTapGesture { fan(true) }.accessibilityHidden(true) }
             }
             .accessibilityHidden(hidden(depth))
     }
@@ -460,7 +461,8 @@ extension View {
     }
     /// A detail page that grows out of its card and shrinks back into it (iOS 18 and later).
     @ViewBuilder func navigationZoomIfAvailable(id: String, in space: Namespace.ID) -> some View {
-        if #available(iOS 18.0, *) { navigationTransition(.zoom(sourceID: id, in: space)) } else { self }
+        // With motion reduced the page is pushed as any other is, without growing out of its card.
+        if #available(iOS 18.0, *), !UIAccessibility.isReduceMotionEnabled { navigationTransition(.zoom(sourceID: id, in: space)) } else { self }
     }
 }
 

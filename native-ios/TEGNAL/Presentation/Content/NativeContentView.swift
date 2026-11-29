@@ -552,6 +552,7 @@ private struct GalleryFeedView: View {
             if let toast { Text(toast).font(.subheadline.bold()).padding(14).background(.regularMaterial, in: Capsule()).padding().accessibilityIdentifier("content.toast") }
         }
         .workSaveFeedback($saveFeedback, identifier: "content.toast")
+        .announcesNotice(toast)
         .task(id: toast) {
             guard toast != nil else { return }
             do { try await Task.sleep(for: .seconds(2)); toast = nil } catch {}

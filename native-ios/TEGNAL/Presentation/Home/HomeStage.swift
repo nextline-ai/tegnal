@@ -174,7 +174,9 @@ final class HomeStage {
         }
         #endif
         self.enabled = enabled
-        muted = defaults.bool(forKey: Self.mutedKey)
+        // Music would talk over VoiceOver from the first moment: someone who has never chosen starts with it off, and the
+        // switch at the top right turns it on.
+        muted = defaults.object(forKey: Self.mutedKey) == nil ? UIAccessibility.isVoiceOverRunning : defaults.bool(forKey: Self.mutedKey)
         habit = HomeHabit(recent: defaults.string(forKey: HomeHabit.key) ?? "")
         let studying = StudyMode.shared.active
         prefersLibrary = StudyMode.shared.startsInLibrary || habit.prefersLibrary(startsLearning: StudyMode.shared.startsActive)

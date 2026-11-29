@@ -278,6 +278,7 @@ struct NativeReaderView: View {
             } else { pagePrefetcher.cancel() }
         }
         .workSaveFeedback($saveFeedback, identifier: "reader.toast")
+        .announcesNotice(toast)
         .task(id: toast) {
             guard toast != nil else { return }
             do { try await Task.sleep(for: .seconds(2)); toast = nil } catch {}
@@ -366,7 +367,8 @@ struct NativeReaderView: View {
                 .id("\(gallery.id):continuous:\(pagesPerSpread)")
         } else {
             ReaderPager(gallery: gallery, images: images, vertical: mode == ReaderMode.vertical.rawValue, rtl: rtl,
-                        current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), viewport: viewportChanged, isActive: readerActive)
+                        current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), viewport: viewportChanged, isActive: readerActive,
+                        turn: accessibleTurn)
                 .id("\(gallery.id):\(mode):\(rtl):\(pagesPerSpread)")
         }
     }
@@ -512,6 +514,14 @@ struct NativeReaderView: View {
     private func tapped(_ x: CGFloat) {
         if (0.3...0.7).contains(x) { withAnimation(Self.menuMotion) { menuVisible.toggle() } }
         else if tapNavigation { move((x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)) }
+    }
+    /// VoiceOver's Next Page and Previous Page, and its three-finger swipe: the page turns and its number is read.
+    private func accessibleTurn(_ delta: Int) {
+        guard let gallery else { return }
+        let before = currentPage
+        move(delta)
+        let words = currentPage == before ? L10n.text(delta > 0 ? "Last Page" : "First Page") : ReaderAccessiblePaging.label(page: currentPage + 1, total: gallery.pages.count)
+        UIAccessibility.post(notification: .pageScrolled, argument: words)
     }
     private func move(_ delta: Int) {
         guard let gallery else { return }

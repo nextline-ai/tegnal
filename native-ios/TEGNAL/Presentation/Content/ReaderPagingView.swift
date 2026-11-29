@@ -22,12 +22,15 @@ struct ReaderPageView: View {
     let gesture: (ViewerGesture) -> Void
     var viewport: (CGRect, CGFloat) -> Void = { _, _ in }
     var isActive: Bool
+    /// What VoiceOver calls the page and how it turns pages from it.
+    var paging: ReaderAccessiblePaging?
     @Environment(ReaderTranslationSession.self) private var translation: ReaderTranslationSession?
     @State private var loadedImage: ReaderPageImage?
     @State private var error: String?
     @State private var retry = 0
 
-    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true) {
+    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil) {
+        self.paging = paging
         self.page = page
         self.galleryID = galleryID
         self.images = images
@@ -42,7 +45,8 @@ struct ReaderPageView: View {
         Group {
             if let shown = loadedImage, shown.hash == page.hash {
                 ZoomablePageView(image: shown.image, tap: tap, gesture: gesture, viewport: viewport, contentID: page.hash,
-                                 translation: translation?.balloons(for: page.hash) ?? [], translationStyle: translation?.style ?? ReaderTranslationStyle())
+                                 translation: translation?.balloons(for: page.hash) ?? [], translationStyle: translation?.style ?? ReaderTranslationStyle(),
+                                 paging: paging)
                     .overlay(alignment: .bottom) {
                         if let error {
                             Button { retry += 1 } label: {
@@ -60,7 +64,15 @@ struct ReaderPageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .onTapGesture(coordinateSpace: .local) { point in tap(point.x / max(1, geometry.size.width)) }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(paging?.label ?? "")
                     .accessibilityAction(named: L10n.text("Quick Menu")) { tap(0.5) }
+                    .accessibilityActions {
+                        if let paging {
+                            Button(L10n.text("Next Page")) { paging.turn(1) }
+                            Button(L10n.text("Previous Page")) { paging.turn(-1) }
+                        }
+                    }
                 }
             }
         }
@@ -90,6 +102,7 @@ struct ZoomablePageView: UIViewRepresentable {
     /// Translated balloons laid over the page, zooming and panning with it.
     var translation: [ReaderTextRegion] = []
     var translationStyle = ReaderTranslationStyle()
+    var paging: ReaderAccessiblePaging?
     /// Observed so a change in the viewer settings reaches pages already open.
     @SwiftUI.AppStorage(ReaderPreferences.doubleTapZoomKey, store: ReaderPreferences.defaults) private var doubleTapZoom = true
     @SwiftUI.AppStorage(ViewerGesture.hold.key, store: ReaderPreferences.defaults) private var holdAction = ""
@@ -104,11 +117,45 @@ struct ZoomablePageView: UIViewRepresentable {
         view.setGestureActions(Dictionary(uniqueKeysWithValues: ViewerGesture.allCases.map { ($0, $0.action()) }))
         view.update(image: image, contentID: contentID)
         view.setTranslation(translation, style: translationStyle)
+        view.setPaging(paging)
     }
 }
 
+/// How a page of the viewer reads to VoiceOver and turns from it: "Page 3 of 20", Next Page and Previous Page in reading
+/// order, and a three-finger swipe the way the pages run.
+struct ReaderAccessiblePaging {
+    let label: String
+    /// +1 for the next page in reading order, -1 for the one before.
+    let turn: (Int) -> Void
+    var vertical = false
+    var rtl = false
+
+    static func label(page: Int, total: Int) -> String { L10n.text("Page %@ of %@", String(page), String(total)) }
+
+    /// The step a three-finger swipe makes, or nil when it does not turn a page here.
+    static func step(for direction: UIAccessibilityScrollDirection, vertical: Bool, rtl: Bool) -> Int? {
+        switch direction {
+        case .next: return 1
+        case .previous: return -1
+        case .up: return vertical ? 1 : nil
+        case .down: return vertical ? -1 : nil
+        case .left: return vertical ? nil : rtl ? -1 : 1
+        case .right: return vertical ? nil : rtl ? 1 : -1
+        @unknown default: return nil
+        }
+    }
+}
+
+/// The page picture. VoiceOver zooms it with a swipe up or down.
+final class AccessibleZoomImageView: UIImageView {
+    var zoom: (Bool) -> Void = { _ in }
+    override func accessibilityIncrement() { zoom(true) }
+    override func accessibilityDecrement() { zoom(false) }
+}
+
 final class PageScrollView: UIScrollView, UIScrollViewDelegate {
-    let imageView = UIImageView()
+    let imageView = AccessibleZoomImageView()
+    private var paging: ReaderAccessiblePaging?
     var tap: (CGFloat) -> Void = { _ in }
     var gesture: (ViewerGesture) -> Void = { _ in }
     var viewport: (CGRect, CGFloat) -> Void = { _, _ in }
@@ -172,6 +219,8 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         imageView.accessibilityIdentifier = "reader.image"
         imageView.accessibilityLabel = L10n.text("Page image")
         imageView.isAccessibilityElement = true
+        imageView.accessibilityTraits = [.image, .adjustable]
+        imageView.zoom = { [weak self] closer in self?.accessibleZoom(closer) }
         addSubview(imageView)
         longPress.minimumPressDuration = 0.55
         addGestureRecognizer(longPress)
@@ -190,6 +239,10 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         if force || detectsDouble != (doubleTap != nil) { installTaps(doubleTapZoom: detectsDouble) }
         longPress.isEnabled = actions[.hold, default: .none] != .none
         twoFingerTap.isEnabled = actions[.twoFingerTap, default: .none] != .none
+        updateAccessibilityActions()
+    }
+    private func updateAccessibilityActions() {
+        let actions = gestureActions
         var custom = [UIAccessibilityCustomAction(name: L10n.text("Quick Menu"), target: self, selector: #selector(accessibleMenu))]
         var seen = Set<ViewerAction>()
         for gesture in ViewerGesture.allCases {
@@ -197,9 +250,40 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
             guard action.isCustomAction, seen.insert(action).inserted else { continue }
             custom.append(UIAccessibilityCustomAction(name: action.title) { [weak self] _ in self?.gesture(gesture); return true })
         }
-        custom.append(UIAccessibilityCustomAction(name: L10n.text("Tap Right"), target: self, selector: #selector(accessibleNext)))
-        custom.append(UIAccessibilityCustomAction(name: L10n.text("Tap Left"), target: self, selector: #selector(accessiblePrevious)))
+        if paging != nil {
+            // Named for what they do, in reading order, whichever side of the screen turns the page.
+            custom.append(UIAccessibilityCustomAction(name: L10n.text("Next Page")) { [weak self] _ in self?.paging?.turn(1); return true })
+            custom.append(UIAccessibilityCustomAction(name: L10n.text("Previous Page")) { [weak self] _ in self?.paging?.turn(-1); return true })
+        } else {
+            custom.append(UIAccessibilityCustomAction(name: L10n.text("Tap Right"), target: self, selector: #selector(accessibleNext)))
+            custom.append(UIAccessibilityCustomAction(name: L10n.text("Tap Left"), target: self, selector: #selector(accessiblePrevious)))
+        }
         imageView.accessibilityCustomActions = custom
+    }
+
+    func setPaging(_ paging: ReaderAccessiblePaging?) {
+        let changed = (self.paging == nil) != (paging == nil)
+        self.paging = paging
+        imageView.accessibilityLabel = paging?.label ?? L10n.text("Page image")
+        if changed { updateAccessibilityActions() }
+    }
+
+    /// Zooms in or out by one step about the middle of what is shown.
+    private func accessibleZoom(_ closer: Bool) {
+        let scale = min(maximumZoomScale, max(minimumZoomScale, closer ? zoomScale * 1.5 : zoomScale / 1.5))
+        guard abs(scale - zoomScale) > 0.001 else { return }
+        setZoomScale(scale, animated: !UIAccessibility.isReduceMotionEnabled)
+        UIAccessibility.post(notification: .announcement, argument: "\(Int((scale * 100).rounded()))%")
+    }
+
+    /// A three-finger swipe turns the page the way pages run, unless the page is zoomed and can move itself.
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard let paging, zoomScale <= 1.01,
+              let step = ReaderAccessiblePaging.step(for: direction, vertical: paging.vertical, rtl: paging.rtl) else {
+            return super.accessibilityScroll(direction)
+        }
+        paging.turn(step)
+        return true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     private lazy var longPress = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
@@ -353,6 +437,9 @@ struct ReaderSpreadView: View {
     let gesture: (ViewerGesture) -> Void
     let viewport: (Int, CGRect, CGFloat) -> Void
     var isActive = true
+    /// Turns pages for VoiceOver's Next Page and Previous Page; nil where scrolling moves through them.
+    var turn: ((Int) -> Void)?
+    var vertical = false
     var body: some View {
         let indices = Array(start..<min(gallery.pages.count, start + ReaderLayout.count(count)))
         HStack(spacing: 2) {
@@ -361,7 +448,9 @@ struct ReaderSpreadView: View {
                 ReaderPageView(page: gallery.pages[index], galleryID: gallery.id, images: images,
                                tap: { x in
                                    tap((CGFloat(slot) + x) / CGFloat(indices.count))
-                               }, gesture: gesture, viewport: { rect, scale in viewport(index, rect, scale) }, isActive: isActive)
+                               }, gesture: gesture, viewport: { rect, scale in viewport(index, rect, scale) }, isActive: isActive,
+                               paging: ReaderAccessiblePaging(label: ReaderAccessiblePaging.label(page: index + 1, total: gallery.pages.count),
+                                                              turn: turn ?? { _ in }, vertical: vertical, rtl: rtl))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -379,6 +468,7 @@ struct ReaderPager: UIViewControllerRepresentable {
     let count: Int
     let viewport: (Int, CGRect, CGFloat) -> Void
     var isActive = true
+    var turn: ((Int) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIViewController(context: Context) -> UIPageViewController {
@@ -436,7 +526,8 @@ struct ReaderPager: UIViewControllerRepresentable {
             ReaderSpreadView(gallery: parent.gallery, images: parent.images, start: index, count: parent.count,
                              rtl: parent.rtl, tap: { [weak self] in self?.parent.tap($0) },
                              gesture: { [weak self] in self?.parent.gesture($0) },
-                             viewport: { [weak self] in self?.parent.viewport($0, $1, $2) }, isActive: parent.isActive)
+                             viewport: { [weak self] in self?.parent.viewport($0, $1, $2) }, isActive: parent.isActive,
+                             turn: { [weak self] in self?.parent.turn?($0) }, vertical: parent.vertical)
         }
         func page(_ index: Int) -> PageController {
             if let existing = pages[index] { return existing }

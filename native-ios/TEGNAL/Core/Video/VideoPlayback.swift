@@ -26,6 +26,12 @@ enum VideoPreferences {
         get { defaults.integer(forKey: "video.quality") }
         set { defaults.set(newValue, forKey: "video.quality") }
     }
+    /// The player's controls stay on screen while a video plays, for Voice Control and anyone who needs longer to reach them.
+    static let keepsControlsKey = "video.keepsControls"
+    static var keepsControls: Bool {
+        get { defaults.bool(forKey: keepsControlsKey) }
+        set { defaults.set(newValue, forKey: keepsControlsKey) }
+    }
     static var autoplaysNext: Bool {
         get { defaults.object(forKey: "video.autoplayNext") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "video.autoplayNext") }

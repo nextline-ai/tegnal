@@ -3382,3 +3382,10 @@
 "Open ${page} settings" = "${page}の設定を開く";
 "Open the AI Lab’s ${place}" = "AIラボの${place}を開く";
 "Look up ${entry} in the cheat sheet" = "チートシートで${entry}を調べる";
+"Home Screen" = "最初の画面";
+"home.wayBack.viewing.button" = "最初の画面に戻るには、設定かモード切り替えで「最初の画面に戻る」を選んでください。";
+"home.wayBack.learning.button" = "最初の画面に戻るには、画面上部の「最初の画面に戻る」を選んでください。";
+"Last Page" = "最後のページ";
+"Page %@ of %@" = "%2$@ページ中%1$@ページ";
+"video.expand" = "プレーヤーを開く";
+"Keep Controls Visible" = "コントロールを常に表示";
