@@ -3,7 +3,7 @@ import SwiftUI
 /// The pages Settings is divided into, as the system Settings app divides its own. The top level
 /// lists only these, the ones that change the most first.
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case browsing, viewer, appearance, language, library, taste, addons, start, privacy, help
+    case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, help
     var id: String { rawValue }
 
     var titleKey: String {
@@ -13,6 +13,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: "Appearance & Layout"
         case .language: "Language & Translation"
         case .library: "Library & Storage"
+        case .importData: "Import Data"
         case .taste: "Taste Analysis"
         case .addons: "Add-ons"
         case .start: "Start & Safe Mode"
@@ -29,6 +30,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: "square.grid.2x2.fill"
         case .language: "character.bubble.fill"
         case .library: "externaldrive.fill"
+        case .importData: "square.and.arrow.down.fill"
         case .taste: "sparkles"
         case .addons: "puzzlepiece.extension.fill"
         case .start: "power"
@@ -45,6 +47,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: .indigo
         case .language: .teal
         case .library: .gray
+        case .importData: .cyan
         case .taste: .pink
         case .addons: .purple
         case .start: .green
@@ -58,6 +61,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     static let groups: [[SettingsCategory]] = [
         [.browsing, .viewer, .appearance, .language],
         [.library, .taste],
+        [.importData],
         [.start, .privacy],
         [.help],
     ]
@@ -350,6 +354,7 @@ enum SettingsCatalog {
         add(.init(id: "library.classify", titleKey: "Classify into Folders", category: .library, keywords: "folder organize"))
         add(.init(id: "library.cache", titleKey: booru ? "Clear Image Cache" : "Image Cache", category: .library, keywords: "cache storage space"))
 
+        add(.init(id: "import.data", titleKey: "Import Data", category: .importData, keywords: "import migrate move other app another viewer comics image backup file"))
         add(.init(id: "taste", titleKey: "Taste Analysis", category: .taste, keywords: "recommendation"))
         add(.init(id: "addons", titleKey: "Add-ons", category: .addons, keywords: "addon plugin extension"))
 

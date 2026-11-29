@@ -162,7 +162,7 @@ void main() {
       for (final pose in StudyMascotPose.values) {
         await tester.pumpWidget(host(StudyMascot(pose: pose, lively: false)));
         final image = tester.widget<Image>(find.byType(Image));
-        expect((image.image as AssetImage).assetName, 'assets/study/mascot/StudyMascot-${pose.fileName}.png');
+        expect((image.image as AssetImage).assetName, 'assets/study/mascot/StudyMascot-${pose.fileName}.webp');
         expect(find.byType(ShaderMask), pose.isBust ? findsOneWidget : findsNothing);
       }
       expect(StudyMascotPose.closeUp.fileName, 'close-up');

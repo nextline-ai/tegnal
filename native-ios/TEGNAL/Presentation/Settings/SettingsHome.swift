@@ -128,6 +128,8 @@ struct SettingsAssistantHero: View {
     let undo: (SettingsAssistant.Turn.ID) -> Void
     @State private var request = ""
     @FocusState private var focused: Bool
+    @State private var fieldHeight: CGFloat = 46
+    @State private var fieldMinHeight: CGFloat = 46
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The system colors of the Apple Intelligence glow.
@@ -246,9 +248,16 @@ struct SettingsAssistantHero: View {
                 .onSubmit(send)
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { fieldHeight = proxy.size.height; fieldMinHeight = min(fieldMinHeight, proxy.size.height) }
+                        .onChange(of: proxy.size.height) { _, value in fieldHeight = value; fieldMinHeight = min(fieldMinHeight, value) }
+                })
                 .accessibilityIdentifier("settings.assistant.field")
+            // The send button keeps its look and is as tall as the one-line field, bottom-aligned as the field grows.
             Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 36))
+                Image(systemName: "arrow.up.circle.fill").resizable().scaledToFit()
+                    .frame(width: fieldMinHeight, height: fieldMinHeight)
             }
             .buttonStyle(.borderless)
             .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || assistant.busy)
@@ -321,6 +330,7 @@ struct SettingsCategoryPage: View {
         case .viewer:
             ReaderSettingsForm(booru: booru).navigationTitle(category.title).navigationBarTitleDisplayMode(.inline)
         case .privacy: PrivacySecurityView()
+        case .importData: OnboardingImportsPage()
         case .taste: TasteSettingsView(mode: booru ? .booru : .comics)
         case .addons: AddonsView(mode: booru ? .images : .comics)
         default:
@@ -341,7 +351,7 @@ struct SettingsCategoryPage: View {
             BooruSafeModeSettings()
             StudyModeSettings()
         case .help: SettingsHelpPage(booru: booru)
-        case .viewer, .privacy, .taste, .addons: EmptyView()
+        case .viewer, .privacy, .taste, .addons, .importData: EmptyView()
         }
     }
 }
