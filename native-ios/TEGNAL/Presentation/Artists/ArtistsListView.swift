@@ -5,7 +5,7 @@ public struct ArtistsListView: View {
     @Environment(AppEnvironment.self) private var env
     public init() {}
     public var body: some View {
-        SavedCollectionsBrowser(database: env.database, booru: env.booru)
+        SavedCollectionsBrowser(database: env.database, booru: env.booru, accessory: AnyView(ComicSiteMenu()))
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {

@@ -28,7 +28,9 @@ enum VideoEngine: String, Codable, CaseIterable, Identifiable, Sendable {
     static func recognizing(_ html: String) -> VideoEngine? {
         // Lists of cards that carry a video key, a category list by number, and the player's variables.
         let marks = ["data-video-vkey", "pcVideoListItem", "videoCategory", "flashvars_", "data-mediabook"]
-        return marks.filter(html.contains).count >= 2 ? .tube : nil
+        if marks.filter(html.contains).count >= 2 { return .tube }
+        // The check this kind of website puts in front of a new visitor is its own, and the reader answers it.
+        return TubeParser.isChallenge(html) ? .tube : nil
     }
 }
 
