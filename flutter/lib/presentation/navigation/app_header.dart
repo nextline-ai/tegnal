@@ -293,9 +293,12 @@ class AppModeSwitch extends StatefulWidget {
   /// A preview (the tutorial, statistics) drives its own value, which changes at once.
   final bool preview;
 
-  /// A tap moves the row first, in the bar on screen; the library follows once the row has all
-  /// but arrived, as changing it swaps the whole bar.
-  static const commitDelay = Duration(milliseconds: 220);
+  /// A tap moves the row first, in the bar on screen; the library follows once the row has
+  /// arrived. Changing the library rebuilds the whole screen, and here every frame of the row's
+  /// move is drawn by the same thread that does that work: a change made while the row is still
+  /// moving (iOS, whose compositor carries the move, changes at 220 ms) drops the frames of the
+  /// rest of the move. At 380 ms of the 420 ms move, a quarter of a point is left.
+  static const commitDelay = Duration(milliseconds: 380);
 
   /// After a drag the wide capsule also has to close, in the bar it opened in.
   static const closingDelay = Duration(milliseconds: 380);
