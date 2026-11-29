@@ -105,6 +105,22 @@ final class ChallengeSessionController: Identifiable {
         var restored = session; engine.reconcile(&restored, now: now(), restore: true)
         if restored != session { try persist(restored) }
     }
+    /// Starts on a mission given from outside, such as a chatbot's exercise: no reels, nothing saved, and the score never
+    /// reaches an ending. Completing the mission scores a point and goes idle; skipping goes idle with none.
+    convenience init(preset mission: ChallengeMission, title: String, now: @escaping () -> Date = Date.init) throws {
+        let name = String(title.prefix(200))
+        let fixed = ChallengeGroup(title: name, options: [.init(text: name)])
+        var game = ChallengeDefinition(title: name, reels: [fixed, fixed], template: "{reel1}", target: 100000,
+                                       bands: [.init(through: 100000, minimum: 1, maximum: 1)],
+                                       endings: [.init(title: name, detail: "", badge: "")])
+        game.reels[1].id = UUID().uuidString
+        try self.init(game: game, now: now)
+        var next = session
+        next.mission = mission; next.phase = .active
+        next.remaining = mission.kind == .time ? mission.goal : 0
+        next.spinSpeed = "instant"
+        session = next
+    }
     private func persist(_ next: ChallengeSession) throws {
         session = try store?.commit(next, expected: session.revision) ?? next
     }

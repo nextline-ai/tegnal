@@ -26,12 +26,24 @@ double _bottomGap(BuildContext context) => math.max(_tabBarGap, MediaQuery.paddi
 const double _queueBarMaximumWidth = 560;
 double _queueBarInset(BuildContext context) => math.max(_tabBarGap, (MediaQuery.sizeOf(context).width - _queueBarMaximumWidth) / 2);
 
+/// Where a bar above the tabs sits: its distance from the bottom edge, and from each side.
+double rootAccessoryBottom(BuildContext context) => _bottomGap(context) + tabBarHeight + 8;
+double rootAccessoryInset(BuildContext context) => _queueBarInset(context);
+
 /// The root of each library: five destinations kept alive while switching, under
 /// the iOS 26 floating tab bar with Smart in its own circle.
 class RootTabView extends StatelessWidget {
-  const RootTabView({super.key, required this.state, required this.pages, this.queue, this.readQueued, this.showQueue});
+  const RootTabView({super.key, required this.state, required this.pages, this.queue, this.readQueued, this.showQueue, this.pageInset, this.accessory, this.listenable});
   final AppState state;
   final Map<AppTab, Widget> pages;
+
+  /// A library with its own bar above the tabs (video mode's Up Next and small player) says how much
+  /// room its lists leave for it, and draws it, with whatever it shows over the tabs, above the tab bar.
+  final double Function()? pageInset;
+  final Widget Function(BuildContext context)? accessory;
+
+  /// What [pageInset] follows.
+  final Listenable? listenable;
 
   /// Comics' Up Next, which sits above the tabs where a music app keeps what plays next.
   final ReadingQueue? queue;
@@ -41,7 +53,7 @@ class RootTabView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([state, ?queue]),
+      listenable: Listenable.merge([state, ?queue, ?listenable]),
       builder: (context, _) {
         final tabs = AppTab.values;
         final queue = this.queue;
@@ -49,7 +61,7 @@ class RootTabView extends StatelessWidget {
         // The bar steps aside while a work is carried to the larger panel in its place.
         // Settings has no works to queue, and the bar would cover its lower rows, so it steps aside there.
         final showsBar = next != null && queue?.carried == null && state.tab != AppTab.settings;
-        final inset = queue == null || queue.isEmpty ? 0.0 : readingQueueBarHeight + 8;
+        final inset = pageInset?.call() ?? (queue == null || queue.isEmpty ? 0.0 : readingQueueBarHeight + 8);
         return Stack(
           children: [
             Positioned.fill(
@@ -94,6 +106,7 @@ class RootTabView extends StatelessWidget {
               Positioned.fill(
                 child: ReadingQueueCarryOverlay(queue: queue, bottom: _bottomGap(context) + tabBarHeight + 4),
               ),
+            if (accessory case final accessory?) Positioned.fill(child: accessory(context)),
           ],
         );
       },

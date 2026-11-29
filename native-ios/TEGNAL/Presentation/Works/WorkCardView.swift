@@ -51,11 +51,15 @@ struct ArtworkGridGeometry: Equatable {
     /// A chosen column count describes a phone held upright, where Automatic shows two. A wider
     /// window keeps that choice relative to its own Automatic count: four chosen shows twice as
     /// many columns as Automatic there, two the same number, so cards grow with the screen too.
-    static func columns(chosen: Int, width: CGFloat, minimum: CGFloat? = nil) -> Int {
+    static func columns(chosen: Int, width: CGFloat, minimum: CGFloat? = nil, phoneAutomatic: Int = 2) -> Int {
         guard chosen > 0, width > wideWidth else { return chosen }
         let automatic = ArtworkGridGeometry(width: width, columns: 0, minimum: minimum ?? artworkMinimum(width: width), removesPadding: false).count
-        return min(12, max(1, Int((CGFloat(chosen) * CGFloat(automatic) / 2).rounded())))
+        return min(12, max(1, Int((CGFloat(chosen) * CGFloat(automatic) / CGFloat(phoneAutomatic)).rounded())))
     }
+
+    /// A video's picture is wide where a cover is tall, so one fills a phone's width and takes about
+    /// the height of a row of covers; wider windows fit more side by side.
+    static let videoMinimum: CGFloat = 300
 }
 
 private struct ArtworkCellStyleKey: EnvironmentKey { static let defaultValue = ArtworkCellStyle() }
@@ -83,8 +87,9 @@ struct ArtworkGrid<Content: View>: View {
     @State private var width: CGFloat = 390
     var body: some View {
         let chosen = kind == .folders ? env.folderColumns(for: mode) : env.gridColumns(for: mode)
-        let minimum = kind == .folders ? (sizeClass == .regular ? 240 : 160) : ArtworkGridGeometry.artworkMinimum(width: width)
-        let columns = typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: chosen, width: width, minimum: minimum)
+        let wide = mode == .video && kind == .artwork
+        let minimum = kind == .folders ? (sizeClass == .regular ? 240 : 160) : wide ? ArtworkGridGeometry.videoMinimum : ArtworkGridGeometry.artworkMinimum(width: width)
+        let columns = typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: chosen, width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2)
         let geometry = ArtworkGridGeometry(width: width, columns: columns, minimum: minimum,
             removesPadding: env.removesGridPadding(for: mode), maximumColumns: 12)
         let style = ArtworkCellStyle(width: geometry.cellWidth, removesPadding: env.removesGridPadding(for: mode),

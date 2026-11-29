@@ -27,7 +27,7 @@ public struct OnboardingView: View {
                         }.padding(.top, 12)
                     }
                     if step == 0 { setup }
-                    else if step == 1 { OnboardingImportsContent() }
+                    else if step == 1 { ImportHub() }
                     else { tutorial }
                 }.padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
             }
@@ -114,39 +114,11 @@ public struct OnboardingView: View {
     }
 }
 
-/// The "Import Data" screen: one way in for each kind of other-app library. Onboarding shows it as its
-/// import step and Settings opens it directly, so both are the same screen.
-struct OnboardingImportsContent: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Image(systemName: "square.and.arrow.down").font(.system(size: 42)).foregroundStyle(.tint)
-            Text(L10n.text("Import Data")).font(.title.bold())
-            // One way in for each kind of library. Either screen takes any file and works out what it is.
-            VStack(alignment: .leading, spacing: 12) {
-                Label(L10n.text("Other Image Viewer"), systemImage: AppMode.booru.icon + ".fill").font(.headline)
-                Text(".abbj · .json · .db").font(.subheadline).foregroundStyle(.secondary)
-                NavigationLink { AnimeBoxesImportView() } label: {
-                    Label(L10n.text("Import"), systemImage: "doc.badge.plus")
-                }.buttonStyle(.bordered).accessibilityIdentifier("onboarding.import")
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-            VStack(alignment: .leading, spacing: 12) {
-                Label(L10n.text("Other Comics Viewer"), systemImage: AppMode.manga.icon + ".fill").font(.headline)
-                Text(".db · .json · .tachibk · .html · .txt").font(.subheadline).foregroundStyle(.secondary)
-                NavigationLink { OtherAppImportView() } label: {
-                    Label(L10n.text("Import"), systemImage: "doc.badge.plus")
-                }.buttonStyle(.bordered).accessibilityIdentifier("onboarding.mangaViewerImport")
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-        }
-}
-}
-
-/// Settings' "Import Data" page, around the same content onboarding shows.
+/// Settings' "Import Data" page, around the same ImportHub onboarding shows.
 struct OnboardingImportsPage: View {
     var body: some View {
         ScrollView {
-            OnboardingImportsContent().padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            ImportHub().padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(L10n.text("Import Data")).navigationBarTitleDisplayMode(.inline)

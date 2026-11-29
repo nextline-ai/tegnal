@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../content/explore_view.dart' show ComicSiteMenu;
 import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -375,8 +376,12 @@ class _TasteDashboardState extends State<TasteDashboard> {
               onBack: widget.isRoot ? null : () => Navigator.of(context).pop(),
               trailing: ToolbarGroup(
                 children: [
-                  if (_mode == TasteMode.booru) BooruServerMenuButton(store: _taste.booru.store, grouped: true),
                   ToolbarIconButton(label: L10n.text('Settings'), icon: CupertinoIcons.slider_horizontal_3, onPressed: _openSettings),
+                  // Last in every library's capsule: which websites this screen shows.
+                  if (_mode == TasteMode.booru)
+                    BooruServerMenuButton(store: _taste.booru.store, grouped: true)
+                  else if (widget.isRoot)
+                    ComicSiteMenu(content: _taste.comics.content, grouped: true),
                 ],
               ),
             ),

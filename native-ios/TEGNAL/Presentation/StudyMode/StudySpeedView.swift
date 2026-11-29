@@ -99,6 +99,8 @@ struct StudySpeedView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StudyTheme.background.ignoresSafeArea())
         .tint(StudyTheme.primary)
+        // The rating prompt waits until this screen closes.
+        .storeReviewPlay()
     }
 
     private var ready: some View {

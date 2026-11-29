@@ -162,8 +162,7 @@ struct NativeGallery: Codable, Identifiable, Sendable {
               let json = try JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
             throw ContentError.invalidResponse
         }
-        // The site's own page answers a blocked work with its not-found page.
-        if flag(json["blocked"]) { throw ContentError.galleryNotFound }
+        // A blocked work's own page shows its not-found page, but its reader and files still work, so it opens here.
         guard let files = json["files"] as? [[String: Any]], !files.isEmpty, files.count <= 10_000 else {
             throw ContentError.invalidResponse
         }

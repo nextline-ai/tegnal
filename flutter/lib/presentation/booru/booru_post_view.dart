@@ -39,6 +39,7 @@ import '../../core/content/recent_works.dart';
 import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
 import '../../core/support/privacy_settings.dart';
+import '../../core/support/store_review.dart';
 
 /// The next page of a feed, handed to an open viewer.
 class BooruViewerBatch {
@@ -61,6 +62,7 @@ class BooruPostView extends StatefulWidget {
     this.willClose,
     this.source,
     this.challenge,
+    this.challengeControls,
   });
 
   final BooruContext booru;
@@ -77,6 +79,9 @@ class BooruPostView extends StatefulWidget {
   /// the shown image its reference, and closes when the challenge ends.
   final ChallengeSessionController? challenge;
 
+  /// Shown in place of the roulette's viewer controls while [challenge] runs (a chatbot exercise has its own).
+  final Widget? challengeControls;
+
   /// Opens the viewer full screen over everything, as `fullScreenCover` does.
   static Future<void> open(
     BuildContext context, {
@@ -88,6 +93,7 @@ class BooruPostView extends StatefulWidget {
     ValueChanged<BooruPost>? willClose,
     BooruProviding? source,
     ChallengeSessionController? challenge,
+    Widget? challengeControls,
   }) => Navigator.of(context, rootNavigator: true).push<void>(
     ViewerRoute<void>(
       builder: (context) => BooruPostView(
@@ -99,6 +105,7 @@ class BooruPostView extends StatefulWidget {
         willClose: willClose,
         source: source,
         challenge: challenge,
+        challengeControls: challengeControls,
       ),
     ),
   );
@@ -178,6 +185,8 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   @override
   void initState() {
     super.initState();
+    // The rating prompt waits until this screen closes.
+    StoreReview.shared.play(this, true);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     ReaderScreen.keepAwake(_keepAwake);
     widget.challenge?.addListener(_challengeChanged);
@@ -190,6 +199,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
 
   @override
   void dispose() {
+    StoreReview.shared.play(this, false);
     _dismiss.dispose();
     widget.challenge?.removeListener(_challengeChanged);
     _loadingTimer?.cancel();
@@ -939,7 +949,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                   ),
                 ),
                 if (widget.challenge case final challenge? when !_sheetOpen)
-                  Positioned(left: 0, right: 0, top: 0, child: ChallengeViewerControls(controller: challenge)),
+                  Positioned(left: 0, right: 0, top: 0, child: widget.challengeControls ?? ChallengeViewerControls(controller: challenge)),
                 if (_guide.step case final step? when !_sheetOpen)
                   Positioned.fill(
                     child: ReaderGuideOverlay(

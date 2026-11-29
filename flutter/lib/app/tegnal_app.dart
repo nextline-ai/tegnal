@@ -40,6 +40,7 @@ import '../presentation/taste/taste_settings_view.dart';
 import '../presentation/taste/recap/recap_banner.dart';
 import '../presentation/taste/recap/recap_home_view.dart';
 import '../presentation/booru/booru_root.dart';
+import '../presentation/video/video_root.dart';
 import '../presentation/booru/booru_settings_views.dart';
 import '../presentation/content/content_bookmark.dart';
 import '../presentation/content/content_routes.dart';
@@ -72,6 +73,7 @@ import '../presentation/settings/site_account_section.dart';
 import '../presentation/onboarding/onboarding_view.dart';
 import '../presentation/settings/website_setup.dart';
 import '../core/content/reading_queue.dart';
+import '../core/support/store_review.dart';
 import '../presentation/design/app_sheet.dart';
 import '../presentation/content/reading_queue_views.dart';
 import '../core/content/recent_works.dart';
@@ -307,6 +309,8 @@ class _RootState extends State<_Root> {
   @override
   void initState() {
     super.initState();
+    // Every library's site menu ends with Connect a Website, which opens the one shared sheet.
+    WebsiteConnect.open = (context) => showWebsiteConnectionEditor(context, content: services.content, state: state, booru: services.booru);
     // Safe Mode keeps Saved and Explore to Safebooru; images saved from other servers stay hidden.
     services.booru.safeMode = () => _booru.safeMode;
     services.booru.applySafeMode();
@@ -343,6 +347,8 @@ class _RootState extends State<_Root> {
         if (!services.isTesting) unawaited(services.booruAccounts.setActive(active && _stage.libraryWarm));
         // The automatic backup every few days, also when the app comes back after days in the background.
         if (!services.isTesting && active) unawaited(services.backups.backUpIfDue());
+        // Days of use, for when a rating may be asked for (`StoreReview`).
+        if (!services.isTesting && active) StoreReview.shared.opened();
         if (!services.isTesting && active) unawaited(_openFromSheetAlert());
       },
     );
@@ -434,6 +440,7 @@ class _RootState extends State<_Root> {
     _stage.removeListener(_stageChanged);
     _lifecycle.dispose();
     _booruPages.dispose();
+    _videoPages.dispose();
     super.dispose();
   }
 
@@ -455,6 +462,7 @@ class _RootState extends State<_Root> {
     database: services.database,
     startCoverQueue: services.coverQueue.start,
     libraryChanged: _library.notifyChanged,
+    content: services.content,
   );
 
   late final _taste = TasteContext(
@@ -513,6 +521,16 @@ class _RootState extends State<_Root> {
       sync: AppPlatform.hasDriveSync ? (context) => DriveSyncSection(sync: services.sync) : null,
       invitation: (context) => DiscordInvitationBanner(invitation: services.invitation),
     ),
+  );
+
+  /// Video mode: image mode's Settings pages with its own Video Playback page; hidden in Safe Mode.
+  late final _videoPages = VideoRootPages(
+    state: state,
+    settings: _booruPages.settings,
+    safeMode: () => _booru.safeMode,
+    content: services.content,
+    booru: services.booru,
+    importLinks: () => WebsiteImportLinks(imports: _imports),
   );
 
   late final _downloads = DownloadsContext(
@@ -640,15 +658,16 @@ class _RootState extends State<_Root> {
             banner: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ImportReminderBanner(imports: _imports),
-                if (!_hidesComics) TasteRecapBanner(taste: _taste, mode: _taste.mode, open: () => _openRecap(_taste.mode)),
+                if (state.mode != AppMode.video) ImportReminderBanner(imports: _imports),
+                if (!_hidesComics && state.mode != AppMode.video) TasteRecapBanner(taste: _taste, mode: _taste.mode, open: () => _openRecap(_taste.mode)),
               ],
             ),
-            height:
-                (ImportReminderBanner.isVisible(_imports) ? ImportReminderBanner.height : 0) +
-                (_hidesComics || services.taste.pendingRecap(_taste.mode) == null ? 0 : _recapBannerHeight),
+            height: state.mode == AppMode.video
+                ? 0
+                : (ImportReminderBanner.isVisible(_imports) ? ImportReminderBanner.height : 0) +
+                      (_hidesComics || services.taste.pendingRecap(_taste.mode) == null ? 0 : _recapBannerHeight),
             child: IndexedStack(
-              index: state.mode == AppMode.manga ? 0 : 1,
+              index: AppMode.values.indexOf(state.mode),
               children: [
                 _mangaTabs(),
                 RootTabView(
@@ -660,6 +679,14 @@ class _RootState extends State<_Root> {
                       builder: (context) => TasteDashboard(taste: _taste, mode: TasteMode.booru, isRoot: true),
                     ),
                   },
+                ),
+                RootTabView(
+                  key: ValueKey('video.${_booru.safeMode}'),
+                  state: state,
+                  pages: _videoPages.pages(),
+                  pageInset: _videoPages.pageInset,
+                  listenable: _videoPages.listenable,
+                  accessory: _videoPages.accessory,
                 ),
               ],
             ),
@@ -696,6 +723,8 @@ class _RootState extends State<_Root> {
     builder: (sheetContext, controller) => ReadingQueueView(
       queue: services.readingQueue,
       scrollController: controller,
+      isSaved: (id) => _contentRoutes.database.getWork(id) != null,
+      save: (rowContext, item) => _contentRoutes.toggleBookmark(rowContext, item.id, null, site: item.site, known: item),
       read: (id) {
         Navigator.of(sheetContext).pop();
         _readQueued(context, id);
@@ -740,7 +769,12 @@ class _RootState extends State<_Root> {
           active: state.mode == AppMode.manga && state.tab == AppTab.artists,
           builder: (context) => safe
               ? SafeModeComicsPlaceholder(state: state, title: 'Tags')
-              : CollectionsView(state: state, routes: _library, preferences: services.preferences.defaults),
+              : CollectionsView(
+                  state: state,
+                  routes: _library,
+                  preferences: services.preferences.defaults,
+                  headerActions: [ComicSiteMenu(content: services.content, grouped: true)],
+                ),
         ),
         AppTab.settings: TabNavigator(
           active: state.mode == AppMode.manga && state.tab == AppTab.settings,

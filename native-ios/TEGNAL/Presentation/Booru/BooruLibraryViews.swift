@@ -6,7 +6,8 @@ struct BooruSavedView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(BooruStore.self) private var store
     var body: some View {
-        SavedCollectionsBrowser(database: env.database, booru: store, server: server, source: source, header: AnyView(StudyEntrySection(source: source)))
+        SavedCollectionsBrowser(database: env.database, booru: store, server: server, source: source, header: AnyView(StudyEntrySection(source: source)),
+                                accessory: AnyView(BooruServerMenu(compact: true)))
             .navigationTitle(L10n.text("Tags")).navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -105,8 +106,9 @@ struct BooruSavedServersView: View {
                         }
                     }
                 }.listStyle(.insetGrouped)
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { BooruServerMenu(compact: true) } } }
             }
-        }.toolbar { ToolbarItem(placement: .topBarTrailing) { BooruServerMenu() } }
+        }
     }
 }
 
@@ -139,7 +141,7 @@ struct ComicsPoolsView: View {
             if store.selectedServers.isEmpty { BooruNoSelectionView() }
             else if store.selectedServers.count == 1, let server = store.selectedServer { BooruPoolsView(server: server, source: source, comicsMode: connects).id(server.id) }
             else { BooruPoolServersView(source: source) }
-        }.toolbar { ToolbarItem(placement: .topBarTrailing) { BooruServerMenu() } }
+        }.toolbar { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { BooruServerMenu(compact: true) } } }
             .environment(\.booruBrowsingMode, .manga)
     }
 }

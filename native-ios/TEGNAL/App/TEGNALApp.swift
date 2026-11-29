@@ -160,6 +160,7 @@ struct TEGNALApp: App {
         #endif
         // Encrypted DNS is the first thing set, before any request leaves the app.
         EncryptedDNS.applyStored()
+        NetworkBypass.applyStored()
         AppAudio.useMediaVolume()
         // Set before launch ends, so a tapped cheat-sheet alert that started the app is still delivered.
         UNUserNotificationCenter.current().delegate = LabSheetAlertDelegate.shared
@@ -175,7 +176,7 @@ struct TEGNALApp: App {
                     }
                 } else if ContentUITestSupport.categoryLibraryTest {
                     NavigationStack { WorksGridView() }
-                } else if isContentUITest && (ProcessInfo.processInfo.arguments.contains("--native-content-tab-test") || BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled) {
+                } else if isContentUITest && (ProcessInfo.processInfo.arguments.contains("--native-content-tab-test") || BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled || VideoUITestSupport.enabled) {
                     HomeRootView()
                 } else if isContentUITest {
                     NativeContentView(source: ContentUITestSupport.source, savesProgress: false)
@@ -247,6 +248,8 @@ struct TEGNALApp: App {
             }
             // An update TEGNAL asks for, once the app is open.
             .appNotice(active: scenePhase == .active && !isSplashScreenVisible)
+            // Days of use, for when a rating may be asked for (`StoreReview`).
+            .onChange(of: scenePhase, initial: true) { _, phase in if phase == .active { StoreReview.shared.opened() } }
             .preferredColorScheme(env.appTheme.colorScheme)
             .environment(\.locale, Locale(identifier: L10n.language))
             .id(env.appLanguage)
@@ -281,7 +284,7 @@ struct TEGNALApp: App {
             }
             // A signed-in website's favorites wait for the person to choose how they start syncing.
             .appSheet(item: Binding(
-                get: { env.isOnboardingCompleted && !env.sync.needsOffReminder && !stage.coversScreen ? env.favoriteSetupOffer : nil },
+                get: { env.isOnboardingCompleted && !env.sync.needsOffReminder && !stage.coversScreen && env.favoriteSetupShownInPlace == 0 ? env.favoriteSetupOffer : nil },
                 set: { _ in }
             )) { offer in
                 SiteFavoritesSetupSheet(offer: offer, env: env)
@@ -295,7 +298,7 @@ struct TEGNALApp: App {
             }
             // The same for a signed-in image server.
             .appSheet(item: Binding(
-                get: { env.isOnboardingCompleted && !env.sync.needsOffReminder && !stage.coversScreen && env.favoriteSetupOffer == nil && !env.booru.folderStylePending ? env.booruAccounts.setupOffer : nil },
+                get: { env.isOnboardingCompleted && !env.sync.needsOffReminder && !stage.coversScreen && env.favoriteSetupShownInPlace == 0 && env.favoriteSetupOffer == nil && !env.booru.folderStylePending ? env.booruAccounts.setupOffer : nil },
                 set: { _ in }
             )) { offer in
                 SiteFavoritesSetupSheet(offer: offer, sync: env.booruAccounts)

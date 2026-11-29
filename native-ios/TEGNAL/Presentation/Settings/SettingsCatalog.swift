@@ -363,9 +363,15 @@ enum SettingsCatalog {
         add(.init(id: "privacy.capture", titleKey: "Hide During Screen Recording", category: .privacy, keywords: "screenshot mirror",
                   control: .init(kind: .toggle, get: { _ in onOff(privacy().bool(forKey: PrivacySettings.captureProtectionKey)) },
                                  set: { _, value in privacy().set(value == "on", forKey: PrivacySettings.captureProtectionKey); ScreenCaptureGuard.shared.update() })))
+        add(.init(id: "privacy.bypass", titleKey: "Bypass Network Filtering", category: .privacy, hint: "blocked websites connect without a separate VPN or bypass app", keywords: "network block sni vpn https unicorn",
+                  control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn) },
+                                 set: { _, value in privacy().set(value == "on", forKey: NetworkBypass.key); NetworkBypass.applyStored() })))
         add(.init(id: "privacy.dns", titleKey: "Encrypted DNS", category: .privacy, keywords: "network dns",
-                  control: .init(kind: .choice(EncryptedDNS.allCases.map { ($0.rawValue, $0.title) }), get: { _ in privacy().string(forKey: PrivacySettings.encryptedDNSKey) ?? EncryptedDNS.off.rawValue },
-                                 set: { _, value in privacy().set(value, forKey: PrivacySettings.encryptedDNSKey); EncryptedDNS.applyStored(changed: true) })))
+                  control: .init(kind: .choice(EncryptedDNS.choices.map { ($0.rawValue, $0.title) }), get: { _ in EncryptedDNS.current.rawValue },
+                                 set: { _, value in
+                                     guard EncryptedDNS.choices.contains(where: { $0.rawValue == value }) else { return }
+                                     privacy().set(value, forKey: PrivacySettings.encryptedDNSKey); EncryptedDNS.applyStored(changed: true)
+                                 })))
         add(.init(id: "privacy.lock", titleKey: "App Lock", category: .privacy, keywords: "face id passcode"))
 
         // Help & About

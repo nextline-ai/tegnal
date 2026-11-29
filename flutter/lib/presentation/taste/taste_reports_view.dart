@@ -230,7 +230,7 @@ class _TasteReportsViewState extends State<TasteReportsView> {
                   top: media.padding.top,
                   child: Align(
                     alignment: Alignment.topCenter,
-                    child: AppModeSwitch(state: _preview),
+                    child: AppModeSwitch(state: _preview, modes: const [AppMode.manga, AppMode.booru], preview: true),
                   ),
                 ),
               ],

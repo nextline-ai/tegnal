@@ -15,6 +15,7 @@ import '../content/reader_view.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
 import '../design/symbols.dart';
+import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../library/folder_rule_editor.dart';
 import '../library/library_routes.dart';
@@ -194,7 +195,7 @@ class _SettingsViewState extends State<SettingsView> {
                           SettingsLinkRow(
                             title: L10n.text('Website Connection'),
                             icon: CupertinoIcons.globe,
-                            tinted: true,
+                            tile: SystemColors.blue,
                             chevron: false,
                             onTap: () => showWebsiteConnectionEditor(context, content: _content, state: _deps.state),
                           )
@@ -202,6 +203,7 @@ class _SettingsViewState extends State<SettingsView> {
                           SettingsLinkRow(
                             title: L10n.text('Website Connection'),
                             icon: CupertinoIcons.globe,
+                            tile: SystemColors.blue,
                             value: _content.mangaSiteAddress,
                             onTap: () => Navigator.of(context).push(
                               CupertinoPageRoute<void>(
