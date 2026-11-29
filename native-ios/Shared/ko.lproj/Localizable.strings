@@ -3202,3 +3202,10 @@
 "video.account.import" = "즐겨찾기와 구독 가져오기";
 "video.account.favoritesFolder" = "웹사이트 즐겨찾기";
 "video.account.imported" = "동영상 %1$@개를 저장하고 %2$@명을 팔로우했습니다.";
+/* Gestures in the viewer */
+"Gestures in the Viewer" = "뷰어 제스처";
+"Two-Finger Tap" = "두 손가락 탭";
+"Zoom In or Out" = "확대/축소";
+"Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. VoiceOver offers each action in the image’s actions." = "뷰어의 이미지에 적용됩니다. 양옆 탭, 스와이프, 핀치, 아래로 당겨 닫기는 그대로입니다. 두 번 탭에 동작을 지정하면 한 번 탭이 두 번째 탭을 잠시 기다리고, 동작 없음으로 두면 바로 반응합니다. 동영상에서는 두 손가락 탭이 빠른 메뉴를 열고 두 번 탭은 플레이어가 씁니다. VoiceOver에서는 각 동작을 이미지의 동작 목록에서 쓸 수 있습니다.";
+"Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. VoiceOver offers each action in the page’s actions." = "뷰어의 페이지에 모든 읽기 방식과 방향에서 적용됩니다. 양옆 탭, 스와이프, 핀치, 아래로 당겨 닫기는 그대로입니다. 두 번 탭에 동작을 지정하면 한 번 탭이 두 번째 탭을 잠시 기다리고, 동작 없음으로 두면 바로 반응합니다. VoiceOver에서는 각 동작을 페이지의 동작 목록에서 쓸 수 있습니다.";
+"what this gesture does on a page in the viewer" = "뷰어의 페이지에서 이 제스처가 하는 일";

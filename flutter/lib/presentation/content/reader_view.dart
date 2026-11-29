@@ -40,6 +40,9 @@ import '../../core/content/site_fallback_content.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
+import '../browser/in_app_manga_browser_view.dart' show shareBrowserAddress;
+import '../settings/settings_rows.dart' show SettingsLinkRow;
+import '../settings/settings_view.dart' show ViewerGestureSettings;
 
 /// Opens the reader full screen over everything, as `fullScreenCover` does.
 Future<void> openReader(
@@ -465,6 +468,33 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         _pageChanged(next);
       }
     });
+  }
+
+  /// A hold, double tap or two-finger tap on a page does what Gestures in the Viewer says.
+  void _viewerGesture(ViewerGesture gesture) {
+    final action = gesture.action();
+    final gallery = _gallery;
+    if (action != ViewerAction.bookmark && action != ViewerAction.none) HapticFeedback.lightImpact();
+    switch (action) {
+      case ViewerAction.bookmark || ViewerAction.favorite:
+        _bookmark();
+      case ViewerAction.download:
+        if (gallery != null && widget.download != null) widget.download!(context, gallery);
+      case ViewerAction.share:
+        final address = MangaUrls.galleryUrl(widget.galleryID);
+        if (address.isNotEmpty) shareBrowserAddress(address);
+      case ViewerAction.details || ViewerAction.folder:
+        if (gallery != null) _openInformation();
+      case ViewerAction.previews:
+        if (gallery != null) _openPreviews();
+      case ViewerAction.menu:
+        _setMenu(!_menuVisible);
+        _scheduleAuto();
+      case ViewerAction.translate:
+        if (gallery != null && AppPlatform.hasImageTranslation) _translate();
+      case ViewerAction.zoom || ViewerAction.none:
+        break;
+    }
   }
 
   Future<void> _bookmark() async {
@@ -932,7 +962,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         current: _current,
         onPageChanged: _pageChanged,
         tap: _tapped,
-        bookmark: _bookmark,
+        gesture: _viewerGesture,
         count: _count,
         rtl: _rtl,
         onZoomChanged: zoomChanged,
@@ -948,7 +978,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       current: _current,
       onPageChanged: _pageChanged,
       tap: _tapped,
-      bookmark: _bookmark,
+      gesture: _viewerGesture,
       count: _count,
       onZoomChanged: zoomChanged,
       isActive: _active,
@@ -1297,13 +1327,14 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
                 value: _bool('reader.tapNavigation', true),
                 onChanged: (value) => _set('reader.tapNavigation', value),
               ),
-              _ToggleRow(
-                title: L10n.text('Double Tap to Zoom'),
-                help: widget.booru
-                    ? 'Turn off so quick taps on the sides never zoom in. Images then change without waiting for a second tap. Pinch still zooms.'
-                    : 'Turn off so quick taps on the sides never zoom in. Pages then turn without waiting for a second tap. Pinch still zooms.',
-                value: _bool(ReaderPreferences.doubleTapZoomKey, true),
-                onChanged: (value) => _set(ReaderPreferences.doubleTapZoomKey, value),
+              SettingsLinkRow(
+                key: const ValueKey('reader.settings.gestures'),
+                title: L10n.text('Gestures in the Viewer'),
+                onTap: () async {
+                  await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ViewerGestureSettings(booru: widget.booru)));
+                  if (mounted) setState(() {});
+                  widget.onChanged?.call();
+                },
               ),
             ],
           ),

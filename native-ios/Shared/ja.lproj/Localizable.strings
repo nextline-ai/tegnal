@@ -3202,3 +3202,10 @@
 "video.account.import" = "お気に入りと登録を取り込む";
 "video.account.favoritesFolder" = "サイトのお気に入り";
 "video.account.imported" = "動画 %1$@本を保存し、%2$@人をフォローしました。";
+/* Gestures in the viewer */
+"Gestures in the Viewer" = "ビューアのジェスチャー";
+"Two-Finger Tap" = "2本指でタップ";
+"Zoom In or Out" = "拡大/縮小";
+"Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. VoiceOver offers each action in the image’s actions." = "ビューアの画像に適用されます。左右のタップ、スワイプ、ピンチ、下に引いて閉じる操作はそのままです。ダブルタップに操作を割り当てると、シングルタップは2回目のタップを少し待ちます。「操作なし」にするとすぐに反応します。動画では2本指タップでクイックメニューが開き、ダブルタップはプレーヤーが使います。VoiceOverでは各操作を画像のアクションから使えます。";
+"Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. VoiceOver offers each action in the page’s actions." = "ビューアのページに、すべての読み方と方向で適用されます。左右のタップ、スワイプ、ピンチ、下に引いて閉じる操作はそのままです。ダブルタップに操作を割り当てると、シングルタップは2回目のタップを少し待ちます。「操作なし」にするとすぐに反応します。VoiceOverでは各操作をページのアクションから使えます。";
+"what this gesture does on a page in the viewer" = "ビューアのページでこのジェスチャーが行うこと";

@@ -152,6 +152,7 @@ abstract final class SettingsCatalog {
       const SettingsItem('reader.rtl', 'Read Right to Left', v, keywords: 'manga direction rtl'),
       const SettingsItem('reader.tapNavigation', 'Tap the Sides to Turn Pages', v),
       const SettingsItem('reader.doubleTapZoom', 'Double Tap to Zoom', v),
+      const SettingsItem('reader.gestures', 'Gestures in the Viewer', v, keywords: 'hold long press two fingers double tap'),
       if (booru) ...const [
         SettingsItem('reader.notes', 'Show Notes on Images', v),
         SettingsItem('reader.original', 'Load Original Images', v, keywords: 'quality data'),

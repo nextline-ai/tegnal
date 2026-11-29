@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -506,7 +507,11 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
       case BooruSwipe(:final delta):
         if (!_zoomed) _move(delta * (_rtl ? -1 : 1));
       case BooruHold():
-        _toggleFavorite();
+        _viewerGesture(ViewerGesture.hold);
+      case BooruDoubleTap():
+        _viewerGesture(ViewerGesture.doubleTap);
+      case BooruTwoFingerTap():
+        _viewerGesture(ViewerGesture.twoFingerTap);
       case BooruDetails():
         if (!_zoomed) _openDetails();
       case BooruZoom(:final zoomed):
@@ -514,6 +519,30 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
         _scheduleAuto();
       case BooruVideoMenu():
         _toggleMenu();
+    }
+  }
+
+  /// A hold, double tap or two-finger tap on an image does what Gestures in the Viewer says.
+  void _viewerGesture(ViewerGesture gesture) {
+    final action = gesture.action(booru: true);
+    if (action != ViewerAction.favorite && action != ViewerAction.none) HapticFeedback.lightImpact();
+    switch (action) {
+      case ViewerAction.favorite || ViewerAction.bookmark:
+        _toggleFavorite();
+      case ViewerAction.folder:
+        _openFolders();
+      case ViewerAction.download:
+        _download();
+      case ViewerAction.share:
+        _share();
+      case ViewerAction.details || ViewerAction.previews:
+        _openDetails();
+      case ViewerAction.menu:
+        _toggleMenu();
+      case ViewerAction.translate:
+        if (_translation.isOn || (!_post.isVideo && _viewerURL != null)) _translate();
+      case ViewerAction.zoom || ViewerAction.none:
+        break;
     }
   }
 
@@ -783,29 +812,36 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                   )
                 else if (url != null)
                   Positioned.fill(
-                    child: BooruMediaView(
-                      key: ValueKey('${server.id}:${_post.id}:$_retry'),
-                      booru: _booru,
-                      post: _post,
-                      server: server,
-                      url: url,
-                      active: _mediaActive && _mediaStatus != 'error',
-                      notes: _notes,
-                      showNotes: _showNotes,
-                      onNote: _openNote,
-                      onStatus: (status) => _status(status, _post.id),
-                      onGesture: _gesture,
-                      onExitDrag: _exitDrag,
-                      onGoldRequired: () => _skipGoldRestricted(_post.id),
-                      onRemoved: () => _removedPost(_post.id),
-                      translation: _translation.balloons(_post.id) ?? const [],
-                      translationStyle: _translation.style,
-                      // AI translation reads a zoomed-in area again, for text too small to read on the whole image.
-                      onViewport: (area) {
-                        if (!_translation.isOn) return;
-                        final post = _post;
-                        _translation.readZoomed(key: post.id, index: _index, area: area, load: () => _booru.viewerImages.load(url, server));
+                    child: Semantics(
+                      // The gestures' actions for TalkBack; on a video only the hold has one.
+                      customSemanticsActions: {
+                        for (final (gesture, action) in ViewerGesture.customActions(booru: true))
+                          if (!_post.isVideo || gesture == ViewerGesture.hold) CustomSemanticsAction(label: action.title): () => _viewerGesture(gesture),
                       },
+                      child: BooruMediaView(
+                        key: ValueKey('${server.id}:${_post.id}:$_retry'),
+                        booru: _booru,
+                        post: _post,
+                        server: server,
+                        url: url,
+                        active: _mediaActive && _mediaStatus != 'error',
+                        notes: _notes,
+                        showNotes: _showNotes,
+                        onNote: _openNote,
+                        onStatus: (status) => _status(status, _post.id),
+                        onGesture: _gesture,
+                        onExitDrag: _exitDrag,
+                        onGoldRequired: () => _skipGoldRestricted(_post.id),
+                        onRemoved: () => _removedPost(_post.id),
+                        translation: _translation.balloons(_post.id) ?? const [],
+                        translationStyle: _translation.style,
+                        // AI translation reads a zoomed-in area again, for text too small to read on the whole image.
+                        onViewport: (area) {
+                          if (!_translation.isOn) return;
+                          final post = _post;
+                          _translation.readZoomed(key: post.id, index: _index, area: area, load: () => _booru.viewerImages.load(url, server));
+                        },
+                      ),
                     ),
                   ),
                 if (!_removed && (_mediaStatus == 'error' || url == null && !_resolvesMissingMedia || _mediaStatus == 'unavailable'))

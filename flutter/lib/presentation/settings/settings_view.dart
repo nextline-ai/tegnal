@@ -923,6 +923,66 @@ class DeveloperSection extends StatelessWidget {
   }
 }
 
+/// Chooses what each free gesture inside the viewer does, for comics or for image mode, in the
+/// same form as Thumbnail Gestures (`ViewerGestureSettings`).
+class ViewerGestureSettings extends StatefulWidget {
+  const ViewerGestureSettings({super.key, this.booru = false});
+  final bool booru;
+
+  @override
+  State<ViewerGestureSettings> createState() => _ViewerGestureSettingsState();
+}
+
+class _ViewerGestureSettingsState extends State<ViewerGestureSettings> {
+  bool get _booru => widget.booru;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = FormColors.listRow.resolveFrom(context);
+    return SettingsPage(
+      title: L10n.text('Gestures in the Viewer'),
+      children: [
+        FormSection(
+          rowColor: row,
+          footer: Text(
+            L10n.text(
+              _booru
+                  ? 'Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. TalkBack offers each action in the image’s actions.'
+                  : 'Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. TalkBack offers each action in the page’s actions.',
+            ),
+          ),
+          children: [
+            for (final gesture in ViewerGesture.values)
+              SettingsPickerRow<ViewerAction>(
+                key: ValueKey('viewerGestures.${gesture.name}'),
+                title: gesture.title,
+                options: [for (final action in gesture.choices(booru: _booru)) (action, action.title)],
+                selected: gesture.action(booru: _booru),
+                onSelected: (action) => setState(() => gesture.choose(action, booru: _booru)),
+              ),
+          ],
+        ),
+        settingsSectionGap,
+        FormSection(
+          rowColor: row,
+          children: [
+            SettingsLinkRow(
+              title: L10n.text('Reset to Defaults'),
+              tinted: true,
+              chevron: false,
+              onTap: () => setState(() {
+                for (final gesture in ViewerGesture.values) {
+                  gesture.choose(gesture.standard(booru: _booru), booru: _booru);
+                }
+              }),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 /// Chooses what each gesture on a thumbnail does, for comics or for image mode.
 class ThumbnailGestureSettings extends StatefulWidget {
   const ThumbnailGestureSettings({super.key, this.booru = false});
