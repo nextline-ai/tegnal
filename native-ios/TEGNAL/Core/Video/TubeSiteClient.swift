@@ -13,6 +13,8 @@ actor TubeSiteClient: VideoProviding {
     nonisolated let playbackHeaders = ["Referer": "https://www.tubesite.com/", "Origin": "https://www.tubesite.com"]
 
     private let transport: Transport
+    /// The signed-in account's cookies, read for every request so signing in or out takes effect at once.
+    private let account: @Sendable () -> [String: String]
     /// How long to wait before asking again after the website's browser check; tests wait no time.
     private let challengeDelay: Duration
     /// Kept by hand: the session is shared by nothing else, and the website's search needs the
@@ -29,7 +31,8 @@ actor TubeSiteClient: VideoProviding {
     /// Stream addresses last two hours from an hour before the page was made; a page is reused for less.
     private static let detailLife: TimeInterval = 20 * 60
 
-    init(transport: Transport? = nil, challengeDelay: Duration = .milliseconds(1500)) {
+    init(transport: Transport? = nil, challengeDelay: Duration = .milliseconds(1500), account: @escaping @Sendable () -> [String: String] = { VideoAccount.cookies }) {
+        self.account = account
         if let transport { self.transport = transport }
         else {
             let config = URLSessionConfiguration.ephemeral
@@ -75,6 +78,12 @@ actor TubeSiteClient: VideoProviding {
         // A long session never keeps every page it opened.
         if details.count > 40, let oldest = details.min(by: { $0.value.at < $1.value.at })?.key { details[oldest] = nil }
         return value
+    }
+
+    /// Signing in or out changes what every page says: nothing read before is kept.
+    func accountChanged() {
+        details = [:]; categoryList = nil; searchToken = nil
+        cookies = cookies.filter { ["platform", "accessAgeDisclaimerPH", "accessAgeDisclaimerUK", "accessPH", "age_verified", "cookiesBannerSeen", "hasVisited", "lang"].contains($0.key) }
     }
 
     /// Forgets a page whose stream addresses stopped working, so the next ask reads a fresh one.
@@ -136,7 +145,9 @@ actor TubeSiteClient: VideoProviding {
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         request.setValue(playbackHeaders["Referer"], forHTTPHeaderField: "Referer")
-        request.setValue(cookies.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        // The account's cookies go with the visit's own; the website's newer answers to the same names win.
+        let sent = account().merging(cookies) { _, visit in visit }
+        request.setValue(sent.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
         request.httpShouldHandleCookies = false
         let (data, response) = try await transport(request)
         guard let http = response as? HTTPURLResponse else { throw VideoError.unreadable }

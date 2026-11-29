@@ -19,18 +19,6 @@ struct VideoSurfaceHost: UIViewRepresentable {
     }
 }
 
-/// The system's button for sending the video to a TV or speaker.
-private struct VideoRoutePicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.tintColor = .white
-        view.activeTintColor = UIColor(VideoStyle.accent)
-        view.prioritizesVideoDevices = true
-        return view
-    }
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
-}
-
 /// The time under a finger on the seek bar, with the picture of that moment.
 private struct VideoScrubPreview: View {
     let seconds: Double
@@ -504,7 +492,12 @@ struct VideoControls: View {
                 }
             }
             Spacer(minLength: 8)
-            VideoRoutePicker().frame(width: 44, height: 44).accessibilityLabel(L10n.text("AirPlay"))
+            if !playback.peaks.isEmpty {
+                // Straight to the next of the moments people watch again.
+                Button { playback.jumpToNextPeak(); show() } label: { icon("sparkles") }
+                    .accessibilityLabel(L10n.text("Jump to Most Replayed"))
+                    .accessibilityIdentifier("video.highlight")
+            }
             VideoOptionsMenu { icon("ellipsis") }
                 .simultaneousGesture(TapGesture().onEnded { hideTask?.cancel() })
         }
@@ -619,9 +612,6 @@ struct VideoOptionsMenu<Label: View>: View {
                 }
             }
             Section {
-                if !playback.peaks.isEmpty {
-                    Button { playback.jumpToNextPeak() } label: { SwiftUI.Label(L10n.text("Jump to Most Replayed"), systemImage: "sparkles") }
-                }
                 if playback.upNext != nil {
                     Button { playback.playNext() } label: { SwiftUI.Label(L10n.text("Next Video"), systemImage: "forward.end") }
                 }

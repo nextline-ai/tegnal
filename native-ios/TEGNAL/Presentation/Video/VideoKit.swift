@@ -401,9 +401,63 @@ struct VideoItemMenu: View {
             store.isSaved(item) ? Label(L10n.text("Remove from Saved"), systemImage: "bookmark.slash") : Label(L10n.text("Save"), systemImage: "bookmark")
         }
         Button { VideoRouter.shared.filing = item } label: { Label(L10n.text("Save to Folder"), systemImage: "folder") }
+        if VideoDownloads.shared.download(for: item) == nil {
+            Button { VideoDownloads.shared.add(item) } label: { Label(L10n.text("video.download"), systemImage: "arrow.down.circle") }
+        } else {
+            Button(role: .destructive) { VideoDownloads.shared.remove(item) } label: { Label(L10n.text("video.removeDownload"), systemImage: "trash") }
+        }
         if let uploader = item.uploader, let openUploader {
             Button { openUploader(uploader) } label: { Label(uploader.name, systemImage: "person.crop.circle") }
         }
         ShareLink(item: TubeSiteParser.videoURL(key: item.key)) { Label(L10n.text("Share"), systemImage: "square.and.arrow.up") }
+    }
+}
+
+/// Keeps a video on the device, and shows how that is going: a ring while it comes, a tick once it is whole.
+struct VideoDownloadButton: View {
+    let item: VideoItem
+    private var downloads: VideoDownloads { .shared }
+    var body: some View {
+        let entry = downloads.download(for: item)
+        Group {
+            switch entry?.state {
+            case nil:
+                Button { downloads.add(item); UISelectionFeedbackGenerator().selectionChanged() } label: { Image(systemName: "arrow.down.circle").font(.headline) }
+            case .failed?:
+                Button { downloads.add(item) } label: { Image(systemName: "exclamationmark.arrow.circlepath").font(.headline) }.tint(.orange)
+            case .done?:
+                Menu {
+                    Button(role: .destructive) { downloads.remove(item) } label: { Label(L10n.text("video.removeDownload"), systemImage: "trash") }
+                } label: { Image(systemName: "checkmark.circle.fill").font(.headline) }.tint(.green)
+            case .waiting?, .loading?:
+                Menu {
+                    Button(role: .destructive) { downloads.remove(item) } label: { Label(L10n.text("Cancel"), systemImage: "xmark") }
+                } label: {
+                    ZStack {
+                        Circle().stroke(.tertiary, lineWidth: 2.5)
+                        Circle().trim(from: 0, to: entry?.state == .loading ? max(0.03, downloads.progress) : 0)
+                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: 20, height: 20)
+                    .animation(.linear(duration: 0.2), value: downloads.progress)
+                }
+            }
+        }
+        .accessibilityLabel(L10n.text(entry == nil ? "video.download" : "video.removeDownload"))
+        .accessibilityValue(VideoText.state(entry, progress: downloads.progress) ?? "")
+        .accessibilityIdentifier("video.download")
+    }
+}
+
+extension VideoText {
+    /// How a download stands, in a few words; nil for a video not being kept.
+    @MainActor static func state(_ entry: VideoDownload?, progress: Double) -> String? {
+        guard let entry else { return nil }
+        switch entry.state {
+        case .waiting: return L10n.text("video.download.waiting")
+        case .loading: return L10n.text("video.download.loading", String(Int(progress * 100)))
+        case .failed: return L10n.text("video.download.failed")
+        case .done: return ByteCountFormatter.string(fromByteCount: entry.bytes, countStyle: .file) + (entry.height > 0 ? " · \(entry.height)p" : "")
+        }
     }
 }

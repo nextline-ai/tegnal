@@ -36,7 +36,7 @@ enum VideoPreferences {
     }
     /// Keeps playing in a small window when the app is left.
     static var pictureInPicture: Bool {
-        get { defaults.object(forKey: "video.pip") as? Bool ?? true }
+        get { defaults.object(forKey: "video.pip") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "video.pip") }
     }
 }
@@ -242,9 +242,25 @@ final class VideoPlayback: NSObject {
         phase = .loading
         isPlaying = true
         player.replaceCurrentItem(with: nil)
+        let local = VideoDownloads.shared.localFile(for: item)
+        if let local {
+            // Kept on the device: it plays now, and what the page says about it arrives if there is a connection.
+            let from = position ?? store.resumePosition(for: item)
+            if position == nil, from > 0 { resumedFrom = from }
+            play(VideoStream(kind: .mp4, height: VideoDownloads.shared.download(for: item)?.height ?? 0, width: 0, url: local), at: from)
+        }
         loading = Task { [source] in
             do {
                 var detail = try await source.detail(key: item.key)
+                if local != nil {
+                    guard !Task.isCancelled, self.item?.id == item.id else { return }
+                    detail.item.thumbnailURL = item.thumbnailURL ?? detail.item.thumbnailURL
+                    self.item = detail.item
+                    self.detail = detail
+                    peaks = VideoHeat.peaks(detail.heat, interval: detail.heatInterval)
+                    loadMoreRelated(detail)
+                    return
+                }
                 guard !Task.isCancelled, self.item?.id == item.id else { return }
                 // The list's own picture stays: the page's one is another crop.
                 detail.item.thumbnailURL = item.thumbnailURL ?? detail.item.thumbnailURL
@@ -259,7 +275,7 @@ final class VideoPlayback: NSObject {
                 prepareFrames(detail)
             } catch is CancellationError {
             } catch {
-                guard self.item?.id == item.id else { return }
+                guard self.item?.id == item.id, local == nil else { return }
                 fail(error)
             }
         }
@@ -500,9 +516,11 @@ final class VideoPlayback: NSObject {
 
     // MARK: Picture in Picture
 
-    var canPictureInPicture: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+    /// Off unless turned on in Settings: the menu item and leaving the app both follow the switch.
+    var canPictureInPicture: Bool { VideoPreferences.pictureInPicture && AVPictureInPictureController.isPictureInPictureSupported() }
 
     private func updatePictureInPicture() {
+        pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = VideoPreferences.pictureInPicture
         guard canPictureInPicture else { return }
         if pictureInPicture == nil {
             pictureInPicture = AVPictureInPictureController(playerLayer: surface.playerLayer)

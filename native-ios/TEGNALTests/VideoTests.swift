@@ -243,6 +243,99 @@ final class VideoTests: XCTestCase {
         XCTAssertNil(try BooruStore().exportBackup().video, "A library with no videos writes nothing for them")
     }
 
+    // MARK: Downloads
+
+    func testDownloadsFetchOneFileAtATimeAndKeepWhatTheyFetched() async throws {
+        let database = try DatabaseQueue()
+        try await database.write { try VideoDownloads.migrate($0) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("video-downloads-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let running = Counter()
+        ContentPreferences.defaults.set(false, forKey: "video.download.wifi")
+        defer { ContentPreferences.defaults.removeObject(forKey: "video.download.wifi") }
+        let downloads = VideoDownloads(database: database, directory: directory) { request, destination, report in
+            let now = await running.enter()
+            XCTAssertEqual(now, 1, "Never two files at once")
+            XCTAssertNotNil(request.url)
+            report(0.5)
+            try await Task.sleep(for: .milliseconds(20))
+            try Data(repeating: 7, count: 1234).write(to: destination)
+            await running.leave()
+            return 1234
+        }
+        downloads.pause = .zero
+        downloads.source = VideoFixtureSource()
+        let first = VideoFixtureSource.item(1), second = VideoFixtureSource.item(2)
+        downloads.add(first); downloads.add(second); downloads.add(first)
+        XCTAssertEqual(downloads.entries.count, 2, "A video already waiting is not queued twice")
+        for _ in 0..<200 where downloads.finished.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(downloads.finished.count, 2)
+        XCTAssertEqual(downloads.totalBytes, 2468)
+        XCTAssertNotNil(downloads.localFile(for: first))
+        XCTAssertEqual(downloads.download(for: first)?.height, 240, "The file kept is the one the website listed")
+
+        let reopened = VideoDownloads(database: database, directory: directory) { _, _, _ in 0 }
+        XCTAssertEqual(reopened.finished.count, 2, "Kept across launches")
+        try FileManager.default.removeItem(at: reopened.file(for: second))
+        reopened.reload()
+        XCTAssertEqual(reopened.download(for: second)?.state, .failed, "A file gone missing is no download")
+        reopened.remove(first)
+        XCTAssertNil(reopened.localFile(for: first))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: reopened.file(for: first).path))
+    }
+
+    func testDownloadPicksTheTallestFileWithinTheLimit() {
+        let url = URL(string: "https://example.com/v.mp4")!
+        let files = [1080, 720, 480, 240].map { VideoStream(kind: .mp4, height: $0, width: 0, url: url) } + [VideoStream(kind: .hls, height: 2160, width: 0, url: url)]
+        XCTAssertEqual(VideoDownloads.pick(files, limit: 720)?.height, 720)
+        XCTAssertEqual(VideoDownloads.pick(files, limit: 600)?.height, 480)
+        XCTAssertEqual(VideoDownloads.pick(files, limit: 100)?.height, 240, "Nothing small enough: the smallest there is")
+        XCTAssertEqual(VideoDownloads.pick(files, limit: 0)?.height, 1080)
+        XCTAssertNil(VideoDownloads.pick([files[4]], limit: 720), "A stream alone cannot be kept as a file")
+    }
+
+    // MARK: Website account
+
+    func testAccountKeepsOnlyTheWebsitesOwnLiveCookies() {
+        VideoAccount.usesKeychain = false
+        defer { VideoAccount.signOut(); VideoAccount.usesKeychain = true }
+        func cookie(_ name: String, _ value: String, domain: String, expires: Date? = nil) -> HTTPCookie {
+            var fields: [HTTPCookiePropertyKey: Any] = [.name: name, .value: value, .domain: domain, .path: "/"]
+            if let expires { fields[.expires] = expires }
+            return HTTPCookie(properties: fields)!
+        }
+        let now = Date()
+        let kept = VideoAccount.usable([cookie("session", "abc", domain: ".tubesite.com"), cookie("other", "x", domain: "www.tubesite.com"),
+                                        cookie("ad", "1", domain: ".example.com"), cookie("lookalike", "1", domain: "nottubesite.com"),
+                                        cookie("old", "1", domain: ".tubesite.com", expires: now.addingTimeInterval(-60)), cookie("gone", "deleted", domain: ".tubesite.com")], now: now)
+        XCTAssertEqual(kept, ["session": "abc", "other": "x"])
+        XCTAssertFalse(VideoAccount.signIn([cookie("ad", "1", domain: ".example.com")]), "A browser with nothing of the website's is not a sign-in")
+        XCTAssertFalse(VideoAccount.isSignedIn)
+        XCTAssertTrue(VideoAccount.signIn([cookie("session", "abc", domain: ".tubesite.com")]))
+        XCTAssertTrue(VideoAccount.isSignedIn)
+        VideoAccount.signOut()
+        XCTAssertFalse(VideoAccount.isSignedIn)
+    }
+
+    func testClientSendsTheAccountWithEveryRequestAndTheVisitsOwnCookiesWin() async throws {
+        let requests = Requests()
+        let client = TubeSiteClient(transport: { request in
+            await requests.add(request)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "session=fresh; Path=/"])!
+            return (Data("<html><body><ul id=\"videoCategory\"></ul></body></html>".utf8), response)
+        }, challengeDelay: .zero, account: { ["session": "account", "member": "1"] })
+        _ = try await client.feed(VideoFeedRequest(), page: 1)
+        _ = try await client.feed(VideoFeedRequest(), page: 2)
+        let sent = await requests.all
+        XCTAssertTrue(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("session=account") == true)
+        XCTAssertTrue(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("member=1") == true)
+        XCTAssertTrue(sent[1].value(forHTTPHeaderField: "Cookie")?.contains("session=fresh") == true, "What the website last set for a name is what goes back")
+        await client.accountChanged()
+        _ = try await client.feed(VideoFeedRequest(), page: 3)
+        let after = await requests.all
+        XCTAssertTrue(after[2].value(forHTTPHeaderField: "Cookie")?.contains("session=account") == true, "A change of account starts the visit over")
+    }
+
     func testCardGesturesDefaultToComicsModes() {
         ContentPreferences.defaults.removeObject(forKey: VideoCardAction.doubleTapKey)
         ContentPreferences.defaults.removeObject(forKey: VideoCardAction.holdKey)
@@ -392,4 +485,10 @@ final class VideoTests: XCTestCase {
 private actor Requests {
     private(set) var all: [URLRequest] = []
     func add(_ request: URLRequest) { all.append(request) }
+}
+
+private actor Counter {
+    private var count = 0
+    func enter() -> Int { count += 1; return count }
+    func leave() { count -= 1 }
 }

@@ -180,6 +180,7 @@ final class BooruStore: @unchecked Sendable {
         migrations.registerMigration("booru_v20_lab_records") { try LabDatabaseRecords.migrate($0) }
         migrations.registerMigration("booru_v21_video") { try VideoStore.migrate($0) }
         migrations.registerMigration("booru_v22_video_library") { try VideoStore.migrateLibrary($0) }
+        migrations.registerMigration("booru_v23_video_downloads") { try VideoDownloads.migrate($0) }
         return migrations
     }
 
