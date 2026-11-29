@@ -191,8 +191,7 @@ class NativeGallery {
       throw ContentError.invalidResponse;
     }
     if (json is! Map<String, Object?>) throw ContentError.invalidResponse;
-    // The site's own page answers a blocked work with its not-found page.
-    if (_flag(json['blocked'])) throw ContentError.galleryNotFound;
+    // A blocked work's own page shows its not-found page, but its reader and files still work, so it opens here.
     final files = json['files'];
     if (files is! List || files.isEmpty || files.length > 10000 || files.any((file) => file is! Map)) throw ContentError.invalidResponse;
     final pages = <GalleryPage>[];
