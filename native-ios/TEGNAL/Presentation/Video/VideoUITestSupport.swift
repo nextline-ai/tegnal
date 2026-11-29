@@ -24,7 +24,8 @@ extension VideoUITestSupport {
     /// A library to look at: `--video-library-seed` fills Saved, its folders, what was watched, Up Next, who is followed and what Smart learned.
     @MainActor static func seedIfAsked(_ store: VideoStore) {
         // The made-up videos come from a made-up website, connected as a person would connect one.
-        if enabled, store.sites.isEmpty, !ProcessInfo.processInfo.arguments.contains("--video-no-site") {
+        // Every fixture run has it, so a test that only passes through video mode sees the library, not the setup screen.
+        if ContentUITestSupport.enabled, store.sites.isEmpty, !ProcessInfo.processInfo.arguments.contains("--video-no-site") {
             store.connect(URL(string: "https://www.video.example")!, engine: .tube)
         }
         guard enabled, ProcessInfo.processInfo.arguments.contains("--video-library-seed"), store.saved.isEmpty else { return }
