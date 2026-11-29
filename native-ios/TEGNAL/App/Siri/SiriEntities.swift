@@ -283,7 +283,7 @@ enum LabPlaceAppEnum: String, AppEnum {
 
 /// The pages of Settings.
 enum SettingsPageAppEnum: String, AppEnum {
-    case browsing, viewer, appearance, language, library, taste, addons, start, privacy, help
+    case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, help
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Settings Page")
     static let caseDisplayRepresentations: [SettingsPageAppEnum: DisplayRepresentation] = [
         .browsing: DisplayRepresentation(title: "Explore & Search", image: .init(systemName: "magnifyingglass")),
@@ -291,6 +291,7 @@ enum SettingsPageAppEnum: String, AppEnum {
         .appearance: DisplayRepresentation(title: "Appearance & Layout", image: .init(systemName: "square.grid.2x2.fill")),
         .language: DisplayRepresentation(title: "Language & Translation", image: .init(systemName: "character.bubble.fill")),
         .library: DisplayRepresentation(title: "Library & Storage", image: .init(systemName: "externaldrive.fill")),
+        .importData: DisplayRepresentation(title: "Import Data", image: .init(systemName: "square.and.arrow.down.fill")),
         .taste: DisplayRepresentation(title: "Taste Analysis", image: .init(systemName: "sparkles")),
         .addons: DisplayRepresentation(title: "Add-ons", image: .init(systemName: "puzzlepiece.extension.fill")),
         .start: DisplayRepresentation(title: "Start & Safe Mode", image: .init(systemName: "power")),

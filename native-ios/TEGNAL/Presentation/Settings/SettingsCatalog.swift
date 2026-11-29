@@ -354,7 +354,7 @@ enum SettingsCatalog {
         add(.init(id: "library.classify", titleKey: "Classify into Folders", category: .library, keywords: "folder organize"))
         add(.init(id: "library.cache", titleKey: booru ? "Clear Image Cache" : "Image Cache", category: .library, keywords: "cache storage space"))
 
-        add(.init(id: "import.data", titleKey: "Import Data", category: .importData, keywords: "import migrate move other app another viewer comics image backup file"))
+        add(.init(id: "import.data", titleKey: "Import Data", category: .importData, keywords: "import migrate move other app another reader comics image backup file"))
         add(.init(id: "taste", titleKey: "Taste Analysis", category: .taste, keywords: "recommendation"))
         add(.init(id: "addons", titleKey: "Add-ons", category: .addons, keywords: "addon plugin extension"))
 
