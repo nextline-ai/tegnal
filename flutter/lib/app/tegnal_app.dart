@@ -481,6 +481,7 @@ class _RootState extends State<_Root> {
       content: services.content,
       version: services.version,
       openOnboarding: _replayOnboarding,
+      openImportData: (context) => showImportData(context, _imports),
       openTasteSettings: (context) => _openTasteSettings(context, TasteMode.booru),
       openLibraryManagement: (context) => Navigator.of(context).push(
         CupertinoPageRoute<void>(
@@ -543,6 +544,7 @@ class _RootState extends State<_Root> {
     version: services.version,
     openDownloads: (context) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => DownloadsView(downloads: _downloads))),
     openOnboarding: _replayOnboarding,
+    openImportData: (context) => showImportData(context, _imports),
     openLibraryManagement: (context) => Navigator.of(context).push(
       CupertinoPageRoute<void>(
         builder: (_) => LibraryManagementView(

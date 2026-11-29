@@ -371,6 +371,5 @@ struct BooruMoreView: View {
             }
         }
         .onAppear { env.presentDiscordInvitationIfDue() }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { BooruServerMenu() } }
     }
 }

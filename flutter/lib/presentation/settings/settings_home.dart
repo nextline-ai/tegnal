@@ -15,6 +15,7 @@ enum SettingsCategory {
   appearance('Appearance & Layout', SystemColors.indigo),
   language('Language & Translation', SystemColors.teal),
   library('Library & Storage', SystemColors.gray),
+  importData('Import Data', SystemColors.cyan),
   taste('Taste Analysis', SystemColors.pink),
   addons('Add-ons', SystemColors.purple),
   start('Start & Safe Mode', SystemColors.green),
@@ -34,6 +35,7 @@ enum SettingsCategory {
     SettingsCategory.appearance => Icon(CupertinoIcons.square_grid_2x2_fill, size: size, color: CupertinoColors.white),
     SettingsCategory.language => Icon(CupertinoIcons.chat_bubble_text_fill, size: size, color: CupertinoColors.white),
     SettingsCategory.library => ExternalDriveSymbol(size: size, color: CupertinoColors.white),
+    SettingsCategory.importData => Icon(CupertinoIcons.square_arrow_down_fill, size: size, color: CupertinoColors.white),
     SettingsCategory.taste => Icon(CupertinoIcons.sparkles, size: size, color: CupertinoColors.white),
     SettingsCategory.addons => PuzzlePieceSymbol(size: size, color: CupertinoColors.white),
     SettingsCategory.start => Icon(CupertinoIcons.power, size: size, color: CupertinoColors.white),
@@ -46,6 +48,7 @@ enum SettingsCategory {
   static const groups = [
     [browsing, viewer, appearance, language],
     [library, taste],
+    [importData],
     [start, privacy],
     [help],
   ];
@@ -210,6 +213,7 @@ abstract final class SettingsCatalog {
       const SettingsItem('library.classify', 'Classify into Folders', lib, keywords: 'folder organize'),
       SettingsItem('library.cache', booru ? 'Clear Image Cache' : 'Image Cache', lib, keywords: 'cache storage space'),
       if (AppPlatform.hasDriveSync) const SettingsItem('library.sync', 'Google Drive', lib, keywords: 'sync backup cloud'),
+      const SettingsItem('import.data', 'Import Data', SettingsCategory.importData, keywords: 'import migrate move other app another viewer comics image backup file'),
       const SettingsItem('taste', 'Taste Analysis', SettingsCategory.taste, keywords: 'recommendation'),
       const SettingsItem('addons', 'Add-ons', SettingsCategory.addons, keywords: 'addon plugin extension'),
       // Start & Safe Mode

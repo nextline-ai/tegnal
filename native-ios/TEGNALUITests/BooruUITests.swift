@@ -1484,6 +1484,16 @@ final class BooruUITests: XCTestCase {
         }
     }
 
+    func testImportDataIsItsOwnSettingsPageWithTheOnboardingScreen() {
+        let app = launch()
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertFalse(element(app, "booru.serverMenu").exists)
+        app.openSettingsPage("importData")
+        XCTAssertTrue(element(app, "onboarding.import").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "onboarding.mangaViewerImport").exists)
+        capture(app, "Import Data page")
+    }
+
     func testDeveloperLogoUpdatesBetweenLightAndDarkAppearance() {
         let app = launch()
         selectMode(app, "manga")

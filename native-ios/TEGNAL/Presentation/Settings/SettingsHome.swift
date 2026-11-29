@@ -119,6 +119,8 @@ struct SettingsAssistantHero: View {
     let undo: (SettingsAssistant.Turn.ID) -> Void
     @State private var request = ""
     @FocusState private var focused: Bool
+    @State private var fieldHeight: CGFloat = 46
+    @State private var fieldMinHeight: CGFloat = 46
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The system colors of the Apple Intelligence glow.
@@ -237,12 +239,22 @@ struct SettingsAssistantHero: View {
                 .onSubmit(send)
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { fieldHeight = proxy.size.height; fieldMinHeight = min(fieldMinHeight, proxy.size.height) }
+                        .onChange(of: proxy.size.height) { _, value in fieldHeight = value; fieldMinHeight = min(fieldMinHeight, value) }
+                })
                 .accessibilityIdentifier("settings.assistant.field")
+            let canSend = !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !assistant.busy
+            // The send button is exactly as tall as the field, so the two line up at any line count.
             Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 36))
+                Image(systemName: "arrow.up").font(.headline.weight(.bold)).foregroundStyle(.white)
+                    .frame(width: fieldMinHeight, height: fieldHeight)
+                    .background(canSend ? Color.accentColor : Color.secondary.opacity(0.35), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || assistant.busy)
+            .buttonStyle(.plain)
+            .disabled(!canSend)
             .accessibilityLabel(L10n.text("Ask Apple Intelligence"))
             .accessibilityIdentifier("settings.assistant.send")
         }
@@ -312,6 +324,7 @@ struct SettingsCategoryPage: View {
         case .viewer:
             ReaderSettingsForm(booru: booru).navigationTitle(category.title).navigationBarTitleDisplayMode(.inline)
         case .privacy: PrivacySecurityView()
+        case .importData: OnboardingImportsPage()
         case .taste: TasteSettingsView(mode: booru ? .booru : .comics)
         case .addons: AddonsView(mode: booru ? .images : .comics)
         default:
@@ -332,7 +345,7 @@ struct SettingsCategoryPage: View {
             BooruSafeModeSettings()
             StudyModeSettings()
         case .help: SettingsHelpPage(booru: booru)
-        case .viewer, .privacy, .taste, .addons: EmptyView()
+        case .viewer, .privacy, .taste, .addons, .importData: EmptyView()
         }
     }
 }
