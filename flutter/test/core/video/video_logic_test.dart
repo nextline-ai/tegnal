@@ -1,13 +1,21 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tegnal/core/video/tubesite_client.dart';
+import 'package:tegnal/core/video/tube_client.dart';
+import 'package:tegnal/core/video/tube_parser.dart';
 import 'package:tegnal/core/video/video_models.dart';
 import 'package:tegnal/core/video/video_playback.dart';
 import 'package:tegnal/core/video/video_thumbnail_cache.dart';
 
 /// Ported from the logic parts of `VideoTests.swift`.
 void main() {
+  late String savedBase;
+  setUp(() {
+    savedBase = TubeParser.base;
+    TubeParser.base = 'https://www.tube.example';
+  });
+  tearDown(() => TubeParser.base = savedBase);
+
   test('picks a picture size for the connection', () {
     final streams = [
       for (final height in [240, 480, 720, 1080])
@@ -73,7 +81,7 @@ void main() {
 
   test('the client sends browser headers, keeps cookies and maps failures', () async {
     final sent = <({Uri url, Map<String, String> headers})>[];
-    final client = TubeSiteClient(
+    final client = TubeClient(
       transport: (url, headers) async {
         sent.add((url: url, headers: headers));
         final status = url.path.contains('categories') ? 429 : 200;
@@ -84,11 +92,11 @@ void main() {
     await client.feed(const VideoFeedRequest(), 1);
     await client.feed(const VideoFeedRequest(), 2);
     expect(sent.length, 2);
-    expect(sent[0].headers['Referer'], 'https://www.tubesite.com/');
+    expect(sent[0].headers['Referer'], 'https://www.tube.example/');
     expect(sent[0].headers['Cookie'], contains('age_verified=1'));
     expect(sent[0].headers['Cookie'], isNot(contains('ss=')));
     expect(sent[1].headers['Cookie'], contains('ss=visit1'), reason: "The visit's cookie goes back with the next request");
     await expectLater(client.categories(), throwsA(VideoError.blocked));
-    expect(client.playbackHeaders['Origin'], 'https://www.tubesite.com');
+    expect(client.playbackHeaders['Origin'], 'https://www.tube.example');
   });
 }

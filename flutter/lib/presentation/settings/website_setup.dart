@@ -23,6 +23,8 @@ import '../navigation/app_state.dart';
 import '../../core/content/content_transport.dart';
 import '../../core/content/content_errors.dart';
 import '../../core/support/perf_trace.dart';
+import '../../core/video/video_models.dart' show VideoEngine;
+import '../../core/video/video_store.dart';
 
 /// What an address turned out to be: a comics site or an image board engine.
 sealed class ServerType {
@@ -32,16 +34,19 @@ sealed class ServerType {
   String get title;
   IconData get icon;
 
-  /// Image Mode only for the image engines the app supports; every other website is a comics
-  /// site, whose protocol Comics Mode finds once it connects.
-  static ServerType recognizing(String html) {
+  /// A comics page, an image engine or a video engine, by what the page is made of; null when it is
+  /// none the app knows. Nothing is assumed to be comics: the mode is then chosen by hand.
+  static ServerType? recognizing(String html) {
     if (MangaUrls.isDocumentPage(html) || MangaUrls.isIndexedPage(html) || MangaUrls.isKeyedPage(html)) return comics;
     final engine = BooruEngine.recognizing(html);
-    return engine == null ? comics : BooruServerType(engine);
+    if (engine != null) return BooruServerType(engine);
+    final video = VideoEngine.recognizing(html);
+    return video == null ? null : VideoServerType(video);
   }
 
   /// Loads the home page once and recognizes it. The offline run reads the fixture pages.
-  static Future<ServerType> detect(Uri url) async {
+  /// Throws when the website could not be reached; null when it answered with a page of no known kind.
+  static Future<ServerType?> detect(Uri url) async {
     if (ContentPreferences.isIsolated) return recognizing(await FixtureWebsites.html(url));
     final html = await PerfTrace.span('website inspect', () => inspectWebsite(url), detail: url.host);
     return recognizing(html);
@@ -84,6 +89,19 @@ class ComicsServer extends ServerType {
   bool operator ==(Object other) => other is ComicsServer;
   @override
   int get hashCode => 0;
+}
+
+class VideoServerType extends ServerType {
+  const VideoServerType(this.engine);
+  final VideoEngine engine;
+  @override
+  String get title => L10n.text('Video Mode');
+  @override
+  IconData get icon => CupertinoIcons.play_rectangle;
+  @override
+  bool operator ==(Object other) => other is VideoServerType && other.engine == engine;
+  @override
+  int get hashCode => engine.hashCode + 1;
 }
 
 class BooruServerType extends ServerType {
@@ -200,6 +218,8 @@ class WebsiteModeGuide extends StatelessWidget {
       _mode(context, L10n.text('Comics Mode'), 'Read multi-page works by their work number.', Symbols.book),
       const SizedBox(height: 12),
       _mode(context, L10n.text('Image Mode'), 'Browse individual images using tags.', Symbols.photo),
+      const SizedBox(height: 12),
+      _mode(context, L10n.text('Video Mode'), 'website.videoModeGuide', CupertinoIcons.play_rectangle),
     ],
   );
 
@@ -293,7 +313,8 @@ class WebsiteConnectionEditor extends StatefulWidget {
   State<WebsiteConnectionEditor> createState() => _WebsiteConnectionEditorState();
 }
 
-enum _DetectionPhase { idle, checking, recognized, failed }
+/// `unknown`: the website answered, with a page of no kind the app knows. `failed`: it could not be reached.
+enum _DetectionPhase { idle, checking, recognized, unknown, failed }
 
 class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
   late final _address = TextEditingController(text: widget.server?.baseURL ?? widget.initialAddress);
@@ -388,14 +409,13 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
         setState(() {
           _detected = type;
           _detectedFor = url.toString();
-          _phase = _DetectionPhase.recognized;
+          _phase = type == null ? _DetectionPhase.unknown : _DetectionPhase.recognized;
         });
       } on Object {
-        // A home page this device couldn't load may still open through the comics connection,
-        // which reaches sites a plain request can't; the image engines are named in their pages.
+        // Not "unknown": the website never answered. Its mode can still be chosen by hand.
         if (mounted && generation == _generation) {
           setState(() {
-            _detected = ServerType.comics;
+            _detected = null;
             _detectedFor = url.toString();
             _phase = _DetectionPhase.failed;
           });
@@ -441,6 +461,13 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
         } on Object catch (error) {
           setState(() => _error = BooruConnectionMessage.describe(error));
         }
+      case VideoServerType(:final engine):
+        final url = _addressURL;
+        if (url == null || VideoStore.shared.connect(url.toString(), engine: engine) == null) {
+          return setState(() => _error = L10n.text('This address is not supported. Check the website address and try again.'));
+        }
+        Navigator.of(context).pop();
+        widget.state.mode = AppMode.video;
       case null:
         break;
     }
@@ -466,6 +493,8 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
       (null, L10n.text('Automatic')),
       if (_allowsComics) (ServerType.comics, L10n.text('Comics Mode')),
       for (final engine in BooruEngine.values) (BooruServerType(engine), '${L10n.text('Image Mode')} · ${engine.title}'),
+      if (_allowsComics)
+        for (final engine in VideoEngine.values) (VideoServerType(engine), L10n.text('Video Mode')),
     ];
     final picked = await showCupertinoModalPopup<(ServerType?, String)>(
       context: context,
@@ -580,7 +609,11 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
                               _automatic
                                   ? (effective == null
                                         ? L10n.text('Automatic')
-                                        : '${L10n.text('Automatic')} · ${L10n.text(effective is ComicsServer ? 'Comics Mode' : 'Image Mode')}')
+                                        : '${L10n.text('Automatic')} · ${L10n.text(switch (effective) {
+                                            ComicsServer() => 'Comics Mode',
+                                            BooruServerType() => 'Image Mode',
+                                            VideoServerType() => 'Video Mode',
+                                          })}')
                                   : _choice!.title,
                               style: TegnalType.style(17, color: secondary),
                             ),
@@ -599,11 +632,29 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
                             ],
                           ),
                         )
-                      else if (effective == null && _address.text.trim().isNotEmpty)
+                      else if (_automatic && _phase == _DetectionPhase.failed && _address.text.trim().isNotEmpty)
+                        // Not "unknown": the website never answered.
                         FormRow(
-                          child: Text(
-                            L10n.text('Couldn’t identify this website. Check the connection or select its mode manually.'),
-                            style: TegnalType.style(13, color: secondary),
+                          key: const ValueKey('website.blocked'),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(CupertinoIcons.wifi_exclamationmark, size: 15, color: SystemColors.orange.resolveFrom(context)),
+                              const SizedBox(width: 6),
+                              Expanded(child: Text(L10n.text('website.blocked'), style: TegnalType.style(13, color: SystemColors.orange.resolveFrom(context)))),
+                            ],
+                          ),
+                        )
+                      else if (_automatic && _phase == _DetectionPhase.unknown && _address.text.trim().isNotEmpty)
+                        FormRow(
+                          key: const ValueKey('website.unrecognized'),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(CupertinoIcons.question_circle, size: 15, color: secondary),
+                              const SizedBox(width: 6),
+                              Expanded(child: Text(L10n.text('website.unrecognized'), style: TegnalType.style(13, color: secondary))),
+                            ],
                           ),
                         ),
                     ],

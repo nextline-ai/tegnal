@@ -170,6 +170,7 @@ class LibrarySyncAdapter {
     'booru.video_searches': ['query', 'used_at'],
     'booru.video_topics': ['id', 'payload', 'position'],
     'booru.video_settings': ['key', 'value'],
+    'booru.video_sites': ['id', 'payload', 'position'],
   };
 
   /// Columns a peer that does not know the value yet sends empty: they fill in, never clear.

@@ -311,7 +311,10 @@ class _VideoSavedViewState extends State<VideoSavedView> {
               title: L10n.text('Saved'),
               state: VideoRouter.shared.state!,
               trailing: ToolbarGroup(
-                children: [ToolbarIconButton(label: L10n.text('Create Folder'), icon: CupertinoIcons.folder_badge_plus, size: 24, onPressed: _create)],
+                children: [
+                  ToolbarIconButton(label: L10n.text('Create Folder'), icon: CupertinoIcons.folder_badge_plus, size: 24, onPressed: _create),
+                  const VideoSiteMenuButton(grouped: true),
+                ],
               ),
             ),
           ),
@@ -904,6 +907,77 @@ class VideoQueueView extends StatelessWidget {
   }
 }
 
+/// The connected video websites: the one browsed is ticked; swipe one away to disconnect it.
+class _SitesSection extends StatelessWidget {
+  const _SitesSection();
+
+  Future<void> _confirmDisconnect(BuildContext context, VideoSite site) async {
+    final delete = await showCupertinoModalPopup<bool>(
+      context: context,
+      builder: (context) => CupertinoActionSheet(
+        title: Text(L10n.text('Delete Server?')),
+        message: Text(L10n.text('video.sites.deleteNote')),
+        actions: [CupertinoActionSheetAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('Delete')))],
+        cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Cancel'))),
+      ),
+    );
+    if (delete == true) VideoStore.shared.disconnect(site);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = VideoStore.shared;
+    final tint = TegnalColors.tint.resolveFrom(context);
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => FormSection(
+        prominentHeader: true,
+        rowColor: FormColors.listRow.resolveFrom(context),
+        header: Text(L10n.text('Website Connection')),
+        footer: Text(L10n.text('video.sites.footer')),
+        children: [
+          for (final site in store.sites)
+            Dismissible(
+              key: ValueKey('video.site.${site.id}'),
+              direction: DismissDirection.endToStart,
+              confirmDismiss: (_) async {
+                await _confirmDisconnect(context, site);
+                return false;
+              },
+              background: Container(
+                alignment: Alignment.centerRight,
+                padding: const EdgeInsets.only(right: 20),
+                color: SystemColors.red.resolveFrom(context),
+                child: Text(L10n.text('Delete'), style: TegnalType.style(17, color: const Color(0xFFFFFFFF))),
+              ),
+              child: FormRow(
+                onTap: () => store.select(site),
+                child: Row(
+                  children: [
+                    SizedBox(width: 28, child: ServerRackSymbol(size: 20, color: tint)),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(site.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    if (site.id == store.selectedSite?.id) Icon(Symbols.checkmark, size: 18, color: tint),
+                  ],
+                ),
+              ),
+            ),
+          FormRow(
+            onTap: () => VideoRouter.shared.connect?.call(context),
+            child: Row(
+              children: [
+                SizedBox(width: 28, child: Icon(CupertinoIcons.plus, size: 20, color: tint)),
+                const SizedBox(width: 10),
+                Text(L10n.text('Connect a Website'), style: TegnalType.style(17, color: tint)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Video mode's own settings.
 class VideoSettingsView extends StatefulWidget {
   const VideoSettingsView({super.key});
@@ -936,6 +1010,8 @@ class _VideoSettingsViewState extends State<VideoSettingsView> {
     return SettingsPage(
       title: L10n.text('Video Playback'),
       children: [
+        const _SitesSection(),
+        gap,
         for (final widget in VideoSettingsView.top(context, () => setState(() {}))) ...[widget, gap],
         section(
           header: L10n.text('Playback'),

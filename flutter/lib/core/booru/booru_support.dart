@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../video/video_models.dart' show VideoEngine;
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
@@ -412,18 +413,21 @@ sealed class ServerType {
   String get id;
   String get title;
 
-  /// Image Mode only for the image engines the app supports; every other website is a comics
-  /// site. Comics Mode finds the site's protocol itself once it connects, including sites that
-  /// show first visitors a check, a sign-in page or nothing at all.
-  static ServerType recognizing(String html) {
+  /// The kind of website a home page belongs to, by what the page is made of: a comics site, one
+  /// of the image engines, or a video site. Null when it is none the app knows. Nothing is assumed:
+  /// a page that shows first visitors a check or a sign-in is not recognized, and its mode is then
+  /// chosen by hand.
+  static ServerType? recognizing(String html) {
     if (MangaUrls.isDocumentPage(html) || MangaUrls.isIndexedPage(html) || MangaUrls.isKeyedPage(html)) return comics;
     final engine = BooruEngine.recognizing(html);
-    return engine == null ? comics : booru(engine);
+    if (engine != null) return booru(engine);
+    final video = VideoEngine.recognizing(html);
+    return video == null ? null : VideoServerType(video);
   }
 
-  /// Loads the website's home page with [loadHTML] and recognizes it. The native app also
-  /// recognizes a few named hosts without loading them; here every site is identified by its response.
-  static Future<ServerType> detect(Uri url, {required Future<String> Function(Uri url) loadHTML}) async => recognizing(await loadHTML(url));
+  /// Loads the website's home page with [loadHTML] and recognizes it. Throws when the website could
+  /// not be reached at all; returns null when it answered with a page of no known kind.
+  static Future<ServerType?> detect(Uri url, {required Future<String> Function(Uri url) loadHTML}) async => recognizing(await loadHTML(url));
 
   @override
   bool operator ==(Object other) => other is ServerType && other.id == id;
@@ -437,6 +441,15 @@ class ComicsServerType extends ServerType {
   String get id => 'comics';
   @override
   String get title => L10n.text('Comics Mode');
+}
+
+class VideoServerType extends ServerType {
+  const VideoServerType(this.engine);
+  final VideoEngine engine;
+  @override
+  String get id => 'video.${engine.name}';
+  @override
+  String get title => L10n.text('Video Mode');
 }
 
 class BooruServerType extends ServerType {

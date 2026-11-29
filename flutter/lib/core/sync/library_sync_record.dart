@@ -144,6 +144,7 @@ class LibrarySyncRow {
     'booru.video_searches': ['query'],
     'booru.video_topics': ['id'],
     'booru.video_settings': ['key'],
+    'booru.video_sites': ['id'],
     'preferences.manga': ['key'],
     'preferences.booru': ['key'],
     'recent.works': ['id'],

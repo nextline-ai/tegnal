@@ -3,21 +3,21 @@ import 'dart:convert';
 
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
-import 'tubesite_parser.dart';
+import 'tube_parser.dart';
 import 'video_account.dart';
 import 'video_models.dart';
 
 /// One answer of the website: its status, the cookies it set and its body.
 typedef VideoTransport = Future<({int status, List<String> cookies, List<int> body})> Function(Uri url, Map<String, String> headers);
 
-/// Reads TubeSite's public pages, ported from `TubeSiteClient.swift`. The website has no list interface of its
-/// own for apps, so lists and videos are read from the same pages a browser gets; [TubeSiteParser] turns them
+/// Reads a tube website's public pages, ported from `TubeClient.swift`. The website has no list interface of its
+/// own for apps, so lists and videos are read from the same pages a browser gets; [TubeParser] turns them
 /// into models. Nothing is sent but page requests: no account, no votes, no viewing reports.
 ///
 /// Page requests take the app's own route past name filtering, as `RoutedSessions` does on iOS: the
 /// default fetcher tries the direct connection and moves to the split-hello route once a connection is cut.
-class TubeSiteClient extends VideoProviding {
-  TubeSiteClient({
+class TubeClient extends VideoProviding {
+  TubeClient({
     VideoTransport? transport,
     this.challengeDelay = const Duration(milliseconds: 1500),
     DateTime Function()? now,
@@ -48,13 +48,13 @@ class TubeSiteClient extends VideoProviding {
     _cookies.removeWhere((key, _) => !_visitCookies.contains(key));
   }
 
-  static TubeSiteClient shared = TubeSiteClient();
+  static TubeClient shared = TubeClient();
 
   /// The desktop pages carry the most for each video, so that is the layout asked for.
   static const userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15';
 
   @override
-  final Map<String, String> playbackHeaders = const {'Referer': 'https://www.tubesite.com/', 'Origin': 'https://www.tubesite.com'};
+  Map<String, String> get playbackHeaders => TubeParser.playbackHeaders;
 
   final VideoTransport _transport;
   final DateTime Function() _now;
@@ -103,20 +103,20 @@ class TubeSiteClient extends VideoProviding {
   // MARK: Lists
 
   @override
-  Future<VideoPage> feed(VideoFeedRequest request, int page) async => TubeSiteParser.page(await _html(TubeSiteParser.feedURL(request, page)), request.scope);
+  Future<VideoPage> feed(VideoFeedRequest request, int page) async => TubeParser.page(await _html(TubeParser.feedURL(request, page)), request.scope);
 
   @override
   Future<List<VideoCategory>> categories() async {
     final cached = _categoryList;
     if (cached != null && _now().difference(cached.at) < const Duration(hours: 24)) return cached.value;
-    final value = TubeSiteParser.categories(await _html(TubeSiteParser.categoriesURL));
+    final value = TubeParser.categories(await _html(TubeParser.categoriesURL));
     _categoryList = (value: value, at: _now());
     return value;
   }
 
   @override
   Future<VideoPerson> profile(VideoPerson person) async =>
-      TubeSiteParser.profile(await _html(TubeSiteParser.feedURL(VideoFeedRequest(scope: VideoPersonScope(person)), 1)), person);
+      TubeParser.profile(await _html(TubeParser.feedURL(VideoFeedRequest(scope: VideoPersonScope(person)), 1)), person);
 
   // MARK: One video
 
@@ -126,7 +126,7 @@ class TubeSiteClient extends VideoProviding {
     if (cached != null && _now().difference(cached.at) < detailLife) return cached.value;
     final pending = _pendingDetails[key];
     if (pending != null) return pending;
-    Future<VideoDetail> read() async => TubeSiteParser.detail(await _html(TubeSiteParser.videoURL(key)), key);
+    Future<VideoDetail> read() async => TubeParser.detail(await _html(TubeParser.videoURL(key)), key);
     final future = read();
     _pendingDetails[key] = future;
     try {
@@ -151,14 +151,14 @@ class TubeSiteClient extends VideoProviding {
   Future<List<VideoItem>> related(VideoDetail detail) async {
     final url = detail.relatedURL;
     if (url == null) return [];
-    return TubeSiteParser.related(await _data(url, accept: 'application/json'));
+    return TubeParser.related(await _data(url, accept: 'application/json'));
   }
 
   @override
   Future<List<VideoStream>> files(VideoDetail detail) async {
     final url = detail.filesURL;
     if (url == null) return [];
-    return TubeSiteParser.files(await _data(url, accept: 'application/json'));
+    return TubeParser.files(await _data(url, accept: 'application/json'));
   }
 
   // MARK: Search help
@@ -168,11 +168,11 @@ class TubeSiteClient extends VideoProviding {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return VideoSuggestions();
     for (var attempt = 0; attempt < 2; attempt++) {
-      if (_searchToken == null) await _html(TubeSiteParser.base);
+      if (_searchToken == null) await _html(TubeParser.base);
       final token = _searchToken;
       if (token == null) throw VideoError.unreadable;
       try {
-        return TubeSiteParser.suggestions(await _data(TubeSiteParser.suggestionsURL(trimmed, token), accept: 'application/json'));
+        return TubeParser.suggestions(await _data(TubeParser.suggestionsURL(trimmed, token), accept: 'application/json'));
       } on VideoError catch (error) {
         // The token is good for a while only.
         if (error != VideoError.blocked || attempt > 0) rethrow;
@@ -184,8 +184,36 @@ class TubeSiteClient extends VideoProviding {
 
   @override
   Future<List<String>> trending() async {
-    if (_trendingSearches.isEmpty) await _html(TubeSiteParser.base);
+    if (_trendingSearches.isEmpty) await _html(TubeParser.base);
     return _trendingSearches;
+  }
+
+  // MARK: The signed-in account
+
+  /// The account's name: what the sign-in page showed, or what the front page says once signed in.
+  Future<String> accountName() async {
+    final known = VideoAccount.name;
+    if (known != null) return known;
+    if (!VideoAccount.isSignedIn) throw VideoError.membersOnly;
+    final name = TubeParser.accountName(await _html(TubeParser.base));
+    if (name == null) throw VideoError.unreadable;
+    VideoAccount.setName(name);
+    return name;
+  }
+
+  /// One page of the videos the account marked as favorites on the website.
+  Future<VideoPage> accountFavorites(int page) async {
+    final name = await accountName();
+    return TubeParser.page(
+      await _html(TubeParser.favoritesURL(name, page)),
+      VideoPersonScope(VideoPerson(kind: VideoPersonKind.user, slug: name, name: name)),
+    );
+  }
+
+  /// Everyone the account subscribes to.
+  Future<List<VideoPerson>> accountSubscriptions() async {
+    final name = await accountName();
+    return TubeParser.subscriptions(await _html(TubeParser.subscriptionsURL(name)), name);
   }
 
   // MARK: Transport
@@ -194,17 +222,17 @@ class TubeSiteClient extends VideoProviding {
   Future<String> _html(String url) async {
     for (var attempt = 0; attempt < 4; attempt++) {
       final html = utf8.decode(await _data(url, accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'), allowMalformed: true);
-      final cookie = TubeSiteParser.challengeCookie(html);
+      final cookie = TubeParser.challengeCookie(html);
       if (cookie != null) {
         // The website sends a small sum for a browser to work out; its answer is a cookie.
         _cookies[cookie.name] = cookie.value;
         await Future<void>.delayed(challengeDelay);
         continue;
       }
-      if (TubeSiteParser.isChallenge(html)) throw VideoError.blocked;
-      final token = TubeSiteParser.searchToken(html);
+      if (TubeParser.isChallenge(html)) throw VideoError.blocked;
+      final token = TubeParser.searchToken(html);
       if (token != null) _searchToken = token;
-      final trending = TubeSiteParser.trending(html);
+      final trending = TubeParser.trending(html);
       if (trending.isNotEmpty) _trendingSearches = trending;
       return html;
     }

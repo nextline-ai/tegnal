@@ -8,6 +8,9 @@ import '../support/privacy_settings.dart';
 import '../support/sql_database.dart';
 import '../support/swift_json.dart';
 import '../sync/library_sync_record.dart';
+import '../content/manga_urls.dart' show ContentPreferences;
+import 'tube_client.dart';
+import 'tube_parser.dart';
 import 'video_models.dart';
 
 /// A video kept in the library, in a folder or in none.
@@ -117,6 +120,11 @@ class VideoStore extends ChangeNotifier {
   List<VideoTopic> topics = [];
   List<VideoInterest> interests = [];
 
+  /// The video websites connected, in the person's order, and the one being browsed.
+  List<VideoSite> sites = [];
+  String get selectedSiteID => ContentPreferences.defaults.string('video.selectedSite') ?? '';
+  VideoSite? get selectedSite => sites.where((site) => site.id == selectedSiteID).firstOrNull ?? sites.firstOrNull;
+
   /// The color of the folder for videos filed nowhere; it has no row of its own.
   int unfiledColor = FolderPalette.blue;
   Set<String> _savedIDs = {};
@@ -145,6 +153,16 @@ class VideoStore extends ChangeNotifier {
       CREATE TABLE video_interests(id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, payload BLOB, weight REAL NOT NULL, updated_at REAL NOT NULL);
       CREATE TABLE video_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     ''');
+  }
+
+  /// Connected websites. Videos kept before sites were connected by address are filed under their kind of website.
+  static void migrateSites(SqlDatabase db) {
+    db.execute('CREATE TABLE video_sites(id TEXT PRIMARY KEY, payload BLOB NOT NULL, position INTEGER NOT NULL)');
+    final prefix = '${VideoEngine.tube.name}:';
+    for (final table in ['video_saved', 'video_history', 'video_queue', 'video_downloads']) {
+      if (!db.tableExists(table)) continue;
+      db.execute("UPDATE OR REPLACE $table SET id = ? || substr(id, instr(id, ':') + 1) WHERE id NOT LIKE ? AND instr(id, ':') > 0", [prefix, '$prefix%']);
+    }
   }
 
   void attach(SqlDatabase database) {
@@ -199,9 +217,25 @@ class VideoStore extends ChangeNotifier {
       queue = [for (final data in db.column<Object?>('SELECT payload FROM video_queue ORDER BY position')) ?_decoded(data, VideoItem.fromJson)];
       follows = [for (final data in db.column<Object?>('SELECT payload FROM video_follows ORDER BY followed_at DESC')) ?_decoded(data, VideoPerson.fromJson)];
       searches = db.column<String>('SELECT query FROM video_searches ORDER BY used_at DESC LIMIT ?', [searchLimit]);
+      sites = db.tableExists('video_sites')
+          ? [for (final data in db.column<Object?>('SELECT payload FROM video_sites ORDER BY position')) ?_decoded(data, VideoSite.fromJson)]
+          : [];
     } on Object {
       // A database without the tables (an older backup being read) shows an empty library.
     }
+    // A video's kind of website is one this version reads; anything older is the first kind.
+    void settle(VideoItem item) {
+      if (!VideoEngine.values.any((engine) => engine.name == item.site)) item.site = VideoEngine.tube.name;
+    }
+
+    for (final entry in saved) {
+      settle(entry.item);
+    }
+    for (final watch in history) {
+      settle(watch.item);
+    }
+    queue.forEach(settle);
+    _applySelectedSite();
     _index();
   }
 
@@ -220,6 +254,47 @@ class VideoStore extends ChangeNotifier {
     } on Object {
       // The library on screen stays as changed; the next launch reads what was kept.
     }
+  }
+
+  // MARK: Websites
+
+  /// Points the reader at the chosen website; with none connected it points nowhere.
+  void _applySelectedSite() {
+    final base = selectedSite?.baseURL ?? 'https://video.invalid';
+    if (TubeParser.base == base) return;
+    TubeParser.base = base;
+    TubeClient.shared.accountChanged();
+  }
+
+  /// Connects a website, or returns the one already connected at that address.
+  VideoSite? connect(String url, {String name = '', VideoEngine engine = VideoEngine.tube}) {
+    final home = VideoSite.home(url);
+    if (home == null) return null;
+    final existing = sites.where((site) => site.baseURL == home).firstOrNull;
+    if (existing != null) {
+      select(existing);
+      return existing;
+    }
+    final site = VideoSite(id: uuidString(), name: name.isEmpty ? VideoSite.domainOf(home) : name, baseURL: home, engine: engine);
+    sites.add(site);
+    final position = sites.length - 1;
+    _write((db) => db.execute('INSERT OR REPLACE INTO video_sites VALUES (?, ?, ?)', [site.id, payload(site.toJson()), position]));
+    select(site);
+    return site;
+  }
+
+  void select(VideoSite site) {
+    ContentPreferences.defaults.set('video.selectedSite', site.id);
+    _applySelectedSite();
+    notifyListeners();
+  }
+
+  /// Disconnects a website. What was saved from it stays in the library.
+  void disconnect(VideoSite site) {
+    sites.removeWhere((other) => other.id == site.id);
+    _write((db) => db.execute('DELETE FROM video_sites WHERE id = ?', [site.id]));
+    _applySelectedSite();
+    notifyListeners();
   }
 
   // MARK: Saved
@@ -639,7 +714,17 @@ class VideoStore extends ChangeNotifier {
   // MARK: Sync and backup
 
   /// The tables sync and backups carry, parents first. `video_interests` (what Smart learned) stays on the device.
-  static const tables = ['video_folders', 'video_saved', 'video_history', 'video_queue', 'video_follows', 'video_searches', 'video_topics', 'video_settings'];
+  static const tables = [
+    'video_folders',
+    'video_saved',
+    'video_history',
+    'video_queue',
+    'video_follows',
+    'video_searches',
+    'video_topics',
+    'video_settings',
+    'video_sites',
+  ];
 
   /// Each table's columns, as sync names them (without the `booru.` prefix).
   static const columns = <String, List<String>>{
@@ -651,6 +736,7 @@ class VideoStore extends ChangeNotifier {
     'video_searches': ['query', 'used_at'],
     'video_topics': ['id', 'payload', 'position'],
     'video_settings': ['key', 'value'],
+    'video_sites': ['id', 'payload', 'position'],
   };
 
   static const keys = <String, List<String>>{
@@ -662,6 +748,7 @@ class VideoStore extends ChangeNotifier {
     'video_searches': ['query'],
     'video_topics': ['id'],
     'video_settings': ['key'],
+    'video_sites': ['id'],
   };
 
   /// Whether a row from another device, or from a backup, is one this library can hold.
@@ -713,6 +800,15 @@ class VideoStore extends ChangeNotifier {
         return text('id') != null && text('name') != null && number('position') != null && color >= 0 && color <= 0xFFFFFFFF;
       case 'video_searches':
         return text('query') != null && number('used_at') != null;
+      case 'video_sites':
+        final data = values['payload']?.data;
+        if (text('id') == null || number('position') == null || data == null || data.length > 4096) return false;
+        try {
+          final site = VideoSite.fromJson(decodeJsonObject(data));
+          return VideoSite.home(site.baseURL) == site.baseURL;
+        } on Object {
+          return false;
+        }
       case 'video_settings':
         return text('key') == 'unfiledColor' && text('value') != null;
       default:

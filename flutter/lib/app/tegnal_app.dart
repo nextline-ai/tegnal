@@ -521,7 +521,14 @@ class _RootState extends State<_Root> {
   );
 
   /// Video mode: image mode's Settings pages with its own Video Playback page; hidden in Safe Mode.
-  late final _videoPages = VideoRootPages(state: state, settings: _booruPages.settings, safeMode: () => _booru.safeMode);
+  late final _videoPages = VideoRootPages(
+    state: state,
+    settings: _booruPages.settings,
+    safeMode: () => _booru.safeMode,
+    content: services.content,
+    booru: services.booru,
+    importLinks: () => WebsiteImportLinks(imports: _imports),
+  );
 
   late final _downloads = DownloadsContext(
     store: services.downloads,

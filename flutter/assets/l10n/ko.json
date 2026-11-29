@@ -2988,5 +2988,14 @@
  "video.download.footer": "사이트에 무리를 주지 않도록 한 번에 하나씩, 사이사이 잠시 쉬어 가며 받습니다. 다운로드한 파일은 백업과 iCloud에 포함되지 않습니다.",
  "video.account": "웹사이트 계정",
  "video.account.signedIn": "로그인됨",
- "video.account.footer": "웹사이트의 로그인 페이지에서 직접 로그인합니다. 비밀번호는 앱에 저장되지 않고, 로그인 상태(쿠키)만 이 기기의 키체인에 보관됩니다. 로그인하면 계정으로 볼 수 있는 동영상이 열립니다."
+ "video.account.footer": "웹사이트의 로그인 페이지에서 직접 로그인합니다. 비밀번호는 앱에 저장되지 않고, 로그인 상태(쿠키)만 이 기기의 키체인에 보관됩니다. 로그인하면 계정으로 볼 수 있는 동영상이 열립니다.",
+ "website.videoModeGuide": "동영상을 검색하고 재생합니다.",
+ "website.unrecognized": "웹사이트 유형을 감지할 수 없습니다. 주소를 확인하거나 모드를 직접 선택하세요.",
+ "website.blocked": "웹사이트에 접속할 수 없습니다. 네트워크에서 접속이 막혀 있을 수 있습니다.",
+ "video.sites.footer": "연결한 동영상 웹사이트입니다. 탭하여 탐색할 사이트를 고르고, 밀어서 연결을 해제합니다.",
+ "video.sites.deleteNote": "이 웹사이트와의 연결만 해제됩니다. 저장한 동영상과 시청 기록은 그대로 남습니다.",
+ "video.account.import": "즐겨찾기와 구독 가져오기",
+ "video.account.favoritesFolder": "웹사이트 즐겨찾기",
+ "video.account.imported": "동영상 %1$@개를 저장하고 %2$@명을 팔로우했습니다.",
+ "None": "없음"
 }

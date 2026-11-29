@@ -21,6 +21,9 @@ import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import '../navigation/tab_navigator.dart';
 import '../settings/settings_rows.dart';
+import '../settings/website_setup.dart';
+import '../../core/content/content_environment.dart';
+import '../../core/booru/booru_store.dart';
 import 'video_downloads_view.dart';
 import 'video_feed.dart';
 import 'video_kit.dart';
@@ -30,11 +33,12 @@ import 'video_tags_view.dart';
 
 /// Video mode: the tabs every library has, with the player over them (`VideoRootView`).
 class VideoRootPages {
-  VideoRootPages({required this.state, required this.settings, required this.safeMode}) {
+  VideoRootPages({required this.state, required this.settings, required this.safeMode, required this.content, this.booru, this.importLinks}) {
     final router = VideoRouter.shared;
     router.state = state;
     router.feedBuilder = (title, request) => VideoFeedView(title: title, request: request, isActive: () => _active);
     router.showQueue = _showQueue;
+    router.connect = (context) => showWebsiteConnectionEditor(context, content: content, state: state, booru: booru);
     VideoCategoriesRoute.builder = () => const VideoCategoriesView();
     VideoPreviewer.shared.headers = _playback.source.playbackHeaders;
     VideoDownloads.shared.source = _playback.source;
@@ -67,6 +71,9 @@ class VideoRootPages {
   final AppState state;
   final BooruSettingsDependencies settings;
   final bool Function() safeMode;
+  final ContentEnvironment content;
+  final BooruStore? booru;
+  final Widget Function()? importLinks;
   late final AppLifecycleListener _lifecycle;
   bool _foreground = true;
   AppMode _mode = AppMode.manga;
@@ -102,9 +109,35 @@ class VideoRootPages {
 
   bool _isActive(AppTab tab) => _active && state.tab == tab;
 
-  /// A tab's root. Safe Mode shows only all-ages images, so it hides the videos.
-  Widget _tab(String title, WidgetBuilder content) => Builder(
-    builder: (context) => safeMode() ? _SafeModeHidden(state: state, title: title) : content(context),
+  /// A tab's root. Safe Mode shows only all-ages images, so it hides the videos; with no video website
+  /// connected yet the tab shows the same way in as the other libraries.
+  Widget _tab(String title, WidgetBuilder build) => ListenableBuilder(
+    listenable: VideoStore.shared,
+    builder: (context, _) {
+      if (safeMode()) return _SafeModeHidden(state: state, title: title);
+      if (VideoStore.shared.sites.isEmpty) {
+        return ColoredBox(
+          color: TegnalColors.background.resolveFrom(context),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: WebsiteSetupView(
+                  content: content,
+                  state: state,
+                  booru: booru,
+                  importLinks: importLinks?.call(),
+                  topInset: rootContentTop(context),
+                  bottomInset: tabBarClearance(context),
+                ),
+              ),
+              Positioned(left: 0, right: 0, top: 0, child: RootHeader(title: L10n.text(title), state: state)),
+            ],
+          ),
+        );
+      }
+      // Each website's lists start afresh.
+      return KeyedSubtree(key: ValueKey(VideoStore.shared.selectedSite?.id), child: build(context));
+    },
   );
 
   Map<AppTab, Widget> pages() => {
