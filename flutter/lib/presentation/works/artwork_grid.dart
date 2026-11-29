@@ -83,11 +83,15 @@ class ArtworkGridGeometry {
   /// A chosen column count describes a phone held upright, where Automatic shows two. A wider
   /// window keeps that choice relative to its own Automatic count: four chosen shows twice as many
   /// columns as Automatic there, two the same number, so cards grow with the screen too.
-  static int columnsFor({required int chosen, required double width, double? minimum}) {
+  static int columnsFor({required int chosen, required double width, double? minimum, int phoneAutomatic = 2}) {
     if (chosen <= 0 || width <= wideWidth) return chosen;
     final automatic = ArtworkGridGeometry(width: width, columns: 0, minimum: minimum ?? artworkMinimum(width), removesPadding: false).count;
-    return math.min(12, math.max(1, (chosen * automatic / 2).round()));
+    return math.min(12, math.max(1, (chosen * automatic / phoneAutomatic).round()));
   }
+
+  /// A video's picture is wide where a cover is tall, so one fills a phone's width and takes about
+  /// the height of a row of covers; wider windows fit more side by side.
+  static const videoMinimum = 300.0;
 }
 
 /// Grid preferences that live in Settings; the defaults match a fresh native install.
@@ -116,6 +120,7 @@ class ArtworkGridSliver extends StatelessWidget {
     this.preferences = const ArtworkGridPreferences(),
     this.topMarginScale = 1,
     this.folders = false,
+    this.wide = false,
   }) : lineCount = null,
        lineBuilder = null;
 
@@ -129,7 +134,8 @@ class ArtworkGridSliver extends StatelessWidget {
     this.topMarginScale = 1,
   }) : itemCount = 0,
        itemBuilder = _noItem,
-       folders = false;
+       folders = false,
+       wide = false;
 
   static Widget _noItem(BuildContext context, int index, ArtworkCellStyle style) => const SizedBox.shrink();
 
@@ -143,16 +149,23 @@ class ArtworkGridSliver extends StatelessWidget {
   /// Folder cards, which keep their own larger minimum on wide screens.
   final bool folders;
 
+  /// Video cards: one wide card across a phone, more on wider windows (`ArtworkGridGeometry.videoMinimum`).
+  final bool wide;
+
   @override
   Widget build(BuildContext context) {
     return SliverLayoutBuilder(
       builder: (context, constraints) {
         final textScale = MediaQuery.textScalerOf(context).scale(1);
         final width = constraints.crossAxisExtent;
-        final minimum = folders ? ArtworkGridGeometry.folderMinimum(width) : ArtworkGridGeometry.artworkMinimum(width);
+        final minimum = folders
+            ? ArtworkGridGeometry.folderMinimum(width)
+            : wide
+            ? ArtworkGridGeometry.videoMinimum
+            : ArtworkGridGeometry.artworkMinimum(width);
         final geometry = ArtworkGridGeometry(
           width: width,
-          columns: textScale >= 1.35 ? 1 : ArtworkGridGeometry.columnsFor(chosen: preferences.columns, width: width, minimum: minimum),
+          columns: textScale >= 1.35 ? 1 : ArtworkGridGeometry.columnsFor(chosen: preferences.columns, width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2),
           minimum: minimum,
           removesPadding: preferences.removesPadding,
           maximumColumns: 12,

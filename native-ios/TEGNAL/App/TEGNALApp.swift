@@ -176,7 +176,7 @@ struct TEGNALApp: App {
                     }
                 } else if ContentUITestSupport.categoryLibraryTest {
                     NavigationStack { WorksGridView() }
-                } else if isContentUITest && (ProcessInfo.processInfo.arguments.contains("--native-content-tab-test") || BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled) {
+                } else if isContentUITest && (ProcessInfo.processInfo.arguments.contains("--native-content-tab-test") || BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled || VideoUITestSupport.enabled) {
                     HomeRootView()
                 } else if isContentUITest {
                     NativeContentView(source: ContentUITestSupport.source, savesProgress: false)

@@ -19,6 +19,7 @@ import '../../core/storage/app_database.dart';
 import '../../core/support/l10n.dart';
 import '../../core/content/content_environment.dart';
 import '../design/symbols.dart';
+import '../settings/website_setup.dart' show WebsiteConnect;
 import '../design/tegnal_theme.dart';
 import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
@@ -473,7 +474,7 @@ class _ExploreViewState extends State<ExploreView> {
               title: title,
               state: widget.state,
               onBack: widget.onBack,
-              trailing: widget.content.comicSites.length > 1 ? ComicSiteMenu(content: widget.content) : null,
+              trailing: ComicSiteMenu(content: widget.content),
             ),
           ),
         ],
@@ -696,30 +697,43 @@ abstract final class _MeasuredWidth {
 /// `ComicSiteMenu`: picks the connected comics websites Explore lists together, as image
 /// mode picks servers.
 class ComicSiteMenu extends StatelessWidget {
-  const ComicSiteMenu({super.key, required this.content});
+  const ComicSiteMenu({super.key, required this.content, this.grouped = false, this.addWork});
   final ContentEnvironment content;
+
+  /// Inside a capsule beside the tab's own action, rather than in one of its own.
+  final bool grouped;
+
+  /// Saved offers adding a work by its number here, so its bar keeps two icons as the other libraries' do.
+  final VoidCallback? addWork;
+
+  static const _addWork = '\u0000addWork';
 
   @override
   Widget build(BuildContext context) {
     final listed = content.listedComicSites;
-    return ToolbarGroup(
-      children: [
-        Builder(
-          builder: (context) => ToolbarIconButton(
-            label: '${L10n.text('Website')}: ${listed.isEmpty ? L10n.text('No websites selected') : listed.join(', ')}',
-            icon: Symbols.globe,
-            onPressed: () async {
-              final site = await showPullDownMenu<String>(
-                context,
-                anchor: anchorRectOf(context),
-                items: [for (final site in content.comicSites) PullDownMenuItem(value: site, title: site, checked: listed.contains(site))],
-              );
-              if (site != null) content.toggleListedComicSite(site);
-            },
-          ),
-        ),
-      ],
+    final button = Builder(
+      builder: (context) => ToolbarIconButton(
+        label: '${L10n.text('Website')}: ${listed.isEmpty ? L10n.text('No websites selected') : listed.join(', ')}',
+        // The same mark in every library: which websites this screen shows.
+        symbol: (color) => ServerRackSymbol(size: 22, color: color),
+        onPressed: () async {
+          final site = await showPullDownMenu<String>(
+            context,
+            anchor: anchorRectOf(context),
+            items: [
+              for (final site in content.comicSites) PullDownMenuItem(value: site, title: site, checked: listed.contains(site)),
+              if (addWork != null) PullDownMenuItem(value: _addWork, title: L10n.text('Add Work Number')),
+              PullDownMenuItem(value: WebsiteConnect.menuValue, title: L10n.text('Connect a Website')),
+            ],
+          );
+          if (site == null || !context.mounted) return;
+          if (site == _addWork) return addWork?.call();
+          if (site == WebsiteConnect.menuValue) return WebsiteConnect.open?.call(context);
+          content.toggleListedComicSite(site);
+        },
+      ),
     );
+    return grouped ? button : ToolbarGroup(children: [button]);
   }
 }
 

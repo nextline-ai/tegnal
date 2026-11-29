@@ -404,7 +404,6 @@ class _OnboardingViewState extends State<OnboardingView> {
           child: ListenableBuilder(
             listenable: _preview,
             builder: (context, _) {
-              final manga = _preview.mode == AppMode.manga;
               return Column(
                 children: [
                   Row(
@@ -422,11 +421,24 @@ class _OnboardingViewState extends State<OnboardingView> {
                   const SizedBox(height: 28),
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 250),
-                    child: Icon(manga ? Symbols.bookFill : Symbols.photoFill, key: ValueKey(manga), size: 64, color: tint),
+                    child: Icon(
+                      switch (_preview.mode) {
+                        AppMode.manga => Symbols.bookFill,
+                        AppMode.booru => Symbols.photoFill,
+                        AppMode.video => CupertinoIcons.play_rectangle_fill,
+                      },
+                      key: ValueKey(_preview.mode),
+                      size: 64,
+                      color: tint,
+                    ),
                   ),
                   const SizedBox(height: 28),
                   Text(
-                    L10n.text(manga ? 'Comics Mode' : 'Image Mode'),
+                    L10n.text(switch (_preview.mode) {
+                      AppMode.manga => 'Comics Mode',
+                      AppMode.booru => 'Image Mode',
+                      AppMode.video => 'Video Mode',
+                    }),
                     style: TegnalType.style(22, weight: FontWeight.w700, color: label),
                   ),
                 ],

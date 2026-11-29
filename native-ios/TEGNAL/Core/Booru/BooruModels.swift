@@ -1,10 +1,24 @@
 import Foundation
 
 enum AppMode: String, CaseIterable, Identifiable {
-    case manga, booru
-    var icon: String { self == .manga ? "book" : "photo" }
+    case manga, booru, video
+    var icon: String {
+        switch self {
+        case .manga: return "book"
+        case .booru: return "photo"
+        case .video: return "play.rectangle"
+        }
+    }
     var id: String { rawValue }
-    var title: String { L10n.text(self == .manga ? "Comics Mode" : "Image Mode") }
+    var title: String {
+        switch self {
+        case .manga: return L10n.text("Comics Mode")
+        case .booru: return L10n.text("Image Mode")
+        case .video: return L10n.text("Video Mode")
+        }
+    }
+    /// Where the mode sits in the switch, left to right; a change slides the library the same way.
+    var order: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
 enum BooruEngine: String, Codable, CaseIterable, Identifiable, Sendable {

@@ -3,7 +3,7 @@ import SwiftUI
 
 enum ContentUITestSupport {
     static var unitTestsEnabled: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil }
-    static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--native-content-ui-test") || BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled }
+    static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--native-content-ui-test") || BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled || VideoUITestSupport.enabled }
     static let source = FixtureContentSource()
     static var libraryJumpTest: Bool { enabled && ProcessInfo.processInfo.arguments.contains("--library-jump-test") }
     static var categoryLibraryTest: Bool { enabled && ProcessInfo.processInfo.arguments.contains("--category-library-test") }
@@ -19,7 +19,11 @@ enum ContentUITestSupport {
         case "delayed.example":
             try await Task.sleep(for: .seconds(2))
             return #"<script src="/js/index.search.tail.js"></script>"#
-        default: return "<html><title>Website</title></html>"
+        case "unknown.example": return "<html><title>Website</title></html>"
+        case "blocked.example": throw URLError(.cannotConnectToHost)
+        case "video.example": return #"<ul id="videoCategory"></ul><li class="pcVideoListItem" data-video-vkey="abc"></li>"#
+        // Every other made-up address is a comics website, as the tests that connect one expect.
+        default: return #"<script src="/js/index.search.tail.js"></script>"#
         }
     }
     @MainActor static func environment() -> AppEnvironment {
@@ -33,7 +37,7 @@ enum ContentUITestSupport {
         if !ProcessInfo.processInfo.arguments.contains("--onboarding-test") && !ProcessInfo.processInfo.arguments.contains("--comics-setup-test") {
             _ = env.verifySite(input: "comics.example")
         }
-        if !BooruUITestSupport.enabled && !BooruUITestSupport.liveEnabled { env.mode = .manga }
+        if !BooruUITestSupport.enabled && !BooruUITestSupport.liveEnabled { env.mode = VideoUITestSupport.enabled ? .video : .manga }
         if BooruUITestSupport.enabled {
             ReaderPreferences.booruDefaults.set(!ProcessInfo.processInfo.arguments.contains("--reader-help-test"), forKey: "reader.helpHidden")
             env.mode = .booru
