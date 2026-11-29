@@ -320,7 +320,9 @@ struct VideoControls: View {
             }.exclusively(before: SpatialTapGesture().onEnded { _ in visible ? hide() : show() }))
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).sequenced(before: DragGesture(minimumDistance: 0))
                 .updating($pressed) { value, state, _ in if case .second(true, _) = value { state = true } })
-            .simultaneousGesture(DragGesture(minimumDistance: 14)
+            // Measured on the screen: the picture moves and shrinks under the finger while it is pulled down, and a translation
+            // measured in its own moving frame would feed back into the pull and flicker.
+            .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .global)
                 .onChanged { value in
                     guard !holding else { return }
                     if axis == nil { axis = abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical }
@@ -361,7 +363,7 @@ struct VideoControls: View {
 
     /// The cards that cover the picture (the end, a failure) can still be pulled down with it.
     private var pullGesture: some Gesture {
-        DragGesture(minimumDistance: 14)
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
             .onChanged { value in if value.translation.height > 0, !immersive { onPull(value.translation.height, false, 0) } }
             .onEnded { value in onPull(value.translation.height, true, value.predictedEndTranslation.height - value.translation.height) }
     }

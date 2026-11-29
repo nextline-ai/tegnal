@@ -156,10 +156,11 @@ struct ChatVideoPlayer: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
+            // Clear: the player is a sheet over the conversation, which shows behind it while it is pulled down.
             VideoPlayerOverlay()
             if let run, chat.run === run {
-                ChatExercisePill(run: run, chat: chat, tint: tint, centered: true)
+                ChatExercisePill(run: run, chat: chat, tint: tint, centered: true,
+                                 top: VideoPlayerOverlay.sheetGap + VideoPlayerOverlay.grabberBand + 10)
             }
         }
         .onAppear { ChatVideoSupport.play(item, source: run?.videoSource ?? ChatVideoSupport.source) }
@@ -167,6 +168,7 @@ struct ChatVideoPlayer: View {
         // The exercise ended (Done or Skip on the pill): the player goes with it.
         .onChange(of: chat.run?.toolID) { _, now in if let run, now != run.toolID { dismiss() } }
         .onDisappear { ChatVideoSupport.giveBack() }
+        .presentationBackground(.clear)
         .accessibilityIdentifier("chat.video.player")
     }
 }

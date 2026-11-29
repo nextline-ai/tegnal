@@ -1018,13 +1018,16 @@ class ChatReferenceThumbnail extends StatelessWidget {
 /// to pause or resume (or count one more), Done and Skip; a tap anywhere else, or a few quiet seconds, folds it again.
 /// Folded, it never finishes the exercise.
 class ChatExercisePill extends StatefulWidget {
-  const ChatExercisePill({super.key, required this.run, required this.chat, required this.tint, this.centered = false});
+  const ChatExercisePill({super.key, required this.run, required this.chat, required this.tint, this.centered = false, this.top = 20});
   final ChatExerciseRun run;
   final ChatStore chat;
   final Color tint;
 
   /// Over video mode's player (§11.2) it sits in the middle of the top, clear of the player's own corner buttons.
   final bool centered;
+
+  /// How far under the status bar it sits.
+  final double top;
 
   /// How long the open pill waits, untouched, before it folds.
   static const quiet = Duration(seconds: 6);
@@ -1063,7 +1066,7 @@ class _ChatExercisePillState extends State<ChatExercisePill> {
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
     final pill = Padding(
-      padding: EdgeInsets.fromLTRB(14, top + 20, 14, 0),
+      padding: EdgeInsets.fromLTRB(14, top + widget.top, 14, 0),
       child: Align(
         alignment: widget.centered ? Alignment.topCenter : Alignment.topRight,
         child: ListenableBuilder(listenable: run, builder: (context, _) => _pill(context)),

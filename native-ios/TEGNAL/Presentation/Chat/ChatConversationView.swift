@@ -19,6 +19,10 @@ struct ChatConversationView: View {
     @State private var nameDraft = ""
     @State private var confirmingDelete = false
     @State private var panelDetent: ChatPanelDetent = .peek
+    /// The reader moved the page during the answer in progress: nothing scrolls it for them until they send again.
+    @State private var handsOn = false
+    /// An answer is arriving or has just ended, so its top is what the page keeps to.
+    @State private var answering = false
     /// Where the input bar starts in window space: full spans from there up to the top safe area.
     @State private var inputTop: CGFloat = 700
     @FocusState private var focused: Bool
@@ -111,7 +115,7 @@ struct ChatConversationView: View {
             ForEach(messages) { message in
                 row(message).id(message.id)
             }
-            streamingRow
+            Group { streamingRow }.id(Self.answerID)
             if fresh, !sending, let start, let bot { guide(start, bot: bot) }
             footer
             Color.clear.frame(height: 1).id("bottom")
@@ -138,6 +142,8 @@ struct ChatConversationView: View {
             .scrollDismissesKeyboard(.interactively)
             .modifier(ChatTopEdge(background: background))
             .simultaneousGesture(TapGesture().onEnded { focused = false })
+            // The reader's own scroll wins: once they move the page during an answer, it is left where they put it.
+            .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in if sending { handsOn = true } })
             .background(background)
             // The exercise panel sits right above the input bar, so the conversation and the field stay usable at
             // every height and the keyboard pushes both up together.
@@ -171,10 +177,18 @@ struct ChatConversationView: View {
                 // The bottom inset follows the panel; keep the latest rows in view above it.
                 if detent == .peek { Task { try? await Task.sleep(for: .milliseconds(320)); scrollDown(proxy) } }
             }
-            .onChange(of: messages.count) { _, _ in scrollDown(proxy) }
+            .onChange(of: messages.count) { _, _ in
+                // The user's own message goes to the bottom; a finished answer stays where it is being read.
+                if messages.last?.role == .user { handsOn = false; scrollDown(proxy) } else { settle(proxy) }
+            }
+            .onChange(of: sending) { _, now in if now { answering = true; handsOn = false } }
             .modifier(ChatFollow(thread: thread, novel: novel, streamed: chat.streaming?.text.count ?? 0, sending: sending, focused: focused) { animated in
                 scrollDown(proxy, animated: animated)
-            } reset: { panelDetent = .peek; input = "" } typing: { panelDetent = .peek })
+            } stream: {
+                // An answer is read from its top: it grows downwards until its first line reaches the top of the screen,
+                // and from then on the page stays still while the rest arrives below.
+                if !handsOn { proxy.scrollTo(Self.answerID, anchor: .top) }
+            } settle: { settle(proxy); answering = false } reset: { panelDetent = .peek; input = "" } typing: { panelDetent = .peek })
     }
 
     private var background: Color { Color(uiColor: novel ? .systemBackground : .systemGroupedBackground) }
@@ -184,6 +198,15 @@ struct ChatConversationView: View {
     static var windowSafeTop: CGFloat {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.safeAreaInsets.top ?? 59
+    }
+
+    static let answerID = "answer"
+
+    /// After an answer ends: its top stays at the top of the screen (a short one sits at the bottom as before, with its
+    /// tools in view), unless the reader moved the page themself.
+    private func settle(_ proxy: ScrollViewProxy) {
+        guard answering, !handsOn, let last = messages.last, last.role != .user else { return }
+        proxy.scrollTo(last.id, anchor: .top)
     }
 
     private func scrollDown(_ proxy: ScrollViewProxy, animated: Bool = true) {
@@ -557,17 +580,19 @@ private struct ChatFollow: ViewModifier {
     let sending: Bool
     let focused: Bool
     let scroll: (Bool) -> Void
+    let stream: () -> Void
+    let settle: () -> Void
     let reset: () -> Void
     let typing: () -> Void
     func body(content: Content) -> some View {
         content
             .onChange(of: thread) { _, _ in reset(); scroll(false) }
             .onChange(of: novel) { _, _ in Task { try? await Task.sleep(for: .milliseconds(100)); scroll(false) } }
-            .onChange(of: streamed) { _, _ in scroll(false) }
+            .onChange(of: streamed) { _, _ in stream() }
             // Typing: the panel steps down to its peek bar, which stays above the field.
             .onChange(of: focused) { _, value in if value { typing(); scroll(true) } }
             // The finished answer's tools lay out after its text: follow them down.
-            .onChange(of: sending) { _, now in if !now { Task { try? await Task.sleep(for: .milliseconds(150)); scroll(true) } } }
+            .onChange(of: sending) { _, now in if !now { Task { try? await Task.sleep(for: .milliseconds(150)); settle() } } }
     }
 }
 
