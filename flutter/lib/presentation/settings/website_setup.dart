@@ -10,6 +10,7 @@ import '../../core/booru/booru_store.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/fixture_content_source.dart';
 import '../../core/content/manga_urls.dart';
+import '../../core/content/website_detection.dart';
 import '../../core/support/l10n.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
@@ -46,11 +47,15 @@ sealed class ServerType {
 
   /// Loads the home page once and recognizes it. The offline run reads the fixture pages.
   /// Throws when the website could not be reached; null when it answered with a page of no known kind.
-  static Future<ServerType?> detect(Uri url) async {
-    if (ContentPreferences.isIsolated) return recognizing(await FixtureWebsites.html(url));
-    final html = await PerfTrace.span('website inspect', () => inspectWebsite(url), detail: url.host);
-    return recognizing(html);
-  }
+  static Future<ServerType?> detect(Uri url, {Duration wait = const Duration(seconds: 3)}) => WebsiteDetection.detect<ServerType>(
+    url,
+    load: ContentPreferences.isIsolated ? FixtureWebsites.html : (url) => PerfTrace.span('website inspect', () => inspectWebsite(url), detail: url.host),
+    recognizing: recognizing,
+    knownAs: (kind) => kind == 'comics' ? comics : const VideoServerType(VideoEngine.tube),
+    probe: (html) => VideoEngine.recognizing(html) == null ? null : const VideoServerType(VideoEngine.tube),
+    // The offline run answers at once.
+    wait: ContentPreferences.isIsolated ? Duration.zero : wait,
+  );
 
   /// A plain, bounded GET of a website's home page.
   static Future<String> inspectWebsite(Uri url, {int limit = 2 * 1024 * 1024}) async {
@@ -115,6 +120,14 @@ class BooruServerType extends ServerType {
   bool operator ==(Object other) => other is BooruServerType && other.engine == engine;
   @override
   int get hashCode => engine.hashCode;
+}
+
+/// Opens the shared Connect a Website sheet from any library's site menu; set by the app's root.
+abstract final class WebsiteConnect {
+  static void Function(BuildContext context)? open;
+
+  /// The last item of every site menu.
+  static const menuValue = '\u0000connect';
 }
 
 /// `WebsiteSetupContent`: the neutral first step when no website is connected.

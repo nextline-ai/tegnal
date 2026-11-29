@@ -379,8 +379,9 @@ class _CollectionsViewState extends State<CollectionsView> {
               // One capsule, as Saved's bar has its two icons, so the mode switch sits in the middle.
               trailing: ToolbarGroup(
                 children: [
-                  ...widget.headerActions,
                   CollectionsEditButton(editing: _editing, onPressed: () => setState(() => _editing = !_editing)),
+                  // Last in every library's capsule: which websites this screen shows.
+                  ...widget.headerActions,
                 ],
               ),
             ),

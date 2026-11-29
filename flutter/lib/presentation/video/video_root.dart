@@ -38,7 +38,7 @@ class VideoRootPages {
     router.state = state;
     router.feedBuilder = (title, request) => VideoFeedView(title: title, request: request, isActive: () => _active);
     router.showQueue = _showQueue;
-    router.connect = (context) => showWebsiteConnectionEditor(context, content: content, state: state, booru: booru);
+    router.connect = (context) => (WebsiteConnect.open ?? (context) => showWebsiteConnectionEditor(context, content: content, state: state, booru: booru))(context);
     VideoCategoriesRoute.builder = () => const VideoCategoriesView();
     VideoPreviewer.shared.headers = _playback.source.playbackHeaders;
     VideoDownloads.shared.source = _playback.source;

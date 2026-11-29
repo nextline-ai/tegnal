@@ -394,6 +394,9 @@ Future<AppServices> _launchFixture() async {
   LabStore.shared.attach(booru.database);
   booru.addListener(LabStore.shared.reload);
   _attachVideo(booru, caches: Directory('${Directory.systemTemp.path}/fixture-video'), support: Directory('${Directory.systemTemp.path}/fixture-video'));
+  // Every fixture run has the made-up video website connected, as the native UI tests do, so a run that
+  // passes through video mode sees its library rather than the setup screen.
+  VideoStore.shared.connect('https://video.example');
   if (_mode == 'booru' || names.any(_tasteFixtures.contains)) {
     // The taste fixtures save their own favorites below; seeding them here too would undo them.
     BooruFixtureEnvironment.seed(booru, options: booruOptions.difference({BooruFixtureOption.tasteRich}));

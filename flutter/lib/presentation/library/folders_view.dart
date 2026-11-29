@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../content/explore_view.dart' show ComicSiteMenu;
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/content/recent_works.dart';
@@ -286,7 +287,7 @@ class _FoldersViewState extends State<FoldersView> {
               trailing: ToolbarGroup(
                 children: [
                   ToolbarIconButton(label: L10n.text('Create Folder'), icon: CupertinoIcons.folder_badge_plus, size: 24, onPressed: _createFolder),
-                  ToolbarIconButton(label: L10n.text('Add Work Number'), icon: CupertinoIcons.plus, size: 24, onPressed: () => widget.routes.addWork(context)),
+                  ComicSiteMenu(content: widget.routes.content, grouped: true, addWork: () => widget.routes.addWork(context)),
                 ],
               ),
             ),
