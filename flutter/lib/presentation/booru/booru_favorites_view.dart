@@ -17,7 +17,7 @@ import '../library/folder_color_sheet.dart';
 import '../library/folder_name_prompt.dart';
 import '../library/folder_order_view.dart';
 import '../library/folder_rule_editor.dart';
-import '../library/folders_view.dart' show ContentUnavailable, FolderBentoFrame, PressableCard, anchorOf, recentFolderColor;
+import '../library/folders_view.dart' show ContentUnavailable, FolderBentoFrame, PressableCard, anchorOf, folderBentoCellRadius, recentFolderColor;
 import '../library/library_routes.dart' show showTransientMessage;
 import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
@@ -404,7 +404,7 @@ class BooruFolderCard extends StatelessWidget {
   Widget _cell(BuildContext context, int index, Color text) {
     final server = index < posts.length ? booru.server(posts[index].serverID) : null;
     return ClipRSuperellipse(
-      borderRadius: BorderRadius.circular(style.radius(8)),
+      borderRadius: BorderRadius.circular(style.radius(folderBentoCellRadius)),
       child: ColoredBox(
         color: text.withValues(alpha: 0.12),
         child: SizedBox.expand(

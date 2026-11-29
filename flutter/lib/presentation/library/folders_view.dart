@@ -387,6 +387,10 @@ class RecentWorksFolderCard extends StatelessWidget {
   }
 }
 
+/// The corners of a folder card's four previews follow the tile's own: its radius (16) less their
+/// inset from its edge (6).
+const double folderBentoCellRadius = 10;
+
 /// The folder card of every library: a square tile, a 2×2 preview above the caption, on the
 /// folder's color.
 class FolderBentoFrame extends StatelessWidget {
@@ -426,7 +430,7 @@ class FolderBentoFrame extends StatelessWidget {
   static Widget emptyCell(ArtworkCellStyle style, Color text) => DecoratedBox(
     decoration: ShapeDecoration(
       color: text.withValues(alpha: 0.08),
-      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(style.radius(8))),
+      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(style.radius(folderBentoCellRadius))),
     ),
     child: const SizedBox.expand(),
   );
@@ -435,7 +439,7 @@ class FolderBentoFrame extends StatelessWidget {
   static Widget placeholder(ArtworkCellStyle style, Color text, int galleryID) => DecoratedBox(
     decoration: ShapeDecoration(
       color: text.withValues(alpha: 0.14),
-      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(style.radius(8))),
+      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(style.radius(folderBentoCellRadius))),
     ),
     child: Center(
       child: Padding(
@@ -453,7 +457,7 @@ class FolderBentoFrame extends StatelessWidget {
   );
 
   static Widget clip(ArtworkCellStyle style, Widget child) => ClipRSuperellipse(
-    borderRadius: BorderRadius.circular(style.radius(8)),
+    borderRadius: BorderRadius.circular(style.radius(folderBentoCellRadius)),
     child: SizedBox.expand(child: child),
   );
 

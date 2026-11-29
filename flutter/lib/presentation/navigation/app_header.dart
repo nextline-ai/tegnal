@@ -715,7 +715,17 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
                     // Plain translucent grey behind (system grey at 24 %); the glass is the lens in front.
                     DecoratedBox(
                       decoration: const ShapeDecoration(color: Color(0x3D8E8E93), shape: StadiumBorder()),
-                      child: SizedBox(width: capsule, height: 44),
+                      // Its two ends darken a little, so the row seems to turn away under the lens.
+                      child: DecoratedBox(
+                        decoration: const ShapeDecoration(
+                          shape: StadiumBorder(),
+                          gradient: LinearGradient(
+                            colors: [Color(0x52000000), Color(0x1A000000), Color(0x00000000), Color(0x00000000), Color(0x1A000000), Color(0x52000000)],
+                            stops: [0, 0.16, 0.32, 0.68, 0.84, 1],
+                          ),
+                        ),
+                        child: SizedBox(width: capsule, height: 44),
+                      ),
                     ),
                     // The lens never moves: only the row slides under it, and it grows while held.
                     // It lies on the grey capsule, so it does not blur the screen behind: its colour
