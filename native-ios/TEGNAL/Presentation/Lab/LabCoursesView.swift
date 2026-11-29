@@ -14,6 +14,8 @@ struct LabCoursesView: View {
     @State private var store = LabStore.shared
     @State private var courses = LearningCourses.shared
     @State private var confirming: LearningCourse?
+    /// A course being bought, through the shop's unboxing ceremony.
+    @State private var obtaining: LabObtainRequest?
     @State private var removing: LearningCourse?
     @State private var importing = false
     @State private var failure: String?
@@ -29,7 +31,9 @@ struct LabCoursesView: View {
                 }
                 ForEach(courses.waiting) { waiting in waitingCard(waiting) }
                 importer
-                CreatorButton().padding(.top, 4)
+                // Since when this person has been with TEGNAL, beside who makes it.
+                MemberBadgeCard().padding(.top, 4)
+                CreatorButton()
             }
             .padding(.horizontal, 20).padding(.bottom, 32)
         }
@@ -54,12 +58,21 @@ struct LabCoursesView: View {
         .alert(L10n.text("lab.shop.confirm", confirming.map(title) ?? ""), isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
             if let course = confirming, let item = course.item.flatMap(store.shop.item) {
                 Button(L10n.text("lab.shop.buy", String(item.price ?? 0))) {
-                    if store.buy(item) == .bought { LabHaptic.pass(); StudyMode.shared.open(course.id) }
+                    if store.canBuy(item) == .bought { obtaining = LabObtainRequest(item: item, kind: .purchase) }
                 }
             }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
             Text(L10n.text("lab.shop.confirmNote", String(store.balance - (confirming?.item.flatMap(store.shop.item)?.price ?? 0))))
+        }
+        .appFullScreenCover(item: $obtaining) { request in
+            LabObtainCeremony(request: request, perform: {
+                let result = try await store.obtain(request.item) { try await LabGoods.shared.obtain($0) }
+                guard result == .bought else { throw LabObtainError(result: result) }
+            }) { done in
+                obtaining = nil
+                if done, let course = courses.all.first(where: { $0.item == request.item.id }) { StudyMode.shared.open(course.id) }
+            }
         }
         .alert(L10n.text("lab.courses.removeConfirm", removing.map(title) ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button(L10n.text("lab.courses.remove"), role: .destructive) {

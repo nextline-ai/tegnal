@@ -54,7 +54,23 @@ final class LabGoods {
 
     /// Downloads and installs what an owned item brings. Safe to call again: it only redoes what is missing.
     func deliver(_ item: LabShopItem) async {
-        guard !working.contains(item.id), item.supported else { return }
+        do { try await obtain(item) } catch is CancellationError {} catch {
+            // A file that is not the published one says so; anything else (offline, server) asks to try again.
+            failures[item.id] = Self.message(error)
+        }
+    }
+
+    /// What a failure to bring an item says.
+    static func message(_ error: Error) -> String {
+        error as? AddonMarketError == .damaged ? (AddonMarketError.damaged.errorDescription ?? "") : L10n.text("lab.shop.downloadFailed")
+    }
+
+    /// Downloads and installs what an item brings, throwing what went wrong. Items that bring no files return at once.
+    /// Used before an item is paid for (`LabStore.obtain`), so a failed download never costs 보석.
+    func obtain(_ item: LabShopItem) async throws {
+        guard item.supported else { throw AddonMarketError.damaged }
+        guard item.downloads else { return }
+        guard !working.contains(item.id) else { throw CancellationError() }
         working.insert(item.id)
         failures[item.id] = nil
         defer { working.remove(item.id) }
@@ -74,10 +90,6 @@ final class LabGoods {
                 for (role, file) in home.files { files[role] = try await download(file) }
                 try HomeScenes.keep(item.id, home: home, files: files)
             }
-        } catch is CancellationError {
-        } catch {
-            // A file that is not the published one says so; anything else (offline, server) asks to try again.
-            failures[item.id] = error as? AddonMarketError == .damaged ? AddonMarketError.damaged.errorDescription : L10n.text("lab.shop.downloadFailed")
         }
     }
 
@@ -87,6 +99,23 @@ final class LabGoods {
         let data = try await market.fetch(market.base.appending(path: file.path), file.size)
         guard data.count == file.size, LabCourseFile.digest(data) == file.sha256 else { throw AddonMarketError.damaged }
         return data
+    }
+}
+
+// MARK: - Taking time over it
+
+/// Getting something from the shop is shown as a short ceremony rather than happening at once (user, 2026-11-29): it takes at
+/// least `minimum`, and as long as the real work when that is longer. A failure is thrown as soon as it happens.
+enum LabObtain {
+    static let minimum: Duration = .milliseconds(3200)
+
+    static func run<T: Sendable>(minimum: Duration = minimum, _ work: () async throws -> T) async throws -> T {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let value = try await work()
+        let left = minimum - (clock.now - start)
+        if left > .zero { try await Task.sleep(for: left) }
+        return value
     }
 }
 
