@@ -20,6 +20,9 @@ abstract final class FolderPalette {
 
   /// In the order the color sheet shows them.
   static const colors = [red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray];
+  /// Each color's name key, in the order of [colors]: what TalkBack reads in the color sheet.
+  static const names = ['color.red', 'color.orange', 'color.yellow', 'color.green', 'color.mint', 'color.teal', 'color.cyan',
+    'color.blue', 'color.indigo', 'color.purple', 'color.pink', 'color.brown', 'color.gray'];
 
   /// The order new folders take them: hues far apart first, so the first folders differ most.
   static const assignmentOrder = [blue, red, green, orange, purple, yellow, teal, pink, indigo, mint, cyan, brown, gray];

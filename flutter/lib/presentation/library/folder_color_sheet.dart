@@ -47,7 +47,7 @@ class _FolderColorSheetState extends State<FolderColorSheet> {
       return Semantics(
         button: true,
         selected: selected,
-        label: L10n.text('Color %@', ['${index + 1}']),
+        label: index < FolderPalette.names.length ? L10n.text(FolderPalette.names[index]) : L10n.text('Color %@', ['${index + 1}']),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _pick(color),
