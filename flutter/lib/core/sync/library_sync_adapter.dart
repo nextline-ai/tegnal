@@ -16,6 +16,7 @@ import '../support/preferences.dart';
 import '../support/sql_database.dart';
 import '../support/swift_json.dart';
 import 'library_sync_record.dart';
+import '../video/video_store.dart';
 import '../storage/folder_palette.dart';
 
 /// Cheap change tokens avoid re-reading the entire library on idle sync polls.
@@ -159,6 +160,16 @@ class LibrarySyncAdapter {
     'booru.study_stats': ['name', 'value'],
     // The AI lab's cards, 망작, purchases and state (see lab_records.dart).
     'booru.lab_records': ['key', 'value', 'text', 'at'],
+    // Video mode: what is saved and where, what was watched and where it was left, Up Next, who is
+    // followed, searches and kept tags. What Smart learned stays on the device that learned it.
+    'booru.video_saved': ['id', 'payload', 'saved_at', 'folder_id'],
+    'booru.video_folders': ['id', 'name', 'position', 'color'],
+    'booru.video_history': ['id', 'payload', 'watched_at', 'position', 'duration'],
+    'booru.video_queue': ['id', 'payload', 'position'],
+    'booru.video_follows': ['id', 'payload', 'followed_at'],
+    'booru.video_searches': ['query', 'used_at'],
+    'booru.video_topics': ['id', 'payload', 'position'],
+    'booru.video_settings': ['key', 'value'],
   };
 
   /// Columns a peer that does not know the value yet sends empty: they fill in, never clear.
@@ -405,10 +416,22 @@ class LibrarySyncAdapter {
         'study_awards',
         'study_stats',
         'lab_records',
+        ...VideoStore.tables,
       ]) {
         for (final change in values) {
           if (change.row.table != 'booru.$table') continue;
           final row = change.row.copy();
+          if (table.startsWith('video_')) {
+            if (change.deleted) {
+              // A folder gone leaves its videos saved, filed nowhere.
+              final id = row.values['id']?.string;
+              if (table == 'video_folders' && id != null) db.execute("UPDATE video_saved SET folder_id = '' WHERE folder_id = ?", [id]);
+              _delete(row, db);
+            } else if (VideoStore.accepts(table, row.values)) {
+              _upsert(row, db);
+            }
+            continue;
+          }
           if (table == 'study_progress' && !change.deleted) {
             final tag = row.values['tag']?.string, step = row.values['step']?.integer;
             if (tag == null || tag.isEmpty || tag.characters.length > 200 || step == null || step < 0 || step > StudyProgress.lastStep) continue;
