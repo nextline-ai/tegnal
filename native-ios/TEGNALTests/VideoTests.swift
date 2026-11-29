@@ -7,19 +7,20 @@ import GRDB
 final class VideoTests: XCTestCase {
     private func store() throws -> VideoStore {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
         return VideoStore(database: database)
     }
     private func item(_ key: String, duration: Int = 600) -> VideoItem { VideoItem(key: key, title: "Sample \(key)", duration: duration) }
 
     override func setUp() {
         super.setUp()
+        TubeParser.base = URL(string: "https://www.tube.example")!
         ContentPreferences.defaults.removeObject(forKey: PrivacySettings.incognitoKey)
     }
 
     func testSavedVideosFoldersAndReload() throws {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
         let store = VideoStore(database: database)
         let folder = try XCTUnwrap(store.addFolder(" Favorites "))
         XCTAssertEqual(folder.name, "Favorites")
@@ -44,7 +45,7 @@ final class VideoTests: XCTestCase {
 
     func testFoldersKeepColorsOrderAndTheUnfiledFolder() throws {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
         let store = VideoStore(database: database)
         let first = try XCTUnwrap(store.addFolder("One")), second = try XCTUnwrap(store.addFolder("Two"))
         XCTAssertNotEqual(first.color, second.color, "New folders take colors far apart")
@@ -72,7 +73,7 @@ final class VideoTests: XCTestCase {
 
     func testSavedTagsCategoriesAndSearches() throws {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
         let store = VideoStore(database: database)
         let tag = VideoTopic(kind: .tag, name: "Harbor"), category = VideoTopic(kind: .category, name: "Scenery", ref: "7")
         XCTAssertTrue(store.toggle(tag)); XCTAssertTrue(store.toggle(category))
@@ -89,7 +90,7 @@ final class VideoTests: XCTestCase {
 
     func testSmartLearnsFromWhatIsWatched() throws {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
         let store = VideoStore(database: database)
         let performer = VideoPerson(kind: .pornstar, slug: "mira", name: "Mira")
         var detail = VideoDetail(item: item("a"))
@@ -210,8 +211,8 @@ final class VideoTests: XCTestCase {
 
     func testSyncTurnsAwayRowsTheLibraryCannotHold() {
         let payload = SyncValue.blob((try? JSONEncoder().encode(item("a"))) ?? Data())
-        XCTAssertTrue(VideoStore.accepts(table: "video_saved", values: ["id": .text("pornhub:a"), "payload": payload, "saved_at": .real(1), "folder_id": .text("")]))
-        XCTAssertFalse(VideoStore.accepts(table: "video_saved", values: ["id": .text("pornhub:a"), "payload": .blob(Data("not a video".utf8)), "saved_at": .real(1), "folder_id": .text("")]))
+        XCTAssertTrue(VideoStore.accepts(table: "video_saved", values: ["id": .text("tube:a"), "payload": payload, "saved_at": .real(1), "folder_id": .text("")]))
+        XCTAssertFalse(VideoStore.accepts(table: "video_saved", values: ["id": .text("tube:a"), "payload": .blob(Data("not a video".utf8)), "saved_at": .real(1), "folder_id": .text("")]))
         XCTAssertFalse(VideoStore.accepts(table: "video_saved", values: ["id": .text(""), "payload": payload, "saved_at": .real(1)]))
         XCTAssertFalse(VideoStore.accepts(table: "video_history", values: ["id": .text("x"), "payload": payload, "watched_at": .real(1), "position": .real(5), "duration": .real(0)]))
         XCTAssertFalse(VideoStore.accepts(table: "video_folders", values: ["id": .text("f"), "name": .text(""), "position": .integer(0), "color": .integer(1)]))
@@ -305,13 +306,13 @@ final class VideoTests: XCTestCase {
             return HTTPCookie(properties: fields)!
         }
         let now = Date()
-        let kept = VideoAccount.usable([cookie("session", "abc", domain: ".pornhub.com"), cookie("other", "x", domain: "www.pornhub.com"),
-                                        cookie("ad", "1", domain: ".example.com"), cookie("lookalike", "1", domain: "notpornhub.com"),
-                                        cookie("old", "1", domain: ".pornhub.com", expires: now.addingTimeInterval(-60)), cookie("gone", "deleted", domain: ".pornhub.com")], now: now)
+        let kept = VideoAccount.usable([cookie("session", "abc", domain: ".tube.example"), cookie("other", "x", domain: "www.tube.example"),
+                                        cookie("ad", "1", domain: ".example.com"), cookie("lookalike", "1", domain: "nottube.example"),
+                                        cookie("old", "1", domain: ".tube.example", expires: now.addingTimeInterval(-60)), cookie("gone", "deleted", domain: ".tube.example")], now: now)
         XCTAssertEqual(kept, ["session": "abc", "other": "x"])
         XCTAssertFalse(VideoAccount.signIn([cookie("ad", "1", domain: ".example.com")]), "A browser with nothing of the website's is not a sign-in")
         XCTAssertFalse(VideoAccount.isSignedIn)
-        XCTAssertTrue(VideoAccount.signIn([cookie("session", "abc", domain: ".pornhub.com")]))
+        XCTAssertTrue(VideoAccount.signIn([cookie("session", "abc", domain: ".tube.example")]))
         XCTAssertTrue(VideoAccount.isSignedIn)
         VideoAccount.signOut()
         XCTAssertFalse(VideoAccount.isSignedIn)
@@ -319,7 +320,7 @@ final class VideoTests: XCTestCase {
 
     func testClientSendsTheAccountWithEveryRequestAndTheVisitsOwnCookiesWin() async throws {
         let requests = Requests()
-        let client = PornhubClient(transport: { request in
+        let client = TubeClient(transport: { request in
             await requests.add(request)
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "session=fresh; Path=/"])!
             return (Data("<html><body><ul id=\"videoCategory\"></ul></body></html>".utf8), response)
@@ -334,6 +335,74 @@ final class VideoTests: XCTestCase {
         _ = try await client.feed(VideoFeedRequest(), page: 3)
         let after = await requests.all
         XCTAssertTrue(after[2].value(forHTTPHeaderField: "Cookie")?.contains("session=account") == true, "A change of account starts the visit over")
+    }
+
+    func testAccountPagesGiveTheNameAndWhoIsSubscribedTo() {
+        XCTAssertEqual(TubeParser.accountName(link: "/users/night_owl"), "night_owl")
+        XCTAssertEqual(TubeParser.accountName(link: "https://www.tube.example/users/night%20owl/videos"), "night owl")
+        XCTAssertNil(TubeParser.accountName(link: "/model/someone"))
+        XCTAssertEqual(TubeParser.accountName(#"<div id="menu"><a href="/users/night_owl" class="profile">Me</a></div>"#), "night_owl")
+        XCTAssertEqual(TubeParser.favoritesURL(account: "night owl", page: 2).absoluteString, "https://www.tube.example/users/night%20owl/videos/favorites?page=2")
+        let page = #"""
+        <a href="/model/harbor-films"><img src="x.jpg"> Harbor Films </a><a href="/model/harbor-films">again</a>
+        <a class="c" href="https://www.tube.example/channels/sample-studio"></a>
+        <a href="/pornstar/mira-sato">Mira Sato</a><a href="/users/night_owl">me</a><a href="/video/search?search=x">not a person</a>
+        """#
+        let people = TubeParser.subscriptions(page, account: "night_owl")
+        XCTAssertEqual(people.map(\.id), ["model/harbor-films", "channel/sample-studio", "pornstar/mira-sato"])
+        XCTAssertEqual(people.map(\.name), ["Harbor Films", "Sample Studio", "Mira Sato"], "A link with no words is named from its address")
+    }
+
+    func testAccountImportSavesFavoritesAndFollowsSubscriptionsOnce() async throws {
+        let store = try store()
+        let performer = VideoPerson(kind: .pornstar, slug: "mira", name: "Mira")
+        store.save(item("a"))
+        var asked: [Int] = []
+        let result = try await VideoAccountImport.run(store: store, folderName: "From the Website", pause: .zero, favorites: { page in
+            asked.append(page)
+            return page == 1 ? VideoPage(items: [self.item("a"), self.item("b")], hasMore: true, total: nil) : VideoPage(items: [self.item("c")], hasMore: false, total: nil)
+        }, subscriptions: { [performer] })
+        XCTAssertEqual(asked, [1, 2], "Pages are read in order, and reading stops at the last")
+        XCTAssertEqual(result, .init(videos: 2, people: 1), "A video already saved is not saved again")
+        let folder = try XCTUnwrap(store.folders.first { $0.name == "From the Website" })
+        XCTAssertEqual(Set(store.saved(in: folder.id).map(\.item.key)), ["b", "c"])
+        XCTAssertEqual(store.folderID(of: item("a")), "", "What was saved before stays where it was")
+        XCTAssertTrue(store.isFollowing(performer))
+        let again = try await VideoAccountImport.run(store: store, folderName: "From the Website", pause: .zero, favorites: { _ in
+            VideoPage(items: [self.item("a"), self.item("b")], hasMore: false, total: nil)
+        }, subscriptions: { [performer] })
+        XCTAssertEqual(again, .init(), "A second import adds nothing")
+    }
+
+    func testConnectedSitesAreChosenByAddressAndOldVideosKeepTheirPlace() throws {
+        let database = try DatabaseQueue()
+        try database.write { db in
+            try VideoStore.migrate(db); try VideoStore.migrateLibrary(db); try VideoDownloads.migrate(db)
+            // A video kept before websites were connected by address: its id named its website.
+            let payload = try JSONEncoder().encode(VideoItem(site: "oldname", key: "k1", title: "Old"))
+            try db.execute(sql: "INSERT INTO video_saved VALUES ('oldname:k1', ?, 1, '')", arguments: [payload])
+            try VideoStore.migrateSites(db)
+        }
+        let store = VideoStore(database: database)
+        XCTAssertEqual(store.saved.map(\.id), ["tube:k1"], "It is filed under its kind of website")
+        XCTAssertTrue(store.isSaved(VideoItem(key: "k1", title: "Old")))
+        XCTAssertNil(store.selectedSite)
+        XCTAssertNil(store.connect(URL(string: "http://plain.example")!, engine: .tube), "Only secure addresses connect")
+        let first = try XCTUnwrap(store.connect(URL(string: "https://www.first.example/some/page?x=1")!, engine: .tube))
+        XCTAssertEqual(first.baseURL.absoluteString, "https://www.first.example")
+        XCTAssertEqual(first.domain, "first.example")
+        XCTAssertEqual(TubeParser.base, first.baseURL)
+        XCTAssertEqual(TubeParser.playbackHeaders["Origin"], "https://www.first.example")
+        let second = try XCTUnwrap(store.connect(URL(string: "https://second.example")!, engine: .tube))
+        XCTAssertEqual(store.selectedSite?.id, second.id)
+        XCTAssertEqual(store.connect(URL(string: "https://www.first.example")!, engine: .tube)?.id, first.id, "The same address is not connected twice")
+        XCTAssertEqual(VideoStore(database: database).sites.map(\.domain), ["first.example", "second.example"])
+        store.disconnect(first)
+        XCTAssertEqual(store.selectedSite?.id, second.id)
+        XCTAssertTrue(TubeParser.isOwn(host: "www.second.example"))
+        XCTAssertFalse(TubeParser.isOwn(host: "notsecond.example"))
+        store.disconnect(second)
+        TubeParser.base = URL(string: "https://www.tube.example")!
     }
 
     func testCardGesturesDefaultToComicsModes() {
@@ -461,7 +530,7 @@ final class VideoTests: XCTestCase {
 
     func testClientSendsBrowserHeadersKeepsCookiesAndMapsFailures() async throws {
         let requests = Requests()
-        let client = PornhubClient(transport: { request in
+        let client = TubeClient(transport: { request in
             await requests.add(request)
             let path = request.url?.path ?? ""
             let status = path.contains("categories") ? 429 : 200
@@ -472,13 +541,13 @@ final class VideoTests: XCTestCase {
         _ = try await client.feed(VideoFeedRequest(), page: 2)
         let sent = await requests.all
         XCTAssertEqual(sent.count, 2)
-        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Referer"), "https://www.pornhub.com/")
+        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Referer"), "https://www.tube.example/")
         XCTAssertTrue(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("age_verified=1") == true)
         XCTAssertFalse(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("ss=") == true)
         XCTAssertTrue(sent[1].value(forHTTPHeaderField: "Cookie")?.contains("ss=visit1") == true, "The visit's cookie goes back with the next request")
         do { _ = try await client.categories(); XCTFail("A refusal is an error") }
         catch { XCTAssertEqual(error as? VideoError, .blocked) }
-        XCTAssertEqual(client.playbackHeaders["Origin"], "https://www.pornhub.com")
+        XCTAssertEqual(client.playbackHeaders["Origin"], "https://www.tube.example")
     }
 }
 

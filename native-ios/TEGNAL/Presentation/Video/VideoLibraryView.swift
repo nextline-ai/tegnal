@@ -102,6 +102,7 @@ struct VideoSavedView: View {
                 AppToolbarActions {
                     Button { creating = true } label: { Image(systemName: "folder.badge.plus").font(.system(size: 17, weight: .medium)) }
                         .accessibilityLabel(L10n.text("Create Folder")).accessibilityIdentifier("video.createFolder")
+                    VideoSiteMenu(compact: true)
                 }
             }
         }
@@ -476,6 +477,10 @@ struct VideoSettingsView: View {
     @SwiftUI.AppStorage("video.download.wifi", store: ContentPreferences.defaults) private var downloadsOnWiFi = true
     @State private var confirmingDeleteDownloads = false
     @State private var signingIn = false
+    @State private var connecting = false
+    @State private var importing = false
+    @State private var importMessage: String?
+    @State private var disconnecting: VideoSite?
     @State private var signedIn = VideoAccount.isSignedIn
     @State private var muted = VideoPlayback.shared.isMuted
     @State private var cleared = false
@@ -483,8 +488,38 @@ struct VideoSettingsView: View {
     var body: some View {
         Form {
             Section {
+                ForEach(VideoStore.shared.sites) { site in
+                    Button { VideoStore.shared.select(site) } label: {
+                        HStack {
+                            Label(site.name, systemImage: "server.rack").foregroundStyle(.primary)
+                            Spacer()
+                            if site.id == VideoStore.shared.selectedSite?.id { Image(systemName: "checkmark").font(.subheadline.bold()).foregroundStyle(.tint) }
+                        }
+                    }
+                    .swipeActions { Button(L10n.text("Delete"), role: .destructive) { disconnecting = site } }
+                }
+                Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }.accessibilityIdentifier("video.connectSite")
+            } header: { Text(L10n.text("Website Connection")) } footer: { Text(L10n.text("video.sites.footer")) }
+            Section {
                 if signedIn {
                     LabeledContent(L10n.text("video.account"), value: L10n.text("video.account.signedIn"))
+                    Button {
+                        importing = true; importMessage = nil
+                        Task {
+                            do {
+                                let result = try await VideoAccountImport.run(folderName: L10n.text("video.account.favoritesFolder"))
+                                importMessage = L10n.text("video.account.imported", String(result.videos), String(result.people))
+                            } catch { importMessage = VideoText.message(error as? VideoError ?? .blocked).detail }
+                            importing = false
+                        }
+                    } label: {
+                        HStack {
+                            Text(L10n.text("video.account.import"))
+                            if importing { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(importing).accessibilityIdentifier("video.account.import")
+                    if let importMessage { Text(importMessage).font(.footnote).foregroundStyle(.secondary) }
                     Button(L10n.text("Sign Out"), role: .destructive) { VideoAccount.signOut() }.accessibilityIdentifier("video.signOut")
                 } else {
                     Button(L10n.text("Sign In to Website")) { signingIn = true }.accessibilityIdentifier("video.signInButton")
@@ -547,9 +582,13 @@ struct VideoSettingsView: View {
             Button(L10n.text("video.download.deleteAll"), role: .destructive) { VideoDownloads.shared.removeAll() }
         }
         .appSheet(isPresented: $signingIn) { VideoSignInView { } }
+        .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
+        .confirmationDialog(L10n.text("Delete Server?"), isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }), titleVisibility: .visible) {
+            Button(L10n.text("Delete"), role: .destructive) { if let disconnecting { VideoStore.shared.disconnect(disconnecting) }; disconnecting = nil }
+        } message: { Text(L10n.text("video.sites.deleteNote")) }
         .onReceive(NotificationCenter.default.publisher(for: VideoAccount.didChange)) { _ in
             signedIn = VideoAccount.isSignedIn
-            Task { await PornhubClient.shared.accountChanged() }
+            Task { await TubeClient.shared.accountChanged() }
         }
         .navigationTitle(L10n.text("Video Playback"))
         .navigationBarTitleDisplayMode(.inline)

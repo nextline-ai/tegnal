@@ -1,10 +1,22 @@
 import Foundation
 
-/// Reads Pornhub's pages and answers into the app's video models, and writes the addresses to ask for.
+/// Reads a tube website's pages and answers into the app's video models, and writes the addresses to ask for.
 /// Only inert text is taken out; no remote markup or JavaScript is run. The one script that is "followed"
 /// is the arithmetic of the website's are-you-a-browser page, worked out here by hand.
-enum PornhubParser {
-    static let base = URL(string: "https://www.pornhub.com")!
+enum TubeParser {
+    /// The connected website's home address, set when a site is chosen. No address is built in.
+    nonisolated(unsafe) static var base = URL(string: "https://video.invalid")!
+    /// What the website's pages and cookies share: its address without "www.".
+    static var domain: String { VideoSite.domain(of: base) }
+    static func isOwn(host: String?) -> Bool {
+        guard let host = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")), !domain.isEmpty else { return false }
+        return host == domain || host.hasSuffix("." + domain)
+    }
+    /// What the media hosts want to be told about who is asking.
+    static var playbackHeaders: [String: String] {
+        let origin = base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return ["Referer": origin + "/", "Origin": origin]
+    }
 
     // MARK: Addresses
 
@@ -158,7 +170,7 @@ enum PornhubParser {
                 || html.contains("Page Not Found") {
                 throw VideoError.removed
             }
-            if html.contains("id=\"lockedPlayer\"") || html.contains("Upgrade to Pornhub Premium")
+            if html.contains("id=\"lockedPlayer\"") || html.range(of: "Upgrade to [A-Za-z]+ Premium", options: .regularExpression) != nil
                 || !matches("VIDEO_SHOW\\s*=\\s*\\{[^\\n]*?\"isPremium\"\\s*:\\s*(?:1|true)\\b", html).isEmpty
                 || !matches("\"saleVideo\"\\s*:\\s*true", html).isEmpty {
                 throw VideoError.membersOnly
@@ -360,6 +372,54 @@ enum PornhubParser {
                 .flatMap { first("\\bof\\s+([0-9][0-9,]*)", plainText($0[1])) }
         }
         return person
+    }
+
+    // MARK: The signed-in account
+
+    /// The account's name from a link to its own page ("/users/name", with or without the website's address).
+    static func accountName(link: String) -> String? {
+        guard let name = first("/users/([^/?#\"']+)", link)?.removingPercentEncoding, !name.isEmpty, name.count <= 100 else { return nil }
+        return name
+    }
+
+    /// The account's name from a page read while signed in: the first link to a user's own page in the page's top menu.
+    static func accountName(_ html: String) -> String? {
+        let head = String(html.prefix(200_000))
+        return first("href=\"((?:https?://[^\"/]+)?/users/[^\"/?#]+)\"", head).flatMap { accountName(link: $0) }
+    }
+
+    static func favoritesURL(account: String, page: Int) -> URL {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        parts.percentEncodedPath = "/users/" + escaped(account, path: true) + "/videos/favorites"
+        if page > 1 { parts.queryItems = [URLQueryItem(name: "page", value: String(page))] }
+        return parts.url!
+    }
+
+    static func subscriptionsURL(account: String) -> URL {
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
+        parts.percentEncodedPath = "/users/" + escaped(account, path: true) + "/subscriptions"
+        return parts.url!
+    }
+
+    /// Everyone a subscriptions page links to: performers, models and channels, each once, in page order.
+    static func subscriptions(_ html: String, account: String) -> [VideoPerson] {
+        var seen = Set<String>(), people: [VideoPerson] = []
+        let pattern = "<a\\b[^>]*href=\"(?:https?://[^\"/]+)?/(model|pornstar|channels)/([^\"/?#]+)\"[^>]*>(.*?)</a>"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators, .caseInsensitive]) else { return [] }
+        let text = html as NSString
+        for match in regex.matches(in: html, range: NSRange(location: 0, length: text.length)) {
+            let kind: VideoPerson.Kind = switch text.substring(with: match.range(at: 1)).lowercased() {
+            case "model": .model
+            case "pornstar": .pornstar
+            default: .channel
+            }
+            let slug = text.substring(with: match.range(at: 2))
+            guard slug.count <= 100, slug.lowercased() != account.lowercased(), seen.insert(kind.rawValue + "/" + slug.lowercased()).inserted else { continue }
+            let shown = plainText(text.substring(with: match.range(at: 3))).trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = shown.isEmpty || shown.count > 80 ? slug.replacingOccurrences(of: "-", with: " ").capitalized : shown
+            people.append(VideoPerson(kind: kind, slug: slug.removingPercentEncoding ?? slug, name: name))
+        }
+        return people
     }
 
     // MARK: The are-you-a-browser page

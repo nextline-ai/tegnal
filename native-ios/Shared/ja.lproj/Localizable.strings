@@ -3194,3 +3194,11 @@
 "video.account" = "ウェブサイトのアカウント";
 "video.account.signedIn" = "サインイン済み";
 "video.account.footer" = "ウェブサイトのサインインページで直接サインインします。パスワードはアプリに保存されず、サインイン状態（Cookie）のみがこのデバイスのキーチェーンに保管されます。サインインすると、アカウントで視聴できる動画が開きます。";
+"website.videoModeGuide" = "動画を検索して再生します。";
+"website.unrecognized" = "ウェブサイトの種類を判別できません。アドレスを確認するか、モードを手動で選択してください。";
+"website.blocked" = "ウェブサイトに接続できません。ネットワークで接続が遮断されている可能性があります。";
+"video.sites.footer" = "接続した動画サイトです。タップして閲覧するサイトを選び、スワイプで接続を解除します。";
+"video.sites.deleteNote" = "このウェブサイトとの接続のみ解除されます。保存した動画と履歴はそのまま残ります。";
+"video.account.import" = "お気に入りと登録を取り込む";
+"video.account.favoritesFolder" = "サイトのお気に入り";
+"video.account.imported" = "動画 %1$@本を保存し、%2$@人をフォローしました。";

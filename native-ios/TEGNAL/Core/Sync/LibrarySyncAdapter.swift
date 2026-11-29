@@ -94,9 +94,10 @@ struct LibrarySyncAdapter {
         "booru.video_follows": ["id", "payload", "followed_at"],
         "booru.video_searches": ["query", "used_at"],
         "booru.video_topics": ["id", "payload", "position"],
-        "booru.video_settings": ["key", "value"]
+        "booru.video_settings": ["key", "value"],
+        "booru.video_sites": ["id", "payload", "position"]
     ]
-    static let videoTables = ["video_folders", "video_saved", "video_history", "video_queue", "video_follows", "video_searches", "video_topics", "video_settings"]
+    static let videoTables = ["video_folders", "video_saved", "video_history", "video_queue", "video_follows", "video_searches", "video_topics", "video_settings", "video_sites"]
     /// Columns a peer that does not know the value yet sends empty: they fill in, never clear.
     static let keepsKnownValue: Set<String> = ["site", "page_count"]
 

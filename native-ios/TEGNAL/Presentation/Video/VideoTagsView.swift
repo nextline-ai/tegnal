@@ -69,7 +69,7 @@ struct VideoTagsView: View {
             } header: { Text(L10n.text("video.saveTagHeader")) } footer: { Text(L10n.text("video.saveTagFooter")) }
         }
         .listStyle(.insetGrouped)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton().accessibilityIdentifier("collections.edit") } }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { CollectionsEditButton(editMode: $editMode); VideoSiteMenu(compact: true) } } }
         .environment(\.editMode, $editMode)
         .alert(L10n.text("Clear History?"), isPresented: $confirmClear) {
             Button(L10n.text("Clear History"), role: .destructive) { store.clearSearches() }

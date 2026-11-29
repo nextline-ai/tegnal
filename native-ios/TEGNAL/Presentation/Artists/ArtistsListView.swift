@@ -173,8 +173,11 @@ struct SavedCollectionsBrowser: View {
     let source: any BooruProviding
     /// Sections shown above the saved tags, such as the way into tag study.
     let header: AnyView?
-    init(database: AppDatabase, booru: BooruStore, server: BooruServer? = nil, source: any BooruProviding = BooruClient.shared, header: AnyView? = nil) {
+    /// What shares the bar's one capsule with Edit, such as image mode's server menu.
+    let accessory: AnyView?
+    init(database: AppDatabase, booru: BooruStore, server: BooruServer? = nil, source: any BooruProviding = BooruClient.shared, header: AnyView? = nil, accessory: AnyView? = nil) {
         _model = State(initialValue: SavedCollectionsModel(database: database, booru: booru, server: server)); self.source = source; self.header = header
+        self.accessory = accessory
     }
     var body: some View {
         List {
@@ -196,7 +199,7 @@ struct SavedCollectionsBrowser: View {
             } header: { Text(L10n.text("Save a Tag or Artist")) }
               footer: { Text(L10n.text("Hold a tag or artist name in Work Information and save it from its menu to see it here.")) }
         }.listStyle(.insetGrouped)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { EditButton().accessibilityIdentifier("collections.edit") } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { CollectionsEditButton(editMode: $editMode); if let accessory { accessory } } } }
             .environment(\.editMode, $editMode)
             .navigationDestination(for: SavedCollectionKind.self) { kind in SavedCollectionFullView(model: model, kind: kind, source: source) }
             .modifier(SavedCollectionResults(model: model, source: source, opened: $opened))
@@ -383,5 +386,18 @@ extension SavedCollectionKind {
         if UIAccessibility.isVoiceOverRunning {
             UIAccessibility.post(notification: .announcement, argument: L10n.text(excluded ? "Added to Default Excluded Tags" : "Removed from Default Excluded Tags"))
         }
+    }
+}
+
+/// Edit as an icon, so it shares one capsule with its neighbor and leaves the mode switch in the middle of the bar.
+struct CollectionsEditButton: View {
+    @Binding var editMode: EditMode
+    var body: some View {
+        Button { withAnimation { editMode = editMode.isEditing ? .inactive : .active } } label: {
+            Image(systemName: editMode.isEditing ? "checkmark" : "pencil").font(.system(size: 17, weight: .medium))
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .accessibilityLabel(L10n.text(editMode.isEditing ? "Done" : "Edit"))
+        .accessibilityIdentifier("collections.edit")
     }
 }

@@ -109,7 +109,7 @@ final class VideoPlayback: NSObject {
     @ObservationIgnored let player = AVPlayer()
     let clock = VideoClock()
     @ObservationIgnored private(set) lazy var surface = VideoSurfaceView(player: player)
-    @ObservationIgnored var source: any VideoProviding = PornhubClient.shared
+    @ObservationIgnored var source: any VideoProviding = TubeClient.shared
     @ObservationIgnored var store: VideoStore = .shared
 
     private(set) var item: VideoItem?
