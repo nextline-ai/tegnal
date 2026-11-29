@@ -3070,5 +3070,18 @@
  "member.hint": "バッジの意味を表示します",
  "lab.shop.kind.icon": "アプリアイコン",
  "lab.icon.whenLeft": "アプリを離れるとアイコンが変わります。",
- "Page %@ of %@": "%2$@ページ中%1$@ページ"
+ "Page %@ of %@": "%2$@ページ中%1$@ページ",
+ "color.red": "レッド",
+ "color.orange": "オレンジ",
+ "color.yellow": "イエロー",
+ "color.green": "グリーン",
+ "color.mint": "ミント",
+ "color.teal": "ティール",
+ "color.cyan": "シアン",
+ "color.blue": "ブルー",
+ "color.indigo": "インディゴ",
+ "color.purple": "パープル",
+ "color.pink": "ピンク",
+ "color.brown": "ブラウン",
+ "color.gray": "グレイ"
 }

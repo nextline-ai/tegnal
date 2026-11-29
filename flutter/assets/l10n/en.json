@@ -3070,5 +3070,18 @@
  "member.hint": "Shows what the badge means",
  "lab.shop.kind.icon": "App Icon",
  "lab.icon.whenLeft": "The icon changes when you leave the app.",
- "Page %@ of %@": "Page %1$@ of %2$@"
+ "Page %@ of %@": "Page %1$@ of %2$@",
+ "color.red": "Red",
+ "color.orange": "Orange",
+ "color.yellow": "Yellow",
+ "color.green": "Green",
+ "color.mint": "Mint",
+ "color.teal": "Teal",
+ "color.cyan": "Cyan",
+ "color.blue": "Blue",
+ "color.indigo": "Indigo",
+ "color.purple": "Purple",
+ "color.pink": "Pink",
+ "color.brown": "Brown",
+ "color.gray": "Gray"
 }
