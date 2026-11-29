@@ -90,6 +90,10 @@ abstract final class SearchFieldPlacement {
     return revealed >= height / 2;
   }
 
+  /// The empty space under a list too short to scroll the field away: enough for the list to
+  /// scroll by the field's height. `before` is everything above the filler, the field included.
+  static double filler({required double viewport, required double before}) => (viewport + height - before).clamp(0.0, double.infinity);
+
   /// Whether a list that has just appeared or grown should tuck the field away: only while nobody
   /// has used the list or the field yet, nothing is typed, and the field still shows.
   static bool tucksAway({required bool settled, required bool focused, required String text, required double revealed}) =>
@@ -117,6 +121,7 @@ class SearchScrollView extends StatefulWidget {
     required this.prompt,
     required this.slivers,
     this.showsField = true,
+    this.startsHidden = true,
     this.onSubmitted,
     this.panel,
     this.onRefresh,
@@ -133,6 +138,10 @@ class SearchScrollView extends StatefulWidget {
   final String prompt;
   final List<Widget> slivers;
   final bool showsField;
+
+  /// Saved lists open with the field out of sight above the content; Explore opens with it showing.
+  /// Either way it scrolls with the content and can be pulled back.
+  final bool startsHidden;
   final ValueChanged<String>? onSubmitted;
 
   /// Shown right under the field while the screen wants it, such as search history or suggestions.
@@ -197,7 +206,7 @@ class _SearchScrollViewState extends State<SearchScrollView> {
   }
 
   void _scheduleTuck() {
-    if (_settled || _tuckScheduled || !widget.showsField) return;
+    if (_settled || _tuckScheduled || !widget.showsField || !widget.startsHidden) return;
     _tuckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _tuckScheduled = false;
@@ -207,7 +216,7 @@ class _SearchScrollViewState extends State<SearchScrollView> {
 
   /// While the list first appears and grows, the field starts out of sight above the content.
   void _tuckAway() {
-    if (!mounted || !widget.showsField || !_scroll.hasClients) return;
+    if (!mounted || !widget.showsField || !widget.startsHidden || !_scroll.hasClients) return;
     if (!SearchFieldPlacement.tucksAway(settled: _settled, focused: widget.focusNode.hasFocus, text: widget.text.text, revealed: _revealed)) return;
     final position = _scroll.position;
     final target = SearchFieldPlacement.height.clamp(0.0, position.maxScrollExtent);
@@ -268,6 +277,13 @@ class _SearchScrollViewState extends State<SearchScrollView> {
                 ),
               ),
             ...widget.slivers,
+            // A list shorter than the screen is padded out, so it can still scroll the field away.
+            if (widget.showsField)
+              SliverLayoutBuilder(
+                builder: (context, constraints) => SliverToBoxAdapter(
+                  child: SizedBox(height: SearchFieldPlacement.filler(viewport: constraints.viewportMainAxisExtent, before: constraints.precedingScrollExtent)),
+                ),
+              ),
           ],
         ),
       ),

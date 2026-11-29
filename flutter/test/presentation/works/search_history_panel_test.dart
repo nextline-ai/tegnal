@@ -61,7 +61,7 @@ void main() {
   // out of sight when the list appears, shown whole by a pull past half of it, scrolled into view
   // by focus, and left where it is on a list too short to scroll.
   group('search field above the list', () {
-    Future<(ScrollController, FocusNode)> pump(WidgetTester tester, {int rows = 40, Widget? panel}) async {
+    Future<(ScrollController, FocusNode)> pump(WidgetTester tester, {int rows = 40, Widget? panel, bool startsHidden = true}) async {
       final scroll = ScrollController(), focus = FocusNode(), text = TextEditingController();
       addTearDown(scroll.dispose);
       addTearDown(focus.dispose);
@@ -75,6 +75,7 @@ void main() {
               text: text,
               focusNode: focus,
               prompt: 'Search works',
+              startsHidden: startsHidden,
               panel: panel,
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
               slivers: [
@@ -136,9 +137,16 @@ void main() {
       expect(chosen, 40, reason: 'a page past the end goes to the last one');
     });
 
-    testWidgets('a list too short to scroll keeps its field in view', (tester) async {
-      final (scroll, _) = await pump(tester, rows: 1);
+    testWidgets('Explore opens with its field showing, and it still scrolls away', (tester) async {
+      final (scroll, _) = await pump(tester, rows: 1, startsHidden: false);
       expect(scroll.offset, 0);
+      expect(scroll.position.maxScrollExtent, SearchFieldPlacement.height);
+    });
+
+    testWidgets('a list too short to fill the screen still tucks its field away', (tester) async {
+      final (scroll, _) = await pump(tester, rows: 1);
+      expect(scroll.offset, SearchFieldPlacement.height);
+      expect(scroll.position.maxScrollExtent, SearchFieldPlacement.height, reason: 'padded just enough to scroll the field away');
     });
   });
 }

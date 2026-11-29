@@ -474,7 +474,7 @@ struct BooruFeedView: View {
         Group {
             if header == nil {
                 // The shared search field above the list, as in every library; a pool lists without one.
-                SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search tags"), identifier: "booru.search", showsField: pool == nil, submit: { submit(searchText) }) {
+                SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search tags"), identifier: "booru.search", showsField: pool == nil, startsHidden: false, submit: { submit(searchText) }) {
                     searchPanel
                 } content: {
                     feedContent
