@@ -278,6 +278,9 @@ class SiteFallbackContent extends ContentProviding implements WorkExtrasProvidin
   Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count}) => primary.list(query, offset: offset, count: count);
 
   @override
+  Future<PageJump> pageJump(GalleryQuery query, {required int pageSize}) => primary.pageJump(query, pageSize: pageSize);
+
+  @override
   Future<List<TagSuggestion>> suggestions(String token) => primary.suggestions(token);
 
   @override

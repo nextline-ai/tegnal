@@ -18,51 +18,23 @@ import '../../core/content/gallery_content.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/support/l10n.dart';
 import '../../core/content/content_environment.dart';
+import '../design/context_menu.dart';
 import '../design/symbols.dart';
-import '../settings/website_setup.dart' show WebsiteConnect;
 import '../design/tegnal_theme.dart';
 import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
+import '../works/library_site_menu.dart';
 import '../works/search_controls.dart';
 import 'author_runs.dart';
 import 'gallery_feed_loader.dart';
 import 'gallery_preview_models.dart' show GalleryDetailMetadata;
 import 'page_image_store.dart';
 import 'reader_models.dart';
-import '../design/pull_down_menu.dart';
-
-/// Accumulates scroll travel so slow drags behave like fast swipes (`ScrollSearchVisibility`).
-class ScrollSearchVisibility {
-  double _travel = 0;
-
-  bool? update(double oldY, double newY, {required bool focused}) {
-    if (focused || newY <= 15) {
-      _travel = 0;
-      return true;
-    }
-    final delta = newY - oldY;
-    if (delta.abs() <= 0.1) return null;
-    if (_travel * delta < 0) {
-      _travel = delta;
-    } else {
-      _travel += delta;
-    }
-    if (_travel >= 32) {
-      _travel = 0;
-      return false;
-    }
-    if (_travel <= -24) {
-      _travel = 0;
-      return true;
-    }
-    return null;
-  }
-}
 
 /// Explore: the connected site's latest works with language, category and sort
-/// filters, and a search field that hides while scrolling down (`GalleryFeedView`).
+/// filters, and the shared search field above them (`GalleryFeedView`).
 class ExploreView extends StatefulWidget {
   const ExploreView({
     super.key,
@@ -121,9 +93,6 @@ class _ExploreViewState extends State<ExploreView> {
   late final _search = TextEditingController(text: widget.initialQuery);
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
-  final _visibility = ScrollSearchVisibility();
-  double _lastOffset = 0;
-  bool _searchBarVisible = true;
   List<String> _history = [];
   List<String> _saved = [];
   Set<int> _bookmarked = {};
@@ -200,12 +169,8 @@ class _ExploreViewState extends State<ExploreView> {
     super.initState();
     _scroll.addListener(_onScroll);
     _searchFocus.addListener(() {
-      if (_searchFocus.hasFocus) {
-        _reloadSearches();
-        setState(() => _searchBarVisible = true);
-      } else {
-        setState(() {});
-      }
+      if (_searchFocus.hasFocus) _reloadSearches();
+      setState(() {});
     });
     _search.addListener(_textChanged);
     _loader.addListener(() => setState(() {}));
@@ -273,10 +238,6 @@ class _ExploreViewState extends State<ExploreView> {
   }
 
   void _onScroll() {
-    final offset = _scroll.offset;
-    final visible = _visibility.update(_lastOffset, offset, focused: _searchFocus.hasFocus);
-    _lastOffset = offset;
-    if (visible != null && visible != _searchBarVisible) setState(() => _searchBarVisible = visible);
     final position = _scroll.position;
     if (position.extentAfter < 600 && !_picksNoSite && _loader.hasMore && !_loader.loading && _loader.error == null) {
       _loader.load(_effectiveQuery, reset: false);
@@ -335,6 +296,24 @@ class _ExploreViewState extends State<ExploreView> {
     }
   }
 
+  /// Whether this list can go straight to a page: one website's list, as it pages it.
+  PageJump get _pageJump => _picksNoSite || widget.content.listsSeveralComicSites ? const PageJump.unavailable() : _loader.pageJump;
+
+  /// Goes straight to a page with the one request that page takes.
+  void _jump(int page) {
+    final target = _pageJump.page(page);
+    if (target == null) return;
+    _loadedSite = _feedSite;
+    _loader.load(_effectiveQuery, reset: true, site: widget.content.mangaSiteAddress, startPage: target);
+    if (_scroll.hasClients) _scroll.jumpTo(SearchScrollView.contentOffset(showsField: true).clamp(0.0, _scroll.position.maxScrollExtent));
+  }
+
+  Future<void> _choosePage() async {
+    _searchFocus.unfocus();
+    final page = await showPageJumpPrompt(context, jump: _pageJump, suggested: _loader.lastLoadedPage + 1);
+    if (page != null && mounted) _jump(page);
+  }
+
   Widget _card(FeedItem item, ArtworkCellStyle style) {
     final id = item.id;
     final preview = _loader.previews[item];
@@ -386,16 +365,28 @@ class _ExploreViewState extends State<ExploreView> {
       color: TegnalColors.background.resolveFrom(context),
       child: Stack(
         children: [
-          CustomScrollView(
+          SearchScrollView(
             controller: _scroll,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            top: barBottom,
+            text: _search,
+            focusNode: _searchFocus,
+            prompt: L10n.text('Search, number, or link'),
+            onSubmitted: _submitSearch,
+            onRefresh: _refresh,
             physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+            panel: _searchPanel(media),
             slivers: [
-              CupertinoSliverRefreshControl(onRefresh: _refresh),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(16, barBottom + 8 + 56, 16, 0),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                 sliver: SliverToBoxAdapter(child: _filters()),
               ),
+              if (_loader.firstPage > 1 && !_picksNoSite)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: ExplorePageHeader(page: _loader.firstPage, previous: () => _jump(_loader.firstPage - 1), first: () => _jump(1)),
+                  ),
+                ),
               const SliverToBoxAdapter(child: SizedBox(height: 8)),
               ArtworkGridSliver.lines(
                 topMarginScale: 0.5,
@@ -454,27 +445,26 @@ class _ExploreViewState extends State<ExploreView> {
           Positioned(
             left: 0,
             right: 0,
-            top: barBottom,
-            child: AnimatedSlide(
-              offset: Offset(0, _searchBarVisible ? 0 : -60 / 56),
-              duration: Duration(milliseconds: _searchBarVisible ? 350 : 320),
-              curve: _searchBarVisible ? Curves.easeOutBack : Curves.easeInOut,
-              child: AnimatedOpacity(
-                opacity: _searchBarVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 250),
-                child: IgnorePointer(ignoring: !_searchBarVisible, child: _searchArea(media)),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
             top: 0,
             child: RootHeader(
               title: title,
               state: widget.state,
               onBack: widget.onBack,
-              trailing: ComicSiteMenu(content: widget.content),
+              trailing: ToolbarGroup(
+                children: [
+                  ExploreJumpMenu(
+                    jump: _pageJump,
+                    firstPage: _loader.firstPage,
+                    top: () {
+                      _searchFocus.unfocus();
+                      SearchScrollView.scrollToContent(_scroll);
+                    },
+                    choosePage: _choosePage,
+                    first: () => _jump(1),
+                  ),
+                  ComicSiteMenu(content: widget.content, grouped: true),
+                ],
+              ),
             ),
           ),
         ],
@@ -482,13 +472,14 @@ class _ExploreViewState extends State<ExploreView> {
     );
   }
 
-  Widget _searchArea(MediaQueryData media) {
+  /// What shows under the search field while it has focus: history, or tags matching what is typed.
+  Widget? _searchPanel(MediaQueryData media) {
     final available = media.size.height - media.padding.top - rootBarHeight - media.viewInsets.bottom;
+    if (!_searchFocus.hasFocus) return null;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        ScrollSearchBar(controller: _search, focusNode: _searchFocus, prompt: L10n.text('Search, number, or link'), onSubmitted: _submitSearch),
-        if (_searchFocus.hasFocus && _search.text.isEmpty)
+        if (_search.text.isEmpty)
           SearchResultsPanel(
             height: SearchHistoryPanel.height(available),
             child: SearchHistoryPanel(
@@ -512,7 +503,7 @@ class _ExploreViewState extends State<ExploreView> {
               }),
             ),
           )
-        else if (_searchFocus.hasFocus && _suggestions.isNotEmpty)
+        else if (_suggestions.isNotEmpty)
           SearchResultsPanel(
             height: (_suggestions.length * 47.0).clamp(0, 280),
             child: ListView.separated(
@@ -540,7 +531,7 @@ class _ExploreViewState extends State<ExploreView> {
               ),
             ),
           )
-        else if (_searchFocus.hasFocus && _suggesting)
+        else if (_suggesting)
           Semantics(
             label: L10n.text('Finding tags'),
             child: const SearchResultsPanel(height: 60, child: Center(child: CupertinoActivityIndicator())),
@@ -706,34 +697,18 @@ class ComicSiteMenu extends StatelessWidget {
   /// Saved offers adding a work by its number here, so its bar keeps two icons as the other libraries' do.
   final VoidCallback? addWork;
 
-  static const _addWork = '\u0000addWork';
-
   @override
   Widget build(BuildContext context) {
     final listed = content.listedComicSites;
-    final button = Builder(
-      builder: (context) => ToolbarIconButton(
-        label: '${L10n.text('Website')}: ${listed.isEmpty ? L10n.text('No websites selected') : listed.join(', ')}',
-        // The same mark in every library: which websites this screen shows.
-        symbol: (color) => ServerRackSymbol(size: 22, color: color),
-        onPressed: () async {
-          final site = await showPullDownMenu<String>(
-            context,
-            anchor: anchorRectOf(context),
-            items: [
-              for (final site in content.comicSites) PullDownMenuItem(value: site, title: site, checked: listed.contains(site)),
-              if (addWork != null) PullDownMenuItem(value: _addWork, title: L10n.text('Add Work Number')),
-              PullDownMenuItem(value: WebsiteConnect.menuValue, title: L10n.text('Connect a Website')),
-            ],
-          );
-          if (site == null || !context.mounted) return;
-          if (site == _addWork) return addWork?.call();
-          if (site == WebsiteConnect.menuValue) return WebsiteConnect.open?.call(context);
-          content.toggleListedComicSite(site);
-        },
-      ),
+    final addWork = this.addWork;
+    // Image mode's server menu, listing the connected comics websites.
+    return LibrarySiteMenu(
+      sites: [for (final site in content.comicSites) LibrarySite(id: site, name: site)],
+      picking: LibrarySitesSeveral(isOn: content.listedComicSites.contains, toggle: content.toggleListedComicSite),
+      label: '${L10n.text('Website')}: ${listed.isEmpty ? L10n.text('No websites selected') : listed.join(', ')}',
+      extra: [if (addWork != null) ContextMenuAction(title: L10n.text('Add Work Number'), icon: CupertinoIcons.number, onSelected: addWork)],
+      style: grouped ? LibrarySiteMenuStyle.grouped : LibrarySiteMenuStyle.alone,
     );
-    return grouped ? button : ToolbarGroup(children: [button]);
   }
 }
 

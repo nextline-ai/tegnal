@@ -122,6 +122,27 @@ final class DocumentCatalogTests: XCTestCase {
         }
     }
 
+    /// Going straight to a page asks for that page alone, with the list request's own offset.
+    func testPageJumpAsksForThatPageOnceWithTheListOffset() async throws {
+        let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
+        fixture.pageSize = 24
+        _ = try await source.list(GalleryQuery(), offset: 0, count: 24)
+        let jump = await source.pageJump(for: GalleryQuery(), pageSize: 24)
+        XCTAssertEqual(jump, .numbered(lastPage: 209))
+        let before = fixture.count("/ajax/search")
+        let offset = PageJump.offset(page: 3, pageSize: 24)
+        let page = try await source.list(GalleryQuery(), offset: offset, count: 24)
+        XCTAssertEqual(fixture.count("/ajax/search") - before, 1, "One request, never the pages before it")
+        XCTAssertEqual(page.ids.first, 2000 - Int64(offset))
+        let last = try XCTUnwrap(fixture.requests.last { $0.path == "/ajax/search" })
+        XCTAssertTrue(URLComponents(url: last, resolvingAgainstBaseURL: false)?.queryItems?.contains(.init(name: "offset", value: "48")) == true)
+        XCTAssertThrowsError(try DocumentCatalogSource.searchURL(GalleryQuery(), site: MangaUrls.home, offset: PageJump.offset(page: 210, pageSize: 24)),
+                             "The furthest the website lets a list start is page 209 of 24")
+        XCTAssertNoThrow(try DocumentCatalogSource.searchURL(GalleryQuery(), site: MangaUrls.home, offset: PageJump.offset(page: 209, pageSize: 24)))
+        let merged = await source.pageJump(for: GalleryQuery(language: "korean", allowsLanguageExceptions: true), pageSize: 24)
+        XCTAssertEqual(merged, .unavailable, "Two lanes merged from the start have no page numbers")
+    }
+
     func testPaginationReusesBufferedResultsAndThenFollowsTheCursor() async throws {
         let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
         _ = try await source.list(GalleryQuery(), offset: 0, count: 2)
@@ -518,7 +539,8 @@ private final class CatalogFixture: @unchecked Sendable {
         case "/ajax/search":
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let cursor = items.first { $0.name == "next-id" || $0.name == "next-views-id" }?.value.flatMap(Int64.init)
-            let start = cursor.map { $0 - 1 } ?? 2000
+            let offset = items.first { $0.name == "offset" }?.value.flatMap(Int64.init) ?? 0
+            let start = cursor.map { $0 - 1 } ?? 2000 - offset
             let categories = Set((items.first { $0.name == "categories" }?.value ?? "2").split(separator: ",").compactMap { Int($0) })
             var rows = categories.contains(2) ? stride(from: start, through: max(1901, start - Int64(pageSize - 1)), by: -1).map(row) : []
             if visualCollections {

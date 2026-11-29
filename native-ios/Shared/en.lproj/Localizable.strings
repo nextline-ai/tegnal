@@ -3202,3 +3202,8 @@
 "video.account.import" = "Import Favorites and Subscriptions";
 "video.account.favoritesFolder" = "Website Favorites";
 "video.account.imported" = "Saved %1$@ videos and followed %2$@.";
+"Go to Page…" = "Go to Page…";
+"First Page" = "First Page";
+"This website doesn't number the pages of this list." = "This website doesn't number the pages of this list.";
+"Enter a page from 1 to %@." = "Enter a page from 1 to %@.";
+"Enter a page number." = "Enter a page number.";

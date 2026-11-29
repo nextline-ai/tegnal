@@ -98,10 +98,15 @@ class FixtureContentSource extends ContentProviding {
       final ids = [for (var index = 0; index < 120; index++) 900000001 + index].where((id) => type == null || categories[id % 5] == type).toList();
       final end = offset + count < ids.length ? offset + count : ids.length;
       final start = offset < end ? offset : end;
-      return GalleryBatch(ids: ids.sublist(start, end), hasMore: end < ids.length);
+      return GalleryBatch(ids: ids.sublist(start, end), hasMore: end < ids.length, total: ids.length);
     }
     return GalleryBatch(ids: offset == 0 ? const [900000001] : const [], hasMore: false);
   }
+
+  /// The long feed pages as an indexed catalog does: any page in one request.
+  @override
+  Future<PageJump> pageJump(GalleryQuery query, {required int pageSize}) async =>
+      options.contains(FixtureOption.longFeed) ? const PageJump.numbered() : const PageJump.unavailable();
 
   @override
   Future<List<TagSuggestion>> suggestions(String token) async {

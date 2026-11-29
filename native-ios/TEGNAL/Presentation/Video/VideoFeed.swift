@@ -12,6 +12,15 @@ extension EnvironmentValues {
     }
 }
 
+extension PageJump {
+    /// A tube website numbers the pages of its listings, searches and people's pages (`page=N`, as
+    /// its own pager links them), so any page is one request. Its front page is one page only.
+    static func video(_ scope: VideoFeedRequest.Scope) -> PageJump {
+        if case .home = scope { return .unavailable }
+        return .numbered(lastPage: nil)
+    }
+}
+
 /// One list of videos, read a page at a time as the person scrolls.
 @MainActor @Observable
 final class VideoFeedLoader {
@@ -22,17 +31,23 @@ final class VideoFeedLoader {
     private(set) var loadingMore = false
     private(set) var total: Int?
     private(set) var request: VideoFeedRequest?
-    @ObservationIgnored private var page = 0
+    /// The last page read.
+    private(set) var page = 0
+    /// The page the list starts on: 1, or the page a jump went to.
+    private(set) var firstPage = 1
     @ObservationIgnored private var seen: Set<String> = []
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    /// Reads the first page of a request. The list on screen stays until the new one arrives when `keeps` is set, as a pull to refresh wants.
-    func load(_ request: VideoFeedRequest, source: any VideoProviding, keeps: Bool = false) async {
+    /// Reads the first page of a request, or `startPage` with the one request the website's own
+    /// "page N" link makes. The list on screen stays until the new one arrives when `keeps` is set,
+    /// as a pull to refresh wants.
+    func load(_ request: VideoFeedRequest, source: any VideoProviding, keeps: Bool = false, startPage: Int = 1) async {
         task?.cancel()
         self.request = request
         if !keeps { items = []; seen = [] }
         if items.isEmpty { phase = .loading }
-        page = 0
+        firstPage = PageJump.video(request.scope).page(startPage) ?? 1
+        page = firstPage - 1
         hasMore = true
         let work = Task { await self.next(source: source, replacing: true) }
         task = work
@@ -387,8 +402,8 @@ struct VideoFeedView: View {
     @State private var person: VideoPerson?
     @State private var searchText: String
     @State private var suggestions = VideoSuggestions()
-    @State private var isSearchBarVisible = true
-    @State private var searchScroll = ScrollSearchVisibility()
+    @State private var jumped: (request: VideoFeedRequest, page: Int)?
+    @State private var choosingPage = false
     @State private var viewportHeight: CGFloat = 0
     @State private var confirmingHistoryClear = false
     @FocusState private var searchFocused: Bool
@@ -428,32 +443,40 @@ struct VideoFeedView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            ScrollView {
+        ScrollViewReader { proxy in
+        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search videos"), identifier: "video.search", showsField: showsSearch, submit: { submit(searchText) }) {
+            searchPanel
+        } content: {
                 LazyVStack(spacing: 8) {
                     if let person { VideoPersonHeader(person: person).padding(.bottom, 4) }
-                    filters
+                    filters.id("video.top")
+                    if loader.firstPage > 1 {
+                        ExplorePageHeader(page: loader.firstPage, identifier: "video.page", previous: { jump(to: loader.firstPage - 1) }, first: { jump(to: 1) })
+                    }
                     VideoFeedGrid(loader: loader, showsUploader: person == nil, openUploader: person == nil ? { router.open($0) } : nil,
-                                  retry: { Task { await loader.load(request, source: source) } })
+                                  retry: { Task { await loader.load(request, source: source, startPage: startPage) } })
                 }
                 .padding(.horizontal, 16).padding(.bottom, 16).padding(.top, 8)
-                .padding(.top, showsSearch ? 56 : 0)
-            }
-            .clearTopScrollEdge()
-            .scrollDismissesKeyboard(.interactively)
-            .trackScrollGeometry { oldY, newY in
-                if let visible = searchScroll.update(oldY: oldY, newY: newY, focused: searchFocused) { isSearchBarVisible = visible }
-            }
-            .refreshable { await loader.load(request, source: source, keeps: true) }
-            if showsSearch {
-                searchControls
-                    .offset(y: isSearchBarVisible ? 0 : -60).opacity(isSearchBarVisible ? 1 : 0)
-                    .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
+        }
+        .clearTopScrollEdge()
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { await loader.load(request, source: source, keeps: true, startPage: startPage) }
+        .searchHistoryClearAlert(isPresented: $confirmingHistoryClear) { store.clearSearches() }
+        .pageJumpPrompt(isPresented: $choosingPage, jump: PageJump.video(request.scope), suggested: loader.page + 1) { jump(to: $0) }
+        .toolbar {
+            // Quick Jump, then the site menu, on every list of the website; a pushed list's star comes first.
+            ToolbarItem(placement: .topBarTrailing) {
+                AppToolbarActions {
+                    if let topic { VideoTopicStar(topic: topic) }
+                    ExploreJumpMenu(jump: PageJump.video(request.scope), firstPage: loader.firstPage, identifier: "video.jump",
+                                    top: { searchFocused = false; proxy.scrollTo("video.top", anchor: .top) },
+                                    choosePage: { searchFocused = false; choosingPage = true }, first: { jump(to: 1) })
+                    VideoSiteMenu(compact: true)
+                }
             }
         }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
-        .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
-        .onChange(of: searchFocused) { _, focused in if focused { isSearchBarVisible = true } }
         .onChange(of: searchText) { _, text in
             // Emptying the field goes back to the list it started from.
             if text.isEmpty, query != nil, isRoot { request = home }
@@ -465,7 +488,7 @@ struct VideoFeedView: View {
             }
             // Returning to the tab keeps the list and its place.
             if loader.request == request, loader.phase == .loaded { return }
-            await loader.load(request, source: source)
+            await loader.load(request, source: source, startPage: startPage)
         }
         .task {
             guard case .person(let listed) = request.scope else { return }
@@ -480,32 +503,39 @@ struct VideoFeedView: View {
             if let found = try? await source.suggestions(trimmed), !Task.isCancelled { suggestions = found }
         }
         .videoMiniClearance()
-        .toolbar { if isRoot { ToolbarItem(placement: .topBarTrailing) { AppToolbarActions { VideoSiteMenu(compact: true) } } } }
         // Another website chosen: its own list, from the top.
-        .onChange(of: VideoStore.shared.selectedSite?.id) { _, _ in Task { await loader.load(request, source: source) } }
-        .modifier(VideoFeedTitle(title: title, topic: topic))
+        .onChange(of: VideoStore.shared.selectedSite?.id) { _, _ in jumped = nil; Task { await loader.load(request, source: source) } }
+        .modifier(VideoFeedTitle(title: title))
         .accessibilityIdentifier(isRoot ? "video.explore" : "video.feedScreen")
+    }
+
+    // MARK: Pages
+
+    /// The page a jump went to, kept for the list it was made in; any other list starts on page 1.
+    private var startPage: Int { jumped?.request == request ? jumped?.page ?? 1 : 1 }
+
+    /// Goes straight to a page with the one request the website's own pager makes for it.
+    private func jump(to page: Int) {
+        guard let page = PageJump.video(request.scope).page(page) else { return }
+        jumped = (request, page)
+        Task { await loader.load(request, source: source, startPage: page) }
     }
 
     // MARK: Search
 
-    private var searchControls: some View {
-        VStack(spacing: 0) {
-            ScrollSearchBar(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search videos"), identifier: "video.search") { submit(searchText) }
-            if searchFocused || confirmingHistoryClear {
-                if trimmed.isEmpty {
-                    if !store.searches.isEmpty || !store.topics(.search).isEmpty {
-                        SearchHistoryPanel(history: store.searches, saved: store.topics(.search).map(\.name), open: { searchText = $0; submit($0) },
-                                           star: { store.toggle(VideoTopic(kind: .search, name: $0)) }, remove: { store.removeSearch($0) },
-                                           confirmingClear: $confirmingHistoryClear)
-                            .searchResultsPanel(height: SearchHistoryPanel.height(availableHeight: viewportHeight))
-                    }
-                } else if !suggestionRows.isEmpty {
-                    suggestionList.searchResultsPanel(height: max(60, min(280, CGFloat(suggestionRows.count) * 47)))
+    @ViewBuilder private var searchPanel: some View {
+        if searchFocused || confirmingHistoryClear {
+            if trimmed.isEmpty {
+                if !store.searches.isEmpty || !store.topics(.search).isEmpty {
+                    SearchHistoryPanel(history: store.searches, saved: store.topics(.search).map(\.name), open: { searchText = $0; submit($0) },
+                                       star: { store.toggle(VideoTopic(kind: .search, name: $0)) }, remove: { store.removeSearch($0) },
+                                       confirmingClear: $confirmingHistoryClear)
+                        .searchResultsPanel(height: SearchHistoryPanel.height(availableHeight: viewportHeight))
                 }
+            } else if !suggestionRows.isEmpty {
+                suggestionList.searchResultsPanel(height: max(60, min(280, CGFloat(suggestionRows.count) * 47)))
             }
         }
-        .searchHistoryClearAlert(isPresented: $confirmingHistoryClear) { store.clearSearches() }
     }
 
     private enum Suggestion: Identifiable {
@@ -612,23 +642,21 @@ struct VideoFeedView: View {
 /// A pushed list names itself in the bar, with a star that keeps it in the Tags tab; Explore's root keeps the mode's header.
 private struct VideoFeedTitle: ViewModifier {
     let title: String?
-    let topic: VideoTopic?
-    private var store: VideoStore { .shared }
     @ViewBuilder func body(content: Content) -> some View {
-        if let title {
-            content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    if let topic {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            let saved = store.isSaved(topic)
-                            Button { store.toggle(topic) } label: { Image(systemName: saved ? "star.fill" : "star").foregroundStyle(saved ? Color.yellow : Color.accentColor) }
-                                .sensoryFeedback(.selection, trigger: saved)
-                                .accessibilityLabel(L10n.text(saved ? "Remove Saved Tag" : "Save Tag"))
-                                .accessibilityIdentifier("video.topic.save")
-                        }
-                    }
-                }
-        } else { content }
+        if let title { content.navigationTitle(title).navigationBarTitleDisplayMode(.inline) } else { content }
+    }
+}
+
+/// The star that keeps a pushed list in the Tags tab.
+private struct VideoTopicStar: View {
+    let topic: VideoTopic
+    private var store: VideoStore { .shared }
+    var body: some View {
+        let saved = store.isSaved(topic)
+        Button { store.toggle(topic) } label: { Image(systemName: saved ? "star.fill" : "star").foregroundStyle(saved ? Color.yellow : Color.accentColor) }
+            .sensoryFeedback(.selection, trigger: saved)
+            .accessibilityLabel(L10n.text(saved ? "Remove Saved Tag" : "Save Tag"))
+            .accessibilityIdentifier("video.topic.save")
     }
 }
 

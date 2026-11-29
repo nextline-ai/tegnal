@@ -4,12 +4,12 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart' as vp;
 
+import '../../core/content/gallery_content.dart' show PageJump;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
 import '../../core/video/video_store.dart';
-import '../content/explore_view.dart' show ScrollSearchVisibility;
 import '../content/reading_queue_views.dart' show WorkHold, WorkCarry;
 import '../design/context_menu.dart';
 import '../design/glass.dart';
@@ -24,6 +24,10 @@ import '../works/search_controls.dart';
 import 'video_kit.dart';
 
 /// One list of videos, read a page at a time as the person scrolls (`VideoFeedLoader`).
+/// A tube website numbers the pages of its listings, searches and people's pages (`page=N`, as
+/// its own pager links them), so any page is one request. Its front page is one page only.
+PageJump videoPageJump(VideoScope scope) => scope is VideoHomeScope ? const PageJump.unavailable() : const PageJump.numbered();
+
 class VideoFeedLoader extends ChangeNotifier {
   List<VideoItem> items = [];
   VideoPhaseKind phase = VideoPhaseKind.idle;
@@ -33,13 +37,22 @@ class VideoFeedLoader extends ChangeNotifier {
   int? total;
   VideoFeedRequest? request;
   int _page = 0;
+
+  /// The last page read.
+  int get page => _page;
+
+  /// The page the list starts on: 1, or the page a jump went to.
+  int get firstPage => _firstPage;
+  int _firstPage = 1;
   final _seen = <String>{};
   int _generation = 0;
 
   bool get loaded => phase == VideoPhaseKind.ready;
 
-  /// Reads the first page of a request. The list on screen stays until the new one arrives when [keeps] is set, as a pull to refresh wants.
-  Future<void> load(VideoFeedRequest next, VideoProviding source, {bool keeps = false}) async {
+  /// Reads the first page of a request, or [startPage] with the one request the website's own
+  /// "page N" link makes. The list on screen stays until the new one arrives when [keeps] is set,
+  /// as a pull to refresh wants.
+  Future<void> load(VideoFeedRequest next, VideoProviding source, {bool keeps = false, int startPage = 1}) async {
     final generation = ++_generation;
     request = next;
     if (!keeps) {
@@ -47,7 +60,8 @@ class VideoFeedLoader extends ChangeNotifier {
       _seen.clear();
     }
     if (items.isEmpty) phase = VideoPhaseKind.loading;
-    _page = 0;
+    _firstPage = videoPageJump(next.scope).page(startPage) ?? 1;
+    _page = _firstPage - 1;
     hasMore = true;
     notifyListeners();
     await _next(source, replacing: true, generation: generation);
@@ -681,9 +695,9 @@ class _VideoFeedViewState extends State<VideoFeedView> {
   );
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
-  final _visibility = ScrollSearchVisibility();
-  double _lastOffset = 0;
-  bool _searchVisible = true;
+
+  /// The page a jump went to, kept for the list it was made in; any other list starts on page 1.
+  ({VideoFeedRequest request, int page})? _jumped;
   VideoPerson? _person;
   VideoSuggestions _suggestions = VideoSuggestions();
   Timer? _suggestionTimer;
@@ -719,10 +733,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
     _loader.addListener(_changed);
     _store.addListener(_changed);
     _search.addListener(_textChanged);
-    _searchFocus.addListener(() {
-      if (_searchFocus.hasFocus) _searchVisible = true;
-      _textChanged();
-    });
+    _searchFocus.addListener(_textChanged);
     _scroll.addListener(_onScroll);
     if (_request.scope case VideoPersonScope(:final person)) {
       _person = _store.follows.where((other) => other.id == person.id).firstOrNull ?? person;
@@ -762,7 +773,27 @@ class _VideoFeedViewState extends State<VideoFeedView> {
     }
     // Returning to the tab keeps the list and its place.
     if (!keeps && _loader.request == _request && _loader.loaded) return;
-    unawaited(_loader.load(_request, _source, keeps: keeps));
+    unawaited(_loader.load(_request, _source, keeps: keeps, startPage: _startPage));
+  }
+
+  // MARK: Pages
+
+  /// The page a jump went to, for the list it was made in; any other list starts on page 1.
+  int get _startPage => _jumped?.request == _request ? _jumped?.page ?? 1 : 1;
+
+  /// Goes straight to a page with the one request the website's own pager makes for it.
+  void _jump(int page) {
+    final target = videoPageJump(_request.scope).page(page);
+    if (target == null) return;
+    setState(() => _jumped = (request: _request, page: target));
+    unawaited(_loader.load(_request, _source, startPage: target));
+    if (_scroll.hasClients) _scroll.jumpTo(SearchScrollView.contentOffset(showsField: _showsSearch).clamp(0.0, _scroll.position.maxScrollExtent));
+  }
+
+  Future<void> _choosePage() async {
+    _searchFocus.unfocus();
+    final page = await showPageJumpPrompt(context, jump: videoPageJump(_request.scope), suggested: _loader.page + 1);
+    if (page != null && mounted) _jump(page);
   }
 
   void _setRequest(VideoFeedRequest next) {
@@ -772,13 +803,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
     _load();
   }
 
-  void _onScroll() {
-    final offset = _scroll.offset;
-    final visible = _visibility.update(_lastOffset, offset, focused: _searchFocus.hasFocus);
-    _lastOffset = offset;
-    if (visible != null && visible != _searchVisible) setState(() => _searchVisible = visible);
-    VideoPreviewer.shared.schedule();
-  }
+  void _onScroll() => VideoPreviewer.shared.schedule();
 
   String get _trimmed => _search.text.trim();
 
@@ -959,7 +984,8 @@ class _VideoFeedViewState extends State<VideoFeedView> {
 
   // MARK: Search
 
-  Widget _searchArea(MediaQueryData media) {
+  /// What shows under the search field while it has focus: history, or what the website suggests.
+  Widget? _searchPanel(MediaQueryData media) {
     final available = media.size.height - media.padding.top - rootBarHeight - media.viewInsets.bottom;
     final focused = _searchFocus.hasFocus;
     final empty = _trimmed.isEmpty;
@@ -1012,37 +1038,34 @@ class _VideoFeedViewState extends State<VideoFeedView> {
           },
         ),
     ];
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ScrollSearchBar(controller: _search, focusNode: _searchFocus, prompt: L10n.text('Search videos'), onSubmitted: _submit),
-        if (focused && empty && (_store.searches.isNotEmpty || saved.isNotEmpty))
-          SearchResultsPanel(
-            height: SearchHistoryPanel.height(available),
-            child: SearchHistoryPanel(
-              history: _store.searches,
-              saved: saved,
-              open: (query) {
-                _search.text = query;
-                _submit(query);
-              },
-              star: (query) => _store.toggleTopic(VideoTopic(kind: VideoTopicKind.search, name: query)),
-              remove: _store.removeSearch,
-              clear: _store.clearSearches,
-            ),
-          )
-        else if (focused && !empty && rows.isNotEmpty)
-          SearchResultsPanel(
-            height: (rows.length * 47.0).clamp(60, 280),
-            child: ListView(
-              padding: EdgeInsets.zero,
-              children: [
-                for (final (index, row) in rows.indexed) ...[if (index > 0) Container(height: 0.5, color: TegnalColors.separator.resolveFrom(context)), row],
-              ],
-            ),
-          ),
-      ],
-    );
+    if (focused && empty && (_store.searches.isNotEmpty || saved.isNotEmpty)) {
+      return SearchResultsPanel(
+        height: SearchHistoryPanel.height(available),
+        child: SearchHistoryPanel(
+          history: _store.searches,
+          saved: saved,
+          open: (query) {
+            _search.text = query;
+            _submit(query);
+          },
+          star: (query) => _store.toggleTopic(VideoTopic(kind: VideoTopicKind.search, name: query)),
+          remove: _store.removeSearch,
+          clear: _store.clearSearches,
+        ),
+      );
+    }
+    if (focused && !empty && rows.isNotEmpty) {
+      return SearchResultsPanel(
+        height: (rows.length * 47.0).clamp(60, 280),
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            for (final (index, row) in rows.indexed) ...[if (index > 0) Container(height: 0.5, color: TegnalColors.separator.resolveFrom(context)), row],
+          ],
+        ),
+      );
+    }
+    return null;
   }
 
   @override
@@ -1060,19 +1083,29 @@ class _VideoFeedViewState extends State<VideoFeedView> {
               VideoPreviewer.shared.schedule();
               return false;
             },
-            child: CustomScrollView(
+            child: SearchScrollView(
               controller: _scroll,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              top: barBottom,
+              text: _search,
+              focusNode: _searchFocus,
+              prompt: L10n.text('Search videos'),
+              showsField: _showsSearch,
+              onSubmitted: _submit,
+              onRefresh: () => _loader.load(_request, _source, keeps: true, startPage: _startPage),
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+              panel: _searchPanel(media),
               slivers: [
-                CupertinoSliverRefreshControl(onRefresh: () => _loader.load(_request, _source, keeps: true)),
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(16, barBottom + 8 + (_showsSearch ? 56 : 0), 16, 0),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   sliver: SliverToBoxAdapter(
                     child: Column(
                       children: [
                         if (person != null) ...[VideoPersonHeader(person: person), const SizedBox(height: 12)],
                         _filters(),
+                        if (_loader.firstPage > 1) ...[
+                          const SizedBox(height: 8),
+                          ExplorePageHeader(page: _loader.firstPage, previous: () => _jump(_loader.firstPage - 1), first: () => _jump(1)),
+                        ],
                       ],
                     ),
                   ),
@@ -1083,28 +1116,12 @@ class _VideoFeedViewState extends State<VideoFeedView> {
                   loader: _loader,
                   showsUploader: person == null,
                   opensUploader: person == null,
-                  retry: () => unawaited(_loader.load(_request, _source)),
+                  retry: () => unawaited(_loader.load(_request, _source, startPage: _startPage)),
                 ),
                 SliverToBoxAdapter(child: SizedBox(height: VideoClearance.bottom(context))),
               ],
             ),
           ),
-          if (_showsSearch)
-            Positioned(
-              left: 0,
-              right: 0,
-              top: barBottom,
-              child: AnimatedSlide(
-                offset: Offset(0, _searchVisible ? 0 : -60 / 56),
-                duration: Duration(milliseconds: _searchVisible ? 350 : 320),
-                curve: _searchVisible ? Curves.easeOutBack : Curves.easeInOut,
-                child: AnimatedOpacity(
-                  opacity: _searchVisible ? 1 : 0,
-                  duration: const Duration(milliseconds: 250),
-                  child: IgnorePointer(ignoring: !_searchVisible, child: _searchArea(media)),
-                ),
-              ),
-            ),
           Positioned(
             left: 0,
             right: 0,
@@ -1113,11 +1130,23 @@ class _VideoFeedViewState extends State<VideoFeedView> {
               title: widget.title ?? L10n.text('Explore'),
               state: VideoRouter.shared.state!,
               onBack: _isRoot ? null : () => Navigator.of(context).pop(),
-              trailing: topic != null
-                  ? _TopicStar(topic: topic)
-                  : _isRoot
-                  ? const VideoSiteMenuButton()
-                  : null,
+              // Quick Jump, then the site menu, on every list of the website; a pushed list's star comes first.
+              trailing: ToolbarGroup(
+                children: [
+                  if (topic != null) _TopicStar(topic: topic),
+                  ExploreJumpMenu(
+                    jump: videoPageJump(_request.scope),
+                    firstPage: _loader.firstPage,
+                    top: () {
+                      _searchFocus.unfocus();
+                      SearchScrollView.scrollToContent(_scroll, showsField: _showsSearch);
+                    },
+                    choosePage: _choosePage,
+                    first: () => _jump(1),
+                  ),
+                  const VideoSiteMenuButton(grouped: true),
+                ],
+              ),
             ),
           ),
         ],
@@ -1140,17 +1169,13 @@ class _TopicStar extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = VideoStore.shared;
     final saved = store.isTopicSaved(topic);
-    return ToolbarGroup(
-      children: [
-        ToolbarIconButton(
-          label: L10n.text(saved ? 'Remove Saved Tag' : 'Save Tag'),
-          symbol: (color) => Icon(saved ? Symbols.starFill : Symbols.star, size: 22, color: saved ? SystemColors.yellow.resolveFrom(context) : color),
-          onPressed: () {
-            HapticFeedback.selectionClick();
-            store.toggleTopic(topic);
-          },
-        ),
-      ],
+    return ToolbarIconButton(
+      label: L10n.text(saved ? 'Remove Saved Tag' : 'Save Tag'),
+      symbol: (color) => Icon(saved ? Symbols.starFill : Symbols.star, size: 22, color: saved ? SystemColors.yellow.resolveFrom(context) : color),
+      onPressed: () {
+        HapticFeedback.selectionClick();
+        store.toggleTopic(topic);
+      },
     );
   }
 }

@@ -18,11 +18,10 @@ import '../design/context_menu.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../library/folder_picker_sheet.dart';
-import '../design/symbols.dart';
-import '../library/folders_view.dart' show ContentUnavailable, anchorOf;
-import '../navigation/app_header.dart' show ToolbarGroup, ToolbarIconButton;
+import '../library/folders_view.dart' show ContentUnavailable;
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
+import '../works/library_site_menu.dart';
 
 /// Words and numbers as video mode writes them (`VideoText`).
 abstract final class VideoText {
@@ -236,36 +235,23 @@ class VideoSiteMenuButton extends StatelessWidget {
   /// Inside a capsule beside other buttons, rather than in one of its own.
   final bool grouped;
 
-  void _open(BuildContext context) {
-    final store = VideoStore.shared;
-    final selected = store.selectedSite?.id;
-    showActionMenu(
-      context,
-      anchor: anchorOf(context),
-      actions: [
-        for (final site in store.sites)
-          ContextMenuAction(title: site.name, symbol: (color) => ServerRackSymbol(color: color), checked: site.id == selected, onSelected: () => store.select(site)),
-        ContextMenuAction(
-          title: L10n.text('Connect a Website'),
-          icon: CupertinoIcons.plus,
-          startsSection: store.sites.isNotEmpty,
-          onSelected: () => VideoRouter.shared.connect?.call(context),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final store = VideoStore.shared;
-    final button = Builder(
-      builder: (context) => ToolbarIconButton(
-        label: '${L10n.text('Servers')}: ${store.selectedSite?.name ?? L10n.text('None')}',
-        symbol: (color) => ServerRackSymbol(size: 22, color: color),
-        onPressed: () => _open(context),
+    // Image mode's server menu; one video website is browsed at a time.
+    return LibrarySiteMenu(
+      sites: [for (final site in store.sites) LibrarySite(id: site.id, name: site.name)],
+      picking: LibrarySitesOne(
+        selected: store.selectedSite?.id,
+        select: (id) {
+          final site = store.sites.where((site) => site.id == id).firstOrNull;
+          if (site != null) store.select(site);
+        },
       ),
+      label: '${L10n.text('Servers')}: ${store.selectedSite?.name ?? L10n.text('None')}',
+      style: grouped ? LibrarySiteMenuStyle.grouped : LibrarySiteMenuStyle.alone,
+      connect: (context) => VideoRouter.shared.connect?.call(context),
     );
-    return grouped ? button : ToolbarGroup(children: [button]);
   }
 }
 

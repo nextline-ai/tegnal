@@ -19,7 +19,6 @@ import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
 import '../works/search_controls.dart';
-import '../works/works_models.dart';
 import 'download_location_view.dart';
 import 'download_preview.dart';
 import 'settings_page.dart';
@@ -52,9 +51,6 @@ class _DownloadsViewState extends State<DownloadsView> {
   final _query = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
-  final _visibility = ScrollSearchVisibility();
-  double _lastOffset = 0;
-  bool _searchVisible = true;
 
   DownloadStore get _store => widget.downloads.store;
 
@@ -63,11 +59,6 @@ class _DownloadsViewState extends State<DownloadsView> {
     super.initState();
     _store.addListener(_changed);
     _query.addListener(_changed);
-    _scroll.addListener(() {
-      final visible = _visibility.update(oldY: _lastOffset, newY: _scroll.offset, focused: _focus.hasFocus);
-      _lastOffset = _scroll.offset;
-      if (visible != null && visible != _searchVisible) setState(() => _searchVisible = visible);
-    });
   }
 
   @override
@@ -212,12 +203,15 @@ class _DownloadsViewState extends State<DownloadsView> {
       child: Stack(
         children: [
           Positioned.fill(
-            child: CustomScrollView(
+            child: SearchScrollView(
               controller: _scroll,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              top: barBottom,
+              text: _query,
+              focusNode: _focus,
+              prompt: L10n.text('Search Downloads'),
               slivers: [
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(18, barBottom + 56 + 12, 18, 0),
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
                   sliver: SliverToBoxAdapter(
                     child: Row(
                       children: [
@@ -262,24 +256,6 @@ class _DownloadsViewState extends State<DownloadsView> {
                   ArtworkGridSliver(itemCount: results.length, preferences: grid, itemBuilder: (context, index, style) => _card(results[index], style)),
                 SliverToBoxAdapter(child: SizedBox(height: widget.inSheet ? 32 : tabBarClearance(context))),
               ],
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: barBottom,
-            child: AnimatedSlide(
-              offset: Offset(0, _searchVisible ? 0 : -60 / 56),
-              duration: Duration(milliseconds: _searchVisible ? 350 : 320),
-              curve: _searchVisible ? Curves.easeOutBack : Curves.easeInOut,
-              child: AnimatedOpacity(
-                opacity: _searchVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 250),
-                child: IgnorePointer(
-                  ignoring: !_searchVisible,
-                  child: ScrollSearchBar(controller: _query, focusNode: _focus, prompt: L10n.text('Search Downloads')),
-                ),
-              ),
             ),
           ),
           Positioned(

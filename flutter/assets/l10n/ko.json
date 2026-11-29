@@ -2997,5 +2997,10 @@
  "video.account.import": "즐겨찾기와 구독 가져오기",
  "video.account.favoritesFolder": "웹사이트 즐겨찾기",
  "video.account.imported": "동영상 %1$@개를 저장하고 %2$@명을 팔로우했습니다.",
- "None": "없음"
+ "None": "없음",
+ "Go to Page…": "페이지로 이동…",
+ "First Page": "첫 페이지",
+ "This website doesn't number the pages of this list.": "이 웹사이트는 이 목록에 페이지 번호를 매기지 않습니다.",
+ "Enter a page from 1 to %@.": "1부터 %@ 사이의 페이지를 입력하세요.",
+ "Enter a page number.": "페이지 번호를 입력하세요."
 }

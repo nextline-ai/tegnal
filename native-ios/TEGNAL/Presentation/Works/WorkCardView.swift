@@ -60,6 +60,20 @@ struct ArtworkGridGeometry: Equatable {
     /// A video's picture is wide where a cover is tall, so one fills a phone's width and takes about
     /// the height of a row of covers; wider windows fit more side by side.
     static let videoMinimum: CGFloat = 300
+
+    /// The narrowest a folder tile in Saved may be before Automatic drops a column: wider on an iPad,
+    /// whose folders are fine at that size.
+    static func folderMinimum(regular: Bool) -> CGFloat { regular ? 240 : 160 }
+
+    /// Saved's grid in every mode: its folder tiles and whatever else the tab shows take this size.
+    static func folders(width: CGFloat, chosen: Int, regular: Bool, accessibility: Bool, removesPadding: Bool) -> ArtworkGridGeometry {
+        let minimum = folderMinimum(regular: regular)
+        let columns = accessibility ? 1 : Self.columns(chosen: chosen, width: width, minimum: minimum)
+        return ArtworkGridGeometry(width: width, columns: columns, minimum: minimum, removesPadding: removesPadding, maximumColumns: 12)
+    }
+
+    /// A folder tile is square, as tall as it is wide, its name inside the square.
+    var folderTile: CGSize { CGSize(width: cellWidth, height: cellWidth) }
 }
 
 private struct ArtworkCellStyleKey: EnvironmentKey { static let defaultValue = ArtworkCellStyle() }
@@ -86,12 +100,7 @@ struct ArtworkGrid<Content: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 390
     var body: some View {
-        let chosen = kind == .folders ? env.folderColumns(for: mode) : env.gridColumns(for: mode)
-        let wide = mode == .video && kind == .artwork
-        let minimum = kind == .folders ? (sizeClass == .regular ? 240 : 160) : wide ? ArtworkGridGeometry.videoMinimum : ArtworkGridGeometry.artworkMinimum(width: width)
-        let columns = typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: chosen, width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2)
-        let geometry = ArtworkGridGeometry(width: width, columns: columns, minimum: minimum,
-            removesPadding: env.removesGridPadding(for: mode), maximumColumns: 12)
+        let geometry = resolvedGeometry
         let style = ArtworkCellStyle(width: geometry.cellWidth, removesPadding: env.removesGridPadding(for: mode),
             showsTitle: mode != .manga || env.showsMangaTitles, showsArtists: mode != .manga || env.showsMangaArtists,
             showsCategory: mode == .manga && env.showsMangaCategories, columns: geometry.count, spacing: geometry.spacing)
@@ -111,6 +120,18 @@ struct ArtworkGrid<Content: View>: View {
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs(width - $0) > 0.5 { width = $0 } }
         .padding(.horizontal, -surroundingPadding)
+    }
+
+    private var resolvedGeometry: ArtworkGridGeometry {
+        if kind == .folders {
+            return .folders(width: width, chosen: env.folderColumns(for: mode), regular: sizeClass == .regular,
+                            accessibility: typeSize.isAccessibilitySize, removesPadding: env.removesGridPadding(for: mode))
+        }
+        let wide = mode == .video
+        let minimum = wide ? ArtworkGridGeometry.videoMinimum : ArtworkGridGeometry.artworkMinimum(width: width)
+        let columns = typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.gridColumns(for: mode), width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2)
+        return ArtworkGridGeometry(width: width, columns: columns, minimum: minimum,
+            removesPadding: env.removesGridPadding(for: mode), maximumColumns: 12)
     }
 }
 

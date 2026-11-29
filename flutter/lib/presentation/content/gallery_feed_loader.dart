@@ -136,6 +136,17 @@ class GalleryFeedLoader extends ChangeNotifier {
   bool hasMore = false;
   String? error;
 
+  /// The page the list starts on: 1, or the page a jump went to.
+  int get firstPage => _firstPage;
+  int _firstPage = 1;
+
+  /// Whether the list can go straight to a page, and how far.
+  PageJump get pageJump => _pageJump;
+  PageJump _pageJump = const PageJump.unavailable();
+
+  /// The last page shown so far.
+  int get lastLoadedPage => math.max(_firstPage, PageJump.pageAt(offset: _nextOffset - 1, pageSize: pageSize));
+
   Object _generation = Object();
   int _nextOffset = 0;
   GalleryQuery? _currentQuery;
@@ -171,7 +182,10 @@ class GalleryFeedLoader extends ChangeNotifier {
 
   /// [combinedSites] lists those websites together instead of the checked one, whose
   /// address is [site]. Without either, the list goes on as it is.
-  Future<void> load(GalleryQuery query, {required bool reset, String? site, List<String>? combinedSites}) {
+  ///
+  /// [startPage] opens the list on that page with the one request its page takes; a changed
+  /// search or website starts from page 1, a refresh stays on the page it started on.
+  Future<void> load(GalleryQuery query, {required bool reset, String? site, List<String>? combinedSites, int? startPage}) {
     if (_suspended) return Future.value();
     final chosen = combinedSites == null && site == null ? this.combinedSites : combinedSites;
     final combined = chosen != null && chosen.length > 1 ? List<String>.of(chosen) : null;
@@ -189,6 +203,22 @@ class GalleryFeedLoader extends ChangeNotifier {
       _nextOffset = 0;
       hasMore = false;
       didLoad = false;
+      if (startPage == null) _firstPage = 1;
+    }
+    if (startPage != null) {
+      // A jump replaces what the list shows with the page it went to.
+      if (!changedQuery) {
+        for (final preview in previews.values) {
+          preview.cancel();
+        }
+        previews.clear();
+        _retained = {};
+        _stopPrefetch();
+        items = [];
+        hasMore = false;
+      }
+      _firstPage = math.max(1, startPage);
+      _nextOffset = PageJump.offset(page: _firstPage, pageSize: pageSize);
     }
     _currentQuery = query;
     _currentSite = listSite;
@@ -200,15 +230,18 @@ class GalleryFeedLoader extends ChangeNotifier {
     loading = true;
     error = null;
     notifyListeners();
-    final offset = resetting ? 0 : _nextOffset;
+    final offset = resetting ? PageJump.offset(page: _firstPage, pageSize: pageSize) : _nextOffset;
     return _task = () async {
       try {
         final CombinedBatch batch;
+        // Several websites merged into one list have no shared page numbers.
+        var jump = const PageJump.unavailable();
         if (combined != null) {
           batch = await _combined.list(query, sites: combined, offset: offset, count: pageSize);
         } else {
           final single = await source.list(query, offset: offset, count: pageSize);
           batch = CombinedBatch(items: [for (final id in single.ids) FeedItem(id, listSite)], hasMore: single.hasMore);
+          if (resetting) jump = (await source.pageJump(query, pageSize: pageSize)).limited(total: single.total, pageSize: pageSize);
         }
         if (!identical(_generation, token)) return;
         final seen = resetting ? <FeedItem>{} : items.toSet();
@@ -223,6 +256,7 @@ class GalleryFeedLoader extends ChangeNotifier {
         }
         items = updated;
         didLoad = true;
+        if (resetting) _pageJump = jump;
         _nextOffset = offset + batch.items.length;
         hasMore = batch.hasMore && batch.items.isNotEmpty && (resetting || incoming.isNotEmpty);
       } on Object catch (caught) {
