@@ -108,23 +108,221 @@ void main() {
       expect(settle(0, -4, -100), modes[0]);
     });
 
-    testWidgets('a tap on the capsule chooses the place it lands on', (tester) async {
-      final state = AppState();
+    Future<Rect> pumpSwitch(WidgetTester tester, AppState state) async {
       await tester.pumpWidget(
         CupertinoApp(
           theme: tegnalTheme(Brightness.light),
           home: Center(child: AppModeSwitch(state: state)),
         ),
       );
-      final box = tester.getRect(find.byType(AppModeSwitch));
       expect(tester.takeException(), isNull);
-      await tester.tapAt(Offset(box.left + 3 + 21 + 88, box.center.dy));
+      return tester.getRect(find.byType(AppModeSwitch));
+    }
+
+    testWidgets('keeps three places in the layout', (tester) async {
+      final box = await pumpSwitch(tester, AppState());
+      expect(box.size, const Size(136, 44));
+    });
+
+    testWidgets('a tap on the right third from the first mode chooses the second', (tester) async {
+      final state = AppState(mode: modes[0]);
+      final box = await pumpSwitch(tester, state);
+      await tester.tapAt(Offset(box.right - 22, box.center.dy));
+      await tester.pumpAndSettle();
+      expect(state.mode, modes[1]);
+    });
+
+    testWidgets('a tap on the left third chooses the mode before', (tester) async {
+      final state = AppState(mode: modes[2]);
+      final box = await pumpSwitch(tester, state);
+      await tester.tapAt(Offset(box.left + 22, box.center.dy));
+      await tester.pumpAndSettle();
+      expect(state.mode, modes[1]);
+    });
+
+    testWidgets('a tap on the centre leaves the chosen mode', (tester) async {
+      final state = AppState(mode: modes[1]);
+      final box = await pumpSwitch(tester, state);
+      await tester.tapAt(box.center);
+      await tester.pumpAndSettle();
+      expect(state.mode, modes[1]);
+    });
+
+    testWidgets('dragging the row left by one place chooses the next mode', (tester) async {
+      final state = AppState(mode: modes[0]);
+      final box = await pumpSwitch(tester, state);
+      final gesture = await tester.startGesture(box.center);
+      // Past the drag slop, then one place to the left, slowly enough that momentum adds nothing.
+      for (var moved = 0; moved < 64; moved += 4) {
+        await gesture.moveBy(const Offset(-4, 0));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(AppModeSwitch.widened(state).value, isTrue, reason: 'The capsule is wide while held');
+      expect(tester.getSize(find.byType(AppModeSwitch)).width, 136, reason: 'The wide capsule overflows rather than resizing the layout');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.getSize(find.byType(AppModeSwitch)).width, 136);
+      await gesture.up();
       await tester.pump();
-      expect(state.mode, AppMode.video);
-      await tester.tapAt(Offset(box.left + 3 + 21 + 44, box.center.dy));
+      expect(state.mode, modes[0], reason: 'The capsule closes before the library changes');
+      expect(AppModeSwitch.widened(state).value, isFalse);
+      await tester.pump(AppModeSwitch.closingDelay - const Duration(milliseconds: 20));
+      expect(state.mode, modes[0]);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(state.mode, modes[1], reason: 'The library changes 380 ms after the release');
+      await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    });
+
+    String? shown(WidgetTester tester) => tester.getSemantics(find.byType(AppModeSwitch)).value;
+
+    testWidgets('a tap shows the choice at once and changes the library 220 ms later', (tester) async {
+      final handle = tester.ensureSemantics();
+      final state = AppState(mode: modes[0]);
+      final box = await pumpSwitch(tester, state);
+      await tester.tapAt(Offset(box.right - 22, box.center.dy));
       await tester.pump();
+      expect(shown(tester), 'Image Mode', reason: 'The switch shows the choice at once');
+      expect(state.mode, modes[0]);
+      await tester.pump(AppModeSwitch.commitDelay - const Duration(milliseconds: 20));
+      expect(state.mode, modes[0]);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(state.mode, modes[1]);
+      expect(shown(tester), 'Image Mode');
+      await tester.pumpAndSettle();
+      handle.dispose();
+    });
+
+    testWidgets('a second quick tap replaces the waiting choice and only the last lands', (tester) async {
+      // The repeat guard is crossed by its own clock, so both taps count while the first still waits.
+      var clock = Duration.zero;
+      AppModeSwitch.debugInteractionClock = () => clock += const Duration(seconds: 1);
+      addTearDown(() => AppModeSwitch.debugInteractionClock = null);
+      final changes = <AppMode>[];
+      final state = AppState(mode: modes[0]);
+      state.addListener(() => changes.add(state.mode));
+      final box = await pumpSwitch(tester, state);
+      await tester.tapAt(Offset(box.right - 22, box.center.dy));
+      await tester.pump(const Duration(milliseconds: 100));
+      // The row now stands at images, so the right third is videos.
+      await tester.tapAt(Offset(box.right - 22, box.center.dy));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(changes, isEmpty, reason: 'The first choice was replaced before it landed');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(changes, [modes[2]]);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a mode changed some other way drops the waiting choice', (tester) async {
+      final state = AppState(mode: modes[0]);
+      final box = await pumpSwitch(tester, state);
+      await tester.tapAt(Offset(box.right - 22, box.center.dy));
+      await tester.pump(const Duration(milliseconds: 50));
+      state.mode = modes[2];
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(state.mode, modes[2]);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('with reduced motion a tap changes the library at once', (tester) async {
+      final state = AppState(mode: modes[0]);
+      await tester.pumpWidget(
+        CupertinoApp(
+          theme: tegnalTheme(Brightness.light),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Center(child: AppModeSwitch(state: state)),
+          ),
+        ),
+      );
+      final box = tester.getRect(find.byType(AppModeSwitch));
+      await tester.tapAt(Offset(box.right - 22, box.center.dy));
       expect(state.mode, modes[1]);
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('a preview switch changes its own value at once', (tester) async {
+      final state = AppState(mode: modes[0]);
+      await tester.pumpWidget(
+        CupertinoApp(
+          theme: tegnalTheme(Brightness.light),
+          home: Center(child: AppModeSwitch(state: state, modes: const [AppMode.manga, AppMode.booru], preview: true)),
+        ),
+      );
+      final box = tester.getRect(find.byType(AppModeSwitch));
+      await tester.tapAt(Offset(box.right - 22, box.center.dy));
+      expect(state.mode, AppMode.booru);
+      await tester.pumpAndSettle();
+    });
+
+    Future<void> pumpHeader(WidgetTester tester, AppState state) => tester.pumpWidget(
+      CupertinoApp(
+        theme: tegnalTheme(Brightness.light),
+        home: CupertinoPageScaffold(
+          child: RootHeader(title: 'Saved', state: state, trailing: const ToolbarGroup(children: [SizedBox(width: 36, height: 44)])),
+        ),
+      ),
+    );
+
+    Future<TestGesture> holdAndDrag(WidgetTester tester, double distance) async {
+      final gesture = await tester.startGesture(tester.getCenter(find.byType(AppModeSwitch)));
+      for (var moved = 0.0; moved < distance; moved += 4) {
+        await gesture.moveBy(const Offset(-4, 0));
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      // Long enough for the spring to carry the side items away.
+      await tester.pump(const Duration(milliseconds: 600));
+      return gesture;
+    }
+
+    void expectAway(WidgetTester tester) {
+      final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+      expect(tester.getRect(find.byType(TitleCapsule)).right, lessThanOrEqualTo(screen.left), reason: 'The title leaves by the left edge');
+      expect(tester.getRect(find.byType(ToolbarGroup)).left, greaterThanOrEqualTo(screen.right), reason: 'The actions leave by the right edge');
+      expect(find.byType(TitleCapsule).hitTestable(), findsNothing);
+      expect(find.byType(ToolbarGroup).hitTestable(), findsNothing);
+    }
+
+    void expectBack(Rect actual, Rect rest) {
+      expect(actual.left, closeTo(rest.left, 0.5));
+      expect(actual.top, closeTo(rest.top, 0.5));
+      expect(actual.size, rest.size);
+    }
+
+    testWidgets('the bar\'s other items slide off their edges while held and back when it closes on the same mode', (tester) async {
+      final state = AppState(mode: modes[0]);
+      await pumpHeader(tester, state);
+      final title = tester.getRect(find.byType(TitleCapsule)), actions = tester.getRect(find.byType(ToolbarGroup));
+      final gesture = await holdAndDrag(tester, 24);
+      expectAway(tester);
+      // Back to where it started, and still, so the drag ends on the same mode.
+      await gesture.moveBy(const Offset(24, 0));
+      await tester.pump(const Duration(milliseconds: 200));
+      await gesture.up();
+      await tester.pump();
+      expect(AppModeSwitch.sidesAway(state).value, isFalse, reason: 'On the same mode they come back as soon as it is let go');
+      await tester.pumpAndSettle();
+      expect(state.mode, modes[0]);
+      expectBack(tester.getRect(find.byType(TitleCapsule)), title);
+      expectBack(tester.getRect(find.byType(ToolbarGroup)), actions);
+      expect(find.byType(TitleCapsule).hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('after a drag to another mode the items stay away until that library has slid in', (tester) async {
+      final state = AppState(mode: modes[0]);
+      await pumpHeader(tester, state);
+      final title = tester.getRect(find.byType(TitleCapsule)), actions = tester.getRect(find.byType(ToolbarGroup));
+      final gesture = await holdAndDrag(tester, 64);
+      expectAway(tester);
+      await gesture.up();
+      await tester.pump(AppModeSwitch.closingDelay + const Duration(milliseconds: 20));
+      expect(state.mode, modes[1]);
+      expectAway(tester);
+      await tester.pump(const Duration(milliseconds: 200));
+      expectAway(tester);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expectBack(tester.getRect(find.byType(TitleCapsule)), title);
+      expectBack(tester.getRect(find.byType(ToolbarGroup)), actions);
+      expect(find.byType(ToolbarGroup).hitTestable(), findsOneWidget);
     });
   });
 
