@@ -36,6 +36,31 @@ final class ChallengeUITests: XCTestCase {
         XCTAssertTrue(element(app, "booru.info").exists, "Closing a submenu returns to the same quick menu")
     }
 
+    /// The pull down from the top bar and the swipe up from the dock each have a button too: one in Settings, one in the lab.
+    func testSettingsAndTheLabHaveAButtonBackToTheStart() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--booru-ui-test", "--splash-ui-test", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let library = element(app, "home.library")
+        XCTAssertTrue(library.waitForExistence(timeout: 10))
+        app.swipeUp()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: library)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 8), .completed)
+        let tab = app.tabBars.buttons["Settings"]
+        if tab.exists { tab.tap() } else { app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Settings")).firstMatch.tap() }
+        let back = reveal(app, "settings.backToStart")
+        back.tap()
+        XCTAssertTrue(library.waitForExistence(timeout: 8), "Back to the Start returns to the home scene")
+        let study = element(app, "home.study")
+        XCTAssertTrue(study.waitForExistence(timeout: 5))
+        app.swipeDown()
+        let exit = element(app, "lab.exit")
+        XCTAssertTrue(exit.waitForExistence(timeout: 10), "The lab shows its way out")
+        // Pressed in its middle: a round button does not answer at the corner XCUITest taps by default.
+        exit.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(study.waitForExistence(timeout: 8), "The lab's button returns to the home scene")
+    }
+
     override func setUpWithError() throws { continueAfterFailure = false }
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
