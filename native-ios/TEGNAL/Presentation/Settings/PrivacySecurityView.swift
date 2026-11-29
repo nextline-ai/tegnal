@@ -21,6 +21,7 @@ struct PrivacySecurityView: View {
             } footer: {
                 Text(L10n.text("Covers the app while the screen is being recorded or mirrored. The app switcher always shows the cover instead of your library."))
             }
+            SiriLibraryPrivacySection()
             if #available(iOS 18.0, *) {
                 Section {
                     Text(L10n.text("Touch and hold TEGNAL on the Home Screen, then choose Require Face ID. The app then asks for Face ID or your passcode each time it opens."))
