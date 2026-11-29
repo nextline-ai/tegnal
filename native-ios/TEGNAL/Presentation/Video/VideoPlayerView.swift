@@ -345,6 +345,7 @@ struct VideoPlayerDetails: View {
             }
             .contextMenu { Button(L10n.text("Save to Folder"), systemImage: "folder") { router.filing = item } }
             .accessibilityIdentifier("video.save")
+            VideoDownloadButton(item: item)
             ShareLink(item: PornhubParser.videoURL(key: item.key)) {
                 Image(systemName: "square.and.arrow.up").font(.headline)
             }

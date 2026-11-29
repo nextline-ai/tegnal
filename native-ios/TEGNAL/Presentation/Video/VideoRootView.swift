@@ -6,6 +6,7 @@ enum VideoRoute: Hashable {
     case history
     case folder(VideoFolder)
     case following
+    case downloads
 }
 
 /// Where video mode's screens lead, and what is shown over all of them. The player, which sits over
@@ -54,6 +55,7 @@ extension View {
             case .history: VideoFolderContentsView(kind: .history)
             case .folder(let folder): VideoFolderContentsView(kind: .folder(folder))
             case .following: VideoFollowingView()
+            case .downloads: VideoFolderContentsView(kind: .downloads)
             }
         }
     }
@@ -124,6 +126,7 @@ struct VideoRootView: View {
         }
         .onAppear {
             playback.source = source
+            VideoDownloads.shared.source = source
             VideoPreviewer.shared.headers = source.playbackHeaders
             syncPreviews()
             // A saved or watched video whose picture address has gone stale gets a fresh one from its page.

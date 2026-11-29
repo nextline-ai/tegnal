@@ -73,6 +73,13 @@ struct VideoSavedView: View {
                         }
                         .buttonStyle(.plain).accessibilityIdentifier("video.recentFolder")
                     }
+                    if !VideoDownloads.shared.entries.isEmpty {
+                        NavigationLink(value: VideoRoute.downloads) {
+                            VideoFolderCard(title: L10n.text("video.downloads"), color: RecentFolderStyle.color, items: VideoDownloads.shared.entries.prefix(4).map(\.item), count: VideoDownloads.shared.entries.count)
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("video.downloadsFolder")
+                    }
                     ForEach(folders) { folder in
                         NavigationLink(value: VideoRoute.folder(folder)) {
                             card(folder).contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -194,7 +201,7 @@ private struct VideoContinueCard: View {
 /// A folder's videos, what was watched lately, or a search of everything saved: the same screen
 /// the other libraries show for a folder, with its search field, Select and the grid.
 struct VideoFolderContentsView: View {
-    enum Kind: Hashable { case folder(VideoFolder), history, search(String) }
+    enum Kind: Hashable { case folder(VideoFolder), history, search(String), downloads }
     let kind: Kind
     @State private var query = ""
     @State private var queryLoaded = false
@@ -207,9 +214,16 @@ struct VideoFolderContentsView: View {
     private var store: VideoStore { .shared }
 
     private var isHistory: Bool { kind == .history }
+    private var isDownloads: Bool { kind == .downloads }
+    private var downloads: VideoDownloads { .shared }
     private var folder: VideoFolder? { if case .folder(let folder) = kind { return folder }; return nil }
     private struct Entry: Identifiable { let item: VideoItem; let caption: String?; var id: String { item.id } }
     private var entries: [Entry] {
+        if isDownloads {
+            let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+            return downloads.entries.filter { entry in words.allSatisfy { entry.item.title.lowercased().contains($0) } }
+                .map { Entry(item: $0.item, caption: VideoText.state($0, progress: downloads.progress)) }
+        }
         if isHistory {
             let words = query.lowercased().split(whereSeparator: \.isWhitespace)
             return store.history.filter { watch in
@@ -226,6 +240,7 @@ struct VideoFolderContentsView: View {
         switch kind {
         case .folder(let folder): store.folders.first { $0.id == folder.id }?.name ?? folder.name
         case .history: L10n.text("Recent Videos")
+        case .downloads: L10n.text("video.downloads")
         case .search: L10n.text("Saved")
         }
     }
@@ -240,12 +255,14 @@ struct VideoFolderContentsView: View {
                             ContentUnavailableView.search(text: query).padding(.top, 48)
                         } else if entries.isEmpty, isHistory {
                             ContentUnavailableView(L10n.text("No Recent Videos"), systemImage: "clock", description: Text(L10n.text("Videos you watch are listed here. Nothing is recorded in Incognito Mode."))).padding(.top, 48)
+                        } else if entries.isEmpty, isDownloads {
+                            ContentUnavailableView(L10n.text("video.downloads.empty"), systemImage: "arrow.down.circle", description: Text(L10n.text("video.downloads.emptyHint"))).padding(.top, 48)
                         } else if entries.isEmpty {
                             ContentUnavailableView(L10n.text("No Videos"), systemImage: "bookmark", description: Text(L10n.text("Hold a video to save it, or choose Save to Folder from its menu."))).padding(.top, 48)
                         } else {
                             ArtworkGrid(mode: .video) { _ in
                                 ForEach(entries) { entry in
-                                    VideoLibraryCell(item: entry.item, caption: entry.caption, selection: selecting ? $selection : nil, showsSaved: isHistory) {
+                                    VideoLibraryCell(item: entry.item, caption: entry.caption, selection: selecting ? $selection : nil, showsSaved: isHistory || isDownloads) {
                                         VideoItemMenu(item: entry.item, openUploader: { VideoRouter.shared.open($0) })
                                         if isHistory {
                                             Button(role: .destructive) { store.forget(entry.item) } label: { Label(L10n.text("Remove from History"), systemImage: "clock.badge.xmark") }
@@ -278,7 +295,7 @@ struct VideoFolderContentsView: View {
                     HStack(spacing: 2) {
                         if selecting {
                             Button { selection = Set(entries.map(\.id)) } label: { Image(systemName: "checkmark.circle.fill") }.accessibilityLabel(L10n.text("Select All"))
-                            if !isHistory {
+                            if !isHistory, !isDownloads {
                                 Menu {
                                     ForEach(store.shownFolders(unfiledName: L10n.text("Uncategorized"))) { target in
                                         Button(target.name) { store.move(chosen(entries), to: target.id); selection.removeAll(); selecting = false }
@@ -302,12 +319,13 @@ struct VideoFolderContentsView: View {
             .alert(L10n.text("Delete Selected Items?"), isPresented: $confirmingDelete) {
                 Button(L10n.text("Delete"), role: .destructive) {
                     let items = chosen(entries)
-                    if isHistory { for item in items { store.forget(item) } } else { store.unsave(items) }
+                    if isDownloads { for item in items { downloads.remove(item) } }
+                    else if isHistory { for item in items { store.forget(item) } } else { store.unsave(items) }
                     selection.removeAll(); selecting = false
                 }
                 Button(L10n.text("Cancel"), role: .cancel) {}
             } message: {
-                Text(isHistory ? L10n.text("They leave Recent Videos, and the place you left each one is forgotten. Saved videos stay saved.")
+                Text(isDownloads ? L10n.text("video.downloads.deleteNote") : isHistory ? L10n.text("They leave Recent Videos, and the place you left each one is forgotten. Saved videos stay saved.")
                      : L10n.text("%@ videos will be removed from Saved.", selection.count.formatted()))
             }
         }
@@ -450,15 +468,28 @@ struct VideoSettingsView: View {
     @SwiftUI.AppStorage("video.quality", store: ContentPreferences.defaults) private var quality = 0
     @SwiftUI.AppStorage("video.autoplayNext", store: ContentPreferences.defaults) private var autoplaysNext = true
     @SwiftUI.AppStorage("video.skip", store: ContentPreferences.defaults) private var skip = 10
-    @SwiftUI.AppStorage("video.pip", store: ContentPreferences.defaults) private var pictureInPicture = true
+    @SwiftUI.AppStorage("video.pip", store: ContentPreferences.defaults) private var pictureInPicture = false
     @SwiftUI.AppStorage(VideoCardAction.doubleTapKey, store: ContentPreferences.defaults) private var doubleTap = VideoCardAction.upNext.rawValue
     @SwiftUI.AppStorage(VideoCardAction.holdKey, store: ContentPreferences.defaults) private var hold = VideoCardAction.save.rawValue
     @SwiftUI.AppStorage("video.showsRecentInSaved", store: ContentPreferences.defaults) private var showsRecent = true
+    @SwiftUI.AppStorage("video.download.quality", store: ContentPreferences.defaults) private var downloadQuality = 720
+    @SwiftUI.AppStorage("video.download.wifi", store: ContentPreferences.defaults) private var downloadsOnWiFi = true
+    @State private var confirmingDeleteDownloads = false
+    @State private var signingIn = false
+    @State private var signedIn = VideoAccount.isSignedIn
     @State private var muted = VideoPlayback.shared.isMuted
     @State private var cleared = false
 
     var body: some View {
         Form {
+            Section {
+                if signedIn {
+                    LabeledContent(L10n.text("video.account"), value: L10n.text("video.account.signedIn"))
+                    Button(L10n.text("Sign Out"), role: .destructive) { VideoAccount.signOut() }.accessibilityIdentifier("video.signOut")
+                } else {
+                    Button(L10n.text("Sign In to Website")) { signingIn = true }.accessibilityIdentifier("video.signInButton")
+                }
+            } header: { Text(L10n.text("video.account")) } footer: { Text(L10n.text("video.account.footer")) }
             Section {
                 Toggle(L10n.text("Start Without Sound"), isOn: $muted)
                     .onChange(of: muted) { _, value in VideoPlayback.shared.isMuted = value }
@@ -495,12 +526,30 @@ struct VideoSettingsView: View {
                 Text(L10n.text("A tap plays the video. With No Action for a double tap, a tap plays at once."))
             }
             Section {
+                Picker(L10n.text("video.download.quality"), selection: $downloadQuality) {
+                    ForEach([1080, 720, 480, 240], id: \.self) { Text(verbatim: "\($0)p").tag($0) }
+                }
+                Toggle(L10n.text("video.download.wifi"), isOn: $downloadsOnWiFi)
+                    .onChange(of: downloadsOnWiFi) { _, _ in VideoDownloads.shared.run() }
+                LabeledContent(L10n.text("video.download.storage"), value: ByteCountFormatter.string(fromByteCount: VideoDownloads.shared.totalBytes, countStyle: .file))
+                Button(L10n.text("video.download.deleteAll"), role: .destructive) { confirmingDeleteDownloads = true }
+                    .disabled(VideoDownloads.shared.entries.isEmpty)
+            } header: { Text(L10n.text("video.downloads")) } footer: { Text(L10n.text("video.download.footer")) }
+            Section {
                 Button(cleared ? L10n.text("Cleared") : L10n.text("Clear Picture Cache")) {
                     Task { await VideoThumbnailCache.shared.clear(); cleared = true }
                 }.disabled(cleared)
             } footer: {
                 Text(L10n.text("Pictures of videos in your library are kept."))
             }
+        }
+        .confirmationDialog(L10n.text("video.download.deleteAll"), isPresented: $confirmingDeleteDownloads, titleVisibility: .visible) {
+            Button(L10n.text("video.download.deleteAll"), role: .destructive) { VideoDownloads.shared.removeAll() }
+        }
+        .appSheet(isPresented: $signingIn) { VideoSignInView { } }
+        .onReceive(NotificationCenter.default.publisher(for: VideoAccount.didChange)) { _ in
+            signedIn = VideoAccount.isSignedIn
+            Task { await PornhubClient.shared.accountChanged() }
         }
         .navigationTitle(L10n.text("Video Playback"))
         .navigationBarTitleDisplayMode(.inline)

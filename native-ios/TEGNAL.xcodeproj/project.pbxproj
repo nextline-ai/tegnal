@@ -304,9 +304,12 @@
 		C20991255B4AA837E0340E87 /* TEGNAL/Core/Video/PornhubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE6530FA4186F7CDDB68A71D /* TEGNAL/Core/Video/PornhubClient.swift */; };
 		AD3EC34FCAF73012A768E341 /* TEGNAL/Core/Video/PornhubParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/PornhubParser.swift */; };
 		0FC1D25B89391F792E341067 /* TEGNAL/Core/Video/VideoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF44DBD35E77C5D0F41F5CAE /* TEGNAL/Core/Video/VideoStore.swift */; };
+		F2C3D4E5F60718293A4B5C6D /* TEGNAL/Core/Video/VideoAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D4E5F60718293A4B5C6D7E /* TEGNAL/Core/Video/VideoAccount.swift */; };
+		D0A1B2C3D4E5F60718293A4B /* TEGNAL/Core/Video/VideoDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoDownloads.swift */; };
 		F1CE9D9A86841077886C1C87 /* TEGNAL/Core/Video/VideoThumbnailCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E3B36AFEF810619E0E6206B /* TEGNAL/Core/Video/VideoThumbnailCache.swift */; };
 		D417FD6A5669F708083ADDD9 /* TEGNAL/Core/Video/VideoPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E5039F93DCABDB22708B9F /* TEGNAL/Core/Video/VideoPlayback.swift */; };
 		20311F14A7740A5F9D26AF7D /* TEGNAL/Presentation/Video/VideoKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68913F6D2A2974A485B57F1D /* TEGNAL/Presentation/Video/VideoKit.swift */; };
+		B4E5F60718293A4B5C6D7E8F /* TEGNAL/Presentation/Video/VideoSignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5F60718293A4B5C6D7E8F90 /* TEGNAL/Presentation/Video/VideoSignInView.swift */; };
 		7CA8946836619FCEB3821A73 /* TEGNAL/Presentation/Video/VideoFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06C74A98B0AA2CD2E1E5DB10 /* TEGNAL/Presentation/Video/VideoFeed.swift */; };
 		27804FA2CF353636E5F5CF13 /* TEGNAL/Presentation/Video/VideoRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D7AAC84AAA98F1CA587117 /* TEGNAL/Presentation/Video/VideoRootView.swift */; };
 		A374E92E9347058EAE936F3C /* TEGNAL/Presentation/Video/VideoTagsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2800DB359E46B9C0C3DB476 /* TEGNAL/Presentation/Video/VideoTagsView.swift */; };
@@ -663,9 +666,12 @@
 		CE6530FA4186F7CDDB68A71D /* TEGNAL/Core/Video/PornhubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/PornhubClient.swift; sourceTree = SOURCE_ROOT; };
 		05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/PornhubParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/PornhubParser.swift; sourceTree = SOURCE_ROOT; };
 		DF44DBD35E77C5D0F41F5CAE /* TEGNAL/Core/Video/VideoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoStore.swift; sourceTree = SOURCE_ROOT; };
+		A3D4E5F60718293A4B5C6D7E /* TEGNAL/Core/Video/VideoAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoAccount.swift; sourceTree = SOURCE_ROOT; };
+		E1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoDownloads.swift; sourceTree = SOURCE_ROOT; };
 		7E3B36AFEF810619E0E6206B /* TEGNAL/Core/Video/VideoThumbnailCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoThumbnailCache.swift; sourceTree = SOURCE_ROOT; };
 		39E5039F93DCABDB22708B9F /* TEGNAL/Core/Video/VideoPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoPlayback.swift; sourceTree = SOURCE_ROOT; };
 		68913F6D2A2974A485B57F1D /* TEGNAL/Presentation/Video/VideoKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Video/VideoKit.swift; sourceTree = SOURCE_ROOT; };
+		C5F60718293A4B5C6D7E8F90 /* TEGNAL/Presentation/Video/VideoSignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Video/VideoSignInView.swift; sourceTree = SOURCE_ROOT; };
 		06C74A98B0AA2CD2E1E5DB10 /* TEGNAL/Presentation/Video/VideoFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Video/VideoFeed.swift; sourceTree = SOURCE_ROOT; };
 		05D7AAC84AAA98F1CA587117 /* TEGNAL/Presentation/Video/VideoRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Video/VideoRootView.swift; sourceTree = SOURCE_ROOT; };
 		A2800DB359E46B9C0C3DB476 /* TEGNAL/Presentation/Video/VideoTagsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Video/VideoTagsView.swift; sourceTree = SOURCE_ROOT; };
@@ -932,9 +938,12 @@
 				05D7AAC84AAA98F1CA587117 /* TEGNAL/Presentation/Video/VideoRootView.swift */,
 				06C74A98B0AA2CD2E1E5DB10 /* TEGNAL/Presentation/Video/VideoFeed.swift */,
 				68913F6D2A2974A485B57F1D /* TEGNAL/Presentation/Video/VideoKit.swift */,
+				C5F60718293A4B5C6D7E8F90 /* TEGNAL/Presentation/Video/VideoSignInView.swift */,
 				39E5039F93DCABDB22708B9F /* TEGNAL/Core/Video/VideoPlayback.swift */,
 				7E3B36AFEF810619E0E6206B /* TEGNAL/Core/Video/VideoThumbnailCache.swift */,
 				DF44DBD35E77C5D0F41F5CAE /* TEGNAL/Core/Video/VideoStore.swift */,
+				A3D4E5F60718293A4B5C6D7E /* TEGNAL/Core/Video/VideoAccount.swift */,
+				E1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoDownloads.swift */,
 				05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/PornhubParser.swift */,
 				CE6530FA4186F7CDDB68A71D /* TEGNAL/Core/Video/PornhubClient.swift */,
 				558D818EF1B098D5D99F3D3F /* TEGNAL/Core/Video/VideoModels.swift */,
@@ -1443,9 +1452,12 @@
 				27804FA2CF353636E5F5CF13 /* TEGNAL/Presentation/Video/VideoRootView.swift in Sources */,
 				7CA8946836619FCEB3821A73 /* TEGNAL/Presentation/Video/VideoFeed.swift in Sources */,
 				20311F14A7740A5F9D26AF7D /* TEGNAL/Presentation/Video/VideoKit.swift in Sources */,
+				B4E5F60718293A4B5C6D7E8F /* TEGNAL/Presentation/Video/VideoSignInView.swift in Sources */,
 				D417FD6A5669F708083ADDD9 /* TEGNAL/Core/Video/VideoPlayback.swift in Sources */,
 				F1CE9D9A86841077886C1C87 /* TEGNAL/Core/Video/VideoThumbnailCache.swift in Sources */,
 				0FC1D25B89391F792E341067 /* TEGNAL/Core/Video/VideoStore.swift in Sources */,
+				F2C3D4E5F60718293A4B5C6D /* TEGNAL/Core/Video/VideoAccount.swift in Sources */,
+				D0A1B2C3D4E5F60718293A4B /* TEGNAL/Core/Video/VideoDownloads.swift in Sources */,
 				AD3EC34FCAF73012A768E341 /* TEGNAL/Core/Video/PornhubParser.swift in Sources */,
 				C20991255B4AA837E0340E87 /* TEGNAL/Core/Video/PornhubClient.swift in Sources */,
 				26E9CE920AC1482CBCFC80C3 /* TEGNAL/Core/Video/VideoModels.swift in Sources */,
