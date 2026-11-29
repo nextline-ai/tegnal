@@ -1414,6 +1414,235 @@ void main() {
 
   // MARK: Pictures and Markdown (§7.5, §7.7)
 
+  group('Compaction (§12)', () {
+    ChatMessage m(ChatRole role, String text) => ChatMessage(role: role, text: text);
+    List<String> texts(Object? messages) => [for (final message in messages as List) (message as Map)['text'] as String];
+
+    test('the done event carries the compaction hint', () {
+      expect(
+        ChatEvent.from(const ChatSSEEvent('done', '{"stop":"end_turn","cost":3,"compact":{"keep":12}}')),
+        const ChatDoneEvent(stop: 'end_turn', cost: 3, compact: 12),
+      );
+      expect(ChatEvent.from(const ChatSSEEvent('done', '{"stop":"end_turn","compact":{"keep":"x"}}')), const ChatDoneEvent(stop: 'end_turn'));
+      expect(ChatEvent.from(const ChatSSEEvent('done', '{"compact":{"keep":0}}')), const ChatDoneEvent());
+    });
+
+    test('the plan keeps the newest half, starting on the user\'s text', () {
+      final messages = [
+        m(ChatRole.assistant, 'opening'),
+        m(ChatRole.user, 'u1'),
+        m(ChatRole.assistant, 'a1'),
+        m(ChatRole.user, 'u2'),
+        m(ChatRole.assistant, 'a2'),
+        m(ChatRole.user, 'u3'),
+        m(ChatRole.assistant, 'a3'),
+      ];
+      final plan = ChatStore.compactionPlan(messages, keep: 3);
+      expect(plan?.folded.map((x) => x.text), ['opening', 'u1', 'a1'], reason: 'Keeping 3 would start on a2: the cut moves back to u2');
+      expect(plan?.through, messages[2].id);
+      expect(ChatStore.compactionPlan(messages, after: messages[2].id, keep: 2)?.folded.map((x) => x.text), ['u2', 'a2']);
+      expect(ChatStore.compactionPlan(messages, after: messages[4].id, keep: 2), isNull);
+      expect(ChatStore.compactionPlan(messages, keep: 7), isNull);
+      final quiet = [
+        m(ChatRole.user, 'u1'),
+        m(ChatRole.assistant, 'a1'),
+        ChatMessage(role: ChatRole.user, text: '', results: ['completed']),
+        m(ChatRole.assistant, 'a2'),
+        m(ChatRole.user, 'u3'),
+      ];
+      expect(ChatStore.compactionPlan(quiet, keep: 3)?.folded.map((x) => x.text), [
+        'u1',
+        'a1',
+        '',
+        'a2',
+      ], reason: 'No user text before u3: the cut moves forward');
+    });
+
+    test('an answer over the window compacts once, and later requests carry the summary', () async {
+      final (store, transport, _, disk) = makeStore();
+      final bodies = <Map<String, Object?>>[];
+      final compactions = <Map<String, Object?>>[];
+      transport.sse = (request) {
+        final body = _body(request);
+        bodies.add(body);
+        final hint = (body['messages'] as List).length > 4 ? ',"compact":{"keep":2}' : '';
+        return (200, ['event: text\ndata: {"delta":"a${bodies.length}"}\n\nevent: done\ndata: {"stop":"end_turn","cost":3$hint}\n\n']);
+      };
+      transport.respond = (request) {
+        expect(request.url.path, '/v1/compact');
+        compactions.add(_body(request));
+        return (200, '{"summary":{"text":"summary ${compactions.length}"},"cost":2,"credits":{"weekly":100,"weeklyLeft":50,"bonus":0}}');
+      };
+      final thread = store.newThread('croquis-coach');
+      for (final word in ['u1', 'u2', 'u3']) {
+        store.send(word, thread: thread);
+        await store.idle();
+      }
+      expect(compactions, hasLength(1));
+      expect(texts(compactions.first['messages']), ['u1', 'a1', 'u2', 'a2']);
+      expect(compactions.first.containsKey('summary'), isFalse);
+      expect(store.summaryOf(thread)?.text, 'summary 1');
+      expect(store.summaryOf(thread)?.through, store.messages(thread)[3].id);
+      expect(store.credits?.weeklyLeft, 50);
+      expect(store.messages(thread).map((x) => x.text), ['u1', 'a1', 'u2', 'a2', 'u3', 'a3'], reason: 'The transcript is unchanged');
+      store.send('u4', thread: thread);
+      await store.idle();
+      expect((bodies.last['summary'] as Map)['text'], 'summary 1');
+      expect(texts(bodies.last['messages']), ['u3', 'a3', 'u4']);
+      expect(compactions, hasLength(1));
+      // Kept on disk with the thread; an older index without the field still reads.
+      expect(disk.threads().firstWhere((t) => t.id == thread).summary?.text, 'summary 1');
+      expect(ChatThread.parse({'id': store.newThread('cafe-haru'), 'bot': 'cafe-haru', 'count': 1})?.summary, isNull);
+    });
+
+    test('a second compaction folds the earlier summary in', () async {
+      final (store, transport, _, _) = makeStore();
+      final compactions = <Map<String, Object?>>[];
+      transport.sse = (request) {
+        final count = (_body(request)['messages'] as List).length;
+        return (200, ['event: text\ndata: {"delta":"ok"}\n\nevent: done\ndata: {"stop":"end_turn"${count > 4 ? ',"compact":{"keep":2}' : ''}}\n\n']);
+      };
+      transport.respond = (request) {
+        compactions.add(_body(request));
+        return (200, '{"summary":{"text":"s${compactions.length}"}}');
+      };
+      final thread = store.newThread('croquis-coach');
+      for (var i = 1; i <= 5; i++) {
+        store.send('u$i', thread: thread);
+        await store.idle();
+      }
+      expect(compactions, hasLength(2));
+      expect((compactions[1]['summary'] as Map)['text'], 's1');
+      expect(texts(compactions[1]['messages']), ['u3', 'ok', 'u4', 'ok']);
+      expect(store.summaryOf(thread)?.text, 's2');
+    });
+
+    test('a failed compaction is quiet and tried again at the next hint', () async {
+      final (store, transport, _, _) = makeStore();
+      var calls = 0;
+      transport.sse = (_) => (200, ['event: done\ndata: {"stop":"end_turn","compact":{"keep":1}}\n\n']);
+      transport.respond = (_) {
+        calls += 1;
+        return (429, '{"error":"credits"}');
+      };
+      final thread = store.newThread('croquis-coach');
+      store.send('u1', thread: thread);
+      await store.idle();
+      expect(calls, 0, reason: 'One message: nothing to fold yet');
+      store.send('u2', thread: thread);
+      await store.idle();
+      expect(calls, 1);
+      expect(store.summaryOf(thread), isNull);
+      expect(store.failure(thread), isNull, reason: 'Never shown to the user');
+      store.send('u3', thread: thread);
+      await store.idle();
+      expect(calls, 2, reason: 'Once per hint, not in a loop');
+    });
+
+    test('a summary is dropped when folded history changes and kept when the latest answer is regenerated', () async {
+      final (store, transport, _, _) = makeStore();
+      transport.sse = (_) =>
+          (200, ['event: text\ndata: {"delta":"answer"}\n\nevent: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\nevent: done\ndata: {}\n\n']);
+      final thread = store.newThread('croquis-coach');
+      for (final word in ['u1', 'u2', 'u3']) {
+        store.send(word, thread: thread);
+        await store.idle();
+      }
+      store.keepSummary(
+        ChatSummary(text: 's', through: store.messages(thread)[1].id),
+        thread: thread,
+      );
+      expect(store.summaryOf(thread), isNotNull);
+      store.regenerate(thread);
+      await store.idle();
+      expect(store.summaryOf(thread)?.text, 's', reason: 'Regenerating the latest answer keeps it');
+      final folded = store.messages(thread)[1];
+      store.finishExercise(const ChatExerciseOutcome(completed: true, seconds: 5, goal: 300), tool: folded.tools[0].id, message: folded.id, thread: thread);
+      await store.idle();
+      expect(store.summaryOf(thread), isNull, reason: 'The folded part changed');
+      expect(store.thread(thread)?.summary, isNull);
+      expect(store.summaryOf(store.newThread('croquis-coach')), isNull);
+    });
+
+    test('a result arriving after the conversation moved on is kept only if it still matches', () async {
+      final (store, transport, _, _) = makeStore();
+      transport.sse = (_) => (200, ['event: text\ndata: {"delta":"answer"}\n\nevent: done\ndata: {}\n\n']);
+      final thread = store.newThread('croquis-coach');
+      for (final word in ['u1', 'u2', 'u3']) {
+        store.send(word, thread: thread);
+        await store.idle();
+      }
+      final messages = store.messages(thread);
+      store.keepSummary(
+        ChatSummary(text: 'first', through: messages[1].id),
+        thread: thread,
+      );
+      store.keepSummary(
+        ChatSummary(text: 'late', through: messages[3].id),
+        thread: thread,
+      );
+      expect(store.summaryOf(thread)?.text, 'first');
+      final current = store.summaryOf(thread);
+      store.keepSummary(
+        const ChatSummary(text: 'gone', through: 'nope'),
+        over: current,
+        thread: thread,
+      );
+      expect(store.summaryOf(thread)?.text, 'first');
+      store.keepSummary(
+        ChatSummary(text: 'second', through: messages[3].id),
+        over: current,
+        thread: thread,
+      );
+      expect(store.summaryOf(thread)?.text, 'second');
+      expect(ChatStore.sent(store.messages(thread), store.summaryOf(thread)).history.map((x) => x.text), ['u3', 'answer']);
+    });
+
+    test('the compact request is shaped like chat and size-checked', () {
+      final folded = [
+        m(ChatRole.user, 'hi'),
+        ChatMessage(
+          role: ChatRole.assistant,
+          text: 'hello {{user}}',
+          tools: [
+            ChatToolCall(
+              name: 'choices',
+              input: {
+                'options': ['a'],
+              },
+            ),
+          ],
+        ),
+      ];
+      final request = ChatCompactRequest.make(bot: 'b', locale: 'ko', user: ' 민수 ', summary: 'before', folded: folded)!;
+      final body = jsonDecode(utf8.decode(request.encode())) as Map<String, Object?>;
+      expect(body['user'], '민수');
+      expect((body['summary'] as Map)['text'], 'before');
+      expect(((body['messages'] as List).last as Map)['text'], 'hello 민수');
+      expect(ChatCompactRequest.make(bot: 'b', locale: 'ko', folded: const []), isNull);
+      expect(ChatCompactRequest.make(bot: 'b', locale: 'ko', folded: List.filled(8, m(ChatRole.assistant, 'x' * 10000))), isNull);
+      expect(ChatWireRequest.make(bot: 'b', locale: 'ko', summary: 's', history: [m(ChatRole.user, 'hi')])?.toJson()['summary'], {'text': 's'});
+      expect(ChatWireRequest.make(bot: 'b', locale: 'ko', summary: '  ', history: [m(ChatRole.user, 'hi')])?.toJson().containsKey('summary'), isFalse);
+    });
+
+    test('the fixture server hints past its window and answers /v1/compact', () async {
+      final transport = ChatFixtureTransport(cannedEverything: true)..pace = Duration.zero;
+      final store = ChatStore(
+        client: ChatClient(base: Uri.parse('https://chat.test'), transport: transport),
+        credentials: MemoryChatCredentials(token: 'fixture-token'),
+        disk: ChatDisk(Directory('${temporary.path}/Fixture'))..saveState(ChatDiskState()..noticeAccepted = true),
+        locale: () => 'ko',
+      );
+      final thread = store.newThread('cafe-haru');
+      for (var i = 0; i < 5; i++) {
+        store.send('hello $i', thread: thread);
+        await store.idle();
+      }
+      expect(transport.device.compactions, 1);
+      expect(store.summaryOf(thread)?.text, startsWith('Fixture summary #1'));
+    });
+  });
+
   group('Pictures and Markdown', () {
     test('image tags become pictures and unfinished ones hide', () {
       bool known(String name) => const ['smile', '라테'].contains(name);

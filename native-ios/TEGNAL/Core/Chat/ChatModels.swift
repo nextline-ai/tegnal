@@ -499,6 +499,16 @@ struct ChatMessage: Codable, Equatable, Identifiable, Sendable {
     var refused: Bool { stop == "refusal" }
 }
 
+/// §12: what the server folded of a conversation, kept with it on this device. `through` is the id of the last message folded
+/// into `text`; the messages after it are sent as they are, and the summary goes with them. The transcript is unchanged.
+struct ChatSummary: Codable, Equatable, Sendable {
+    var text: String
+    var through: UUID
+
+    /// The longest text the server takes back (characters).
+    static let maximumText = 6000
+}
+
 // MARK: - The request (§3.1)
 
 struct ChatWireRequest: Encodable, Equatable, Sendable {
@@ -520,7 +530,11 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
     var effort: String?
     /// §11.2: what this app can do now (`["videos"]`), or nil (left out of the body).
     var supports: [String]?
+    /// §12: the summary of the messages before these, or nil (left out of the body).
+    var summary: Summary?
     var messages: [Message]
+
+    struct Summary: Encodable, Equatable, Sendable { var text: String }
 
     static let maximumBytes = 64 * 1024
     static let maximumUserText = 2000
@@ -531,18 +545,11 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
     /// in front while nothing after it had to be dropped. Assistant text has `{{user}}` filled in. Nil when nothing can
     /// be sent.
     static func make(bot: String, locale: String, start: String? = nil, user: String? = nil, model: String? = nil, effort: String? = nil,
-                     supports: [String] = [], history: [ChatMessage]) -> ChatWireRequest? {
+                     supports: [String] = [], summary: String? = nil, history: [ChatMessage]) -> ChatWireRequest? {
         let supports = supports.isEmpty ? nil : supports
-        let user = user.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatUserName.maximumLength)) }.flatMap { $0.isEmpty ? nil : $0 }
-        let all = history.map { message -> Message in
-            switch message.role {
-            case .assistant:
-                return Message(role: .assistant, text: ChatUserName.apply(message.text, name: user),
-                               tools: message.tools.isEmpty ? nil : message.tools.map { Tool(name: $0.name, input: $0.input) })
-            case .user:
-                return Message(role: .user, text: String(message.text.prefix(maximumUserText)), results: message.results.map { $0.map { String($0.prefix(maximumResultText)) } })
-            }
-        }
+        let user = userName(user)
+        let summary = summary.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Summary(text: String($0.prefix(ChatSummary.maximumText))) }
+        let all = history.map { wire($0, user: user) }
         guard all.last?.role == .user else { return nil }
         let opening = history.first.flatMap { $0.role == .assistant && $0.start != nil ? all[0] : nil }
         func fits(_ request: ChatWireRequest) -> Bool { ((try? JSONEncoder().encode(request))?.count ?? .max) <= maximumBytes }
@@ -553,15 +560,51 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
             guard first < all.count else { break }
             var messages = Array(all[first...])
             if first == 1, let opening {
-                let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, messages: [opening] + messages)
+                let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, summary: summary, messages: [opening] + messages)
                 if fits(request) { return request }
             }
             messages[0].results = nil
-            let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, messages: messages)
+            let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, summary: summary, messages: messages)
             if fits(request) { return request }
             first += 1
         }
         return nil
+    }
+
+    /// The name as the server takes it: trimmed, at most 40 characters, nil when empty.
+    static func userName(_ name: String?) -> String? {
+        name.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatUserName.maximumLength)) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// One stored message as the server takes it: assistant text with `{{user}}` filled in, user text and results cut to size.
+    static func wire(_ message: ChatMessage, user: String?) -> Message {
+        switch message.role {
+        case .assistant:
+            return Message(role: .assistant, text: ChatUserName.apply(message.text, name: user),
+                           tools: message.tools.isEmpty ? nil : message.tools.map { Tool(name: $0.name, input: $0.input) })
+        case .user:
+            return Message(role: .user, text: String(message.text.prefix(maximumUserText)), results: message.results.map { $0.map { String($0.prefix(maximumResultText)) } })
+        }
+    }
+}
+
+/// §12 `POST /v1/compact`: the earlier summary (if any) and the messages to fold into a new one.
+struct ChatCompactRequest: Encodable, Equatable, Sendable {
+    var bot: String
+    var locale: String
+    var user: String?
+    var summary: ChatWireRequest.Summary?
+    var messages: [ChatWireRequest.Message]
+
+    /// Nil when there is nothing to fold or the body would be too large (the conversation then just goes on trimmed).
+    static func make(bot: String, locale: String, user: String?, summary: String?, folded: [ChatMessage]) -> ChatCompactRequest? {
+        guard !folded.isEmpty else { return nil }
+        let user = ChatWireRequest.userName(user)
+        let request = ChatCompactRequest(bot: bot, locale: locale, user: user,
+                                         summary: summary.map { ChatWireRequest.Summary(text: String($0.prefix(ChatSummary.maximumText))) },
+                                         messages: folded.map { ChatWireRequest.wire($0, user: user) })
+        guard ((try? JSONEncoder().encode(request))?.count ?? .max) <= ChatWireRequest.maximumBytes else { return nil }
+        return request
     }
 }
 
@@ -570,8 +613,9 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
 enum ChatEvent: Equatable, Sendable {
     case text(String)
     case tool(name: String, input: ChatJSON)
-    /// `cost`: the credits this answer took; `credits`: what is left after it (§9.1).
-    case done(stop: String?, cost: Int?, credits: ChatCredits?)
+    /// `cost`: the credits this answer took; `credits`: what is left after it (§9.1). `compact`: §12, the request was longer
+    /// than the bot's window: fold all but this many of the newest messages into the summary.
+    case done(stop: String?, cost: Int?, credits: ChatCredits?, compact: Int? = nil)
     case error(String)
 
     /// Nil for an event this app does not know, or one whose data is not shaped as expected: it is skipped.
@@ -588,17 +632,19 @@ enum ChatEvent: Equatable, Sendable {
             self = .tool(name: body.name, input: body.input)
         case "done":
             struct Body: Decodable {
-                var stop: String?; var cost: Int?; var credits: ChatCredits?
+                struct Compact: Decodable { var keep: Int }
+                var stop: String?; var cost: Int?; var credits: ChatCredits?; var compact: Int?
                 init(from decoder: Decoder) throws {
                     let c = try decoder.container(keyedBy: CodingKeys.self)
                     stop = try? c.decodeIfPresent(String.self, forKey: .stop)
                     cost = (try? c.decodeIfPresent(Int.self, forKey: .cost)).flatMap { $0 }.map { max(0, $0) }
                     credits = try? c.decodeIfPresent(ChatCredits.self, forKey: .credits)
+                    compact = (try? c.decodeIfPresent(Compact.self, forKey: .compact)).flatMap { $0 }.map(\.keep).flatMap { $0 >= 1 ? $0 : nil }
                 }
-                enum CodingKeys: String, CodingKey { case stop, cost, credits }
+                enum CodingKeys: String, CodingKey { case stop, cost, credits, compact }
             }
             let body = try? JSONDecoder().decode(Body.self, from: data)
-            self = .done(stop: body?.stop, cost: body?.cost, credits: body?.credits)
+            self = .done(stop: body?.stop, cost: body?.cost, credits: body?.credits, compact: body?.compact)
         case "error":
             struct Body: Decodable { var error: String }
             self = .error((try? JSONDecoder().decode(Body.self, from: data))?.error ?? "upstream")

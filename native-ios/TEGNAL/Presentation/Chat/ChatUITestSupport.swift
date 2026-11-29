@@ -109,6 +109,8 @@ struct ChatFixtureTransport: ChatTransport {
         var bonusExpires: Date?
         var coupons: Set<String> = []
         var access = "code"
+        /// §12: summaries made (`/v1/compact` calls answered).
+        var compactions = 0
         var unlocked: Bool { !tier.isEmpty }
         func setTier(_ label: String, weekly: Int) {
             let used = self.weekly - weeklyLeft
@@ -134,6 +136,9 @@ struct ChatFixtureTransport: ChatTransport {
     var cannedEverything: Bool
     let device = Device()
     private let network = URLSessionChatTransport()
+
+    /// §12: the fixture server's window for every bot. A longer request gets the hint to keep the newest half.
+    static let window = 8
 
     /// Estimated credits per message, by model and reasoning (§9.1), as the fixture's server would report them.
     static let costs: [String: [String: Int]] = [
@@ -261,6 +266,15 @@ struct ChatFixtureTransport: ChatTransport {
             return (Data(body.utf8), Self.response(request, 200))
         }
         if path.hasSuffix("/v1/bots") { return (Data(Self.bots(device).utf8), Self.response(request, 200)) }
+        if path.hasSuffix("/v1/compact") {
+            // §12: a canned summary that says what it folded (no model), charged like an answer.
+            struct Body: Decodable { struct Message: Decodable { var role: String }; var summary: [String: String]?; var messages: [Message] }
+            let body = request.httpBody.flatMap { try? JSONDecoder().decode(Body.self, from: $0) }
+            device.compactions += 1
+            device.spend(2)
+            let text = "Fixture summary #\(device.compactions): \(body?.messages.count ?? 0) messages" + (body?.summary == nil ? "" : " and the earlier summary")
+            return (Data(#"{"summary":{"text":"\#(text)"},"cost":2,"credits":\#(device.credits)}"#.utf8), Self.response(request, 200))
+        }
         return (Data(#"{"error":"not_found"}"#.utf8), Self.response(request, 404))
     }
 
@@ -286,11 +300,12 @@ struct ChatFixtureTransport: ChatTransport {
         }
         let cost = max(1, estimate + (body?.messages.count ?? 0) % 7 - 3)
         device.spend(cost)
-        let done = #"{"stop":"end_turn","cost":\#(cost),"credits":\#(device.credits)}"#
+        let hint = (body?.messages.count ?? 0) > Self.window ? #","compact":{"keep":\#(Self.window / 2)}"# : ""
+        let done = #"{"stop":"end_turn","cost":\#(cost),"credits":\#(device.credits)\#(hint)}"#
         if body?.bot == "moon-inn" {
             // The first answer stops at its length limit inside the status window; "이어서" finishes it.
             let continuing = body?.messages.last?.text == "이어서"
-            let cut = #"{"stop":"max_tokens","cost":\#(cost),"credits":\#(device.credits)}"#
+            let cut = #"{"stop":"max_tokens","cost":\#(cost),"credits":\#(device.credits)\#(hint)}"#
             return (Self.response(request, 200), Self.replay(Self.characterAnswer(Self.novelAnswer(first: !continuing), done: continuing ? done : cut), in: request))
         }
         if body?.bot == "sketch-buddy", !device.unlocked {

@@ -15,6 +15,8 @@ struct ChatThread: Codable, Equatable, Identifiable, Sendable {
     var preview: String
     /// The last line is the user's.
     var previewMine: Bool
+    /// §12: the earlier part of the conversation as the server summarised it, or nil. Older files have none.
+    var summary: ChatSummary?
 
     init(id: UUID = UUID(), bot: String, botName: String? = nil, created: Date = Date(), updated: Date? = nil, count: Int = 0, preview: String = "", previewMine: Bool = false) {
         self.id = id; self.bot = bot; self.botName = botName; self.created = created; self.updated = updated ?? created
@@ -366,6 +368,8 @@ final class ChatStore {
         conversations[id] = messages
         disk.save(messages, thread: id)
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
+        // §12: a summary whose last folded message is gone (deleted, or taken back) no longer matches the conversation.
+        if let summary = threads[index].summary, !messages.contains(where: { $0.id == summary.through }) { threads[index].summary = nil }
         let preview = ChatThread.preview(messages)
         threads[index].count = messages.count
         threads[index].preview = preview.text
@@ -554,6 +558,8 @@ final class ChatStore {
     private func setResult(_ result: String, outcome: ChatExerciseOutcome? = nil, tool toolID: UUID, in messageID: UUID, thread: UUID) {
         var messages = messages(thread)
         guard let m = messages.firstIndex(where: { $0.id == messageID }), let t = messages[m].tools.firstIndex(where: { $0.id == toolID }) else { return }
+        // §12: the folded part changed, so its summary is dropped (the next long answer compacts again).
+        if let through = summary(of: thread)?.through, let last = messages.firstIndex(where: { $0.id == through }), m <= last { dropSummary(thread) }
         messages[m].tools[t].result = String(result.prefix(ChatWireRequest.maximumResultText))
         if let outcome { messages[m].tools[t].outcome = outcome }
         setMessages(messages, thread)
@@ -656,8 +662,10 @@ final class ChatStore {
         let start = bot.flatMap { start(of: $0, in: thread) }?.id
         let user = bot.flatMap { userName(for: $0) }
         let pick: (model: String?, effort: String?) = bot.map(requestChoice) ?? (nil, nil)
+        // §12: with a summary, only the messages after it go, and the summary with them.
+        let sent = Self.sent(messages(thread), summary: summary(of: thread))
         guard let request = ChatWireRequest.make(bot: botID, locale: locale(), start: start, user: user, model: pick.model, effort: pick.effort,
-                                                 supports: supports(), history: messages(thread)) else {
+                                                 supports: supports(), summary: sent.summary?.text, history: sent.history) else {
             failures[thread] = .request; return
         }
         failures[thread] = nil
@@ -667,16 +675,18 @@ final class ChatStore {
         task = Task { [weak self] in
             var failure: ChatError?
             var cancelled = false
+            var keep: Int?
             do {
                 for try await event in client.chat(token: token, request: request) {
                     guard let self else { return }
                     switch event {
                     case .text(let delta): self.streaming?.text += delta
                     case .tool(let name, let input): self.streaming?.tools.append(ChatToolCall(name: name, input: input))
-                    case .done(let stop, let cost, let credits):
+                    case .done(let stop, let cost, let credits, let compact):
                         self.streaming?.stop = stop
                         self.streaming?.cost = cost
                         if let credits { self.credits = credits }
+                        keep = compact
                     case .error: break
                     }
                 }
@@ -687,7 +697,82 @@ final class ChatStore {
                 failure = error as? ChatError ?? .upstream
             }
             self?.finishStream(thread, failure: failure, cancelled: cancelled)
+            // §12: the server said the request was longer than the bot's window: fold the older part once, in the background.
+            if failure == nil, !cancelled, let keep { self?.compact(thread, keep: keep) }
         }
+    }
+
+    // MARK: Compaction (§12)
+
+    /// Conversations whose summary is being made.
+    @ObservationIgnored private(set) var compacting: Set<UUID> = []
+
+    /// The conversation's summary while it still matches (its last folded message is there), else nil.
+    func summary(of thread: UUID) -> ChatSummary? {
+        guard let summary = self.thread(thread)?.summary, messages(thread).contains(where: { $0.id == summary.through }) else { return nil }
+        return summary
+    }
+
+    private func dropSummary(_ thread: UUID) {
+        guard let index = threads.firstIndex(where: { $0.id == thread }), threads[index].summary != nil else { return }
+        threads[index].summary = nil
+        disk.save(threads)
+    }
+
+    /// What a request carries: with a summary that still matches, the messages after its last folded one; else all of them.
+    static func sent(_ messages: [ChatMessage], summary: ChatSummary?) -> (summary: ChatSummary?, history: [ChatMessage]) {
+        guard let summary, let last = messages.firstIndex(where: { $0.id == summary.through }) else { return (nil, messages) }
+        return (summary, Array(messages[(last + 1)...]))
+    }
+
+    /// What to fold: the messages after the current summary (all of them without one) except the newest `keep`, cut so the
+    /// kept part starts on a user message with text (more are kept rather than fewer; fewer only when no such message is
+    /// there). Nil when nothing would be folded.
+    static func compactionPlan(_ messages: [ChatMessage], after through: UUID?, keep: Int) -> (folded: [ChatMessage], through: UUID)? {
+        let start = through.flatMap { id in messages.firstIndex { $0.id == id }.map { $0 + 1 } } ?? 0
+        let cut = messages.count - max(1, keep)
+        guard cut > start else { return nil }
+        func opensTurn(_ i: Int) -> Bool { messages[i].role == .user && !messages[i].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var first = cut
+        while first > start && !opensTurn(first) { first -= 1 }
+        if first <= start {
+            first = cut
+            while first < messages.count && !opensTurn(first) { first += 1 }
+            guard first < messages.count else { return nil }
+        }
+        return (Array(messages[start..<first]), messages[first - 1].id)
+    }
+
+    /// Folds the older part into a new summary with `/v1/compact`. Quiet: any failure leaves things as they were (the next
+    /// long answer tries again); the user may keep talking meanwhile, and the result is kept only if it still matches.
+    func compact(_ thread: UUID, keep: Int) {
+        guard !compacting.contains(thread), let botID = botID(of: thread), let token = credentials.token else { return }
+        let base = summary(of: thread)
+        guard let plan = Self.compactionPlan(messages(thread), after: base?.through, keep: keep) else { return }
+        let user = bot(botID).flatMap { userName(for: $0) }
+        guard let request = ChatCompactRequest.make(bot: botID, locale: locale(), user: user, summary: base?.text, folded: plan.folded) else { return }
+        compacting.insert(thread)
+        let client = client
+        Task { [weak self] in
+            let result = try? await client.compact(token: token, request: request)
+            guard let self else { return }
+            self.compacting.remove(thread)
+            guard let result else { return }
+            if let credits = result.credits { self.credits = credits }
+            self.keepSummary(ChatSummary(text: result.text, through: plan.through), over: base, thread: thread)
+        }
+    }
+
+    /// Stores a new summary unless the conversation moved on in a way that makes it wrong: its last folded message is gone,
+    /// or the summary it was built on is not the current one any more.
+    func keepSummary(_ summary: ChatSummary, over base: ChatSummary?, thread: UUID) {
+        guard let index = threads.firstIndex(where: { $0.id == thread }), self.summary(of: thread) == base,
+              messages(thread).contains(where: { $0.id == summary.through }) else { return }
+        threads[index].summary = summary
+        disk.save(threads)
+        #if DEBUG
+        print("chat: compacted thread \(thread.uuidString.prefix(8)) through message \(summary.through.uuidString.prefix(8))")
+        #endif
     }
 
     private func finishStream(_ thread: UUID, failure: ChatError?, cancelled: Bool) {

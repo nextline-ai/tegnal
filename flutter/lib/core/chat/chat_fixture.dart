@@ -164,6 +164,9 @@ class ChatFixtureDevice {
   DateTime? bonusExpires;
   final coupons = <String>{};
   String access = 'code';
+
+  /// §12: summaries made (`/v1/compact` calls answered).
+  int compactions = 0;
   bool get unlocked => tier.isNotEmpty;
 
   void setTier(String label, {required int weekly}) {
@@ -206,6 +209,9 @@ class ChatFixtureTransport implements ChatTransport {
 
   /// Time between pieces, so streaming shows; tests make it zero.
   Duration pace = const Duration(milliseconds: 25);
+
+  /// §12: the fixture server's window for every bot. A longer request gets the hint to keep the newest half.
+  static const window = 8;
 
   /// Estimated credits per message, by model and reasoning (§9.1), as the fixture's server would report them.
   static const costs = {
@@ -334,6 +340,16 @@ $characters,$novel${device.unlocked ? tester : ''}
       );
     }
     if (path.endsWith('/v1/bots')) return (200, utf8.encode(bots(device)));
+    if (path.endsWith('/v1/compact')) {
+      // §12: a canned summary that says what it folded (no model), charged like an answer.
+      final body = jsonDecode(utf8.decode(request.body ?? const [])) as Map<String, Object?>;
+      device
+        ..compactions += 1
+        ..spend(2);
+      final folded = (body['messages'] as List?)?.length ?? 0;
+      final text = 'Fixture summary #${device.compactions}: $folded messages${body['summary'] == null ? '' : ' and the earlier summary'}';
+      return (200, utf8.encode('{"summary":{"text":${jsonEncode(text)}},"cost":2,"credits":${device.credits}}'));
+    }
     return (404, utf8.encode('{"error":"not_found"}'));
   }
 
@@ -355,11 +371,12 @@ $characters,$novel${device.unlocked ? tester : ''}
     if (device.weeklyLeft + device.bonus < estimate) return (429, Stream<List<int>>.value(utf8.encode('{"error":"credits"}')));
     final cost = math.max(1, estimate + messages.length % 7 - 3);
     device.spend(cost);
-    final done = '{"stop":"end_turn","cost":$cost,"credits":${device.credits}}';
+    final hint = messages.length > window ? ',"compact":{"keep":${window ~/ 2}}' : '';
+    final done = '{"stop":"end_turn","cost":$cost,"credits":${device.credits}$hint}';
     if (bot == 'moon-inn') {
       // The first answer stops at its length limit inside the status window; "이어서" finishes it.
       final continuing = last['text'] == '이어서';
-      final cut = '{"stop":"max_tokens","cost":$cost,"credits":${device.credits}}';
+      final cut = '{"stop":"max_tokens","cost":$cost,"credits":${device.credits}$hint}';
       return (200, _replay(characterAnswer(novelAnswer(first: !continuing), done: continuing ? done : cut), size: 19, delay: 400));
     }
     if (bot == 'sketch-buddy' && !device.unlocked) {

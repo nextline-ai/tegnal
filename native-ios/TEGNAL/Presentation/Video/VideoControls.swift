@@ -74,16 +74,46 @@ private struct VideoHeatShape: Shape {
     }
 }
 
-/// The seek bar: what is played and loaded, the most-watched hills above it, the uploader's marks on it,
-/// and under a finger the picture of where it would go.
+/// How the seek bar holds on to a Most Replayed moment (2026-11-30, owner): a finger that comes within `enter` points of a
+/// peak's mark, not moving fast, lands exactly on it; it lets go once the finger is more than `leave` points away, so a
+/// spot just beside a peak can still be reached by coming at it from the other side. Distances are on screen, not in time.
+enum VideoSnap {
+    static let enter: CGFloat = 8
+    static let leave: CGFloat = 14
+    /// Points per second; faster than this the finger is travelling, not looking for a moment.
+    static let maxSpeed: CGFloat = 700
+
+    /// The peak (an index into `peaks`, their x positions in points) the finger at `x` is held on, given the one it was held
+    /// on (`current`) and how fast it moves.
+    static func resolve(x: CGFloat, peaks: [CGFloat], current: Int?, speed: CGFloat) -> Int? {
+        if let current, peaks.indices.contains(current), abs(x - peaks[current]) <= leave { return current }
+        guard abs(speed) <= maxSpeed else { return nil }
+        let nearest = peaks.indices.min { abs(x - peaks[$0]) < abs(x - peaks[$1]) }
+        guard let nearest, abs(x - peaks[nearest]) <= enter else { return nil }
+        return nearest
+    }
+}
+
+/// The seek bar: what is played and loaded, the most-watched hills above it (full screen only), the uploader's marks and
+/// the Most Replayed marks on it, and under a finger the picture of where it would go.
 struct VideoScrubber: View {
     /// The moment under the finger while it is down; the controls show its picture.
     @Binding var scrub: Double?
     var showsHeat = true
+    /// The Most Replayed moments to mark, in seconds; the player's own when left out.
+    var moments: [Double]?
     private var playback: VideoPlayback { .shared }
+    /// The moments that fall inside the playing video (a site's heat may run past a stream that ends sooner).
+    private var peaks: [Double] {
+        let duration = clock.duration
+        return (moments ?? playback.peaks).filter { $0 >= 0 && (duration <= 0 || $0 <= duration) }
+    }
     private var clock: VideoClock { playback.clock }
     @State private var lastSeek = Date.distantPast
     @State private var notch = 0
+    /// The Most Replayed moment the finger is held on, and a count that goes up each time it catches one (for the tap felt).
+    @State private var snapped: Int?
+    @State private var caught = 0
 
     var body: some View {
         GeometryReader { proxy in
@@ -116,6 +146,16 @@ struct VideoScrubber: View {
                 }
                 .frame(height: track)
                 .padding(.bottom, 13 - track / 2)
+                // The Most Replayed moments: a small dot on the bar at each, the one the finger holds a little larger.
+                ForEach(Array(peaks.enumerated()), id: \.offset) { index, peak in
+                    let side: CGFloat = snapped == index ? 8 : 5
+                    Circle().fill(.white).frame(width: side, height: side)
+                        .overlay { Circle().strokeBorder(.black.opacity(0.35), lineWidth: 1) }
+                        .offset(x: width * CGFloat(min(1, max(0, peak / duration))) - side / 2)
+                        .padding(.bottom, 13 - side / 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 Circle().fill(.white)
                     .frame(width: dragging ? 20 : 13, height: dragging ? 20 : 13)
                     .shadow(color: .black.opacity(0.4), radius: 3)
@@ -126,7 +166,13 @@ struct VideoScrubber: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    let target = Double(min(1, max(0, value.location.x / max(1, width)))) * duration
+                    let x = min(width, max(0, value.location.x))
+                    let peaks = self.peaks
+                    let marks = peaks.map { width * CGFloat(min(1, max(0, $0 / duration))) }
+                    let held = VideoSnap.resolve(x: x, peaks: marks, current: snapped, speed: value.velocity.width)
+                    if let held, held != snapped { caught += 1 }
+                    snapped = held
+                    let target = held.map { peaks[$0] } ?? Double(x / max(1, width)) * duration
                     playback.isScrubbing = true
                     scrub = target
                     notch = mark(at: target)
@@ -136,12 +182,15 @@ struct VideoScrubber: View {
                 .onEnded { _ in
                     if let scrub { playback.seek(to: scrub) }
                     scrub = nil
+                    snapped = nil
                     playback.isScrubbing = false
                 })
             .animation(.snappy(duration: 0.18), value: dragging)
         }
-        .frame(height: 52)
+        // Without the hills (the inline player) the bar needs only its own touch band, so the row above it sits lower.
+        .frame(height: showsHeat ? 52 : 34)
         .sensoryFeedback(.selection, trigger: notch)
+        .sensoryFeedback(.impact(weight: .light), trigger: caught)
         .accessibilityElement()
         .accessibilityLabel(L10n.text("Position"))
         .accessibilityValue(L10n.text("%1$@ of %2$@", VideoFormat.duration(Int(clock.time)), VideoFormat.duration(Int(clock.duration))))
@@ -151,11 +200,10 @@ struct VideoScrubber: View {
         .accessibilityIdentifier("video.scrubber")
     }
 
-    /// Which marked stretch a moment falls in, so a finger feels each mark it crosses.
+    /// Which of the uploader's marked stretches a moment falls in, so a finger feels each mark it crosses. (A Most Replayed
+    /// moment is felt when the bar catches it.)
     private func mark(at seconds: Double) -> Int {
-        let chapters = (playback.detail?.chapters ?? []).filter { Double($0.start) <= seconds }.count
-        let peaks = playback.peaks.filter { $0 <= seconds }.count
-        return chapters * 100 + peaks
+        (playback.detail?.chapters ?? []).filter { Double($0.start) <= seconds }.count
     }
 }
 
@@ -510,11 +558,23 @@ struct VideoControls: View {
         .padding(.horizontal, 6).padding(.top, 2)
     }
 
-    /// Three controls, no more: everything else is a gesture or the menu.
+    /// A round button over the picture: a larger glyph on a soft disc (the end card's material), 44 points to touch.
+    private func roundIcon(_ name: String) -> some View {
+        Image(systemName: name).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: 40, height: 40)
+            .background(.white.opacity(0.18), in: Circle())
+            .frame(width: 44, height: 44).contentShape(Circle())
+    }
+
+    /// Three controls, no more: the previous video, play or pause, the next video (2026-11-30, owner: skipping is a double tap
+    /// on either side). A side with nowhere to go is dimmed and does nothing.
     private var transport: some View {
         HStack(spacing: 44) {
-            Button { skip(-VideoPreferences.skipSeconds); show() } label: { icon("gobackward.\(VideoPreferences.skipSeconds)", size: 28) }
-                .accessibilityLabel(L10n.text("Skip Back"))
+            Button { playback.playPrevious(); show() } label: { icon("backward.end.fill", size: 26) }
+                .disabled(playback.trail.isEmpty)
+                .opacity(playback.trail.isEmpty ? 0.35 : 1)
+                .accessibilityLabel(L10n.text("Previous Video"))
+                .accessibilityIdentifier("video.previous")
             Button { playback.togglePlay() } label: {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 38, weight: .bold)).foregroundStyle(.white)
@@ -524,8 +584,11 @@ struct VideoControls: View {
             .opacity(playback.phase == .loading ? 0 : 1)
             .accessibilityLabel(L10n.text(playback.isPlaying ? "Pause" : "video.play"))
             .accessibilityIdentifier("video.playPause")
-            Button { skip(VideoPreferences.skipSeconds); show() } label: { icon("goforward.\(VideoPreferences.skipSeconds)", size: 28) }
-                .accessibilityLabel(L10n.text("Skip Forward"))
+            Button { playback.playNext(); show() } label: { icon("forward.end.fill", size: 26) }
+                .disabled(playback.upNext == nil)
+                .opacity(playback.upNext == nil ? 0.35 : 1)
+                .accessibilityLabel(L10n.text("Next Video"))
+                .accessibilityIdentifier("video.next")
         }
         .shadow(color: .black.opacity(0.35), radius: 8)
         .buttonStyle(VideoPressStyle(scale: 0.88))
@@ -540,15 +603,18 @@ struct VideoControls: View {
                         .padding(.horizontal, 5).padding(.vertical, 2).background(VideoStyle.accent, in: RoundedRectangle(cornerRadius: 4))
                 }
                 Spacer()
-                Button { playback.isMuted.toggle(); show() } label: { icon(playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", size: 16) }
+                Button { playback.isMuted.toggle(); show() } label: { roundIcon(playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill") }
                     .accessibilityLabel(L10n.text(playback.isMuted ? "Turn Sound On" : "Turn Sound Off"))
                     .accessibilityIdentifier("video.mute")
-                Button(action: toggleImmersive) { icon(immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", size: 16) }
+                Button(action: toggleImmersive) { roundIcon(immersive ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") }
                     .accessibilityLabel(L10n.text(immersive ? "Exit Full Screen" : "Full Screen"))
                     .accessibilityIdentifier("video.fullScreen")
             }
-            .frame(height: 36)
-            VideoScrubber(scrub: $scrub).padding(.horizontal, 14)
+            .buttonStyle(VideoPressStyle(scale: 0.9))
+            .padding(.trailing, 6)
+            .frame(height: 44)
+            // The inline player draws no hills (2026-11-30, owner), so its bar is shorter and this row sits just above it.
+            VideoScrubber(scrub: $scrub, showsHeat: immersive).padding(.horizontal, 14)
                 .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in hideTask?.cancel() }.onEnded { _ in scheduleHide() })
         }
         .padding(.horizontal, 2).padding(.bottom, immersive ? 6 : 0)
