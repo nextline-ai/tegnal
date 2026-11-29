@@ -1121,3 +1121,51 @@ private actor AutocompleteBooruSource: BooruProviding {
     func poolPosts(server: BooruServer, poolID: Int64, page: Int) async throws -> BooruBatch { .init(posts: [], hasMore: false) }
     func notes(server: BooruServer, postID: Int64) async throws -> [BooruNote] { [] }
 }
+
+/// Explore's page jump in image mode.
+extension BooruTests {
+    /// Each server is asked for the page alone, with the page parameter its own pager sends.
+    func testPageJumpUsesEachServersOwnPageParameter() {
+        func value(_ engine: BooruEngine, _ name: String, page: Int) -> String? {
+            BooruClient.postsParameters(engine: engine, query: "scenery", page: page).values.first { $0.0 == name }?.1
+        }
+        XCTAssertEqual(value(.danbooru, "page", page: 4), "5")
+        XCTAssertEqual(value(.moebooru, "page", page: 4), "5")
+        XCTAssertEqual(value(.gelbooru, "pid", page: 4), "4")
+        XCTAssertEqual(BooruClient.publicOffset(engine: .oldGelbooru, page: 4), 80, "Public listing pages count works: 20 a page")
+        XCTAssertEqual(BooruClient.publicOffset(engine: .gelbooru, page: 4), 168, "42 a page")
+        XCTAssertEqual(PageJump.booru(engines: [.gelbooru, .danbooru], pool: false), .numbered(lastPage: 1000), "Danbooru lists no further than page 1,000")
+        XCTAssertEqual(PageJump.booru(engines: [.moebooru], pool: false), .numbered(lastPage: nil))
+        XCTAssertEqual(PageJump.booru(engines: [.danbooru], pool: true), .unavailable, "A pool's pages start where the page before says")
+    }
+
+    @MainActor func testPageJumpAsksEveryChosenServerForThatPageOnce() async {
+        let source = PageRecordingBooruSource(), loader = BooruFeedLoader()
+        let servers = Array(BooruServer.presets.prefix(2))
+        await loader.load(servers: servers, source: source, query: "", reset: true, startPage: 7)
+        var pages = await source.pages
+        XCTAssertEqual(pages.sorted { $0.server < $1.server }.map(\.page), [6, 6], "One request a server, for page 7")
+        XCTAssertEqual(loader.firstPage, 7)
+        XCTAssertEqual(loader.lastLoadedPage, 7)
+        await loader.load(servers: servers, source: source, query: "", reset: false)
+        pages = await source.pages
+        XCTAssertEqual(pages.suffix(2).map(\.page), [7, 7], "Scrolling on reads page 8")
+        XCTAssertEqual(loader.lastLoadedPage, 8)
+        await loader.load(servers: servers, source: source, query: "", reset: true)
+        pages = await source.pages
+        XCTAssertEqual(pages.suffix(2).map(\.page), [0, 0])
+        XCTAssertEqual(loader.firstPage, 1)
+    }
+}
+
+private actor PageRecordingBooruSource: BooruProviding {
+    private(set) var pages: [(server: String, page: Int)] = []
+    func posts(server: BooruServer, query: String, page: Int) async throws -> BooruBatch {
+        pages.append((server.id, page))
+        return .init(posts: (0..<40).map { BooruFixtureSource.post(Int64(page * 40 + $0 + 1), server: server) }, hasMore: true)
+    }
+    func suggestions(server: BooruServer, token: String) async throws -> [BooruTag] { [] }
+    func pools(server: BooruServer, query: String, page: Int) async throws -> [BooruPool] { [] }
+    func poolPosts(server: BooruServer, poolID: Int64, page: Int) async throws -> BooruBatch { .init(posts: [], hasMore: false) }
+    func notes(server: BooruServer, postID: Int64) async throws -> [BooruNote] { [] }
+}

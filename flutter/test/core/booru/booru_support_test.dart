@@ -22,6 +22,7 @@ import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/booru/booru_support.dart';
 import 'package:tegnal/core/booru/booru_thumbnail_disk_cache.dart';
 import 'package:tegnal/core/content/content_errors.dart';
+import 'package:tegnal/core/content/gallery_content.dart' show PageJump;
 import 'package:tegnal/core/content/site_account.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/taste/taste_models.dart';
@@ -787,6 +788,58 @@ void main() {
       expect(BooruMediaType.sniff(await BooruFixtureMedia.thumbnail()), 'png');
     });
   });
+
+  // Explore's page jump in image mode (BooruTests' page jump tests).
+  group('page jump', () {
+    // testPageJumpUsesEachServersOwnPageParameter.
+    test("uses each server's own page parameter", () {
+      String? value(BooruEngine engine, String name, int page) =>
+          BooruClient.postsParameters(engine, 'scenery', page).values.where((item) => item.$1 == name).lastOrNull?.$2;
+      expect(value(BooruEngine.danbooru, 'page', 4), '5');
+      expect(value(BooruEngine.moebooru, 'page', 4), '5');
+      expect(value(BooruEngine.gelbooru, 'pid', 4), '4');
+      expect(BooruClient.publicOffset(BooruEngine.oldGelbooru, 4), 80, reason: 'public listing pages count works: 20 a page');
+      expect(BooruClient.publicOffset(BooruEngine.gelbooru, 4), 168, reason: '42 a page');
+      expect(
+        booruPageJump(engines: [BooruEngine.gelbooru, BooruEngine.danbooru], pool: false),
+        const PageJump.numbered(lastPage: 1000),
+        reason: 'Danbooru lists no further than page 1,000',
+      );
+      expect(booruPageJump(engines: [BooruEngine.moebooru], pool: false), const PageJump.numbered());
+      expect(
+        booruPageJump(engines: [BooruEngine.danbooru], pool: true),
+        const PageJump.unavailable(),
+        reason: "a pool's pages start where the page before says",
+      );
+    });
+
+    // testPageJumpAsksEveryChosenServerForThatPageOnce.
+    test('asks every chosen server for that page once', () async {
+      final source = _PageRecordingSource(), loader = BooruFeedLoader();
+      addTearDown(loader.dispose);
+      final servers = [a, b];
+      await loader.load(servers: servers, source: source, query: '', reset: true, startPage: 7);
+      expect([for (final request in source.pages) request.page], [6, 6], reason: 'one request a server, for page 7');
+      expect(loader.firstPage, 7);
+      expect(loader.lastLoadedPage, 7);
+      await loader.load(servers: servers, source: source, query: '', reset: false);
+      expect([for (final request in source.pages.skip(2)) request.page], [7, 7], reason: 'scrolling on reads page 8');
+      expect(loader.lastLoadedPage, 8);
+      await loader.load(servers: servers, source: source, query: '', reset: true);
+      expect([for (final request in source.pages.skip(4)) request.page], [0, 0]);
+      expect(loader.firstPage, 1);
+    });
+  });
+}
+
+class _PageRecordingSource extends _EmptySource {
+  final pages = <({String server, int page})>[];
+
+  @override
+  Future<BooruBatch> posts(BooruServer server, String query, int page) async {
+    pages.add((server: server.id, page: page));
+    return BooruBatch(posts: [for (var index = 0; index < 40; index++) BooruFixtureSource.post(page * 40 + index + 1, server)], hasMore: true);
+  }
 }
 
 class _Secrets implements SecretStore {

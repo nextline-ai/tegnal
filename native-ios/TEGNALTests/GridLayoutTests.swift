@@ -689,12 +689,32 @@ final class GridLayoutTests: XCTestCase {
         }
     }
 
-    @MainActor func testFolderPreviewHeightGrowsWithWidth() throws {
+    /// Saved's folder tiles are squares in every mode, their names inside the square.
+    @MainActor func testFolderTilesAreSquareAtEveryWidth() throws {
         let folder = try XCTUnwrap(try AppDatabase.inMemory().listFolders().first)
         let host = UIHostingController(rootView: FolderBentoCardView(folder: folder))
-        let small = host.sizeThatFits(in: CGSize(width: 180, height: 2000))
-        let large = host.sizeThatFits(in: CGSize(width: 360, height: 2000))
-        XCTAssertEqual(large.height - small.height, (360 - 180) / 1.25, accuracy: 2)
+        for width: CGFloat in [120, 180, 240, 360] {
+            let size = host.sizeThatFits(in: CGSize(width: width, height: 2000))
+            XCTAssertEqual(size.height, width, accuracy: 1, "width \(width)")
+        }
+        // Image and video folders are drawn by the same frame.
+        let video = UIHostingController(rootView: VideoFolderCard(title: "Travel", color: 0xFF34C759, items: [], count: 0))
+        XCTAssertEqual(video.sizeThatFits(in: CGSize(width: 200, height: 2000)).height, 200, accuracy: 1)
+    }
+
+    /// The folder grid sets the size of everything else on Saved (the strip of videos left part-way
+    /// takes the tile's width), and keeps the iPad rule: wider tiles, not more phone-sized ones.
+    func testSavedGridGeometrySetsTheTileForEverythingOnTheTab() {
+        let phone = ArtworkGridGeometry.folders(width: 402, chosen: 0, regular: false, accessibility: false, removesPadding: false)
+        XCTAssertEqual(phone.count, 2)
+        XCTAssertEqual(phone.folderTile.width, phone.folderTile.height)
+        XCTAssertEqual(phone.folderTile.width, phone.cellWidth)
+        let pad = ArtworkGridGeometry.folders(width: 1032, chosen: 0, regular: true, accessibility: false, removesPadding: false)
+        XCTAssertGreaterThanOrEqual(pad.cellWidth, 240, "iPad folders keep their 240 pt minimum")
+        XCTAssertEqual(pad.count, 3)
+        XCTAssertEqual(pad.folderTile.width, pad.folderTile.height)
+        let large = ArtworkGridGeometry.folders(width: 402, chosen: 3, regular: false, accessibility: true, removesPadding: false)
+        XCTAssertEqual(large.count, 1, "Accessibility sizes show one tile a row")
     }
 
     @MainActor func testAutomaticPersistsAndModesKeepIndependentChoices() throws {

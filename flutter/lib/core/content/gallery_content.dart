@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -9,6 +10,7 @@ import '../support/l10n.dart';
 import '../support/swift_json.dart';
 import 'content_errors.dart';
 import 'content_url.dart';
+import 'document_catalog_source.dart';
 import 'gallery_id_parser.dart';
 import 'keyed_catalog_source.dart';
 import 'manga_urls.dart';
@@ -553,12 +555,92 @@ abstract final class TagBrowsing {
 }
 
 class GalleryBatch {
-  const GalleryBatch({required this.ids, required this.hasMore});
+  const GalleryBatch({required this.ids, required this.hasMore, this.total});
   final List<int> ids;
   final bool hasMore;
 
+  /// How many works the whole list holds, when the website says.
+  final int? total;
+
   @override
   String toString() => 'GalleryBatch($ids, hasMore: $hasMore)';
+}
+
+/// Whether Explore can go straight to a page of a list, decided by how the website itself pages it.
+/// A jump costs at most the one request the website's own "page N" link makes, and never reads the
+/// pages before it; a website that pages by a cursor offers nothing beyond scrolling on.
+class PageJump {
+  /// The website numbers this list's pages. [lastPage] is set when it says how many there are or
+  /// how far it lets anyone go.
+  const PageJump.numbered({this.lastPage}) : isAvailable = true;
+
+  /// Paged by a cursor, merged from several lists, or one page only.
+  const PageJump.unavailable() : isAvailable = false, lastPage = null;
+
+  final bool isAvailable;
+  final int? lastPage;
+
+  /// The page to go to for one asked for: within the list's pages, or null when it has none to jump to.
+  int? page(int requested) {
+    if (!isAvailable) return null;
+    final page = math.max(1, requested);
+    final last = lastPage;
+    return last == null ? page : math.min(page, last);
+  }
+
+  /// The same list with what is known of its length: the lower of the two limits.
+  PageJump limited({required int? total, required int pageSize}) {
+    if (!isAvailable || total == null) return this;
+    final last = lastPageOf(total: total, pageSize: pageSize);
+    final current = lastPage;
+    return PageJump.numbered(lastPage: current == null ? last : math.min(current, last));
+  }
+
+  /// Where page [page] starts in a list of [pageSize] a page.
+  static int offset({required int page, required int pageSize}) => math.max(0, page - 1) * math.max(1, pageSize);
+
+  /// The page the item at [offset] is on.
+  static int pageAt({required int offset, required int pageSize}) => math.max(0, offset) ~/ math.max(1, pageSize) + 1;
+
+  static int lastPageOf({required int total, required int pageSize}) {
+    final size = math.max(1, pageSize);
+    return math.max(1, (total + size - 1) ~/ size);
+  }
+
+  /// Comics, by the kind of website (known from its structure, never its name):
+  /// - indexed catalogs read a byte range of their list file, one request for any page, as their
+  ///   pager does; a search is worked out once and its pages are slices of it. Their merge of a
+  ///   language with visual collections in every language reads several lists from the start, so
+  ///   it has no jump.
+  /// - document catalogs take a starting offset in their list request, up to 5,000; the merge of
+  ///   two lanes, as above, has none.
+  /// - keyed catalogs page by a cursor (the last work shown), so a page number cannot be reached
+  ///   without reading every page before it: no jump.
+  static PageJump comics({required MangaBackend backend, required GalleryQuery query, required int pageSize}) {
+    final merges = query.language != 'all' && query.allowsLanguageExceptions;
+    switch (backend) {
+      case MangaBackend.keyed:
+        return const PageJump.unavailable();
+      case MangaBackend.document:
+        return merges
+            ? const PageJump.unavailable()
+            : PageJump.numbered(
+                lastPage: pageAt(offset: DocumentCatalogSource.maximumOffset, pageSize: pageSize),
+              );
+      case MangaBackend.indexed:
+        final mergesIndex = merges && query.sort == GallerySort.latest && query.artist == null && query.text.trim().isEmpty;
+        return mergesIndex ? const PageJump.unavailable() : const PageJump.numbered();
+    }
+  }
+
+  @override
+  bool operator ==(Object other) => other is PageJump && other.isAvailable == isAvailable && other.lastPage == lastPage;
+
+  @override
+  int get hashCode => Object.hash(isAvailable, lastPage);
+
+  @override
+  String toString() => isAvailable ? 'PageJump.numbered(lastPage: $lastPage)' : 'PageJump.unavailable()';
 }
 
 /// What the explore, detail and reader screens read works from.
@@ -573,6 +655,9 @@ abstract class ContentProviding {
   Future<Uint8List> image(GalleryPage page, {required int galleryID, required bool thumbnail});
   NativeGallery? cachedGallery(int id) => null;
   NativeGallery? cachedPreview(int id) => cachedGallery(id);
+
+  /// Whether this list can go straight to a page; see [PageJump].
+  Future<PageJump> pageJump(GalleryQuery query, {required int pageSize}) async => const PageJump.unavailable();
 }
 
 sealed class ContentRoute {

@@ -965,7 +965,8 @@ final class NativeContentUITests: XCTestCase {
         app.launch()
         let jump = element(app, "works.jump")
         XCTAssertTrue(jump.waitForExistence(timeout: 10))
-        XCTAssertLessThanOrEqual(element(app, "works.add").frame.midX - jump.frame.midX, 44)
+        // The site menu, which also adds a work by number, ends the bar right after Quick Jump.
+        XCTAssertLessThanOrEqual(element(app, "content.siteMenu").frame.midX - jump.frame.midX, 44)
         jump.tap()
         app.buttons["맨 아래로"].tap()
         let oldest = element(app, "works.card.910000120")
