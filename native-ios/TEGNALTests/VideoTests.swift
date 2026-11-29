@@ -7,7 +7,7 @@ import GRDB
 final class VideoTests: XCTestCase {
     private func store() throws -> VideoStore {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }
         return VideoStore(database: database)
     }
     private func item(_ key: String, duration: Int = 600) -> VideoItem { VideoItem(key: key, title: "Sample \(key)", duration: duration) }
@@ -20,7 +20,7 @@ final class VideoTests: XCTestCase {
 
     func testSavedVideosFoldersAndReload() throws {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }
         let store = VideoStore(database: database)
         let folder = try XCTUnwrap(store.addFolder(" Favorites "))
         XCTAssertEqual(folder.name, "Favorites")
@@ -45,7 +45,7 @@ final class VideoTests: XCTestCase {
 
     func testFoldersKeepColorsOrderAndTheUnfiledFolder() throws {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }
         let store = VideoStore(database: database)
         let first = try XCTUnwrap(store.addFolder("One")), second = try XCTUnwrap(store.addFolder("Two"))
         XCTAssertNotEqual(first.color, second.color, "New folders take colors far apart")
@@ -73,7 +73,7 @@ final class VideoTests: XCTestCase {
 
     func testSavedTagsCategoriesAndSearches() throws {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }
         let store = VideoStore(database: database)
         let tag = VideoTopic(kind: .tag, name: "Harbor"), category = VideoTopic(kind: .category, name: "Scenery", ref: "7")
         XCTAssertTrue(store.toggle(tag)); XCTAssertTrue(store.toggle(category))
@@ -90,7 +90,7 @@ final class VideoTests: XCTestCase {
 
     func testSmartLearnsFromWhatIsWatched() throws {
         let database = try DatabaseQueue()
-        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0) }
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }
         let store = VideoStore(database: database)
         let performer = VideoPerson(kind: .pornstar, slug: "mira", name: "Mira")
         var detail = VideoDetail(item: item("a"))
@@ -381,7 +381,7 @@ final class VideoTests: XCTestCase {
             // A video kept before websites were connected by address: its id named its website.
             let payload = try JSONEncoder().encode(VideoItem(site: "oldname", key: "k1", title: "Old"))
             try db.execute(sql: "INSERT INTO video_saved VALUES ('oldname:k1', ?, 1, '')", arguments: [payload])
-            try VideoStore.migrateSites(db)
+            try VideoStore.migrateSites(db); try VideoStore.migrateFolderSites(db)
         }
         let store = VideoStore(database: database)
         XCTAssertEqual(store.saved.map(\.id), ["tube:k1"], "It is filed under its kind of website")
@@ -403,6 +403,48 @@ final class VideoTests: XCTestCase {
         XCTAssertFalse(TubeParser.isOwn(host: "notsecond.example"))
         store.disconnect(second)
         TubeParser.base = URL(string: "https://www.tube.example")!
+    }
+
+    func testEachWebsiteKeepsItsOwnLibraryAndGlobalFoldersShowUnderAll() throws {
+        let database = try DatabaseQueue()
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }
+        let store = VideoStore(database: database)
+        defer { TubeParser.base = URL(string: "https://www.tube.example")! }
+        // Kept before any website was connected: the first one connected takes it.
+        store.save(item("early"))
+        let first = try XCTUnwrap(store.connect(URL(string: "https://first.example")!, engine: .tube))
+        let trips = try XCTUnwrap(store.addFolder("Trips"))
+        XCTAssertEqual(trips.site, first.id)
+        store.save(item("a"), folderID: trips.id)
+        store.record(item("a"), position: 100, duration: 600)
+        store.enqueue(item("q"))
+        XCTAssertEqual(Set(store.saved.map(\.item.key)), ["early", "a"])
+
+        let second = try XCTUnwrap(store.connect(URL(string: "https://second.example")!, engine: .tube))
+        XCTAssertEqual(store.selectedSite?.id, second.id)
+        XCTAssertTrue(store.saved.isEmpty, "Another website, another library")
+        XCTAssertTrue(store.folders.isEmpty)
+        XCTAssertTrue(store.history.isEmpty)
+        XCTAssertTrue(store.queue.isEmpty)
+        XCTAssertNil(store.popQueue())
+        let other = try XCTUnwrap(store.addFolder("Trips"))
+        XCTAssertNotEqual(other.id, trips.id, "The same name may be used again under another website")
+        store.save(item("b"), folderID: other.id)
+        store.setGlobal(other, true)
+
+        store.select(first)
+        XCTAssertEqual(Set(store.saved.map(\.item.key)), ["early", "a"])
+        XCTAssertEqual(Set(store.folders.map(\.id)), [trips.id, other.id], "A global folder shows under every website")
+        XCTAssertEqual(store.saved(in: other.id).count, 0, "but holds only the chosen website's videos there")
+        XCTAssertEqual(store.queue.map(\.key), ["q"])
+        XCTAssertEqual(store.resumePosition(for: item("a")), 97)
+        store.clearHistory()
+        store.select(second)
+        let reopened = VideoStore(database: database)
+        reopened.select(second)
+        XCTAssertEqual(reopened.saved.map(\.item.key), ["b"])
+        XCTAssertEqual(reopened.folders.map(\.id), [other.id])
+        store.disconnect(first); store.disconnect(second)
     }
 
     func testCardGesturesDefaultToComicsModes() {

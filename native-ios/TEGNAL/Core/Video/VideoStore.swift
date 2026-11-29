@@ -17,6 +17,9 @@ struct VideoFolder: Identifiable, Hashable, Sendable {
     var name: String
     var position: Int
     var color: Int64 = FolderPalette.blue
+    /// The website the folder belongs to; empty for a global one, shown whichever website is chosen.
+    var site = ""
+    var isGlobal: Bool { site.isEmpty }
     var isUnfiled: Bool { id == Self.unfiledID }
     func recolored(_ color: Int64) -> VideoFolder {
         var folder = self
@@ -70,10 +73,24 @@ final class VideoStore {
     private static let searchLimit = 50
 
     @ObservationIgnored private var database: DatabaseQueue?
-    private(set) var saved: [VideoSaved] = []
-    private(set) var folders: [VideoFolder] = []
-    private(set) var history: [VideoWatch] = []
-    private(set) var queue: [VideoItem] = []
+    private(set) var allSaved: [VideoSaved] = []
+    /// What the chosen website's library holds. Each connected website keeps its own saved videos,
+    /// folders, history and Up Next, as each image server keeps its own; folders made global show
+    /// under every one.
+    var saved: [VideoSaved] { allSaved.filter { inScope($0.item) } }
+    var folders: [VideoFolder] { allFolders.filter { $0.site.isEmpty || sites.isEmpty || $0.site == selectedSite?.id } }
+    var history: [VideoWatch] { allHistory.filter { inScope($0.item) } }
+    var queue: [VideoItem] { allQueue.filter(inScope) }
+    func inScope(_ item: VideoItem) -> Bool { item.origin == nil || sites.isEmpty || item.origin == selectedSite?.id }
+    /// Marks a video as the chosen website's, when it enters the library.
+    func stamped(_ item: VideoItem) -> VideoItem {
+        var item = item
+        if item.origin == nil { item.origin = selectedSite?.id }
+        return item
+    }
+    private(set) var allFolders: [VideoFolder] = []
+    private(set) var allHistory: [VideoWatch] = []
+    private(set) var allQueue: [VideoItem] = []
     private(set) var follows: [VideoPerson] = []
     private(set) var searches: [String] = []
     private(set) var topics: [VideoTopic] = []
@@ -109,6 +126,11 @@ final class VideoStore {
         }
     }
 
+    /// Each website keeps its own folders, as each image server does; the ones made before stay global.
+    nonisolated static func migrateFolderSites(_ db: Database) throws {
+        try db.execute(sql: "ALTER TABLE video_folders ADD COLUMN site TEXT NOT NULL DEFAULT ''")
+    }
+
     /// Folder colors, the Tags tab's saved names, and what Smart learns from.
     nonisolated static func migrateLibrary(_ db: Database) throws {
         try db.execute(sql: """
@@ -133,13 +155,14 @@ final class VideoStore {
         guard let database else { return }
         let decoder = JSONDecoder()
         try? database.read { db in
-            saved = try Row.fetchAll(db, sql: "SELECT payload, saved_at, folder_id FROM video_saved ORDER BY saved_at DESC").compactMap { row in
+            allSaved = try Row.fetchAll(db, sql: "SELECT payload, saved_at, folder_id FROM video_saved ORDER BY saved_at DESC").compactMap { row in
                 (try? decoder.decode(VideoItem.self, from: row["payload"] as Data)).map {
                     VideoSaved(item: $0, savedAt: Date(timeIntervalSince1970: row["saved_at"]), folderID: row["folder_id"])
                 }
             }
-            folders = try Row.fetchAll(db, sql: "SELECT id, name, position, color FROM video_folders ORDER BY position, name").map {
-                VideoFolder(id: $0["id"], name: $0["name"], position: $0["position"], color: $0["color"])
+            let folderSites = try db.columns(in: "video_folders").contains { $0.name == "site" }
+            allFolders = try Row.fetchAll(db, sql: "SELECT * FROM video_folders ORDER BY position, name").map {
+                VideoFolder(id: $0["id"], name: $0["name"], position: $0["position"], color: $0["color"], site: folderSites ? $0["site"] : "")
             }
             topics = try Row.fetchAll(db, sql: "SELECT payload FROM video_topics ORDER BY position").compactMap {
                 try? decoder.decode(VideoTopic.self, from: $0["payload"] as Data)
@@ -151,12 +174,12 @@ final class VideoStore {
                 try? decoder.decode(VideoSite.self, from: $0["payload"] as Data)
             } : []
             unfiledColor = try Int64.fetchOne(db, sql: "SELECT CAST(value AS INTEGER) FROM video_settings WHERE key = 'unfiledColor'") ?? FolderPalette.blue
-            history = try Row.fetchAll(db, sql: "SELECT payload, watched_at, position, duration FROM video_history ORDER BY watched_at DESC").compactMap { row in
+            allHistory = try Row.fetchAll(db, sql: "SELECT payload, watched_at, position, duration FROM video_history ORDER BY watched_at DESC").compactMap { row in
                 (try? decoder.decode(VideoItem.self, from: row["payload"] as Data)).map {
                     VideoWatch(item: $0, watchedAt: Date(timeIntervalSince1970: row["watched_at"]), position: row["position"], duration: row["duration"])
                 }
             }
-            queue = try Row.fetchAll(db, sql: "SELECT payload FROM video_queue ORDER BY position").compactMap {
+            allQueue = try Row.fetchAll(db, sql: "SELECT payload FROM video_queue ORDER BY position").compactMap {
                 try? decoder.decode(VideoItem.self, from: $0["payload"] as Data)
             }
             follows = try Row.fetchAll(db, sql: "SELECT payload FROM video_follows ORDER BY followed_at DESC").compactMap {
@@ -166,9 +189,9 @@ final class VideoStore {
         }
         // A video's kind of website is one this version reads; anything older is the first kind.
         func settle(_ item: inout VideoItem) { if VideoEngine(rawValue: item.site) == nil { item.site = VideoEngine.tube.rawValue } }
-        for index in saved.indices { settle(&saved[index].item) }
-        for index in history.indices { settle(&history[index].item) }
-        for index in queue.indices { settle(&queue[index]) }
+        for index in allSaved.indices { settle(&allSaved[index].item) }
+        for index in allHistory.indices { settle(&allHistory[index].item) }
+        for index in allQueue.indices { settle(&allQueue[index]) }
         index()
         applySelectedSite()
     }
@@ -188,11 +211,34 @@ final class VideoStore {
         guard let home = VideoSite.home(url) else { return nil }
         if let existing = sites.first(where: { $0.baseURL == home }) { select(existing); return existing }
         let site = VideoSite(id: UUID().uuidString, name: name.isEmpty ? VideoSite.domain(of: home) : name, baseURL: home, engine: engine)
+        if sites.isEmpty { adopt(into: site) }
         sites.append(site)
         let position = sites.count - 1
         write { try $0.execute(sql: "INSERT OR REPLACE INTO video_sites VALUES (?, ?, ?)", arguments: [site.id, Self.payload(site), position]) }
         select(site)
         return site
+    }
+
+    /// A site's name as the app shows it.
+    func rename(_ site: VideoSite, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = sites.firstIndex(where: { $0.id == site.id }), sites[index].name != name else { return }
+        sites[index].name = name
+        let changed = sites[index]
+        write { try $0.execute(sql: "UPDATE video_sites SET payload = ? WHERE id = ?", arguments: [Self.payload(changed), changed.id]) }
+    }
+
+    /// The first website connected takes what the library already held: it all came from there.
+    private func adopt(into site: VideoSite) {
+        for index in allSaved.indices where allSaved[index].item.origin == nil { allSaved[index].item.origin = site.id }
+        for index in allHistory.indices where allHistory[index].item.origin == nil { allHistory[index].item.origin = site.id }
+        for index in allQueue.indices where allQueue[index].origin == nil { allQueue[index].origin = site.id }
+        let saved = allSaved.map { ($0.id, Self.payload($0.item)) }, history = allHistory.map { ($0.id, Self.payload($0.item)) }
+        write { db in
+            for row in saved { try db.execute(sql: "UPDATE video_saved SET payload = ? WHERE id = ?", arguments: [row.1, row.0]) }
+            for row in history { try db.execute(sql: "UPDATE video_history SET payload = ? WHERE id = ?", arguments: [row.1, row.0]) }
+        }
+        persistQueue()
     }
 
     func select(_ site: VideoSite) {
@@ -209,8 +255,8 @@ final class VideoStore {
     }
 
     private func index() {
-        savedIDs = Set(saved.map(\.id))
-        watchByID = Dictionary(history.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        savedIDs = Set(allSaved.map(\.id))
+        watchByID = Dictionary(allHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func write(_ work: (Database) throws -> Void) {
@@ -222,19 +268,20 @@ final class VideoStore {
     // MARK: Saved
 
     func isSaved(_ item: VideoItem) -> Bool { savedIDs.contains(item.id) }
-    func folderID(of item: VideoItem) -> String? { saved.first { $0.id == item.id }?.folderID }
+    func folderID(of item: VideoItem) -> String? { allSaved.first { $0.id == item.id }?.folderID }
     func saved(in folderID: String?) -> [VideoSaved] { folderID.map { id in saved.filter { $0.folderID == id } } ?? saved }
 
     func save(_ item: VideoItem, folderID: String = "", at date: Date = Date()) {
-        saved.removeAll { $0.id == item.id }
-        saved.insert(VideoSaved(item: item, savedAt: date, folderID: folderID), at: 0)
+        let item = stamped(item)
+        allSaved.removeAll { $0.id == item.id }
+        allSaved.insert(VideoSaved(item: item, savedAt: date, folderID: folderID), at: 0)
         index()
         write { try $0.execute(sql: "INSERT OR REPLACE INTO video_saved VALUES (?, ?, ?, ?)", arguments: [item.id, Self.payload(item), date.timeIntervalSince1970, folderID]) }
         VideoThumbnailCache.shared.keep(item)
     }
 
     func unsave(_ item: VideoItem) {
-        saved.removeAll { $0.id == item.id }
+        allSaved.removeAll { $0.id == item.id }
         index()
         write { try $0.execute(sql: "DELETE FROM video_saved WHERE id = ?", arguments: [item.id]) }
         releasePicture(item)
@@ -247,21 +294,22 @@ final class VideoStore {
     }
 
     func move(_ item: VideoItem, to folderID: String) {
-        guard let index = saved.firstIndex(where: { $0.id == item.id }) else { save(item, folderID: folderID); return }
-        saved[index].folderID = folderID
+        guard let index = allSaved.firstIndex(where: { $0.id == item.id }) else { save(item, folderID: folderID); return }
+        allSaved[index].folderID = folderID
         write { try $0.execute(sql: "UPDATE video_saved SET folder_id = ? WHERE id = ?", arguments: [folderID, item.id]) }
     }
 
     @discardableResult func addFolder(_ name: String) -> VideoFolder? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
+        // A name is taken only within the chosen website's own folders and the global ones.
         if let existing = folders.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return existing }
         // Colors far apart first, as the other libraries hand them out; the unfiled folder holds the first.
         let order = FolderPalette.assignmentOrder
-        let folder = VideoFolder(id: UUID().uuidString, name: name, position: (folders.map(\.position).max() ?? -1) + 1,
-                                 color: order[(folders.count + 1) % order.count])
-        folders.append(folder)
-        write { try $0.execute(sql: "INSERT INTO video_folders(id, name, position, color) VALUES (?, ?, ?, ?)", arguments: [folder.id, folder.name, folder.position, folder.color]) }
+        let folder = VideoFolder(id: UUID().uuidString, name: name, position: (allFolders.map(\.position).max() ?? -1) + 1,
+                                 color: order[(folders.count + 1) % order.count], site: selectedSite?.id ?? "")
+        allFolders.append(folder)
+        write { try $0.execute(sql: "INSERT INTO video_folders(id, name, position, color, site) VALUES (?, ?, ?, ?, ?)", arguments: [folder.id, folder.name, folder.position, folder.color, folder.site]) }
         return folder
     }
 
@@ -276,16 +324,24 @@ final class VideoStore {
             write { try $0.execute(sql: "INSERT OR REPLACE INTO video_settings VALUES ('unfiledColor', ?)", arguments: [String(color)]) }
             return
         }
-        guard let index = folders.firstIndex(where: { $0.id == folder.id }) else { return }
-        folders[index].color = color
+        guard let index = allFolders.firstIndex(where: { $0.id == folder.id }) else { return }
+        allFolders[index].color = color
         write { try $0.execute(sql: "UPDATE video_folders SET color = ? WHERE id = ?", arguments: [color, folder.id]) }
+    }
+
+    /// Makes a folder show under every website, or gives it back to the chosen one.
+    func setGlobal(_ folder: VideoFolder, _ global: Bool) {
+        guard let index = allFolders.firstIndex(where: { $0.id == folder.id }) else { return }
+        let site = global ? "" : (selectedSite?.id ?? "")
+        allFolders[index].site = site
+        write { try $0.execute(sql: "UPDATE video_folders SET site = ? WHERE id = ?", arguments: [site, folder.id]) }
     }
 
     func reorderFolders(_ ids: [String]) {
         let places = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
-        for index in folders.indices { folders[index].position = places[folders[index].id] ?? ids.count + index }
-        folders.sort { $0.position < $1.position }
-        let rows = folders.map { ($0.position, $0.id) }
+        for index in allFolders.indices { allFolders[index].position = places[allFolders[index].id] ?? ids.count + index }
+        allFolders.sort { $0.position < $1.position }
+        let rows = allFolders.map { ($0.position, $0.id) }
         write { db in for row in rows { try db.execute(sql: "UPDATE video_folders SET position = ? WHERE id = ?", arguments: [row.0, row.1]) } }
     }
 
@@ -305,15 +361,15 @@ final class VideoStore {
 
     func rename(_ folder: VideoFolder, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let index = folders.firstIndex(where: { $0.id == folder.id }) else { return }
-        folders[index].name = name
+        guard !name.isEmpty, let index = allFolders.firstIndex(where: { $0.id == folder.id }) else { return }
+        allFolders[index].name = name
         write { try $0.execute(sql: "UPDATE video_folders SET name = ? WHERE id = ?", arguments: [name, folder.id]) }
     }
 
     /// Removes the folder; its videos stay saved, in no folder.
     func remove(_ folder: VideoFolder) {
-        folders.removeAll { $0.id == folder.id }
-        for index in saved.indices where saved[index].folderID == folder.id { saved[index].folderID = "" }
+        allFolders.removeAll { $0.id == folder.id }
+        for index in allSaved.indices where allSaved[index].folderID == folder.id { allSaved[index].folderID = "" }
         write { db in
             try db.execute(sql: "DELETE FROM video_folders WHERE id = ?", arguments: [folder.id])
             try db.execute(sql: "UPDATE video_saved SET folder_id = '' WHERE folder_id = ?", arguments: [folder.id])
@@ -333,11 +389,12 @@ final class VideoStore {
     /// Notes where a video is being watched. Nothing is noted in Incognito Mode.
     func record(_ item: VideoItem, position: Double, duration: Double, at date: Date = Date()) {
         guard !PrivacySettings.isIncognito, position.isFinite, duration.isFinite, duration > 0 else { return }
+        let item = stamped(item)
         let watch = VideoWatch(item: item, watchedAt: date, position: max(0, position), duration: duration)
-        history.removeAll { $0.id == item.id }
-        history.insert(watch, at: 0)
+        allHistory.removeAll { $0.id == item.id }
+        allHistory.insert(watch, at: 0)
         var dropped: [VideoWatch] = []
-        if history.count > Self.historyLimit { dropped = Array(history[Self.historyLimit...]); history.removeLast(history.count - Self.historyLimit) }
+        if allHistory.count > Self.historyLimit { dropped = Array(allHistory[Self.historyLimit...]); allHistory.removeLast(allHistory.count - Self.historyLimit) }
         index()
         write { db in
             try db.execute(sql: "INSERT OR REPLACE INTO video_history VALUES (?, ?, ?, ?, ?)",
@@ -349,18 +406,23 @@ final class VideoStore {
     }
 
     func forget(_ item: VideoItem) {
-        history.removeAll { $0.id == item.id }
+        allHistory.removeAll { $0.id == item.id }
         index()
         write { try $0.execute(sql: "DELETE FROM video_history WHERE id = ?", arguments: [item.id]) }
         releasePicture(item)
     }
 
     func clearHistory() {
+        // The chosen website's history; another website's is its own.
         let old = history
-        history = []
+        allHistory.removeAll { inScope($0.item) }
         interests = []
         index()
-        write { try $0.execute(sql: "DELETE FROM video_history; DELETE FROM video_interests") }
+        let ids = old.map(\.id)
+        write { db in
+            for id in ids { try db.execute(sql: "DELETE FROM video_history WHERE id = ?", arguments: [id]) }
+            try db.execute(sql: "DELETE FROM video_interests")
+        }
         for watch in old { releasePicture(watch.item) }
     }
 
@@ -369,43 +431,48 @@ final class VideoStore {
 
     // MARK: Up Next
 
-    func isQueued(_ item: VideoItem) -> Bool { queue.contains { $0.id == item.id } }
+    func isQueued(_ item: VideoItem) -> Bool { allQueue.contains { $0.id == item.id } }
 
     func enqueue(_ item: VideoItem, next: Bool = false) {
-        queue.removeAll { $0.id == item.id }
-        if next { queue.insert(item, at: 0) } else { queue.append(item) }
+        let item = stamped(item)
+        allQueue.removeAll { $0.id == item.id }
+        if next { allQueue.insert(item, at: 0) } else { allQueue.append(item) }
         persistQueue()
         VideoThumbnailCache.shared.keep(item)
     }
 
     func dequeue(_ item: VideoItem) {
-        queue.removeAll { $0.id == item.id }
+        allQueue.removeAll { $0.id == item.id }
         persistQueue()
         releasePicture(item)
     }
 
     func moveQueue(from source: IndexSet, to destination: Int) {
-        queue.move(fromOffsets: source, toOffset: destination)
+        // Moved within the chosen website's list; the others' videos keep their places after it.
+        var shown = queue
+        shown.move(fromOffsets: source, toOffset: destination)
+        allQueue = shown + allQueue.filter { !inScope($0) }
         persistQueue()
     }
 
     /// Takes the first waiting video off the list, to play it.
     func popQueue() -> VideoItem? {
-        guard !queue.isEmpty else { return nil }
-        let item = queue.removeFirst()
+        // The first waiting video of the chosen website's own list.
+        guard let item = queue.first else { return nil }
+        allQueue.removeAll { $0.id == item.id }
         persistQueue()
         return item
     }
 
     func clearQueue() {
         let old = queue
-        queue = []
+        allQueue.removeAll(where: inScope)
         persistQueue()
         for item in old { releasePicture(item) }
     }
 
     private func persistQueue() {
-        let rows = queue.enumerated().map { ($1.id, Self.payload($1), $0) }
+        let rows = allQueue.enumerated().map { ($1.id, Self.payload($1), $0) }
         write { db in
             try db.execute(sql: "DELETE FROM video_queue")
             for row in rows { try db.execute(sql: "INSERT INTO video_queue VALUES (?, ?, ?)", arguments: [row.0, row.1, row.2]) }
@@ -538,14 +605,14 @@ final class VideoStore {
 
     /// Whether the library shows the video anywhere: saved, watched or waiting.
     func holds(_ item: VideoItem) -> Bool {
-        savedIDs.contains(item.id) || watchByID[item.id] != nil || queue.contains { $0.id == item.id }
+        savedIDs.contains(item.id) || watchByID[item.id] != nil || allQueue.contains { $0.id == item.id }
     }
 
     // MARK: Pictures
 
     /// A kept picture is let go once nothing in the library shows the video any more.
     private func releasePicture(_ item: VideoItem) {
-        guard !savedIDs.contains(item.id), watchByID[item.id] == nil, !queue.contains(where: { $0.id == item.id }) else { return }
+        guard !savedIDs.contains(item.id), watchByID[item.id] == nil, !allQueue.contains(where: { $0.id == item.id }) else { return }
         VideoThumbnailCache.shared.release(item)
     }
 }

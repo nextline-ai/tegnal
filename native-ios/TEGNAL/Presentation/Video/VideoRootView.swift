@@ -103,6 +103,12 @@ struct VideoRootView: View {
                 collections: NavigationStack(path: $router.tags) { tab("Tags") { VideoTagsView() } },
                 settings: NavigationStack {
                     SettingsHome(booru: true) {
+                        // The website comes first, as in the other libraries' settings; each website's sign-in is inside it.
+                        NavigationLink { VideoSitesView() } label: {
+                            LabeledContent { Text(VideoStore.shared.selectedSite?.name ?? "").lineLimit(1) } label: {
+                                Label { Text(L10n.text("Website Connection")) } icon: { SettingsIconTile(symbol: "globe", tint: .blue) }
+                            }
+                        }.accessibilityIdentifier("video.settings.connection")
                         NavigationLink { VideoSettingsView() } label: {
                             Label { Text(L10n.text("Video Playback")) } icon: { SettingsIconTile(symbol: "play.rectangle.fill", tint: .orange) }
                         }.accessibilityIdentifier("video.settingsLink")

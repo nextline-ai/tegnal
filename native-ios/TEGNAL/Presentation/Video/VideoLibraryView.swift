@@ -73,9 +73,9 @@ struct VideoSavedView: View {
                         }
                         .buttonStyle(.plain).accessibilityIdentifier("video.recentFolder")
                     }
-                    if !VideoDownloads.shared.entries.isEmpty {
+                    if !VideoDownloads.shared.shown.isEmpty {
                         NavigationLink(value: VideoRoute.downloads) {
-                            VideoFolderCard(title: L10n.text("video.downloads"), color: RecentFolderStyle.color, items: VideoDownloads.shared.entries.prefix(4).map(\.item), count: VideoDownloads.shared.entries.count)
+                            VideoFolderCard(title: L10n.text("video.downloads"), color: RecentFolderStyle.color, items: VideoDownloads.shared.shown.prefix(4).map(\.item), count: VideoDownloads.shared.shown.count)
                                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain).accessibilityIdentifier("video.downloadsFolder")
@@ -127,7 +127,9 @@ struct VideoSavedView: View {
 
     private func card(_ folder: VideoFolder) -> some View {
         let saved = store.saved(in: folder.id)
-        return VideoFolderCard(title: folder.name, color: folder.color, items: saved.prefix(4).map(\.item), count: saved.count)
+        // The mark shows only where it tells folders apart: with more than one website connected.
+        return VideoFolderCard(title: folder.name, color: folder.color, items: saved.prefix(4).map(\.item), count: saved.count,
+                               isGlobal: folder.isGlobal && !folder.isUnfiled && store.sites.count > 1)
     }
 
     @ViewBuilder private func menu(for folder: VideoFolder) -> some View {
@@ -135,6 +137,9 @@ struct VideoSavedView: View {
         if store.folders.count > 1 { Button(L10n.text("Reorder Folders"), systemImage: "arrow.up.arrow.down") { reordering = true } }
         if !folder.isUnfiled {
             Button(L10n.text("Rename Folder"), systemImage: "pencil") { renaming = folder; renameDraft = folder.name; showRename = true }
+            // As in image mode: a global folder shows whichever website is chosen.
+            Toggle(isOn: Binding(get: { folder.isGlobal }, set: { store.setGlobal(folder, $0) })) { Label(L10n.text("Global Folder"), systemImage: "globe") }
+                .accessibilityIdentifier("video.globalFolder")
             Button(L10n.text("Delete Folder"), systemImage: "trash", role: .destructive) { deleting = folder }
         }
     }
@@ -147,9 +152,10 @@ struct VideoFolderCard: View {
     let color: Int64
     let items: [VideoItem]
     let count: Int
+    var isGlobal = false
     var body: some View {
         let text = FolderBentoFrame<EmptyView>.textColor(color)
-        FolderBentoFrame(color: color, title: title, count: count) { index in
+        FolderBentoFrame(color: color, title: title, count: count, isGlobal: isGlobal) { index in
             text.opacity(0.12).frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if items.indices.contains(index) { VideoThumbnail(item: items[index]) }
@@ -222,7 +228,7 @@ struct VideoFolderContentsView: View {
     private var entries: [Entry] {
         if isDownloads {
             let words = query.lowercased().split(whereSeparator: \.isWhitespace)
-            return downloads.entries.filter { entry in words.allSatisfy { entry.item.title.lowercased().contains($0) } }
+            return downloads.shown.filter { entry in words.allSatisfy { entry.item.title.lowercased().contains($0) } }
                 .map { Entry(item: $0.item, caption: VideoText.state($0, progress: downloads.progress)) }
         }
         if isHistory {
@@ -476,55 +482,11 @@ struct VideoSettingsView: View {
     @SwiftUI.AppStorage("video.download.quality", store: ContentPreferences.defaults) private var downloadQuality = 720
     @SwiftUI.AppStorage("video.download.wifi", store: ContentPreferences.defaults) private var downloadsOnWiFi = true
     @State private var confirmingDeleteDownloads = false
-    @State private var signingIn = false
-    @State private var connecting = false
-    @State private var importing = false
-    @State private var importMessage: String?
-    @State private var disconnecting: VideoSite?
-    @State private var signedIn = VideoAccount.isSignedIn
     @State private var muted = VideoPlayback.shared.isMuted
     @State private var cleared = false
 
     var body: some View {
         Form {
-            Section {
-                ForEach(VideoStore.shared.sites) { site in
-                    Button { VideoStore.shared.select(site) } label: {
-                        HStack {
-                            Label(site.name, systemImage: "server.rack").foregroundStyle(.primary)
-                            Spacer()
-                            if site.id == VideoStore.shared.selectedSite?.id { Image(systemName: "checkmark").font(.subheadline.bold()).foregroundStyle(.tint) }
-                        }
-                    }
-                    .swipeActions { Button(L10n.text("Delete"), role: .destructive) { disconnecting = site } }
-                }
-                Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }.accessibilityIdentifier("video.connectSite")
-            } header: { Text(L10n.text("Website Connection")) } footer: { Text(L10n.text("video.sites.footer")) }
-            Section {
-                if signedIn {
-                    LabeledContent(L10n.text("video.account"), value: L10n.text("video.account.signedIn"))
-                    Button {
-                        importing = true; importMessage = nil
-                        Task {
-                            do {
-                                let result = try await VideoAccountImport.run(folderName: L10n.text("video.account.favoritesFolder"))
-                                importMessage = L10n.text("video.account.imported", String(result.videos), String(result.people))
-                            } catch { importMessage = VideoText.message(error as? VideoError ?? .blocked).detail }
-                            importing = false
-                        }
-                    } label: {
-                        HStack {
-                            Text(L10n.text("video.account.import"))
-                            if importing { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(importing).accessibilityIdentifier("video.account.import")
-                    if let importMessage { Text(importMessage).font(.footnote).foregroundStyle(.secondary) }
-                    Button(L10n.text("Sign Out"), role: .destructive) { VideoAccount.signOut() }.accessibilityIdentifier("video.signOut")
-                } else {
-                    Button(L10n.text("Sign In to Website")) { signingIn = true }.accessibilityIdentifier("video.signInButton")
-                }
-            } header: { Text(L10n.text("video.account")) } footer: { Text(L10n.text("video.account.footer")) }
             Section {
                 Toggle(L10n.text("Start Without Sound"), isOn: $muted)
                     .onChange(of: muted) { _, value in VideoPlayback.shared.isMuted = value }
@@ -581,18 +543,120 @@ struct VideoSettingsView: View {
         .confirmationDialog(L10n.text("video.download.deleteAll"), isPresented: $confirmingDeleteDownloads, titleVisibility: .visible) {
             Button(L10n.text("video.download.deleteAll"), role: .destructive) { VideoDownloads.shared.removeAll() }
         }
-        .appSheet(isPresented: $signingIn) { VideoSignInView { } }
-        .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
-        .confirmationDialog(L10n.text("Delete Server?"), isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }), titleVisibility: .visible) {
-            Button(L10n.text("Delete"), role: .destructive) { if let disconnecting { VideoStore.shared.disconnect(disconnecting) }; disconnecting = nil }
-        } message: { Text(L10n.text("video.sites.deleteNote")) }
-        .onReceive(NotificationCenter.default.publisher(for: VideoAccount.didChange)) { _ in
-            signedIn = VideoAccount.isSignedIn
-            Task { await TubeClient.shared.accountChanged() }
-        }
         .navigationTitle(L10n.text("Video Playback"))
         .navigationBarTitleDisplayMode(.inline)
         .videoMiniClearance()
         .accessibilityIdentifier("video.settings")
+    }
+}
+
+private struct VideoSiteEdit: Identifiable { let site: VideoSite; var id: String { site.id } }
+
+/// The connected video websites, listed as image mode lists its servers: tap to browse one, the
+/// slider opens its own settings (where its sign-in is), swipe to disconnect.
+struct VideoSitesView: View {
+    @State private var editing: VideoSiteEdit?
+    @State private var connecting = false
+    @State private var disconnecting: VideoSite?
+    private var store: VideoStore { .shared }
+    var body: some View {
+        List {
+            Section {
+                ForEach(store.sites) { site in
+                    HStack {
+                        Button { store.select(site) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: site.id == store.selectedSite?.id ? "checkmark.circle.fill" : "circle").foregroundStyle(.tint)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(site.name).foregroundStyle(.primary)
+                                    Text(site.baseURL.host ?? "").font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.buttonStyle(.plain)
+                        Button { editing = .init(site: site) } label: { Image(systemName: "slider.horizontal.3") }
+                            .buttonStyle(.borderless).accessibilityLabel(L10n.text("Edit") + " " + site.name)
+                            .accessibilityIdentifier("video.editSite")
+                    }.padding(.vertical, 4).swipeActions {
+                        Button(L10n.text("Delete"), role: .destructive) { disconnecting = site }
+                    }
+                }
+                Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }.accessibilityIdentifier("video.connectSite")
+            } header: { Text(L10n.text("Servers")) } footer: { Text(L10n.text("video.sites.footer")) }
+        }
+        .navigationTitle(L10n.text("Website Connection")).navigationBarTitleDisplayMode(.inline)
+        .appSheet(item: $editing) { VideoSiteSettingsView(site: $0.site) }
+        .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
+        .confirmationDialog(L10n.text("Delete Server?"), isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }), titleVisibility: .visible) {
+            Button(L10n.text("Delete"), role: .destructive) { if let disconnecting { store.disconnect(disconnecting) }; disconnecting = nil }
+        } message: { Text(L10n.text("video.sites.deleteNote")) }
+        .videoMiniClearance()
+        .accessibilityIdentifier("video.sites")
+    }
+}
+
+/// One video website's own settings: its name and address, and its account, as an image server's
+/// editor and a comics website's page keep theirs.
+struct VideoSiteSettingsView: View {
+    let site: VideoSite
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var signingIn = false
+    @State private var signedIn = false
+    @State private var importing = false
+    @State private var importMessage: String?
+    private var store: VideoStore { .shared }
+    /// The account is the chosen website's; opening another website's settings shows it signed out until it is chosen.
+    private var isChosen: Bool { store.selectedSite?.id == site.id }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent(L10n.text("Website Address"), value: site.baseURL.host ?? "")
+                    LabeledContent(L10n.text("Name")) {
+                        TextField(L10n.text("Name"), text: $name, prompt: Text(site.domain)).multilineTextAlignment(.trailing)
+                            .accessibilityIdentifier("video.siteName")
+                    }
+                }
+                Section {
+                    if signedIn {
+                        LabeledContent(L10n.text("video.account"), value: VideoAccount.name ?? L10n.text("video.account.signedIn"))
+                        Button {
+                            importing = true; importMessage = nil
+                            Task {
+                                do {
+                                    let result = try await VideoAccountImport.run(folderName: L10n.text("video.account.favoritesFolder"))
+                                    importMessage = L10n.text("video.account.imported", String(result.videos), String(result.people))
+                                } catch { importMessage = VideoText.message(error as? VideoError ?? .blocked).detail }
+                                importing = false
+                            }
+                        } label: {
+                            HStack {
+                                Text(L10n.text("video.account.import"))
+                                if importing { Spacer(); ProgressView() }
+                            }
+                        }
+                        .disabled(importing).accessibilityIdentifier("video.account.import")
+                        if let importMessage { Text(importMessage).font(.footnote).foregroundStyle(.secondary) }
+                        Button(L10n.text("Sign Out"), role: .destructive) { VideoAccount.signOut() }.accessibilityIdentifier("video.signOut")
+                    } else {
+                        // Signing in browses this website from then on, since the account is its own.
+                        Button(L10n.text("Sign In to Website")) { store.select(site); signingIn = true }.accessibilityIdentifier("video.signInButton")
+                    }
+                } header: { Text(L10n.text("video.account")) } footer: { Text(L10n.text("video.account.footer")) }
+            }
+            .navigationTitle(site.name).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Save")) { store.rename(site, to: name); dismiss() } }
+            }
+            .appSheet(isPresented: $signingIn) { VideoSignInView { } }
+            .onAppear { name = site.name; signedIn = isChosen && VideoAccount.isSignedIn }
+            .onReceive(NotificationCenter.default.publisher(for: VideoAccount.didChange)) { _ in
+                signedIn = isChosen && VideoAccount.isSignedIn
+                Task { await TubeClient.shared.accountChanged() }
+            }
+        }
+        .accessibilityIdentifier("video.siteSettings")
     }
 }

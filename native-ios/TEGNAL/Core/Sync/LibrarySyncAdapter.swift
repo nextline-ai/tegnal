@@ -88,7 +88,7 @@ struct LibrarySyncAdapter {
         // Video mode: what is saved and where, what was watched and where it was left, Up Next, who is
         // followed, searches and kept tags. What Smart learned stays on the device that learned it.
         "booru.video_saved": ["id", "payload", "saved_at", "folder_id"],
-        "booru.video_folders": ["id", "name", "position", "color"],
+        "booru.video_folders": ["id", "name", "position", "color", "site"],
         "booru.video_history": ["id", "payload", "watched_at", "position", "duration"],
         "booru.video_queue": ["id", "payload", "position"],
         "booru.video_follows": ["id", "payload", "followed_at"],

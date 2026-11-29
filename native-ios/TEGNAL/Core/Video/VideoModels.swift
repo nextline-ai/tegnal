@@ -71,6 +71,9 @@ struct VideoItem: Codable, Hashable, Identifiable, Sendable {
     /// When it was added, as the website writes it ("2 days ago").
     var added: String?
     var isHD = false
+    /// The connected website it was kept from (`VideoSite.id`), set when it enters the library; nil for
+    /// one kept before websites were told apart, which every website's library shows.
+    var origin: String?
     var id: String { "\(site):\(key)" }
 }
 
