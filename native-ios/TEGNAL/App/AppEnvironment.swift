@@ -348,6 +348,10 @@ public final class AppEnvironment: @unchecked Sendable {
     var siteAccountSignedIn = SiteAccount.isSignedIn(host: MangaUrls.configuredHost)
     private var mangaFolderColumns: Int
     private var booruFolderColumns: Int
+    /// Video mode keeps its own density: its cards are wide, where the others' are tall.
+    private var videoColumns: Int
+    private var videoFolderColumns: Int
+    private var videoRemovesGridPadding: Bool
 
     public var appTheme: AppTheme {
         get { mode == .manga ? mangaTheme : booruTheme }
@@ -357,23 +361,23 @@ public final class AppEnvironment: @unchecked Sendable {
         }
     }
 
-    func gridColumns(for mode: AppMode) -> Int { mode == .manga ? mangaColumns : booruColumns }
-    func folderColumns(for mode: AppMode) -> Int { mode == .manga ? mangaFolderColumns : booruFolderColumns }
-    func removesGridPadding(for mode: AppMode) -> Bool { mode == .manga ? mangaRemovesGridPadding : booruRemovesGridPadding }
+    func gridColumns(for mode: AppMode) -> Int { mode == .manga ? mangaColumns : mode == .video ? videoColumns : booruColumns }
+    func folderColumns(for mode: AppMode) -> Int { mode == .manga ? mangaFolderColumns : mode == .video ? videoFolderColumns : booruFolderColumns }
+    func removesGridPadding(for mode: AppMode) -> Bool { mode == .manga ? mangaRemovesGridPadding : mode == .video ? videoRemovesGridPadding : booruRemovesGridPadding }
     var removesGridPadding: Bool {
         get { removesGridPadding(for: mode) }
         set {
-            if mode == .manga { mangaRemovesGridPadding = newValue } else { booruRemovesGridPadding = newValue }
-            browserPreferences.set(newValue, forKey: mode == .manga ? "manga.grid.noPadding" : "booru.grid.noPadding")
+            if mode == .manga { mangaRemovesGridPadding = newValue } else if mode == .video { videoRemovesGridPadding = newValue } else { booruRemovesGridPadding = newValue }
+            browserPreferences.set(newValue, forKey: mode == .manga ? "manga.grid.noPadding" : mode == .video ? "video.grid.noPadding" : "booru.grid.noPadding")
         }
     }
 
     public var gridColumns: Int {
-        get { mode == .manga ? mangaColumns : booruColumns }
+        get { gridColumns(for: mode) }
         set {
             let value = min(5, max(0, newValue))
-            if mode == .manga { mangaColumns = value } else { booruColumns = value }
-            browserPreferences.set(value, forKey: mode == .manga ? "grid_columns" : "booru.grid_columns")
+            if mode == .manga { mangaColumns = value } else if mode == .video { videoColumns = value } else { booruColumns = value }
+            browserPreferences.set(value, forKey: mode == .manga ? "grid_columns" : mode == .video ? "video.grid_columns" : "booru.grid_columns")
         }
     }
 
@@ -396,11 +400,11 @@ public final class AppEnvironment: @unchecked Sendable {
     }
 
     public var folderColumns: Int {
-        get { mode == .manga ? mangaFolderColumns : booruFolderColumns }
+        get { folderColumns(for: mode) }
         set {
             let value = min(5, max(0, newValue))
-            if mode == .manga { mangaFolderColumns = value } else { booruFolderColumns = value }
-            browserPreferences.set(value, forKey: mode == .manga ? "folder_columns" : "booru.folder_columns")
+            if mode == .manga { mangaFolderColumns = value } else if mode == .video { videoFolderColumns = value } else { booruFolderColumns = value }
+            browserPreferences.set(value, forKey: mode == .manga ? "folder_columns" : mode == .video ? "video.folder_columns" : "booru.folder_columns")
         }
     }
 
@@ -754,6 +758,9 @@ public final class AppEnvironment: @unchecked Sendable {
         self.showsMangaCategories = browserPreferences.bool(forKey: "manga.grid.showCategories")
         self.mangaFolderColumns = min(5, max(0, browserPreferences.integer(forKey: "folder_columns")))
         self.booruFolderColumns = min(5, max(0, browserPreferences.integer(forKey: "booru.folder_columns")))
+        self.videoColumns = min(5, max(0, browserPreferences.integer(forKey: "video.grid_columns")))
+        self.videoFolderColumns = min(5, max(0, browserPreferences.integer(forKey: "video.folder_columns")))
+        self.videoRemovesGridPadding = browserPreferences.bool(forKey: "video.grid.noPadding")
         self.allowsMangaLanguageExceptions = browserPreferences.bool(forKey: "manga.languageExceptions")
         self.chosenComicSites = browserPreferences.stringArray(forKey: "manga.exploreSites")
         self.defaultTags = browserPreferences.string(forKey: "manga.defaultTags") ?? ""

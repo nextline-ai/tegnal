@@ -1,0 +1,306 @@
+import XCTest
+import GRDB
+@testable import TEGNAL
+
+/// Video mode's own logic: the library, what to play, the seek bar's pictures and the website client's transport.
+@MainActor
+final class VideoTests: XCTestCase {
+    private func store() throws -> VideoStore {
+        let database = try DatabaseQueue()
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        return VideoStore(database: database)
+    }
+    private func item(_ key: String, duration: Int = 600) -> VideoItem { VideoItem(key: key, title: "Sample \(key)", duration: duration) }
+
+    override func setUp() {
+        super.setUp()
+        ContentPreferences.defaults.removeObject(forKey: PrivacySettings.incognitoKey)
+    }
+
+    func testSavedVideosFoldersAndReload() throws {
+        let database = try DatabaseQueue()
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        let store = VideoStore(database: database)
+        let folder = try XCTUnwrap(store.addFolder(" Favorites "))
+        XCTAssertEqual(folder.name, "Favorites")
+        XCTAssertEqual(store.addFolder("favorites")?.id, folder.id, "A folder of the same name is not made twice")
+        XCTAssertNil(store.addFolder("  "))
+        store.save(item("a"))
+        store.save(item("b"), folderID: folder.id)
+        XCTAssertTrue(store.isSaved(item("a")))
+        XCTAssertEqual(store.saved(in: folder.id).map(\.item.key), ["b"])
+        store.move(item("a"), to: folder.id)
+        XCTAssertEqual(Set(store.saved(in: folder.id).map(\.item.key)), ["a", "b"])
+        XCTAssertFalse(store.toggleSaved(item("a")))
+        XCTAssertFalse(store.isSaved(item("a")))
+
+        let reopened = VideoStore(database: database)
+        XCTAssertEqual(reopened.saved.map(\.item.key), ["b"])
+        XCTAssertEqual(reopened.folders.map(\.name), ["Favorites"])
+        reopened.remove(folder)
+        XCTAssertEqual(reopened.saved.first?.folderID, "", "A removed folder's videos stay saved")
+        XCTAssertEqual(VideoStore(database: database).folders.count, 0)
+    }
+
+    func testFoldersKeepColorsOrderAndTheUnfiledFolder() throws {
+        let database = try DatabaseQueue()
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        let store = VideoStore(database: database)
+        let first = try XCTUnwrap(store.addFolder("One")), second = try XCTUnwrap(store.addFolder("Two"))
+        XCTAssertNotEqual(first.color, second.color, "New folders take colors far apart")
+        XCTAssertNotEqual(first.color, FolderPalette.blue, "The unfiled folder holds the first color")
+        store.save(item("a")); store.save(item("b"), folderID: second.id)
+        let shown = store.shownFolders(unfiledName: "Unfiled")
+        XCTAssertEqual(shown.map(\.name), ["Unfiled", "One", "Two"])
+        XCTAssertTrue(shown[0].isUnfiled)
+        XCTAssertEqual(store.saved(in: shown[0].id).map(\.item.key), ["a"], "The unfiled folder lists videos filed nowhere")
+
+        store.recolor(second, to: FolderPalette.pink)
+        store.recolor(shown[0], to: FolderPalette.gray)
+        store.reorderFolders([second.id, first.id])
+        store.move([item("a")], to: first.id)
+        let reopened = VideoStore(database: database)
+        XCTAssertEqual(reopened.folders.map(\.name), ["Two", "One"])
+        XCTAssertEqual(reopened.folders.first?.color, FolderPalette.pink)
+        XCTAssertEqual(reopened.unfiledColor, FolderPalette.gray)
+        XCTAssertEqual(reopened.saved(in: first.id).map(\.item.key), ["a"])
+        XCTAssertEqual(reopened.saved(in: nil, matching: "sample B").map(\.item.key), ["b"], "Every word must be in the title or the uploader's name")
+        XCTAssertTrue(reopened.saved(in: first.id, matching: "b").isEmpty)
+        reopened.unsave([item("a"), item("b")])
+        XCTAssertTrue(reopened.saved.isEmpty)
+    }
+
+    func testSavedTagsCategoriesAndSearches() throws {
+        let database = try DatabaseQueue()
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        let store = VideoStore(database: database)
+        let tag = VideoTopic(kind: .tag, name: "Harbor"), category = VideoTopic(kind: .category, name: "Scenery", ref: "7")
+        XCTAssertTrue(store.toggle(tag)); XCTAssertTrue(store.toggle(category))
+        XCTAssertTrue(store.toggle(VideoTopic(kind: .tag, name: "rooftop")))
+        XCTAssertTrue(store.isSaved(VideoTopic(kind: .tag, name: "harbor")), "A tag is the same whatever its case")
+        XCTAssertFalse(store.isSaved(VideoTopic(kind: .search, name: "harbor")), "A search of the same words is kept apart")
+        store.moveTopics(.tag, from: IndexSet(integer: 1), to: 0)
+        let reopened = VideoStore(database: database)
+        XCTAssertEqual(reopened.topics(.tag).map(\.name), ["rooftop", "Harbor"])
+        XCTAssertEqual(reopened.topics(.category).first?.ref, "7")
+        XCTAssertFalse(reopened.toggle(tag))
+        XCTAssertEqual(reopened.topics(.tag).map(\.name), ["rooftop"])
+    }
+
+    func testSmartLearnsFromWhatIsWatched() throws {
+        let database = try DatabaseQueue()
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0) }
+        let store = VideoStore(database: database)
+        let performer = VideoPerson(kind: .pornstar, slug: "mira", name: "Mira")
+        var detail = VideoDetail(item: item("a"))
+        detail.performers = [performer]; detail.categories = [VideoCategory(id: "3", name: "Travel")]; detail.tags = ["harbor"]
+        store.learn(from: detail)
+        store.learn(from: detail)
+        XCTAssertEqual(store.interests.first?.name, "Mira", "Who is in a video counts for most")
+        XCTAssertEqual(Set(store.interests.map(\.kind)), [.person, .category, .tag])
+        let person = try XCTUnwrap(store.interests.first)
+        guard case .person(let found)? = VideoSmartView.request(person)?.scope else { return XCTFail("A person's list is asked for by the person") }
+        XCTAssertEqual(found.id, performer.id)
+        let tag = try XCTUnwrap(store.interests.first { $0.kind == .tag })
+        XCTAssertEqual(VideoSmartView.request(tag)?.scope, .search("harbor"))
+
+        XCTAssertEqual(VideoStore(database: database).interests.count, 3)
+        store.remove(tag)
+        XCTAssertEqual(VideoStore(database: database).interests.count, 2)
+        ContentPreferences.defaults.set(true, forKey: PrivacySettings.incognitoKey)
+        defer { ContentPreferences.defaults.removeObject(forKey: PrivacySettings.incognitoKey) }
+        var other = VideoDetail(item: item("b")); other.tags = ["secret"]
+        store.learn(from: other)
+        XCTAssertFalse(store.interests.contains { $0.name == "secret" }, "Nothing is learned in Incognito Mode")
+        store.clearHistory()
+        XCTAssertTrue(store.interests.isEmpty, "Clearing the history forgets what was learned from it")
+    }
+
+    func testVideoGridShowsOneWideCardAcrossAPhone() {
+        // A phone upright: one wide card, where the other libraries show two tall ones.
+        XCTAssertEqual(ArtworkGridGeometry(width: 402, columns: 0, minimum: ArtworkGridGeometry.videoMinimum, removesPadding: false).count, 1)
+        XCTAssertEqual(ArtworkGridGeometry(width: 440, columns: 0, minimum: ArtworkGridGeometry.videoMinimum, removesPadding: false).count, 1)
+        XCTAssertEqual(ArtworkGridGeometry(width: 1032, columns: 0, minimum: ArtworkGridGeometry.videoMinimum, removesPadding: false).count, 3)
+        // A chosen count is a phone's; a wide window keeps it in proportion to its own automatic count.
+        XCTAssertEqual(ArtworkGridGeometry.columns(chosen: 2, width: 402, minimum: ArtworkGridGeometry.videoMinimum, phoneAutomatic: 1), 2)
+        XCTAssertEqual(ArtworkGridGeometry.columns(chosen: 2, width: 1032, minimum: ArtworkGridGeometry.videoMinimum, phoneAutomatic: 1), 6)
+        XCTAssertEqual(ArtworkGridGeometry.columns(chosen: 2, width: 1032), 3, "The other libraries' counts are unchanged")
+    }
+
+    func testCarriedVideoJoinsUpNextOnlyOverThePanel() throws {
+        let store = try store(), carry = VideoCarry()
+        carry.dropZone = CGRect(x: 0, y: 600, width: 400, height: 130)
+        let hold = carry.carry(item("a"))
+        XCTAssertFalse(hold.isCarrying())
+        hold.move(CGPoint(x: 100, y: 300)) { true }
+        XCTAssertTrue(hold.isCarrying())
+        XCTAssertFalse(carry.isOverDropZone)
+        XCTAssertFalse(carry.end(store: store), "Let go away from the panel, nothing is added")
+        XCTAssertTrue(store.queue.isEmpty)
+        XCTAssertNil(carry.carried)
+
+        carry.begin(item("a"), at: CGPoint(x: 100, y: 300))
+        carry.move(to: CGPoint(x: 200, y: 650))
+        XCTAssertTrue(carry.isOverDropZone)
+        XCTAssertTrue(carry.end(store: store))
+        XCTAssertEqual(store.queue.map(\.key), ["a"])
+        XCTAssertFalse(carry.isOverDropZone)
+
+        store.enqueue(item("b"))
+        carry.begin(item("a"), at: CGPoint(x: 200, y: 650))
+        XCTAssertFalse(carry.end(store: store), "A video already waiting keeps its place")
+        XCTAssertEqual(store.queue.map(\.key), ["a", "b"])
+        carry.move(to: CGPoint(x: 200, y: 650))
+        XCTAssertFalse(carry.isOverDropZone, "Nothing is carried, so nothing is over the panel")
+    }
+
+    func testCardGesturesDefaultToComicsModes() {
+        ContentPreferences.defaults.removeObject(forKey: VideoCardAction.doubleTapKey)
+        ContentPreferences.defaults.removeObject(forKey: VideoCardAction.holdKey)
+        XCTAssertEqual(VideoCardAction.doubleTap, .upNext)
+        XCTAssertEqual(VideoCardAction.hold, .save)
+        ContentPreferences.defaults.set(VideoCardAction.menu.rawValue, forKey: VideoCardAction.doubleTapKey)
+        XCTAssertEqual(VideoCardAction.doubleTap, .upNext, "A choice a gesture does not offer falls back to its default")
+        ContentPreferences.defaults.set(VideoCardAction.menu.rawValue, forKey: VideoCardAction.holdKey)
+        XCTAssertEqual(VideoCardAction.hold, .menu)
+        ContentPreferences.defaults.removeObject(forKey: VideoCardAction.doubleTapKey)
+        ContentPreferences.defaults.removeObject(forKey: VideoCardAction.holdKey)
+    }
+
+    func testHistoryRemembersWhereAVideoWasLeft() throws {
+        let store = try store()
+        store.record(item("a"), position: 4, duration: 600)
+        XCTAssertEqual(store.resumePosition(for: item("a")), 0, "The first seconds are not worth resuming")
+        store.record(item("a"), position: 200, duration: 600)
+        XCTAssertEqual(store.resumePosition(for: item("a")), 197, "Resumes a little before where it stopped")
+        XCTAssertEqual(store.continuing.map(\.item.key), ["a"])
+        store.record(item("a"), position: 592, duration: 600)
+        XCTAssertEqual(store.resumePosition(for: item("a")), 0, "A finished video starts over")
+        XCTAssertTrue(store.continuing.isEmpty)
+        XCTAssertEqual(store.history.count, 1, "One entry for each video")
+        store.record(item("b"), position: 50, duration: 100)
+        XCTAssertEqual(store.history.map(\.item.key), ["b", "a"])
+        store.forget(item("b"))
+        XCTAssertNil(store.watch(for: item("b")))
+        store.clearHistory()
+        XCTAssertTrue(store.history.isEmpty)
+    }
+
+    func testIncognitoRecordsNothing() throws {
+        let store = try store()
+        ContentPreferences.defaults.set(true, forKey: PrivacySettings.incognitoKey)
+        defer { ContentPreferences.defaults.removeObject(forKey: PrivacySettings.incognitoKey) }
+        store.record(item("a"), position: 200, duration: 600)
+        store.recordSearch("sample")
+        XCTAssertTrue(store.history.isEmpty)
+        XCTAssertTrue(store.searches.isEmpty)
+        store.save(item("a"))
+        XCTAssertTrue(store.isSaved(item("a")), "Saving is a deliberate choice and still works")
+    }
+
+    func testQueueOrderAndSearches() throws {
+        let store = try store()
+        store.enqueue(item("a")); store.enqueue(item("b")); store.enqueue(item("c"), next: true)
+        XCTAssertEqual(store.queue.map(\.key), ["c", "a", "b"])
+        store.enqueue(item("b"), next: true)
+        XCTAssertEqual(store.queue.map(\.key), ["b", "c", "a"], "Queued again, a video moves rather than doubling")
+        XCTAssertEqual(store.popQueue()?.key, "b")
+        store.dequeue(item("a"))
+        XCTAssertEqual(store.queue.map(\.key), ["c"])
+
+        store.recordSearch("one"); store.recordSearch("two"); store.recordSearch("ONE")
+        XCTAssertEqual(store.searches, ["ONE", "two"])
+        store.removeSearch("two")
+        XCTAssertEqual(store.searches, ["ONE"])
+
+        let person = VideoPerson(kind: .channel, slug: "sample", name: "Sample")
+        XCTAssertTrue(store.toggleFollow(person))
+        XCTAssertTrue(store.isFollowing(person))
+        var fresh = person; fresh.subscribers = "12K"
+        store.refresh(fresh)
+        XCTAssertEqual(store.follows.first?.subscribers, "12K")
+        XCTAssertFalse(store.toggleFollow(person))
+    }
+
+    func testPicksAPictureSizeForTheConnection() {
+        let streams = [240, 480, 720, 1080].map { VideoStream(kind: .hls, height: $0, width: $0 * 16 / 9, url: URL(string: "https://media.example/\($0).m3u8")!) }
+        func pick(_ limit: Int, expensive: Bool = false, constrained: Bool = false, lowPower: Bool = false) -> Int? {
+            VideoPlayback.pick(streams, limit: limit, expensive: expensive, constrained: constrained, lowPower: lowPower)?.height
+        }
+        XCTAssertEqual(pick(0), 1080)
+        XCTAssertEqual(pick(0, expensive: true), 480)
+        XCTAssertEqual(pick(0, constrained: true), 240)
+        XCTAssertEqual(pick(0, lowPower: true), 720)
+        XCTAssertEqual(pick(720, expensive: true), 720, "The person's own limit wins over the connection")
+        XCTAssertEqual(pick(360), 240)
+        XCTAssertEqual(pick(144), 240, "With nothing small enough, the smallest plays")
+        XCTAssertNil(VideoPlayback.pick([], limit: 0, expensive: false, constrained: false, lowPower: false))
+    }
+
+    func testMostReplayedPeaks() {
+        var heat = Array(repeating: 0.2, count: 60)
+        for index in 20...22 { heat[index] = 0.9 }
+        heat[21] = 1
+        for index in 40...42 { heat[index] = 0.7 }
+        heat[41] = 0.8
+        heat[23] = 0.85 // Part of the first rise, not a second peak.
+        let peaks = VideoHeat.peaks(heat, interval: 5)
+        XCTAssertEqual(peaks.count, 2)
+        XCTAssertEqual(peaks[0], 105, accuracy: 10)
+        XCTAssertEqual(peaks[1], 205, accuracy: 10)
+        XCTAssertTrue(VideoHeat.peaks(Array(repeating: 0.5, count: 60), interval: 5).isEmpty, "A flat video has no peaks")
+        XCTAssertTrue(VideoHeat.peaks([0.1, 0.9], interval: 5).isEmpty)
+    }
+
+    func testStoryboardTilePlacement() throws {
+        let sheets = (0..<3).map { URL(string: "https://pictures.example/S\($0).jpg")! }
+        let board = VideoStoryboard(sheets: sheets, interval: 4, tileWidth: 160, tileHeight: 90)
+        let first = try XCTUnwrap(board.tile(at: 0))
+        XCTAssertEqual(first.sheet, sheets[0]); XCTAssertEqual(first.rect, CGRect(x: 0, y: 0, width: 160, height: 90))
+        let seventh = try XCTUnwrap(board.tile(at: 27)) // index 6: second row, second column
+        XCTAssertEqual(seventh.rect, CGRect(x: 160, y: 90, width: 160, height: 90))
+        let nextSheet = try XCTUnwrap(board.tile(at: 100)) // index 25
+        XCTAssertEqual(nextSheet.sheet, sheets[1]); XCTAssertEqual(nextSheet.rect.origin, .zero)
+        XCTAssertEqual(board.tile(at: 99_999)?.sheet, sheets[2], "Past the end, the last picture")
+        XCTAssertNil(VideoStoryboard(sheets: [], interval: 4, tileWidth: 160, tileHeight: 90).tile(at: 3))
+    }
+
+    func testFormatsAndPictureAddresses() {
+        XCTAssertEqual(VideoFormat.duration(754), "12:34")
+        XCTAssertEqual(VideoFormat.duration(3723), "1:02:03")
+        XCTAssertEqual(VideoFormat.seconds("1:02:03"), 3723)
+        XCTAssertEqual(VideoFormat.count("2.8M"), 2_800_000)
+        XCTAssertEqual(VideoFormat.count("305,699"), 305_699)
+        let signed = URL(string: "https://pictures.example/v/1/original.jpg/plain/rs:fit:320:180?hdnea=st=1~exp=2~hmac=abc")!
+        XCTAssertEqual(VideoThumbnailCache.sharp(signed).absoluteString, "https://pictures.example/v/1/original.jpg/plain/rs:fit:640:360?hdnea=st=1~exp=2~hmac=abc")
+        let again = URL(string: "https://pictures.example/v/1/original.jpg/plain/rs:fit:320:180?hdnea=st=9~exp=10~hmac=xyz")!
+        XCTAssertEqual(VideoThumbnailCache.key(for: signed), VideoThumbnailCache.key(for: again), "The same picture under a new signature")
+    }
+
+    func testClientSendsBrowserHeadersKeepsCookiesAndMapsFailures() async throws {
+        let requests = Requests()
+        let client = PornhubClient(transport: { request in
+            await requests.add(request)
+            let path = request.url?.path ?? ""
+            let status = path.contains("categories") ? 429 : 200
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Set-Cookie": "ss=visit1; Path=/"])!
+            return (Data("<html><body><ul id=\"videoCategory\"></ul></body></html>".utf8), response)
+        }, challengeDelay: .zero)
+        _ = try await client.feed(VideoFeedRequest(), page: 1)
+        _ = try await client.feed(VideoFeedRequest(), page: 2)
+        let sent = await requests.all
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Referer"), "https://www.pornhub.com/")
+        XCTAssertTrue(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("age_verified=1") == true)
+        XCTAssertFalse(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("ss=") == true)
+        XCTAssertTrue(sent[1].value(forHTTPHeaderField: "Cookie")?.contains("ss=visit1") == true, "The visit's cookie goes back with the next request")
+        do { _ = try await client.categories(); XCTFail("A refusal is an error") }
+        catch { XCTAssertEqual(error as? VideoError, .blocked) }
+        XCTAssertEqual(client.playbackHeaders["Origin"], "https://www.pornhub.com")
+    }
+}
+
+private actor Requests {
+    private(set) var all: [URLRequest] = []
+    func add(_ request: URLRequest) { all.append(request) }
+}
