@@ -95,8 +95,8 @@ void main() {
     expect(find.text('Image Mode'), findsWidgets);
     expect(find.text('Get Started'), findsOneWidget);
     // The tutorial's switch only shows the modes; it leaves the app's own mode alone.
-    // A tap chooses the place it lands on: the comics place is the first.
-    await tester.tapAt(tester.getTopLeft(find.byType(AppModeSwitch)) + const Offset(24, 22));
+    // A tap on the left third brings the mode before the chosen one to the middle: comics, before images.
+    await tester.tapAt(tester.getTopLeft(find.byType(AppModeSwitch)) + const Offset(22, 22));
     await tester.pumpAndSettle();
     expect(find.text('Comics Mode'), findsWidgets);
     expect(state.mode, AppMode.manga);

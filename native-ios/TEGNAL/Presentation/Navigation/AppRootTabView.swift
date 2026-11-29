@@ -362,7 +362,7 @@ final class RetainedModeController: UIViewController {
         stage.addSubview(outgoingPanel); stage.addSubview(incomingPanel)
         let distance = region.width * (forward ? 1.0 : -1.0)
         incomingPanel.transform = CGAffineTransform(translationX: distance, y: 0)
-        let animation = UIViewPropertyAnimator(duration: AppModeSwitchTransition.seconds, curve: .easeInOut) {
+        let animation = UIViewPropertyAnimator(duration: AppModeSwitchTransition.librarySeconds, curve: .easeInOut) {
             outgoingPanel.transform = CGAffineTransform(translationX: -distance, y: 0)
             incomingPanel.transform = .identity
         }

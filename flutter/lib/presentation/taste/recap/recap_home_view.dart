@@ -151,7 +151,7 @@ class _RecapHomeViewState extends State<RecapHomeView> {
                       if (!_private)
                         Align(
                           alignment: Alignment.topCenter,
-                          child: AppModeSwitch(state: _preview, modes: const [AppMode.manga, AppMode.booru]),
+                          child: AppModeSwitch(state: _preview, modes: const [AppMode.manga, AppMode.booru], preview: true),
                         ),
                     ],
                   ),
