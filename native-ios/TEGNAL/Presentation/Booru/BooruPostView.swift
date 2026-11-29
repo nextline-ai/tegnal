@@ -2,6 +2,16 @@ import SwiftUI
 import Translation
 import NaturalLanguage
 
+/// VoiceOver's Next and Previous in the image viewer.
+private struct ViewerStepActions: ViewModifier {
+    let move: (Int) -> Void
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: L10n.text("Next")) { move(1) }
+            .accessibilityAction(named: L10n.text("Previous")) { move(-1) }
+    }
+}
+
 enum BooruFailureNavigation {
     static func swipe(_ translation: CGSize) -> Int? {
         guard abs(translation.width) > 50, abs(translation.width) > abs(translation.height) * 1.3 else { return nil }
@@ -406,6 +416,8 @@ struct BooruPostView: View {
                 if post.isVideo { withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() } } else { viewerGesture(.twoFingerTap) }
             })
             .accessibilityAction(named: L10n.text("Open Menu")) { menuVisible = true }
+            // The next and previous image in viewing order, from the picture or from a page that could not load.
+            .modifier(ViewerStepActions(move: accessibleMove))
             .modifier(ViewerGestureAccessibilityActions(actions: ViewerGesture.customActions(booru: true).filter { !post.isVideo || $0.gesture == .hold }, perform: viewerGesture))
             .background(ReaderKeyboardCommands(enabled: sheet == nil && !showJump, action: shortcut))
             .statusBarHidden(true)
@@ -670,6 +682,8 @@ struct BooruPostView: View {
                 Image(systemName: icon).font(.system(size: 21)).foregroundStyle(color ?? .white)
                 Text(title).font(.system(size: 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }.frame(maxWidth: .infinity, minHeight: 44)
+            // A bar of small captions that cannot grow: a long press shows the one under the finger large.
+            .accessibilityShowsLargeContentViewer { Label(title, systemImage: icon) }
         } else {
             ViewerQuickMenuLabel(title: title, icon: icon, color: color)
         }
@@ -716,6 +730,19 @@ struct BooruPostView: View {
         willClose(post)
         dismiss()
     }
+    /// VoiceOver's Next and Previous: the image changes and its place in the list is read.
+    private func accessibleMove(_ delta: Int) {
+        guard sheet == nil, translationRequest == nil, !showJump else { return }
+        let before = post.id
+        move(delta)
+        DispatchQueue.main.async {
+            // More are on their way: the image changes once they arrive.
+            if post.id == before, pagination.wantsNext { return }
+            let words = post.id == before ? L10n.text(delta > 0 ? "Last Page" : "First Page") : L10n.text("%@ of %@", String(index + 1), String(posts.count))
+            UIAccessibility.post(notification: .pageScrolled, argument: words)
+        }
+    }
+
     private func gesture(_ gesture: BooruMediaGesture) {
         guard sheet == nil, translationRequest == nil, !showJump else { return }
         switch gesture {

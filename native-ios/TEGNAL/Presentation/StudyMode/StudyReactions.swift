@@ -166,13 +166,14 @@ extension View {
 /// Called out across the top of a lesson when right answers run on.
 struct StudyComboBanner: View {
     let combo: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "flame.fill").font(.system(size: 22, weight: .heavy))
-                .phaseAnimator([1.0, 1.25, 1.0]) { view, scale in view.scaleEffect(scale) } animation: { _ in .easeInOut(duration: 0.3) }
+                .phaseAnimator(reduceMotion ? [1.0] : [1.0, 1.25, 1.0]) { view, scale in view.scaleEffect(scale) } animation: { _ in .easeInOut(duration: 0.3) }
             Text(L10n.text("%@ in a row!", String(combo))).font(StudyTheme.title(20))
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(StudyTheme.onBright)
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(LinearGradient(colors: [StudyTheme.flame, StudyTheme.gold], startPoint: .leading, endPoint: .trailing), in: Capsule())
         .background { Capsule().fill(StudyTheme.flame.studyEdge()).offset(y: 4) }
@@ -255,9 +256,9 @@ struct StudyMilestoneView: View {
         case .streak(let count):
             ZStack {
                 Image(systemName: "flame.fill").font(.system(size: 150, weight: .bold)).foregroundStyle(LinearGradient(colors: [StudyTheme.gold, StudyTheme.flame], startPoint: .top, endPoint: .bottom))
-                    .phaseAnimator([1.0, 1.06]) { view, scale in view.scaleEffect(scale, anchor: .bottom) } animation: { _ in .easeInOut(duration: 0.7) }
-                StudyCount(value: shown ? Double(count) : Double(max(0, count - 1))).font(StudyTheme.title(58)).foregroundStyle(.white)
-                    .shadow(color: StudyTheme.flame.studyEdge(), radius: 0, y: 3).offset(y: 28)
+                    .phaseAnimator(reduceMotion ? [1.0] : [1.0, 1.06]) { view, scale in view.scaleEffect(scale, anchor: .bottom) } animation: { _ in .easeInOut(duration: 0.7) }
+                StudyCount(value: shown ? Double(count) : Double(max(0, count - 1))).font(StudyTheme.title(58)).foregroundStyle(StudyTheme.onBright)
+                    .shadow(color: .white.opacity(0.5), radius: 0, y: 2).offset(y: 28)
                     .animation(.easeOut(duration: 0.5).delay(0.5), value: shown)
             }
         case .goal:
@@ -266,7 +267,7 @@ struct StudyMilestoneView: View {
         case .level(let level):
             ZStack {
                 Image(systemName: "shield.fill").font(.system(size: 150, weight: .bold)).foregroundStyle(LinearGradient(colors: [StudyTheme.gold, StudyTheme.flame], startPoint: .top, endPoint: .bottom))
-                Text(String(level)).font(StudyTheme.title(64)).foregroundStyle(.white).shadow(color: StudyTheme.flame.studyEdge(), radius: 0, y: 3).offset(y: -6)
+                Text(String(level)).font(StudyTheme.title(64)).foregroundStyle(StudyTheme.onBright).shadow(color: .white.opacity(0.5), radius: 0, y: 2).offset(y: -6)
             }
         case .award, .gems: EmptyView()
         }
@@ -497,6 +498,8 @@ struct StudyChestPage: View {
 
     private func open() {
         guard stage == 0 else { return }
+        // What came out of the chest is drawn, then counted: VoiceOver hears it.
+        AccessibilityNotification.Announcement(L10n.text("study.chest.got", String(reward.paid.total))).post()
         guard !reduceMotion else { stage = 4; StudySound.levelup.play(); return }
         Task {
             stage = 1

@@ -115,12 +115,32 @@ enum StudyTheme {
     static let sunken = Color(studyLight: "ECE8FB", dark: "2A2750")
     static let line = Color(studyLight: "DDD7F3", dark: "37336A")
     static let ink = Color(studyLight: "241F47", dark: "F3F1FF")
-    static let muted = Color(studyLight: "7A7499", dark: "A49FCB")
-    static let primary = Color(studyHex: "7C5CFF")
+    static let muted = Color(studyLight: Hex.mutedLight, dark: Hex.mutedDark)
+    static let primary = Color(studyHex: Hex.primary)
     static let good = Color(studyHex: "1FBF8F")
     static let bad = Color(studyHex: "FF5D6C")
     static let gold = Color(studyHex: "FFB627")
     static let flame = Color(studyHex: "FF8A3D")
+    /// Words and marks on the bright fills (gold, good, bad, flame), which white does not stand out on.
+    static let onBright = Color(studyHex: Hex.onBright)
+    /// Gold as words on the page: deeper in light appearance, where the bright gold reads at under 2:1.
+    static let goldText = Color(studyLight: Hex.goldTextLight, dark: "FFB627")
+    /// Right and wrong as words (a verdict): deeper than the fills in light appearance.
+    static let goodText = Color(studyLight: Hex.goodTextLight, dark: "1FBF8F")
+    static let badText = Color(studyLight: Hex.badTextLight, dark: "FF5D6C")
+
+    /// The colours checked for contrast in the tests: muted grey words on the page and on cards, white on the primary
+    /// purple, and the ink that goes on the bright fills.
+    enum Hex {
+        static let mutedLight = "6A6488", mutedDark = "A49FCB"
+        static let primary = "6B4EFF"
+        static let onBright = "241F47"
+        static let goldTextLight = "8A5A00", goodTextLight = "0E7A57", badTextLight = "C42537"
+        static let bright = ["FFB627", "1FBF8F", "FF5D6C", "FF8A3D"]
+    }
+
+    /// What reads on a fill: dark ink on the bright fills, white on the deep ones.
+    static func ink(on fill: Color) -> Color { [gold, good, bad, flame].contains(fill) ? onBright : .white }
 
     static func title(_ size: CGFloat = 28) -> Font { .system(size: size, weight: .heavy, design: .rounded) }
     static func body(_ size: CGFloat = 17, _ weight: Font.Weight = .semibold) -> Font { .system(size: size, weight: weight, design: .rounded) }
@@ -139,7 +159,8 @@ extension Color {
 /// A raised button that sinks onto its edge when pressed.
 struct StudyPressStyle: ButtonStyle {
     var color = StudyTheme.primary
-    var ink = Color.white
+    /// The label's colour; by default whatever reads on the fill.
+    var ink: Color? = nil
     var radius: CGFloat = 18
     var depth: CGFloat = 5
     /// An outlined, paper-coloured button, for choices and second actions.
@@ -151,7 +172,7 @@ struct StudyPressStyle: ButtonStyle {
         let fill = !enabled ? StudyTheme.sunken : outlined ? StudyTheme.surface : color
         let edge = !enabled ? StudyTheme.line : outlined ? StudyTheme.line : color.studyEdge()
         return configuration.label
-            .foregroundStyle(!enabled ? StudyTheme.muted : outlined ? StudyTheme.ink : ink)
+            .foregroundStyle(!enabled ? StudyTheme.muted : outlined ? StudyTheme.ink : ink ?? StudyTheme.ink(on: color))
             .background {
                 RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill)
                     .overlay { if outlined { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(edge, lineWidth: 2) } }
@@ -185,6 +206,10 @@ struct StudyBar: View {
     var color = StudyTheme.good
     var height: CGFloat = 16
     var track = StudyTheme.sunken
+    /// What VoiceOver calls the bar, and what it reads as its value (a percentage unless given).
+    var label = L10n.text("Progress")
+    var spoken: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
@@ -195,7 +220,10 @@ struct StudyBar: View {
             }
         }
         .frame(height: height)
-        .animation(.spring(duration: 0.5, bounce: 0.3), value: value)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.3), value: value)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(spoken ?? "\(Int((min(1, max(0, value)) * 100).rounded()))%")
     }
 }
 

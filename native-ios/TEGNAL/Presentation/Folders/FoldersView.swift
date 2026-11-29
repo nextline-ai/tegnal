@@ -267,7 +267,7 @@ struct FolderColorSheet<Preview: View>: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(L10n.text("Color %@", String(index + 1)))
+                            .accessibilityLabel(FolderPalette.name(color) ?? L10n.text("Color %@", String(index + 1)))
                             .accessibilityAddTraits(color == current ? .isSelected : [])
                             .accessibilityIdentifier("folder.color.\(index)")
                         }

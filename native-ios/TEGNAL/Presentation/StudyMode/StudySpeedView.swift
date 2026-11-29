@@ -132,7 +132,8 @@ struct StudySpeedView: View {
                 close
                 TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
                     let left = max(0, round.ends.timeIntervalSince(timeline.date))
-                    StudyBar(value: left / StudySpeedRound.length, color: left < 10 ? StudyTheme.bad : StudyTheme.flame)
+                    StudyBar(value: left / StudySpeedRound.length, color: left < 10 ? StudyTheme.bad : StudyTheme.flame,
+                             label: L10n.text("Time Left"), spoken: L10n.text("%@ seconds", String(Int(left.rounded(.up)))))
                         .onChange(of: left <= 0) { _, over in if over { round.finish(); StudySound.complete.play() } }
                 }
                 StudyStat(symbol: "bolt.fill", color: StudyTheme.gold, value: String(round.score)).accessibilityIdentifier("study.speed.score")
@@ -155,7 +156,7 @@ struct StudySpeedView: View {
                                     .multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 72).padding(.horizontal, 8)
                             }
                             .buttonStyle(StudyPressStyle(color: round.last == nil ? StudyTheme.primary : index == question.answer ? StudyTheme.good : StudyTheme.sunken,
-                                                         ink: round.last == nil || index == question.answer ? .white : StudyTheme.muted, radius: 18))
+                                                         ink: round.last == nil ? .white : index == question.answer ? StudyTheme.onBright : StudyTheme.muted, radius: 18))
                             .allowsHitTesting(round.last == nil).accessibilityIdentifier("study.speed.choice.\(index)")
                         }
                     }

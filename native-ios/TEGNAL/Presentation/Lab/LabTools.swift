@@ -31,8 +31,16 @@ private struct LabAnswer: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
             if let note, !note.isEmpty {
-                Text(note).font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(tone == .pass ? LabPalette.pass : tone == .fail ? LabPalette.fail : LabPalette.gauge)
+                // A pass or a miss carries a mark as well as its colour.
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if tone == .pass || tone == .fail {
+                        Image(systemName: tone == .pass ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .accessibilityLabel(L10n.text(tone == .pass ? "Correct" : "Incorrect"))
+                    }
+                    Text(note)
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tone == .pass ? LabPalette.pass : tone == .fail ? LabPalette.fail : LabPalette.gauge)
             }
         }
         .padding(16)
@@ -315,7 +323,11 @@ private struct LabStampedRow: View {
     var body: some View {
         let right = item.answer == pick
         HStack(alignment: .top, spacing: 12) {
-            Text(label).font(.system(size: 12, weight: .heavy))
+            // The stamp says what was picked; its mark, as well as its colour, says whether that was right.
+            HStack(spacing: 3) {
+                Image(systemName: right ? "checkmark" : "xmark").accessibilityLabel(L10n.text(right ? "Correct" : "Incorrect"))
+                Text(label)
+            }.font(.system(size: 12, weight: .heavy))
                 .foregroundStyle(right ? LabPalette.pass : LabPalette.fail)
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(right ? LabPalette.pass : LabPalette.fail, lineWidth: 1.5) }

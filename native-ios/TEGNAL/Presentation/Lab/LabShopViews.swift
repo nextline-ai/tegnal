@@ -9,6 +9,14 @@ enum LabShopStyle {
 
     static func hex(_ item: LabShopItem) -> String { item.color ?? kindColors[item.kind] ?? "636366" }
     static func color(_ item: LabShopItem) -> Color { Color(labHex: hex(item)) }
+    /// The item's colour as words on a card: a shade of it that reads at 4.5:1 on the grey surface, darker in light
+    /// appearance and lighter in dark.
+    static func textColor(_ item: LabShopItem) -> Color {
+        let hex = hex(item)
+        return Color(labLight: ContrastRatio.readable(hex, on: surfaceLight, darker: true), dark: ContrastRatio.readable(hex, on: surfaceDark, darker: false))
+    }
+    /// `LabPalette.surface()` at the front of a stack, as hexadecimal digits.
+    static let surfaceLight = "F2F2F2", surfaceDark = "1C1C1C"
 
     /// The colour moved toward white (`amount` > 0) or black (< 0).
     static func shade(_ hex: String, _ amount: Double) -> Color {
@@ -332,7 +340,7 @@ struct LabShopContent: View {
                 }
                 .overlay(alignment: .bottom) { shortBar(item, state: state) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 10, weight: .heavy)).tracking(1).foregroundStyle(LabShopStyle.color(item))
+                Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 10, weight: .heavy)).tracking(1).foregroundStyle(LabShopStyle.textColor(item))
                 Text(item.name.text).font(.system(size: 16, weight: .bold)).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(note(item, state: state, owned: owned)).font(.system(size: 12))
@@ -503,7 +511,7 @@ struct LabShopItemSheet: View {
                     .scaleEffect(celebrated && !reduceMotion ? 1.02 : 1)
                     .animation(.spring(duration: 0.5, bounce: 0.45), value: celebrated)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 12, weight: .heavy)).tracking(1.2).foregroundStyle(LabShopStyle.color(item))
+                    Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 12, weight: .heavy)).tracking(1.2).foregroundStyle(LabShopStyle.textColor(item))
                     Text(item.name.text).font(.system(size: 30, weight: .bold)).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("lab.shop.page.\(item.id)")
                     if let summary = item.summary { Text(summary.text).font(.system(size: 17)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
