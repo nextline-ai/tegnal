@@ -366,6 +366,7 @@ class _ExploreViewState extends State<ExploreView> {
       child: Stack(
         children: [
           SearchScrollView(
+            startsHidden: false,
             controller: _scroll,
             top: barBottom,
             text: _search,
