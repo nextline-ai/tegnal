@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart';
 
+import '../lab/lab_shop.dart' show LabGoodsScope;
 import '../study/study_models.dart';
 import '../support/l10n.dart';
 import '../support/privacy_settings.dart';
@@ -41,6 +42,7 @@ class AddonListing {
     required this.size,
     required this.sha256,
     this.schemaVersion,
+    this.scope,
   });
 
   String id;
@@ -60,6 +62,12 @@ class AddonListing {
 
   /// The add-on file format it is written in. One newer than the app's is shown but cannot be installed.
   final int? schemaVersion;
+
+  /// Where it works, when the catalog says (`images`, `comics`, `video`, `both`, `learning`). Null: its [mode].
+  final String? scope;
+
+  /// Where the add-on works, shown on its row: the catalog's `scope`, else its mode.
+  LabGoodsScope get goodsScope => LabGoodsScope.field(scope) ?? LabGoodsScope.ofMode(mode);
 
   String get title => name.addonResolved();
   AddonGrade get addonGrade => AddonGrade.values.where((value) => value.name == grade).firstOrNull ?? AddonGrade.optional;
@@ -108,6 +116,7 @@ class AddonListing {
       size: size,
       sha256: sha256,
       schemaVersion: schema as int?,
+      scope: json['scope'] is String ? json['scope'] as String : null,
     );
   }
 }

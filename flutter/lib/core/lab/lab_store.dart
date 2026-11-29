@@ -4,6 +4,7 @@ import '../study/study_path.dart';
 import '../study/study_store.dart';
 import '../support/sql_database.dart';
 import '../addons/addon_market.dart';
+import 'lab_app_icon.dart';
 import 'lab_course.dart';
 import 'lab_goods.dart';
 import 'lab_records.dart';
@@ -93,7 +94,7 @@ class LabStore extends ChangeNotifier {
     // ignore: prefer_initializing_formals
     : _course = course,
       // Until a list from the server is read, the goods the app carries are for sale.
-      _shop = shop ?? LabShop.builtIn,
+      _shop = (shop ?? LabShop.builtIn).withAppIcons(),
       shopState = shop == null ? LabShopState.loading : LabShopState.ready,
       _diagnosis = diagnosis,
       _useBundledDiagnosis = useBundledDiagnosis && diagnosis == null,
@@ -169,6 +170,7 @@ class LabStore extends ChangeNotifier {
     progress.rounds[course.id] = round + 1;
     _save();
   }
+
   LabShop get shop => _shop;
 
   /// True when the course on screen pays 보석: the AI lab, and the courses bought in the shop.
@@ -176,7 +178,7 @@ class LabStore extends ChangeNotifier {
 
   /// Uses a list read elsewhere: the copy kept from last time, or one made in a test.
   void use(LabShop shop) {
-    _shop = shop;
+    _shop = shop.withAppIcons();
     shopState = LabShopState.ready;
     notifyListeners();
   }
@@ -184,12 +186,12 @@ class LabStore extends ChangeNotifier {
   /// Reads the shop list from TEGNAL's server. A list that cannot be read keeps the last one; a list for a later app hides it.
   Future<void> refreshShop({AddonMarket? market}) async {
     try {
-      _shop = await LabShopSource.fetch(market: market);
+      _shop = (await LabShopSource.fetch(market: market)).withAppIcons();
       shopState = LabShopState.ready;
     } on LabShopError catch (error) {
       if (error == LabShopError.newer) {
         // An old list is not sold from once a newer one is out; the goods the app carries still are.
-        _shop = LabShop.builtIn;
+        _shop = LabShop.builtIn.withAppIcons();
         shopState = LabShopState.newer;
       } else if (shopState != LabShopState.ready) {
         shopState = LabShopState.failed;
@@ -199,6 +201,7 @@ class LabStore extends ChangeNotifier {
     }
     notifyListeners();
   }
+
   LabDiagnosis? get diagnosis => _diagnosis ?? (_useBundledDiagnosis ? LabDiagnosis.bundled : null);
 
   LabRecordStore _records;
@@ -425,6 +428,29 @@ class LabStore extends ChangeNotifier {
     return LabBuyResult.bought;
   }
 
+  /// Buys an item the way the shop's ceremony shows it: whatever the item brings is fetched and installed first, taking at
+  /// least [minimum] however fast that is ([LabObtain]), and 보석 are spent only once that worked. A failure throws and spends
+  /// nothing. Not bought: the item could not be bought (nothing was fetched).
+  Future<LabBuyResult> obtain(LabShopItem item, Future<void> Function(LabShopItem item) deliver, {Duration minimum = LabObtain.minimum}) async {
+    final state = canBuy(item);
+    if (!state.isBought) return state;
+    await LabObtain.run(() => deliver(item), minimum: minimum);
+    return buy(item);
+  }
+
+  // MARK: Member since
+
+  /// Keeps an earlier start date (seconds since 1970); a later one changes nothing. True when it was kept.
+  bool noteMemberSince(double seconds) {
+    final date = seconds.floorToDouble();
+    final known = progress.memberSince;
+    if (known != null && known <= date) return false;
+    progress.memberSince = date;
+    _save();
+    notifyListeners();
+    return true;
+  }
+
   // MARK: 2D AI 배우기
 
   /// Pays what 2D AI 배우기's finished lessons, three-star lessons and finished sections have not paid yet, and returns the
@@ -533,9 +559,12 @@ class LabStore extends ChangeNotifier {
 
   /// Starts learning mode's records over: every course's cards, the gallery, money and purchases.
   void reset() {
-    progress = LabProgress();
+    // How long this person has been with TEGNAL is not learning progress: it stays.
+    final since = progress.memberSince;
+    progress = LabProgress()..memberSince = since;
     _save();
     HomeScenes.choose(null);
+    AppIcons.shared.choose(null);
   }
 
   void _applyTestArguments(List<String> arguments) {

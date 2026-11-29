@@ -302,8 +302,16 @@ void main() {
     await tester.tap(key('lab.2d.buy'));
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text(L10n.text('lab.shop.buy', ['${LabStore.shared.shop.item(LabStore.tagCourse)!.price}'])).last);
+    // The purchase goes through the unboxing ceremony, which takes its time; the gems are spent once it is done.
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
+    expect(key('lab.obtain'), findsOneWidget);
+    expect(LabStore.shared.ownsTagCourse, isFalse);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 2));
     expect(LabStore.shared.ownsTagCourse, isTrue);
+    await tester.tap(key('lab.obtain.continue'));
+    await tester.pump(const Duration(seconds: 1));
     expect(mode.courseID, LearningCourse.tagsID, reason: 'Buying opens the course');
     // Back in the lab, the courses tab now offers to open the course rather than sell it.
     mode.open(LearningCourse.labID);
