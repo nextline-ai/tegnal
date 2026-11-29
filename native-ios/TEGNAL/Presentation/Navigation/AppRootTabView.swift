@@ -48,6 +48,10 @@ public struct AppRootTabView: View {
         .onChange(of: env.booru.revision) { LabStore.shared.reload(); VideoStore.shared.reload() }
         .modifier(BackupReminderModifier())
         .onChange(of: studying) { _, studying in stage.follow(studying: studying) }
+        // A tab Siri asked for.
+        .onChange(of: SiriNavigator.shared.tab, initial: true) { _, tab in
+            if let tab { selectedTab = tab; SiriNavigator.shared.tab = nil }
+        }
         // Filling in saved works is the library's work; it waits until the library has been opened.
         .onChange(of: stage.libraryOpened, initial: true) { _, opened in if opened { fillLibrary() } }
         .onChange(of: env.isSiteVerified) { _, verified in
@@ -440,6 +444,7 @@ struct AppTabLayout<Saved: View, Explore: View, Collections: View, Settings: Vie
     @State private var showingRecap = false
     @State private var showingReadingQueue = false
     @State private var readingQueued: IdentifiableInt64?
+    @State private var siriWork: IdentifiableInt64?
     let mode: AppMode
     let saved: Saved
     let explore: Explore
@@ -482,6 +487,13 @@ struct AppTabLayout<Saved: View, Explore: View, Collections: View, Settings: Vie
         .appFullScreenCover(item: $readingQueued) { item in
             // The reader pages on through the rest of the list, as a playlist does.
             ContentEntryView(initialUrl: MangaUrls.readerUrl(for: item.id), siblingIDs: env.readingQueue.sequence(from: item.id))
+        }
+        // A comic Siri was asked to open, or to go on reading.
+        .appFullScreenCover(item: $siriWork) { item in ContentEntryView(initialUrl: MangaUrls.readerUrl(for: item.id)) }
+        .onChange(of: SiriNavigator.shared.work, initial: true) { _, id in
+            guard let id, mode == .manga, env.mode == .manga, !hidesComics else { return }
+            SiriNavigator.shared.work = nil
+            siriWork = IdentifiableInt64(id: id)
         }
         .appSheet(isPresented: $showingRecap, onDismiss: { env.taste.dismissRecap(tasteMode) }) {
             NavigationStack {

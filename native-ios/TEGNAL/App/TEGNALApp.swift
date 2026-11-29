@@ -154,10 +154,13 @@ struct TEGNALApp: App {
         UpdateBackup.launch()
         _stage = State(initialValue: HomeStage.shared)
         #if DEBUG
-        _env = State(initialValue: ContentUITestSupport.enabled || ContentUITestSupport.unitTestsEnabled ? ContentUITestSupport.environment() : AppEnvironment.standard())
+        let environment = ContentUITestSupport.enabled || ContentUITestSupport.unitTestsEnabled ? ContentUITestSupport.environment() : AppEnvironment.standard()
         #else
-        _env = State(initialValue: AppEnvironment.standard())
+        let environment = AppEnvironment.standard()
         #endif
+        _env = State(initialValue: environment)
+        // Siri and Shortcuts read and change the same stores as the screens.
+        SiriBridge.attach(environment)
         // Encrypted DNS is the first thing set, before any request leaves the app.
         EncryptedDNS.applyStored()
         NetworkBypass.applyStored()
@@ -234,6 +237,8 @@ struct TEGNALApp: App {
                 if phase == .active { backgroundSync.cancel() }
                 else if phase == .background, env.sync.enabled { backgroundSync.start(env: env) }
                 if phase == .background { LabSheetAlerts.schedule() }
+                // The library's Spotlight entries follow what was saved or removed, when that is allowed.
+                if phase == .background { SiriLibraryIndex.refresh(env: env) }
             }
             // An app set to open in a place goes straight on to it: after the blur, or once it has been set up.
             // Viewing mode's onboarding no longer covers the scene, so nothing waits for it.

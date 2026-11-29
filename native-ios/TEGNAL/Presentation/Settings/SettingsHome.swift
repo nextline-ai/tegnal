@@ -8,6 +8,8 @@ struct SettingsHome<Top: View>: View {
     @ViewBuilder var top: () -> Top
     @Environment(AppEnvironment.self) private var env
     @State private var query = ""
+    @State private var siriPage: SettingsCategory?
+    @Environment(\.displayedAppMode) private var displayedAppMode
     @State private var assistant = SettingsAssistant()
     @State private var assistantAvailable = SettingsAssistant.isAvailable
     @State private var height: CGFloat = 700
@@ -65,6 +67,13 @@ struct SettingsHome<Top: View>: View {
         .listStyle(.insetGrouped)
         .scrollDismissesKeyboard(.immediately)
         .navigationDestination(for: SettingsCategory.self) { SettingsCategoryPage(category: $0, booru: booru) }
+        // A page Siri was asked for, in the viewing mode on screen.
+        .navigationDestination(item: $siriPage) { SettingsCategoryPage(category: $0, booru: booru) }
+        .onChange(of: SiriNavigator.shared.settings, initial: true) { _, page in
+            guard let page, displayedAppMode == nil || displayedAppMode == env.mode else { return }
+            SiriNavigator.shared.settings = nil
+            siriPage = page
+        }
         .background(GeometryReader { proxy in
             Color.clear.onAppear { height = proxy.size.height }.onChange(of: proxy.size.height) { _, value in height = value }
         })
