@@ -79,6 +79,17 @@ struct LabShop: Decodable, Sendable {
         ]),
     ])
 
+    /// This list with the app icons the app carries (`LabAppIcon`) added where the list does not sell them itself. The icons
+    /// are artwork inside the app, like the course it carries, so they are on sale whichever list is read; a list that names
+    /// an icon's item (to change its price or picture, or to mark it `soon`) is used for that item instead.
+    func withAppIcons() -> LabShop {
+        let missing = LabAppIcon.allCases.map(\.shopItem).filter { item($0.id) == nil }
+        guard !missing.isEmpty else { return self }
+        var copy = self
+        copy.sections.append(Section(title: LabAppIcon.sectionTitle, items: missing))
+        return copy
+    }
+
     /// Reads a list's JSON. Throws `.newer` for a list written for a later app.
     static func decode(_ data: Data) throws -> LabShop {
         struct Head: Decodable { var format: String; var schemaVersion: Int }
@@ -147,11 +158,61 @@ struct LabShopHome: Decodable, Hashable, Sendable {
 enum LabFeature: String, CaseIterable, Sendable {
     case promptAnalyzer = "prompt-analyzer"
     var item: String { "feature." + rawValue }
+    /// Where the feature is used. The prompt analyzer opens from a picture's details in image mode only.
+    var scope: LabGoodsScope {
+        switch self {
+        case .promptAnalyzer: return .images
+        }
+    }
+}
+
+/// Where a good or an add-on is used, shown on it so nobody buys something for a mode they do not use (user, 2026-11-29: the
+/// prompt analyzer is for image mode only). Shop items and official add-on listings may say it in `scope`; without it, it is
+/// worked out from what the item is (`LabShopItem.goodsScope`, `AddonListing.goodsScope`).
+enum LabGoodsScope: String, CaseIterable, Sendable {
+    /// Image mode only.
+    case images
+    /// Comics mode only.
+    case comics
+    /// Both viewing modes (`"both"` in a list).
+    case viewing
+    /// Learning mode.
+    case learning
+    /// The whole app, such as the home scene or the app icon.
+    case app
+
+    /// Reads a list's `scope`: `images`, `comics`, `both` (or `viewing`), `learning`, `app`. Anything else is not a scope.
+    init?(field: String?) {
+        switch field?.lowercased() {
+        case "images", "image": self = .images
+        case "comics", "comic": self = .comics
+        case "both", "viewing": self = .viewing
+        case "learning": self = .learning
+        case "app": self = .app
+        default: return nil
+        }
+    }
+
+    init(_ mode: AddonMode) { self = mode == .comics ? .comics : .images }
+
+    /// A few words for a chip: "Image Mode".
+    var title: String { L10n.text("lab.scope." + rawValue) }
+    /// A sentence for an item's page: "Works only in Image Mode."
+    var note: String { L10n.text("lab.scope." + rawValue + ".note") }
+    var symbol: String {
+        switch self {
+        case .images: return "photo.on.rectangle"
+        case .comics: return "book.closed"
+        case .viewing: return "rectangle.on.rectangle"
+        case .learning: return "graduationcap"
+        case .app: return "iphone"
+        }
+    }
 }
 
 struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
     /// The kinds of goods this app knows how to deliver, and the newest item fields it reads.
-    static let kinds: Set<String> = ["course", "feature", "addon", "home", "ticket"]
+    static let kinds: Set<String> = ["course", "feature", "addon", "home", "ticket", "icon"]
     static let version = 1
     /// The courses in the app that the shop sells, by course id, with the item that sells each.
     static let bundledCourses = [LearningCourse.tagsID: "course.tags"]
@@ -191,14 +252,19 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
     var detail: LabText?
     /// A picture that fills the item's card and page in place of its colour and symbol (`LabShopImages`).
     var image: LabShopFile?
+    /// `icon`: the app icon it sells, one the app carries (`LabAppIcon`).
+    var icon: String?
+    /// Where it is used: `images`, `comics`, `both`, `learning` or `app`. Missing: worked out from its kind (`goodsScope`).
+    var scope: String?
 
     init(id: String, kind: String, name: LabText, summary: LabText? = nil, symbol: String? = nil, price: Int? = nil, limited: Bool? = nil,
          repeat again: Bool? = nil, soon: Bool? = nil, requires: String? = nil, course: String? = nil, file: LabShopFile? = nil,
-         feature: String? = nil, addon: LabShopAddon? = nil, home: LabShopHome? = nil, count: Int? = nil, color: String? = nil, detail: LabText? = nil) {
+         feature: String? = nil, addon: LabShopAddon? = nil, home: LabShopHome? = nil, count: Int? = nil, color: String? = nil, detail: LabText? = nil,
+         icon: String? = nil, scope: String? = nil) {
         self.id = id; self.kind = kind; self.name = name; self.summary = summary; self.symbol = symbol; self.price = price
         self.limited = limited; self.repeat = again; self.soon = soon; self.requires = requires
         self.course = course; self.file = file; self.feature = feature; self.addon = addon; self.home = home; self.count = count
-        self.color = color; self.detail = detail
+        self.color = color; self.detail = detail; self.icon = icon; self.scope = scope
     }
 
     init(from decoder: Decoder) throws {
@@ -224,11 +290,29 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
         color = (try? c.decodeIfPresent(String.self, forKey: .color)).flatMap { $0 }.flatMap { LabShopHome.hex($0) != nil ? $0 : nil }
         detail = try? c.decodeIfPresent(LabText.self, forKey: .detail)
         image = (try? c.decodeIfPresent(LabShopFile.self, forKey: .image)).flatMap { $0 }.flatMap { $0.valid && $0.size <= LabShopFile.imageBytes ? $0 : nil }
+        icon = try? c.decodeIfPresent(String.self, forKey: .icon)
+        scope = try? c.decodeIfPresent(String.self, forKey: .scope)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, version, name, summary, symbol, price, limited, `repeat`, soon, requires, course, file, feature, addon, home, count, color, detail, image
+        case id, kind, version, name, summary, symbol, price, limited, `repeat`, soon, requires, course, file, feature, addon, home, count, color, detail, image, icon, scope
     }
+
+    /// Where the item is used: its own `scope`, else what its kind says. The prompt analyzer reads pictures of image mode; an
+    /// add-on works in its mode; courses and tickets are learning mode's; a home scene and an app icon are the whole app's.
+    var goodsScope: LabGoodsScope? {
+        if let scope = LabGoodsScope(field: scope) { return scope }
+        switch kind {
+        case "feature": return feature.flatMap(LabFeature.init(rawValue:))?.scope
+        case "addon": return addon.map { LabGoodsScope($0.mode) } ?? .viewing
+        case "course", "ticket": return .learning
+        case "home", "icon": return .app
+        default: return nil
+        }
+    }
+
+    /// The app icon an `icon` item sells, when this app carries it.
+    var appIcon: LabAppIcon? { icon.flatMap(LabAppIcon.init(rawValue:)) }
 
     var isLimited: Bool { limited ?? false }
     var isRepeat: Bool { self.repeat ?? false }
@@ -247,6 +331,7 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
         case "addon": return addon?.valid ?? false
         case "home": return home?.valid ?? false
         case "ticket": return (count ?? 0) > 0
+        case "icon": return appIcon.map { $0.item == id } ?? false
         default: return false
         }
     }
