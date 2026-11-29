@@ -78,6 +78,8 @@ final class VideoDownloads {
     // MARK: Reading
 
     func download(for item: VideoItem) -> VideoDownload? { byID[item.id].map { entries[$0] } }
+    /// The chosen website's downloads, as Saved lists them.
+    var shown: [VideoDownload] { entries.filter { VideoStore.shared.inScope($0.item) } }
     var finished: [VideoDownload] { entries.filter { $0.state == .done } }
     var totalBytes: Int64 { finished.reduce(0) { $0 + $1.bytes } }
 
@@ -97,6 +99,7 @@ final class VideoDownloads {
     /// Queues a video. One already kept or waiting is left as it is; a failed one is tried again.
     func add(_ item: VideoItem, at date: Date = Date()) {
         if let existing = download(for: item), existing.state != .failed { return }
+        let item = VideoStore.shared.stamped(item)
         entries.removeAll { $0.id == item.id }
         entries.insert(VideoDownload(item: item, state: .waiting, height: 0, bytes: 0, addedAt: date), at: 0)
         index()

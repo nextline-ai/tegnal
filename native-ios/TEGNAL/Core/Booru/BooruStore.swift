@@ -182,6 +182,7 @@ final class BooruStore: @unchecked Sendable {
         migrations.registerMigration("booru_v22_video_library") { try VideoStore.migrateLibrary($0) }
         migrations.registerMigration("booru_v23_video_downloads") { try VideoDownloads.migrate($0) }
         migrations.registerMigration("booru_v24_video_sites") { try VideoStore.migrateSites($0) }
+        migrations.registerMigration("booru_v25_video_folder_sites") { try VideoStore.migrateFolderSites($0) }
         return migrations
     }
 
