@@ -316,6 +316,46 @@ final class GridLayoutTests: XCTestCase {
         XCTAssertFalse(motion.acceptInteraction(at: now.advanced(by: .milliseconds(280))))
     }
 
+    @MainActor func testModeSwitchShowsATappedChoiceAtOnceAndChangesTheLibraryOnceAfterTheRowHasMoved() async throws {
+        let motion = AppModeSwitchMotion()
+        var committed: [AppMode] = []
+        motion.choose(.booru) { committed.append($0) }
+        XCTAssertEqual(motion.chosen, .booru)
+        XCTAssertTrue(committed.isEmpty, "The library waits for the row")
+        // A second tap before the library changed replaces the first: only the last one lands.
+        motion.choose(.video) { committed.append($0) }
+        try await Task.sleep(for: AppModeSwitchMotion.commitDelay + .milliseconds(150))
+        XCTAssertEqual(committed, [.video])
+        XCTAssertNil(motion.chosen)
+        // A choice that is called off never reaches the library.
+        motion.choose(.manga) { committed.append($0) }
+        motion.cancelChoice()
+        try await Task.sleep(for: AppModeSwitchMotion.commitDelay + .milliseconds(150))
+        XCTAssertEqual(committed, [.video])
+    }
+
+    @MainActor func testModeSwitchKeepsTheBarsOtherItemsAwayUntilADraggedChoiceHasLanded() async throws {
+        let motion = AppModeSwitchMotion()
+        motion.expand(true)
+        XCTAssertTrue(motion.sidesAway)
+        motion.returnSides()
+        XCTAssertTrue(motion.sidesAway, "Not while the row is held")
+        // Let go on the same mode: they come back at once.
+        motion.expand(false); motion.returnSides()
+        XCTAssertFalse(motion.sidesAway)
+        // Let go on another mode: they wait for the library to change and slide in.
+        motion.expand(true); motion.expand(false)
+        var committed = false
+        motion.choose(.booru, after: .milliseconds(50)) { _ in committed = true }
+        motion.returnSides()
+        XCTAssertTrue(motion.sidesAway)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertTrue(committed)
+        XCTAssertTrue(motion.sidesAway, "The library is still sliding in")
+        try await Task.sleep(for: .milliseconds(Int(AppModeSwitchTransition.librarySeconds * 1000) + 200))
+        XCTAssertFalse(motion.sidesAway)
+    }
+
     @MainActor func testModeSwitchDragSettlesWhereItIsLetGo() {
         let step = AppModeSwitchMotion.step
         // Let go over the middle of three, still moving: it stays in the middle, never carried on to the last.
