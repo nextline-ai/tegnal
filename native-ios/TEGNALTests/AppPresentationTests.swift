@@ -228,3 +228,69 @@ private struct PresentationHarness: View {
         PresentationModelProbe(name: name, expected: expected, state: state)
     }
 }
+
+/// The accessibility fixes that are logic: colours that must reach a contrast ratio, the way VoiceOver turns pages,
+/// and the names read for folder colours.
+final class AccessibilityTests: XCTestCase {
+    func testContrastRatioMatchesTheWCAGFormula() {
+        XCTAssertEqual(ContrastRatio.between("FFFFFF", "000000"), 21, accuracy: 0.01)
+        XCTAssertEqual(ContrastRatio.between("FF8F00", "FFFFFF"), 2.29, accuracy: 0.01)
+    }
+
+    func testLearningModeWordsReachFourAndAHalfToOne() {
+        // Grey words on the page, on cards and on the sunken track, in both appearances.
+        for background in ["F6F4FF", "FFFFFF", "ECE8FB"] {
+            XCTAssertGreaterThanOrEqual(ContrastRatio.between(StudyTheme.Hex.mutedLight, background), 4.5, background)
+        }
+        XCTAssertGreaterThanOrEqual(ContrastRatio.between(StudyTheme.Hex.mutedDark, "1F1C3D"), 4.5)
+        // White on the primary purple, dark ink on each bright fill.
+        XCTAssertGreaterThanOrEqual(ContrastRatio.between("FFFFFF", StudyTheme.Hex.primary), 4.5)
+        for fill in StudyTheme.Hex.bright {
+            XCTAssertGreaterThanOrEqual(ContrastRatio.between(StudyTheme.Hex.onBright, fill), 4.5, fill)
+        }
+        for text in [StudyTheme.Hex.goldTextLight, StudyTheme.Hex.goodTextLight, StudyTheme.Hex.badTextLight] {
+            XCTAssertGreaterThanOrEqual(ContrastRatio.between(text, "FFFFFF"), 4.5, text)
+            XCTAssertGreaterThanOrEqual(ContrastRatio.between(text, "F6F4FF"), 4.5, text)
+        }
+    }
+
+    func testLabAndVideoWordsReachFourAndAHalfToOne() {
+        for text in [LabPalette.Hex.passLight, LabPalette.Hex.failLight, LabPalette.Hex.gaugeLight] {
+            XCTAssertGreaterThanOrEqual(ContrastRatio.between(text, "ECE9E2"), 4.5, text)
+            XCTAssertGreaterThanOrEqual(ContrastRatio.between(text, "F2F2F2"), 4.5, text)
+        }
+        XCTAssertGreaterThanOrEqual(ContrastRatio.between(VideoStyle.accentTextHex.light, "FFFFFF"), 4.5)
+        XCTAssertGreaterThanOrEqual(ContrastRatio.between(VideoStyle.accentTextHex.dark, "000000"), 4.5)
+    }
+
+    func testShopKindLabelsAreShadedUntilTheyRead() {
+        for hex in LabShopStyle.kindColors.values {
+            let light = ContrastRatio.readable(hex, on: LabShopStyle.surfaceLight, darker: true)
+            let dark = ContrastRatio.readable(hex, on: LabShopStyle.surfaceDark, darker: false)
+            XCTAssertGreaterThanOrEqual(ContrastRatio.between(light, LabShopStyle.surfaceLight), 4.5, hex)
+            XCTAssertGreaterThanOrEqual(ContrastRatio.between(dark, LabShopStyle.surfaceDark), 4.5, hex)
+        }
+        // A colour that already reads is left as it is.
+        XCTAssertEqual(ContrastRatio.readable("3A3A3C", on: "F2F2F2", darker: true), "3A3A3C")
+    }
+
+    func testThreeFingerSwipesTurnPagesTheWayThePagesRun() {
+        typealias Paging = ReaderAccessiblePaging
+        XCTAssertEqual(Paging.step(for: .left, vertical: false, rtl: false), 1)
+        XCTAssertEqual(Paging.step(for: .right, vertical: false, rtl: false), -1)
+        // Right to left, the next page lies to the left: a swipe right brings it in.
+        XCTAssertEqual(Paging.step(for: .right, vertical: false, rtl: true), 1)
+        XCTAssertEqual(Paging.step(for: .left, vertical: false, rtl: true), -1)
+        XCTAssertEqual(Paging.step(for: .up, vertical: true, rtl: false), 1)
+        XCTAssertEqual(Paging.step(for: .down, vertical: true, rtl: true), -1)
+        XCTAssertNil(Paging.step(for: .up, vertical: false, rtl: false))
+        XCTAssertNil(Paging.step(for: .left, vertical: true, rtl: false))
+        XCTAssertEqual(Paging.step(for: .next, vertical: false, rtl: true), 1)
+    }
+
+    func testEveryFolderColourHasAName() {
+        XCTAssertEqual(FolderPalette.names.count, FolderPalette.colors.count)
+        for color in FolderPalette.colors { XCTAssertNotNil(FolderPalette.name(color)) }
+        XCTAssertNil(FolderPalette.name(0xFF123456))
+    }
+}

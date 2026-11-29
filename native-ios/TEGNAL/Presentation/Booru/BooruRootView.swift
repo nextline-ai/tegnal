@@ -170,6 +170,9 @@ struct LibrarySiteMenu<Extra: View>: View {
         }
         .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
         .accessibilityLabel(accessibilityLabel)
+        // Voice Control is told the short name before the list of what is chosen.
+        .accessibilityInputLabels([accessibilityLabel.components(separatedBy: ":").first ?? accessibilityLabel, accessibilityLabel])
+        .accessibilityShowsLargeContentViewer { Label(accessibilityLabel, systemImage: "server.rack") }
         .accessibilityIdentifier(identifier)
     }
 

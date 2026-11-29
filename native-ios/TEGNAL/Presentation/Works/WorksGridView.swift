@@ -752,11 +752,14 @@ struct ScrollSearchBar: View {
     let prompt: String
     let identifier: String
     var submit: () -> Void = {}
+    /// Grows with the text size, to a point: past it the field would no longer fit the bar it scrolls under.
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 16
     var body: some View {
+        let size = min(fontSize, 28)
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").font(.system(size: size, weight: .medium)).foregroundStyle(.secondary).accessibilityHidden(true)
             TextField(prompt, text: $text)
-                .font(.system(size: 16)).textFieldStyle(.plain)
+                .font(.system(size: size)).textFieldStyle(.plain)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .focused(focused).submitLabel(.search).onSubmit(submit)
                 .accessibilityIdentifier(identifier)
@@ -765,8 +768,10 @@ struct ScrollSearchBar: View {
             } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 32, height: 40).contentShape(Rectangle()) }
                 .buttonStyle(.plain).opacity((focused.wrappedValue || !text.isEmpty) ? 1 : 0)
                 .accessibilityLabel(L10n.text("Clear Search"))
+                // Invisible until there is something to clear, and then only for VoiceOver too.
+                .accessibilityHidden(!(focused.wrappedValue || !text.isEmpty))
         }
-        .padding(.horizontal, 14).frame(height: 44).glassCapsule(isInteractive: true)
+        .padding(.horizontal, 14).frame(minHeight: 44).glassCapsule(isInteractive: true)
         .padding(.horizontal, 16).padding(.vertical, 6)
     }
 }
