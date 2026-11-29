@@ -174,7 +174,7 @@ void main() {
 
     String? shown(WidgetTester tester) => tester.getSemantics(find.byType(AppModeSwitch)).value;
 
-    testWidgets('a tap shows the choice at once and changes the library 220 ms later', (tester) async {
+    testWidgets('a tap shows the choice at once and changes the library once the row has arrived', (tester) async {
       final handle = tester.ensureSemantics();
       final state = AppState(mode: modes[0]);
       final box = await pumpSwitch(tester, state);
@@ -204,7 +204,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       // The row now stands at images, so the right third is videos.
       await tester.tapAt(Offset(box.right - 22, box.center.dy));
-      await tester.pump(const Duration(milliseconds: 150));
+      // Past the moment the first tap would have landed, and before the second does.
+      await tester.pump(AppModeSwitch.commitDelay - const Duration(milliseconds: 50));
       expect(changes, isEmpty, reason: 'The first choice was replaced before it landed');
       await tester.pump(const Duration(milliseconds: 100));
       expect(changes, [modes[2]]);
