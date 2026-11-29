@@ -431,17 +431,23 @@ final class ChatTests: XCTestCase {
         XCTAssertNotNil(ChatExercise(input([:], tags: ["some_artist", "not_in_any_list"])), "§11.3: any atomic tag, in the bot's list or not")
         XCTAssertNil(ChatExercise(input([:], tags: ["long hair"])), "Still one word")
         XCTAssertNotNil(ChatImages(.object(["tags": .array([.string("artist_name")]), "caption": .string("")])))
-        let video = try XCTUnwrap(ChatExercise(input(["media": .string("video"), "query": .string(" figure drawing ")])))
-        XCTAssertTrue(video.isVideo); XCTAssertEqual(video.videoQuery, "figure drawing")
-        XCTAssertEqual(video.mission().tags, [], "A video exercise has no image search")
-        XCTAssertNil(ChatExercise(input(["media": .string("video")])), "A video exercise needs a query")
+        // §11.2 revised: references are what the exercise carries — tags and/or a query.
+        let video = try XCTUnwrap(ChatExercise(input(["query": .string(" figure drawing ")])))
+        XCTAssertTrue(video.hasVideos); XCTAssertFalse(video.hasImages); XCTAssertEqual(video.videoQuery, "figure drawing")
+        let both = try XCTUnwrap(ChatExercise(input(["query": .string("figure drawing")], tags: ["solo"])))
+        XCTAssertTrue(both.hasVideos && both.hasImages, "Both kinds of references")
+        let neither = try XCTUnwrap(ChatExercise(input(["query": .string("")])))
+        XCTAssertFalse(neither.hasVideos); XCTAssertTrue(neither.hasImages, "Neither: the image feed, as before §11")
+        XCTAssertNil(ChatExercise(input(["query": .string(String(repeating: "가", count: 81))])))
+        XCTAssertNotNil(ChatExercise(input(["query": .string(String(repeating: "가", count: 80))])))
+        // The first §11 builds stored `media`; those still read.
+        let legacy = try XCTUnwrap(ChatExercise(input(["media": .string("video"), "query": .string("figure drawing")])))
+        XCTAssertTrue(legacy.hasVideos); XCTAssertFalse(legacy.hasImages)
+        XCTAssertNil(ChatExercise(input(["media": .string("video")])), "An old video exercise needs its query")
         XCTAssertNil(ChatExercise(input(["media": .string("video"), "query": .string("  ")])))
-        XCTAssertNil(ChatExercise(input(["media": .string("video"), "query": .string(String(repeating: "가", count: 81))])))
-        XCTAssertNotNil(ChatExercise(input(["media": .string("video"), "query": .string(String(repeating: "가", count: 80))])))
         XCTAssertNil(ChatExercise(input(["media": .string("audio"), "query": .string("q")])), "Only image or video")
-        let image = try XCTUnwrap(ChatExercise(input(["media": .string("image"), "query": .string("")])))
-        XCTAssertFalse(image.isVideo)
-        XCTAssertFalse(try XCTUnwrap(ChatExercise(Self.exerciseInput)).isVideo, "No media: an image exercise, as before")
+        XCTAssertFalse(try XCTUnwrap(ChatExercise(input(["media": .string("image"), "query": .string("")]))).hasVideos)
+        XCTAssertFalse(try XCTUnwrap(ChatExercise(Self.exerciseInput)).hasVideos, "No query: images only, as before")
         XCTAssertEqual(ChatVideos(.object(["query": .string("croquis"), "caption": .string("c")])), ChatVideos(query: "croquis", caption: "c"))
         XCTAssertNil(ChatVideos(.object(["query": .string(""), "caption": .string("c")])))
         XCTAssertNil(ChatVideos(.object(["caption": .string("c")])))
@@ -487,8 +493,9 @@ final class ChatTests: XCTestCase {
         let source = BooruClient(session: URLSession(configuration: .ephemeral))
         let run = try ChatExerciseRun(exercise: exercise, threadID: UUID(), messageID: UUID(), toolID: UUID())
         run.prepare(chat: store, booru: booru, source: source, videos: VideoFixtureSource())
-        for _ in 0..<100 where run.searching { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertFalse(run.searching)
+        for _ in 0..<100 where run.searchingVideos { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(run.searchingVideos)
+        XCTAssertNil(run.place, "No tags: no image search for an exercise with a query")
         XCTAssertEqual(run.videos.count, ChatVideoSupport.limit, "The first page of video mode's search, at most twelve")
         XCTAssertNil(run.videoFailure); XCTAssertFalse(run.videoUnavailable)
         XCTAssertEqual(run.controller.session.phase, .active, "The roulette's clock runs a video exercise too")
@@ -496,13 +503,21 @@ final class ChatTests: XCTestCase {
         let empty = try ChatExerciseRun(exercise: ChatExercise(title: "e", instruction: "", tags: [], goal: .init(kind: "count", value: 3), media: "video", query: "empty"),
                                         threadID: UUID(), messageID: UUID(), toolID: UUID())
         empty.prepare(chat: store, booru: booru, source: source, videos: VideoFixtureSource())
-        for _ in 0..<100 where empty.searching { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<100 where empty.searchingVideos { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(empty.videos, []); XCTAssertNil(empty.videoFailure)
+
+        // Both kinds: the image search and the video search each run.
+        let both = try ChatExerciseRun(exercise: ChatExercise(title: "b", instruction: "", tags: ["solo"], goal: .init(kind: "count", value: 3), query: "figure drawing"),
+                                       threadID: UUID(), messageID: UUID(), toolID: UUID())
+        both.prepare(chat: store, booru: booru, source: source, videos: VideoFixtureSource())
+        XCTAssertNotNil(both.place, "Tags: the image search runs too")
+        for _ in 0..<100 where both.searchingVideos { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(both.videos.count, ChatVideoSupport.limit)
 
         let off = try ChatExerciseRun(exercise: exercise, threadID: UUID(), messageID: UUID(), toolID: UUID())
         off.prepare(chat: store, booru: booru, source: source, videos: nil)
         XCTAssertTrue(off.videoUnavailable, "Video mode cannot be used now: a quiet state, never a search")
-        XCTAssertFalse(off.searching)
+        XCTAssertFalse(off.searchingVideos)
     }
 
     func testEmptySearchesDropTagsFromTheEnd() async {

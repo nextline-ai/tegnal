@@ -20,6 +20,7 @@ final class ChatExerciseRun {
     private(set) var place: ChatImageSource?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private var search: Task<Void, Never>?
+    @ObservationIgnored private var videoSearch: Task<Void, Never>?
     @ObservationIgnored private weak var booru: BooruStore?
     @ObservationIgnored private var source: (any BooruProviding)?
     /// §11.2: the reference videos of a video exercise, from the first page of video mode's search.
@@ -27,6 +28,8 @@ final class ChatExerciseRun {
     /// The search failed (the website could not be read), or video mode cannot be used now (nil source).
     private(set) var videoFailure: String?
     private(set) var videoUnavailable = false
+    /// The video search is under way (the image search is `searching`).
+    private(set) var searchingVideos = false
     @ObservationIgnored private(set) var videoSource: (any VideoProviding)?
 
     init(exercise: ChatExercise, threadID: UUID, messageID: UUID, toolID: UUID) throws {
@@ -56,7 +59,7 @@ final class ChatExerciseRun {
         }
     }
 
-    func end() { ticking?.cancel(); search?.cancel() }
+    func end() { ticking?.cancel(); search?.cancel(); videoSearch?.cancel() }
 
     func togglePause() { controller.toggleTimer() }
     func adjust(_ amount: Int) {
@@ -81,7 +84,8 @@ final class ChatExerciseRun {
 
     /// `videos` is video mode's reader when video mode can be used now; nil shows the quiet unavailable state.
     func prepare(chat: ChatStore, booru: BooruStore, source: any BooruProviding, videos: (any VideoProviding)?) {
-        if exercise.isVideo { prepareVideos(videos); return }
+        if exercise.hasVideos { prepareVideos(videos) }
+        guard exercise.hasImages else { searching = false; return }
         self.booru = booru; self.source = source
         place = ChatImageSource(chat: chat, store: booru, source: source)
         refresh(fallback: true)
@@ -115,12 +119,12 @@ final class ChatExerciseRun {
 
     /// The first page of video mode's search for the query; no fallback (a search is one query, not tags to drop).
     private func prepareVideos(_ provider: (any VideoProviding)?) {
-        search?.cancel()
-        guard let provider else { videoUnavailable = true; searching = false; return }
+        videoSearch?.cancel()
+        guard let provider else { videoUnavailable = true; searchingVideos = false; return }
         videoSource = provider
-        searching = true; videoFailure = nil
+        searchingVideos = true; videoFailure = nil
         let query = exercise.videoQuery
-        search = Task { [weak self] in
+        videoSearch = Task { [weak self] in
             let result: Result<[VideoItem], Error>
             do { result = .success(try await ChatVideoSupport.search(query, source: provider)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled else { return }
@@ -128,7 +132,7 @@ final class ChatExerciseRun {
             case .success(let items): self.videos = items
             case .failure(let error): self.videoFailure = ChatVideoSupport.message(error)
             }
-            self.searching = false
+            self.searchingVideos = false
         }
     }
 

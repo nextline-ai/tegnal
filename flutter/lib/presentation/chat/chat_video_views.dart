@@ -345,4 +345,4 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
 }
 
 /// What a starting exercise searches videos with: video mode's reader for a video exercise while video mode can be used.
-VideoProviding? chatExerciseVideos(BooruContext booru, ChatExercise exercise) => exercise.isVideo ? ChatVideoSupport.sourceIfUsable(booru) : null;
+VideoProviding? chatExerciseVideos(BooruContext booru, ChatExercise exercise) => exercise.hasVideos ? ChatVideoSupport.sourceIfUsable(booru) : null;

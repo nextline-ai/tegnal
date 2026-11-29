@@ -32,15 +32,19 @@ class ChatExercise {
   final String goalKind;
   final int goalValue;
 
-  /// `image` (or absent) or `video`.
+  /// Read from the first §11 builds' stored exercises only: `image` or `video` (then [query] is its references).
   final String? media;
 
-  /// The video search, for `media: "video"`.
+  /// The video search for reference videos; null or empty: none.
   final String? query;
 
-  /// Reference videos instead of images (§11.2).
-  bool get isVideo => media == 'video';
   String get videoQuery => query?.trim() ?? '';
+
+  /// Reference videos come with it (a query) — §11.2 revised: tags and/or a query, either, both or neither.
+  bool get hasVideos => videoQuery.isNotEmpty;
+
+  /// Reference images come with it: tags, or neither tags nor a query (as before §11, the feed without tags).
+  bool get hasImages => tags.isNotEmpty || !hasVideos;
 
   /// Null unless the input has the shape and limits §4 and §11 give (the server checks the same before sending it). Any
   /// atomic tag reads (§11.3); a video exercise needs a query.
@@ -61,14 +65,15 @@ class ChatExercise {
     final media = map?['media'], query = map?['query'];
     if ((media != null && media is! String) || (query != null && query is! String)) return null;
     final mediaText = media as String?, queryText = query as String?;
-    switch (mediaText ?? 'image') {
-      case 'image':
+    switch (mediaText) {
+      case null || 'image':
         break;
       case 'video' when ChatVideos.validQuery(queryText):
         break;
       default:
         return null;
     }
+    if ((queryText?.trim().characters.length ?? 0) > ChatVideos.maximumQuery) return null;
     return ChatExercise(title: title, instruction: instruction, tags: tags, goalKind: kind, goalValue: whole, media: mediaText, query: queryText);
   }
 
