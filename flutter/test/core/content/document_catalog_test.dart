@@ -106,7 +106,8 @@ class CatalogFixture {
         final items = ContentURL.queryItems(url);
         final cursorValue = items.where((item) => item.$1 == 'next-id' || item.$1 == 'next-views-id').firstOrNull?.$2;
         final cursor = cursorValue == null ? null : int.tryParse(cursorValue);
-        final start = cursor == null ? 2000 : cursor - 1;
+        final offset = int.tryParse(items.where((item) => item.$1 == 'offset').firstOrNull?.$2 ?? '') ?? 0;
+        final start = cursor == null ? 2000 - offset : cursor - 1;
         final categories = (items.where((item) => item.$1 == 'categories').firstOrNull?.$2 ?? '2').split(',').map(int.tryParse).nonNulls.toSet();
         final rows = <Map<String, Object?>>[
           if (categories.contains(2))
@@ -270,6 +271,30 @@ void main() {
       expect(batch.ids.last, 1911);
       expect(batch.hasMore, isTrue);
     }
+  });
+
+  // testPageJumpAsksForThatPageOnceWithTheListOffset: going straight to a page asks for that page
+  // alone, with the list request's own offset.
+  test('a page jump asks for that page once with the list offset', () async {
+    final fixture = CatalogFixture()..pageSize = 24;
+    final source = MangaContentSource(transport: fixture.transport());
+    await source.list(const GalleryQuery(), offset: 0, count: 24);
+    expect(await source.pageJump(const GalleryQuery(), pageSize: 24), const PageJump.numbered(lastPage: 209));
+    final before = fixture.count('/ajax/search');
+    final offset = PageJump.offset(page: 3, pageSize: 24);
+    final page = await source.list(const GalleryQuery(), offset: offset, count: 24);
+    expect(fixture.count('/ajax/search') - before, 1, reason: 'one request, never the pages before it');
+    expect(page.ids.first, 2000 - offset);
+    final last = fixture.requests.lastWhere((url) => url.path == '/ajax/search');
+    expect(ContentURL.queryItems(last).contains(('offset', '48')), isTrue);
+    expect(
+      () => DocumentCatalogSource.searchURL(const GalleryQuery(), site: MangaUrls.home, offset: PageJump.offset(page: 210, pageSize: 24)),
+      throwsA(ContentError.invalidQuery),
+      reason: 'the furthest the website lets a list start is page 209 of 24',
+    );
+    expect(DocumentCatalogSource.searchURL(const GalleryQuery(), site: MangaUrls.home, offset: PageJump.offset(page: 209, pageSize: 24)), isA<Uri>());
+    final merged = await source.pageJump(const GalleryQuery(language: 'korean', allowsLanguageExceptions: true), pageSize: 24);
+    expect(merged, const PageJump.unavailable(), reason: 'two lanes merged from the start have no page numbers');
   });
 
   test('pagination reuses buffered results and then follows the cursor', () async {

@@ -8,6 +8,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../app/app_notice.dart';
 import '../../core/addons/addon_market.dart';
+import '../../core/lab/lab_app_icon.dart';
 import '../../core/lab/lab_course_file.dart';
 import '../../core/lab/lab_goods.dart';
 import '../../core/lab/lab_shop.dart';
@@ -17,8 +18,10 @@ import '../../core/support/l10n.dart';
 import '../design/app_sheet.dart';
 import '../study_mode/study_kit.dart';
 import 'lab_kit.dart';
+import 'lab_obtain_ceremony.dart';
 import 'lab_pages.dart' show LabMarkdown, labDockClearance;
 import 'lab_root.dart' show LabTab;
+import '../design/contrast.dart';
 
 // The shop: the wallet, one item set apart, each section's cards, and an item's own page where it is bought.
 // Ported from `LabShopViews.swift`.
@@ -27,7 +30,15 @@ import 'lab_root.dart' show LabTab;
 
 /// The shop's goods each have a colour ([LabShopItem.color], else their kind's) and a symbol, from which their art is drawn.
 abstract final class LabShopStyle {
-  static const kindColors = {'course': '6B4EFF', 'feature': '0A84FF', 'addon': '2F9E62', 'home': 'E8743B', 'ticket': 'C9971C', 'chatbot': '8E5CF6'};
+  static const kindColors = {
+    'course': '6B4EFF',
+    'feature': '0A84FF',
+    'addon': '2F9E62',
+    'home': 'E8743B',
+    'ticket': 'C9971C',
+    'chatbot': '8E5CF6',
+    'icon': '3A3A3C',
+  };
 
   static String hex(LabShopItem item) => item.color ?? kindColors[item.kind] ?? '636366';
   static Color color(LabShopItem item) => Color(0xFF000000 | (int.tryParse(hex(item), radix: 16) ?? 0x636366));
@@ -48,6 +59,9 @@ abstract final class LabShopStyle {
   static String symbol(LabShopItem item) => StudyGlyph.knows(item.symbol ?? '') ? item.symbol! : 'bag';
 
   static String kind(LabShopItem item) => LabShopItem.kinds.contains(item.kind) ? L10n.text('lab.shop.kind.${item.kind}') : '';
+
+  /// The item's colour as the small kind label over [background]: a shade of it that reaches 4.5:1 there.
+  static Color kindText(LabShopItem item, Color background) => Contrast.readable(color(item), background: background);
 }
 
 const _gold = Color(0xFFFFD36B), _amber = Color(0xFFFFB02E), _deepAmber = Color(0xFFE08A00);
@@ -87,7 +101,24 @@ class LabShopArt extends StatelessWidget {
                 ),
                 if (picture != null)
                   Image.memory(picture, fit: BoxFit.cover, gaplessPlayback: true)
-                else ...[
+                else if (item.appIcon case final icon?) ...[
+                  // An app icon shows itself, as the launcher would.
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(center: Alignment(-0.7, -0.9), radius: 1.1, colors: [Color(0x47FFFFFF), Color(0x00FFFFFF)]),
+                    ),
+                  ),
+                  Center(
+                    child: Transform.translate(
+                      offset: Offset(0, -symbolSize * 0.12),
+                      child: AnimatedOpacity(
+                        opacity: symbolShown ? 1 : 0,
+                        duration: const Duration(milliseconds: 250),
+                        child: LabAppIconPreview(icon: icon, size: symbolSize * 1.6),
+                      ),
+                    ),
+                  ),
+                ] else ...[
                   const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: RadialGradient(center: Alignment(-0.7, -0.9), radius: 1.1, colors: [Color(0x52FFFFFF), Color(0x00FFFFFF)]),
@@ -252,7 +283,7 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, goods, HomeScenes.chosenScene]),
+    listenable: Listenable.merge([store, goods, HomeScenes.chosenScene, AppIcons.shared]),
     builder: (context, _) {
       final content = _content(context);
       if (widget.embedded) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: content);
@@ -413,11 +444,13 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
     );
   }
 
-  /// The cheapest thing on sale that is not owned yet and needs nothing else first.
+  /// The cheapest thing on sale that is not owned yet and needs nothing else first. App icons only change the look, so they are
+  /// never the goal the wallet points at (the first goal stays 2D AI 배우기).
   LabShopItem? get _goal {
     final goods = store.shop.items.where(
       (item) =>
           item.supported &&
+          item.kind != 'icon' &&
           !item.isRepeat &&
           !item.isSoon &&
           item.price != null &&
@@ -605,6 +638,7 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
                         ),
                       ),
                       Positioned(right: 9, top: 9, child: _corner(context, item, state, owned)),
+                      if (item.goodsScope case final scope?) Positioned(left: 9, bottom: 12, child: LabScopeChip(scope: scope, onDark: true, compact: true)),
                       if (_shortBar(context, item, state) case final bar?) Positioned(left: 0, right: 0, bottom: 0, child: bar),
                     ],
                   ),
@@ -616,7 +650,7 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
                     children: [
                       Text(
                         LabShopStyle.kind(item).toUpperCase(),
-                        style: LabFont.text(10, weight: FontWeight.w800, color: LabShopStyle.color(item), tracking: 1),
+                        style: LabFont.text(10, weight: FontWeight.w800, color: LabShopStyle.kindText(item, LabPalette.surface(context)), tracking: 1),
                       ),
                       Text(
                         item.name.text,
@@ -656,6 +690,15 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
       if (goods.working.contains(item.id)) return L10n.text('lab.shop.downloading');
       if (item.downloads && !goods.delivered(item)) return L10n.text(goods.outdated(item) ? 'lab.shop.newVersion' : 'lab.shop.notHere');
       if (item.home != null && HomeScenes.chosen == item.id) return L10n.text('lab.shop.inUse');
+      if (item.appIcon case final icon?) {
+        return L10n.text(
+          !AppIcons.shared.supported
+              ? 'lab.icon.unsupported'
+              : AppIcons.shared.current == icon
+              ? 'lab.shop.inUse'
+              : 'lab.shop.owned',
+        );
+      }
       return L10n.text('lab.shop.owned');
     }
     if (item.isSoon) return L10n.text('lab.shop.soon');
@@ -676,7 +719,19 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
       );
     }
     if (owned && item.downloads && !goods.delivered(item)) {
-      return _action(L10n.text(goods.outdated(item) ? 'lab.shop.getUpdate' : 'lab.shop.get'), Key('lab.shop.get.${item.id}'), () => goods.deliver(item));
+      return _action(
+        L10n.text(goods.outdated(item) ? 'lab.shop.getUpdate' : 'lab.shop.get'),
+        Key('lab.shop.get.${item.id}'),
+        () => obtainWithCeremony(context, item, kind: LabObtainKind.download),
+      );
+    }
+    if (owned && AppIcons.shared.supported && item.appIcon != null) {
+      final icon = item.appIcon!, using = AppIcons.shared.current == icon;
+      return _action(
+        L10n.text(using ? 'lab.shop.useDefault' : 'lab.shop.use'),
+        Key('lab.shop.use.${item.id}'),
+        () => AppIcons.shared.choose(using ? null : icon),
+      );
     }
     if (owned && item.home != null) {
       final using = HomeScenes.chosen == item.id;
@@ -806,18 +861,20 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
 
   void _close() => Navigator.of(context).maybePop();
 
-  void _buy(LabShopItem item) {
-    if (!store.buy(item).isBought) return;
-    LabHaptic.pass();
+  /// Opens the unboxing ceremony, which fetches what the item brings and only then spends the 보석; back on the page, the
+  /// purchase mark and the next thing to do.
+  Future<void> _buy(LabShopItem item) async {
+    if (!store.canBuy(item).isBought) return;
+    LabHaptic.tick();
+    final bought = await obtainWithCeremony(context, item);
+    if (!bought || !mounted) return;
     setState(() => _celebrated = true);
-    _sheen.forward(from: 0);
-    _burst.forward(from: 0);
-    if (item.downloads) goods.deliver(item);
+    if (!MediaQuery.disableAnimationsOf(context)) _sheen.forward(from: 0);
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, goods, HomeScenes.chosenScene]),
+    listenable: Listenable.merge([store, goods, HomeScenes.chosenScene, AppIcons.shared]),
     builder: (context, _) {
       final item = store.shop.item(_itemID);
       final body = ColoredBox(
@@ -869,8 +926,7 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  LabShopArt(item: item, symbolSize: 80, symbolShown: !_celebrated),
-                  if (_celebrated) _LabShopBurst(animation: _burst, color: color),
+                  LabShopArt(item: item, symbolSize: 80),
                   AnimatedBuilder(
                     animation: _sheen,
                     builder: (context, _) => LabSheen(progress: _sheen.value),
@@ -883,7 +939,12 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
         const SizedBox(height: 18),
         Text(
           LabShopStyle.kind(item).toUpperCase(),
-          style: LabFont.text(12, weight: FontWeight.w800, color: color, tracking: 1.2),
+          style: LabFont.text(
+            12,
+            weight: FontWeight.w800,
+            color: LabShopStyle.kindText(item, CupertinoColors.systemGroupedBackground.resolveFrom(context)),
+            tracking: 1.2,
+          ),
         ),
         const SizedBox(height: 4),
         Text(
@@ -894,6 +955,7 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
         if (item.summary case final summary?) ...[const SizedBox(height: 4), Text(summary.text, style: LabFont.text(17, color: labSecondary(context)))],
         const SizedBox(height: 14),
         Wrap(spacing: 8, runSpacing: 8, children: _chips(context, item)),
+        if (item.goodsScope case final scope?) ...[const SizedBox(height: 14), _scopeNote(context, scope, color)],
         if (item.detail case final detail? when !detail.isEmpty) ...[
           const SizedBox(height: 18),
           Container(
@@ -908,6 +970,31 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
       ],
     );
   }
+
+  /// Where the item works, said plainly before it is bought.
+  Widget _scopeNote(BuildContext context, LabGoodsScope scope, Color color) => Semantics(
+    key: const Key('lab.shop.scope'),
+    container: true,
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: ShapeDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      child: Row(
+        children: [
+          Icon(labScopeIcon(scope), size: 17, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              scope.note,
+              style: LabFont.text(14, weight: FontWeight.w600, color: labLabel(context)),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   List<Widget> _chips(BuildContext context, LabShopItem item) {
     final required = item.requires == null || store.owns(item.requires!) ? null : store.shop.item(item.requires!);
@@ -1062,7 +1149,27 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
     if (item.downloads && !goods.delivered(item)) {
       return [
         if (goods.failures[item.id] case final failure?) _caption(context, failure, color: CupertinoColors.systemRed.resolveFrom(context)),
-        _wide(context, L10n.text(goods.outdated(item) ? 'lab.shop.getUpdate' : 'lab.shop.get'), Key('lab.shop.get.${item.id}'), () => goods.deliver(item)),
+        _wide(
+          context,
+          L10n.text(goods.outdated(item) ? 'lab.shop.getUpdate' : 'lab.shop.get'),
+          Key('lab.shop.get.${item.id}'),
+          () => obtainWithCeremony(context, item, kind: LabObtainKind.download),
+        ),
+      ];
+    }
+    if (item.appIcon case final icon?) {
+      if (!AppIcons.shared.supported) return [_caption(context, L10n.text('lab.icon.unsupported'))];
+      final using = AppIcons.shared.current == icon;
+      return [
+        _wide(
+          context,
+          L10n.text(using ? 'lab.shop.useDefault' : 'lab.shop.use'),
+          Key('lab.shop.use.${item.id}'),
+          () => AppIcons.shared.choose(using ? null : icon),
+          prominent: !using,
+        ),
+        // Android changes the launcher icon once the app is left.
+        _caption(context, L10n.text(using ? 'lab.icon.whenLeft' : 'lab.shop.owned')),
       ];
     }
     if (item.home != null) {
@@ -1106,10 +1213,13 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
 }
 
 /// Gems bursting from the middle of an item's art when it is bought, around a seal that springs in.
-class _LabShopBurst extends StatelessWidget {
-  const _LabShopBurst({required this.animation, required this.color});
+class LabShopBurst extends StatelessWidget {
+  const LabShopBurst({super.key, required this.animation, required this.color, this.seal = true});
   final Animation<double> animation;
   final Color color;
+
+  /// The seal in the middle; off where the art itself should stay in view (the unboxing ceremony).
+  final bool seal;
 
   @override
   Widget build(BuildContext context) {
@@ -1145,19 +1255,20 @@ class _LabShopBurst extends StatelessWidget {
                       );
                     },
                   ),
-              Transform.scale(
-                scale: 0.3 + 0.7 * seal,
-                child: Opacity(
-                  opacity: math.min(1, t * 2),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      const Icon(CupertinoIcons.circle_fill, size: 40, color: Color(0xFFFFFFFF)),
-                      Icon(CupertinoIcons.checkmark_seal_fill, size: 64, color: color),
-                    ],
+              if (this.seal)
+                Transform.scale(
+                  scale: 0.3 + 0.7 * seal,
+                  child: Opacity(
+                    opacity: math.min(1, t * 2),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        const Icon(CupertinoIcons.circle_fill, size: 40, color: Color(0xFFFFFFFF)),
+                        Icon(CupertinoIcons.checkmark_seal_fill, size: 64, color: color),
+                      ],
+                    ),
                   ),
                 ),
-              ),
             ],
           );
         },

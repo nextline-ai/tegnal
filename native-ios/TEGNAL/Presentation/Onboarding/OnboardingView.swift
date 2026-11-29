@@ -27,7 +27,7 @@ public struct OnboardingView: View {
                         }.padding(.top, 12)
                     }
                     if step == 0 { setup }
-                    else if step == 1 { imports }
+                    else if step == 1 { ImportHub() }
                     else { tutorial }
                 }.padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
             }
@@ -86,8 +86,6 @@ public struct OnboardingView: View {
         }
     }
 
-    private var imports: some View { ImportHub() }
-
     private var tutorial: some View {
         VStack(alignment: .leading, spacing: 24) {
             Text(L10n.text("Switch Modes")).font(.largeTitle.bold())
@@ -113,5 +111,17 @@ public struct OnboardingView: View {
     private func next() {
         if importsOnly { dismiss(); return }
         if step < Self.last { step += 1 } else { env.isOnboardingCompleted = true; dismiss() }
+    }
+}
+
+/// Settings' "Import Data" page, around the same ImportHub onboarding shows.
+struct OnboardingImportsPage: View {
+    var body: some View {
+        ScrollView {
+            ImportHub().padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle(L10n.text("Import Data")).navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.page.importData")
     }
 }

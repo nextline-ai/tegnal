@@ -15,6 +15,7 @@ import 'package:tegnal/core/taste/taste_library.dart';
 import 'package:tegnal/core/taste/taste_models.dart';
 import 'package:tegnal/core/taste/taste_recap.dart';
 import 'package:tegnal/core/taste/taste_store.dart';
+import 'package:tegnal/core/taste/taste_viewing.dart';
 
 const _source = 'https://a.example';
 final _now = DateTime.fromMillisecondsSinceEpoch(1792033200 * 1000, isUtc: true);
@@ -39,10 +40,10 @@ TasteEvent _event(
   at: unixSeconds(_now) - days * 86400,
 );
 
-TasteLearning _learning(List<TasteEvent> events, {Map<String, RecapWorkInfo> library = const {}, TasteControl? control}) {
+TasteLearning _learning(List<TasteEvent> events, {Map<String, RecapWorkInfo> library = const {}, TasteControl? control, TasteMode mode = TasteMode.booru}) {
   final value = control ?? TasteControl();
   return TasteLearning(
-    index: RecapIndex(events: events, control: value, mode: TasteMode.booru, library: library),
+    index: RecapIndex(events: events, control: value, mode: mode, library: library),
     control: value,
     now: _now,
   );
@@ -140,6 +141,163 @@ void main() {
     expect(TodayPicks.jitter('2026-11-05\na'), 0.3805, reason: 'The same number as on iOS');
   });
 
+  group('signal model (same numbers as iOS TasteLearningTests)', () {
+    TasteEvent by(String artist, TasteEvent event) => event..item.credits = ['artist:$artist'];
+    TasteRecommendation credited(int id, List<String> tags, String artist, {double score = 0.2}) => TasteRecommendation(
+      item: TasteItem(source: _source, id: id, tags: tags, credits: ['artist:$artist']),
+      reason: TasteTag(source: _source, name: tags.first),
+      score: score,
+      rankingTags: tags.toSet(),
+    );
+
+    test('a comic opened for fewer than two pages was not read', () {
+      final model = _learning([
+        _event(TasteEventKind.open, 1, tags: ['one_page'], days: 0, dwell: const TasteDwell(seconds: 600, pages: 1)),
+        _event(TasteEventKind.open, 2, tags: ['two_pages'], days: 0, dwell: const TasteDwell(seconds: 60, pages: 2, total: 20)),
+        _event(TasteEventKind.open, 3, tags: ['whole'], days: 0, dwell: const TasteDwell(seconds: 300, pages: 20, finished: true, total: 20)),
+      ], mode: TasteMode.comics);
+      expect(_weight(model, 'one_page'), 0, reason: 'a long look at the first page is still not a read');
+      expect(_weight(model, 'two_pages'), closeTo(0.24, 0.0001));
+      expect(_weight(model, 'whole'), closeTo(0.8, 0.0001));
+      expect(TasteWeights.read(const TasteDwell(seconds: 20, pages: 12)), closeTo(20 / 45 * 0.4, 0.0001));
+    });
+
+    test('leaving a comic on its first page barely marks its artist', () {
+      final bounce = by('mira', _event(TasteEventKind.open, 1, tags: ['rain'], days: 0, dwell: const TasteDwell(seconds: 30, pages: 1)));
+      final model = _learning([bounce], mode: TasteMode.comics);
+      expect(model.artistDislike(source: _source, name: 'mira'), closeTo(0.1 / 1.1, 0.0001));
+      expect(model.tagDislike(source: _source, tag: 'rain'), 0);
+      final read = by('mira', _event(TasteEventKind.open, 1, tags: ['rain'], days: 0, dwell: const TasteDwell(seconds: 90, pages: 10, total: 10)));
+      expect(_learning([bounce, read], mode: TasteMode.comics).artistDislike(source: _source, name: 'mira'), 0);
+    });
+
+    test('re-reads add a smaller share at most twice', () {
+      final reads = [
+        for (var i = 0; i < 4; i++) _event(TasteEventKind.open, 1, tags: ['again'], days: 0, dwell: const TasteDwell(seconds: 60, pages: 2, total: 20)),
+      ];
+      expect(_weight(_learning(reads, mode: TasteMode.comics), 'again'), closeTo(0.24 * (1 + 0.35 + 0.35), 0.0001));
+    });
+
+    test('viewing an image without doing anything teaches nothing', () {
+      final model = _learning([
+        _event(TasteEventKind.open, 1, tags: ['viewed'], days: 0, dwell: const TasteDwell(seconds: 600)),
+        _event(TasteEventKind.open, 2, tags: ['downloaded'], days: 0, dwell: const TasteDwell(seconds: 10, actions: ['download'])),
+        _event(TasteEventKind.open, 3, tags: ['everything'], days: 0, dwell: const TasteDwell(seconds: 10, actions: ['zoom', 'download', 'share'])),
+      ]);
+      expect(_weight(model, 'viewed'), 0, reason: 'a view alone is not liking');
+      expect(_weight(model, 'downloaded'), closeTo(0.5, 0.0001));
+      expect(_weight(model, 'everything'), closeTo(0.7, 0.0001));
+      expect(model.seen, contains('$_source#1'), reason: 'a viewed image is still not shown again');
+    });
+
+    test('a quick action still records a viewing', () {
+      final session = TasteViewingSession();
+      final start = DateTime.fromMillisecondsSinceEpoch(100000);
+      session
+        ..resume(start)
+        ..note(TasteViewingAction.download)
+        ..note(TasteViewingAction.download);
+      final dwell = session.finish(start.add(const Duration(seconds: 1)), 0);
+      expect(dwell?.actions, ['download']);
+      expect(dwell?.total, isNull);
+      expect(session.finish(start.add(const Duration(seconds: 2))), isNull);
+    });
+
+    test('not interested lands on the artist far more than on its tags', () {
+      final base = [by('sora', _event(TasteEventKind.save, 9, tags: ['kept'], days: 3))];
+      final model = _learning([
+        ...base,
+        by('mira', _event(TasteEventKind.open, 1, tags: ['rain', 'umbrella'], days: 0, signal: TasteSignal.dismissed)),
+      ]);
+      expect(model.artistDislike(source: _source, name: 'mira'), closeTo(0.8 / 1.8, 0.0001));
+      expect(model.tagDislike(source: _source, tag: 'rain'), 0, reason: "one artist's work says nothing about its tags");
+      final plain = _learning(base);
+      double scored(TasteLearning model, String artist) => model.personalize(credited(5, ['rain', 'umbrella'], artist)).score;
+      expect(scored(model, 'sora'), closeTo(scored(plain, 'sora'), 0.0001), reason: 'the same tags by someone else are untouched');
+      expect(scored(plain, 'mira') - scored(model, 'mira'), closeTo(0.8 / 1.8, 0.0001));
+    });
+
+    test('a tag is disliked only across different artists', () {
+      final same = [
+        for (var id = 1; id <= 3; id++) by('mira', _event(TasteEventKind.open, id, tags: ['rain', 'x$id'], days: 0, signal: TasteSignal.dismissed)),
+      ];
+      expect(_learning(same).tagDislike(source: _source, tag: 'rain'), 0);
+      final different = [
+        for (var id = 1; id <= 3; id++) by('artist$id', _event(TasteEventKind.open, id, tags: ['rain', 'x$id'], days: 0, signal: TasteSignal.dismissed)),
+      ];
+      final model = _learning(different);
+      expect(model.tagDislike(source: _source, tag: 'rain'), closeTo(0.3 / 1.3, 0.0001));
+      expect(model.tagDislike(source: _source, tag: 'x1'), 0);
+      expect(model.artistDislike(source: _source, name: 'artist1'), closeTo(0.8 / 1.8, 0.0001));
+    });
+
+    test('liking an artist offsets one dismissal and undo is exact', () {
+      final library = {for (var id = 1; id <= 2; id++) '$_source#$id': const RecapWorkInfo(artists: ['Mira'])};
+      final saves = [for (var id = 1; id <= 2; id++) _event(TasteEventKind.save, id, tags: ['sky'], days: 0)];
+      TasteEvent dismissal() => by('mira', _event(TasteEventKind.open, 3, tags: ['sky'], days: 0, signal: TasteSignal.dismissed));
+      final model = _learning([...saves, dismissal()], library: library);
+      expect(model.artistDislike(source: _source, name: 'Mira'), closeTo(0.8 / 3.8, 0.0001));
+      expect(model.isAverse(model.people.first), isTrue);
+      final undone = _learning([
+        ...saves,
+        dismissal(),
+        by('mira', _event(TasteEventKind.open, 3, tags: ['sky'], days: 0, signal: TasteSignal.restored)),
+      ], library: library);
+      expect(undone.artistDislike(source: _source, name: 'mira'), 0);
+      expect(undone.isAverse(undone.people.first), isFalse);
+    });
+
+    test('image sites find the artist among tags of older dismissals', () {
+      final model = _learning([
+        _event(TasteEventKind.save, 1, tags: ['mira', 'sky'], days: 0),
+        _event(TasteEventKind.open, 2, tags: ['mira', 'rain'], days: 0, signal: TasteSignal.dismissed),
+      ], library: {'$_source#1': const RecapWorkInfo(artists: ['mira'])});
+      expect(model.artistDislike(source: _source, name: 'mira'), closeTo(0.8 / 2.8, 0.0001));
+    });
+
+    test('comics credits come from namespaced tags', () {
+      final item = TasteItem(source: _source, id: 1, tags: const [], credits: const ['artist:mira']);
+      final facets = TasteFacets(key: item.key, item: item, tags: const ['group:circle', 'series:atlas', 'character:kai', 'female:glasses']);
+      expect(facets.artists, ['mira']);
+      expect(facets.groups, ['circle']);
+      expect(facets.series, ['atlas']);
+      expect(facets.characters, ['kai']);
+      expect(facets.tags, ['female:glasses']);
+      expect(facets.author, 'artist:mira');
+      final unknown = TasteItem(source: _source, id: 2, tags: const []);
+      expect(TasteFacets(key: unknown.key, item: unknown, tags: const ['rain']).author, 'work:${unknown.key}');
+      expect(TasteItem.creditsOf(artists: ['Mira Sato', 'anonymous'], categories: {'sky_atlas': 3, 'kai': 4, 'rain': 0}), [
+        'artist:mira_sato',
+        'artist:anonymous',
+        'character:kai',
+        'series:sky_atlas',
+      ]);
+      expect(TasteItem.creditsOf(), isNull);
+    });
+
+    test('credits and actions are optional on the wire', () {
+      expect(TasteItem(source: _source, id: 1, tags: const ['a']).toJson().containsKey('credits'), isFalse);
+      expect(TasteItem.fromJson({'source': 's', 'id': 1, 'tags': ['a'], 'metadata': []}).credits, isNull);
+      expect(TasteDwell.fromJson({'seconds': 5, 'pages': 2, 'finished': false}).actions, isNull);
+      final item = TasteItem(source: _source, id: 1, tags: const ['a'], credits: const ['artist:mira']);
+      expect(TasteItem.fromJson(item.toJson()), item);
+    });
+
+    test('everywhere tags carry less information', () {
+      expect(TasteLearning.informativenessOf(1, corpus: 10), 1);
+      expect(TasteLearning.informativenessOf(10, corpus: 10), closeTo(1 - 0.8 * 9 / 13, 0.0001));
+    });
+
+    test('one artist cannot take over the page', () {
+      final deck = [
+        for (var id = 1; id <= 5; id++) credited(id, ['t$id'], 'mira', score: 1),
+        for (var id = 6; id <= 10; id++) credited(id, ['t$id'], 'sora', score: 0.9),
+      ];
+      final top = RecommendationService.mix(deck, limit: 4, discoverySlots: 0).map((item) => item.item.credits?.first);
+      expect(top.where((artist) => artist == 'artist:sora'), hasLength(2));
+    });
+  });
+
   group('learning', () {
     test('recent saves outweigh old ones', () {
       final model = _learning([
@@ -162,8 +320,8 @@ void main() {
         _event(TasteEventKind.open, 1, tags: ['read'], dwell: const TasteDwell(seconds: 240, pages: 30, finished: true)),
         _event(TasteEventKind.open, 2, tags: ['glance'], dwell: const TasteDwell(seconds: 8)),
         _event(TasteEventKind.open, 3, tags: ['opened']),
-      ]);
-      expect(_weight(model, 'read'), greaterThan(0.8));
+      ], mode: TasteMode.comics);
+      expect(_weight(model, 'read'), greaterThan(0.78));
       expect(_weight(model, 'glance'), 0);
       expect(_weight(model, 'opened'), 0);
     });

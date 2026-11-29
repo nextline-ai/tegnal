@@ -23,6 +23,7 @@ import '../settings/site_account_section.dart' show WebCookies;
 import 'video_kit.dart';
 import 'video_library_view.dart';
 import 'video_player_view.dart';
+import '../design/announce.dart';
 
 /// Puts downloads and the website account into the screens that show them: the button under the
 /// player, the Downloads folder in Saved and its contents, and the sections of Video Playback.
@@ -101,6 +102,7 @@ class VideoDownloadButton extends StatelessWidget {
                   case null || VideoDownloadState.failed:
                     HapticFeedback.selectionClick();
                     downloads.add(item);
+                    announce(buttonContext, L10n.text('video.download.waiting'));
                   case _:
                     showActionMenu(
                       buttonContext,

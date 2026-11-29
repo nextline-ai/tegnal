@@ -324,9 +324,22 @@ class _Hints extends StatefulWidget {
 }
 
 class _HintsState extends State<_Hints> with SingleTickerProviderStateMixin {
-  late final _breathing = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))..repeat(reverse: true);
+  late final _breathing = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
 
   HomeStage get stage => widget.stage;
+
+  /// The arrows breathe; with animations off they rest, fully shown.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _breathing
+        ..stop()
+        ..value = 1;
+    } else if (!_breathing.isAnimating) {
+      _breathing.repeat(reverse: true);
+    }
+  }
 
   @override
   void dispose() {

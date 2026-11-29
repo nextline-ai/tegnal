@@ -205,13 +205,30 @@ actor BooruClient: BooruProviding {
         return prefix.contains("cf-chl-") || prefix.contains("just a moment") || prefix.contains("checking your browser")
     }
 
+    /// The furthest page Danbooru lists for an account without an upgrade.
+    nonisolated static let danbooruLastPage = 1000
+
+    /// What a list request asks for: the same page parameter the server's own pager sends. `page`
+    /// counts from 0; Danbooru and Moebooru number pages from 1, Gelbooru's interface from 0.
+    nonisolated static func postsParameters(engine: BooruEngine, query: String, page: Int) -> (path: String, values: [(String, String)]) {
+        switch engine {
+        case .danbooru: return ("posts.json", [("tags", query), ("limit", "40"), ("page", String(page + 1))])
+        case .moebooru: return ("post.json", [("tags", query), ("limit", "40"), ("page", String(page + 1))])
+        case .gelbooru, .oldGelbooru:
+            return ("index.php", [("page", "dapi"), ("s", "post"), ("q", "index"), ("json", "1"), ("tags", query), ("limit", "40"), ("pid", String(page))])
+        }
+    }
+
+    /// Where a public listing page starts, as its pager's `pid` counts: works, not pages.
+    nonisolated static func publicOffset(engine: BooruEngine, page: Int) -> Int { page * (engine == .oldGelbooru ? 20 : 42) }
+
     func posts(server: BooruServer, query: String, page: Int) async throws -> BooruBatch {
         let raw: Data
         switch server.engine {
         case .oldGelbooru:
             return try await publicPosts(server: server, query: query, page: page)
         case .danbooru:
-            let values = [("tags", query), ("limit", "40"), ("page", String(page + 1))]
+            let values = Self.postsParameters(engine: .danbooru, query: query, page: page).values
             do {
                 raw = try await data(server, "posts.json", values + [("only", Self.postFields)])
             } catch BooruError.unavailable(500) {
@@ -224,14 +241,14 @@ actor BooruClient: BooruProviding {
                 return try await publicPosts(server: server, query: query, page: page)
             }
             do {
-                raw = try await data(server, "index.php", [("page", "dapi"), ("s", "post"), ("q", "index"), ("json", "1"), ("tags", query), ("limit", "40"), ("pid", String(page))])
+                raw = try await data(server, "index.php", Self.postsParameters(engine: .gelbooru, query: query, page: page).values)
             } catch BooruError.authentication {
                 // Gelbooru can require an API key while its public gallery remains available.
                 // Read that gallery through the verified browser instead of repeating validation.
                 return try await publicPosts(server: server, query: query, page: page)
             }
         case .moebooru:
-            raw = try await data(server, "post.json", [("tags", query), ("limit", "40"), ("page", String(page + 1))])
+            raw = try await data(server, "post.json", Self.postsParameters(engine: .moebooru, query: query, page: page).values)
         }
         let rows = try BooruDecoder.rows(raw, key: "post")
         var posts: [BooruPost] = [], restricted: [Int64] = [], candidates: [BooruPost] = []
@@ -589,8 +606,8 @@ actor BooruClient: BooruProviding {
 
     private func publicPosts(server: BooruServer, query: String, page: Int) async throws -> BooruBatch {
         let key = server.id + ":" + query
-        let size = server.engine == .oldGelbooru ? 20 : 42
-        let offset = page == 0 ? 0 : publicOffsets[key]?[page] ?? page * size
+        // A page reached by scrolling starts where the page before said; one jumped to, where its pager's link does.
+        let offset = page == 0 ? 0 : publicOffsets[key]?[page] ?? Self.publicOffset(engine: server.engine, page: page)
         var parameters = [("page", "post"), ("s", "list")]
         if !query.isEmpty { parameters.append(("tags", query)) }
         if offset > 0 { parameters.append(("pid", String(offset))) }

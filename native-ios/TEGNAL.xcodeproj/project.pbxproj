@@ -7,6 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		5121A1C0DE00000000000001 /* TEGNAL/App/Siri/SiriSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000002 /* TEGNAL/App/Siri/SiriSupport.swift */; };
+		5121A1C0DE00000000000003 /* TEGNAL/App/Siri/SiriEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000004 /* TEGNAL/App/Siri/SiriEntities.swift */; };
+		5121A1C0DE00000000000005 /* TEGNAL/App/Siri/SiriIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000006 /* TEGNAL/App/Siri/SiriIntents.swift */; };
+		5121A1C0DE00000000000007 /* TEGNAL/App/Siri/SiriShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000008 /* TEGNAL/App/Siri/SiriShortcuts.swift */; };
+		5121A1C0DE00000000000009 /* TEGNAL/App/Siri/SiriLibraryIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000010 /* TEGNAL/App/Siri/SiriLibraryIndex.swift */; };
+		5121A1C0DE00000000000021 /* TEGNALTests/SiriIntentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000022 /* TEGNALTests/SiriIntentsTests.swift */; };
+		5121A1C0DE00000000000032 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000031 /* AppShortcuts.strings */; };
 		941D1E50CE5BAA2397556091 /* TEGNAL/Core/Chat/ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6FA6D41DDA11F2A5E910F6F /* TEGNAL/Core/Chat/ChatMarkdown.swift */; };
 		2A19EBFDB33DD198A2C408D7 /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77570CBE7F8E293AE444DD3B /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift */; };
 		3ACE114B2BB3664BE5D5E829 /* TEGNAL/Presentation/Chat/ChatRichText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 187B8D132EBDB55AAB4AE185 /* TEGNAL/Presentation/Chat/ChatRichText.swift */; };
@@ -107,6 +114,13 @@
 		2EDCF110A2840C969D671258 /* TEGNAL/Core/Taste/TasteLearning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43528A30366E16F7CA3BF12E /* TEGNAL/Core/Taste/TasteLearning.swift */; };
 		31F636972CCD42601AEF57C7 /* TEGNAL/Presentation/Taste/Recap/RecapStoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BABC863CB3D04A08BBFF869 /* TEGNAL/Presentation/Taste/Recap/RecapStoryView.swift */; };
 		336B1F8D308BA6A300BAF2BB /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 336B1F8C308BA6A300BAF2BB /* AppIcon.icon */; };
+		757FE912B1E8BF862A300363 /* TEGNAL/Core/Lab/LabAppIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC5CAE142011991F0A1658B8 /* TEGNAL/Core/Lab/LabAppIcon.swift */; };
+		95378B6C565FE7FD56284F1C /* TEGNAL/Core/Lab/MemberSince.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95AC3832DB48C585955D14A7 /* TEGNAL/Core/Lab/MemberSince.swift */; };
+		4562337F1FF9B12C584F879D /* TEGNAL/Presentation/Lab/LabObtainCeremony.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D395C967000F6ADCADD02A6 /* TEGNAL/Presentation/Lab/LabObtainCeremony.swift */; };
+		574AD962C970CF13040DFBA8 /* TEGNAL/Presentation/Lab/MemberBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5F7768BF31F6FC79C3B753F /* TEGNAL/Presentation/Lab/MemberBadgeView.swift */; };
+		465D306D7DA7F9F7D73EACFB /* AppIcon-Midnight.icon in Resources */ = {isa = PBXBuildFile; fileRef = A64AFEDD7F2B5655C0960099 /* AppIcon-Midnight.icon */; };
+		B58BFD89F5162492485BB3DC /* AppIcon-Gold.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7CF1895F85B556E5A9B69FE5 /* AppIcon-Gold.icon */; };
+		2ABB4418B7C5F1D16B5D8D68 /* AppIcon-Violet.icon in Resources */ = {isa = PBXBuildFile; fileRef = 017C7149CFF1955FACC03798 /* AppIcon-Violet.icon */; };
 		33DB30FEE41026006C8A92E4 /* TEGNAL/Presentation/Challenge/ChallengeEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E52561A4ECDB99CA3B613EA1 /* TEGNAL/Presentation/Challenge/ChallengeEditorView.swift */; };
 		34491643E77AC96F09A6150F /* ContentUITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB1A9C6283701D99BA3F04E5 /* ContentUITestSupport.swift */; };
 		34AB2A2B77F07AC406CBB81F /* BooruEmbeddedBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A32843587F8341CD1016F667 /* BooruEmbeddedBrowserView.swift */; };
@@ -144,7 +158,6 @@
 		5FBC7227C639168199880785 /* TEGNAL/Presentation/Taste/TasteSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45ED0863DCAE0B4FB5CFE3BE /* TEGNAL/Presentation/Taste/TasteSettingsView.swift */; };
 		5FCBCF62588D139B16CA6E5F /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 46D0EC32888A924E632965F6 /* Localizable.strings */; };
 		63C35C40365C7CA70143A2AF /* DocumentCatalogSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56335224C7DC3B29D51A07A6 /* DocumentCatalogSource.swift */; };
-		652B414B5302BD33037B3773 /* nextline-logo.svg in Resources */ = {isa = PBXBuildFile; fileRef = 53837377DFD8F9DCA3416A89 /* nextline-logo.svg */; };
 		1B7200EC196741629353EBFE /* HomeBlur.jpg in Resources */ = {isa = PBXBuildFile; fileRef = A173469B52F1B41096078010 /* HomeBlur.jpg */; };
 		65AB85B1EC67E3DC1028602D /* SearchHistorySection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 681E53F114874A3FE23909EF /* SearchHistorySection.swift */; };
 		667DF944A204641CB1A783F9 /* ReaderUXTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCDDBA7681C1BCD83769C7A5 /* ReaderUXTests.swift */; };
@@ -300,6 +313,12 @@
 		DF60035C8EC1B4C34C014D01 /* TEGNALTests/StudyAwardsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBF3F417C8F3839D6FABB29 /* TEGNALTests/StudyAwardsTests.swift */; };
 		3C01A198E6221936BDC97A4C /* TEGNALTests/StudyGuideTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F770108644C2D3DD8921F5B1 /* TEGNALTests/StudyGuideTests.swift */; };
 		C888CE8153DADBECCB9157E7 /* TEGNALTests/GenerationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43FEF808560E6F067C584DD1 /* TEGNALTests/GenerationTests.swift */; };
+		9A2EE4406AF408D71A6D5640 /* nextline-logo-light.webp in Resources */ = {isa = PBXBuildFile; fileRef = D4C439221D7A9F08A8F76D96 /* nextline-logo-light.webp */; };
+		BDC1AC8C38B844A6A7D2A33A /* nextline-logo-dark.webp in Resources */ = {isa = PBXBuildFile; fileRef = D665389E0CD73EDCE9751FD0 /* nextline-logo-dark.webp */; };
+		F0240B2284897D8094660249 /* Discord_button_en.webp in Resources */ = {isa = PBXBuildFile; fileRef = A930D35716D8E854E7F9F7AB /* Discord_button_en.webp */; };
+		2A0C996376FEBAE12BBD4AD6 /* Discord_button_kr.webp in Resources */ = {isa = PBXBuildFile; fileRef = 334EA55EF13C8A11CBAD8FDA /* Discord_button_kr.webp */; };
+		681CA365A755DE0653861D6F /* GitHub_button_en.webp in Resources */ = {isa = PBXBuildFile; fileRef = D58A237FFCD72C451C00CD0B /* GitHub_button_en.webp */; };
+		B00C0FF31CD572152059A0A9 /* GitHub_button_kr.webp in Resources */ = {isa = PBXBuildFile; fileRef = C2F79A56A64D3C1FA1CE3BDC /* GitHub_button_kr.webp */; };
 		26E9CE920AC1482CBCFC80C3 /* TEGNAL/Core/Video/VideoModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 558D818EF1B098D5D99F3D3F /* TEGNAL/Core/Video/VideoModels.swift */; };
 		C20991255B4AA837E0340E87 /* TEGNAL/Core/Video/TubeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE6530FA4186F7CDDB68A71D /* TEGNAL/Core/Video/TubeClient.swift */; };
 		AD3EC34FCAF73012A768E341 /* TEGNAL/Core/Video/TubeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/TubeParser.swift */; };
@@ -361,6 +380,15 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		5121A1C0DE00000000000002 /* TEGNAL/App/Siri/SiriSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriSupport.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000004 /* TEGNAL/App/Siri/SiriEntities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriEntities.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000006 /* TEGNAL/App/Siri/SiriIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriIntents.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000008 /* TEGNAL/App/Siri/SiriShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriShortcuts.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000010 /* TEGNAL/App/Siri/SiriLibraryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriLibraryIndex.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000022 /* TEGNALTests/SiriIntentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/SiriIntentsTests.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000033 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		5121A1C0DE00000000000034 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		5121A1C0DE00000000000035 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		F6FA6D41DDA11F2A5E910F6F /* TEGNAL/Core/Chat/ChatMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatMarkdown.swift; sourceTree = SOURCE_ROOT; };
 		77570CBE7F8E293AE444DD3B /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatExerciseRun.swift; sourceTree = SOURCE_ROOT; };
 		187B8D132EBDB55AAB4AE185 /* TEGNAL/Presentation/Chat/ChatRichText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatRichText.swift; sourceTree = SOURCE_ROOT; };
@@ -457,6 +485,13 @@
 		31AE970670259006F0B06867 /* TEGNAL/Presentation/Taste/TasteAnalysisExclusionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Taste/TasteAnalysisExclusionsView.swift; sourceTree = SOURCE_ROOT; };
 		31F4737CDB76989ABF03A465 /* LibrarySyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySyncTests.swift; sourceTree = "<group>"; };
 		336B1F8C308BA6A300BAF2BB /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		AC5CAE142011991F0A1658B8 /* TEGNAL/Core/Lab/LabAppIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Lab/LabAppIcon.swift; sourceTree = SOURCE_ROOT; };
+		95AC3832DB48C585955D14A7 /* TEGNAL/Core/Lab/MemberSince.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Lab/MemberSince.swift; sourceTree = SOURCE_ROOT; };
+		0D395C967000F6ADCADD02A6 /* TEGNAL/Presentation/Lab/LabObtainCeremony.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Lab/LabObtainCeremony.swift; sourceTree = SOURCE_ROOT; };
+		C5F7768BF31F6FC79C3B753F /* TEGNAL/Presentation/Lab/MemberBadgeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Lab/MemberBadgeView.swift; sourceTree = SOURCE_ROOT; };
+		A64AFEDD7F2B5655C0960099 /* AppIcon-Midnight.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon-Midnight.icon; sourceTree = "<group>"; };
+		7CF1895F85B556E5A9B69FE5 /* AppIcon-Gold.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon-Gold.icon; sourceTree = "<group>"; };
+		017C7149CFF1955FACC03798 /* AppIcon-Violet.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon-Violet.icon; sourceTree = "<group>"; };
 		34EA288756CDA8504000B4F4 /* TEGNAL/Presentation/Taste/TastePresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Taste/TastePresentation.swift; sourceTree = SOURCE_ROOT; };
 		359FBFE88552D6096DB9342B /* TEGNAL/Presentation/Taste/Smart/SmartViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Taste/Smart/SmartViews.swift; sourceTree = SOURCE_ROOT; };
 		36718E50F5349D3C2AF44634 /* TEGNALApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALApp.swift; sourceTree = "<group>"; };
@@ -478,7 +513,6 @@
 		4D3705AEBC2B0159D541C8A8 /* GalleryContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryContent.swift; sourceTree = "<group>"; };
 		4FE74A961ED59F0EF62A9473 /* TEGNAL/Presentation/Taste/TasteDashboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Taste/TasteDashboard.swift; sourceTree = SOURCE_ROOT; };
 		5224D62AC2255AFD822F973D /* ReaderSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSurfaces.swift; sourceTree = "<group>"; };
-		53837377DFD8F9DCA3416A89 /* nextline-logo.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "nextline-logo.svg"; sourceTree = "<group>"; };
 		A173469B52F1B41096078010 /* HomeBlur.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = HomeBlur.jpg; sourceTree = "<group>"; };
 		5477A779D5A0815A8DABAD2F /* TEGNALTests/TasteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/TasteTests.swift; sourceTree = SOURCE_ROOT; };
 		54D631F53A129A6A3F5ADDDD /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -662,6 +696,12 @@
 		C604231F685629ED4C78C245 /* TEGNAL/Core/Study/StudyGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Study/StudyGuide.swift; sourceTree = SOURCE_ROOT; };
 		021C5AB32D2DCCA708DE8DDF /* TEGNAL/Core/Study/StudyModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Study/StudyModels.swift; sourceTree = SOURCE_ROOT; };
 		FF9A0777820B3E3AF969A391 /* DocumentCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentCatalogTests.swift; sourceTree = "<group>"; };
+		D4C439221D7A9F08A8F76D96 /* nextline-logo-light.webp */ = {isa = PBXFileReference; lastKnownFileType = image.webp; path = nextline-logo-light.webp; sourceTree = "<group>"; };
+		D665389E0CD73EDCE9751FD0 /* nextline-logo-dark.webp */ = {isa = PBXFileReference; lastKnownFileType = image.webp; path = nextline-logo-dark.webp; sourceTree = "<group>"; };
+		A930D35716D8E854E7F9F7AB /* Discord_button_en.webp */ = {isa = PBXFileReference; lastKnownFileType = image.webp; path = Discord_button_en.webp; sourceTree = "<group>"; };
+		334EA55EF13C8A11CBAD8FDA /* Discord_button_kr.webp */ = {isa = PBXFileReference; lastKnownFileType = image.webp; path = Discord_button_kr.webp; sourceTree = "<group>"; };
+		D58A237FFCD72C451C00CD0B /* GitHub_button_en.webp */ = {isa = PBXFileReference; lastKnownFileType = image.webp; path = GitHub_button_en.webp; sourceTree = "<group>"; };
+		C2F79A56A64D3C1FA1CE3BDC /* GitHub_button_kr.webp */ = {isa = PBXFileReference; lastKnownFileType = image.webp; path = GitHub_button_kr.webp; sourceTree = "<group>"; };
 		558D818EF1B098D5D99F3D3F /* TEGNAL/Core/Video/VideoModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoModels.swift; sourceTree = SOURCE_ROOT; };
 		CE6530FA4186F7CDDB68A71D /* TEGNAL/Core/Video/TubeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/TubeClient.swift; sourceTree = SOURCE_ROOT; };
 		05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/TubeParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/TubeParser.swift; sourceTree = SOURCE_ROOT; };
@@ -780,8 +820,13 @@
 		5C1362A5D9026707DCEAFE77 /* Brand */ = {
 			isa = PBXGroup;
 			children = (
-				53837377DFD8F9DCA3416A89 /* nextline-logo.svg */,
 				A173469B52F1B41096078010 /* HomeBlur.jpg */,
+				D4C439221D7A9F08A8F76D96 /* nextline-logo-light.webp */,
+				D665389E0CD73EDCE9751FD0 /* nextline-logo-dark.webp */,
+				A930D35716D8E854E7F9F7AB /* Discord_button_en.webp */,
+				334EA55EF13C8A11CBAD8FDA /* Discord_button_kr.webp */,
+				D58A237FFCD72C451C00CD0B /* GitHub_button_en.webp */,
+				C2F79A56A64D3C1FA1CE3BDC /* GitHub_button_kr.webp */,
 			);
 			path = Brand;
 			sourceTree = "<group>";
@@ -928,6 +973,7 @@
 			isa = PBXGroup;
 			children = (
 				FD13976AA79D20B70674A030 /* TEGNALTests/VideoTests.swift */,
+				5121A1C0DE00000000000022 /* TEGNALTests/SiriIntentsTests.swift */,
 				12405BA9A09C18F5DD120E73 /* TEGNALTests/VideoSiteTests.swift */,
 				883BDC05B54B4CB0F30F6A0A /* TEGNAL/Presentation/Video/VideoUITestSupport.swift */,
 				2C87E6EEFFC7597E36B0379F /* TEGNAL/Presentation/Video/VideoPlayerView.swift */,
@@ -1107,9 +1153,18 @@
 				A1C3E5F7091B2D4F6A8C0E22 /* TEGNAL/Core/Lab/LabSheetAlerts.swift */,
 				AAF9B997C755D1B2348F06F2 /* TEGNAL/Presentation/Lab/LabShopViews.swift */,
 				C96013DEF442045D320A1E46 /* TEGNAL/App/AppNotice.swift */,
+				5121A1C0DE00000000000002 /* TEGNAL/App/Siri/SiriSupport.swift */,
+				5121A1C0DE00000000000004 /* TEGNAL/App/Siri/SiriEntities.swift */,
+				5121A1C0DE00000000000006 /* TEGNAL/App/Siri/SiriIntents.swift */,
+				5121A1C0DE00000000000008 /* TEGNAL/App/Siri/SiriShortcuts.swift */,
+				5121A1C0DE00000000000010 /* TEGNAL/App/Siri/SiriLibraryIndex.swift */,
 				C631D5E1D970D76F650BEC1F /* TEGNAL/App/StoreReview.swift */,
 				52CF2851328A80645F3859B7 /* TEGNAL/Core/Lab/LabGoods.swift */,
 				A4A346AF687787D7E2B7928F /* TEGNAL/Core/Lab/LabShop.swift */,
+				AC5CAE142011991F0A1658B8 /* TEGNAL/Core/Lab/LabAppIcon.swift */,
+				95AC3832DB48C585955D14A7 /* TEGNAL/Core/Lab/MemberSince.swift */,
+				0D395C967000F6ADCADD02A6 /* TEGNAL/Presentation/Lab/LabObtainCeremony.swift */,
+				C5F7768BF31F6FC79C3B753F /* TEGNAL/Presentation/Lab/MemberBadgeView.swift */,
 				927D4DFC28F9A718060CDF25 /* TEGNAL/Core/Lab/LabCourseFile.swift */,
 				78DB1AB586D3F9617B2127C4 /* TEGNAL/Core/Lab/LearningCourses.swift */,
 				B0B941BDE82233BED68CE0D5 /* TEGNAL/Presentation/Lab/LabCoursesView.swift */,
@@ -1183,6 +1238,7 @@
 				FCC82F197835D88FC92F979D /* L10n.swift */,
 				BAF3C2DCC06421AB540952AD /* InfoPlist.strings */,
 				46D0EC32888A924E632965F6 /* Localizable.strings */,
+				5121A1C0DE00000000000031 /* AppShortcuts.strings */,
 				CB9AA4105588A79DD21DDEAA /* PrivacyPolicy.txt */,
 			);
 			path = Shared;
@@ -1242,6 +1298,9 @@
 				E093767EF52C599B19AB8B11 /* Shared */,
 				EDB8FCE1D606BD69D592EDCC /* ShareExtension */,
 				336B1F8C308BA6A300BAF2BB /* AppIcon.icon */,
+				A64AFEDD7F2B5655C0960099 /* AppIcon-Midnight.icon */,
+				7CF1895F85B556E5A9B69FE5 /* AppIcon-Gold.icon */,
+				017C7149CFF1955FACC03798 /* AppIcon-Violet.icon */,
 				66B628C38B3910CAD788C2BB /* Products */,
 			);
 			sourceTree = "<group>";
@@ -1403,11 +1462,20 @@
 				2034B4997F3BC0351EF797F4 /* Assets.xcassets in Resources */,
 				B47065C6484C999BAE01C865 /* InfoPlist.strings in Resources */,
 				5FCBCF62588D139B16CA6E5F /* Localizable.strings in Resources */,
+				5121A1C0DE00000000000032 /* AppShortcuts.strings in Resources */,
 				CC08E7E012785A05D48EACE4 /* PrivacyInfo.xcprivacy in Resources */,
 				5B796C1586EA5CAFEB763D93 /* PrivacyPolicy.txt in Resources */,
-				652B414B5302BD33037B3773 /* nextline-logo.svg in Resources */,
 				1B7200EC196741629353EBFE /* HomeBlur.jpg in Resources */,
+				9A2EE4406AF408D71A6D5640 /* nextline-logo-light.webp in Resources */,
+				BDC1AC8C38B844A6A7D2A33A /* nextline-logo-dark.webp in Resources */,
+				F0240B2284897D8094660249 /* Discord_button_en.webp in Resources */,
+				2A0C996376FEBAE12BBD4AD6 /* Discord_button_kr.webp in Resources */,
+				681CA365A755DE0653861D6F /* GitHub_button_en.webp in Resources */,
+				B00C0FF31CD572152059A0A9 /* GitHub_button_kr.webp in Resources */,
 				336B1F8D308BA6A300BAF2BB /* AppIcon.icon in Resources */,
+				465D306D7DA7F9F7D73EACFB /* AppIcon-Midnight.icon in Resources */,
+				B58BFD89F5162492485BB3DC /* AppIcon-Gold.icon in Resources */,
+				2ABB4418B7C5F1D16B5D8D68 /* AppIcon-Violet.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1481,9 +1549,18 @@
 				A1C3E5F7091B2D4F6A8C0E21 /* TEGNAL/Core/Lab/LabSheetAlerts.swift in Sources */,
 				94E01B786F51B26BEF759334 /* TEGNAL/Presentation/Lab/LabShopViews.swift in Sources */,
 				E8B2EA60033D47CB1897AA87 /* TEGNAL/App/AppNotice.swift in Sources */,
+				5121A1C0DE00000000000001 /* TEGNAL/App/Siri/SiriSupport.swift in Sources */,
+				5121A1C0DE00000000000003 /* TEGNAL/App/Siri/SiriEntities.swift in Sources */,
+				5121A1C0DE00000000000005 /* TEGNAL/App/Siri/SiriIntents.swift in Sources */,
+				5121A1C0DE00000000000007 /* TEGNAL/App/Siri/SiriShortcuts.swift in Sources */,
+				5121A1C0DE00000000000009 /* TEGNAL/App/Siri/SiriLibraryIndex.swift in Sources */,
 				4C1C05D613C493A5BF0C4F7B /* TEGNAL/App/StoreReview.swift in Sources */,
 				192C30DB20F14C1124D5576A /* TEGNAL/Core/Lab/LabGoods.swift in Sources */,
 				399264FEE29A0E457AA60F90 /* TEGNAL/Core/Lab/LabShop.swift in Sources */,
+				757FE912B1E8BF862A300363 /* TEGNAL/Core/Lab/LabAppIcon.swift in Sources */,
+				95378B6C565FE7FD56284F1C /* TEGNAL/Core/Lab/MemberSince.swift in Sources */,
+				4562337F1FF9B12C584F879D /* TEGNAL/Presentation/Lab/LabObtainCeremony.swift in Sources */,
+				574AD962C970CF13040DFBA8 /* TEGNAL/Presentation/Lab/MemberBadgeView.swift in Sources */,
 				6236DC0DE5D7CC8414113384 /* TEGNAL/Core/Lab/LabCourseFile.swift in Sources */,
 				29F4EE45AB11BAB4F7EEBFD0 /* TEGNAL/Core/Lab/LearningCourses.swift in Sources */,
 				91C1A0912CE5E22C93142A55 /* TEGNAL/Presentation/Lab/LabCoursesView.swift in Sources */,
@@ -1691,6 +1768,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				02AF2B9433D7EF7E9FECF073 /* TEGNALTests/VideoTests.swift in Sources */,
+				5121A1C0DE00000000000021 /* TEGNALTests/SiriIntentsTests.swift in Sources */,
 				5B9D9F458D3C69D0BCF83C2E /* TEGNALTests/VideoSiteTests.swift in Sources */,
 				114165B2494CA818DA48261D /* TEGNALTests/UpdateBackupTests.swift in Sources */,
 				FF8710300AB2E727C84EF6F4 /* TEGNALTests/ChallengeTests.swift in Sources */,
@@ -1765,6 +1843,16 @@
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
+		5121A1C0DE00000000000031 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				5121A1C0DE00000000000033 /* en */,
+				5121A1C0DE00000000000034 /* ja */,
+				5121A1C0DE00000000000035 /* ko */,
+			);
+			name = AppShortcuts.strings;
+			sourceTree = "<group>";
+		};
 		46D0EC32888A924E632965F6 /* Localizable.strings */ = {
 			isa = PBXVariantGroup;
 			children = (
@@ -1802,6 +1890,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Midnight AppIcon-Gold AppIcon-Violet";
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = TEGNAL/TEGNAL.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -1923,6 +2013,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Midnight AppIcon-Gold AppIcon-Violet";
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = TEGNAL/TEGNAL.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;

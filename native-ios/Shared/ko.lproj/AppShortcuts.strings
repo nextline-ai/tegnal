@@ -1,0 +1,22 @@
+/* Siri phrases for TEGNAL's App Shortcuts (TEGNAL/App/Siri/SiriShortcuts.swift). Every phrase names the app. */
+"Continue reading in ${applicationName}" = "${applicationName}에서 이어 읽기";
+"Resume my comic in ${applicationName}" = "${applicationName}에서 읽던 만화 열어 줘";
+"Open ${mode} in ${applicationName}" = "${applicationName}에서 ${mode} 열어 줘";
+"Open viewing mode in ${applicationName}" = "${applicationName}에서 감상 모드 열어 줘";
+"Show my library in ${applicationName}" = "${applicationName} 보관함 보여 줘";
+"Show ${tab} in ${applicationName}" = "${applicationName}에서 ${tab} 보여 줘";
+"Open ${tab} in ${applicationName}" = "${applicationName}에서 ${tab} 열어 줘";
+"Search my library in ${applicationName}" = "${applicationName} 보관함 검색해 줘";
+"Find a saved work in ${applicationName}" = "${applicationName}에서 저장한 작품 찾아 줘";
+"Open learning mode in ${applicationName}" = "${applicationName}에서 학습 모드 열어 줘";
+"Start learning in ${applicationName}" = "${applicationName}에서 공부 시작해 줘";
+"Continue my lesson in ${applicationName}" = "${applicationName}에서 학습 이어 하기";
+"Play the next card in ${applicationName}" = "${applicationName}에서 다음 카드 실험해 줘";
+"Open the ${place} in ${applicationName}" = "${applicationName}에서 ${place} 열어 줘";
+"Show the ${place} in ${applicationName}" = "${applicationName}에서 ${place} 보여 줘";
+"How many gems do I have in ${applicationName}" = "${applicationName}에 보석 몇 개 있어";
+"Check my gems in ${applicationName}" = "${applicationName} 보석 확인해 줘";
+"What's my next lesson in ${applicationName}" = "${applicationName}에서 다음 학습 뭐야";
+"What should I learn next in ${applicationName}" = "${applicationName}에서 다음에 뭐 배워";
+"Open ${page} settings in ${applicationName}" = "${applicationName}에서 ${page} 설정 열어 줘";
+"Open ${applicationName} settings" = "${applicationName} 설정 열어 줘";

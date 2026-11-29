@@ -78,6 +78,10 @@ enum VideoText {
 /// The accent video mode uses for progress, the playing mark and selected chips.
 enum VideoStyle {
     static let accent = Color(red: 1, green: 0.56, blue: 0.0)
+    /// The accent as words and marks on the page: deeper in light appearance, where the bright orange reads at only 2.3:1.
+    static let accentText = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 1, green: 0.56, blue: 0, alpha: 1)
+        : UIColor(red: 0xC2 / 255, green: 0x41 / 255, blue: 0x0C / 255, alpha: 1) })
+    static let accentTextHex = (light: "C2410C", dark: "FF8F00")
     static let cardRadius: CGFloat = 16
 }
 
@@ -270,7 +274,7 @@ struct VideoNotice: Identifiable, Equatable {
     static func enqueue(_ item: VideoItem, next: Bool = false, store: VideoStore = .shared) {
         store.enqueue(item, next: next)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        VideoRouter.shared.notice = VideoNotice(symbol: "text.line.last.and.arrowtriangle.forward", tint: VideoStyle.accent, message: L10n.text("video.queuedNotice"))
+        VideoRouter.shared.notice = VideoNotice(symbol: "text.line.last.and.arrowtriangle.forward", tint: VideoStyle.accentText, message: L10n.text("video.queuedNotice"))
     }
 
     static func filed(_ item: VideoItem, in folder: VideoFolder) {
@@ -319,6 +323,7 @@ struct VideoNoticeOverlay: View {
         .frame(maxWidth: .infinity)
         .allowsHitTesting(router.notice?.filing != nil)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: router.notice?.id)
+        .announcesNotice(router.notice.map { $0.filing != nil ? $0.message + ". " + L10n.text("Change Folder") : $0.message }, id: router.notice?.id)
         .task(id: router.notice?.id) {
             guard let current = router.notice else { return }
             do { try await Task.sleep(for: .seconds(current.filing != nil ? 5 : 3)); if router.notice?.id == current.id { router.notice = nil } } catch { }

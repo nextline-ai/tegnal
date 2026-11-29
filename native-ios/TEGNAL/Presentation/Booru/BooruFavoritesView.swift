@@ -10,10 +10,8 @@ private struct BooruFavoritesSearch: Identifiable, Hashable {
 struct BooruFavoritesView: View {
     let source: any BooruProviding
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var width: CGFloat = 390
     @Environment(BooruStore.self) private var store
+    @FocusState private var searchFocused: Bool
     @State private var creating = false
     /// The server a new folder goes to; nil makes a global folder.
     @State private var newFolderServer: String?
@@ -29,10 +27,12 @@ struct BooruFavoritesView: View {
     @State private var searchResults: BooruFavoritesSearch?
     private var showsServerNames: Bool { store.selectedServerIDs.count > 1 }
     var body: some View {
-        let geometry = ArtworkGridGeometry(width: width,
-            columns: typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.folderColumns(for: .booru), width: width, minimum: sizeClass == .regular ? 240 : 160),
-            minimum: sizeClass == .regular ? 240 : 160, removesPadding: env.removesGridPadding(for: .booru), maximumColumns: 12)
-        ScrollView {
+        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search Favorites"), identifier: "booru.savedSearch", submit: {
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !query.isEmpty { searchResults = BooruFavoritesSearch(query: query) }
+        }) {
+            EmptyView()
+        } content: {
             // Without a server chosen there are no folders but global ones, as Explore shows nothing.
             if store.selectedServers.isEmpty && store.visibleFolders().isEmpty {
                 BooruNoSelectionView().padding(.top, 60)
@@ -55,16 +55,10 @@ struct BooruFavoritesView: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("booru.folder.\(folder.id)")
                         .contextMenu { menu(for: folder) }
                 }
-            }.padding(16)
+            }.padding(.horizontal, 16)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L10n.text("Search Favorites"))
-        .autocorrectionDisabled().textInputAutocapitalization(.never)
-        .onSubmit(of: .search) {
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !query.isEmpty { searchResults = BooruFavoritesSearch(query: query) }
-        }
+        .scrollDismissesKeyboard(.interactively)
         .navigationDestination(item: $searchResults) { BooruFolderContentsView(source: source, initialQuery: $0.query) }
         .toolbar { ToolbarItem(placement: .topBarTrailing) {
             AppToolbarActions {
@@ -154,26 +148,14 @@ private struct BooruFolderCard: View {
     /// Light colors such as yellow take dark text, as comics folders do.
     private var text: Color { FolderBentoFrame<EmptyView>.textColor(color) }
     var body: some View {
-        VStack(spacing: 0) {
-            Color.clear.aspectRatio(1.25, contentMode: .fit).overlay {
-                VStack(spacing: style.inset(4)) {
-                    ForEach(0..<2) { row in
-                        HStack(spacing: style.inset(4)) {
-                            ForEach(0..<2) { col in
-                                let index = row * 2 + col
-                                text.opacity(0.12).overlay {
-                                    if posts.indices.contains(index), let server = store.servers.first(where: { $0.id == posts[index].serverID }) {
-                                        BooruThumbnail(post: posts[index], server: server)
-                                    } else { Image(systemName: "photo").font(.system(size: style.fontSize(20))).foregroundStyle(text.opacity(0.3)) }
-                                }.clipped().clipShape(RoundedRectangle(cornerRadius: style.radius(8)))
-                            }
-                        }
-                    }
-                }.padding(style.inset(6))
-            }.clipped()
-            FolderCardCaption(title: title, isSmart: isSmart, count: count, color: text, detail: server, isGlobal: isGlobal)
-        }.foregroundStyle(text).background(Color(argb: color))
-            .clipShape(RoundedRectangle(cornerRadius: style.radius(16))).overlay(RoundedRectangle(cornerRadius: style.radius(16)).stroke(.white.opacity(0.15), lineWidth: style.removesPadding ? 0 : 0.5))
+        // The same square tile as the other libraries' folders.
+        FolderBentoFrame(color: color, title: title, isSmart: isSmart, count: count, detail: server, isGlobal: isGlobal) { index in
+            text.opacity(0.12).frame(maxWidth: .infinity, maxHeight: .infinity).overlay {
+                if posts.indices.contains(index), let server = store.servers.first(where: { $0.id == posts[index].serverID }) {
+                    BooruThumbnail(post: posts[index], server: server)
+                } else { Image(systemName: "photo").font(.system(size: style.fontSize(20))).foregroundStyle(text.opacity(0.3)) }
+            }.clipped().clipShape(RoundedRectangle(cornerRadius: style.radius(8), style: .continuous))
+        }
     }
 }
 
@@ -196,8 +178,6 @@ struct BooruFolderContentsView: View {
     @State private var confirmingDelete = false
     @State private var showJump = false
     @State private var pendingJump: String?
-    @State private var isSearchBarVisible = true
-    @State private var searchScroll = ScrollSearchVisibility()
     @FocusState private var searchFocused: Bool
     private var posts: [BooruPost] {
         guard recents else { return store.visibleFavorites(folderID: folderID, query: query) }
@@ -206,8 +186,9 @@ struct BooruFolderContentsView: View {
     }
     var body: some View {
         ScrollViewReader { proxy in
-        ZStack(alignment: .top) {
-            ScrollView {
+        SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(recents ? "Search tags" : "Search Favorites"), identifier: "booru.favoritesSearch") {
+            EmptyView()
+        } content: {
                 Group {
                     if recents && env.recentImages.entries.isEmpty {
                         ContentUnavailableView(L10n.text("No Recent Images"), systemImage: "clock", description: Text(L10n.text("Images you open in the viewer appear here."))).padding(.top, 48)
@@ -216,25 +197,18 @@ struct BooruFolderContentsView: View {
                     } else if posts.isEmpty {
                         ContentUnavailableView(L10n.text("No Favorites"), systemImage: "heart", description: Text(L10n.text("Hold an image to save it, or choose Save to Folder from its menu."))).padding(.top, 48)
                     } else { BooruPostGrid(posts: posts, selection: selecting ? $selection : nil, feedback: { saveFeedback = $0 }) { viewerPosition = $0; selectedPost = $0 } }
-                }.padding(.top, 56)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .trackScrollGeometry { oldY, newY in
-                if let visible = searchScroll.update(oldY: oldY, newY: newY, focused: searchFocused) { isSearchBarVisible = visible }
-            }
-            ScrollSearchBar(text: $query, focused: $searchFocused, prompt: L10n.text(recents ? "Search tags" : "Search Favorites"), identifier: "booru.favoritesSearch")
-                .offset(y: isSearchBarVisible ? 0 : -60).opacity(isSearchBarVisible ? 1 : 0)
-                .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
+                }
         }
-        .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
-        .onChange(of: searchFocused) { _, focused in if focused { isSearchBarVisible = true } }
+        .scrollDismissesKeyboard(.interactively)
         .onAppear { if !queryLoaded { queryLoaded = true; query = initialQuery } }
         .workSaveFeedback($saveFeedback, identifier: "booru.saveStatus")
         .navigationTitle(recents ? L10n.text("Recently Opened Images") : store.folders().first(where: { $0.id == folderID })?.displayName ?? L10n.text("All Favorites"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) {
-            HStack(spacing: 2) {
-                BooruServerMenu()
+            // As comics' folders lay out their bar: Select, Quick Jump, then the site menu last.
+            AppToolbarActions {
+                Button { selecting.toggle(); selection.removeAll() } label: { Image(systemName: selecting ? "xmark" : "checkmark.circle") }
+                    .accessibilityLabel(L10n.text(selecting ? "Done" : "Select")).accessibilityIdentifier("booru.select")
                 if selecting {
                     Button { selection = Set(posts.map(\.id)) } label: { Image(systemName: "checkmark.circle.fill") }.accessibilityLabel(L10n.text("Select All"))
                     if !recents {
@@ -254,9 +228,8 @@ struct BooruFolderContentsView: View {
                         Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { if let last = posts.last { proxy.scrollTo(last.id, anchor: .bottom) } }
                         if !recents { Button(L10n.text("Browse by Saved Date"), systemImage: "calendar") { showJump = true } }
                     } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(posts.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
+                    BooruServerMenu(compact: true)
                 }
-                Button { selecting.toggle(); selection.removeAll() } label: { Image(systemName: selecting ? "xmark" : "checkmark.circle") }
-                    .accessibilityLabel(L10n.text(selecting ? "Done" : "Select")).accessibilityIdentifier("booru.select")
             }
         } }
         .alert(L10n.text("Delete Selected Items?"), isPresented: $confirmingDelete) {

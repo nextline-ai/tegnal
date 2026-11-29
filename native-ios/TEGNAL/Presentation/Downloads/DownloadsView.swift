@@ -10,15 +10,14 @@ struct DownloadsView: View {
     @State private var store = DownloadStore.shared
     @State private var deleting: WorkDownload?
     @State private var query = ""
-    @State private var isSearchBarVisible = true
-    @State private var searchScroll = ScrollSearchVisibility()
     @FocusState private var searchFocused: Bool
     private var items: [WorkDownload] { store.items.filter { $0.mode == mode } }
     private var results: [WorkDownload] { items.filter { $0.matches(query) } }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            ScrollView {
+        SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text("Search Downloads"), identifier: "downloads.search") {
+            EmptyView()
+        } content: {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Text(L10n.text("%@ items", String(results.count)))
@@ -63,18 +62,9 @@ struct DownloadsView: View {
                             }
                         }
                     }
-                }.padding(.top, 56)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .trackScrollGeometry { oldY, newY in
-                if let visible = searchScroll.update(oldY: oldY, newY: newY, focused: searchFocused) { isSearchBarVisible = visible }
-            }
-            ScrollSearchBar(text: $query, focused: $searchFocused, prompt: L10n.text("Search Downloads"), identifier: "downloads.search")
-                .offset(y: isSearchBarVisible ? 0 : -60).opacity(isSearchBarVisible ? 1 : 0)
-                .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
+                }
         }
-        .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
-        .onChange(of: searchFocused) { _, focused in if focused { isSearchBarVisible = true } }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L10n.text("Downloads"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)

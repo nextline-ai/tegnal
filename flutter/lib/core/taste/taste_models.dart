@@ -87,12 +87,17 @@ abstract final class TasteTagPolicy {
 enum TasteMode { booru, comics }
 
 class TasteItem {
-  TasteItem({required this.source, required this.id, required this.tags, this.metadata = const []});
+  TasteItem({required this.source, required this.id, required this.tags, this.metadata = const [], this.credits});
 
   final String source;
   final int id;
   final List<String> tags;
   final List<String> metadata;
+
+  /// Who made the work, as `artist:name`, plus `series:`/`character:` where a site keeps
+  /// them apart from its tags. Optional: older events and peers leave it out, and the
+  /// learner then reads credits from the tags and the library instead.
+  List<String>? credits;
 
   String get key => '$source#$id';
   List<String> get eligibleTags => TasteTagPolicy.filter(tags, metadata: metadata);
@@ -101,29 +106,78 @@ class TasteItem {
   static TasteItem comic(int id, {String? tags, required String source}) =>
       TasteItem(source: source, id: id, tags: (tags ?? '').split(',').map((tag) => tag.trim()).toList());
 
-  factory TasteItem.fromJson(JsonObject json) =>
-      TasteItem(source: json.string('source'), id: json.integer('id'), tags: json.strings('tags'), metadata: json.strings('metadata'));
+  /// Credits from a work's artists and an image site's tag categories (1 artist, 3 series, 4 character).
+  static List<String>? creditsOf({List<String> artists = const [], Map<String, int>? categories}) {
+    final values = <String>[];
+    void add(String role, String name) {
+      final value = '$role:${TasteTagPolicy.normalize(name)}';
+      if (name.trim().isNotEmpty && !values.contains(value)) values.add(value);
+    }
 
-  JsonObject toJson() => {'source': source, 'id': id, 'tags': tags, 'metadata': metadata};
+    for (final name in artists) {
+      add('artist', name);
+    }
+    for (final entry in (categories ?? const <String, int>{}).entries.toList()..sort((a, b) => a.key.compareTo(b.key))) {
+      switch (entry.value) {
+        case 1:
+          add('artist', entry.key);
+        case 3:
+          add('series', entry.key);
+        case 4:
+          add('character', entry.key);
+      }
+    }
+    return values.isEmpty ? null : values;
+  }
+
+  factory TasteItem.fromJson(JsonObject json) => TasteItem(
+    source: json.string('source'),
+    id: json.integer('id'),
+    tags: json.strings('tags'),
+    metadata: json.strings('metadata'),
+    credits: json['credits'] is List ? json.strings('credits') : null,
+  );
+
+  JsonObject toJson() => {'source': source, 'id': id, 'tags': tags, 'metadata': metadata, 'credits': ?credits};
 
   static const _lists = ListEquality<String>();
   @override
   bool operator ==(Object other) =>
-      other is TasteItem && other.source == source && other.id == id && _lists.equals(other.tags, tags) && _lists.equals(other.metadata, metadata);
+      other is TasteItem &&
+      other.source == source &&
+      other.id == id &&
+      _lists.equals(other.tags, tags) &&
+      _lists.equals(other.metadata, metadata) &&
+      _lists.equals(other.credits, credits);
   @override
-  int get hashCode => Object.hash(source, id, _lists.hash(tags), _lists.hash(metadata));
+  int get hashCode => Object.hash(source, id, _lists.hash(tags), _lists.hash(metadata), credits == null ? null : _lists.hash(credits));
 }
 
 /// Foreground time on one work. Old peers ignore it and still decode the event.
 class TasteDwell {
-  const TasteDwell({required this.seconds, this.pages = 1, this.finished = false});
+  const TasteDwell({required this.seconds, this.pages = 1, this.finished = false, this.total, this.actions});
   final double seconds;
   final int pages;
   final bool finished;
 
-  factory TasteDwell.fromJson(JsonObject json) => TasteDwell(seconds: json.number('seconds'), pages: json.integer('pages'), finished: json.boolean('finished'));
-  JsonObject toJson() => {'seconds': seconds, 'pages': pages, 'finished': finished};
+  /// Pages the work has, so depth can be read as a share. Older events leave it out.
+  final int? total;
+
+  /// Deliberate actions during the viewing (`TasteViewingAction`). Older events leave it out.
+  final List<String>? actions;
+
+  factory TasteDwell.fromJson(JsonObject json) => TasteDwell(
+    seconds: json.number('seconds'),
+    pages: json.integer('pages'),
+    finished: json.boolean('finished'),
+    total: json['total'] is num ? (json['total'] as num).toInt() : null,
+    actions: json['actions'] is List ? json.strings('actions') : null,
+  );
+  JsonObject toJson() => {'seconds': seconds, 'pages': pages, 'finished': finished, 'total': ?total, 'actions': ?actions};
 }
+
+/// What a person did with an image beyond looking at it. Only these make a viewing positive.
+enum TasteViewingAction { zoom, download, share }
 
 enum TasteEventKind { save, remove, open, search, seed, imported, metadata, taxonomy }
 

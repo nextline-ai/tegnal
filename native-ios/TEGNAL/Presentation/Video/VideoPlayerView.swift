@@ -149,12 +149,24 @@ struct VideoPlayerOverlay: View {
 
     private func miniBar(_ item: VideoItem, bar: CGRect, videoWidth: CGFloat) -> some View {
         HStack(spacing: 10) {
-            Color.clear.frame(width: videoWidth)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                Text(item.uploader?.name ?? VideoFormat.duration(item.duration)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            // The picture and the title open the player, as a tap anywhere on the bar does: a button of their own, so VoiceOver
+            // and Voice Control can open it too.
+            Button { withAnimation(Self.spring) { playback.stage = .full } } label: {
+                HStack(spacing: 10) {
+                    Color.clear.frame(width: videoWidth)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Text(item.uploader?.name ?? VideoFormat.duration(item.duration)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(L10n.text("video.expand"))
+            .accessibilityInputLabels([L10n.text("video.expand"), item.title])
+            .accessibilityIdentifier("video.mini.expand")
             if !VideoStore.shared.queue.isEmpty {
                 // While a video plays this bar stands where Up Next was, so the list opens from here.
                 Button { VideoRouter.shared.showsQueue = true } label: {

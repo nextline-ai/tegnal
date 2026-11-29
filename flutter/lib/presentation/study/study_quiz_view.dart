@@ -16,6 +16,7 @@ import '../navigation/app_header.dart';
 import 'study_result_view.dart';
 import 'study_tag_view.dart';
 import 'study_widgets.dart';
+import '../design/announce.dart';
 
 /// Opens one round full screen over everything, as `appFullScreenCover` with `StudyQuizView` does.
 /// The future completes when the round is closed.
@@ -500,16 +501,19 @@ class _StudyQuizViewState extends State<StudyQuizView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            key: const Key('study.verdict'),
-            children: [
-              Icon(right ? StudySymbols.right : StudySymbols.wrong, size: 20, color: color),
-              const SizedBox(width: 6),
-              Text(
-                L10n.text(right ? 'Correct' : 'Incorrect'),
-                style: TegnalType.style(17, weight: FontWeight.w600, color: color),
-              ),
-            ],
+          AnnounceOnShow(
+            message: L10n.text(right ? 'Correct' : 'Incorrect'),
+            child: Row(
+              key: const Key('study.verdict'),
+              children: [
+                Icon(right ? StudySymbols.right : StudySymbols.wrong, size: 20, color: color),
+                const SizedBox(width: 6),
+                Text(
+                  L10n.text(right ? 'Correct' : 'Incorrect'),
+                  style: TegnalType.style(17, weight: FontWeight.w600, color: color),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           _meaning(context, question.tag),

@@ -15,16 +15,13 @@ import '../../core/support/preferences.dart';
 import '../content/content_bookmark.dart';
 import '../content/explore_view.dart' show ContentUnavailable;
 import '../content/reader_models.dart' show ThumbnailAction, ThumbnailGesture;
-import '../design/glass.dart';
-import '../design/pull_down_menu.dart';
-import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
 import '../settings/downloads_view.dart';
-import '../settings/website_setup.dart' show WebsiteConnect;
 import '../works/artwork_grid.dart';
+import '../works/library_site_menu.dart';
 import '../content/reading_queue_views.dart';
 import '../../core/support/app_platform.dart';
 
@@ -465,40 +462,22 @@ class BooruServerMenuButton extends StatelessWidget {
   /// Inside a [ToolbarGroup] beside other buttons, rather than its own glass circle.
   final bool grouped;
 
-  Future<void> _open(BuildContext context) async {
-    final selected = store.selectedServerIDs.toSet();
-    final id = await showPullDownMenu<String>(
-      context,
-      anchor: anchorRectOf(context),
-      // Safe Mode offers Safebooru alone.
-      items: [
-        for (final server in store.selectableServers) PullDownMenuItem(value: server.id, title: server.displayName, checked: selected.contains(server.id)),
-        PullDownMenuItem(value: WebsiteConnect.menuValue, title: L10n.text('Connect a Website')),
-      ],
-    );
-    if (id == null) return;
-    if (id == WebsiteConnect.menuValue) {
-      if (context.mounted) WebsiteConnect.open?.call(context);
-      return;
-    }
-    final server = store.servers.where((server) => server.id == id).firstOrNull;
-    if (server != null) store.toggleServer(server);
-  }
-
   @override
   Widget build(BuildContext context) {
     final names = store.selectedServers.map((server) => server.displayName).join(', ');
-    final button = Builder(
-      builder: (context) => ToolbarIconButton(
-        label: '${L10n.text('Servers')}: ${names.isEmpty ? L10n.text('None') : names}',
-        symbol: (color) => ServerRackSymbol(size: 22, color: color),
-        onPressed: () => _open(context),
+    // Safe Mode offers Safebooru alone.
+    return LibrarySiteMenu(
+      sites: [for (final server in store.selectableServers) LibrarySite(id: server.id, name: server.displayName)],
+      picking: LibrarySitesSeveral(
+        isOn: store.selectedServerIDs.contains,
+        toggle: (id) {
+          final server = store.servers.where((server) => server.id == id).firstOrNull;
+          if (server != null) store.toggleServer(server);
+        },
       ),
-    );
-    if (grouped) return button;
-    // A lone toolbar button sits in a glass pill barely wider than it is tall.
-    return Glass.capsule(
-      child: SizedBox(width: 48, height: 44, child: Center(child: button)),
+      label: '${L10n.text('Servers')}: ${names.isEmpty ? L10n.text('None') : names}',
+      // A lone toolbar button sits in a glass pill barely wider than it is tall.
+      style: grouped ? LibrarySiteMenuStyle.grouped : LibrarySiteMenuStyle.pill,
     );
   }
 }

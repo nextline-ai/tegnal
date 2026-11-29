@@ -27,6 +27,8 @@ import '../../core/addons/addon_store.dart';
 import 'addons_view.dart';
 import 'comics_cache_settings_view.dart';
 import '../lab/creator_view.dart';
+import '../lab/member_badge_view.dart';
+import '../../core/lab/member_since.dart';
 import 'settings_home.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
@@ -58,6 +60,7 @@ class SettingsDependencies {
     this.openTasteSettings,
     this.safeMode,
     this.openAddons,
+    this.openImportData,
     this.recentWorks,
     this.openWork,
   });
@@ -76,6 +79,9 @@ class SettingsDependencies {
 
   /// Opens the Add-ons screen: a page of Settings' top level, and a link beside the default search tags.
   final void Function(BuildContext context)? openAddons;
+
+  /// Opens the Import Data screen onboarding shows: a page of Settings' top level.
+  final void Function(BuildContext context)? openImportData;
 
   final AppState state;
   final ContentEnvironment content;
@@ -142,6 +148,8 @@ class _SettingsViewState extends State<SettingsView> {
         _deps.openTasteSettings?.call(context);
       case SettingsCategory.addons:
         _deps.openAddons?.call(context);
+      case SettingsCategory.importData:
+        _deps.openImportData?.call(context);
       case SettingsCategory.privacy:
         navigator.push(CupertinoPageRoute<void>(builder: (_) => const PrivacySecurityView()));
       default:
@@ -497,7 +505,7 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
       ],
-      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy => const [],
+      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.importData => const [],
     };
     if (category == SettingsCategory.viewer) {
       return ReaderSettingsView(preferences: ReaderPreferences.defaults, page: true);
@@ -833,7 +841,7 @@ class DeveloperSection extends StatelessWidget {
         onTap: () => launchUrl(destination, mode: LaunchMode.externalApplication),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 400),
-          child: Image.asset('assets/developer/${service}_button_$suffix.png', fit: BoxFit.contain),
+          child: Image.asset('assets/developer/${service}_button_$suffix.webp', fit: BoxFit.contain),
         ),
       ),
     );
@@ -849,11 +857,13 @@ class DeveloperSection extends StatelessWidget {
               child: SizedBox(
                 width: 230,
                 height: 64,
-                child: Image.asset(dark ? 'assets/developer/nextline_logo_dark.png' : 'assets/developer/nextline_logo_light.png', fit: BoxFit.contain),
+                child: Image.asset(dark ? 'assets/developer/nextline_logo_dark.webp' : 'assets/developer/nextline_logo_light.webp', fit: BoxFit.contain),
               ),
             ),
           ),
         ),
+        // Since when this person has used TEGNAL (the member badge), beside who makes it.
+        if (MemberBadge.shared.since != null) MemberBadgeRow(separatorInset: settingsIconInset),
         // "누가 만들었나요?": the page the courses show, about NextLine.
         FormRow(
           key: const Key('settings.creator'),
@@ -917,6 +927,66 @@ class DeveloperSection extends StatelessWidget {
               button('github', source, L10n.text('View on GitHub')),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Chooses what each free gesture inside the viewer does, for comics or for image mode, in the
+/// same form as Thumbnail Gestures (`ViewerGestureSettings`).
+class ViewerGestureSettings extends StatefulWidget {
+  const ViewerGestureSettings({super.key, this.booru = false});
+  final bool booru;
+
+  @override
+  State<ViewerGestureSettings> createState() => _ViewerGestureSettingsState();
+}
+
+class _ViewerGestureSettingsState extends State<ViewerGestureSettings> {
+  bool get _booru => widget.booru;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = FormColors.listRow.resolveFrom(context);
+    return SettingsPage(
+      title: L10n.text('Gestures in the Viewer'),
+      children: [
+        FormSection(
+          rowColor: row,
+          footer: Text(
+            L10n.text(
+              _booru
+                  ? 'Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. TalkBack offers each action in the image’s actions.'
+                  : 'Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. TalkBack offers each action in the page’s actions.',
+            ),
+          ),
+          children: [
+            for (final gesture in ViewerGesture.values)
+              SettingsPickerRow<ViewerAction>(
+                key: ValueKey('viewerGestures.${gesture.name}'),
+                title: gesture.title,
+                options: [for (final action in gesture.choices(booru: _booru)) (action, action.title)],
+                selected: gesture.action(booru: _booru),
+                onSelected: (action) => setState(() => gesture.choose(action, booru: _booru)),
+              ),
+          ],
+        ),
+        settingsSectionGap,
+        FormSection(
+          rowColor: row,
+          children: [
+            SettingsLinkRow(
+              title: L10n.text('Reset to Defaults'),
+              tinted: true,
+              chevron: false,
+              onTap: () => setState(() {
+                for (final gesture in ViewerGesture.values) {
+                  gesture.choose(gesture.standard(booru: _booru), booru: _booru);
+                }
+              }),
+            ),
+          ],
         ),
       ],
     );

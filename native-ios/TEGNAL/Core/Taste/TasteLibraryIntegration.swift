@@ -6,7 +6,7 @@ extension BooruStore {
     static func tasteItem(_ post: BooruPost, db: Database) throws -> TasteItem {
         let data = try Data.fetchOne(db, sql: "SELECT payload FROM servers WHERE id = ?", arguments: [post.serverID])
         let source = try data.map { try JSONDecoder().decode(BooruServer.self, from: $0).canonicalAddress } ?? post.serverID
-        return .init(source: source, id: post.postID, tags: post.tags, metadata: post.metadataTags ?? [])
+        return .init(source: source, id: post.postID, tags: post.tags, metadata: post.metadataTags ?? [], credits: TasteItem.credits(artists: post.artists, categories: post.tagCategories))
     }
     func observeTaste(_ post: BooruPost, context: DiscoveryContext) throws {
         try database.write { try TasteStore.record(.open, item: Self.tasteItem(post, db: $0), context: context, db: $0) }
@@ -49,14 +49,14 @@ extension BooruStore {
 extension AppDatabase {
     var tasteStore: TasteStore { .init(database: dbWriter, mode: .comics) }
     func observeTaste(_ gallery: NativeGallery, context: DiscoveryContext) throws {
-        try tasteStore.record(.open, item: .init(source: MangaUrls.source, id: gallery.id, tags: gallery.tags), context: context)
+        try tasteStore.record(.open, item: .init(source: MangaUrls.source, id: gallery.id, tags: gallery.tags, credits: TasteItem.credits(artists: gallery.artists)), context: context)
     }
     func recordTasteSearch(_ context: DiscoveryContext) throws {
         guard context.origin == .search, !context.included.isEmpty else { return }
         try tasteStore.record(.search, item: .init(source: MangaUrls.source, id: 0, tags: Array(context.included)), context: context)
     }
     func recordDwell(_ dwell: TasteDwell, gallery: NativeGallery, context: DiscoveryContext) throws {
-        let item = TasteItem(source: MangaUrls.source, id: gallery.id, tags: gallery.tags)
+        let item = TasteItem(source: MangaUrls.source, id: gallery.id, tags: gallery.tags, credits: TasteItem.credits(artists: gallery.artists))
         try dbWriter.write { try TasteStore.recordDwell(dwell, item: item, context: context, db: $0) }
     }
     func recapLibrary(hidden: Set<Int64>) throws -> [String: RecapWorkInfo] {

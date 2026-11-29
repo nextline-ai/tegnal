@@ -7,6 +7,7 @@ import 'package:characters/characters.dart';
 
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
+import '../content/gallery_content.dart' show PageJump;
 import '../support/perf_trace.dart';
 import '../study/study_models.dart';
 import '../support/swift_json.dart';
@@ -170,6 +171,15 @@ enum BooruPostAccessError implements Exception {
   );
 
   static bool _isGoldNotice(String text) => _goldNotice.hasMatch(text.toLowerCase().split(RegExp(r'\s+')).where((part) => part.isNotEmpty).join(' '));
+}
+
+/// Image servers number their pages (`page`, or `pid` on Gelbooru's kinds; an offset on their
+/// public pages), so any page is one request a server, the one their own pager makes. Danbooru
+/// stops ordinary accounts at page 1,000. A pool's later pages start where the page before
+/// says, so a pool has no jump.
+PageJump booruPageJump({required List<BooruEngine> engines, required bool pool}) {
+  if (pool || engines.isEmpty) return const PageJump.unavailable();
+  return PageJump.numbered(lastPage: engines.contains(BooruEngine.danbooru) ? BooruClient.danbooruLastPage : null);
 }
 
 class UnsupportedBooruSort implements Exception {
@@ -425,6 +435,23 @@ class BooruClient implements BooruProviding {
     if (rows.any((row) => ['general', 'sensitive'].contains(row['rating']))) _modernRatings.add(_traitKey(server));
   }
 
+  /// The furthest page Danbooru lists for an account without an upgrade.
+  static const danbooruLastPage = 1000;
+
+  /// What a list request asks for: the same page parameter the server's own pager sends. [page]
+  /// counts from 0; Danbooru and Moebooru number pages from 1, Gelbooru's interface from 0.
+  static ({String path, List<(String, String)> values}) postsParameters(BooruEngine engine, String query, int page) => switch (engine) {
+    BooruEngine.danbooru => (path: 'posts.json', values: [('tags', query), ('limit', '40'), ('page', '${page + 1}')]),
+    BooruEngine.moebooru => (path: 'post.json', values: [('tags', query), ('limit', '40'), ('page', '${page + 1}')]),
+    BooruEngine.gelbooru || BooruEngine.oldGelbooru => (
+      path: 'index.php',
+      values: [('page', 'dapi'), ('s', 'post'), ('q', 'index'), ('json', '1'), ('tags', query), ('limit', '40'), ('pid', '$page')],
+    ),
+  };
+
+  /// Where a public listing page starts, as its pager's `pid` counts: works, not pages.
+  static int publicOffset(BooruEngine engine, int page) => page * (engine == BooruEngine.oldGelbooru ? 20 : 42);
+
   @override
   Future<BooruBatch> posts(BooruServer server, String query, int page) async {
     Uint8List raw;
@@ -432,7 +459,7 @@ class BooruClient implements BooruProviding {
       case BooruEngine.oldGelbooru:
         return _publicPosts(server, query, page);
       case BooruEngine.danbooru:
-        final values = [('tags', query), ('limit', '40'), ('page', '${page + 1}')];
+        final values = postsParameters(BooruEngine.danbooru, query, page).values;
         try {
           raw = await _data(server, 'posts.json', [...values, ('only', postFields)]);
         } on BooruError catch (error) {
@@ -445,15 +472,7 @@ class BooruClient implements BooruProviding {
         // A server that already asked for an API key keeps using its public gallery without one.
         if (_publicGalleries.contains(_traitKey(server)) && credentials.read(server.id).isEmpty) return _publicPosts(server, query, page);
         try {
-          raw = await _data(server, 'index.php', [
-            ('page', 'dapi'),
-            ('s', 'post'),
-            ('q', 'index'),
-            ('json', '1'),
-            ('tags', query),
-            ('limit', '40'),
-            ('pid', '$page'),
-          ]);
+          raw = await _data(server, 'index.php', postsParameters(BooruEngine.gelbooru, query, page).values);
         } on BooruError catch (error) {
           // The API can require an key while the public gallery remains available.
           // Read that gallery through the verified browser instead of repeating validation.
@@ -462,7 +481,7 @@ class BooruClient implements BooruProviding {
           return _publicPosts(server, query, page);
         }
       case BooruEngine.moebooru:
-        raw = await _data(server, 'post.json', [('tags', query), ('limit', '40'), ('page', '${page + 1}')]);
+        raw = await _data(server, 'post.json', postsParameters(BooruEngine.moebooru, query, page).values);
     }
     final rows = PerfTrace.sync('booru decode rows', () => BooruDecoder.rows(raw, 'post'), detail: '${raw.length ~/ 1024}KB');
     _learnRatings(server, rows);
@@ -883,8 +902,8 @@ class BooruClient implements BooruProviding {
 
   Future<BooruBatch> _publicPosts(BooruServer server, String query, int page) async {
     final key = '${server.id}:$query';
-    final size = server.engine == BooruEngine.oldGelbooru ? 20 : 42;
-    final offset = page == 0 ? 0 : _publicOffsets[key]?[page] ?? page * size;
+    // A page reached by scrolling starts where the page before said; one jumped to, where its pager's link does.
+    final offset = page == 0 ? 0 : _publicOffsets[key]?[page] ?? publicOffset(server.engine, page);
     final parameters = [('page', 'post'), ('s', 'list')];
     if (query.isNotEmpty) parameters.add(('tags', query));
     if (offset > 0) parameters.add(('pid', '$offset'));

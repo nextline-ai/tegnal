@@ -410,6 +410,21 @@ struct AppModeSwitch: View {
     private var width: CGFloat { expanded ? Self.expandedWidth : Self.width }
     private var resize: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.8) }
     var body: some View {
+        control
+            // Voice Control knows the switch by its name and by each mode's.
+            .accessibilityInputLabels([L10n.text("Switch Modes")] + modes.map(\.title))
+            // The way back to the home scene is otherwise only the pull down from the top bar.
+            .accessibilityActions {
+                if previewMode == nil, HomeStage.shared.enabled, isActiveControl {
+                    Button(L10n.text("Back to the Start")) { HomeStage.shared.goHome?() }
+                }
+            }
+            // Too small to grow with the text size: a long press shows it large.
+            .accessibilityShowsLargeContentViewer { Label(current.title, systemImage: current.icon) }
+            .accessibilityIdentifier("app.mode")
+    }
+
+    private var control: some View {
         AppModeStrip(icons: modes.map(\.icon), position: motion.position(for: current), transition: motion.transition,
                      expanded: expanded, animatesLens: !reduceMotion,
                      // Every bar follows, shown or not: the bar being left must not bring its items
@@ -518,7 +533,6 @@ struct AppModeSwitch: View {
             @unknown default: break
             }
         }
-        .accessibilityIdentifier("app.mode")
     }
     private func position(_ mode: AppMode) -> CGFloat { AppModeSwitchMotion.position(mode, in: modes) }
     private func neighbor(_ step: Int, wraps: Bool) -> AppMode {

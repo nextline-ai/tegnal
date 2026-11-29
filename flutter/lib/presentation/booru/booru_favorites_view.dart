@@ -8,7 +8,6 @@ import '../../core/storage/folder_rules.dart';
 import '../../core/support/l10n.dart';
 import '../../core/taste/taste_models.dart';
 import '../content/content_bookmark.dart';
-import '../content/explore_view.dart' show ScrollSearchVisibility;
 import '../content/work_save_feedback.dart';
 import '../design/app_sheet.dart';
 import '../design/context_menu.dart';
@@ -18,8 +17,7 @@ import '../library/folder_color_sheet.dart';
 import '../library/folder_name_prompt.dart';
 import '../library/folder_order_view.dart';
 import '../library/folder_rule_editor.dart';
-import '../library/folders_view.dart'
-    show ContentUnavailable, FolderBentoFrame, FolderCardCaption, LibrarySearchField, PressableCard, anchorOf, recentFolderColor;
+import '../library/folders_view.dart' show ContentUnavailable, FolderBentoFrame, PressableCard, anchorOf, recentFolderColor;
 import '../library/library_routes.dart' show showTransientMessage;
 import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
@@ -46,6 +44,7 @@ class BooruFavoritesView extends StatefulWidget {
 class _BooruFavoritesViewState extends State<BooruFavoritesView> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
+  final _scroll = ScrollController();
   BooruContext get _booru => widget.booru;
 
   /// The app's recent images, which Saved can show as a folder.
@@ -64,6 +63,7 @@ class _BooruFavoritesViewState extends State<BooruFavoritesView> {
     _recents?.removeListener(_changed);
     _search.dispose();
     _searchFocus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -281,20 +281,14 @@ class _BooruFavoritesViewState extends State<BooruFavoritesView> {
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => _searchFocus.unfocus(),
-              child: CustomScrollView(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              child: SearchScrollView(
+                controller: _scroll,
+                top: top,
+                text: _search,
+                focusNode: _searchFocus,
+                prompt: L10n.text('Search Favorites'),
+                onSubmitted: _submitSearch,
                 slivers: [
-                  SliverPadding(
-                    padding: EdgeInsets.only(top: top),
-                    sliver: SliverToBoxAdapter(
-                      child: LibrarySearchField(
-                        controller: _search,
-                        focusNode: _searchFocus,
-                        prompt: L10n.text('Search Favorites'),
-                        onSubmitted: _submitSearch,
-                      ),
-                    ),
-                  ),
                   if (noSelection)
                     const SliverToBoxAdapter(
                       child: Padding(padding: EdgeInsets.only(top: 60), child: BooruNoSelectionView()),
@@ -302,7 +296,6 @@ class _BooruFavoritesViewState extends State<BooruFavoritesView> {
                   else
                     ArtworkGridSliver(
                       folders: true,
-                      topMarginScale: 26 / 16,
                       itemCount: folders.length + (recents != null ? 1 : 0),
                       preferences: ArtworkGridPreferences(columns: _booru.folderColumns, removesPadding: _booru.gridPreferences.removesPadding),
                       itemBuilder: (context, index, style) {
@@ -395,56 +388,18 @@ class BooruFolderCard extends StatelessWidget {
   final List<BooruPost> posts;
   final ArtworkCellStyle style;
 
+  // The same square tile as the other libraries' folders.
   @override
-  Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(style.radius(16));
-    // Light colors such as yellow take dark text, as comics folders do.
-    final text = FolderBentoFrame.textColor(color);
-    final inset = style.inset(4);
-    return Semantics(
-      button: true,
-      label: '$title${isSmart ? ' ${L10n.text('Smart Folder')}' : ''}${isGlobal ? ', ${L10n.text('Global Folder')}' : ''}, ${server ?? posts.length}',
-      excludeSemantics: true,
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: Color(color),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: radius,
-            side: style.removesPadding ? BorderSide.none : const BorderSide(color: Color(0x26FFFFFF), width: 0.5),
-          ),
-        ),
-        child: ClipRSuperellipse(
-          borderRadius: radius,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AspectRatio(
-                aspectRatio: 1.25,
-                child: Padding(
-                  padding: EdgeInsets.all(style.inset(6)),
-                  child: Column(
-                    children: [
-                      for (final row in [0, 2]) ...[
-                        if (row > 0) SizedBox(height: inset),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              for (final index in [row, row + 1]) ...[if (index > row) SizedBox(width: inset), Expanded(child: _cell(context, index, text))],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              FolderCardCaption(title: title, isSmart: isSmart, count: posts.length, color: text, style: style, detail: server, isGlobal: isGlobal),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => FolderBentoFrame(
+    color: color,
+    title: title,
+    isSmart: isSmart,
+    count: posts.length,
+    detail: server,
+    isGlobal: isGlobal,
+    style: style,
+    cell: (index, text) => _cell(context, index, text),
+  );
 
   Widget _cell(BuildContext context, int index, Color text) {
     final server = index < posts.length ? booru.server(posts[index].serverID) : null;
@@ -483,10 +438,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
   late final _search = TextEditingController(text: widget.initialQuery);
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
-  final _visibility = ScrollSearchVisibility();
   final _keys = <String, GlobalKey>{};
-  double _lastOffset = 0;
-  bool _searchVisible = true;
   bool _selecting = false;
   Set<String> _selection = {};
 
@@ -508,14 +460,6 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
     _booru.store.addListener(_changed);
     _recents?.addListener(_changed);
     _search.addListener(_changed);
-    _searchFocus.addListener(() {
-      if (_searchFocus.hasFocus) setState(() => _searchVisible = true);
-    });
-    _scroll.addListener(() {
-      final visible = _visibility.update(_lastOffset, _scroll.offset, focused: _searchFocus.hasFocus);
-      _lastOffset = _scroll.offset;
-      if (visible != null && visible != _searchVisible) setState(() => _searchVisible = visible);
-    });
   }
 
   @override
@@ -551,11 +495,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
       buttonContext,
       anchor: anchorOf(buttonContext),
       actions: [
-        ContextMenuAction(
-          title: L10n.text('Jump to Top'),
-          icon: CupertinoIcons.arrow_up_to_line,
-          onSelected: () => _scroll.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut),
-        ),
+        ContextMenuAction(title: L10n.text('Jump to Top'), icon: CupertinoIcons.arrow_up_to_line, onSelected: () => SearchScrollView.scrollToContent(_scroll)),
         ContextMenuAction(
           title: L10n.text('Jump to Bottom'),
           icon: CupertinoIcons.arrow_down_to_line,
@@ -664,9 +604,17 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
     });
   }
 
+  // As comics' folders lay out their bar: Select, Quick Jump, then the site menu last.
   Widget _toolbar(List<BooruPost> posts) => ToolbarGroup(
     children: [
-      BooruServerMenuButton(store: _booru.store, grouped: true),
+      ToolbarIconButton(
+        label: L10n.text(_selecting ? 'Done' : 'Select'),
+        icon: _selecting ? CupertinoIcons.xmark : CupertinoIcons.checkmark_circle,
+        onPressed: () => setState(() {
+          _selecting = !_selecting;
+          _selection = {};
+        }),
+      ),
       if (_selecting) ...[
         ToolbarIconButton(
           label: L10n.text('Select All'),
@@ -682,7 +630,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
             ),
           ),
         ToolbarIconButton(label: L10n.text('Delete'), icon: CupertinoIcons.trash, onPressed: _selection.isEmpty ? null : _confirmDelete),
-      ] else
+      ] else ...[
         Builder(
           builder: (context) => ToolbarIconButton(
             label: L10n.text('Quick Jump'),
@@ -690,14 +638,8 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
             onPressed: posts.isEmpty ? null : () => _jumpMenu(context),
           ),
         ),
-      ToolbarIconButton(
-        label: L10n.text(_selecting ? 'Done' : 'Select'),
-        icon: _selecting ? CupertinoIcons.xmark : CupertinoIcons.checkmark_circle,
-        onPressed: () => setState(() {
-          _selecting = !_selecting;
-          _selection = {};
-        }),
-      ),
+        BooruServerMenuButton(store: _booru.store, grouped: true),
+      ],
     ],
   );
 
@@ -711,11 +653,13 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
       child: Stack(
         children: [
           Positioned.fill(
-            child: CustomScrollView(
+            child: SearchScrollView(
               controller: _scroll,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              top: barBottom,
+              text: _search,
+              focusNode: _searchFocus,
+              prompt: L10n.text(widget.recents ? 'Search tags' : 'Search Favorites'),
               slivers: [
-                SliverToBoxAdapter(child: SizedBox(height: barBottom + 56)),
                 if (posts.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -747,24 +691,6 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: tabBarClearance(context))),
               ],
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: barBottom,
-            child: AnimatedSlide(
-              offset: Offset(0, _searchVisible ? 0 : -60 / 56),
-              duration: Duration(milliseconds: _searchVisible ? 350 : 320),
-              curve: _searchVisible ? Curves.easeOutBack : Curves.easeInOut,
-              child: AnimatedOpacity(
-                opacity: _searchVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 250),
-                child: IgnorePointer(
-                  ignoring: !_searchVisible,
-                  child: ScrollSearchBar(controller: _search, focusNode: _searchFocus, prompt: L10n.text(widget.recents ? 'Search tags' : 'Search Favorites')),
-                ),
-              ),
             ),
           ),
           Positioned(

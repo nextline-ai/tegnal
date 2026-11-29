@@ -38,6 +38,7 @@ struct LabEpisodeView: View {
                     }
                 }
             }
+            .siriOnScreen(episode: episode.id)
             .toolbar {
                 if phase == .choice || phase == .tool {
                     ToolbarItem(placement: .topBarLeading) {
@@ -200,6 +201,10 @@ struct LabEpisodeView: View {
             }
         }
         withAnimation(.spring(duration: 0.45, bounce: 0.15)) { picked = index }
+        // The verdict replaces the choices; VoiceOver hears it at once.
+        let tag = choice.isRight ? L10n.text("lab.pass")
+            : episode.fails.first(where: { $0.choice == choice.text }).map { L10n.text("lab.fail.hung", String(format: "%02d", store.number($0))) } ?? ""
+        AccessibilityNotification.Announcement([tag, choice.verdict.text].filter { !$0.isEmpty }.joined(separator: ". ")).post()
     }
 
     // MARK: The tool
@@ -212,6 +217,10 @@ struct LabEpisodeView: View {
                     if let hint = episode.tool.hint { Text(hint.text).font(.system(size: 15)).foregroundStyle(.secondary) }
                 }
                 LabToolView(tool: episode.tool, passed: $passed).id(toolRun)
+                    // A pass is felt as a tap and shown as a button rising; VoiceOver hears it.
+                    .onChange(of: passed) { _, passed in
+                        if passed { AccessibilityNotification.Announcement(L10n.text("lab.pass") + ". " + L10n.text(store.earned(episode) ? "lab.tool.finish" : "lab.tool.engrave")).post() }
+                    }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
         }
@@ -533,7 +542,7 @@ struct LabGemsView: View {
     /// The cheapest thing on sale that is not owned yet and can be bought now or later.
     private var goal: LabShopItem? {
         store.shop.items
-            .filter { !$0.isRepeat && !$0.isSoon && $0.price != nil && !store.owns($0.id) && ($0.requires.map(store.owns) ?? true) }
+            .filter { $0.kind != "icon" && !$0.isRepeat && !$0.isSoon && $0.price != nil && !store.owns($0.id) && ($0.requires.map(store.owns) ?? true) }
             .min { ($0.price ?? 0) < ($1.price ?? 0) }
     }
 

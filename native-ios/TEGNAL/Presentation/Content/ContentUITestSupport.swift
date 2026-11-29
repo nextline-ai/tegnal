@@ -233,9 +233,14 @@ actor FixtureContentSource: ContentProviding {
             let type = query.text.split(separator: " ").first { $0.hasPrefix("type:") }.map { String($0.dropFirst(5)) }
             let ids = (0..<120).map { Int64(900000001 + $0) }.filter { type == nil || Self.categories[Int($0 % 5)] == type }
             let end = min(ids.count, offset + count)
-            return GalleryBatch(ids: Array(ids[min(offset, end)..<end]), hasMore: end < ids.count)
+            return GalleryBatch(ids: Array(ids[min(offset, end)..<end]), hasMore: end < ids.count, total: ids.count)
         }
         return GalleryBatch(ids: offset == 0 ? [900000001] : [], hasMore: false)
+    }
+
+    /// The long feed pages as an indexed catalog does: any page in one request.
+    func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump {
+        ProcessInfo.processInfo.arguments.contains("--native-content-long-feed") ? .numbered(lastPage: nil) : .unavailable
     }
 
     func suggestions(for token: String) async throws -> [TagSuggestion] {

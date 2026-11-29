@@ -11,7 +11,13 @@ class TasteViewingSession {
   double _seconds = 0;
   final _pages = <int>{};
   bool _finished = false;
+  final _actions = <TasteViewingAction>[];
   DateTime? _mark;
+
+  /// Records a deliberate action (zoom, download, share) during this viewing.
+  void note(TasteViewingAction action) {
+    if (!_actions.contains(action)) _actions.add(action);
+  }
 
   double _counted(DateTime date) {
     final mark = _mark;
@@ -36,14 +42,22 @@ class TasteViewingSession {
     if (isLast) _finished = true;
   }
 
-  /// Ends the session. Opening an item and leaving at once is not viewing time.
-  TasteDwell? finish([DateTime? date]) {
+  /// Ends the session. Opening an item and leaving at once is not viewing time, unless
+  /// something was done with it (a quick download still says something).
+  TasteDwell? finish([DateTime? date, int? total]) {
     pause(date);
-    final seconds = _seconds, pages = _pages.length, finished = _finished;
+    final seconds = _seconds, pages = _pages.length, finished = _finished, actions = [for (final action in _actions) action.name];
     _seconds = 0;
     _pages.clear();
     _finished = false;
-    if (seconds < minimum) return null;
-    return TasteDwell(seconds: seconds.roundToDouble(), pages: math.max(1, pages), finished: finished);
+    _actions.clear();
+    if (seconds < minimum && actions.isEmpty) return null;
+    return TasteDwell(
+      seconds: seconds.roundToDouble(),
+      pages: math.max(1, pages),
+      finished: finished,
+      total: total != null && total > 0 ? total : null,
+      actions: actions.isEmpty ? null : actions,
+    );
   }
 }

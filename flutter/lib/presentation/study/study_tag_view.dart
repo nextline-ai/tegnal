@@ -315,19 +315,25 @@ class _StudyTagViewState extends State<StudyTagView> {
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.all(12).copyWith(left: 16, right: 16),
           children: [
-            for (final post in _examples)
+            for (final (index, post) in _examples.indexed)
               if (_booru.store.servers.where((server) => server.id == post.serverID).firstOrNull case final server?)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: GestureDetector(
-                    key: Key('study.example.${post.postID}'),
-                    onTap: () => _open(post),
-                    child: SizedBox(
-                      width: 112,
-                      height: 150,
-                      child: ClipRSuperellipse(
-                        borderRadius: BorderRadius.circular(10),
-                        child: BooruThumbnail(post: post, server: server, booru: _booru),
+                  child: Semantics(
+                    button: true,
+                    image: true,
+                    label: L10n.text('Picture %@', ['${index + 1}']),
+                    excludeSemantics: true,
+                    child: GestureDetector(
+                      key: Key('study.example.${post.postID}'),
+                      onTap: () => _open(post),
+                      child: SizedBox(
+                        width: 112,
+                        height: 150,
+                        child: ClipRSuperellipse(
+                          borderRadius: BorderRadius.circular(10),
+                          child: BooruThumbnail(post: post, server: server, booru: _booru),
+                        ),
                       ),
                     ),
                   ),
@@ -461,19 +467,22 @@ class _Chip extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: onTap,
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: ShapeDecoration(color: StudyStyle.tertiaryFill.resolveFrom(context), shape: const StadiumBorder()),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(title, style: TegnalType.style(15, color: TegnalColors.label.resolveFrom(context))),
-          const SizedBox(width: 5),
-          Text(detail, style: TegnalType.style(11, color: TegnalColors.secondaryLabel.resolveFrom(context)).digits),
-        ],
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: ShapeDecoration(color: StudyStyle.tertiaryFill.resolveFrom(context), shape: const StadiumBorder()),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(title, style: TegnalType.style(15, color: TegnalColors.label.resolveFrom(context))),
+            const SizedBox(width: 5),
+            Text(detail, style: TegnalType.style(11, color: TegnalColors.secondaryLabel.resolveFrom(context)).digits),
+          ],
+        ),
       ),
     ),
   );

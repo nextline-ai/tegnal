@@ -18,6 +18,7 @@ import 'folder_color_sheet.dart';
 import 'folder_order_view.dart';
 import 'folder_rule_editor.dart';
 import 'works_grid_view.dart';
+import '../design/announce.dart';
 
 /// Where the comics library leads: its folders, saved works, sheets and works.
 /// Screens reload when [changes] fires, the stand-in for GRDB's value observation.
@@ -141,6 +142,7 @@ OverlayEntry? _message;
 Timer? _messageTimer;
 
 void showTransientMessage(BuildContext context, String message, {double? bottom}) {
+  announce(context, message);
   _messageTimer?.cancel();
   _message?.remove();
   final entry = OverlayEntry(

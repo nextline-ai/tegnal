@@ -97,6 +97,23 @@ class HomeFilm extends ChangeNotifier {
 
   bool get firstFrame => _firstFrame;
 
+  /// With animations turned off the film rests on the first frame of its loop: the picture stays, nothing moves.
+  bool get still => _still;
+  bool _still = false;
+  set still(bool value) {
+    if (_still == value) return;
+    _still = value;
+    if (value) {
+      intro?.pause();
+      loop?.pause();
+    } else if (_cleared && _wantsPlayback) {
+      _current?.play();
+    }
+  }
+
+  /// Whether the film is to move now.
+  bool get _moves => _wantsPlayback && !_still;
+
   /// The chosen home scene's film for `intro` or `loop`, else the app's own.
   static VideoPlayerController _controller(String role) {
     final file = HomeScenes.file(role);
@@ -108,23 +125,25 @@ class HomeFilm extends ChangeNotifier {
   Future<void> load() async {
     HomeScenes.chosenScene.addListener(_swapScene);
     final loop = this.loop = _controller('loop');
-    final intro = this.intro = _controller('intro');
+    // A still scene opens on the loop's frame; the opening would only be its first frame too.
+    final intro = this.intro = _still ? null : _controller('intro');
     final loading = [
       _prepare(loop).then((ready) async {
         if (!ready) return;
         await loop.setLooping(true);
         if (this.intro == null) _ready();
       }),
-      _prepare(intro).then((ready) {
-        if (!ready) {
-          this.intro = null;
-          intro.dispose();
-          if (this.loop?.value.isInitialized ?? false) _ready();
-          return;
-        }
-        intro.addListener(_watchIntro);
-        _ready();
-      }),
+      if (intro != null)
+        _prepare(intro).then((ready) {
+          if (!ready) {
+            this.intro = null;
+            intro.dispose();
+            if (this.loop?.value.isInitialized ?? false) _ready();
+            return;
+          }
+          intro.addListener(_watchIntro);
+          _ready();
+        }),
     ];
     await Future.wait(loading);
   }
@@ -146,7 +165,7 @@ class HomeFilm extends ChangeNotifier {
     if (identical(controller, intro)) {
       intro = null;
       // The loop takes over at once.
-      if (_cleared && _wantsPlayback) loop?.play();
+      if (_cleared && _moves) loop?.play();
     } else if (identical(controller, loop)) {
       loop = null;
     } else {
@@ -174,12 +193,12 @@ class HomeFilm extends ChangeNotifier {
     _handingOver = true;
     if (loop == null || !loop.value.isInitialized) {
       intro.seekTo(Duration.zero);
-      if (_wantsPlayback) intro.play();
+      if (_moves) intro.play();
       _handingOver = false;
       return;
     }
     intro.removeListener(_watchIntro);
-    (_wantsPlayback ? loop.play() : Future<void>.value()).whenComplete(() {
+    (_moves ? loop.play() : Future<void>.value()).whenComplete(() {
       if (_disposed) return;
       this.intro = null;
       notifyListeners();
@@ -191,7 +210,7 @@ class HomeFilm extends ChangeNotifier {
   /// The film plays while the scene is watched. Before the blur has cleared it waits on its first frame.
   void play() {
     _wantsPlayback = true;
-    if (_cleared) _current?.play();
+    if (_cleared && _moves) _current?.play();
   }
 
   void pause() {
@@ -203,7 +222,7 @@ class HomeFilm extends ChangeNotifier {
   /// The blur has cleared: the film may move.
   void cleared() {
     _cleared = true;
-    if (_wantsPlayback) _current?.play();
+    if (_moves) _current?.play();
   }
 
   VideoPlayerController? get _current => _handingOver ? loop : intro ?? loop;
@@ -222,7 +241,7 @@ class HomeFilm extends ChangeNotifier {
     intro = null;
     loop = next;
     _handingOver = false;
-    if (_cleared && _wantsPlayback) await next.play();
+    if (_cleared && _moves) await next.play();
     notifyListeners();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (final controller in old) {

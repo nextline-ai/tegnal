@@ -15,6 +15,7 @@ struct StudyPlayView: View {
     @State private var banner: Int?
     @State private var viewing: StudyViewing?
     @Environment(BooruStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var feedback: Bool? { if case .feedback(let right) = session.phase { return right }; return nil }
 
     var body: some View {
@@ -75,6 +76,8 @@ struct StudyPlayView: View {
     private func react(_ phase: StudyLessonSession.Phase) {
         guard case .feedback(let right) = phase else { return }
         praise = StudyPraise.line(right: right, combo: session.combo, seed: session.index &* 7 &+ session.asked)
+        // The verdict rises from the foot of the screen; VoiceOver hears it straight away.
+        AccessibilityNotification.Announcement(L10n.text(right ? "Correct" : "Incorrect") + ". " + (praise.isEmpty ? L10n.text(right ? "That's right!" : "Not quite") : praise)).post()
         if right {
             cheers += 1
             if StudyPraise.runs.contains(session.combo) {
@@ -96,7 +99,7 @@ struct StudyPlayView: View {
                 Image(systemName: "xmark").font(.system(size: 17, weight: .heavy)).foregroundStyle(StudyTheme.muted).frame(width: 36, height: 36)
             }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close")).accessibilityIdentifier("study.close")
             StudyBar(value: session.progress).accessibilityIdentifier("study.progress")
-                .phaseAnimator([1.0, 1.45, 1.0], trigger: cheers) { view, scale in view.scaleEffect(x: 1, y: scale) } animation: { _ in .spring(duration: 0.22, bounce: 0.5) }
+                .phaseAnimator([1.0, 1.45, 1.0], trigger: cheers) { view, scale in view.scaleEffect(x: 1, y: reduceMotion ? 1 : scale) } animation: { _ in .spring(duration: 0.22, bounce: 0.5) }
             if session.combo >= 2 {
                 StudyStat(symbol: "flame.fill", color: StudyTheme.flame, value: String(session.combo))
                     .transition(.scale.combined(with: .opacity)).accessibilityLabel(L10n.text("Right in a row: %@", String(session.combo)))
@@ -146,9 +149,9 @@ struct StudyPlayView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(praise.isEmpty ? L10n.text(right ? "That's right!" : "Not quite") : praise, systemImage: right ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .font(StudyTheme.title(22)).foregroundStyle(color)
-                        .modifier(StudyShake(travel: right ? 0 : CGFloat(misses))).animation(.linear(duration: 0.4), value: misses)
-                        .accessibilityIdentifier("study.verdict").accessibilityValue(right ? "right" : "wrong")
+                        .font(StudyTheme.title(22)).foregroundStyle(right ? StudyTheme.goodText : StudyTheme.badText)
+                        .modifier(StudyShake(travel: right || reduceMotion ? 0 : CGFloat(misses))).animation(reduceMotion ? nil : .linear(duration: 0.4), value: misses)
+                        .accessibilityIdentifier(right ? "study.verdict.right" : "study.verdict.wrong")
                     if let detail { StudyRichText(source: detail, size: 15).fixedSize(horizontal: false, vertical: true) }
                 }
                 .layoutPriority(1)
@@ -266,6 +269,7 @@ private enum StudyChoiceState { case idle, picked, right, wrong, faded }
 private struct StudyChoiceStyle: ButtonStyle {
     let state: StudyChoiceState
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         let color: Color = switch state {
         case .picked: StudyTheme.primary
@@ -283,12 +287,25 @@ private struct StudyChoiceStyle: ButtonStyle {
             }
             .offset(y: down ? 4 : 0)
             .background { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(color).offset(y: 4) }
+            // Right and wrong carry a mark as well as a colour, for anyone who cannot tell green from red.
+            .overlay(alignment: .topTrailing) {
+                if state == .right || state == .wrong {
+                    Image(systemName: state == .right ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .font(.system(size: 22, weight: .bold)).foregroundStyle(.white, scheme == .dark ? color : color.studyEdge())
+                        .background(Circle().fill(StudyTheme.surface).padding(2))
+                        .offset(x: 6, y: -8)
+                        .transition(.scale.combined(with: .opacity))
+                        .accessibilityHidden(true)
+                }
+            }
             .padding(.bottom, 4)
             .opacity(state == .faded ? 0.5 : 1)
-            // A picked answer leans forward, the right one jumps and a wrong one shakes its head.
-            .scaleEffect(state == .picked ? 1.03 : state == .right ? 1.05 : 1)
-            .modifier(StudyShake(travel: state == .wrong ? 1 : 0))
-            .animation(.spring(duration: 0.35, bounce: 0.6), value: state)
+            // A picked answer leans forward, the right one jumps and a wrong one shakes its head. With motion reduced it only changes colour.
+            .scaleEffect(reduceMotion ? 1 : state == .picked ? 1.03 : state == .right ? 1.05 : 1)
+            .modifier(StudyShake(travel: state == .wrong && !reduceMotion ? 1 : 0))
+            .accessibilityValue(state == .right ? L10n.text("Correct") : state == .wrong ? L10n.text("Incorrect") : "")
+            .accessibilityAddTraits(state == .picked ? .isSelected : [])
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.35, bounce: 0.6), value: state)
             .animation(.easeOut(duration: 0.08), value: down)
     }
 }
@@ -398,7 +415,7 @@ private struct StudyCardStep: View {
                 Text(L10n.text(action == "civitai" ? "Open Civitai Account Settings" : action == "key" ? (connected ? "API Key Connected" : "Enter the API Key") : "Open the Generator"))
             }.font(StudyTheme.body(17, .heavy)).frame(maxWidth: .infinity).padding(.vertical, 13)
         }
-        .buttonStyle(StudyPressStyle(color: action == "key" && connected ? StudyTheme.good : StudyTheme.gold, ink: .white))
+        .buttonStyle(StudyPressStyle(color: action == "key" && connected ? StudyTheme.good : StudyTheme.gold))
         .accessibilityIdentifier("study.cardAction")
     }
 }
@@ -598,11 +615,13 @@ private struct StudyMatchStep: View {
         if chosen == tag.name {
             withAnimation(.spring(duration: 0.3, bounce: 0.5)) { matched.insert(tag.name) }
             StudySound.match.play()
+            AccessibilityNotification.Announcement(L10n.text("Correct")).post()
             self.chosen = nil
             if matched.count == tags.count { Task { try? await Task.sleep(for: .milliseconds(350)); answer(!slipped) } }
         } else {
             slipped = true; missed = tag.name
             StudySound.wrong.play()
+            AccessibilityNotification.Announcement(L10n.text("Incorrect")).post()
             Task { try? await Task.sleep(for: .milliseconds(450)); missed = nil }
         }
     }
@@ -736,6 +755,15 @@ private struct StudySpellStep: View {
                 .padding(16)
                 .background(StudyTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(revealed ? (StudyLessonSession.spelled(typed, tag) ? StudyTheme.good : StudyTheme.bad) : focused ? StudyTheme.primary : StudyTheme.line, lineWidth: 2) }
+                // Once judged, the field carries a mark as well as its coloured edge.
+                .overlay(alignment: .trailing) {
+                    if revealed {
+                        let right = StudyLessonSession.spelled(typed, tag)
+                        Image(systemName: right ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(right ? StudyTheme.goodText : StudyTheme.badText).padding(.trailing, 14)
+                            .accessibilityLabel(L10n.text(right ? "Correct" : "Incorrect"))
+                    }
+                }
                 .accessibilityIdentifier("study.spell.field")
             if !revealed {
                 HStack(spacing: 10) {
@@ -790,9 +818,11 @@ private struct StudyOrderStep: View {
                 ForEach(0..<order.items.count, id: \.self) { place in
                     let item = chosen.indices.contains(place) ? chosen[place] : nil
                     HStack(spacing: 12) {
-                        Text(String(place + 1)).font(StudyTheme.body(16, .heavy)).foregroundStyle(.white).frame(width: 30, height: 30)
+                        Text(String(place + 1)).font(StudyTheme.body(16, .heavy))
+                            .foregroundStyle(target == place ? StudyTheme.onBright : item == nil ? StudyTheme.ink : .white).frame(width: 30, height: 30)
                             .background(target == place ? StudyTheme.gold : item == nil ? StudyTheme.line : StudyTheme.primary, in: Circle())
                             .scaleEffect(target == place ? 1.2 : 1)
+                            .accessibilityLabel(L10n.text("Place %@", String(place + 1)))
                         ZStack {
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
                                 .strokeBorder(target == place ? StudyTheme.gold : StudyTheme.line, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
@@ -948,7 +978,7 @@ private struct StudySortStep: View {
             ForEach(inside, id: \.self) { item in
                 let wrong = missed.contains(item)
                 HStack(spacing: 4) {
-                    if wrong { Image(systemName: "xmark.circle.fill").foregroundStyle(StudyTheme.bad) }
+                    if wrong { Image(systemName: "xmark.circle.fill").foregroundStyle(StudyTheme.bad).accessibilityLabel(L10n.text("Incorrect")) }
                     Text(sort.items[item].text.resolved()).foregroundStyle(StudyTheme.ink).multilineTextAlignment(.center)
                 }
                     .font(StudyTheme.body(13, .bold))
@@ -1046,7 +1076,7 @@ struct StudyLessonResult: View {
                         Text(L10n.text("No tag is due right now. Learn new tags or come back later.")).font(StudyTheme.body(16, .medium)).foregroundStyle(StudyTheme.muted).multilineTextAlignment(.center)
                     } else {
                         StudyMascot(pose: .cheer, size: 170).padding(.top, 28)
-                            .phaseAnimator([0.0, -18.0, 0.0], trigger: stage >= 1) { view, lift in view.offset(y: lift) } animation: { _ in .spring(duration: 0.3, bounce: 0.6) }
+                            .phaseAnimator([0.0, -18.0, 0.0], trigger: stage >= 1) { view, lift in view.offset(y: reduceMotion ? 0 : lift) } animation: { _ in .spring(duration: 0.3, bounce: 0.6) }
                             .studyPop(stage >= 1, from: 0.2)
                             .overlay { StudyBurst(trigger: stage >= 1 ? 1 : 0, count: 24, reach: 130) }
                         Text(L10n.text(session.plan.lesson == nil ? "Review Complete!" : "Lesson Complete!")).font(StudyTheme.title(32)).foregroundStyle(StudyTheme.ink)
@@ -1132,7 +1162,7 @@ struct StudyLessonResult: View {
 
     private func tile<Value: View>(_ title: String, _ symbol: String, _ color: Color, _ index: Int, @ViewBuilder value: () -> Value) -> some View {
         VStack(spacing: 6) {
-            Text(title).font(StudyTheme.body(12, .heavy)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+            Text(title).font(StudyTheme.body(12, .heavy)).foregroundStyle(StudyTheme.ink(on: color)).lineLimit(1).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity).padding(.vertical, 5).background(color)
             HStack(spacing: 4) {
                 Image(systemName: symbol).foregroundStyle(color)
@@ -1164,7 +1194,7 @@ struct StudyPlacementResult: View {
             ScrollView {
                 VStack(spacing: 20) {
                     StudyMascot(pose: ahead ? .cheer : .wave, size: 160).padding(.top, 32)
-                        .phaseAnimator([0.0, -18.0, 0.0], trigger: shown) { view, lift in view.offset(y: lift) } animation: { _ in .spring(duration: 0.3, bounce: 0.6) }
+                        .phaseAnimator([0.0, -18.0, 0.0], trigger: shown) { view, lift in view.offset(y: reduceMotion ? 0 : lift) } animation: { _ in .spring(duration: 0.3, bounce: 0.6) }
                         .studyPop(shown, from: 0.2)
                         .overlay { if ahead { StudyBurst(trigger: shown ? 1 : 0, count: 24, reach: 130) } }
                     VStack(spacing: 8) {

@@ -1455,7 +1455,7 @@ extension ReaderUXTests {
         let pages = (0..<6).map { GalleryPage(hash: String(format: "%064x", $0 + 1), name: "\($0).jpg", width: 800, height: 1200, hasAVIF: false) }
         let gallery = NativeGallery(id: 1, title: "Reader", artists: [], language: "", type: "", tags: [], pages: pages)
         return ReaderPager(gallery: gallery, images: images, vertical: false, rtl: false, current: current,
-                           tap: tap, bookmark: {}, count: 1, viewport: { _, _, _ in }, isActive: isActive)
+                           tap: tap, gesture: { _ in }, count: 1, viewport: { _, _, _ in }, isActive: isActive)
     }
 
     @MainActor func testPagerReusesSpreadAndForwardsLatestActionsWithoutReplacingItsRoot() {
@@ -1545,6 +1545,33 @@ extension ReaderUXTests {
         XCTAssertEqual(page.zoomScale, 1, accuracy: 0.01)
         XCTAssertEqual(page.imageView.bounds.height, 800, accuracy: 1)
         XCTAssertEqual(page.imageView.bounds.width, 800 / 3, accuracy: 1)
+    }
+
+    @MainActor func testPageGesturesFollowTheirActionsAndReachVoiceOver() throws {
+        let page = PageScrollView()
+        func taps(_ count: Int, touches: Int = 1) -> UITapGestureRecognizer? {
+            page.gestureRecognizers?.compactMap { $0 as? UITapGestureRecognizer }.first { $0.numberOfTapsRequired == count && $0.numberOfTouchesRequired == touches }
+        }
+        let hold = try XCTUnwrap(page.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }.first { abs($0.minimumPressDuration - 0.55) < 0.001 })
+        page.setGestureActions([.hold: .bookmark, .doubleTap: .zoom, .twoFingerTap: .none])
+        XCTAssertNotNil(taps(2), "Zoom waits for a second tap")
+        XCTAssertTrue(hold.isEnabled)
+        XCTAssertEqual(taps(1, touches: 2)?.isEnabled, false)
+        XCTAssertEqual(page.imageView.accessibilityCustomActions?.map(\.name), [L10n.text("Quick Menu"), L10n.text("Bookmark"), L10n.text("Tap Right"), L10n.text("Tap Left")])
+
+        page.setGestureActions([.hold: .none, .doubleTap: .none, .twoFingerTap: .share])
+        XCTAssertNil(taps(2), "No double tap action: single taps act at once")
+        XCTAssertFalse(hold.isEnabled)
+        XCTAssertEqual(taps(1, touches: 2)?.isEnabled, true)
+        XCTAssertEqual(page.imageView.accessibilityCustomActions?.map(\.name), [L10n.text("Quick Menu"), L10n.text("Share"), L10n.text("Tap Right"), L10n.text("Tap Left")])
+
+        var performed: [ViewerGesture] = []
+        page.gesture = { performed.append($0) }
+        page.setGestureActions([.hold: .bookmark, .doubleTap: .details, .twoFingerTap: .none])
+        XCTAssertNotNil(taps(2))
+        let details = try XCTUnwrap(page.imageView.accessibilityCustomActions?.first { $0.name == L10n.text("Work Details") })
+        XCTAssertTrue(details.actionHandler?(details) ?? false)
+        XCTAssertEqual(performed, [.doubleTap])
     }
 
     @MainActor func testTranslationLabelsFollowImageTransformAndChangedRegionBounds() throws {
@@ -1821,6 +1848,48 @@ final class WeeklyHabitsTests: XCTestCase {
         XCTAssertEqual(ThumbnailGesture.hold.action(in: store), .bookmark, "Each mode keeps its own choices")
         store.set("upNext", forKey: ThumbnailGesture.doubleTap.key(booru: true))
         XCTAssertEqual(ThumbnailGesture.doubleTap.action(booru: true, in: store), ThumbnailAction.none, "Images have no Up Next")
+    }
+
+    func testViewerGesturesKeepTodaysBehaviorUntilChanged() {
+        let store = defaults()
+        XCTAssertEqual(ViewerGesture.hold.action(in: store), .bookmark)
+        XCTAssertEqual(ViewerGesture.doubleTap.action(in: store), .zoom)
+        XCTAssertEqual(ViewerGesture.twoFingerTap.action(in: store), ViewerAction.none)
+        XCTAssertEqual(ViewerGesture.hold.action(booru: true, in: store), .favorite)
+        XCTAssertEqual(ViewerGesture.doubleTap.action(booru: true, in: store), .zoom)
+        // Someone who turned Double Tap to Zoom off before keeps quick taps.
+        store.set(false, forKey: ReaderPreferences.doubleTapZoomKey)
+        XCTAssertEqual(ViewerGesture.doubleTap.action(in: store), ViewerAction.none)
+        XCTAssertEqual(ViewerGesture.customActions(in: store).map(\.action), [.bookmark], "VoiceOver keeps the page's Bookmark action")
+    }
+
+    func testViewerGestureChoicesFollowEachMode() {
+        let store = defaults()
+        ViewerGesture.hold.choose(.share, in: store)
+        ViewerGesture.twoFingerTap.choose(.details, in: store)
+        XCTAssertEqual(ViewerGesture.hold.action(in: store), .share)
+        XCTAssertEqual(ViewerGesture.twoFingerTap.action(in: store), .details)
+        XCTAssertEqual(ViewerGesture.customActions(in: store).map(\.action), [.share, .details])
+        store.set("zoom", forKey: ViewerGesture.hold.key)
+        XCTAssertEqual(ViewerGesture.hold.action(in: store), .bookmark, "Only a double tap can zoom")
+        store.set("favorite", forKey: ViewerGesture.twoFingerTap.key)
+        XCTAssertEqual(ViewerGesture.twoFingerTap.action(in: store), ViewerAction.none, "Comics have no favorites")
+        store.set("previews", forKey: ViewerGesture.hold.key)
+        XCTAssertEqual(ViewerGesture.hold.action(booru: true, in: store), .favorite, "Images have no page previews")
+        XCTAssertFalse(ViewerGesture.doubleTap.choices().contains(.favorite))
+        XCTAssertEqual(ViewerGesture.doubleTap.choices().first, .zoom)
+    }
+
+    func testDoubleTapChoiceKeepsTheOlderSwitchInStep() {
+        let store = defaults()
+        ViewerGesture.doubleTap.choose(.none, in: store)
+        XCTAssertEqual(store.object(forKey: ReaderPreferences.doubleTapZoomKey) as? Bool, false, "Taps stop waiting for a second one")
+        ViewerGesture.doubleTap.choose(.bookmark, in: store)
+        XCTAssertEqual(store.object(forKey: ReaderPreferences.doubleTapZoomKey) as? Bool, true)
+        XCTAssertEqual(ViewerGesture.doubleTap.action(in: store), .bookmark)
+        XCTAssertEqual(ViewerGesture.customActions(in: store).map(\.action), [.bookmark], "One action is offered once")
+        ReaderPreferenceReset.reset(booru: false, defaults: store)
+        for gesture in ViewerGesture.allCases { XCTAssertEqual(gesture.action(in: store), gesture.standard(), "Reset Viewer Settings resets the gestures") }
     }
 }
 

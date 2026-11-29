@@ -103,6 +103,7 @@ struct NativeReaderView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+                .siriOnScreen(work: galleryID)
                 // Turning an iPad or an iPhone Duo on its side changes how many pages Automatic shows.
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { if $0.width > 0, $0.height > 0 { viewerSize = $0 } }
             if let gallery, !opening.needsConfirmation || resumeReady {
@@ -277,6 +278,7 @@ struct NativeReaderView: View {
             } else { pagePrefetcher.cancel() }
         }
         .workSaveFeedback($saveFeedback, identifier: "reader.toast")
+        .announcesNotice(toast)
         .task(id: toast) {
             guard toast != nil else { return }
             do { try await Task.sleep(for: .seconds(2)); toast = nil } catch {}
@@ -354,18 +356,19 @@ struct NativeReaderView: View {
         }
     }
     private func recordViewing() {
-        guard let dwell = viewing.finish(), let gallery = viewedGallery else { return }
+        guard let gallery = viewedGallery, let dwell = viewing.finish(total: gallery.pages.count) else { viewing = .init(); return }
         let database = env.database, context = discovery
         Task.detached(priority: .utility) { try? database.recordDwell(dwell, gallery: gallery, context: context) }
     }
 
     @ViewBuilder private func reader(_ gallery: NativeGallery) -> some View {
         if mode == ReaderMode.continuous.rawValue {
-            ReaderContinuousView(gallery: gallery, images: images, current: $currentPage, tap: tapped, bookmark: bookmark, count: ReaderLayout.count(pagesPerSpread), rtl: rtl, viewport: viewportChanged, isActive: readerActive)
+            ReaderContinuousView(gallery: gallery, images: images, current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), rtl: rtl, viewport: viewportChanged, isActive: readerActive)
                 .id("\(gallery.id):continuous:\(pagesPerSpread)")
         } else {
             ReaderPager(gallery: gallery, images: images, vertical: mode == ReaderMode.vertical.rawValue, rtl: rtl,
-                        current: $currentPage, tap: tapped, bookmark: bookmark, count: ReaderLayout.count(pagesPerSpread), viewport: viewportChanged, isActive: readerActive)
+                        current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), viewport: viewportChanged, isActive: readerActive,
+                        turn: accessibleTurn)
                 .id("\(gallery.id):\(mode):\(rtl):\(pagesPerSpread)")
         }
     }
@@ -466,6 +469,8 @@ struct NativeReaderView: View {
                 }
                 .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
                 .accessibilityLabel(title)
+                // A bar of small captions that cannot grow: a long press shows the one under the finger large.
+                .accessibilityShowsLargeContentViewer { Label(title, systemImage: icon) }
             } else {
                 ViewerQuickMenuButton(title: title, icon: icon, color: color, action: action)
             }
@@ -512,6 +517,14 @@ struct NativeReaderView: View {
         if (0.3...0.7).contains(x) { withAnimation(Self.menuMotion) { menuVisible.toggle() } }
         else if tapNavigation { move((x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)) }
     }
+    /// VoiceOver's Next Page and Previous Page, and its three-finger swipe: the page turns and its number is read.
+    private func accessibleTurn(_ delta: Int) {
+        guard let gallery else { return }
+        let before = currentPage
+        move(delta)
+        let words = currentPage == before ? L10n.text(delta > 0 ? "Last Page" : "First Page") : ReaderAccessiblePaging.label(page: currentPage + 1, total: gallery.pages.count)
+        UIAccessibility.post(notification: .pageScrolled, argument: words)
+    }
     private func move(_ delta: Int) {
         guard let gallery else { return }
         currentPage = ReaderLayout.next(currentPage, delta: delta, count: pagesPerSpread, total: gallery.pages.count)
@@ -530,6 +543,26 @@ struct NativeReaderView: View {
         if guide.step != nil { finishGuide() }
         exiting = true
         exit()
+    }
+    /// A hold, double tap or two-finger tap on a page does what Gestures in the Viewer says.
+    private func viewerGesture(_ gesture: ViewerGesture) {
+        guard sheet == nil, !showJump, translationRequest == nil || gesture == .hold else { return }
+        let action = gesture.action()
+        ViewerGestureFeedback.triggered(action)
+        switch action {
+        case .bookmark, .favorite: bookmark()
+        case .download:
+            guard let gallery, !offline else { return }
+            DownloadStore.shared.enqueue(gallery); sheet = .downloads
+        case .share:
+            let address = MangaUrls.galleryUrl(for: galleryID)
+            if let url = URL(string: address), !address.isEmpty { ViewerGestureFeedback.share(url) }
+        case .details, .folder: sheet = .information
+        case .previews: sheet = .previews
+        case .menu: withAnimation(Self.menuMotion) { menuVisible.toggle() }
+        case .translate: translate()
+        case .zoom, .none: break
+        }
     }
     private func bookmark() {
         saveFeedback = .perform(galleryID: galleryID) { try ContentBookmarkAction.toggle(id: galleryID, gallery: gallery, env: env, images: images, context: discovery) }

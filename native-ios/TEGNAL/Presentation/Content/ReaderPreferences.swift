@@ -215,11 +215,9 @@ struct ReaderSettingsForm: View {
                     }
                     Toggle(L10n.text("Read Right to Left"), isOn: $rtl).accessibilityIdentifier("reader.settings.rtl")
                     Toggle(L10n.text("Tap the Sides to Turn Pages"), isOn: $tapNavigation)
-                    Toggle(isOn: $doubleTapZoom) {
-                        SettingsHelpLabel("Double Tap to Zoom", help: booru
-                            ? "Turn off so quick taps on the sides never zoom in. Images then change without waiting for a second tap. Pinch still zooms."
-                            : "Turn off so quick taps on the sides never zoom in. Pages then turn without waiting for a second tap. Pinch still zooms.")
-                    }.accessibilityIdentifier("reader.settings.doubleTapZoom")
+                    NavigationLink { ViewerGestureSettings(booru: booru) } label: {
+                        Text(L10n.text("Gestures in the Viewer"))
+                    }.accessibilityIdentifier("reader.settings.gestures")
                 }
                 if booru {
                     Section(L10n.text("Media")) {
@@ -656,6 +654,7 @@ private struct WorkSaveFeedbackModifier: ViewModifier {
             guard let current = feedback else { return }
             do { try await Task.sleep(for: .seconds(current.changesFolder ? 5 : 3)); feedback = nil } catch { }
         }
+        .announcesNotice(feedback.map { $0.changesFolder ? $0.message + ". " + L10n.text("Change Folder") : $0.message }, id: feedback?.id)
         .appSheet(item: $filing, onDismiss: {
             guard let filed else { return }
             feedback = WorkSaveFeedback(.added(.comics), galleryID: filed.id, folder: filed.folder)
@@ -676,6 +675,19 @@ extension View {
     func workSaveFeedback(_ feedback: Binding<WorkSaveFeedback?>, identifier: String) -> some View {
         modifier(WorkSaveFeedbackModifier(feedback: feedback, identifier: identifier))
     }
+
+    /// A notice that comes and goes on its own is also spoken by VoiceOver, once, when it appears.
+    func announcesNotice(_ message: String?, id: AnyHashable? = nil) -> some View {
+        onChange(of: NoticeKey(message: message, id: id)) { _, key in
+            guard let message = key.message, !message.isEmpty else { return }
+            AccessibilityNotification.Announcement(message).post()
+        }
+    }
+}
+
+private struct NoticeKey: Equatable {
+    let message: String?
+    let id: AnyHashable?
 }
 
 
@@ -743,5 +755,116 @@ enum ThumbnailGesture: String, CaseIterable, Identifiable {
     func action(booru: Bool = false, in defaults: UserDefaults? = nil) -> ThumbnailAction {
         let stored = (defaults ?? Self.store(booru: booru)).string(forKey: key(booru: booru)).flatMap(ThumbnailAction.init(rawValue:))
         return stored.flatMap { choices(booru: booru).contains($0) ? $0 : nil } ?? standard(booru: booru)
+    }
+}
+
+/// What a gesture inside the viewer does, chosen in the viewer settings for each mode. The
+/// viewer keeps taps, swipes, pinches and the pull to close for itself; these three are free.
+enum ViewerAction: String, CaseIterable, Identifiable {
+    case zoom, bookmark, favorite, folder, download, share, details, previews, menu, translate, none
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .zoom: L10n.text("Zoom In or Out")
+        case .bookmark: L10n.text("Bookmark")
+        case .favorite: L10n.text("Favorite")
+        case .folder: L10n.text("Save to Folder")
+        case .download: L10n.text("Download Work")
+        case .share: L10n.text("Share")
+        case .details: L10n.text("Work Details")
+        case .previews: L10n.text("Preview")
+        case .menu: L10n.text("Quick Menu")
+        case .translate: L10n.text("Translate")
+        case .none: L10n.text("No Action")
+        }
+    }
+    /// Offered to VoiceOver as a custom action of the page: zoom and the quick menu already are.
+    var isCustomAction: Bool { ![.zoom, .menu, .none].contains(self) }
+}
+
+enum ViewerGesture: String, CaseIterable, Identifiable {
+    case hold, doubleTap, twoFingerTap
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .hold: L10n.text("Touch and Hold")
+        case .doubleTap: L10n.text("Double Tap")
+        case .twoFingerTap: L10n.text("Two-Finger Tap")
+        }
+    }
+    /// The same key in each mode's store, beside the viewer's other options.
+    var key: String { "reader.gesture." + rawValue }
+    static func store(booru: Bool = false) -> UserDefaults { booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults }
+    /// Today's behaviour: a hold saves the work or image, a double tap zooms, two fingers do nothing.
+    func standard(booru: Bool = false) -> ViewerAction {
+        switch self {
+        case .hold: booru ? .favorite : .bookmark
+        case .doubleTap: .zoom
+        case .twoFingerTap: .none
+        }
+    }
+    func choices(booru: Bool = false) -> [ViewerAction] {
+        let shared: [ViewerAction] = booru
+            ? [.favorite, .folder, .download, .share, .details, .menu, .translate, .none]
+            : [.bookmark, .download, .share, .details, .previews, .menu, .translate, .none]
+        return self == .doubleTap ? [.zoom] + shared : shared
+    }
+    /// A double tap follows the older Double Tap to Zoom switch: off, it does nothing, and taps
+    /// stop waiting for a second one.
+    func action(booru: Bool = false, in defaults: UserDefaults? = nil) -> ViewerAction {
+        let store = defaults ?? Self.store(booru: booru)
+        if self == .doubleTap, store.object(forKey: ReaderPreferences.doubleTapZoomKey) as? Bool == false { return .none }
+        let stored = store.string(forKey: key).flatMap(ViewerAction.init(rawValue:))
+        return stored.flatMap { choices(booru: booru).contains($0) ? $0 : nil } ?? standard(booru: booru)
+    }
+    func choose(_ action: ViewerAction, booru: Bool = false, in defaults: UserDefaults? = nil) {
+        let store = defaults ?? Self.store(booru: booru)
+        store.set(action.rawValue, forKey: key)
+        // Older versions and the viewer's tap timing read the switch.
+        if self == .doubleTap { store.set(action != .none, forKey: ReaderPreferences.doubleTapZoomKey) }
+    }
+    static func reset(booru: Bool = false, in defaults: UserDefaults? = nil) {
+        let store = defaults ?? Self.store(booru: booru)
+        for gesture in allCases { store.removeObject(forKey: gesture.key) }
+    }
+    /// The page's VoiceOver actions for what the gestures do, once each.
+    static func customActions(booru: Bool = false, in defaults: UserDefaults? = nil) -> [(gesture: ViewerGesture, action: ViewerAction)] {
+        var seen = Set<ViewerAction>()
+        return allCases.compactMap { gesture in
+            let action = gesture.action(booru: booru, in: defaults)
+            guard action.isCustomAction, seen.insert(action).inserted else { return nil }
+            return (gesture, action)
+        }
+    }
+}
+
+/// The viewer's gesture actions as VoiceOver custom actions, for viewers drawn outside UIKit pages.
+struct ViewerGestureAccessibilityActions: ViewModifier {
+    let actions: [(gesture: ViewerGesture, action: ViewerAction)]
+    let perform: (ViewerGesture) -> Void
+    func body(content: Content) -> some View {
+        content.accessibilityActions {
+            ForEach(actions, id: \.gesture) { item in
+                Button(item.action.title) { perform(item.gesture) }
+            }
+        }
+    }
+}
+
+/// The light tap felt when a viewer gesture opens or shows something; saves give their own.
+@MainActor enum ViewerGestureFeedback {
+    static func triggered(_ action: ViewerAction) {
+        guard ![.bookmark, .favorite, .none].contains(action) else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    /// The system share sheet over whatever the viewer shows.
+    static func share(_ item: Any) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard var top = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
+        while let presented = top.presentedViewController { top = presented }
+        let controller = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        controller.popoverPresentationController?.sourceView = top.view
+        controller.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+        top.present(controller, animated: true)
     }
 }

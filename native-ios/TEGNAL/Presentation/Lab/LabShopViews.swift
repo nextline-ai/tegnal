@@ -5,10 +5,18 @@ import UIKit
 
 /// The shop's goods each have a colour (`LabShopItem.color`, else their kind's) and a symbol, from which their art is drawn.
 enum LabShopStyle {
-    static let kindColors = ["course": "6B4EFF", "feature": "0A84FF", "addon": "2F9E62", "home": "E8743B", "ticket": "C9971C", "chatbot": "8E5CF6"]
+    static let kindColors = ["course": "6B4EFF", "feature": "0A84FF", "addon": "2F9E62", "home": "E8743B", "ticket": "C9971C", "chatbot": "8E5CF6", "icon": "3A3A3C"]
 
     static func hex(_ item: LabShopItem) -> String { item.color ?? kindColors[item.kind] ?? "636366" }
     static func color(_ item: LabShopItem) -> Color { Color(labHex: hex(item)) }
+    /// The item's colour as words on a card: a shade of it that reads at 4.5:1 on the grey surface, darker in light
+    /// appearance and lighter in dark.
+    static func textColor(_ item: LabShopItem) -> Color {
+        let hex = hex(item)
+        return Color(labLight: ContrastRatio.readable(hex, on: surfaceLight, darker: true), dark: ContrastRatio.readable(hex, on: surfaceDark, darker: false))
+    }
+    /// `LabPalette.surface()` at the front of a stack, as hexadecimal digits.
+    static let surfaceLight = "F2F2F2", surfaceDark = "1C1C1C"
 
     /// The colour moved toward white (`amount` > 0) or black (< 0).
     static func shade(_ hex: String, _ amount: Double) -> Color {
@@ -48,6 +56,14 @@ struct LabShopArt: View {
             .overlay {
                 if let picture {
                     Image(uiImage: picture).resizable().scaledToFill().transition(.opacity)
+                } else if let icon = item.appIcon {
+                    // An app icon shows itself, as the home screen would.
+                    ZStack {
+                        RadialGradient(colors: [.white.opacity(0.28), .white.opacity(0)], center: UnitPoint(x: 0.15, y: 0.05), startRadius: 0, endRadius: symbolSize * 5)
+                        LabAppIconPreview(icon: icon).frame(width: symbolSize * 1.6, height: symbolSize * 1.6).offset(y: -symbolSize * 0.12)
+                            .shadow(color: .black.opacity(0.35), radius: symbolSize * 0.3, y: symbolSize * 0.12)
+                            .scaleEffect(symbolShown ? 1 : 0.6).opacity(symbolShown ? 1 : 0)
+                    }
                 } else {
                     ZStack {
                         RadialGradient(colors: [.white.opacity(0.32), .white.opacity(0)], center: UnitPoint(x: 0.15, y: 0.05), startRadius: 0, endRadius: symbolSize * 5)
@@ -142,6 +158,8 @@ struct LabShopContent: View {
     @State private var store = LabStore.shared
     @State private var goods = LabGoods.shared
     @State private var opened: ShopItemID?
+    @State private var obtaining: LabObtainRequest?
+    @State private var icons = AppIcons.shared
     @State private var appeared = false
     @State private var sheen = 0.0
     @SwiftUI.AppStorage(HomeScenes.chosenKey) private var chosenScene = ""
@@ -179,6 +197,9 @@ struct LabShopContent: View {
             await store.refreshShop()
         }
         .appSheet(item: $opened) { LabShopItemSheet(itemID: $0.id) }
+        .appFullScreenCover(item: $obtaining) { request in
+            LabObtainCeremony(request: request, perform: { try await LabObtain.run { try await goods.obtain(request.item) } }) { _ in obtaining = nil }
+        }
     }
 
     // MARK: Wallet
@@ -222,10 +243,11 @@ struct LabShopContent: View {
         .accessibilityIdentifier("lab.shop.wallet")
     }
 
-    /// The cheapest thing on sale that is not owned yet and needs nothing else first.
+    /// The cheapest thing on sale that is not owned yet and needs nothing else first. App icons only change the look, so they
+    /// are never the goal the wallet points at (the first goal stays 2D AI 배우기).
     private var goal: LabShopItem? {
         store.shop.items
-            .filter { $0.supported && !$0.isRepeat && !$0.isSoon && $0.price != nil && !store.owns($0.id) && ($0.requires.map(store.owns) ?? true) }
+            .filter { $0.supported && $0.kind != "icon" && !$0.isRepeat && !$0.isSoon && $0.price != nil && !store.owns($0.id) && ($0.requires.map(store.owns) ?? true) }
             .min { ($0.price ?? 0) < ($1.price ?? 0) }
     }
 
@@ -252,6 +274,9 @@ struct LabShopContent: View {
         .contentShape(Rectangle())
         .onTapGesture { opened = ShopItemID(id: item.id) }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { opened = ShopItemID(id: item.id) }
+        .accessibilityIdentifier("lab.shop.goal")
     }
 
     // MARK: Status
@@ -310,9 +335,12 @@ struct LabShopContent: View {
                     .padding(9)
                 }
                 .overlay(alignment: .topTrailing) { corner(item, state: state, owned: owned).padding(9) }
+                .overlay(alignment: .bottomLeading) {
+                    if let scope = item.goodsScope { LabScopeChip(scope: scope, onDark: true, compact: true).padding(9).padding(.bottom, 3) }
+                }
                 .overlay(alignment: .bottom) { shortBar(item, state: state) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 10, weight: .heavy)).tracking(1).foregroundStyle(LabShopStyle.color(item))
+                Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 10, weight: .heavy)).tracking(1).foregroundStyle(LabShopStyle.textColor(item))
                 Text(item.name.text).font(.system(size: 16, weight: .bold)).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(note(item, state: state, owned: owned)).font(.system(size: 12))
@@ -340,6 +368,7 @@ struct LabShopContent: View {
             if goods.working.contains(item.id) { return L10n.text("lab.shop.downloading") }
             if item.downloads, !goods.delivered(item) { return L10n.text(goods.outdated(item) ? "lab.shop.newVersion" : "lab.shop.notHere") }
             if item.home != nil { return L10n.text(chosenScene == item.id ? "lab.shop.inUse" : "lab.shop.owned") }
+            if let icon = item.appIcon { return L10n.text(!icons.supported ? "lab.icon.unsupported" : icons.current == icon ? "lab.shop.inUse" : "lab.shop.owned") }
             return L10n.text("lab.shop.owned")
         }
         if item.isSoon { return L10n.text("lab.shop.soon") }
@@ -355,7 +384,10 @@ struct LabShopContent: View {
         } else if owned, goods.working.contains(item.id) {
             ProgressView().tint(.white).frame(width: 30, height: 30).background(.black.opacity(0.35), in: Circle())
         } else if owned, item.downloads, !goods.delivered(item) {
-            action(L10n.text(goods.outdated(item) ? "lab.shop.getUpdate" : "lab.shop.get"), id: "lab.shop.get.\(item.id)") { Task { await goods.deliver(item) } }
+            action(L10n.text(goods.outdated(item) ? "lab.shop.getUpdate" : "lab.shop.get"), id: "lab.shop.get.\(item.id)") { obtaining = LabObtainRequest(item: item, kind: .download) }
+        } else if owned, let icon = item.appIcon, icons.supported {
+            let using = icons.current == icon
+            action(L10n.text(using ? "lab.shop.useDefault" : "lab.shop.use"), id: "lab.shop.use.\(item.id)") { Task { await icons.choose(using ? nil : icon) } }
         } else if owned, item.home != nil {
             let using = chosenScene == item.id
             action(L10n.text(using ? "lab.shop.useDefault" : "lab.shop.use"), id: "lab.shop.use.\(item.id)") { HomeScenes.choose(using ? nil : item.id) }
@@ -417,6 +449,8 @@ struct LabShopItemSheet: View {
     @State private var goods = LabGoods.shared
     @State private var celebrated = false
     @State private var sheen = 0.0
+    @State private var obtaining: LabObtainRequest?
+    @State private var icons = AppIcons.shared
     @SwiftUI.AppStorage(HomeScenes.chosenKey) private var chosenScene = ""
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -447,26 +481,43 @@ struct LabShopItemSheet: View {
             if let item { page(item) } else { ContentUnavailableView(L10n.text("lab.shop.failed"), systemImage: "bag") }
         }
         .navigationBarTitleDisplayMode(.inline)
+        // Buying and downloading go through the unboxing ceremony; the page then shows what to do next.
+        .appFullScreenCover(item: $obtaining) { request in
+            LabObtainCeremony(request: request, perform: { try await perform(request) }) { done in
+                obtaining = nil
+                if done, request.kind == .purchase { celebrate() }
+            }
+        }
+    }
+
+    private func perform(_ request: LabObtainRequest) async throws {
+        switch request.kind {
+        case .purchase:
+            let result = try await store.obtain(request.item) { try await goods.obtain($0) }
+            guard result == .bought else { throw LabObtainError(result: result) }
+        case .download:
+            try await LabObtain.run { try await goods.obtain(request.item) }
+        }
     }
 
     private func page(_ item: LabShopItem) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                LabShopArt(item: item, symbolSize: 80, symbolShown: !celebrated)
+                LabShopArt(item: item, symbolSize: 80)
                     .frame(height: 250)
-                    .overlay { if celebrated { LabShopBurst(color: LabShopStyle.color(item)) } }
                     .overlay { LabSheen(progress: sheen) }
                     .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                     .labCardShadow(LabShopStyle.color(item).opacity(0.35), radius: 20, y: 10)
                     .scaleEffect(celebrated && !reduceMotion ? 1.02 : 1)
                     .animation(.spring(duration: 0.5, bounce: 0.45), value: celebrated)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 12, weight: .heavy)).tracking(1.2).foregroundStyle(LabShopStyle.color(item))
+                    Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 12, weight: .heavy)).tracking(1.2).foregroundStyle(LabShopStyle.textColor(item))
                     Text(item.name.text).font(.system(size: 30, weight: .bold)).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("lab.shop.page.\(item.id)")
                     if let summary = item.summary { Text(summary.text).font(.system(size: 17)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
                 chips(item)
+                if let scope = item.goodsScope { scopeNote(scope, color: LabShopStyle.color(item)) }
                 if let detail = item.detail, !detail.isEmpty {
                     LabMarkdown(text: detail.text)
                         .padding(16)
@@ -478,6 +529,20 @@ struct LabShopItemSheet: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .safeAreaInset(edge: .bottom) { actionBar(item) }
+    }
+
+    /// Where the item works, said plainly before it is bought.
+    private func scopeNote(_ scope: LabGoodsScope, color: Color) -> some View {
+        Label {
+            Text(scope.note).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: scope.symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(color)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("lab.shop.scope")
     }
 
     private func chips(_ item: LabShopItem) -> some View {
@@ -559,7 +624,20 @@ struct LabShopItemSheet: View {
             ProgressView().frame(height: 50)
         } else if item.downloads, !goods.delivered(item) {
             if let failure = goods.failures[item.id] { Text(failure).font(.system(size: 12)).foregroundStyle(.red) }
-            wide(L10n.text(goods.outdated(item) ? "lab.shop.getUpdate" : "lab.shop.get"), prominent: true, id: "lab.shop.get.\(item.id)") { Task { await goods.deliver(item) } }
+            wide(L10n.text(goods.outdated(item) ? "lab.shop.getUpdate" : "lab.shop.get"), prominent: true, id: "lab.shop.get.\(item.id)") {
+                obtaining = LabObtainRequest(item: item, kind: .download)
+            }
+        } else if let icon = item.appIcon {
+            if icons.supported {
+                let using = icons.current == icon
+                wide(L10n.text(using ? "lab.shop.useDefault" : "lab.shop.use"), prominent: !using, id: "lab.shop.use.\(item.id)") {
+                    Task { await icons.choose(using ? nil : icon) }
+                }
+                if let failure = icons.failure { Text(failure).font(.system(size: 12)).foregroundStyle(.red) }
+                else if using { Text(L10n.text("lab.shop.inUse")).font(.system(size: 12)).foregroundStyle(.secondary) }
+            } else {
+                Text(L10n.text("lab.icon.unsupported")).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
         } else if item.home != nil {
             let using = chosenScene == item.id
             wide(L10n.text(using ? "lab.shop.useDefault" : "lab.shop.use"), prominent: !using, id: "lab.shop.use.\(item.id)") { HomeScenes.choose(using ? nil : item.id) }
@@ -593,18 +671,25 @@ struct LabShopItemSheet: View {
         .accessibilityIdentifier(id)
     }
 
+    /// Opens the unboxing ceremony, which fetches what the item brings and only then spends the 보석.
     private func buy(_ item: LabShopItem) {
-        guard store.buy(item) == .bought else { return }
-        LabHaptic.pass()
+        guard store.canBuy(item) == .bought else { return }
+        LabHaptic.tick()
+        obtaining = LabObtainRequest(item: item, kind: .purchase)
+    }
+
+    /// Back on the page after the ceremony: the purchase mark and the next thing to do.
+    private func celebrate() {
         withAnimation(.spring(duration: 0.5, bounce: 0.4)) { celebrated = true }
         if !reduceMotion { sheen = 0; withAnimation(.easeInOut(duration: 0.9)) { sheen = 1 } }
-        if item.downloads { Task { await goods.deliver(item) } }
     }
 }
 
 /// Gems bursting from the middle of an item's art when it is bought, around a seal that springs in.
 struct LabShopBurst: View {
     let color: Color
+    /// The seal in the middle; off where the art itself should stay in view.
+    var seal = true
     @State private var out = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -621,10 +706,12 @@ struct LabShopBurst: View {
                         .scaleEffect(out ? 1.2 : 0.3)
                 }
             }
+            if seal {
             Image(systemName: "checkmark.seal.fill").font(.system(size: 64, weight: .bold))
                 .foregroundStyle(.white, color)
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
                 .scaleEffect(out ? 1 : 0.3).opacity(out ? 1 : 0)
+            }
         }
         .onAppear { withAnimation(.spring(duration: 0.9, bounce: 0.35)) { out = true } }
         .allowsHitTesting(false)

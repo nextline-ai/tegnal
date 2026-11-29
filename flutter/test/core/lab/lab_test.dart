@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/app/app_notice.dart';
 import 'package:tegnal/core/addons/addon_market.dart';
+import 'package:tegnal/core/lab/lab_app_icon.dart';
 import 'package:tegnal/core/lab/lab_goods.dart';
 import 'package:tegnal/core/lab/lab_shop.dart';
 import 'package:tegnal/core/booru/booru_backup.dart';
@@ -238,8 +239,10 @@ void main() {
     // A bought course pays back several times its price.
     expect(tagPayout(), greaterThanOrEqualTo(4 * course2D));
     // Everything that lasts costs 50–70% of what all courses pay; the rest is left for tickets.
-    expect(shop.permanentTotal / (labPayout() + tagPayout()), inInclusiveRange(0.5, 0.7));
-    expect(labPayout(), lessThan(shop.permanentTotal), reason: 'The free course alone does not buy everything');
+    // The app icons the app carries are on sale whatever the list says, so they count too.
+    final sold = shop.withAppIcons();
+    expect(sold.permanentTotal / (labPayout() + tagPayout()), inInclusiveRange(0.5, 0.7));
+    expect(labPayout(), lessThan(sold.permanentTotal), reason: 'The free course alone does not buy everything');
     // What the app sells offline costs what the published list asks.
     for (final item in LabShop.builtIn.items) {
       expect(item.price, shop.item(item.id)?.price, reason: "${item.id}: the app's offline price matches docs/live/shop.json");
@@ -411,7 +414,11 @@ void main() {
     final key = TestSigningKey();
     final lab = LabStore(course: course, diagnosis: LabDiagnosis.bundled, records: LabMemoryRecords());
     expect(lab.shopState, LabShopState.loading);
-    expect([for (final item in lab.shop.items) item.id], ['course.tags', 'feature.prompt-analyzer'], reason: 'Before the list is read, only the goods the app carries');
+    expect(
+      [for (final item in lab.shop.items) item.id],
+      ['course.tags', 'feature.prompt-analyzer', for (final icon in LabAppIcon.values) icon.item],
+      reason: 'Before the list is read, only the goods the app carries',
+    );
     var file = signedShop(fixtureShopJson, key);
     Object? failure;
     final market = AddonMarket(
@@ -435,7 +442,7 @@ void main() {
     expect(lab.shopState, LabShopState.newer);
     expect(
       [for (final item in lab.shop.items) item.id],
-      [for (final item in LabShop.builtIn.items) item.id],
+      [for (final item in LabShop.builtIn.withAppIcons().items) item.id],
       reason: "An old list is not sold from once a newer one is out; the app's own goods are",
     );
   });

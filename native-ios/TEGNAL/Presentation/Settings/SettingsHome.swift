@@ -8,6 +8,8 @@ struct SettingsHome<Top: View>: View {
     @ViewBuilder var top: () -> Top
     @Environment(AppEnvironment.self) private var env
     @State private var query = ""
+    @State private var siriPage: SettingsCategory?
+    @Environment(\.displayedAppMode) private var displayedAppMode
     @State private var assistant = SettingsAssistant()
     @State private var assistantAvailable = SettingsAssistant.isAvailable
     @State private var height: CGFloat = 700
@@ -55,7 +57,11 @@ struct SettingsHome<Top: View>: View {
                     SettingsCategoryRow(category: .addons, booru: booru)
                 }
                 ForEach(Array(SettingsCategory.groups.enumerated()), id: \.offset) { _, group in
-                    Section { ForEach(group) { SettingsCategoryRow(category: $0, booru: booru) } }
+                    Section {
+                        ForEach(group) { SettingsCategoryRow(category: $0, booru: booru) }
+                        // The pull down from the top bar has a button too, for VoiceOver, Voice Control and Switch Control.
+                        if group.contains(.start), HomeStage.shared.enabled { BackToStartRow() }
+                    }
                 }
                 DeveloperInfoSection()
             } else {
@@ -65,6 +71,13 @@ struct SettingsHome<Top: View>: View {
         .listStyle(.insetGrouped)
         .scrollDismissesKeyboard(.immediately)
         .navigationDestination(for: SettingsCategory.self) { SettingsCategoryPage(category: $0, booru: booru) }
+        // A page Siri was asked for, in the viewing mode on screen.
+        .navigationDestination(item: $siriPage) { SettingsCategoryPage(category: $0, booru: booru) }
+        .onChange(of: SiriNavigator.shared.settings, initial: true) { _, page in
+            guard let page, displayedAppMode == nil || displayedAppMode == env.mode else { return }
+            SiriNavigator.shared.settings = nil
+            siriPage = page
+        }
         .background(GeometryReader { proxy in
             Color.clear.onAppear { height = proxy.size.height }.onChange(of: proxy.size.height) { _, value in height = value }
         })
@@ -119,6 +132,8 @@ struct SettingsAssistantHero: View {
     let undo: (SettingsAssistant.Turn.ID) -> Void
     @State private var request = ""
     @FocusState private var focused: Bool
+    @State private var fieldHeight: CGFloat = 46
+    @State private var fieldMinHeight: CGFloat = 46
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The system colors of the Apple Intelligence glow.
@@ -237,9 +252,16 @@ struct SettingsAssistantHero: View {
                 .onSubmit(send)
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { fieldHeight = proxy.size.height; fieldMinHeight = min(fieldMinHeight, proxy.size.height) }
+                        .onChange(of: proxy.size.height) { _, value in fieldHeight = value; fieldMinHeight = min(fieldMinHeight, value) }
+                })
                 .accessibilityIdentifier("settings.assistant.field")
+            // The send button keeps its look and is as tall as the one-line field, bottom-aligned as the field grows.
             Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 36))
+                Image(systemName: "arrow.up.circle.fill").resizable().scaledToFit()
+                    .frame(width: fieldMinHeight, height: fieldMinHeight)
             }
             .buttonStyle(.borderless)
             .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || assistant.busy)
@@ -286,6 +308,17 @@ struct SettingsIconTile: View {
     }
 }
 
+/// Goes back to the home scene, as pulling the library down from its top bar does.
+struct BackToStartRow: View {
+    var body: some View {
+        Button { HomeStage.shared.goHome?() } label: {
+            Label { Text(L10n.text("Back to the Start")).foregroundStyle(.primary) } icon: { SettingsIconTile(symbol: "house.fill", tint: .green) }
+        }
+        .accessibilityInputLabels([L10n.text("Back to the Start"), L10n.text("Home Screen")])
+        .accessibilityIdentifier("settings.backToStart")
+    }
+}
+
 struct SettingsCategoryRow: View {
     let category: SettingsCategory
     let booru: Bool
@@ -312,6 +345,7 @@ struct SettingsCategoryPage: View {
         case .viewer:
             ReaderSettingsForm(booru: booru).navigationTitle(category.title).navigationBarTitleDisplayMode(.inline)
         case .privacy: PrivacySecurityView()
+        case .importData: OnboardingImportsPage()
         case .taste: TasteSettingsView(mode: booru ? .booru : .comics)
         case .addons: AddonsView(mode: booru ? .images : .comics)
         default:
@@ -332,7 +366,7 @@ struct SettingsCategoryPage: View {
             BooruSafeModeSettings()
             StudyModeSettings()
         case .help: SettingsHelpPage(booru: booru)
-        case .viewer, .privacy, .taste, .addons: EmptyView()
+        case .viewer, .privacy, .taste, .addons, .importData: EmptyView()
         }
     }
 }

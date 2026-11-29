@@ -28,13 +28,19 @@ public struct FoldersView: View {
     @State private var folderMessage: String?
     @State private var smartFolder: SmartFolderTarget?
     @State private var searchText = ""
+    @State private var siriFolder: Folder?
     @State private var searchResults: SavedWorksSearch?
-
+    @FocusState private var searchFocused: Bool
 
     public init() {}
 
     public var body: some View {
-        ScrollView {
+        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search saved works"), identifier: "folders.search", submit: {
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !query.isEmpty { searchResults = SavedWorksSearch(query: query) }
+        }) {
+            EmptyView()
+        } content: {
             if folders.isEmpty && !env.recentWorks.showsInSaved {
                 ContentUnavailableView(
                     L10n.text("No Folders"),
@@ -91,19 +97,26 @@ public struct FoldersView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .transientMessage($folderMessage)
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L10n.text("Search saved works"))
-        .autocorrectionDisabled().textInputAutocapitalization(.never)
-        .onSubmit(of: .search) {
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !query.isEmpty { searchResults = SavedWorksSearch(query: query) }
-        }
         .navigationDestination(item: $searchResults) { WorksGridView(search: $0.query).readingQueueClearance() }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationDestination(for: Folder.self) { folder in
             WorksGridView(folder: folder).readingQueueClearance()
+        }
+        // A folder or a search Siri was asked for.
+        .navigationDestination(item: $siriFolder) { WorksGridView(folder: $0).readingQueueClearance() }
+        .onChange(of: SiriNavigator.shared.folder, initial: true) { _, id in
+            guard let id, env.mode == .manga else { return }
+            SiriNavigator.shared.folder = nil
+            siriFolder = try? env.database.listFolders().first { $0.id == id }
+        }
+        .onChange(of: SiriNavigator.shared.search, initial: true) { _, query in
+            guard let query, env.mode == .manga else { return }
+            SiriNavigator.shared.search = nil
+            searchResults = SavedWorksSearch(query: query)
         }
         .toolbar {
             ToolbarItem(placement: .principal) { AppModeSwitch() }
@@ -254,7 +267,7 @@ struct FolderColorSheet<Preview: View>: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(L10n.text("Color %@", String(index + 1)))
+                            .accessibilityLabel(FolderPalette.name(color) ?? L10n.text("Color %@", String(index + 1)))
                             .accessibilityAddTraits(color == current ? .isSelected : [])
                             .accessibilityIdentifier("folder.color.\(index)")
                         }

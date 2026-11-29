@@ -72,6 +72,8 @@ class HomeStageViewState extends State<HomeStageView> with TickerProviderStateMi
       if (curve != null) _apply(curve(_journeyClock.value), realm);
     });
     _film.onFirstFrame = _open;
+    // Read from the platform here, before the scene's MediaQuery can be; didChangeDependencies follows it after.
+    _film.still = WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
     unawaited(_film.load());
     stage.travel = (realm) => _travel(realm, pace: 0);
     stage.travelQuickly = (realm) => _travel(realm, pace: 0, within: HomeTravel.quickDuration);
@@ -87,6 +89,13 @@ class HomeStageViewState extends State<HomeStageView> with TickerProviderStateMi
       WidgetsBinding.instance.addPostFrameCallback((_) => stage.sceneShown());
       WidgetsBinding.instance.scheduleFrame();
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // With animations off the scene is a still picture.
+    _film.still = _reduced;
   }
 
   @override

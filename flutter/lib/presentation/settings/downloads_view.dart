@@ -10,6 +10,7 @@ import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import '../content/page_image_store.dart';
 import '../content/reader_view.dart';
+import '../design/announce.dart';
 import '../design/context_menu.dart';
 import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
@@ -19,7 +20,6 @@ import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
 import '../works/search_controls.dart';
-import '../works/works_models.dart';
 import 'download_location_view.dart';
 import 'download_preview.dart';
 import 'settings_page.dart';
@@ -52,27 +52,40 @@ class _DownloadsViewState extends State<DownloadsView> {
   final _query = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
-  final _visibility = ScrollSearchVisibility();
-  double _lastOffset = 0;
-  bool _searchVisible = true;
 
   DownloadStore get _store => widget.downloads.store;
+
+  /// Each download's status when last drawn, so a download that finishes or fails is said once.
+  late Map<String, WorkDownloadStatus> _statuses = _currentStatuses();
+
+  Map<String, WorkDownloadStatus> _currentStatuses() => {for (final item in _store.items) item.id: item.status};
 
   @override
   void initState() {
     super.initState();
-    _store.addListener(_changed);
+    _store.addListener(_storeChanged);
     _query.addListener(_changed);
-    _scroll.addListener(() {
-      final visible = _visibility.update(oldY: _lastOffset, newY: _scroll.offset, focused: _focus.hasFocus);
-      _lastOffset = _scroll.offset;
-      if (visible != null && visible != _searchVisible) setState(() => _searchVisible = visible);
-    });
+  }
+
+  /// TalkBack hears when a download finishes or fails, as the list shows it.
+  void _storeChanged() {
+    final now = _currentStatuses();
+    if (mounted) {
+      for (final item in _store.items) {
+        final before = _statuses[item.id];
+        if (before == null || before == item.status) continue;
+        if (item.status == WorkDownloadStatus.completed || item.status == WorkDownloadStatus.failed) {
+          announce(context, '${item.title}: ${L10n.text(item.status.title)}');
+        }
+      }
+    }
+    _statuses = now;
+    _changed();
   }
 
   @override
   void dispose() {
-    _store.removeListener(_changed);
+    _store.removeListener(_storeChanged);
     _query.dispose();
     _focus.dispose();
     _scroll.dispose();
@@ -212,12 +225,15 @@ class _DownloadsViewState extends State<DownloadsView> {
       child: Stack(
         children: [
           Positioned.fill(
-            child: CustomScrollView(
+            child: SearchScrollView(
               controller: _scroll,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              top: barBottom,
+              text: _query,
+              focusNode: _focus,
+              prompt: L10n.text('Search Downloads'),
               slivers: [
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(18, barBottom + 56 + 12, 18, 0),
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
                   sliver: SliverToBoxAdapter(
                     child: Row(
                       children: [
@@ -262,24 +278,6 @@ class _DownloadsViewState extends State<DownloadsView> {
                   ArtworkGridSliver(itemCount: results.length, preferences: grid, itemBuilder: (context, index, style) => _card(results[index], style)),
                 SliverToBoxAdapter(child: SizedBox(height: widget.inSheet ? 32 : tabBarClearance(context))),
               ],
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: barBottom,
-            child: AnimatedSlide(
-              offset: Offset(0, _searchVisible ? 0 : -60 / 56),
-              duration: Duration(milliseconds: _searchVisible ? 350 : 320),
-              curve: _searchVisible ? Curves.easeOutBack : Curves.easeInOut,
-              child: AnimatedOpacity(
-                opacity: _searchVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 250),
-                child: IgnorePointer(
-                  ignoring: !_searchVisible,
-                  child: ScrollSearchBar(controller: _query, focusNode: _focus, prompt: L10n.text('Search Downloads')),
-                ),
-              ),
             ),
           ),
           Positioned(
