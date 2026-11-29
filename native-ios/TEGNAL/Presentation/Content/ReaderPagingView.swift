@@ -19,7 +19,7 @@ struct ReaderPageView: View {
     let galleryID: Int64
     let images: PageImageStore
     let tap: (CGFloat) -> Void
-    let bookmark: () -> Void
+    let gesture: (ViewerGesture) -> Void
     var viewport: (CGRect, CGFloat) -> Void = { _, _ in }
     var isActive: Bool
     @Environment(ReaderTranslationSession.self) private var translation: ReaderTranslationSession?
@@ -27,12 +27,12 @@ struct ReaderPageView: View {
     @State private var error: String?
     @State private var retry = 0
 
-    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, bookmark: @escaping () -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true) {
+    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true) {
         self.page = page
         self.galleryID = galleryID
         self.images = images
         self.tap = tap
-        self.bookmark = bookmark
+        self.gesture = gesture
         self.viewport = viewport
         self.isActive = isActive
         _loadedImage = State(initialValue: ReaderPageImage.cached(hash: page.hash, images: images))
@@ -41,7 +41,7 @@ struct ReaderPageView: View {
     var body: some View {
         Group {
             if let shown = loadedImage, shown.hash == page.hash {
-                ZoomablePageView(image: shown.image, tap: tap, bookmark: bookmark, viewport: viewport, contentID: page.hash,
+                ZoomablePageView(image: shown.image, tap: tap, gesture: gesture, viewport: viewport, contentID: page.hash,
                                  translation: translation?.balloons(for: page.hash) ?? [], translationStyle: translation?.style ?? ReaderTranslationStyle())
                     .overlay(alignment: .bottom) {
                         if let error {
@@ -84,7 +84,7 @@ struct ReaderPageView: View {
 struct ZoomablePageView: UIViewRepresentable {
     let image: UIImage
     let tap: (CGFloat) -> Void
-    let bookmark: () -> Void
+    let gesture: (ViewerGesture) -> Void
     var viewport: (CGRect, CGFloat) -> Void = { _, _ in }
     var contentID: String?
     /// Translated balloons laid over the page, zooming and panning with it.
@@ -92,12 +92,16 @@ struct ZoomablePageView: UIViewRepresentable {
     var translationStyle = ReaderTranslationStyle()
     /// Observed so a change in the viewer settings reaches pages already open.
     @SwiftUI.AppStorage(ReaderPreferences.doubleTapZoomKey, store: ReaderPreferences.defaults) private var doubleTapZoom = true
+    @SwiftUI.AppStorage(ViewerGesture.hold.key, store: ReaderPreferences.defaults) private var holdAction = ""
+    @SwiftUI.AppStorage(ViewerGesture.doubleTap.key, store: ReaderPreferences.defaults) private var doubleTapAction = ""
+    @SwiftUI.AppStorage(ViewerGesture.twoFingerTap.key, store: ReaderPreferences.defaults) private var twoFingerAction = ""
     func makeUIView(context: Context) -> PageScrollView { PageScrollView() }
     func updateUIView(_ view: PageScrollView, context: Context) {
         view.tap = tap
-        view.bookmark = bookmark
+        view.gesture = gesture
         view.viewport = viewport
-        view.setDoubleTapZoom(doubleTapZoom)
+        _ = (doubleTapZoom, holdAction, doubleTapAction, twoFingerAction)
+        view.setGestureActions(Dictionary(uniqueKeysWithValues: ViewerGesture.allCases.map { ($0, $0.action()) }))
         view.update(image: image, contentID: contentID)
         view.setTranslation(translation, style: translationStyle)
     }
@@ -106,7 +110,7 @@ struct ZoomablePageView: UIViewRepresentable {
 final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     let imageView = UIImageView()
     var tap: (CGFloat) -> Void = { _ in }
-    var bookmark: () -> Void = {}
+    var gesture: (ViewerGesture) -> Void = { _ in }
     var viewport: (CGRect, CGFloat) -> Void = { _, _ in }
     private var previousSize = CGSize.zero
     private var contentID: String?
@@ -171,14 +175,31 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         addSubview(imageView)
         longPress.minimumPressDuration = 0.55
         addGestureRecognizer(longPress)
-        installTaps(doubleTapZoom: ReaderPreferences.doubleTapZooms)
+        twoFingerTap.numberOfTouchesRequired = 2
+        addGestureRecognizer(twoFingerTap)
+        setGestureActions(Dictionary(uniqueKeysWithValues: ViewerGesture.allCases.map { ($0, $0.action()) }), force: true)
         panGestureRecognizer.isEnabled = false
-        imageView.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: L10n.text("Quick Menu"), target: self, selector: #selector(accessibleMenu)),
-            UIAccessibilityCustomAction(name: L10n.text("Bookmark"), target: self, selector: #selector(accessibleBookmark)),
-            UIAccessibilityCustomAction(name: L10n.text("Tap Right"), target: self, selector: #selector(accessibleNext)),
-            UIAccessibilityCustomAction(name: L10n.text("Tap Left"), target: self, selector: #selector(accessiblePrevious))
-        ]
+    }
+    private lazy var twoFingerTap = UITapGestureRecognizer(target: self, action: #selector(twoFingerTapped))
+    private var gestureActions: [ViewerGesture: ViewerAction] = [:]
+    /// What the free gestures do. A double tap is only waited for when it does something.
+    func setGestureActions(_ actions: [ViewerGesture: ViewerAction], force: Bool = false) {
+        guard force || actions != gestureActions else { return }
+        gestureActions = actions
+        let detectsDouble = actions[.doubleTap, default: .zoom] != .none
+        if force || detectsDouble != (doubleTap != nil) { installTaps(doubleTapZoom: detectsDouble) }
+        longPress.isEnabled = actions[.hold, default: .none] != .none
+        twoFingerTap.isEnabled = actions[.twoFingerTap, default: .none] != .none
+        var custom = [UIAccessibilityCustomAction(name: L10n.text("Quick Menu"), target: self, selector: #selector(accessibleMenu))]
+        var seen = Set<ViewerAction>()
+        for gesture in ViewerGesture.allCases {
+            let action = actions[gesture, default: .none]
+            guard action.isCustomAction, seen.insert(action).inserted else { continue }
+            custom.append(UIAccessibilityCustomAction(name: action.title) { [weak self] _ in self?.gesture(gesture); return true })
+        }
+        custom.append(UIAccessibilityCustomAction(name: L10n.text("Tap Right"), target: self, selector: #selector(accessibleNext)))
+        custom.append(UIAccessibilityCustomAction(name: L10n.text("Tap Left"), target: self, selector: #selector(accessiblePrevious)))
+        imageView.accessibilityCustomActions = custom
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     private lazy var longPress = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
@@ -223,9 +244,6 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     }
     private var singleTap: UITapGestureRecognizer?
     private var doubleTap: UITapGestureRecognizer?
-    func setDoubleTapZoom(_ enabled: Bool) {
-        if enabled != (doubleTap != nil) { installTaps(doubleTapZoom: enabled) }
-    }
     /// Without double tap zoom, quick taps on the sides only turn pages, and a tap no
     /// longer waits to see whether a second one follows.
     private func installTaps(doubleTapZoom: Bool) {
@@ -243,7 +261,6 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         singleTap = single
     }
     @objc private func accessibleMenu() -> Bool { reportViewport(); tap(0.5); return true }
-    @objc private func accessibleBookmark() -> Bool { bookmark(); return true }
     @objc private func accessibleNext() -> Bool { tap(0.9); return true }
     @objc private func accessiblePrevious() -> Bool { tap(0.1); return true }
 
@@ -312,9 +329,11 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         tap((gesture.location(in: self).x - bounds.minX) / max(1, bounds.width))
     }
     @objc private func held(_ gesture: UILongPressGestureRecognizer) {
-        if gesture.state == .began { bookmark() }
+        if gesture.state == .began { self.gesture(.hold) }
     }
+    @objc private func twoFingerTapped() { reportViewport(); gesture(.twoFingerTap) }
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
+        guard gestureActions[.doubleTap, default: .zoom] == .zoom else { reportViewport(); self.gesture(.doubleTap); return }
         if zoomScale > 1.1 { setZoomScale(1, animated: true) }
         else {
             let point = gesture.location(in: imageView)
@@ -331,7 +350,7 @@ struct ReaderSpreadView: View {
     let count: Int
     let rtl: Bool
     let tap: (CGFloat) -> Void
-    let bookmark: () -> Void
+    let gesture: (ViewerGesture) -> Void
     let viewport: (Int, CGRect, CGFloat) -> Void
     var isActive = true
     var body: some View {
@@ -342,7 +361,7 @@ struct ReaderSpreadView: View {
                 ReaderPageView(page: gallery.pages[index], galleryID: gallery.id, images: images,
                                tap: { x in
                                    tap((CGFloat(slot) + x) / CGFloat(indices.count))
-                               }, bookmark: bookmark, viewport: { rect, scale in viewport(index, rect, scale) }, isActive: isActive)
+                               }, gesture: gesture, viewport: { rect, scale in viewport(index, rect, scale) }, isActive: isActive)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -356,7 +375,7 @@ struct ReaderPager: UIViewControllerRepresentable {
     let rtl: Bool
     @Binding var current: Int
     let tap: (CGFloat) -> Void
-    let bookmark: () -> Void
+    let gesture: (ViewerGesture) -> Void
     let count: Int
     let viewport: (Int, CGRect, CGFloat) -> Void
     var isActive = true
@@ -416,7 +435,7 @@ struct ReaderPager: UIViewControllerRepresentable {
         func content(_ index: Int) -> ReaderSpreadView {
             ReaderSpreadView(gallery: parent.gallery, images: parent.images, start: index, count: parent.count,
                              rtl: parent.rtl, tap: { [weak self] in self?.parent.tap($0) },
-                             bookmark: { [weak self] in self?.parent.bookmark() },
+                             gesture: { [weak self] in self?.parent.gesture($0) },
                              viewport: { [weak self] in self?.parent.viewport($0, $1, $2) }, isActive: parent.isActive)
         }
         func page(_ index: Int) -> PageController {
@@ -457,7 +476,7 @@ struct ReaderContinuousView: View {
     let images: PageImageStore
     @Binding var current: Int
     let tap: (CGFloat) -> Void
-    let bookmark: () -> Void
+    let gesture: (ViewerGesture) -> Void
     let count: Int
     let rtl: Bool
     let viewport: (Int, CGRect, CGFloat) -> Void
@@ -473,7 +492,7 @@ struct ReaderContinuousView: View {
                         let indices = index..<min(gallery.pages.count, index + count)
                         let ratio = indices.map { CGFloat(max(1, gallery.pages[$0].height)) / CGFloat(max(1, gallery.pages[$0].width)) }.max() ?? 1
                         ReaderSpreadView(gallery: gallery, images: images, start: index, count: count, rtl: rtl,
-                                         tap: tap, bookmark: bookmark, viewport: viewport, isActive: isActive)
+                                         tap: tap, gesture: gesture, viewport: viewport, isActive: isActive)
                             .frame(height: geometry.size.width / CGFloat(indices.count) * ratio)
                             .id(index)
                     }

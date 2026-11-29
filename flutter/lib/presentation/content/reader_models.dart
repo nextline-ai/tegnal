@@ -121,6 +121,7 @@ abstract final class ReaderPreferenceReset {
     ]) {
       store.remove(key);
     }
+    ViewerGesture.reset(booru: booru, defaults: store);
   }
 }
 
@@ -224,6 +225,124 @@ enum ThumbnailGesture {
   void choose(ThumbnailAction action, {bool booru = false, Preferences? defaults}) {
     (defaults ?? store(booru: booru)).set(key(booru: booru), action.name);
     changes.value++;
+  }
+}
+
+/// What a gesture inside the viewer does, chosen in the viewer settings for each mode. The
+/// viewer keeps taps, swipes, pinches and the pull to close for itself; these three are free.
+enum ViewerAction {
+  zoom,
+  bookmark,
+  favorite,
+  folder,
+  download,
+  share,
+  details,
+  previews,
+  menu,
+  translate,
+  none;
+
+  String get title => switch (this) {
+    zoom => L10n.text('Zoom In or Out'),
+    bookmark => L10n.text('Bookmark'),
+    favorite => L10n.text('Favorite'),
+    folder => L10n.text('Save to Folder'),
+    download => L10n.text('Download Work'),
+    share => L10n.text('Share'),
+    details => L10n.text('Work Details'),
+    previews => L10n.text('Preview'),
+    menu => L10n.text('Quick Menu'),
+    translate => L10n.text('Translate'),
+    none => L10n.text('No Action'),
+  };
+
+  /// Offered to TalkBack as a custom action of the page: zoom and the quick menu already are.
+  bool get isCustomAction => this != zoom && this != menu && this != none;
+}
+
+enum ViewerGesture {
+  hold,
+  doubleTap,
+  twoFingerTap;
+
+  String get title => switch (this) {
+    hold => L10n.text('Touch and Hold'),
+    doubleTap => L10n.text('Double Tap'),
+    twoFingerTap => L10n.text('Two-Finger Tap'),
+  };
+
+  /// The same key in each mode's store, beside the viewer's other options.
+  String get key => 'reader.gesture.$name';
+  static Preferences store({bool booru = false}) => booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults;
+
+  /// Ticks when a gesture's action changes, so pages on screen pick it up.
+  static final changes = ValueNotifier<int>(0);
+
+  /// Today's behaviour: a hold saves the work or image, a double tap zooms, two fingers do nothing.
+  ViewerAction standard({bool booru = false}) => switch (this) {
+    hold => booru ? ViewerAction.favorite : ViewerAction.bookmark,
+    doubleTap => ViewerAction.zoom,
+    twoFingerTap => ViewerAction.none,
+  };
+
+  List<ViewerAction> choices({bool booru = false}) {
+    final shared = booru
+        ? const [
+            ViewerAction.favorite,
+            ViewerAction.folder,
+            ViewerAction.download,
+            ViewerAction.share,
+            ViewerAction.details,
+            ViewerAction.menu,
+            ViewerAction.translate,
+            ViewerAction.none,
+          ]
+        : const [
+            ViewerAction.bookmark,
+            ViewerAction.download,
+            ViewerAction.share,
+            ViewerAction.details,
+            ViewerAction.previews,
+            ViewerAction.menu,
+            ViewerAction.translate,
+            ViewerAction.none,
+          ];
+    return this == doubleTap ? [ViewerAction.zoom, ...shared] : shared;
+  }
+
+  /// A double tap follows the older Double Tap to Zoom switch: off, it does nothing, and taps
+  /// stop waiting for a second one.
+  ViewerAction action({bool booru = false, Preferences? defaults}) {
+    final preferences = defaults ?? store(booru: booru);
+    if (this == doubleTap && preferences.boolean(ReaderPreferences.doubleTapZoomKey) == false) return ViewerAction.none;
+    final stored = preferences.string(key);
+    return choices(booru: booru).where((action) => action.name == stored).firstOrNull ?? standard(booru: booru);
+  }
+
+  void choose(ViewerAction action, {bool booru = false, Preferences? defaults}) {
+    final preferences = defaults ?? store(booru: booru);
+    preferences.set(key, action.name);
+    // Older versions and the viewer's tap timing read the switch.
+    if (this == doubleTap) preferences.set(ReaderPreferences.doubleTapZoomKey, action != ViewerAction.none);
+    changes.value++;
+  }
+
+  static void reset({bool booru = false, Preferences? defaults}) {
+    final preferences = defaults ?? store(booru: booru);
+    for (final gesture in values) {
+      preferences.remove(gesture.key);
+    }
+    changes.value++;
+  }
+
+  /// The page's TalkBack actions for what the gestures do, once each.
+  static List<(ViewerGesture, ViewerAction)> customActions({bool booru = false, Preferences? defaults}) {
+    final seen = <ViewerAction>{};
+    return [
+      for (final gesture in values)
+        if (gesture.action(booru: booru, defaults: defaults) case final action when action.isCustomAction && seen.add(action)) (gesture, action),
+    ];
   }
 }
 

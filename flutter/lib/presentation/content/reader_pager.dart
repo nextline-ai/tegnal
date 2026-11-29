@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../../core/content/content_errors.dart';
 import '../../core/content/gallery_content.dart';
@@ -28,7 +29,7 @@ class ReaderPager extends StatefulWidget {
     required this.current,
     required this.onPageChanged,
     required this.tap,
-    required this.bookmark,
+    required this.gesture,
     required this.count,
     required this.onZoomChanged,
     this.isActive = true,
@@ -41,7 +42,9 @@ class ReaderPager extends StatefulWidget {
   final int current;
   final ValueChanged<int> onPageChanged;
   final ReaderTap tap;
-  final VoidCallback bookmark;
+
+  /// A hold, double tap or two-finger tap given an action in Gestures in the Viewer.
+  final ValueChanged<ViewerGesture> gesture;
   final int count;
   final void Function(int index, bool zoomed) onZoomChanged;
   final bool isActive;
@@ -88,7 +91,7 @@ class _ReaderPagerState extends State<ReaderPager> {
         count: widget.count,
         rtl: widget.rtl,
         tap: widget.tap,
-        bookmark: widget.bookmark,
+        gesture: widget.gesture,
         isActive: widget.isActive,
         onZoomChanged: (index, zoomed) {
           setState(() => zoomed ? _zoomed.add(index) : _zoomed.remove(index));
@@ -108,7 +111,7 @@ class ReaderContinuousView extends StatefulWidget {
     required this.current,
     required this.onPageChanged,
     required this.tap,
-    required this.bookmark,
+    required this.gesture,
     required this.count,
     required this.rtl,
     required this.onZoomChanged,
@@ -120,7 +123,9 @@ class ReaderContinuousView extends StatefulWidget {
   final int current;
   final ValueChanged<int> onPageChanged;
   final ReaderTap tap;
-  final VoidCallback bookmark;
+
+  /// A hold, double tap or two-finger tap given an action in Gestures in the Viewer.
+  final ValueChanged<ViewerGesture> gesture;
   final int count;
   final bool rtl;
   final void Function(int index, bool zoomed) onZoomChanged;
@@ -213,7 +218,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
               count: widget.count,
               rtl: widget.rtl,
               tap: widget.tap,
-              bookmark: widget.bookmark,
+              gesture: widget.gesture,
               isActive: widget.isActive,
               onZoomChanged: widget.onZoomChanged,
             ),
@@ -234,7 +239,7 @@ class ReaderSpreadView extends StatelessWidget {
     required this.count,
     required this.rtl,
     required this.tap,
-    required this.bookmark,
+    required this.gesture,
     required this.onZoomChanged,
     this.isActive = true,
   });
@@ -245,7 +250,9 @@ class ReaderSpreadView extends StatelessWidget {
   final int count;
   final bool rtl;
   final ReaderTap tap;
-  final VoidCallback bookmark;
+
+  /// A hold, double tap or two-finger tap given an action in Gestures in the Viewer.
+  final ValueChanged<ViewerGesture> gesture;
   final void Function(int index, bool zoomed) onZoomChanged;
   final bool isActive;
 
@@ -268,7 +275,7 @@ class ReaderSpreadView extends StatelessWidget {
                 images: images,
                 isActive: isActive,
                 tap: (x) => tap((slotIndex + x) / ordered.length),
-                bookmark: bookmark,
+                gesture: gesture,
                 onZoomChanged: (zoomed) => onZoomChanged(index, zoomed),
               ),
             ),
@@ -288,7 +295,7 @@ class ReaderPageView extends StatefulWidget {
     required this.galleryID,
     required this.images,
     required this.tap,
-    required this.bookmark,
+    required this.gesture,
     required this.onZoomChanged,
     this.isActive = true,
   });
@@ -299,7 +306,9 @@ class ReaderPageView extends StatefulWidget {
   final int galleryID;
   final PageImageStore images;
   final ReaderTap tap;
-  final VoidCallback bookmark;
+
+  /// A hold, double tap or two-finger tap given an action in Gestures in the Viewer.
+  final ValueChanged<ViewerGesture> gesture;
   final ValueChanged<bool> onZoomChanged;
   final bool isActive;
 
@@ -362,7 +371,7 @@ class _ReaderPageViewState extends State<ReaderPageView> {
           child: ZoomablePageView(
             image: image,
             tap: widget.tap,
-            bookmark: widget.bookmark,
+            gesture: widget.gesture,
             onZoomChanged: widget.onZoomChanged,
             translation: ReaderTranslationScope.of(context)?.balloons(widget.page.hash) ?? const [],
             // AI translation reads a zoomed-in area again, for text too small to read on the whole page.
@@ -422,13 +431,14 @@ class _PageError extends StatelessWidget {
 }
 
 /// `ZoomablePageView`: the page fitted to the screen, pinch or double tap to zoom up to 5×.
-/// A single tap reports where it landed (the center while zoomed); holding bookmarks.
+/// A single tap reports where it landed (the center while zoomed); a hold, double tap or
+/// two-finger tap does what Gestures in the Viewer says.
 class ZoomablePageView extends StatefulWidget {
   const ZoomablePageView({
     super.key,
     required this.image,
     required this.tap,
-    required this.bookmark,
+    required this.gesture,
     required this.onZoomChanged,
     this.translation = const [],
     this.onViewport,
@@ -442,7 +452,9 @@ class ZoomablePageView extends StatefulWidget {
   /// Translated balloons laid over the page, zooming and panning with it.
   final List<TranslatedRegion> translation;
   final ReaderTap tap;
-  final VoidCallback bookmark;
+
+  /// A hold, double tap or two-finger tap given an action in Gestures in the Viewer.
+  final ValueChanged<ViewerGesture> gesture;
   final ValueChanged<bool> onZoomChanged;
 
   @override
@@ -459,11 +471,12 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
   Timer? _viewportTimer;
 
   /// Read on every build, so a change in the viewer settings reaches pages already open.
-  bool get _doubleTapZooms => ReaderPreferences.doubleTapZooms;
+  ViewerAction _action(ViewerGesture gesture) => gesture.action();
 
   @override
   void initState() {
     super.initState();
+    ViewerGesture.changes.addListener(_gesturesChanged);
     _transform.addListener(_reportZoom);
     _transform.addListener(_scheduleViewport);
     _animation.addListener(() {
@@ -473,11 +486,16 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
 
   @override
   void dispose() {
+    ViewerGesture.changes.removeListener(_gesturesChanged);
     if (_zoomed) widget.onZoomChanged(false);
     _viewportTimer?.cancel();
     _transform.dispose();
     _animation.dispose();
     super.dispose();
+  }
+
+  void _gesturesChanged() {
+    if (mounted) setState(() {});
   }
 
   double get _scale => _transform.value.getMaxScaleOnAxis();
@@ -509,6 +527,7 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
   }
 
   void _doubleTap(Size size) {
+    if (_action(ViewerGesture.doubleTap) != ViewerAction.zoom) return widget.gesture(ViewerGesture.doubleTap);
     if (_scale > 1.1) return _animateTo(Matrix4.identity());
     // Zoom to a rectangle 1/2.5 of the viewport around the tapped point.
     final point = _doubleTapPosition ?? size.center(Offset.zero);
@@ -534,14 +553,15 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
       builder: (context, constraints) {
         final size = constraints.biggest;
         _size = size;
-        return GestureDetector(
+        final doubleTaps = _action(ViewerGesture.doubleTap) != ViewerAction.none;
+        final viewer = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (details) => widget.tap(_zoomed ? 0.5 : details.localPosition.dx / math.max(1, size.width)),
-          // Without double tap zoom, quick taps on the sides only turn pages, and a tap no
+          // Without a double tap action, quick taps on the sides only turn pages, and a tap no
           // longer waits to see whether a second one follows.
-          onDoubleTapDown: _doubleTapZooms ? (details) => _doubleTapPosition = details.localPosition : null,
-          onDoubleTap: _doubleTapZooms ? () => _doubleTap(size) : null,
-          onLongPress: widget.bookmark,
+          onDoubleTapDown: doubleTaps ? (details) => _doubleTapPosition = details.localPosition : null,
+          onDoubleTap: doubleTaps ? () => _doubleTap(size) : null,
+          onLongPress: _action(ViewerGesture.hold) == ViewerAction.none ? null : () => widget.gesture(ViewerGesture.hold),
           child: InteractiveViewer(
             transformationController: _transform,
             minScale: 1,
@@ -565,7 +585,77 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
             ),
           ),
         );
+        final actions = ViewerGesture.customActions();
+        return Semantics(
+          customSemanticsActions: {for (final (gesture, action) in actions) CustomSemanticsAction(label: action.title): () => widget.gesture(gesture)},
+          child: ViewerTwoFingerTap(
+            enabled: _action(ViewerGesture.twoFingerTap) != ViewerAction.none,
+            onTap: () => widget.gesture(ViewerGesture.twoFingerTap),
+            child: viewer,
+          ),
+        );
       },
+    );
+  }
+}
+
+/// Two fingers set down and lifted together, quickly and without moving: a tap, not a pinch.
+/// It listens beside the page's own gestures and never takes a touch from them.
+class ViewerTwoFingerTap extends StatefulWidget {
+  const ViewerTwoFingerTap({super.key, required this.enabled, required this.onTap, required this.child});
+  final bool enabled;
+  final VoidCallback onTap;
+  final Widget child;
+
+  /// Longer, or moved farther, is a pinch or a pan.
+  static const maxDuration = Duration(milliseconds: 350);
+  static const slop = 18.0;
+
+  @override
+  State<ViewerTwoFingerTap> createState() => _ViewerTwoFingerTapState();
+}
+
+class _ViewerTwoFingerTapState extends State<ViewerTwoFingerTap> {
+  final _down = <int, Offset>{};
+  int _most = 0;
+  bool _moved = false;
+  DateTime? _start;
+
+  void _reset() {
+    _most = 0;
+    _moved = false;
+    _start = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        if (_down.isEmpty) {
+          _reset();
+          _start = DateTime.now();
+        }
+        _down[event.pointer] = event.localPosition;
+        _most = math.max(_most, _down.length);
+      },
+      onPointerMove: (event) {
+        final from = _down[event.pointer];
+        if (from != null && (event.localPosition - from).distance > ViewerTwoFingerTap.slop) _moved = true;
+      },
+      onPointerUp: (event) {
+        _down.remove(event.pointer);
+        if (_down.isNotEmpty) return;
+        final start = _start;
+        if (_most == 2 && !_moved && start != null && DateTime.now().difference(start) <= ViewerTwoFingerTap.maxDuration) widget.onTap();
+        _reset();
+      },
+      onPointerCancel: (event) {
+        _down.remove(event.pointer);
+        _moved = true;
+      },
+      child: widget.child,
     );
   }
 }

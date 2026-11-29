@@ -252,6 +252,9 @@ struct BooruPostView: View {
     @SwiftUI.AppStorage("reader.dimming", store: ReaderPreferences.booruDefaults) private var dimming = 0.0
     @SwiftUI.AppStorage("reader.tapNavigation", store: ReaderPreferences.booruDefaults) private var tapNavigation = true
     @SwiftUI.AppStorage(ReaderPreferences.doubleTapZoomKey, store: ReaderPreferences.booruDefaults) private var doubleTapZoom = true
+    @SwiftUI.AppStorage(ViewerGesture.hold.key, store: ReaderPreferences.booruDefaults) private var holdAction = ""
+    @SwiftUI.AppStorage(ViewerGesture.doubleTap.key, store: ReaderPreferences.booruDefaults) private var doubleTapAction = ""
+    @SwiftUI.AppStorage(ViewerGesture.twoFingerTap.key, store: ReaderPreferences.booruDefaults) private var twoFingerAction = ""
     @SwiftUI.AppStorage("reader.autoAdvance", store: ReaderPreferences.booruDefaults) private var autoAdvance = false
     @SwiftUI.AppStorage("reader.autoSeconds", store: ReaderPreferences.booruDefaults) private var autoSeconds = 10.0
     @SwiftUI.AppStorage("booru.reducedData", store: ReaderPreferences.booruDefaults) private var reducedData = false
@@ -310,7 +313,8 @@ struct BooruPostView: View {
                                    onNote: { selectedNote = $0 }, onStatus: { [postID = post.id] status in
                                        if post.id == postID, !accessNavigation.restrictedIDs.contains(postID) { mediaStatus = status }
                                    }, onGesture: gesture, onGoldRequired: { [postID = post.id] in skipGoldRestricted(postID) },
-                                   onRemoved: { [postID = post.id] in removedPost(postID) }, doubleTapZoom: doubleTapZoom,
+                                   onRemoved: { [postID = post.id] in removedPost(postID) }, doubleTapZoom: doubleTapZoom && viewerAction(.doubleTap) != .none,
+                                   zoomsOnDoubleTap: viewerAction(.doubleTap) == .zoom,
                                    translation: translation.balloons(for: post.id) ?? [],
                                    translationStyle: ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity))
                         .ignoresSafeArea().id("\(server.id)-\(retry)")
@@ -397,8 +401,12 @@ struct BooruPostView: View {
             .onChange(of: challenge?.session.phase) { _, phase in
                 if phase == .idle || phase == .ended { closeViewer() }
             }
-            .background(VideoMenuGesture(enabled: post.isVideo && sheet == nil && translationRequest == nil && !showJump) { withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() } })
+            .background(VideoMenuGesture(enabled: (post.isVideo || viewerAction(.twoFingerTap) != .none) && sheet == nil && translationRequest == nil && !showJump) {
+                // On a video two fingers keep opening the menu; on an image they do what was chosen.
+                if post.isVideo { withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() } } else { viewerGesture(.twoFingerTap) }
+            })
             .accessibilityAction(named: L10n.text("Open Menu")) { menuVisible = true }
+            .modifier(ViewerGestureAccessibilityActions(actions: ViewerGesture.customActions(booru: true).filter { !post.isVideo || $0.gesture == .hold }, perform: viewerGesture))
             .background(ReaderKeyboardCommands(enabled: sheet == nil && !showJump, action: shortcut))
             .statusBarHidden(true)
             .persistentSystemOverlays(.hidden)
@@ -603,7 +611,7 @@ struct BooruPostView: View {
         case .previous: move(rtl ? 1 : -1)
         case .next: move(rtl ? -1 : 1)
         case .menu: withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() }
-        case .favorite: gesture(.hold)
+        case .favorite: toggleFavorite()
         case .details: info = true
         case .exit: break
         }
@@ -667,6 +675,25 @@ struct BooruPostView: View {
     private func menuButton(_ title: String, icon: String, id: String, compact: Bool, color: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) { menuLabel(title, icon: icon, compact: compact, color: color) }.accessibilityLabel(title).accessibilityIdentifier("booru." + id)
     }
+    private func viewerAction(_ gesture: ViewerGesture) -> ViewerAction {
+        _ = (holdAction, doubleTapAction, twoFingerAction, doubleTapZoom)
+        return gesture.action(booru: true)
+    }
+    /// A hold, double tap or two-finger tap on an image does what Gestures in the Viewer says.
+    private func viewerGesture(_ gesture: ViewerGesture) {
+        let action = viewerAction(gesture)
+        ViewerGestureFeedback.triggered(action)
+        switch action {
+        case .favorite, .bookmark: toggleFavorite()
+        case .folder: filing = true
+        case .download: DownloadStore.shared.enqueue(post, server: server); showDownloads = true
+        case .share: ViewerGestureFeedback.share(server.pageURL(post: post))
+        case .details, .previews: info = true
+        case .menu: withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() }
+        case .translate: if showsTranslationBar || !post.isVideo && mediaStatus == "ready" { translate() }
+        case .zoom, .none: break
+        }
+    }
     private func toggleFavorite() {
         saveFeedback = .perform(post: post) { try BooruFavoriteAction.toggle(post, store: store, context: activeDiscovery) }
     }
@@ -695,8 +722,8 @@ struct BooruPostView: View {
             if (0.3...0.7).contains(x) { withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() } }
             else if tapNavigation { move((x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)) }
         case .swipe(let delta): if !zoomed { move(delta * (rtl ? -1 : 1)) }
-        case .hold:
-            toggleFavorite()
+        case .hold: viewerGesture(.hold)
+        case .doubleTap: viewerGesture(.doubleTap)
         case .details: if !zoomed { info = true }
         case .zoom(let value): if zoomed != value { zoomed = value }
         case .viewport(let rect):

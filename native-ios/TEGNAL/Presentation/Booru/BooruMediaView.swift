@@ -257,6 +257,8 @@ struct BooruThumbnail: View {
 /// WebKit decodes GIF/WebP lazily and provides pinch zoom and hardware video playback.
 enum BooruMediaGesture {
     case tap(CGFloat), hold, swipe(Int), details, zoom(Bool), viewport(CGRect), shortcut(ReaderShortcut)
+    /// A double tap given another action than zoom in Gestures in the Viewer.
+    case doubleTap
 }
 
 /// Holds useful pixels across local-document replacement. A cache miss takes at
@@ -365,6 +367,8 @@ struct BooruMediaView: UIViewRepresentable {
     var onRemoved: () -> Void = {}
     /// Off, a quick second tap is another tap: it never zooms, and taps do not wait for it.
     var doubleTapZoom = true
+    /// Off, a detected double tap is reported as `.doubleTap` instead of zooming.
+    var zoomsOnDoubleTap = true
     /// Translated balloons over the image, as the comics reader draws them.
     var translation: [ReaderTextRegion] = []
     var translationStyle = ReaderTranslationStyle()
@@ -401,6 +405,7 @@ struct BooruMediaView: UIViewRepresentable {
         coordinator.translation = translation
         coordinator.translationStyle = translationStyle
         coordinator.onGesture = onGesture
+        coordinator.zoomsOnDoubleTap = zoomsOnDoubleTap
         if coordinator.doubleTapZoom != doubleTapZoom {
             coordinator.doubleTapZoom = doubleTapZoom
             view.evaluateJavaScript("window.doubleTapZoom=\(doubleTapZoom)")
@@ -693,6 +698,7 @@ struct BooruMediaView: UIViewRepresentable {
             super.init()
         }
         var doubleTapZoom = true
+        var zoomsOnDoubleTap = true
         weak var view: WKWebView?
         func observeLifecycle(of view: WKWebView) {
             NotificationCenter.default.removeObserver(self)
@@ -827,6 +833,7 @@ struct BooruMediaView: UIViewRepresentable {
             case "swipe": onGesture?(.swipe(value["delta"] as? Int ?? 0))
             case "details": onGesture?(.details)
             case "double":
+                guard zoomsOnDoubleTap else { onGesture?(.doubleTap); return }
                 guard let view = message.webView else { return }
                 let scroll = view.scrollView
                 if scroll.zoomScale > scroll.minimumZoomScale * 1.01 { scroll.setZoomScale(scroll.minimumZoomScale, animated: true) }

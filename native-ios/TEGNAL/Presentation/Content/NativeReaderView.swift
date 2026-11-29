@@ -361,11 +361,11 @@ struct NativeReaderView: View {
 
     @ViewBuilder private func reader(_ gallery: NativeGallery) -> some View {
         if mode == ReaderMode.continuous.rawValue {
-            ReaderContinuousView(gallery: gallery, images: images, current: $currentPage, tap: tapped, bookmark: bookmark, count: ReaderLayout.count(pagesPerSpread), rtl: rtl, viewport: viewportChanged, isActive: readerActive)
+            ReaderContinuousView(gallery: gallery, images: images, current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), rtl: rtl, viewport: viewportChanged, isActive: readerActive)
                 .id("\(gallery.id):continuous:\(pagesPerSpread)")
         } else {
             ReaderPager(gallery: gallery, images: images, vertical: mode == ReaderMode.vertical.rawValue, rtl: rtl,
-                        current: $currentPage, tap: tapped, bookmark: bookmark, count: ReaderLayout.count(pagesPerSpread), viewport: viewportChanged, isActive: readerActive)
+                        current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), viewport: viewportChanged, isActive: readerActive)
                 .id("\(gallery.id):\(mode):\(rtl):\(pagesPerSpread)")
         }
     }
@@ -530,6 +530,26 @@ struct NativeReaderView: View {
         if guide.step != nil { finishGuide() }
         exiting = true
         exit()
+    }
+    /// A hold, double tap or two-finger tap on a page does what Gestures in the Viewer says.
+    private func viewerGesture(_ gesture: ViewerGesture) {
+        guard sheet == nil, !showJump, translationRequest == nil || gesture == .hold else { return }
+        let action = gesture.action()
+        ViewerGestureFeedback.triggered(action)
+        switch action {
+        case .bookmark, .favorite: bookmark()
+        case .download:
+            guard let gallery, !offline else { return }
+            DownloadStore.shared.enqueue(gallery); sheet = .downloads
+        case .share:
+            let address = MangaUrls.galleryUrl(for: galleryID)
+            if let url = URL(string: address), !address.isEmpty { ViewerGestureFeedback.share(url) }
+        case .details, .folder: sheet = .information
+        case .previews: sheet = .previews
+        case .menu: withAnimation(Self.menuMotion) { menuVisible.toggle() }
+        case .translate: translate()
+        case .zoom, .none: break
+        }
     }
     private func bookmark() {
         saveFeedback = .perform(galleryID: galleryID) { try ContentBookmarkAction.toggle(id: galleryID, gallery: gallery, env: env, images: images, context: discovery) }
