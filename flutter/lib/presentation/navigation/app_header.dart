@@ -713,7 +713,9 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
                       child: SizedBox(width: capsule, height: 44),
                     ),
                     // The lens never moves: only the row slides under it, and it grows while held.
-                    Glass.capsule(child: SizedBox.fromSize(size: lens)),
+                    // It lies on the grey capsule, so it does not blur the screen behind: its colour
+                    // stays the same while the row, the capsule and the bar's items move around it.
+                    Glass.capsule(blurs: false, child: SizedBox.fromSize(size: lens)),
                     CustomPaint(
                       size: const Size(AppModeSwitch.expandedWidth, 44),
                       painter: _ModeStripPainter(
