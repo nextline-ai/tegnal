@@ -16,6 +16,8 @@ import '../taste/taste_store.dart';
 import 'booru_models.dart';
 import 'booru_store.dart';
 import '../storage/folder_palette.dart';
+import '../sync/library_sync_record.dart';
+import '../video/video_store.dart';
 
 /// [serverID] names one of the backup's servers; [isGlobal] marks a folder of every server. Both
 /// absent, it is from before folders belonged to servers, and goes where its images are.
@@ -206,6 +208,7 @@ class BooruBackup {
     this.recentImages,
     this.study,
     this.lab,
+    this.video,
   }) : exportedAt = exportedAt ?? DateTime.now();
 
   String format;
@@ -231,6 +234,10 @@ class BooruBackup {
   /// The AI lab's records. Optional so older backups still read.
   List<BooruBackupLab>? lab;
 
+  /// Video mode's library, each table's rows as sync carries them (see `VideoStore.exportBackup`).
+  /// Optional so older backups still read; rows this version cannot hold are passed over on restore.
+  Map<String, List<Map<String, SyncValue>>>? video;
+
   static const maximumBytes = 64 * 1024 * 1024;
 
   factory BooruBackup.fromJson(JsonObject json) => BooruBackup(
@@ -249,6 +256,7 @@ class BooruBackup {
     recentImages: json.listOrNull('recentImages', (value) => BooruBackupRecent.fromJson(jsonObject(value))),
     study: json.objectOrNull('study') == null ? null : BooruBackupStudy.fromJson(json.object('study')),
     lab: json.listOrNull('lab', (value) => BooruBackupLab.fromJson(jsonObject(value))),
+    video: json.objectOrNull('video') == null ? null : VideoStore.backupFromJson(json.object('video')),
   );
 
   JsonObject toJson() =>
@@ -267,7 +275,8 @@ class BooruBackup {
         ..putIfPresent('folderRules', folderRules == null ? null : [for (final rule in folderRules!) rule.toJson()])
         ..putIfPresent('recentImages', recentImages == null ? null : [for (final recent in recentImages!) recent.toJson()])
         ..putIfPresent('study', study?.toJson())
-        ..putIfPresent('lab', lab == null ? null : [for (final record in lab!) record.toJson()]);
+        ..putIfPresent('lab', lab == null ? null : [for (final record in lab!) record.toJson()])
+        ..putIfPresent('video', video == null ? null : VideoStore.backupToJson(video!));
 
   static BooruBackup read(File file) {
     if (file.lengthSync() > maximumBytes) throw const BooruError(BooruErrorKind.invalidResponse);
@@ -413,6 +422,7 @@ extension BooruStoreBackup on BooruStore {
           ? null
           : BooruBackupStudy(progress: learned, days: days, lessons: lessons, awards: awards, stats: stats),
       lab: lab.isEmpty ? null : lab,
+      video: VideoStore.exportBackup(db),
     );
   });
 
@@ -550,6 +560,7 @@ extension BooruStoreBackup on BooruStore {
         [value.key, value.value, value.text, value.at],
       );
     }
+    if (backup.video case final video?) VideoStore.restoreBackup(video, db);
     // Folders of an older backup go where their images are when each server keeps its own folders,
     // and stay shared otherwise; every image goes to a folder that may hold it.
     BooruStore.assignFolderServers(

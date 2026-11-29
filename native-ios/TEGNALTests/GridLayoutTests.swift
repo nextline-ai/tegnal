@@ -316,6 +316,25 @@ final class GridLayoutTests: XCTestCase {
         XCTAssertFalse(motion.acceptInteraction(at: now.advanced(by: .milliseconds(280))))
     }
 
+    @MainActor func testModeSwitchDragSettlesWhereItIsLetGo() {
+        let step = AppModeSwitchMotion.step
+        // Let go over the middle of three, still moving: it stays in the middle, never carried on to the last.
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: 0, released: step, predicted: step * 1.8), .booru)
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: step * 2, released: step, predicted: 0), .booru)
+        // Dragged all the way: the last place.
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: 0, released: step * 1.7, predicted: step * 3), .video)
+        // A short flick that never left its place moves one place on, and no further.
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: 0, released: step * 0.3, predicted: step * 2.4), .booru)
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: step, released: step * 0.8, predicted: -step), .manga)
+        // A nudge goes nowhere, and the ends hold.
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: step, released: step * 1.2, predicted: step * 1.3), .booru)
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: step * 2, released: step * 2.4, predicted: step * 4), .video)
+        // Two places, as the statistics and the tutorial show them.
+        let pair: [AppMode] = [.manga, .booru]
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: 0, released: step * 0.9, predicted: step * 3, in: pair), .booru)
+        XCTAssertEqual(AppModeSwitchMotion.mode(from: step, released: step * 0.7, predicted: -step, in: pair), .manga)
+    }
+
     @MainActor func testModeThumbHandoffKeepsOneContinuousMotionAndIgnoresStaleCompletion() throws {
         let motion = AppModeSwitchMotion(), start = ContinuousClock.now
         motion.prepare(for: .manga)

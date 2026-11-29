@@ -9,4 +9,5 @@
     <exclude domain="file" path="Backups/" />
     <!-- AI chatbot conversations stay on this device only. -->
     <exclude domain="file" path="Chat/" />
+    <exclude domain="file" path="VideoDownloads/" />
 </full-backup-content>

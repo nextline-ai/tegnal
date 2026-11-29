@@ -88,15 +88,31 @@ private final class AppModeThumbView: UIView {
     private(set) var transition: AppModeSwitchTransition?
     private var restingPosition: CGFloat?
     @ObservationIgnored private var lastInteraction: ContinuousClock.Instant?
-    static func position(_ mode: AppMode) -> CGFloat { mode == .manga ? 0 : 44 }
+    static let step: CGFloat = 44
+    static func position(_ mode: AppMode, in modes: [AppMode] = AppMode.allCases) -> CGFloat {
+        CGFloat(modes.firstIndex(of: mode) ?? 0) * step
+    }
+    /// The mode whose place is nearest a thumb position.
+    static func mode(at position: CGFloat, in modes: [AppMode] = AppMode.allCases) -> AppMode {
+        modes[min(modes.count - 1, max(0, Int((position / step).rounded())))]
+    }
+    /// Where a drag settles. The thumb stays at the place it was let go over; a short flick that
+    /// never left its place moves one place on. Momentum alone never carries it past a place, so a
+    /// drag to the middle of three ends in the middle.
+    static func mode(from origin: CGFloat, released: CGFloat, predicted: CGFloat, in modes: [AppMode] = AppMode.allCases) -> AppMode {
+        let start = mode(at: origin, in: modes), end = mode(at: released, in: modes)
+        guard end == start, abs(predicted - origin) > step / 2, let index = modes.firstIndex(of: start) else { return end }
+        return modes[min(modes.count - 1, max(0, index + (predicted > origin ? 1 : -1)))]
+    }
+    @ObservationIgnored var modes: [AppMode] = AppMode.allCases
     func position(for mode: AppMode, at now: ContinuousClock.Instant = .now) -> CGFloat {
-        transition?.position(at: now) ?? restingPosition ?? Self.position(mode)
+        transition?.position(at: now) ?? restingPosition ?? Self.position(mode, in: modes)
     }
     func prepare(for mode: AppMode) {
-        if restingPosition == nil { restingPosition = Self.position(mode) }
+        if restingPosition == nil { restingPosition = Self.position(mode, in: modes) }
     }
     func move(to mode: AppMode, reducedMotion: Bool, at now: ContinuousClock.Instant = .now) {
-        let target = Self.position(mode)
+        let target = Self.position(mode, in: modes)
         if reducedMotion { transition = nil; restingPosition = target; return }
         guard transition?.to != target else { return }
         let from = position(for: mode, at: now)
@@ -106,7 +122,7 @@ private final class AppModeThumbView: UIView {
     }
     func drag(to position: CGFloat) {
         transition = nil
-        restingPosition = min(44, max(0, position))
+        restingPosition = min(Self.step * CGFloat(modes.count - 1), max(0, position))
     }
     func finish(_ id: UUID) {
         guard transition?.id == id else { return }
@@ -143,6 +159,8 @@ struct AppModeSwitch: View {
     @Environment(\.displayedAppMode) private var displayedAppMode
     /// A tutorial can preview the switch without changing the active library.
     var previewMode: Binding<AppMode>? = nil
+    /// The modes offered. A preview of two libraries (statistics, the tutorial's pair) leaves the others out.
+    var modes: [AppMode] = AppMode.allCases
     @State private var previewMotion = AppModeSwitchMotion()
     @State private var dragOrigin: CGFloat?
     @GestureState private var dragging = false
@@ -155,20 +173,19 @@ struct AppModeSwitch: View {
     private var current: AppMode { activeMode }
     private var motion: AppModeSwitchMotion { previewMode == nil ? env.modeSwitchMotion : previewMotion }
     var body: some View {
-        Button { change(current == .manga ? .booru : .manga) } label: {
-            HStack(spacing: 2) {
-                mode(.manga)
-                mode(.booru)
-            }
-            .background(alignment: .leading) {
-                AppModeThumb(position: motion.position(for: current), transition: motion.transition)
-                    .frame(width: 42, height: 38, alignment: .leading)
-                    .transaction { $0.animation = nil }
-            }
-            .padding(3)
-            .contentShape(Capsule())
+        HStack(spacing: 2) {
+            ForEach(modes) { item in mode(item) }
         }
-        .buttonStyle(.plain)
+        .background(alignment: .leading) {
+            AppModeThumb(position: motion.position(for: current), transition: motion.transition)
+                .frame(width: 42, height: 38, alignment: .leading)
+                .transaction { $0.animation = nil }
+        }
+        .padding(3)
+        .contentShape(Capsule())
+        // A tap chooses the place it lands on. The whole capsule answers, so the padding, the gaps
+        // between places and the rounded ends choose the nearest place rather than doing nothing.
+        .onTapGesture(coordinateSpace: .local) { point in change(AppModeSwitchMotion.mode(at: point.x - 3 - 21, in: modes)) }
         .glassCapsule()
         .overlay {
             if env.modeSwitchHintPending {
@@ -203,9 +220,10 @@ struct AppModeSwitch: View {
                 }
             }
             .onEnded { value in
-                let end = (dragOrigin ?? position(current)) + value.predictedEndTranslation.width
+                let origin = dragOrigin ?? position(current)
                 dragOrigin = nil
-                change(end > 22 ? .booru : .manga)
+                change(AppModeSwitchMotion.mode(from: origin, released: origin + value.translation.width,
+                                                predicted: origin + value.predictedEndTranslation.width, in: modes))
             })
         .onChange(of: dragging) { _, active in
             guard !active else { return }
@@ -221,6 +239,7 @@ struct AppModeSwitch: View {
         }
         .onAppear {
             visible = true
+            if previewMode != nil { previewMotion.modes = modes }
             motion.prepare(for: activeMode)
             settle(activeMode)
         }
@@ -228,9 +247,20 @@ struct AppModeSwitch: View {
             visible = false
             dragOrigin = nil
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(L10n.text("Switch Modes"))
-        .accessibilityHint(L10n.text("Tap or swipe to switch between comics and images."))
+        .accessibilityHint(L10n.text("Tap or swipe to switch between comics, images and videos."))
         .accessibilityValue(current.title)
+        // One element, as before: activating it moves on to the next mode, and a swipe up or down steps through them.
+        .accessibilityAction { change(neighbor(1, wraps: true)) }
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: change(neighbor(1, wraps: false))
+            case .decrement: change(neighbor(-1, wraps: false))
+            @unknown default: break
+            }
+        }
         .accessibilityIdentifier("app.mode")
     }
     private func mode(_ mode: AppMode) -> some View {
@@ -243,7 +273,12 @@ struct AppModeSwitch: View {
             .transaction { $0.animation = nil }
             .accessibilityHidden(true)
     }
-    private func position(_ mode: AppMode) -> CGFloat { mode == .manga ? 0 : 44 }
+    private func position(_ mode: AppMode) -> CGFloat { AppModeSwitchMotion.position(mode, in: modes) }
+    private func neighbor(_ step: Int, wraps: Bool) -> AppMode {
+        let index = (modes.firstIndex(of: current) ?? 0) + step
+        if wraps { return modes[(index + modes.count) % modes.count] }
+        return modes[min(modes.count - 1, max(0, index))]
+    }
     private func change(_ mode: AppMode) {
         guard isActiveControl else { return }
         guard mode != current, motion.acceptInteraction() else { settle(current); return }
@@ -286,7 +321,7 @@ private struct ImportReminderBanner: View {
     @State private var showingImport = false
     var body: some View {
         Group {
-            if env.isOnboardingCompleted && !hidden {
+            if env.isOnboardingCompleted && !hidden && env.mode != .video {
                 HStack(spacing: 12) {
                     Button {
                         hidden = true

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/support/l10n.dart';
@@ -138,11 +140,31 @@ class TitleCapsule extends StatelessWidget {
   );
 }
 
-/// The compact comics/images switch: two 42×38 segments and a white thumb that
-/// slides between them. Tapping toggles; a horizontal drag picks a side.
+/// The compact mode switch: a 42×38 segment for each library and a white thumb that slides
+/// between them. A tap chooses the place it lands on, anywhere on the capsule; a drag settles at the
+/// place it is let go over, and a short flick that never left its place moves one place on.
 class AppModeSwitch extends StatefulWidget {
-  const AppModeSwitch({super.key, required this.state});
+  const AppModeSwitch({super.key, required this.state, this.modes = AppMode.values});
   final AppState state;
+
+  /// The modes offered. A preview of two libraries (statistics, the tutorial's pair) leaves the others out.
+  final List<AppMode> modes;
+
+  /// One place's width, the segment and the gap after it.
+  static const step = 44.0;
+
+  static double position(AppMode mode, List<AppMode> modes) => math.max(0, modes.indexOf(mode)) * step;
+
+  /// The mode whose place is nearest a thumb position.
+  static AppMode modeAt(double position, List<AppMode> modes) => modes[(position / step).round().clamp(0, modes.length - 1)];
+
+  /// Where a drag settles. Momentum alone never carries the thumb past a place, so a drag to the
+  /// middle of three ends in the middle.
+  static AppMode settle({required double origin, required double released, required double predicted, required List<AppMode> modes}) {
+    final start = modeAt(origin, modes), end = modeAt(released, modes);
+    if (end != start || (predicted - origin).abs() <= step / 2) return end;
+    return modes[(modes.indexOf(start) + (predicted > origin ? 1 : -1)).clamp(0, modes.length - 1)];
+  }
 
   @override
   State<AppModeSwitch> createState() => _AppModeSwitchState();
@@ -153,42 +175,69 @@ class _AppModeSwitchState extends State<AppModeSwitch> {
   /// Sharing the drag keeps that one's thumb under the finger too, so it continues from
   /// where the drag let go instead of sliding over from the old side.
   static final _drag = ValueNotifier<double?>(null);
+  static double? _origin;
 
   double? get _dragPosition => _drag.value;
-
-  static double _position(AppMode mode) => mode == AppMode.manga ? 0 : 44;
+  List<AppMode> get _modes => widget.modes;
+  double get _end => AppModeSwitch.step * (_modes.length - 1);
 
   void _change(AppMode mode) {
     _drag.value = null;
+    _origin = null;
     widget.state.mode = mode;
   }
+
+  AppMode _neighbor(AppMode current, int step, {required bool wraps}) {
+    final index = _modes.indexOf(current) + step;
+    if (wraps) return _modes[(index + _modes.length) % _modes.length];
+    return _modes[index.clamp(0, _modes.length - 1)];
+  }
+
+  static String _title(AppMode mode) => L10n.text(switch (mode) {
+    AppMode.manga => 'Comics Mode',
+    AppMode.booru => 'Image Mode',
+    AppMode.video => 'Video Mode',
+  });
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([widget.state, _drag]),
       builder: (context, _) {
-        final current = widget.state.mode;
-        final position = _dragPosition ?? _position(current);
+        final current = _modes.contains(widget.state.mode) ? widget.state.mode : _modes.first;
+        final position = _dragPosition ?? AppModeSwitch.position(current, _modes);
         return Semantics(
           button: true,
           label: L10n.text('Switch Modes'),
-          value: L10n.text(current == AppMode.manga ? 'Comics Mode' : 'Image Mode'),
-          hint: L10n.text('Tap or swipe to switch between comics and images.'),
+          value: _title(current),
+          hint: L10n.text(_modes.length > 2 ? 'Tap or swipe to switch between comics, images and videos.' : 'Tap or swipe to switch between comics and images.'),
+          // One element: activating it moves on to the next mode, and a swipe up or down steps through them.
+          onTap: () => _change(_neighbor(current, 1, wraps: true)),
+          increasedValue: _title(_neighbor(current, 1, wraps: false)),
+          decreasedValue: _title(_neighbor(current, -1, wraps: false)),
+          onIncrease: () => _change(_neighbor(current, 1, wraps: false)),
+          onDecrease: () => _change(_neighbor(current, -1, wraps: false)),
+          excludeSemantics: true,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => _change(current == AppMode.manga ? AppMode.booru : AppMode.manga),
-            onHorizontalDragUpdate: (details) => _drag.value = ((_dragPosition ?? _position(current)) + details.delta.dx).clamp(0, 44),
+            // The whole capsule answers, so the padding, the gaps and the rounded ends choose the nearest place.
+            onTapUp: (details) => _change(AppModeSwitch.modeAt(details.localPosition.dx - 3 - 21, _modes)),
+            onHorizontalDragStart: (_) => _origin = _dragPosition ?? AppModeSwitch.position(current, _modes),
+            onHorizontalDragUpdate: (details) => _drag.value = ((_dragPosition ?? AppModeSwitch.position(current, _modes)) + details.delta.dx).clamp(0, _end),
             onHorizontalDragEnd: (details) {
-              final end = (_dragPosition ?? _position(current)) + (details.primaryVelocity ?? 0) * 0.1;
-              _change(end > 22 ? AppMode.booru : AppMode.manga);
+              final origin = _origin ?? AppModeSwitch.position(current, _modes);
+              final released = _dragPosition ?? origin;
+              _change(AppModeSwitch.settle(origin: origin, released: released, predicted: released + (details.primaryVelocity ?? 0) * 0.1, modes: _modes));
             },
-            onHorizontalDragCancel: () => _drag.value = null,
+            onHorizontalDragCancel: () {
+              _drag.value = null;
+              _origin = null;
+            },
             child: Glass.capsule(
               child: Padding(
                 padding: const EdgeInsets.all(3),
                 child: SizedBox(
-                  width: 86,
+                  width: AppModeSwitch.step * _modes.length - 2,
                   height: 38,
                   child: Stack(
                     children: [
@@ -207,9 +256,14 @@ class _AppModeSwitchState extends State<AppModeSwitch> {
                       ),
                       Row(
                         children: [
-                          _segment(current == AppMode.manga, Symbols.bookFill, Symbols.book),
-                          const SizedBox(width: 2),
-                          _segment(current == AppMode.booru, Symbols.photoFill, Symbols.photo),
+                          for (final (index, mode) in _modes.indexed) ...[
+                            if (index > 0) const SizedBox(width: 2),
+                            switch (mode) {
+                              AppMode.manga => _segment(current == mode, Symbols.bookFill, Symbols.book),
+                              AppMode.booru => _segment(current == mode, Symbols.photoFill, Symbols.photo),
+                              AppMode.video => _segment(current == mode, CupertinoIcons.play_rectangle_fill, CupertinoIcons.play_rectangle),
+                            },
+                          ],
                         ],
                       ),
                     ],

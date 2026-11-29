@@ -25,7 +25,11 @@ final class BooruUITests: XCTestCase {
         return false
     }
     private func modeTitles(_ mode: String) -> [String] {
-        mode == "manga" ? ["Comics Mode", "만화 모드", "漫画モード"] : ["Image Mode", "이미지 모드", "画像モード"]
+        switch mode {
+        case "manga": return ["Comics Mode", "만화 모드", "漫画モード"]
+        case "video": return ["Video Mode", "동영상 모드", "動画モード"]
+        default: return ["Image Mode", "이미지 모드", "画像モード"]
+        }
     }
     private func assertMode(_ app: XCUIApplication, _ mode: String) {
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", modeTitles(mode)), object: element(app, "app.mode"))
@@ -33,14 +37,17 @@ final class BooruUITests: XCTestCase {
     }
     private func selectMode(_ app: XCUIApplication, _ mode: String) {
         let control = element(app, "app.mode")
-        if !modeTitles(mode).contains(control.value as? String ?? "") { control.tap() }
+        // Three places, left to right: comics, images, videos.
+        let place = mode == "manga" ? 1.0 / 6 : mode == "video" ? 5.0 / 6 : 0.5
+        if !modeTitles(mode).contains(control.value as? String ?? "") { control.coordinate(withNormalizedOffset: CGVector(dx: place, dy: 0.5)).tap() }
         assertMode(app, mode)
     }
     private func dragMode(_ app: XCUIApplication, to mode: String) {
         let control = element(app, "app.mode")
-        let start = mode == "manga" ? 0.75 : 0.25
+        // Between the first two places: images sit in the middle, comics on the left.
+        let (start, end) = mode == "manga" ? (0.5, 1.0 / 6) : (1.0 / 6, 0.5)
         control.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5)).press(forDuration: 0.05,
-            thenDragTo: control.coordinate(withNormalizedOffset: CGVector(dx: 1 - start, dy: 0.5)))
+            thenDragTo: control.coordinate(withNormalizedOffset: CGVector(dx: end, dy: 0.5)))
     }
     private func launch(extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
@@ -676,6 +683,12 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(element(app, "booru.createFolder").waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["Tags"].exists)
         XCTAssertTrue(app.tabBars.buttons["Settings"].exists, "Both modes call the last tab Settings")
+        // Video mode is the same library with the same tabs.
+        selectMode(app, "video")
+        XCTAssertTrue(element(app, "video.createFolder").waitForExistence(timeout: 5))
+        for tab in ["Saved", "Explore", "Tags", "Settings", "Smart"] { XCTAssertTrue(app.tabBars.buttons[tab].exists, "Video mode has the \(tab) tab") }
+        selectMode(app, "booru")
+        XCTAssertTrue(element(app, "booru.createFolder").waitForExistence(timeout: 5))
         app.tabBars.buttons["Explore"].tap()
         dragMode(app, to: "manga"); assertMode(app, "manga")
         XCTAssertTrue(element(app, "content.search").waitForExistence(timeout: 5))
@@ -693,14 +706,15 @@ final class BooruUITests: XCTestCase {
         XCTAssertEqual(cards.element(boundBy: 2).frame.maxX, cards.element(boundBy: 4).frame.maxX, accuracy: 1)
         app.swipeDown(); app.swipeDown()
         var comicID: String?
-        // Include the seam, padding, edges, and the already selected icon.
-        let points: [CGVector] = [.init(dx: 0.5, dy: 0.5), .init(dx: 0.05, dy: 0.5),
-                                 .init(dx: 0.5, dy: 0.08), .init(dx: 0.95, dy: 0.5),
-                                 .init(dx: 0.75, dy: 0.5), .init(dx: 0.25, dy: 0.5)]
-        for (index, point) in points.enumerated() {
+        // Each place chooses its own mode: comics on the left third, images in the middle. Include a
+        // place's edges, its padding, the side of a seam and the icon already selected.
+        let points: [(CGVector, String)] = [(.init(dx: 0.17, dy: 0.5), "manga"), (.init(dx: 0.5, dy: 0.5), "booru"),
+                                            (.init(dx: 0.1, dy: 0.5), "manga"), (.init(dx: 0.5, dy: 0.08), "booru"),
+                                            (.init(dx: 0.29, dy: 0.5), "manga"), (.init(dx: 0.62, dy: 0.5), "booru"),
+                                            (.init(dx: 0.4, dy: 0.9), "booru")]
+        for (point, target) in points {
             let control = element(app, "app.mode")
             control.coordinate(withNormalizedOffset: point).tap()
-            let target = index.isMultiple(of: 2) ? "manga" : "booru"
             assertMode(app, target)
             let card = firstTasteCard(app, containing: target == "manga" ? "900000" : "").identifier
             if target == "manga" {
@@ -2291,11 +2305,11 @@ final class BooruUITests: XCTestCase {
     func testModeSwitchSlidesBetweenLibraries() {
         let app = launch()
         let mode = element(app, "app.mode")
-        mode.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).press(forDuration: 0.05,
-            thenDragTo: mode.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)))
+        mode.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05,
+            thenDragTo: mode.coordinate(withNormalizedOffset: CGVector(dx: 1.0 / 6, dy: 0.5)))
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 5))
-        mode.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).press(forDuration: 0.05,
-            thenDragTo: mode.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)))
+        mode.coordinate(withNormalizedOffset: CGVector(dx: 1.0 / 6, dy: 0.5)).press(forDuration: 0.05,
+            thenDragTo: mode.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.tabBars.buttons.element(boundBy: 0).label, "Saved")
     }

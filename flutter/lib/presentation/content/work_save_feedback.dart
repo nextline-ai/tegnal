@@ -100,6 +100,53 @@ void showWorkSaveFeedback(
   });
 }
 
+/// A notice drawn as a save's notice, for a library with its own wording (video mode): its icon,
+/// message and, while a video's folder can still be chosen, Change Folder.
+void showCapsuleNotice(
+  BuildContext context, {
+  required IconData icon,
+  required Color color,
+  required String message,
+  VoidCallback? changeFolder,
+  double? bottom,
+  HapticFeedbackKind haptic = HapticFeedbackKind.success,
+}) {
+  switch (haptic) {
+    case HapticFeedbackKind.success:
+      HapticFeedback.mediumImpact();
+    case HapticFeedbackKind.selection:
+      HapticFeedback.selectionClick();
+  }
+  _timer?.cancel();
+  _current?.remove();
+  final overlay = Overlay.of(context, rootOverlay: true);
+  late final OverlayEntry entry;
+  VoidCallback? change;
+  if (changeFolder != null) {
+    change = () {
+      _timer?.cancel();
+      if (_current == entry) {
+        entry.remove();
+        _current = null;
+      }
+      changeFolder();
+    };
+  }
+  entry = OverlayEntry(
+    builder: (context) => _NoticeCapsule(icon: icon, color: color, message: message, changeFolder: change, bottom: bottom),
+  );
+  _current = entry;
+  overlay.insert(entry);
+  _timer = Timer(Duration(seconds: changeFolder != null ? 5 : 3), () {
+    if (_current == entry) {
+      entry.remove();
+      _current = null;
+    }
+  });
+}
+
+enum HapticFeedbackKind { success, selection }
+
 class _Notice extends StatelessWidget {
   const _Notice({required this.feedback, this.changeFolder, this.bottom});
   final WorkSaveFeedback feedback;
@@ -124,6 +171,19 @@ class _Notice extends StatelessWidget {
   };
 
   @override
+  Widget build(BuildContext context) =>
+      _NoticeCapsule(icon: _icon, color: _color(context), message: feedback.message, changeFolder: changeFolder, bottom: bottom);
+}
+
+class _NoticeCapsule extends StatelessWidget {
+  const _NoticeCapsule({required this.icon, required this.color, required this.message, this.changeFolder, this.bottom});
+  final IconData icon;
+  final Color color;
+  final String message;
+  final VoidCallback? changeFolder;
+  final double? bottom;
+
+  @override
   Widget build(BuildContext context) {
     final dark = CupertinoTheme.brightnessOf(context) == Brightness.dark;
     return Positioned(
@@ -144,7 +204,7 @@ class _Notice extends StatelessWidget {
           child: Center(
             child: Semantics(
               liveRegion: true,
-              label: feedback.message,
+              label: message,
               child: DecoratedBox(
                 decoration: const ShapeDecoration(
                   shape: StadiumBorder(),
@@ -160,11 +220,11 @@ class _Notice extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(_icon, size: 17, color: _color(context)),
+                          Icon(icon, size: 17, color: color),
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              feedback.message,
+                              message,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
