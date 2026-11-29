@@ -103,6 +103,7 @@ struct NativeReaderView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+                .siriOnScreen(work: galleryID)
                 // Turning an iPad or an iPhone Duo on its side changes how many pages Automatic shows.
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { if $0.width > 0, $0.height > 0 { viewerSize = $0 } }
             if let gallery, !opening.needsConfirmation || resumeReady {

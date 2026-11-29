@@ -7,6 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		5121A1C0DE00000000000001 /* TEGNAL/App/Siri/SiriSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000002 /* TEGNAL/App/Siri/SiriSupport.swift */; };
+		5121A1C0DE00000000000003 /* TEGNAL/App/Siri/SiriEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000004 /* TEGNAL/App/Siri/SiriEntities.swift */; };
+		5121A1C0DE00000000000005 /* TEGNAL/App/Siri/SiriIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000006 /* TEGNAL/App/Siri/SiriIntents.swift */; };
+		5121A1C0DE00000000000007 /* TEGNAL/App/Siri/SiriShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000008 /* TEGNAL/App/Siri/SiriShortcuts.swift */; };
+		5121A1C0DE00000000000009 /* TEGNAL/App/Siri/SiriLibraryIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000010 /* TEGNAL/App/Siri/SiriLibraryIndex.swift */; };
+		5121A1C0DE00000000000021 /* TEGNALTests/SiriIntentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000022 /* TEGNALTests/SiriIntentsTests.swift */; };
+		5121A1C0DE00000000000032 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000031 /* AppShortcuts.strings */; };
 		941D1E50CE5BAA2397556091 /* TEGNAL/Core/Chat/ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6FA6D41DDA11F2A5E910F6F /* TEGNAL/Core/Chat/ChatMarkdown.swift */; };
 		2A19EBFDB33DD198A2C408D7 /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77570CBE7F8E293AE444DD3B /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift */; };
 		3ACE114B2BB3664BE5D5E829 /* TEGNAL/Presentation/Chat/ChatRichText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 187B8D132EBDB55AAB4AE185 /* TEGNAL/Presentation/Chat/ChatRichText.swift */; };
@@ -361,6 +368,15 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		5121A1C0DE00000000000002 /* TEGNAL/App/Siri/SiriSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriSupport.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000004 /* TEGNAL/App/Siri/SiriEntities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriEntities.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000006 /* TEGNAL/App/Siri/SiriIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriIntents.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000008 /* TEGNAL/App/Siri/SiriShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriShortcuts.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000010 /* TEGNAL/App/Siri/SiriLibraryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriLibraryIndex.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000022 /* TEGNALTests/SiriIntentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/SiriIntentsTests.swift; sourceTree = SOURCE_ROOT; };
+		5121A1C0DE00000000000033 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		5121A1C0DE00000000000034 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		5121A1C0DE00000000000035 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		F6FA6D41DDA11F2A5E910F6F /* TEGNAL/Core/Chat/ChatMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatMarkdown.swift; sourceTree = SOURCE_ROOT; };
 		77570CBE7F8E293AE444DD3B /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatExerciseRun.swift; sourceTree = SOURCE_ROOT; };
 		187B8D132EBDB55AAB4AE185 /* TEGNAL/Presentation/Chat/ChatRichText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatRichText.swift; sourceTree = SOURCE_ROOT; };
@@ -928,6 +944,7 @@
 			isa = PBXGroup;
 			children = (
 				FD13976AA79D20B70674A030 /* TEGNALTests/VideoTests.swift */,
+				5121A1C0DE00000000000022 /* TEGNALTests/SiriIntentsTests.swift */,
 				12405BA9A09C18F5DD120E73 /* TEGNALTests/VideoSiteTests.swift */,
 				883BDC05B54B4CB0F30F6A0A /* TEGNAL/Presentation/Video/VideoUITestSupport.swift */,
 				2C87E6EEFFC7597E36B0379F /* TEGNAL/Presentation/Video/VideoPlayerView.swift */,
@@ -1107,6 +1124,11 @@
 				A1C3E5F7091B2D4F6A8C0E22 /* TEGNAL/Core/Lab/LabSheetAlerts.swift */,
 				AAF9B997C755D1B2348F06F2 /* TEGNAL/Presentation/Lab/LabShopViews.swift */,
 				C96013DEF442045D320A1E46 /* TEGNAL/App/AppNotice.swift */,
+				5121A1C0DE00000000000002 /* TEGNAL/App/Siri/SiriSupport.swift */,
+				5121A1C0DE00000000000004 /* TEGNAL/App/Siri/SiriEntities.swift */,
+				5121A1C0DE00000000000006 /* TEGNAL/App/Siri/SiriIntents.swift */,
+				5121A1C0DE00000000000008 /* TEGNAL/App/Siri/SiriShortcuts.swift */,
+				5121A1C0DE00000000000010 /* TEGNAL/App/Siri/SiriLibraryIndex.swift */,
 				C631D5E1D970D76F650BEC1F /* TEGNAL/App/StoreReview.swift */,
 				52CF2851328A80645F3859B7 /* TEGNAL/Core/Lab/LabGoods.swift */,
 				A4A346AF687787D7E2B7928F /* TEGNAL/Core/Lab/LabShop.swift */,
@@ -1183,6 +1205,7 @@
 				FCC82F197835D88FC92F979D /* L10n.swift */,
 				BAF3C2DCC06421AB540952AD /* InfoPlist.strings */,
 				46D0EC32888A924E632965F6 /* Localizable.strings */,
+				5121A1C0DE00000000000031 /* AppShortcuts.strings */,
 				CB9AA4105588A79DD21DDEAA /* PrivacyPolicy.txt */,
 			);
 			path = Shared;
@@ -1403,6 +1426,7 @@
 				2034B4997F3BC0351EF797F4 /* Assets.xcassets in Resources */,
 				B47065C6484C999BAE01C865 /* InfoPlist.strings in Resources */,
 				5FCBCF62588D139B16CA6E5F /* Localizable.strings in Resources */,
+				5121A1C0DE00000000000032 /* AppShortcuts.strings in Resources */,
 				CC08E7E012785A05D48EACE4 /* PrivacyInfo.xcprivacy in Resources */,
 				5B796C1586EA5CAFEB763D93 /* PrivacyPolicy.txt in Resources */,
 				652B414B5302BD33037B3773 /* nextline-logo.svg in Resources */,
@@ -1481,6 +1505,11 @@
 				A1C3E5F7091B2D4F6A8C0E21 /* TEGNAL/Core/Lab/LabSheetAlerts.swift in Sources */,
 				94E01B786F51B26BEF759334 /* TEGNAL/Presentation/Lab/LabShopViews.swift in Sources */,
 				E8B2EA60033D47CB1897AA87 /* TEGNAL/App/AppNotice.swift in Sources */,
+				5121A1C0DE00000000000001 /* TEGNAL/App/Siri/SiriSupport.swift in Sources */,
+				5121A1C0DE00000000000003 /* TEGNAL/App/Siri/SiriEntities.swift in Sources */,
+				5121A1C0DE00000000000005 /* TEGNAL/App/Siri/SiriIntents.swift in Sources */,
+				5121A1C0DE00000000000007 /* TEGNAL/App/Siri/SiriShortcuts.swift in Sources */,
+				5121A1C0DE00000000000009 /* TEGNAL/App/Siri/SiriLibraryIndex.swift in Sources */,
 				4C1C05D613C493A5BF0C4F7B /* TEGNAL/App/StoreReview.swift in Sources */,
 				192C30DB20F14C1124D5576A /* TEGNAL/Core/Lab/LabGoods.swift in Sources */,
 				399264FEE29A0E457AA60F90 /* TEGNAL/Core/Lab/LabShop.swift in Sources */,
@@ -1691,6 +1720,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				02AF2B9433D7EF7E9FECF073 /* TEGNALTests/VideoTests.swift in Sources */,
+				5121A1C0DE00000000000021 /* TEGNALTests/SiriIntentsTests.swift in Sources */,
 				5B9D9F458D3C69D0BCF83C2E /* TEGNALTests/VideoSiteTests.swift in Sources */,
 				114165B2494CA818DA48261D /* TEGNALTests/UpdateBackupTests.swift in Sources */,
 				FF8710300AB2E727C84EF6F4 /* TEGNALTests/ChallengeTests.swift in Sources */,
@@ -1765,6 +1795,16 @@
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
+		5121A1C0DE00000000000031 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				5121A1C0DE00000000000033 /* en */,
+				5121A1C0DE00000000000034 /* ja */,
+				5121A1C0DE00000000000035 /* ko */,
+			);
+			name = AppShortcuts.strings;
+			sourceTree = "<group>";
+		};
 		46D0EC32888A924E632965F6 /* Localizable.strings */ = {
 			isa = PBXVariantGroup;
 			children = (

@@ -358,6 +358,9 @@ enum SettingsCatalog {
         add(.init(id: "privacy.capture", titleKey: "Hide During Screen Recording", category: .privacy, keywords: "screenshot mirror",
                   control: .init(kind: .toggle, get: { _ in onOff(privacy().bool(forKey: PrivacySettings.captureProtectionKey)) },
                                  set: { _, value in privacy().set(value == "on", forKey: PrivacySettings.captureProtectionKey); ScreenCaptureGuard.shared.update() })))
+        add(.init(id: "privacy.siri", titleKey: "siri.settings.library", category: .privacy, hint: "saved comics and folders can be found in Spotlight and Siri", keywords: "siri spotlight search apple intelligence shortcuts",
+                  control: .init(kind: .toggle, get: { _ in onOff(privacy().bool(forKey: SiriLibraryIndex.key)) },
+                                 set: { env, value in privacy().set(value == "on", forKey: SiriLibraryIndex.key); SiriLibraryIndex.refresh(env: env) })))
         add(.init(id: "privacy.bypass", titleKey: "Bypass Network Filtering", category: .privacy, hint: "blocked websites connect without a separate VPN or bypass app", keywords: "network block sni vpn https unicorn",
                   control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn) },
                                  set: { _, value in privacy().set(value == "on", forKey: NetworkBypass.key); NetworkBypass.applyStored() })))
