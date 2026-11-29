@@ -158,6 +158,9 @@ void main() {
     // testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse.
     test('the search field settles whole and tucks away only before the list is used', () {
       expect(SearchFieldPlacement.settle(0), isNull);
+      // A list shorter than the screen is padded until it can scroll by the field's height.
+      expect(SearchFieldPlacement.filler(viewport: 700, before: 300), 700 + SearchFieldPlacement.height - 300);
+      expect(SearchFieldPlacement.filler(viewport: 700, before: 5000), 0);
       expect(SearchFieldPlacement.settle(SearchFieldPlacement.height), isNull);
       expect(SearchFieldPlacement.settle(40), isTrue);
       expect(SearchFieldPlacement.settle(12), isFalse);

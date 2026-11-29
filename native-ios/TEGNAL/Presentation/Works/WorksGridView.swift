@@ -563,6 +563,9 @@ struct SearchScrollView<Content: View, Panel: View>: View {
     let identifier: String
     /// A list that cannot be searched shows its content alone.
     var showsField = true
+    /// Saved lists open with the field out of sight above the content; Explore opens with it showing.
+    /// Either way it scrolls with the content and can be pulled back.
+    var startsHidden = true
     var submit: () -> Void = {}
     /// Shown under the field while it has focus, such as search history or suggestions.
     @ViewBuilder var panel: () -> Panel
@@ -570,6 +573,9 @@ struct SearchScrollView<Content: View, Panel: View>: View {
 
     /// Read on every frame of a scroll, so kept out of SwiftUI's state: the content is not redrawn as it moves.
     @State private var tracker = SearchFieldTracker()
+    /// The list's visible height. The content is at least this tall, so a list shorter than the
+    /// screen can still scroll the field away.
+    @State private var viewport: CGFloat = 0
     private let space = "search.scroll"
 
     var body: some View {
@@ -586,9 +592,11 @@ struct SearchScrollView<Content: View, Panel: View>: View {
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(space)).minY } action: { [tracker] in tracker.revealed = $0 }
                     VStack(spacing: 0) { content() }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in tuckAway(proxy) }
+                        .frame(minHeight: showsField ? viewport : nil, alignment: .top)
                 }
             }
             .coordinateSpace(name: space)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
             .modifier(SearchFieldSettling(tracker: tracker, enabled: showsField) { show in
                 tracker.settled = true
                 withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(show ? SearchScrollAnchor.field : SearchScrollAnchor.content, anchor: .top) }
@@ -597,6 +605,7 @@ struct SearchScrollView<Content: View, Panel: View>: View {
                 if showsField { panel().padding(.top, SearchFieldPlacement.height) }
             }
             .onAppear { tuckAway(proxy) }
+            .onChange(of: viewport) { _, _ in tuckAway(proxy) }
             .onChange(of: focused.wrappedValue) { _, isFocused in
                 guard isFocused, showsField else { return }
                 tracker.settled = true
@@ -606,7 +615,7 @@ struct SearchScrollView<Content: View, Panel: View>: View {
     }
 
     private func tuckAway(_ proxy: ScrollViewProxy) {
-        guard showsField, SearchFieldPlacement.tucksAway(settled: tracker.settled, focused: focused.wrappedValue, text: text, revealed: tracker.revealed) else { return }
+        guard showsField, startsHidden, SearchFieldPlacement.tucksAway(settled: tracker.settled, focused: focused.wrappedValue, text: text, revealed: tracker.revealed) else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { proxy.scrollTo(SearchScrollAnchor.content, anchor: .top) }
         // Once tucked away, it stays where the person leaves it.
