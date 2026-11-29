@@ -590,8 +590,13 @@ public final class AppEnvironment: @unchecked Sendable {
     /// AI 챗봇 (beta): made the first time the chatbots open.
     @MainActor var chat: ChatStore {
         if let chatStorage { return chatStorage }
-        let value = ChatStore.live(); chatStorage = value; return value
+        let value = ChatStore.live(); chatStorage = value
+        // §11.2: videos only while video mode itself would show (Safe Mode off, a video website connected).
+        value.supports = { [weak self] in ChatSupports.current(safeMode: self?.booruSafeMode ?? true, videoSites: VideoStore.shared.sites.count) }
+        return value
     }
+    /// §11.2: video mode can be used now, so a chat may show videos (`ChatSupports.videoUsable`).
+    @MainActor var chatVideoUsable: Bool { ChatSupports.videoUsable(safeMode: booruSafeMode, videoSites: VideoStore.shared.sites.count) }
     @ObservationIgnored private var chatStorage: ChatStore?
     @MainActor var sync: LibraryCloudSync { syncStorage ?? makeSync() }
     @ObservationIgnored private var syncStorage: LibraryCloudSync?

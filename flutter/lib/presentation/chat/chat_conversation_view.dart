@@ -819,7 +819,7 @@ class _ChatConversationViewState extends State<ChatConversationView> {
   }
 
   /// A tool this app can draw; any other leaves no gap.
-  static bool _shows(ChatToolCall tool) => const {'exercise', 'images', 'choices'}.contains(tool.name);
+  static bool _shows(ChatToolCall tool) => ChatCapability.known.contains(tool.name);
 
   /// The line shown for a message that only says what happened to an exercise.
   static ({String text, IconData icon})? resultNote(ChatMessage message) {

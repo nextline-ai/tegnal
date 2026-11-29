@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/booru/booru_client.dart';
+import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/challenge/challenge_engine.dart';
 import 'package:tegnal/core/challenge/challenge_models.dart';
 import 'package:tegnal/core/chat/chat_capabilities.dart';
@@ -1198,6 +1200,103 @@ void main() {
 
   // MARK: Characters (§7)
 
+  // MARK: §11 video mode and free tags
+
+  group('Video mode and free tags (§11)', () {
+    Map<String, Object?> input(Map<String, Object?> extra, {List<String> tags = const []}) => {
+      'title': 'T',
+      'instruction': 'i',
+      'tags': tags,
+      'goal': {'kind': 'time', 'value': 60},
+      ...extra,
+    };
+
+    test('tags are free but atomic, and a video exercise needs a query', () {
+      expect(ChatExercise.parse(input({}, tags: ['some_artist', 'not_in_any_list'])), isNotNull, reason: 'Any atomic tag, in the list or not');
+      expect(ChatExercise.parse(input({}, tags: ['long hair'])), isNull, reason: 'Still one word');
+      expect(
+        ChatImages.parse({
+          'tags': ['artist_name'],
+          'caption': '',
+        }),
+        isNotNull,
+      );
+      final video = ChatExercise.parse(input({'media': 'video', 'query': ' figure drawing '}))!;
+      expect(video.isVideo, isTrue);
+      expect(video.videoQuery, 'figure drawing');
+      expect(video.mission().tags, isEmpty, reason: 'A video exercise has no image search');
+      expect(ChatExercise.parse(input({'media': 'video'})), isNull, reason: 'A video exercise needs a query');
+      expect(ChatExercise.parse(input({'media': 'video', 'query': '  '})), isNull);
+      expect(ChatExercise.parse(input({'media': 'video', 'query': '가' * 81})), isNull);
+      expect(ChatExercise.parse(input({'media': 'video', 'query': '가' * 80})), isNotNull);
+      expect(ChatExercise.parse(input({'media': 'audio', 'query': 'q'})), isNull, reason: 'Only image or video');
+      expect(ChatExercise.parse(input({'media': 'image', 'query': ''}))!.isVideo, isFalse);
+      expect(ChatExercise.parse(exerciseInput)!.isVideo, isFalse, reason: 'No media: an image exercise, as before');
+      expect(ChatVideos.parse({'query': 'croquis', 'caption': 'c'}), const ChatVideos(query: 'croquis', caption: 'c'));
+      expect(ChatVideos.parse({'query': '', 'caption': 'c'}), isNull);
+      expect(ChatVideos.parse({'caption': 'c'}), isNull);
+      expect(ChatCapability.known, contains('videos'), reason: 'A bot with videos does not ask for an update');
+    });
+
+    test('videos are offered only while video mode is usable, read at each send', () async {
+      expect(ChatSupports.current(safeMode: false, videoSites: 1), ['videos']);
+      expect(ChatSupports.current(safeMode: true, videoSites: 2), isEmpty, reason: 'Safe Mode hides video mode');
+      expect(ChatSupports.current(safeMode: false, videoSites: 0), isEmpty, reason: 'No video website connected');
+      final history = [ChatMessage(role: ChatRole.user, text: 'hi')];
+      expect(ChatWireRequest.make(bot: 'croquis-coach', locale: 'ko', supports: ['videos'], history: history)!.toJson()['supports'], ['videos']);
+      expect(ChatWireRequest.make(bot: 'croquis-coach', locale: 'ko', history: history)!.toJson().containsKey('supports'), isFalse);
+
+      final (store, transport, _, _) = makeStore();
+      final sent = <Object?>[];
+      transport.sse = (request) {
+        sent.add(_body(request)['supports']);
+        return (200, ['event: done\ndata: {}\n\n']);
+      };
+      var usable = true;
+      store.supports = () => ChatSupports.current(safeMode: !usable, videoSites: 1);
+      final thread = store.newThread('croquis-coach');
+      store.send('a', thread: thread);
+      await store.idle();
+      usable = false;
+      store.send('b', thread: thread);
+      await store.idle();
+      expect(sent, [
+        ['videos'],
+        null,
+      ]);
+    });
+
+    test('a video exercise finds video mode\'s videos, or says it cannot', () async {
+      final (store, _, _, _) = makeStore();
+      final booru = BooruStore.inMemory();
+      final exercise = ChatExercise.parse(input({'media': 'video', 'query': 'figure drawing'}))!;
+      final run = ChatExerciseRun(exercise: exercise, threadID: 't', messageID: 'm', toolID: 'x');
+      run.prepare(chat: store, booru: booru, source: BooruClient(), videos: ChatFixtureVideos.shared);
+      for (var i = 0; i < 100 && run.searching; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(run.searching, isFalse);
+      expect(run.videos.length, ChatVideoSearch.limit, reason: "The first page of video mode's search, at most twelve");
+      expect(run.videoFailure, isNull);
+      expect(run.place, isNull, reason: 'No image search for a video exercise');
+
+      final empty = ChatExerciseRun(exercise: ChatExercise.parse(input({'media': 'video', 'query': 'empty'}))!, threadID: 't', messageID: 'm', toolID: 'y');
+      empty.prepare(chat: store, booru: booru, source: BooruClient(), videos: ChatFixtureVideos.shared);
+      for (var i = 0; i < 100 && empty.searching; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(empty.videos, isEmpty);
+
+      final off = ChatExerciseRun(exercise: exercise, threadID: 't', messageID: 'm', toolID: 'z');
+      off.prepare(chat: store, booru: booru, source: BooruClient());
+      expect(off.videoUnavailable, isTrue, reason: 'Video mode cannot be used now: a quiet state, never a search');
+      expect(off.searching, isFalse);
+      for (final value in [run, empty, off]) {
+        value.dispose();
+      }
+    });
+  });
+
   group('Characters', () {
     test('character fields decode leniently', () {
       const json = '''
@@ -1432,7 +1531,12 @@ Tail''';
     final seeded = ChatDisk(Directory('${temporary.path}/Seeded'));
     ChatFixture.seed(seeded);
     final reopened = ChatStore(client: store.client, credentials: MemoryChatCredentials(), disk: seeded);
-    expect(reopened.recentThreads.map((thread) => thread.bot), ['moon-inn', 'star-academy', 'croquis-coach', 'cafe-haru', 'cafe-haru']);
+    expect(reopened.recentThreads.map((thread) => thread.bot), ['moon-inn', 'croquis-coach', 'star-academy', 'croquis-coach', 'cafe-haru', 'cafe-haru']);
+    final videoThread = reopened.recentThreads[1];
+    expect(reopened.messages(videoThread.id).last.tools.map((tool) => tool.name), [
+      'videos',
+      'exercise',
+    ], reason: 'The coach\'s video cards and video exercise (§11.2)');
     expect(reopened.messages(reopened.recentThreads.first.id).last.cut, isTrue);
   });
 }

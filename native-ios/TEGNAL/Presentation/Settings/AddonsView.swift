@@ -459,8 +459,7 @@ struct AddonGradeBadge: View {
 struct AddonScopeBadge: View {
     let scope: LabGoodsScope
     var body: some View {
-        Label(L10n.text("addon.scope." + scope.rawValue), systemImage: scope.symbol)
-            .labelStyle(.titleAndIcon)
+        Text(L10n.text("addon.scope." + scope.rawValue))
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(Capsule().fill(Color.secondary.opacity(0.15)))

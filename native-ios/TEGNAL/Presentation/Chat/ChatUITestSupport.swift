@@ -8,7 +8,10 @@ import Foundation
 ///   only `/v1/chat` is canned.
 /// - `--chat-unlocked` starts with the tester tier; `--chat-notice-accepted` skips the notice; `--chat-low-credits` starts
 ///   with 50 credits left this week (enough only for the cheapest picks); `--chat-closed` lists the bots with the beta paused; `--chat-threads` starts with several conversations, one of them in
-///   the old one-per-bot file (so the migration runs) and one ending in a cut-off answer.
+///   the old one-per-bot file (so the migration runs), one ending in a cut-off answer, and one with the coach's video cards and
+///   a finished video exercise (§11.2; shown as unavailable when video mode cannot be used).
+/// - Video mode (§11.2): add `--video-ui-test` (made-up videos, a made-up website connected). A message with "영상" or "video"
+///   then gets a video exercise and video cards when the app says it supports videos, and pictures when it does not.
 /// The fixture keeps its token in memory and its files in a temporary folder that starts empty each launch.
 enum ChatUITestSupport {
     static var mode: String? {
@@ -75,6 +78,16 @@ enum ChatUITestSupport {
             ChatMessage(role: .user, text: "이어서", date: at(26 * hour - 30)),
             ChatMessage(role: .assistant, text: "\"다음, 앞으로.\" 교수가 수정구를 들어 올린다.", date: at(26 * hour - 50), cost: 41),
         ])
+        add("croquis-coach", [
+            ChatMessage(role: .user, text: "영상으로 동세를 보고 싶어요", date: at(3 * hour)),
+            ChatMessage(role: .assistant, text: "좋아요. 크로키 영상부터 볼까요?", tools: [
+                ChatToolCall(name: "videos", input: .object(["query": .string("figure drawing"), "caption": .string("동세 크로키 영상")])),
+                ChatToolCall(name: "exercise", input: .object([
+                    "title": .string("영상 보고 30초 크로키"), "instruction": .string("영상을 멈춰 가며 동세선만 잡아 보세요."), "tags": .array([]),
+                    "goal": .object(["kind": .string("count"), "value": .number(5)]), "media": .string("video"), "query": .string("figure drawing")]),
+                             result: "completed", outcome: ChatExerciseOutcome(completed: true, count: 5, goal: 5)),
+            ], date: at(3 * hour - 20)),
+        ])
         add("moon-inn", [
             ChatMessage(role: .user, text: "여관 안으로 들어간다", date: at(2 * hour)),
             ChatMessage(role: .assistant, text: ChatFixtureTransport.novelAnswer(first: true), stop: "max_tokens", date: at(2 * hour - 30), cost: 318),
@@ -133,7 +146,7 @@ struct ChatFixtureTransport: ChatTransport {
           {"id": "croquis-coach", "revision": 1, "order": 10, "name": {"ko": "크로키 코치", "en": "Croquis Coach", "ja": "クロッキーコーチ"},
            "summary": {"ko": "약점을 말하면 과제를 내 줘요", "en": "Tell it what feels weak and get an exercise", "ja": "苦手を話すと課題を出してくれます"},
            "greeting": {"ko": "안녕하세요! 요즘 그림에서 어떤 점이 아쉬운가요?", "en": "Hi! What has been bothering you in your drawings lately?", "ja": "こんにちは！最近の絵で気になるところはありますか？"},
-           "safe": true, "color": "8E5CF6", "product": null, "minBuild": {"ios": 1, "android": 1}, "capabilities": ["exercise", "images", "choices"], "futureField": true,
+           "safe": true, "color": "8E5CF6", "product": null, "minBuild": {"ios": 1, "android": 1}, "capabilities": ["exercise", "images", "videos", "choices"], "futureField": true,
            "view": "chat", "models": ["claude-haiku-5-5"], "efforts": ["low"],
            "options": {"models": [{"id": "claude-haiku-5-5", "cost": 9}], "efforts": [{"id": "low", "cost": 9}], "default": {"model": "claude-haiku-5-5", "effort": "low", "cost": 9}, "costs": {"claude-haiku-5-5": {"low": 9}}}},
           {"id": "pose-mentor", "revision": 1, "order": 20, "name": {"ko": "포즈 멘토", "en": "Pose Mentor", "ja": "ポーズメンター"},
@@ -253,7 +266,7 @@ struct ChatFixtureTransport: ChatTransport {
         guard request.url?.path.hasSuffix("/v1/chat") == true else { return try await network.stream(for: request) }
         struct Body: Decodable {
             struct Message: Decodable { var role: String; var text: String; var results: [String]? }
-            var bot: String; var locale: String; var messages: [Message]; var model: String?; var effort: String?
+            var bot: String; var locale: String; var messages: [Message]; var model: String?; var effort: String?; var supports: [String]?
         }
         let body = request.httpBody.flatMap { try? JSONDecoder().decode(Body.self, from: $0) }
         // Credits (§9.1): the estimate must be covered before anything is sent; the actual cost is taken at the end.
@@ -297,7 +310,17 @@ struct ChatFixtureTransport: ChatTransport {
             var rest = Substring(value)
             while !rest.isEmpty { let piece = rest.prefix(7); rest = rest.dropFirst(7); events.append(("text", Self.json(["delta": String(piece)]))) }
         }
-        if results.contains("completed") {
+        let wantsVideo = body?.messages.last.map { $0.text.contains("영상") || $0.text.lowercased().contains("video") } ?? false
+        if wantsVideo, body?.supports?.contains("videos") == true {
+            // §11.2: the app said it can show videos now.
+            text(korean ? "좋아요! 크로키 영상을 몇 개 찾아 봤어요. 영상을 보면서 동세만 빠르게 잡아 봐요." : "Sure! Here are a few croquis videos. Catch just the gesture while you watch.")
+            events.append(("tool", #"{"name":"videos","input":{"query":"figure drawing","caption":"\#(korean ? "동세 크로키 영상" : "Gesture drawing videos")"}}"#))
+            events.append(("tool", #"{"name":"exercise","input":{"title":"\#(korean ? "영상 보고 동세 크로키" : "Gesture drawing from video")","instruction":"\#(korean ? "영상을 멈춰 가며 30초 안에 동세선만 잡아 보세요." : "Pause the video and catch the line of action in 30 seconds.")","tags":[],"goal":{"kind":"time","value":120},"media":"video","query":"figure drawing"}}"#))
+        } else if wantsVideo {
+            // An app that cannot show videos now is offered pictures, as the server offers it no video tools.
+            text(korean ? "지금은 영상 대신 사진으로 볼게요." : "Let's look at pictures instead for now.")
+            events.append(("tool", #"{"name":"images","input":{"tags":["dynamic_pose","solo"],"caption":"\#(korean ? "동세 참고" : "Gesture references")"}}"#))
+        } else if results.contains("completed") {
             text(korean ? "잘했어요! **명암 단계**가 한결 또렷해졌을 거예요. 참고로 역광 사진 몇 장을 볼까요?" : "Well done! Your **value steps** should read more clearly now. Here are a few backlit pictures.")
             events.append(("tool", #"{"name":"images","input":{"tags":["backlighting","solo"],"caption":"\#(korean ? "역광에서 명암 보기" : "Values in backlight")"}}"#))
             events.append(("tool", Self.choices(korean ? ["어려웠어요", "쉬웠어요"] : ["It was hard", "It was easy"])))

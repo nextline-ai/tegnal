@@ -335,12 +335,14 @@ struct LabShopContent: View {
                     .padding(9)
                 }
                 .overlay(alignment: .topTrailing) { corner(item, state: state, owned: owned).padding(9) }
-                .overlay(alignment: .bottomLeading) {
-                    if let scope = item.goodsScope { LabScopeChip(scope: scope, onDark: true, compact: true).padding(9).padding(.bottom, 3) }
-                }
                 .overlay(alignment: .bottom) { shortBar(item, state: state) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(LabShopStyle.kind(item).uppercased()).font(.system(size: 10, weight: .heavy)).tracking(1).foregroundStyle(LabShopStyle.textColor(item))
+                // Where it works, in words only: "Image Mode".
+                if let scope = item.goodsScope {
+                    Text(scope.title)
+                        .font(.system(size: 10, weight: .heavy)).tracking(1).foregroundStyle(LabShopStyle.textColor(item)).lineLimit(1)
+                        .accessibilityIdentifier("lab.shop.scope.\(item.id)")
+                }
                 Text(item.name.text).font(.system(size: 16, weight: .bold)).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(note(item, state: state, owned: owned)).font(.system(size: 12))

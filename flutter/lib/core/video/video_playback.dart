@@ -139,6 +139,9 @@ enum VideoPhaseKind { idle, loading, ready, failed }
 /// `full` covers the screen, `mini` is the bar above the tabs.
 enum VideoStage { hidden, full, mini }
 
+/// Who draws the player: video mode, unless another screen borrowed it (an AI chat exercise, `ChatVideoPlayer`).
+enum VideoHost { videoMode, borrowed }
+
 /// A still of the video at a moment: a tile of one of the website's picture sheets.
 class VideoStill {
   const VideoStill(this.image, this.rect);
@@ -178,6 +181,9 @@ class VideoPlayback extends ChangeNotifier {
   VideoPhaseKind phase = VideoPhaseKind.idle;
   VideoError? failure;
   VideoStage _stage = VideoStage.hidden;
+
+  /// Who draws the player ([VideoHost]); only that one does, as on iOS.
+  VideoHost host = VideoHost.videoMode;
 
   /// Whether the person wants it playing; it may still be waiting for data.
   bool isPlaying = false;

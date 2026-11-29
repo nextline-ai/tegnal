@@ -122,6 +122,10 @@ final class VideoPlayback: NSObject {
     private(set) var detail: VideoDetail?
     private(set) var phase: Phase = .idle
     var stage: Stage = .hidden
+    /// Who draws the player. Video mode does, unless another screen borrowed it (an AI chat exercise, `ChatVideoPlayer`): the
+    /// one picture view can have only one home at a time.
+    enum Host: Equatable { case videoMode, borrowed }
+    var host: Host = .videoMode
     /// Whether the person wants it playing; it may still be waiting for data.
     private(set) var isPlaying = false
     private(set) var isBuffering = false
