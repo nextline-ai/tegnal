@@ -162,6 +162,10 @@ final class VideoPlayback: NSObject {
     @ObservationIgnored private var lastRecorded = Date.distantPast
     @ObservationIgnored private var retried = false
     @ObservationIgnored private var pictureInPicture: AVPictureInPictureController?
+    /// The picture is about to float, or floats: the audio session must not mix with other apps then, even without
+    /// sound, because the system refuses Picture in Picture to a session that mixes.
+    @ObservationIgnored private var floating = false
+    @ObservationIgnored private var floatCheck: Task<Void, Never>?
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     /// Draws stills out of the video's smallest plain file.
     @ObservationIgnored private var frames: AVAssetImageGenerator?
@@ -368,6 +372,7 @@ final class VideoPlayback: NSObject {
         if ended { ended = false; seek(to: 0) }
         isPlaying = true
         configureAudio()
+        updatePictureInPicture()
         if phase == .ready { player.playImmediately(atRate: rate) }
         updateIdleTimer()
     }
@@ -510,7 +515,7 @@ final class VideoPlayback: NSObject {
         guard item != nil else { return }
         let session = AVAudioSession.sharedInstance()
         // Without sound, whatever the person is listening to keeps playing.
-        try? session.setCategory(.playback, mode: .moviePlayback, options: isMuted ? [.mixWithOthers] : [])
+        try? session.setCategory(.playback, mode: .moviePlayback, options: isMuted && !floating ? [.mixWithOthers] : [])
         try? session.setActive(true)
     }
 
@@ -519,9 +524,42 @@ final class VideoPlayback: NSObject {
     }
 
     /// The app left the front, or video mode was left for another mode.
-    func leftScreen() {
+    /// `background`: the app itself went to the background, where a playing video may float instead of stopping.
+    func leftScreen(background: Bool = false) {
         guard !isPictureInPicture else { return }
+        if background, floating, isPlaying {
+            // The system starts Picture in Picture a moment after the app leaves; pausing now would cancel it. If it has
+            // not started shortly after, the video stops as it does with the setting off.
+            floatCheck?.cancel()
+            floatCheck = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let self, !Task.isCancelled, !self.isPictureInPicture, UIApplication.shared.applicationState == .background else { return }
+                self.settleAudio()
+                if self.isPlaying { self.pause() }
+            }
+            return
+        }
         if isPlaying { pause() }
+    }
+
+    /// The app is about to leave the front (app switcher, Home, a banner): a playing video gets ready to float.
+    func willLeaveFront() {
+        updatePictureInPicture()
+        guard canPictureInPicture, pictureInPicture != nil, isPlaying, stage != .hidden, !isPictureInPicture, !floating else { return }
+        floating = true
+        configureAudio()
+    }
+
+    /// The app is in front again without a floating picture: a silent video goes back to mixing with other apps.
+    func cameToFront() {
+        floatCheck?.cancel()
+        if !isPictureInPicture { settleAudio() }
+    }
+
+    private func settleAudio() {
+        guard floating else { return }
+        floating = false
+        configureAudio()
     }
 
     // MARK: Picture in Picture
@@ -542,8 +580,15 @@ final class VideoPlayback: NSObject {
     func togglePictureInPicture() {
         updatePictureInPicture()
         guard let pictureInPicture else { return }
-        if pictureInPicture.isPictureInPictureActive { pictureInPicture.stopPictureInPicture() }
-        else { pictureInPicture.startPictureInPicture() }
+        if pictureInPicture.isPictureInPictureActive { pictureInPicture.stopPictureInPicture(); return }
+        floating = true
+        configureAudio()
+        // A controller made a moment ago, or a session changed a moment ago, is not ready at once: wait briefly for it.
+        Task { @MainActor [weak self] in
+            for _ in 0..<20 where !pictureInPicture.isPictureInPicturePossible { try? await Task.sleep(for: .milliseconds(50)) }
+            guard let self, self.item != nil else { return }
+            if pictureInPicture.isPictureInPicturePossible { pictureInPicture.startPictureInPicture() } else { self.settleAudio() }
+        }
     }
 
     // MARK: Stills
@@ -602,10 +647,21 @@ final class VideoPlayback: NSObject {
 
 extension VideoPlayback: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        Task { @MainActor in self.isPictureInPicture = true }
+        // At once, not a hop later: the app going to the background asks right after this whether the picture floats.
+        if Thread.isMainThread { MainActor.assumeIsolated { self.isPictureInPicture = true; self.floating = true } }
+        else { Task { @MainActor in self.isPictureInPicture = true; self.floating = true } }
     }
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        Task { @MainActor in self.isPictureInPicture = false }
+        Task { @MainActor in
+            self.isPictureInPicture = false
+            if UIApplication.shared.applicationState == .active { self.settleAudio() } else if self.isPlaying { self.pause(); self.settleAudio() }
+        }
+    }
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        Task { @MainActor in
+            self.isPictureInPicture = false
+            if UIApplication.shared.applicationState == .active { self.settleAudio() }
+        }
     }
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
                                                 restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
 import 'package:crypto/crypto.dart';
@@ -42,6 +43,9 @@ class ChatThread {
   /// The last line is the user's.
   bool previewMine;
 
+  /// §12: the earlier part of the conversation as the server summarised it, or null. Older files have none.
+  ChatSummary? summary;
+
   static DateTime? _date(Object? value) => value is num ? DateTime.fromMicrosecondsSinceEpoch((value * 1e6).round()) : null;
 
   static ChatThread? parse(Object? json) {
@@ -58,7 +62,7 @@ class ChatThread {
       count: json['count'] is int ? json['count'] as int : 0,
       preview: json['preview'] is String ? json['preview'] as String : '',
       previewMine: json['previewMine'] == true,
-    );
+    )..summary = ChatSummary.parse(json['summary']);
   }
 
   Map<String, Object?> toJson() => {
@@ -70,6 +74,7 @@ class ChatThread {
     'count': count,
     'preview': preview,
     'previewMine': previewMine,
+    'summary': ?summary?.toJson(),
   };
 
   static final _marks = RegExp(r'[*_`#>]+');
@@ -568,6 +573,8 @@ class ChatStore extends ChangeNotifier {
     disk.saveMessages(messages, id);
     final thread = this.thread(id);
     if (thread == null) return;
+    // §12: a summary whose last folded message is gone (deleted, or taken back) no longer matches the conversation.
+    if (thread.summary case final summary? when !messages.any((m) => m.id == summary.through)) thread.summary = null;
     final preview = ChatThread.previewOf(messages);
     thread
       ..count = messages.length
@@ -800,6 +807,11 @@ class ChatStore extends ChangeNotifier {
     final copy = messages[m].copy();
     final t = copy.tools.indexWhere((value) => value.id == tool);
     if (t < 0) return;
+    // §12: the folded part changed, so its summary is dropped (the next long answer compacts again).
+    if (summaryOf(thread)?.through case final through?) {
+      final last = messages.indexWhere((value) => value.id == through);
+      if (last >= 0 && m <= last) _dropSummary(thread);
+    }
     copy.tools[t].result = result.characters.take(ChatWireRequest.maximumResultText).toString();
     if (outcome != null) copy.tools[t].outcome = outcome;
     messages[m] = copy;
@@ -952,6 +964,8 @@ class ChatStore extends ChangeNotifier {
     final start = bot == null ? null : startOf(bot, thread: thread)?.id;
     final user = bot == null ? null : userName(bot);
     final pick = bot == null ? (model: null, effort: null) : requestChoiceOf(bot);
+    // §12: with a summary, only the messages after it go, and the summary with them.
+    final sent = ChatStore.sent(messages(thread), summaryOf(thread));
     final request = ChatWireRequest.make(
       bot: botID,
       locale: _locale(),
@@ -960,7 +974,8 @@ class ChatStore extends ChangeNotifier {
       model: pick.model,
       effort: pick.effort,
       supports: supports(),
-      history: messages(thread),
+      summary: sent.summary?.text,
+      history: sent.history,
     );
     if (request == null) {
       _failures[thread] = ChatError.request;
@@ -971,6 +986,7 @@ class ChatStore extends ChangeNotifier {
     sendingThread = thread;
     streaming = ChatMessage(role: ChatRole.assistant, text: '');
     _changed();
+    int? keep;
     late final StreamSubscription<ChatEvent> subscription;
     subscription = client
         .chat(token: token, request: request)
@@ -983,11 +999,12 @@ class ChatStore extends ChangeNotifier {
                 answer.text += delta;
               case ChatToolEvent(:final name, :final input):
                 answer.tools.add(ChatToolCall(name: name, input: input));
-              case ChatDoneEvent(:final stop, :final cost, :final credits):
+              case ChatDoneEvent(:final stop, :final cost, :final credits, :final compact):
                 answer
                   ..stop = stop
                   ..cost = cost;
                 if (credits != null) this.credits = credits;
+                keep = compact;
               case ChatErrorEvent():
                 break;
             }
@@ -1002,10 +1019,104 @@ class ChatStore extends ChangeNotifier {
             if (!identical(_subscription, subscription)) return;
             _subscription = null;
             _finishStream(thread);
+            // §12: the server said the request was longer than the bot's window: fold the older part once, in the background.
+            if (keep case final keep?) compact(thread, keep: keep);
           },
           cancelOnError: true,
         );
     _subscription = subscription;
+  }
+
+  // MARK: Compaction (§12)
+
+  /// Conversations whose summary is being made.
+  final Set<String> compacting = {};
+
+  /// The conversation's summary while it still matches (its last folded message is there), else null.
+  ChatSummary? summaryOf(String thread) {
+    final summary = this.thread(thread)?.summary;
+    if (summary == null || !messages(thread).any((m) => m.id == summary.through)) return null;
+    return summary;
+  }
+
+  void _dropSummary(String thread) {
+    final value = this.thread(thread);
+    if (value == null || value.summary == null) return;
+    value.summary = null;
+    disk.saveThreads(threads);
+  }
+
+  /// What a request carries: with a summary that still matches, the messages after its last folded one; else all of them.
+  static ({ChatSummary? summary, List<ChatMessage> history}) sent(List<ChatMessage> messages, ChatSummary? summary) {
+    final last = summary == null ? -1 : messages.indexWhere((m) => m.id == summary.through);
+    if (summary == null || last < 0) return (summary: null, history: messages);
+    return (summary: summary, history: messages.sublist(last + 1));
+  }
+
+  /// What to fold: the messages after the current summary (all of them without one) except the newest `keep`, cut so the
+  /// kept part starts on a user message with text (more are kept rather than fewer; fewer only when no such message is
+  /// there). Null when nothing would be folded.
+  static ({List<ChatMessage> folded, String through})? compactionPlan(List<ChatMessage> messages, {String? after, required int keep}) {
+    final found = after == null ? -1 : messages.indexWhere((m) => m.id == after);
+    final start = found < 0 ? 0 : found + 1;
+    final cut = messages.length - math.max<int>(1, keep);
+    if (cut <= start) return null;
+    bool opensTurn(int i) => messages[i].role == ChatRole.user && messages[i].text.trim().isNotEmpty;
+    var first = cut;
+    while (first > start && !opensTurn(first)) {
+      first -= 1;
+    }
+    if (first <= start) {
+      first = cut;
+      while (first < messages.length && !opensTurn(first)) {
+        first += 1;
+      }
+      if (first >= messages.length) return null;
+    }
+    return (folded: messages.sublist(start, first), through: messages[first - 1].id);
+  }
+
+  /// Folds the older part into a new summary with `/v1/compact`. Quiet: any failure leaves things as they were (the next
+  /// long answer tries again); the user may keep talking meanwhile, and the result is kept only if it still matches.
+  void compact(String thread, {required int keep}) {
+    final botID = botIDOf(thread);
+    final token = credentials.token;
+    if (compacting.contains(thread) || botID == null || token == null) return;
+    final base = summaryOf(thread);
+    final plan = compactionPlan(messages(thread), after: base?.through, keep: keep);
+    if (plan == null) return;
+    final bot = this.bot(botID);
+    final request = ChatCompactRequest.make(bot: botID, locale: _locale(), user: bot == null ? null : userName(bot), summary: base?.text, folded: plan.folded);
+    if (request == null) return;
+    compacting.add(thread);
+    () async {
+      try {
+        final result = await client.compact(token: token, request: request);
+        if (result.credits case final credits?) {
+          this.credits = credits;
+          _changed();
+        }
+        keepSummary(
+          ChatSummary(text: result.text, through: plan.through),
+          over: base,
+          thread: thread,
+        );
+      } on Object {
+        // Quiet: the conversation goes on trimmed, and the next hint tries again.
+      } finally {
+        compacting.remove(thread);
+      }
+    }();
+  }
+
+  /// Stores a new summary unless the conversation moved on in a way that makes it wrong: its last folded message is gone,
+  /// or the summary it was built on is not the current one any more.
+  void keepSummary(ChatSummary summary, {ChatSummary? over, required String thread}) {
+    final value = this.thread(thread);
+    if (value == null || summaryOf(thread) != over || !messages(thread).any((m) => m.id == summary.through)) return;
+    value.summary = summary;
+    disk.saveThreads(threads);
+    if (kDebugMode) debugPrint('chat: compacted thread ${thread.substring(0, 8)} through message ${summary.through.substring(0, 8)}');
   }
 
   void _finishStream(String thread, {ChatError? failure, bool cancelled = false}) {
@@ -1043,7 +1154,7 @@ class ChatStore extends ChangeNotifier {
   /// Waits until no answer is arriving (tests and fixtures).
   @visibleForTesting
   Future<void> idle() async {
-    for (var i = 0; i < 400 && (sendingThread != null || loadingList); i++) {
+    for (var i = 0; i < 400 && (sendingThread != null || loadingList || compacting.isNotEmpty); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
   }

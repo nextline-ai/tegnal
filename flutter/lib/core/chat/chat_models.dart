@@ -789,6 +789,30 @@ class ChatMessage {
   int get hashCode => _deep.hash(toJson());
 }
 
+/// §12: what the server folded of a conversation, kept with it on this device. `through` is the id of the last message folded
+/// into `text`; the messages after it are sent as they are, and the summary goes with them. The transcript is unchanged.
+class ChatSummary {
+  const ChatSummary({required this.text, required this.through});
+  final String text;
+  final String through;
+
+  /// The longest text the server takes back (characters).
+  static const maximumText = 6000;
+
+  static ChatSummary? parse(Object? json) {
+    final map = _object(json);
+    final text = _string(map?['text']), through = _string(map?['through']);
+    return text == null || through == null ? null : ChatSummary(text: text, through: through);
+  }
+
+  Map<String, Object?> toJson() => {'text': text, 'through': through};
+
+  @override
+  bool operator ==(Object other) => other is ChatSummary && other.text == text && other.through == through;
+  @override
+  int get hashCode => Object.hash(text, through);
+}
+
 // MARK: - The request (§3.1)
 
 class ChatWireMessage {
@@ -810,7 +834,17 @@ class ChatWireMessage {
 }
 
 class ChatWireRequest {
-  ChatWireRequest({required this.bot, required this.locale, this.start, this.user, this.model, this.effort, this.supports, required this.messages});
+  ChatWireRequest({
+    required this.bot,
+    required this.locale,
+    this.start,
+    this.user,
+    this.model,
+    this.effort,
+    this.supports,
+    this.summary,
+    required this.messages,
+  });
   final String bot;
   final String locale;
 
@@ -826,6 +860,9 @@ class ChatWireRequest {
 
   /// §11.2: what this app can do now (`["videos"]`), or null (left out of the body).
   final List<String>? supports;
+
+  /// §12: the summary of the messages before these, or null (left out of the body).
+  final String? summary;
   final List<ChatWireMessage> messages;
 
   static const maximumBytes = 64 * 1024;
@@ -840,10 +877,31 @@ class ChatWireRequest {
     'model': ?model,
     'effort': ?effort,
     'supports': ?supports,
+    if (summary case final summary?) 'summary': {'text': summary},
     'messages': [for (final message in messages) message.toJson()],
   };
 
   List<int> encode() => utf8.encode(jsonEncode(toJson()));
+
+  /// The name as the server takes it: trimmed, at most 40 characters, null when empty.
+  static String? userName(String? user) {
+    final trimmed = user?.trim().characters.take(ChatUserName.maximumLength).toString();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+  }
+
+  /// One stored message as the server takes it: assistant text with `{{user}}` filled in, user text and results cut to size.
+  static ChatWireMessage wire(ChatMessage message, String? name) => switch (message.role) {
+    ChatRole.assistant => ChatWireMessage(
+      role: ChatRole.assistant,
+      text: ChatUserName.apply(message.text, name),
+      tools: message.tools.isEmpty ? null : [for (final tool in message.tools) (name: tool.name, input: tool.input)],
+    ),
+    ChatRole.user => ChatWireMessage(
+      role: ChatRole.user,
+      text: message.text.characters.take(maximumUserText).toString(),
+      results: message.results == null ? null : [for (final result in message.results!) result.characters.take(maximumResultText).toString()],
+    ),
+  };
 
   /// The stored history as the server takes it. Oldest messages are dropped until the body fits, always starting on a
   /// user message with text (the server does the same with its own window); the start's opening message (§7.2) stays
@@ -857,23 +915,13 @@ class ChatWireRequest {
     String? model,
     String? effort,
     List<String> supports = const [],
+    String? summary,
     required List<ChatMessage> history,
   }) {
     final offered = supports.isEmpty ? null : supports;
-    final trimmedUser = user?.trim().characters.take(ChatUserName.maximumLength).toString();
-    final name = trimmedUser == null || trimmedUser.isEmpty ? null : trimmedUser;
-    ChatWireMessage wire(ChatMessage message) => switch (message.role) {
-      ChatRole.assistant => ChatWireMessage(
-        role: ChatRole.assistant,
-        text: ChatUserName.apply(message.text, name),
-        tools: message.tools.isEmpty ? null : [for (final tool in message.tools) (name: tool.name, input: tool.input)],
-      ),
-      ChatRole.user => ChatWireMessage(
-        role: ChatRole.user,
-        text: message.text.characters.take(maximumUserText).toString(),
-        results: message.results == null ? null : [for (final result in message.results!) result.characters.take(maximumResultText).toString()],
-      ),
-    };
+    final name = userName(user);
+    final told = summary == null || _trim(summary).isEmpty ? null : summary.characters.take(ChatSummary.maximumText).toString();
+    ChatWireMessage wire(ChatMessage message) => ChatWireRequest.wire(message, name);
     if (history.isEmpty || history.last.role != ChatRole.user) return null;
     final opening = history.first.role == ChatRole.assistant && history.first.start != null ? wire(history.first) : null;
     bool fits(ChatWireRequest request) => request.encode().length <= maximumBytes;
@@ -893,17 +941,62 @@ class ChatWireRequest {
           model: model,
           effort: effort,
           supports: offered,
+          summary: told,
           messages: [opening, for (final message in history.skip(first)) wire(message)],
         );
         if (fits(request)) return request;
       }
       final messages = [for (final message in history.skip(first)) wire(message)];
       messages[0].results = null;
-      final request = ChatWireRequest(bot: bot, locale: locale, start: start, user: name, model: model, effort: effort, supports: offered, messages: messages);
+      final request = ChatWireRequest(
+        bot: bot,
+        locale: locale,
+        start: start,
+        user: name,
+        model: model,
+        effort: effort,
+        supports: offered,
+        summary: told,
+        messages: messages,
+      );
       if (fits(request)) return request;
       first += 1;
     }
     return null;
+  }
+}
+
+/// §12 `POST /v1/compact`: the earlier summary (if any) and the messages to fold into a new one.
+class ChatCompactRequest {
+  ChatCompactRequest({required this.bot, required this.locale, this.user, this.summary, required this.messages});
+  final String bot;
+  final String locale;
+  final String? user;
+  final String? summary;
+  final List<ChatWireMessage> messages;
+
+  Map<String, Object?> toJson() => {
+    'bot': bot,
+    'locale': locale,
+    'user': ?user,
+    if (summary case final summary?) 'summary': {'text': summary},
+    'messages': [for (final message in messages) message.toJson()],
+  };
+
+  List<int> encode() => utf8.encode(jsonEncode(toJson()));
+
+  /// Null when there is nothing to fold or the body would be too large (the conversation then just goes on trimmed).
+  static ChatCompactRequest? make({required String bot, required String locale, String? user, String? summary, required List<ChatMessage> folded}) {
+    if (folded.isEmpty) return null;
+    final name = ChatWireRequest.userName(user);
+    final request = ChatCompactRequest(
+      bot: bot,
+      locale: locale,
+      user: name,
+      summary: summary?.characters.take(ChatSummary.maximumText).toString(),
+      messages: [for (final message in folded) ChatWireRequest.wire(message, name)],
+    );
+    return request.encode().length <= ChatWireRequest.maximumBytes ? request : null;
   }
 }
 
@@ -943,7 +1036,13 @@ sealed class ChatEvent {
         return name == null || map == null || !map.containsKey('input') ? null : ChatToolEvent(name, map['input']);
       case 'done':
         final cost = _int(map?['cost']);
-        return ChatDoneEvent(stop: _string(map?['stop']), cost: cost == null ? null : math.max(0, cost), credits: ChatCredits.parse(map?['credits']));
+        final keep = _int(_object(map?['compact'])?['keep']);
+        return ChatDoneEvent(
+          stop: _string(map?['stop']),
+          cost: cost == null ? null : math.max(0, cost),
+          credits: ChatCredits.parse(map?['credits']),
+          compact: keep != null && keep >= 1 ? keep : null,
+        );
       case 'error':
         return ChatErrorEvent(_string(map?['error']) ?? 'upstream');
       default:
@@ -976,18 +1075,20 @@ class ChatToolEvent extends ChatEvent {
 }
 
 /// `cost`: the credits this answer took; `credits`: what is left after it (§9.1). `credits` may be null (the last known
-/// numbers stay).
+/// numbers stay). `compact`: §12, the request was longer than the bot's window: fold all but this many of the newest
+/// messages into the summary.
 class ChatDoneEvent extends ChatEvent {
-  const ChatDoneEvent({this.stop, this.cost, this.credits});
+  const ChatDoneEvent({this.stop, this.cost, this.credits, this.compact});
   final String? stop;
   final int? cost;
   final ChatCredits? credits;
+  final int? compact;
   @override
-  bool operator ==(Object other) => other is ChatDoneEvent && other.stop == stop && other.cost == cost && other.credits == credits;
+  bool operator ==(Object other) => other is ChatDoneEvent && other.stop == stop && other.cost == cost && other.credits == credits && other.compact == compact;
   @override
-  int get hashCode => Object.hash(stop, cost, credits);
+  int get hashCode => Object.hash(stop, cost, credits, compact);
   @override
-  String toString() => 'done($stop, $cost, $credits)';
+  String toString() => 'done($stop, $cost, $credits, $compact)';
 }
 
 class ChatErrorEvent extends ChatEvent {
