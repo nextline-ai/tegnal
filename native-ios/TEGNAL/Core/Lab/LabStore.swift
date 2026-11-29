@@ -35,6 +35,9 @@ struct LabProgress: Codable, Equatable, Sendable {
     /// keys of its own (`LabStore.key`), so earlier rounds stay in the records: what they paid stays paid, and a sync can never
     /// bring an old round's cards back into the new one.
     var rounds: [String: Int] = [:]
+    /// Since when this person has used TEGNAL, as `MemberSince` worked it out (`state:memberSince`, at = the date). Only ever
+    /// moves earlier; a sync keeps the earlier of two devices' dates. Starting learning mode over keeps it.
+    var memberSince: Date?
 }
 
 struct LabPurchase: Codable, Equatable, Sendable {
@@ -102,7 +105,7 @@ final class LabStore {
         self.main = course
         self.course = course
         // Until a list from the server is read, the goods the app carries are for sale.
-        self.shop = shop ?? .builtIn
+        self.shop = (shop ?? .builtIn).withAppIcons()
         shopState = shop == nil ? .loading : .ready
         self.diagnosis = diagnosis
         self.records = records
@@ -133,11 +136,11 @@ final class LabStore {
     func refreshShop(market: AddonMarket = .live) async {
         do {
             let fresh = try await LabShopSource.fetch(market: market)
-            shop = fresh
+            shop = fresh.withAppIcons()
             shopState = .ready
         } catch LabShopError.newer {
             // An old list is not sold from once a newer one is out; the goods the app carries still are.
-            shop = .builtIn
+            shop = LabShop.builtIn.withAppIcons()
             shopState = .newer
         } catch {
             if shopState != .ready { shopState = .failed }
@@ -146,7 +149,7 @@ final class LabStore {
 
     /// Uses a list read elsewhere, as in tests.
     func use(_ shop: LabShop) {
-        self.shop = shop
+        self.shop = shop.withAppIcons()
         shopState = .ready
     }
 
@@ -350,6 +353,28 @@ final class LabStore {
         return .bought
     }
 
+    /// Buys an item the way the shop's ceremony shows it: whatever the item brings is fetched and installed first, taking at
+    /// least `minimum` however fast that is (`LabObtain`), and 보석 are spent only once that worked. A failure throws and
+    /// spends nothing. Not `.bought`: the item could not be bought (nothing was fetched).
+    func obtain(_ item: LabShopItem, minimum: Duration = LabObtain.minimum, deliver: @escaping (LabShopItem) async throws -> Void) async throws -> BuyResult {
+        let state = canBuy(item)
+        guard state == .bought else { return state }
+        try await LabObtain.run(minimum: minimum) { try await deliver(item) }
+        return buy(item)
+    }
+
+    // MARK: Member since
+
+    /// Keeps an earlier start date; a later one changes nothing. True when it was kept.
+    @discardableResult
+    func noteMemberSince(_ date: Date) -> Bool {
+        let date = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+        if let known = progress.memberSince, known <= date { return false }
+        progress.memberSince = date
+        save()
+        return true
+    }
+
     // MARK: 2D AI 배우기
 
     /// Pays what 2D AI 배우기's finished lessons, three-star lessons and finished sections have not paid yet, and returns the
@@ -440,9 +465,11 @@ final class LabStore {
     /// Starts learning mode's records over: every course's cards, the gallery, money and purchases. 2D AI 배우기's progress stays in
     /// its own store, so it pays again on the next visit.
     func reset() {
-        progress = LabProgress()
+        // How long this person has been with TEGNAL is not learning progress: it stays.
+        progress = LabProgress(memberSince: progress.memberSince)
         save()
         HomeScenes.choose(nil)
+        Task { await AppIcons.shared.choose(nil) }
     }
 
     #if DEBUG

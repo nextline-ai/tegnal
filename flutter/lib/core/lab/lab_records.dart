@@ -154,6 +154,10 @@ class LabProgress {
   /// round's cards back into the new one.
   final Map<String, int> rounds = {};
 
+  /// Since when this person has used TEGNAL, as `MemberSince` worked it out (`state:memberSince`, at = the date in seconds).
+  /// Only ever moves earlier; a sync keeps the earlier of two devices' dates. Starting learning mode over keeps it.
+  double? memberSince;
+
   factory LabProgress.fromRecords(Iterable<LabRecord> records) {
     final progress = LabProgress();
     for (final record in records) {
@@ -199,6 +203,8 @@ class LabProgress {
               progress.legacyNoticed = record.value > 0;
             case 'seenEdition':
               progress.seenEdition = record.text;
+            case 'memberSince':
+              progress.memberSince = record.at;
             default:
               if (id.startsWith('round:')) progress.rounds[id.substring(6)] = record.value;
           }
@@ -219,6 +225,7 @@ class LabProgress {
     if (greeted) const LabRecord(key: 'state:greeted', value: 1, at: 0),
     if (legacyNoticed) const LabRecord(key: 'state:legacyNoticed', value: 1, at: 0),
     if (seenEdition != null) LabRecord(key: 'state:seenEdition', value: 1, text: seenEdition, at: 0),
+    if (memberSince case final since?) LabRecord(key: 'state:memberSince', value: 1, at: since),
     for (final entry in rounds.entries)
       if (entry.value > 0) LabRecord(key: 'state:round:${entry.key}', value: entry.value, at: 0),
   ];

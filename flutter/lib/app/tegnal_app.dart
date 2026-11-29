@@ -21,6 +21,7 @@ import '../core/support/mode_settings.dart';
 import '../core/taste/taste_controller.dart';
 import '../core/sync/library_drive_sync.dart';
 import '../core/storage/app_database.dart';
+import '../core/lab/lab_app_icon.dart';
 import '../core/lab/lab_sheet_alerts.dart';
 import '../core/support/l10n.dart';
 import '../core/support/preferences.dart';
@@ -66,6 +67,7 @@ import '../presentation/settings/automatic_backups_view.dart';
 import '../presentation/settings/library_management_view.dart';
 import '../presentation/settings/settings_view.dart';
 import '../core/lab/learning_courses.dart';
+import '../core/lab/member_since.dart';
 import '../presentation/lab/lab_root.dart';
 import '../presentation/study_mode/study_kit.dart';
 import '../presentation/study_mode/study_mode_root.dart';
@@ -347,6 +349,8 @@ class _RootState extends State<_Root> {
         if (!services.isTesting) unawaited(services.booruAccounts.setActive(active && _stage.libraryWarm));
         // The automatic backup every few days, also when the app comes back after days in the background.
         if (!services.isTesting && active) unawaited(services.backups.backUpIfDue());
+        // A synced or restored start date may be earlier than this device's.
+        if (!services.isTesting && active) unawaited(MemberBadge.shared.refresh(backups: services.backups.items.map((item) => item.createdAt)));
         // Days of use, for when a rating may be asked for (`StoreReview`).
         if (!services.isTesting && active) StoreReview.shared.opened();
         if (!services.isTesting && active) unawaited(_openFromSheetAlert());
@@ -361,6 +365,11 @@ class _RootState extends State<_Root> {
     if (!services.isTesting) services.sync.restore().then((_) => services.sync.setActive(true));
     // Packs the backup the launch step staged and copies it to Drive, once the app is up.
     if (!services.isTesting) unawaited(Future<void>.delayed(const Duration(seconds: 5), services.backups.afterLaunch));
+    // Since when this person has used TEGNAL (the member badge), and the launcher icon chosen in the shop.
+    if (!services.isTesting) {
+      unawaited(AppIcons.shared.load());
+      unawaited(Future<void>.delayed(const Duration(seconds: 6), () => MemberBadge.shared.refresh(backups: services.backups.items.map((item) => item.createdAt))));
+    }
   }
 
   late final AppLifecycleListener _lifecycle;

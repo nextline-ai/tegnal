@@ -17,6 +17,7 @@ struct DeveloperInfoSection: View {
                     .accessibilityIdentifier("developer.logo")
                 Spacer(minLength: 0)
             }.padding(.vertical, 8)
+            MemberBadgeRow()
             Button { showingCreator = true } label: {
                 Label {
                     Text(L10n.text("creator.button")).foregroundStyle(.primary)
