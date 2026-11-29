@@ -469,6 +469,8 @@ struct NativeReaderView: View {
                 }
                 .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
                 .accessibilityLabel(title)
+                // A bar of small captions that cannot grow: a long press shows the one under the finger large.
+                .accessibilityShowsLargeContentViewer { Label(title, systemImage: icon) }
             } else {
                 ViewerQuickMenuButton(title: title, icon: icon, color: color, action: action)
             }

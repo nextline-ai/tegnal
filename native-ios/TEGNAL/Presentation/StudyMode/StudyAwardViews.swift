@@ -178,7 +178,7 @@ struct StudyAwardsCard: View {
                 HStack {
                     Label(L10n.text("Achievements"), systemImage: "trophy.fill").font(StudyTheme.title(20)).foregroundStyle(StudyTheme.ink)
                     Spacer()
-                    Text(verbatim: "\(earned.count) / \(all.count)").font(StudyTheme.body(15, .heavy)).foregroundStyle(StudyTheme.gold).monospacedDigit()
+                    Text(verbatim: "\(earned.count) / \(all.count)").font(StudyTheme.body(15, .heavy)).foregroundStyle(StudyTheme.goldText).monospacedDigit()
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .heavy)).foregroundStyle(StudyTheme.muted)
                 }
                 HStack(spacing: 0) {
@@ -337,7 +337,7 @@ struct StudyAwardCelebration: View {
         let metal = StudyMetal(award)
         VStack(spacing: 20) {
             Spacer(minLength: 20)
-            Text(L10n.text("Achievement Unlocked!")).font(StudyTheme.body(16, .heavy)).foregroundStyle(.white)
+            Text(L10n.text("Achievement Unlocked!")).font(StudyTheme.body(16, .heavy)).foregroundStyle(StudyTheme.onBright)
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(LinearGradient(colors: [StudyTheme.gold, StudyTheme.flame], startPoint: .leading, endPoint: .trailing), in: Capsule())
                 .studyPop(shown, delay: 0.5)

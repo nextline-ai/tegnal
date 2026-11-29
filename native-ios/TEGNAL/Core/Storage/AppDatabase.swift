@@ -1151,6 +1151,10 @@ enum FolderPalette {
 
     /// In the order the color sheet shows them.
     static let colors: [Int64] = [red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray]
+    /// Each color's name, in the same order, as the system names them: what VoiceOver reads in the color sheet.
+    static let names = ["color.red", "color.orange", "color.yellow", "color.green", "color.mint", "color.teal", "color.cyan",
+                        "color.blue", "color.indigo", "color.purple", "color.pink", "color.brown", "color.gray"]
+    static func name(_ color: Int64) -> String? { colors.firstIndex(of: color).map { L10n.text(names[$0]) } }
     /// The order new folders take them: hues far apart first, so the first folders differ most.
     static let assignmentOrder: [Int64] = [blue, red, green, orange, purple, yellow, teal, pink, indigo, mint, cyan, brown, gray]
 

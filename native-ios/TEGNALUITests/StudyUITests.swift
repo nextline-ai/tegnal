@@ -53,7 +53,7 @@ final class StudyUITests: XCTestCase {
         XCTAssertTrue(element(app, "study.choice.0").waitForExistence(timeout: 10), "The test asks at once")
         XCTAssertTrue(element(app, "study.unsure").exists)
         element(app, "study.unsure").tap()
-        XCTAssertEqual(element(app, "study.verdict").value as? String, "wrong")
+        XCTAssertTrue(element(app, "study.verdict.wrong").exists)
         element(app, "study.next").tap()
         XCTAssertTrue(element(app, "study.placement.title").waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Let's Start from the Beginning"].exists, "Missing the first question starts at the beginning")
@@ -163,8 +163,7 @@ final class StudyUITests: XCTestCase {
                 XCTAssertTrue(element(app, "study.order.place.0").waitForExistence(timeout: 3), "A step can be dragged into a place")
                 for index in 1..<5 { element(app, "study.order.item.\(index)").tap() }
                 element(app, "study.check").tap()
-                XCTAssertTrue(element(app, "study.verdict").waitForExistence(timeout: 5))
-                XCTAssertEqual(element(app, "study.verdict").value as? String, "right")
+                XCTAssertTrue(element(app, "study.verdict.right").waitForExistence(timeout: 5))
                 ordered = true
             } else if element(app, "study.choice.0").exists { element(app, "study.choice.0").tap() }
         }

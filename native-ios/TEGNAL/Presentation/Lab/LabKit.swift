@@ -3,6 +3,39 @@ import UIKit
 
 // MARK: - Colour
 
+/// WCAG contrast between two colours given as six hexadecimal digits, and a shade of a colour that reaches a ratio.
+enum ContrastRatio {
+    static func luminance(_ hex: String) -> Double {
+        let value = UInt32(hex, radix: 16) ?? 0
+        func channel(_ shift: UInt32) -> Double {
+            let c = Double((value >> shift) & 0xFF) / 255
+            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    static func between(_ a: String, _ b: String) -> Double {
+        let la = luminance(a), lb = luminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    /// The colour moved toward black (or white) in 5% steps until it reads at `ratio` against `background`.
+    static func readable(_ hex: String, on background: String, ratio: Double = 4.5, darker: Bool) -> String {
+        let value = UInt32(hex, radix: 16) ?? 0
+        var step = 0.0
+        var shade = hex
+        while between(shade, background) < ratio, step < 1 {
+            step = min(1, step + 0.05)
+            func channel(_ shift: UInt32) -> UInt32 {
+                let c = Double((value >> shift) & 0xFF)
+                return UInt32((c + ((darker ? 0 : 255) - c) * step).rounded())
+            }
+            shade = String(format: "%02X%02X%02X", channel(16), channel(8), channel(0))
+        }
+        return shade
+    }
+}
+
 /// The lab's few colours. Screens use the system background and stock lists; these are only for the lab's own things.
 /// Material rule: deep solid colour is what no longer changes (an engraved card); paper is what still changes (a blank card, the cheat sheet).
 enum LabPalette {
@@ -11,11 +44,15 @@ enum LabPalette {
     static let paperMuted = Color(labHex: "5C5A55")
     static let paperRule = Color(labHex: "8A867D")
     /// Measured values: the rate and every gauge.
-    static let gauge = Color(labLight: "A86400", dark: "FFB02E")
+    static let gauge = Color(labLight: Hex.gaugeLight, dark: "FFB02E")
     /// A tool passed.
-    static let pass = Color(labLight: "1E8A50", dark: "5BE49B")
+    static let pass = Color(labLight: Hex.passLight, dark: "5BE49B")
     /// A 망작.
-    static let fail = Color(labLight: "D0432A", dark: "FF6B4A")
+    static let fail = Color(labLight: Hex.failLight, dark: "FF6B4A")
+    /// The light-appearance values, deep enough to read as words on the paper and on the grey surfaces (4.5:1).
+    enum Hex {
+        static let gaugeLight = "8A5200", passLight = "17703F", failLight = "B23520"
+    }
     /// 먹, the system sheet's sixth card colour. Engraved cards take the course's other five in turn; this one is kept for card No. 000.
     static let ink = "3A3A3C"
     /// The main button: near-white in dark appearance, ink in light.

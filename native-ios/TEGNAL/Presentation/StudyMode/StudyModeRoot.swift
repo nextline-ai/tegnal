@@ -275,6 +275,7 @@ struct StudyHUD: View {
 
 struct StudyPathView: View {
     let model: StudyModeModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var celebrating: String?
     let start: (StudyLessonPlan) -> Void
     /// Starts a finished 2D AI 배우기 over from its first lesson.
@@ -428,23 +429,24 @@ struct StudyPathView: View {
                 Text(L10n.text("Start")).font(StudyTheme.body(14, .heavy)).foregroundStyle(color)
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(StudyTheme.surface, in: Capsule()).overlay { Capsule().strokeBorder(StudyTheme.line, lineWidth: 2) }
-                    .phaseAnimator([0, -5]) { view, lift in view.offset(y: lift) } animation: { _ in .easeInOut(duration: 0.8) }
+                    // It bobs to catch the eye, and stands still with motion reduced.
+                    .phaseAnimator(reduceMotion ? [0] : [0, -5]) { view, lift in view.offset(y: lift) } animation: { _ in .easeInOut(duration: 0.8) }
             }
             Button { StudySound.tap.play(); start(.lesson(lesson)) } label: {
                 Image(systemName: open ? (record != nil && lesson.kind != .boss ? "checkmark" : lesson.symbol) : "lock.fill")
                     .font(.system(size: size * 0.38, weight: .heavy))
                     .frame(width: size, height: size)
             }
-            .buttonStyle(StudyPressStyle(color: open ? color : StudyTheme.sunken, ink: open ? .white : StudyTheme.muted, radius: size / 2, depth: 7))
+            .buttonStyle(StudyPressStyle(color: open ? color : StudyTheme.sunken, ink: open ? StudyTheme.ink(on: color) : StudyTheme.muted, radius: size / 2, depth: 7))
             .disabled(!open)
             .background {
                 // The stop the learner is on breathes, so that the eye lands on it.
                 if current {
                     Circle().strokeBorder(color.opacity(0.35), lineWidth: 6).padding(-9)
-                        .phaseAnimator([1.0, 1.12]) { view, scale in view.scaleEffect(scale).opacity(2.12 - scale) } animation: { _ in .easeInOut(duration: 0.9) }
+                        .phaseAnimator(reduceMotion ? [1.0] : [1.0, 1.12]) { view, scale in view.scaleEffect(scale).opacity(2.12 - scale) } animation: { _ in .easeInOut(duration: 0.9) }
                 }
             }
-            .phaseAnimator([1.0, 1.3, 1.0], trigger: celebrating == lesson.id) { view, scale in view.scaleEffect(scale) } animation: { _ in .spring(duration: 0.3, bounce: 0.6) }
+            .phaseAnimator([1.0, 1.3, 1.0], trigger: celebrating == lesson.id) { view, scale in view.scaleEffect(reduceMotion ? 1 : scale) } animation: { _ in .spring(duration: 0.3, bounce: 0.6) }
             .overlay { if celebrating == lesson.id { StudyBurst(trigger: 1, count: 22, reach: 110, onAppear: true) } }
             .accessibilityLabel(lesson.title.resolved())
             .accessibilityValue(L10n.text(record != nil ? "Lesson Done" : current ? "Next" : skipped ? "Skipped" : "Locked"))
@@ -1087,7 +1089,7 @@ struct StudyServerPicker: View {
                             }
                             Spacer()
                             if server.id == suggested.id {
-                                Text(L10n.text("Suggested")).font(StudyTheme.body(12, .heavy)).foregroundStyle(.white)
+                                Text(L10n.text("Suggested")).font(StudyTheme.body(12, .heavy)).foregroundStyle(StudyTheme.onBright)
                                     .padding(.horizontal, 10).padding(.vertical, 5).background(StudyTheme.good, in: Capsule())
                             }
                             if server.id == model.server.id, !model.needsServer { Image(systemName: "checkmark.circle.fill").foregroundStyle(StudyTheme.primary) }
