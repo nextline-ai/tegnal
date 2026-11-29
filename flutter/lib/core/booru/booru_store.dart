@@ -1005,7 +1005,13 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
   static TasteItem tasteItem(BooruPost post, SqlDatabase db) {
     final data = db.value<Uint8List>('SELECT payload FROM servers WHERE id = ?', [post.serverID]);
     final source = data == null ? post.serverID : _decodeServer(data).canonicalAddress;
-    return TasteItem(source: source, id: post.postID, tags: post.tags, metadata: post.metadataTags ?? []);
+    return TasteItem(
+      source: source,
+      id: post.postID,
+      tags: post.tags,
+      metadata: post.metadataTags ?? [],
+      credits: TasteItem.creditsOf(artists: post.artists, categories: post.tagCategories),
+    );
   }
 
   List<String> history(String serverID, {int? limit = 500}) => database.read(
