@@ -1,0 +1,488 @@
+import Foundation
+import GRDB
+import Observation
+
+/// A video kept in the library, in a folder or in none.
+struct VideoSaved: Identifiable, Hashable, Sendable {
+    var item: VideoItem
+    var savedAt: Date
+    var folderID: String
+    var id: String { item.id }
+}
+
+struct VideoFolder: Identifiable, Hashable, Sendable {
+    /// Saved videos filed nowhere: shown as a folder, as the other libraries show theirs.
+    static let unfiledID = ""
+    var id: String
+    var name: String
+    var position: Int
+    var color: Int64 = FolderPalette.blue
+    var isUnfiled: Bool { id == Self.unfiledID }
+    func recolored(_ color: Int64) -> VideoFolder {
+        var folder = self
+        folder.color = color
+        return folder
+    }
+}
+
+/// Something kept in the Tags tab to open again: a tag, one of the website's categories, or a search.
+struct VideoTopic: Identifiable, Hashable, Codable, Sendable {
+    enum Kind: String, Codable, CaseIterable, Sendable { case tag, category, search }
+    var kind: Kind
+    var name: String
+    /// A category's number on the website; empty otherwise.
+    var ref = ""
+    var id: String { kind.rawValue + ":" + name.lowercased() }
+}
+
+/// What the person keeps coming back to, learned on this device from what they watch.
+struct VideoInterest: Identifiable, Hashable, Sendable {
+    enum Kind: String, Sendable { case person, category, tag }
+    var kind: Kind
+    var name: String
+    /// A person as the website names them, or a category's number.
+    var payload: Data?
+    var weight: Double
+    var id: String { kind.rawValue + ":" + name.lowercased() }
+}
+
+/// A video that was played, and where it was left.
+struct VideoWatch: Identifiable, Hashable, Sendable {
+    var item: VideoItem
+    var watchedAt: Date
+    var position: Double
+    var duration: Double
+    var id: String { item.id }
+    var fraction: Double { duration > 0 ? min(1, max(0, position / duration)) : 0 }
+    /// Seen to the end, or near enough that starting over is what is wanted.
+    var finished: Bool { duration > 0 && (position >= duration - 15 || fraction >= 0.95) }
+    /// Worth offering to carry on with: started, and not finished.
+    var resumable: Bool { position >= 10 && !finished }
+}
+
+/// Video mode's library: saved videos and their folders, what was watched and where each was left,
+/// what plays next, the people followed and past searches. Kept in the image database, so automatic
+/// backups carry it. Everything is read into memory once; the lists are a person's own, never large.
+@MainActor @Observable
+final class VideoStore {
+    static let shared = VideoStore()
+    private static let historyLimit = 500
+    private static let searchLimit = 50
+
+    @ObservationIgnored private var database: DatabaseQueue?
+    private(set) var saved: [VideoSaved] = []
+    private(set) var folders: [VideoFolder] = []
+    private(set) var history: [VideoWatch] = []
+    private(set) var queue: [VideoItem] = []
+    private(set) var follows: [VideoPerson] = []
+    private(set) var searches: [String] = []
+    private(set) var topics: [VideoTopic] = []
+    private(set) var interests: [VideoInterest] = []
+    /// The color of the folder for videos filed nowhere; it has no row of its own.
+    private(set) var unfiledColor: Int64 = FolderPalette.blue
+    // Observed, so a card redraws its saved mark and its watched bar when they change.
+    private var savedIDs: Set<String> = []
+    private var watchByID: [String: VideoWatch] = [:]
+
+    nonisolated static func migrate(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE video_saved(id TEXT PRIMARY KEY, payload BLOB NOT NULL, saved_at REAL NOT NULL, folder_id TEXT NOT NULL DEFAULT '');
+            CREATE TABLE video_folders(id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL);
+            CREATE TABLE video_history(id TEXT PRIMARY KEY, payload BLOB NOT NULL, watched_at REAL NOT NULL, position REAL NOT NULL, duration REAL NOT NULL);
+            CREATE TABLE video_queue(id TEXT PRIMARY KEY, payload BLOB NOT NULL, position INTEGER NOT NULL);
+            CREATE TABLE video_follows(id TEXT PRIMARY KEY, payload BLOB NOT NULL, followed_at REAL NOT NULL);
+            CREATE TABLE video_searches(query TEXT PRIMARY KEY, used_at REAL NOT NULL);
+            """)
+    }
+
+    /// Folder colors, the Tags tab's saved names, and what Smart learns from.
+    nonisolated static func migrateLibrary(_ db: Database) throws {
+        try db.execute(sql: """
+            ALTER TABLE video_folders ADD COLUMN color INTEGER NOT NULL DEFAULT \(FolderPalette.blue);
+            CREATE TABLE video_topics(id TEXT PRIMARY KEY, payload BLOB NOT NULL, position INTEGER NOT NULL);
+            CREATE TABLE video_interests(id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, payload BLOB, weight REAL NOT NULL, updated_at REAL NOT NULL);
+            CREATE TABLE video_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """)
+    }
+
+    init(database: DatabaseQueue? = nil) {
+        if let database { attach(database) }
+    }
+
+    func attach(_ database: DatabaseQueue) {
+        self.database = database
+        reload()
+    }
+
+    /// Reads everything again, after a restored backup replaced the database's rows.
+    func reload() {
+        guard let database else { return }
+        let decoder = JSONDecoder()
+        try? database.read { db in
+            saved = try Row.fetchAll(db, sql: "SELECT payload, saved_at, folder_id FROM video_saved ORDER BY saved_at DESC").compactMap { row in
+                (try? decoder.decode(VideoItem.self, from: row["payload"] as Data)).map {
+                    VideoSaved(item: $0, savedAt: Date(timeIntervalSince1970: row["saved_at"]), folderID: row["folder_id"])
+                }
+            }
+            folders = try Row.fetchAll(db, sql: "SELECT id, name, position, color FROM video_folders ORDER BY position, name").map {
+                VideoFolder(id: $0["id"], name: $0["name"], position: $0["position"], color: $0["color"])
+            }
+            topics = try Row.fetchAll(db, sql: "SELECT payload FROM video_topics ORDER BY position").compactMap {
+                try? decoder.decode(VideoTopic.self, from: $0["payload"] as Data)
+            }
+            interests = try Row.fetchAll(db, sql: "SELECT kind, name, payload, weight FROM video_interests ORDER BY weight DESC").compactMap { row in
+                VideoInterest.Kind(rawValue: row["kind"]).map { VideoInterest(kind: $0, name: row["name"], payload: row["payload"], weight: row["weight"]) }
+            }
+            unfiledColor = try Int64.fetchOne(db, sql: "SELECT CAST(value AS INTEGER) FROM video_settings WHERE key = 'unfiledColor'") ?? FolderPalette.blue
+            history = try Row.fetchAll(db, sql: "SELECT payload, watched_at, position, duration FROM video_history ORDER BY watched_at DESC").compactMap { row in
+                (try? decoder.decode(VideoItem.self, from: row["payload"] as Data)).map {
+                    VideoWatch(item: $0, watchedAt: Date(timeIntervalSince1970: row["watched_at"]), position: row["position"], duration: row["duration"])
+                }
+            }
+            queue = try Row.fetchAll(db, sql: "SELECT payload FROM video_queue ORDER BY position").compactMap {
+                try? decoder.decode(VideoItem.self, from: $0["payload"] as Data)
+            }
+            follows = try Row.fetchAll(db, sql: "SELECT payload FROM video_follows ORDER BY followed_at DESC").compactMap {
+                try? decoder.decode(VideoPerson.self, from: $0["payload"] as Data)
+            }
+            searches = try String.fetchAll(db, sql: "SELECT query FROM video_searches ORDER BY used_at DESC LIMIT ?", arguments: [Self.searchLimit])
+        }
+        index()
+    }
+
+    private func index() {
+        savedIDs = Set(saved.map(\.id))
+        watchByID = Dictionary(history.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func write(_ work: (Database) throws -> Void) {
+        try? database?.write(work)
+    }
+
+    private static func payload<T: Encodable>(_ value: T) -> Data { (try? JSONEncoder().encode(value)) ?? Data() }
+
+    // MARK: Saved
+
+    func isSaved(_ item: VideoItem) -> Bool { savedIDs.contains(item.id) }
+    func folderID(of item: VideoItem) -> String? { saved.first { $0.id == item.id }?.folderID }
+    func saved(in folderID: String?) -> [VideoSaved] { folderID.map { id in saved.filter { $0.folderID == id } } ?? saved }
+
+    func save(_ item: VideoItem, folderID: String = "", at date: Date = Date()) {
+        saved.removeAll { $0.id == item.id }
+        saved.insert(VideoSaved(item: item, savedAt: date, folderID: folderID), at: 0)
+        index()
+        write { try $0.execute(sql: "INSERT OR REPLACE INTO video_saved VALUES (?, ?, ?, ?)", arguments: [item.id, Self.payload(item), date.timeIntervalSince1970, folderID]) }
+        VideoThumbnailCache.shared.keep(item)
+    }
+
+    func unsave(_ item: VideoItem) {
+        saved.removeAll { $0.id == item.id }
+        index()
+        write { try $0.execute(sql: "DELETE FROM video_saved WHERE id = ?", arguments: [item.id]) }
+        releasePicture(item)
+    }
+
+    /// Saves it, or takes it out of the library; true when it is saved afterwards.
+    @discardableResult func toggleSaved(_ item: VideoItem) -> Bool {
+        if isSaved(item) { unsave(item); return false }
+        save(item); return true
+    }
+
+    func move(_ item: VideoItem, to folderID: String) {
+        guard let index = saved.firstIndex(where: { $0.id == item.id }) else { save(item, folderID: folderID); return }
+        saved[index].folderID = folderID
+        write { try $0.execute(sql: "UPDATE video_saved SET folder_id = ? WHERE id = ?", arguments: [folderID, item.id]) }
+    }
+
+    @discardableResult func addFolder(_ name: String) -> VideoFolder? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        if let existing = folders.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { return existing }
+        // Colors far apart first, as the other libraries hand them out; the unfiled folder holds the first.
+        let order = FolderPalette.assignmentOrder
+        let folder = VideoFolder(id: UUID().uuidString, name: name, position: (folders.map(\.position).max() ?? -1) + 1,
+                                 color: order[(folders.count + 1) % order.count])
+        folders.append(folder)
+        write { try $0.execute(sql: "INSERT INTO video_folders(id, name, position, color) VALUES (?, ?, ?, ?)", arguments: [folder.id, folder.name, folder.position, folder.color]) }
+        return folder
+    }
+
+    /// The folders Saved shows: the one for videos filed nowhere, then the person's own in their order.
+    func shownFolders(unfiledName: String) -> [VideoFolder] {
+        [VideoFolder(id: VideoFolder.unfiledID, name: unfiledName, position: -1, color: unfiledColor)] + folders
+    }
+
+    func recolor(_ folder: VideoFolder, to color: Int64) {
+        if folder.isUnfiled {
+            unfiledColor = color
+            write { try $0.execute(sql: "INSERT OR REPLACE INTO video_settings VALUES ('unfiledColor', ?)", arguments: [String(color)]) }
+            return
+        }
+        guard let index = folders.firstIndex(where: { $0.id == folder.id }) else { return }
+        folders[index].color = color
+        write { try $0.execute(sql: "UPDATE video_folders SET color = ? WHERE id = ?", arguments: [color, folder.id]) }
+    }
+
+    func reorderFolders(_ ids: [String]) {
+        let places = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        for index in folders.indices { folders[index].position = places[folders[index].id] ?? ids.count + index }
+        folders.sort { $0.position < $1.position }
+        let rows = folders.map { ($0.position, $0.id) }
+        write { db in for row in rows { try db.execute(sql: "UPDATE video_folders SET position = ? WHERE id = ?", arguments: [row.0, row.1]) } }
+    }
+
+    func move(_ items: [VideoItem], to folderID: String) { for item in items { move(item, to: folderID) } }
+    func unsave(_ items: [VideoItem]) { for item in items { unsave(item) } }
+
+    /// Saved videos whose title or uploader holds every word of the search.
+    func saved(in folderID: String?, matching text: String) -> [VideoSaved] {
+        let words = text.lowercased().split(whereSeparator: \.isWhitespace)
+        let listed = saved(in: folderID)
+        guard !words.isEmpty else { return listed }
+        return listed.filter { entry in
+            let words = words, hay = (entry.item.title + " " + (entry.item.uploader?.name ?? "")).lowercased()
+            return words.allSatisfy { hay.contains($0) }
+        }
+    }
+
+    func rename(_ folder: VideoFolder, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = folders.firstIndex(where: { $0.id == folder.id }) else { return }
+        folders[index].name = name
+        write { try $0.execute(sql: "UPDATE video_folders SET name = ? WHERE id = ?", arguments: [name, folder.id]) }
+    }
+
+    /// Removes the folder; its videos stay saved, in no folder.
+    func remove(_ folder: VideoFolder) {
+        folders.removeAll { $0.id == folder.id }
+        for index in saved.indices where saved[index].folderID == folder.id { saved[index].folderID = "" }
+        write { db in
+            try db.execute(sql: "DELETE FROM video_folders WHERE id = ?", arguments: [folder.id])
+            try db.execute(sql: "UPDATE video_saved SET folder_id = '' WHERE folder_id = ?", arguments: [folder.id])
+        }
+    }
+
+    // MARK: History
+
+    func watch(for item: VideoItem) -> VideoWatch? { watchByID[item.id] }
+
+    /// Where to start a video: where it was left, unless that is the very start or the end.
+    func resumePosition(for item: VideoItem) -> Double {
+        guard let watch = watchByID[item.id], watch.resumable else { return 0 }
+        return max(0, watch.position - 3)
+    }
+
+    /// Notes where a video is being watched. Nothing is noted in Incognito Mode.
+    func record(_ item: VideoItem, position: Double, duration: Double, at date: Date = Date()) {
+        guard !PrivacySettings.isIncognito, position.isFinite, duration.isFinite, duration > 0 else { return }
+        let watch = VideoWatch(item: item, watchedAt: date, position: max(0, position), duration: duration)
+        history.removeAll { $0.id == item.id }
+        history.insert(watch, at: 0)
+        var dropped: [VideoWatch] = []
+        if history.count > Self.historyLimit { dropped = Array(history[Self.historyLimit...]); history.removeLast(history.count - Self.historyLimit) }
+        index()
+        write { db in
+            try db.execute(sql: "INSERT OR REPLACE INTO video_history VALUES (?, ?, ?, ?, ?)",
+                           arguments: [item.id, Self.payload(item), date.timeIntervalSince1970, watch.position, duration])
+            for old in dropped { try db.execute(sql: "DELETE FROM video_history WHERE id = ?", arguments: [old.id]) }
+        }
+        VideoThumbnailCache.shared.keep(item)
+        for old in dropped { releasePicture(old.item) }
+    }
+
+    func forget(_ item: VideoItem) {
+        history.removeAll { $0.id == item.id }
+        index()
+        write { try $0.execute(sql: "DELETE FROM video_history WHERE id = ?", arguments: [item.id]) }
+        releasePicture(item)
+    }
+
+    func clearHistory() {
+        let old = history
+        history = []
+        interests = []
+        index()
+        write { try $0.execute(sql: "DELETE FROM video_history; DELETE FROM video_interests") }
+        for watch in old { releasePicture(watch.item) }
+    }
+
+    /// Videos started and left part-way, newest first.
+    var continuing: [VideoWatch] { history.filter(\.resumable) }
+
+    // MARK: Up Next
+
+    func isQueued(_ item: VideoItem) -> Bool { queue.contains { $0.id == item.id } }
+
+    func enqueue(_ item: VideoItem, next: Bool = false) {
+        queue.removeAll { $0.id == item.id }
+        if next { queue.insert(item, at: 0) } else { queue.append(item) }
+        persistQueue()
+        VideoThumbnailCache.shared.keep(item)
+    }
+
+    func dequeue(_ item: VideoItem) {
+        queue.removeAll { $0.id == item.id }
+        persistQueue()
+        releasePicture(item)
+    }
+
+    func moveQueue(from source: IndexSet, to destination: Int) {
+        queue.move(fromOffsets: source, toOffset: destination)
+        persistQueue()
+    }
+
+    /// Takes the first waiting video off the list, to play it.
+    func popQueue() -> VideoItem? {
+        guard !queue.isEmpty else { return nil }
+        let item = queue.removeFirst()
+        persistQueue()
+        return item
+    }
+
+    func clearQueue() {
+        let old = queue
+        queue = []
+        persistQueue()
+        for item in old { releasePicture(item) }
+    }
+
+    private func persistQueue() {
+        let rows = queue.enumerated().map { ($1.id, Self.payload($1), $0) }
+        write { db in
+            try db.execute(sql: "DELETE FROM video_queue")
+            for row in rows { try db.execute(sql: "INSERT INTO video_queue VALUES (?, ?, ?)", arguments: [row.0, row.1, row.2]) }
+        }
+    }
+
+    // MARK: Following
+
+    func isFollowing(_ person: VideoPerson) -> Bool { follows.contains { $0.id == person.id } }
+
+    @discardableResult func toggleFollow(_ person: VideoPerson, at date: Date = Date()) -> Bool {
+        if isFollowing(person) {
+            follows.removeAll { $0.id == person.id }
+            write { try $0.execute(sql: "DELETE FROM video_follows WHERE id = ?", arguments: [person.id]) }
+            return false
+        }
+        follows.insert(person, at: 0)
+        write { try $0.execute(sql: "INSERT OR REPLACE INTO video_follows VALUES (?, ?, ?)", arguments: [person.id, Self.payload(person), date.timeIntervalSince1970]) }
+        return true
+    }
+
+    /// Keeps a followed person's picture and counts as their page last gave them.
+    func refresh(_ person: VideoPerson) {
+        guard let index = follows.firstIndex(where: { $0.id == person.id }), follows[index] != person else { return }
+        follows[index] = person
+        write { try $0.execute(sql: "UPDATE video_follows SET payload = ? WHERE id = ?", arguments: [Self.payload(person), person.id]) }
+    }
+
+    // MARK: Searches
+
+    func recordSearch(_ text: String, at date: Date = Date()) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !PrivacySettings.isIncognito else { return }
+        searches.removeAll { $0.caseInsensitiveCompare(text) == .orderedSame }
+        searches.insert(text, at: 0)
+        if searches.count > Self.searchLimit { searches.removeLast(searches.count - Self.searchLimit) }
+        let kept = searches
+        write { db in
+            try db.execute(sql: "DELETE FROM video_searches")
+            for (offset, query) in kept.enumerated() {
+                try db.execute(sql: "INSERT OR REPLACE INTO video_searches VALUES (?, ?)", arguments: [query, date.timeIntervalSince1970 - Double(offset)])
+            }
+        }
+    }
+
+    func removeSearch(_ text: String) {
+        searches.removeAll { $0 == text }
+        write { try $0.execute(sql: "DELETE FROM video_searches WHERE query = ?", arguments: [text]) }
+    }
+
+    func clearSearches() {
+        searches = []
+        write { try $0.execute(sql: "DELETE FROM video_searches") }
+    }
+
+    // MARK: Tags
+
+    func isSaved(_ topic: VideoTopic) -> Bool { topics.contains { $0.id == topic.id } }
+    func topics(_ kind: VideoTopic.Kind) -> [VideoTopic] { topics.filter { $0.kind == kind } }
+
+    @discardableResult func toggle(_ topic: VideoTopic) -> Bool {
+        if isSaved(topic) { remove(topic); return false }
+        topics.append(topic)
+        persistTopics()
+        return true
+    }
+
+    func remove(_ topic: VideoTopic) {
+        topics.removeAll { $0.id == topic.id }
+        persistTopics()
+    }
+
+    func moveTopics(_ kind: VideoTopic.Kind, from source: IndexSet, to destination: Int) {
+        var listed = topics(kind)
+        listed.move(fromOffsets: source, toOffset: destination)
+        topics = topics.filter { $0.kind != kind } + listed
+        persistTopics()
+    }
+
+    private func persistTopics() {
+        let rows = topics.enumerated().map { ($1.id, Self.payload($1), $0) }
+        write { db in
+            try db.execute(sql: "DELETE FROM video_topics")
+            for row in rows { try db.execute(sql: "INSERT OR REPLACE INTO video_topics VALUES (?, ?, ?)", arguments: [row.0, row.1, row.2]) }
+        }
+    }
+
+    // MARK: Smart
+
+    /// Notes who and what a watched video was, so Smart can offer more of it. Nothing is noted in
+    /// Incognito Mode, and nothing leaves the device.
+    func learn(from detail: VideoDetail, at date: Date = Date()) {
+        guard !PrivacySettings.isIncognito else { return }
+        var gains: [VideoInterest] = []
+        for person in detail.performers { gains.append(VideoInterest(kind: .person, name: person.name, payload: Self.payload(person), weight: 1.5)) }
+        if let uploader = detail.item.uploader, uploader.kind != .user, !detail.performers.contains(where: { $0.id == uploader.id }) {
+            gains.append(VideoInterest(kind: .person, name: uploader.name, payload: Self.payload(uploader), weight: 1))
+        }
+        for category in detail.categories.prefix(6) { gains.append(VideoInterest(kind: .category, name: category.name, payload: Self.payload(category), weight: 1)) }
+        for tag in detail.tags.prefix(8) { gains.append(VideoInterest(kind: .tag, name: tag, payload: nil, weight: 0.5)) }
+        guard !gains.isEmpty else { return }
+        // Older habits fade a little each time, so the list follows what is watched lately.
+        var byID = Dictionary(interests.map { ($0.id, VideoInterest(kind: $0.kind, name: $0.name, payload: $0.payload, weight: $0.weight * 0.97)) }, uniquingKeysWith: { first, _ in first })
+        for gain in gains {
+            var entry = byID[gain.id] ?? VideoInterest(kind: gain.kind, name: gain.name, payload: gain.payload, weight: 0)
+            entry.weight += gain.weight
+            if gain.payload != nil { entry.payload = gain.payload }
+            byID[gain.id] = entry
+        }
+        interests = Array(byID.values.sorted { $0.weight == $1.weight ? $0.id < $1.id : $0.weight > $1.weight }.prefix(200))
+        let rows = interests
+        write { db in
+            try db.execute(sql: "DELETE FROM video_interests")
+            for row in rows {
+                try db.execute(sql: "INSERT OR REPLACE INTO video_interests VALUES (?, ?, ?, ?, ?, ?)",
+                               arguments: [row.id, row.kind.rawValue, row.name, row.payload, row.weight, date.timeIntervalSince1970])
+            }
+        }
+    }
+
+    func remove(_ interest: VideoInterest) {
+        interests.removeAll { $0.id == interest.id }
+        write { try $0.execute(sql: "DELETE FROM video_interests WHERE id = ?", arguments: [interest.id]) }
+    }
+
+    func clearInterests() {
+        interests = []
+        write { try $0.execute(sql: "DELETE FROM video_interests") }
+    }
+
+    // MARK: Pictures
+
+    /// A kept picture is let go once nothing in the library shows the video any more.
+    private func releasePicture(_ item: VideoItem) {
+        guard !savedIDs.contains(item.id), watchByID[item.id] == nil, !queue.contains(where: { $0.id == item.id }) else { return }
+        VideoThumbnailCache.shared.release(item)
+    }
+}

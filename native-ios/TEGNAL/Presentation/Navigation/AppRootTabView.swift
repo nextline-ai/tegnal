@@ -36,10 +36,15 @@ public struct AppRootTabView: View {
             // The lab's records live in the image database and travel with it.
             LabStore.shared.attach(env.booru.database)
             LabGoods.shared.attach(env.booru)
+            // Video mode's library lives there too.
+            VideoStore.shared.attach(env.booru.database)
+            #if DEBUG
+            VideoUITestSupport.seedIfAsked(VideoStore.shared)
+            #endif
             setupApp()
         }
         // A sync or a restored backup may have brought lab records from another device.
-        .onChange(of: env.booru.revision) { LabStore.shared.reload() }
+        .onChange(of: env.booru.revision) { LabStore.shared.reload(); VideoStore.shared.reload() }
         .modifier(BackupReminderModifier())
         .onChange(of: studying) { _, studying in stage.follow(studying: studying) }
         // Filling in saved works is the library's work; it waits until the library has been opened.
@@ -52,7 +57,8 @@ public struct AppRootTabView: View {
     private var library: some View {
         RetainedModeContainer(mode: env.mode,
             manga: AnyView(mangaTabs.environment(\.displayedAppMode, .manga).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()),
-            booru: AnyView(BooruRootView(selectedTab: $selectedTab).environment(\.displayedAppMode, .booru).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()))
+            booru: AnyView(BooruRootView(selectedTab: $selectedTab).environment(\.displayedAppMode, .booru).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()),
+            video: AnyView(VideoRootView(selectedTab: $selectedTab).environment(\.displayedAppMode, .video).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .clearTopScrollEdge()
@@ -162,13 +168,14 @@ private struct RetainedModeContainer: UIViewControllerRepresentable {
     let mode: AppMode
     let manga: AnyView
     let booru: AnyView
+    var video = AnyView(EmptyView())
     func makeUIViewController(context: Context) -> RetainedModeController { RetainedModeController() }
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: RetainedModeController, context: Context) -> CGSize? {
         guard let width = proposal.width, let height = proposal.height else { return nil }
         return CGSize(width: width, height: height)
     }
     func updateUIViewController(_ controller: RetainedModeController, context: Context) {
-        controller.update(mode: mode, manga: manga, booru: booru)
+        controller.update(mode: mode, manga: manga, booru: booru, video: video)
     }
 }
 
@@ -185,6 +192,14 @@ final class RetainedModeController: UIViewController {
         let mode: AppMode
         let manga: AnyView
         let booru: AnyView
+        let video: AnyView
+        func root(for mode: AppMode) -> AnyView {
+            switch mode {
+            case .manga: return manga
+            case .booru: return booru
+            case .video: return video
+            }
+        }
     }
     private var pending: Request?
     private var updateScheduled = false
@@ -195,11 +210,11 @@ final class RetainedModeController: UIViewController {
     deinit { transitionStartLink?.invalidate() }
     override var childForStatusBarHidden: UIViewController? { hosts[selected] }
     override var childForStatusBarStyle: UIViewController? { hosts[selected] }
-    func update(mode: AppMode, manga: AnyView, booru: AnyView) {
+    func update(mode: AppMode, manga: AnyView, booru: AnyView, video: AnyView = AnyView(EmptyView())) {
         // Representable updates run inside SwiftUI's parent transaction. Defer
         // child-host creation and containment until that transaction has finished.
         if pending == nil, selected == mode, hosts[mode]?.parent === self { return }
-        pending = Request(mode: mode, manga: manga, booru: booru)
+        pending = Request(mode: mode, manga: manga, booru: booru, video: video)
         guard !updateScheduled else { return }
         updateScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -234,6 +249,8 @@ final class RetainedModeController: UIViewController {
         transitionAnimator?.stopAnimation(true); transitionAnimator = nil; transitionID = nil
         transitionBody?.removeFromSuperview(); transitionBody = nil
         for (key, host) in hosts where key != mode { detach(host) }
+        // The library slides the way the switch's thumb moved.
+        let forward = mode.order > selected.order
         selected = mode
         let active: UIHostingController<AnyView>
         if let host = hosts[mode] {
@@ -242,7 +259,7 @@ final class RetainedModeController: UIViewController {
             // The roots own stable bindings and shared observable models. Their
             // own updates preserve navigation; replacing rootView here re-enters
             // nested TabView/NavigationStack rendering during a mode change.
-            let host = UIHostingController(rootView: mode == .manga ? request.manga : request.booru)
+            let host = UIHostingController(rootView: request.root(for: mode))
             hosts[mode] = host
             active = host
         }
@@ -290,7 +307,7 @@ final class RetainedModeController: UIViewController {
                 frames += 1
                 guard frames >= 2 else { return }
                 link.invalidate(); self.transitionStartLink = nil
-                self.startSlide(mode: mode, active: active, stage: stage, outgoing: snapshot,
+                self.startSlide(mode: mode, forward: forward, active: active, stage: stage, outgoing: snapshot,
                                 originalRegion: originalRegion, id: id)
             }
             let link = CADisplayLink(target: target, selector: #selector(ModeTransitionFrameTick.advance(_:)))
@@ -320,7 +337,7 @@ final class RetainedModeController: UIViewController {
         return panel
     }
 
-    private func startSlide(mode: AppMode, active: UIViewController, stage: UIView, outgoing: UIView,
+    private func startSlide(mode: AppMode, forward: Bool, active: UIViewController, stage: UIView, outgoing: UIView,
                             originalRegion: CGRect, id: UUID) {
         let region = originalRegion.intersection(view.bounds)
         let surface = bodySurface(in: active)
@@ -342,7 +359,7 @@ final class RetainedModeController: UIViewController {
         incoming.frame = incomingPanel.bounds
         incomingPanel.addSubview(incoming)
         stage.addSubview(outgoingPanel); stage.addSubview(incomingPanel)
-        let distance = region.width * (mode == .booru ? 1.0 : -1.0)
+        let distance = region.width * (forward ? 1.0 : -1.0)
         incomingPanel.transform = CGAffineTransform(translationX: distance, y: 0)
         let animation = UIViewPropertyAnimator(duration: AppModeSwitchTransition.seconds, curve: .easeInOut) {
             outgoingPanel.transform = CGAffineTransform(translationX: -distance, y: 0)
@@ -427,13 +444,18 @@ struct AppTabLayout<Saved: View, Explore: View, Collections: View, Settings: Vie
     let explore: Explore
     let collections: Collections
     let settings: Settings
+    /// A library whose Smart tab is not the taste engine's brings its own.
+    var smart: AnyView? = nil
     private var collectionsTitle: String { L10n.text("Tags") }
     private var collectionsIcon: String { "tag" }
     private var settingsTitle: String { L10n.text("Settings") }
     private var settingsIcon: String { "gearshape" }
     /// Safe Mode keeps Comics Mode to Safebooru's pools, so what comes from comics websites stays out of sight.
     private var hidesComics: Bool { mode == .manga && env.booruSafeMode }
-    private var insights: some View {
+    @ViewBuilder private var insights: some View {
+        if let smart { smart } else { tasteInsights }
+    }
+    private var tasteInsights: some View {
         NavigationStack {
             if hidesComics { SafeModeComicsPlaceholder { selection = .works }.appRootHeader("Smart") }
             else { TasteDashboard(mode: mode == .booru ? .booru : .comics, isRoot: true, explore: { selection = .works }).readingQueueClearance() }
@@ -444,7 +466,7 @@ struct AppTabLayout<Saved: View, Explore: View, Collections: View, Settings: Vie
             if env.coverQueueState.showsHeatBanner {
                 CoverFillHeatBanner(state: env.coverQueueState)
             }
-            if !hidesComics, let date = env.taste.pendingRecap(tasteMode) {
+            if !hidesComics, mode != .video, let date = env.taste.pendingRecap(tasteMode) {
                 TasteRecapBanner(mode: tasteMode, date: date, open: { showingRecap = true }, dismiss: { env.taste.dismissRecap(tasteMode) })
                     .environment(\.timeZone, TimeZone(identifier: env.taste.control.timeZone) ?? .gmt)
                     .fixedSize(horizontal: false, vertical: true)

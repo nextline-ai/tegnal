@@ -1,0 +1,606 @@
+import AVFoundation
+import AVKit
+import Network
+import Observation
+import UIKit
+
+/// Video mode's own choices, kept on this device.
+enum VideoPreferences {
+    enum Previews: String, CaseIterable, Identifiable {
+        case always, wifi, never
+        var id: String { rawValue }
+    }
+    private static var defaults: UserDefaults { ContentPreferences.defaults }
+
+    /// Videos start without sound until the person turns it on; the choice is then remembered.
+    static var muted: Bool {
+        get { defaults.object(forKey: "video.muted") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "video.muted") }
+    }
+    static var previews: Previews {
+        get { Previews(rawValue: defaults.string(forKey: "video.previews") ?? "") ?? .always }
+        set { defaults.set(newValue.rawValue, forKey: "video.previews") }
+    }
+    /// The tallest picture to play, or 0 to choose by the connection.
+    static var quality: Int {
+        get { defaults.integer(forKey: "video.quality") }
+        set { defaults.set(newValue, forKey: "video.quality") }
+    }
+    static var autoplaysNext: Bool {
+        get { defaults.object(forKey: "video.autoplayNext") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "video.autoplayNext") }
+    }
+    static var skipSeconds: Int {
+        get { let value = defaults.integer(forKey: "video.skip"); return value > 0 ? value : 10 }
+        set { defaults.set(newValue, forKey: "video.skip") }
+    }
+    /// Keeps playing in a small window when the app is left.
+    static var pictureInPicture: Bool {
+        get { defaults.object(forKey: "video.pip") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "video.pip") }
+    }
+}
+
+/// The connection's kind, for choosing a picture size and whether previews play.
+final class VideoNetwork: @unchecked Sendable {
+    static let shared = VideoNetwork()
+    private let monitor = NWPathMonitor()
+    private let lock = NSLock()
+    private var expensive = false
+    private var constrained = false
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            self.lock.withLock { self.expensive = path.isExpensive; self.constrained = path.isConstrained }
+        }
+        monitor.start(queue: DispatchQueue(label: "work.nextline.tegnal.video.network", qos: .utility))
+    }
+    /// Mobile data or a personal hotspot.
+    var isExpensive: Bool { lock.withLock { expensive } }
+    /// Low Data Mode.
+    var isConstrained: Bool { lock.withLock { constrained } }
+}
+
+/// The moments of a video that are watched again the most, from the website's own counts.
+enum VideoHeat {
+    /// Where the peaks start, in seconds: the tops that stand clear of the video's usual level, at least `spacing` apart.
+    static func peaks(_ heat: [Double], interval: Int, spacing: Int = 30, limit: Int = 8) -> [Double] {
+        guard heat.count >= 6, interval > 0 else { return [] }
+        // A little smoothing, so one noisy stretch is not a peak.
+        let smooth = heat.indices.map { index -> Double in
+            let window = heat[max(0, index - 1)...min(heat.count - 1, index + 1)]
+            return window.reduce(0, +) / Double(window.count)
+        }
+        let mean = smooth.reduce(0, +) / Double(smooth.count)
+        let deviation = (smooth.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(smooth.count)).squareRoot()
+        let floor = mean + deviation * 0.5
+        var tops: [(index: Int, value: Double)] = []
+        for index in 2..<(smooth.count - 1) where smooth[index] >= floor && smooth[index] >= smooth[index - 1] && smooth[index] > smooth[index + 1] {
+            tops.append((index, smooth[index]))
+        }
+        var chosen: [Int] = []
+        for top in tops.sorted(by: { $0.value > $1.value }) where chosen.count < limit {
+            if chosen.allSatisfy({ abs($0 - top.index) * interval >= spacing }) { chosen.append(top.index) }
+        }
+        return chosen.sorted().map { Double($0 * interval) }
+    }
+}
+
+/// Where the playing video is. Kept apart from `VideoPlayback` so only the seek bar redraws four times a second.
+@MainActor @Observable
+final class VideoClock {
+    var time = 0.0
+    var duration = 0.0
+    var buffered = 0.0
+    var fraction: Double { duration > 0 ? min(1, max(0, time / duration)) : 0 }
+}
+
+/// The one video playing in video mode: what it is, how far along, and where on screen it is shown.
+/// It outlives the screens that show it, so a video carries on from the full player to the small one
+/// and to the system's floating window.
+@MainActor @Observable
+final class VideoPlayback: NSObject {
+    static let shared = VideoPlayback()
+
+    enum Phase: Equatable { case idle, loading, ready, failed(VideoError) }
+    /// `full` covers the screen, `mini` is the bar above the tabs.
+    enum Stage: Equatable { case hidden, full, mini }
+
+    @ObservationIgnored let player = AVPlayer()
+    let clock = VideoClock()
+    @ObservationIgnored private(set) lazy var surface = VideoSurfaceView(player: player)
+    @ObservationIgnored var source: any VideoProviding = TubeSiteClient.shared
+    @ObservationIgnored var store: VideoStore = .shared
+
+    private(set) var item: VideoItem?
+    private(set) var detail: VideoDetail?
+    private(set) var phase: Phase = .idle
+    var stage: Stage = .hidden
+    /// Whether the person wants it playing; it may still be waiting for data.
+    private(set) var isPlaying = false
+    private(set) var isBuffering = false
+    private(set) var ended = false
+    /// The height of the picture being played.
+    private(set) var height = 0
+    private(set) var isPictureInPicture = false
+    /// Where playback picked up from, for telling the person once.
+    private(set) var resumedFrom: Double?
+    /// Related videos fetched after the page's own.
+    private(set) var moreRelated: [VideoItem] = []
+    /// The videos played before this one in a row, for going back.
+    private(set) var trail: [VideoItem] = []
+    private(set) var peaks: [Double] = []
+    /// Whether a picture can be shown for any moment of the video, for the seek bar and the moment tiles.
+    private(set) var hasPreviews = false
+
+    var rate: Float = 1 { didSet { if isPlaying { player.rate = rate } } }
+    var isMuted = VideoPreferences.muted {
+        didSet { player.isMuted = isMuted; VideoPreferences.muted = isMuted; configureAudio() }
+    }
+    var loops = false
+    /// Fills the screen, cropping the picture's edges, instead of fitting all of it.
+    var fills = false { didSet { surface.fills = fills } }
+    /// While a finger moves the seek bar, the clock follows the finger, not the player.
+    @ObservationIgnored var isScrubbing = false
+
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var relatedTask: Task<Void, Never>?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var itemObservations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var lastRecorded = Date.distantPast
+    @ObservationIgnored private var retried = false
+    @ObservationIgnored private var pictureInPicture: AVPictureInPictureController?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    /// Draws stills out of the video's smallest plain file.
+    @ObservationIgnored private var frames: AVAssetImageGenerator?
+    @ObservationIgnored private var framesTask: Task<Void, Never>?
+    @ObservationIgnored private let frameCache: NSCache<NSNumber, UIImage> = {
+        let cache = NSCache<NSNumber, UIImage>()
+        cache.countLimit = 240
+        return cache
+    }()
+    /// One still stands for this many seconds.
+    private static let frameStep = 4.0
+    /// When playback stops by itself, if a sleep timer is set.
+    private(set) var sleepsAt: Date?
+
+    override init() {
+        super.init()
+        player.isMuted = isMuted
+        player.allowsExternalPlayback = true
+        player.automaticallyWaitsToMinimizeStalling = true
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.tick(time.seconds) }
+        }
+        observations = [
+            player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+                let status = player.timeControlStatus
+                Task { @MainActor in self?.isBuffering = status == .waitingToPlayAtSpecifiedRate }
+            }
+        ]
+    }
+
+    // MARK: What plays
+
+    /// The videos waiting after this one: the person's own list first, then what the website relates to it.
+    var related: [VideoItem] {
+        var seen: Set<String> = item.map { [$0.id] } ?? []
+        return ((detail?.related ?? []) + moreRelated).filter { seen.insert($0.id).inserted }
+    }
+
+    var upNext: VideoItem? {
+        store.queue.first { $0.id != item?.id } ?? related.first { store.watch(for: $0)?.finished != true }
+    }
+
+    /// The pictures the current video can be played at, tallest first.
+    var heights: [Int] {
+        Array(Set((detail?.streams ?? []).filter { $0.kind == .hls }.map(\.height))).sorted(by: >)
+    }
+
+    /// Chooses what to play: the tallest picture that fits the person's limit, or the connection's when there is none.
+    static func pick(_ streams: [VideoStream], limit: Int, expensive: Bool, constrained: Bool, lowPower: Bool) -> VideoStream? {
+        let playable = streams.filter { $0.kind == .hls }.sorted { $0.height > $1.height }
+        let candidates = playable.isEmpty ? streams.sorted { $0.height > $1.height } : playable
+        let ceiling = limit > 0 ? limit : constrained ? 240 : expensive ? 480 : lowPower ? 720 : 1080
+        return candidates.first { $0.height <= ceiling } ?? candidates.last
+    }
+
+    /// Plays a video in the full player. Opening the one already playing only brings the player back up.
+    func open(_ item: VideoItem, keepsTrail: Bool = false) {
+        if self.item?.id == item.id, phase != .idle {
+            stage = .full
+            if case .failed = phase { load(item, at: nil) }
+            return
+        }
+        recordProgress(force: true)
+        if !keepsTrail, let current = self.item {
+            trail.append(current)
+            if trail.count > 30 { trail.removeFirst() }
+        }
+        self.item = item
+        detail = nil
+        moreRelated = []
+        peaks = []
+        resetFrames()
+        ended = false
+        resumedFrom = nil
+        retried = false
+        clock.time = 0
+        clock.duration = Double(item.duration)
+        clock.buffered = 0
+        rate = 1
+        stage = .full
+        store.dequeue(item)
+        load(item, at: nil)
+    }
+
+    private func load(_ item: VideoItem, at position: Double?) {
+        loading?.cancel()
+        relatedTask?.cancel()
+        phase = .loading
+        isPlaying = true
+        player.replaceCurrentItem(with: nil)
+        loading = Task { [source] in
+            do {
+                var detail = try await source.detail(key: item.key)
+                guard !Task.isCancelled, self.item?.id == item.id else { return }
+                // The list's own picture stays: the page's one is another crop.
+                detail.item.thumbnailURL = item.thumbnailURL ?? detail.item.thumbnailURL
+                detail.item.previewURL = item.previewURL ?? detail.item.previewURL
+                self.item = detail.item
+                self.detail = detail
+                peaks = VideoHeat.peaks(detail.heat, interval: detail.heatInterval)
+                let from = position ?? store.resumePosition(for: detail.item)
+                if position == nil, from > 0 { resumedFrom = from }
+                try start(detail, at: from)
+                loadMoreRelated(detail)
+                prepareFrames(detail)
+            } catch is CancellationError {
+            } catch {
+                guard self.item?.id == item.id else { return }
+                fail(error)
+            }
+        }
+    }
+
+    private func fail(_ error: Error) {
+        isPlaying = false
+        phase = .failed(error as? VideoError ?? ((error as? URLError) != nil ? .blocked : .unreadable))
+    }
+
+    private func start(_ detail: VideoDetail, at position: Double) throws {
+        guard let stream = Self.pick(detail.streams, limit: VideoPreferences.quality, expensive: VideoNetwork.shared.isExpensive,
+                                     constrained: VideoNetwork.shared.isConstrained, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) else {
+            throw VideoError.unreadable
+        }
+        play(stream, at: position)
+    }
+
+    private func play(_ stream: VideoStream, at position: Double) {
+        height = stream.height
+        // The media hosts answer only a player that says which website it plays for.
+        let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.playbackHeaders])
+        let playerItem = AVPlayerItem(asset: asset)
+        playerItem.preferredForwardBufferDuration = 12
+        itemObservations = [
+            playerItem.observe(\.status, options: [.new]) { [weak self] observed, _ in
+                let status = observed.status
+                Task { @MainActor in self?.itemChanged(observed, status: status) }
+            }
+        ]
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: playerItem, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reachedEnd() }
+        }
+        player.replaceCurrentItem(with: playerItem)
+        if position > 1 {
+            clock.time = position
+            player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 1, preferredTimescale: 600))
+        }
+        configureAudio()
+        if isPlaying { player.playImmediately(atRate: rate) }
+        updatePictureInPicture()
+    }
+
+    private func itemChanged(_ playerItem: AVPlayerItem, status: AVPlayerItem.Status) {
+        guard player.currentItem === playerItem else { return }
+        switch status {
+        case .readyToPlay:
+            phase = .ready
+            retried = false
+            let duration = playerItem.duration.seconds
+            if duration.isFinite, duration > 0 { clock.duration = duration }
+        case .failed:
+            // A stream address lasts an hour or two. A page read again gives a new one, once.
+            guard !retried, let item else { fail(VideoError.blocked); return }
+            retried = true
+            let position = clock.time
+            Task {
+                await source.forget(key: item.key)
+                guard self.item?.id == item.id else { return }
+                load(item, at: position)
+            }
+        default: break
+        }
+    }
+
+    private func loadMoreRelated(_ detail: VideoDetail) {
+        relatedTask = Task { [source] in
+            guard let more = try? await source.related(detail), !Task.isCancelled, self.item?.id == detail.item.id else { return }
+            moreRelated = more
+        }
+    }
+
+    // MARK: Controls
+
+    func togglePlay() { isPlaying ? pause() : play() }
+
+    func play() {
+        guard item != nil else { return }
+        if ended { ended = false; seek(to: 0) }
+        isPlaying = true
+        configureAudio()
+        if phase == .ready { player.playImmediately(atRate: rate) }
+        updateIdleTimer()
+    }
+
+    func pause() {
+        isPlaying = false
+        player.pause()
+        recordProgress(force: true)
+        updateIdleTimer()
+    }
+
+    func seek(to seconds: Double, precise: Bool = true) {
+        let target = min(max(0, seconds), max(0, clock.duration - 0.5))
+        clock.time = target
+        if ended, target < clock.duration - 1 { ended = false }
+        let tolerance = precise ? CMTime.zero : CMTime(seconds: 2, preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
+    }
+
+    func skip(by seconds: Double) { seek(to: clock.time + seconds) }
+
+    /// The next most-watched moment after where the video is, or the first again after the last.
+    var nextPeak: Double? { peaks.first { $0 > clock.time + 4 } ?? peaks.first }
+
+    func jumpToNextPeak() {
+        guard let peak = nextPeak else { return }
+        // A few seconds early, so the moment is seen coming.
+        seek(to: max(0, peak - 3))
+        if !isPlaying { play() }
+    }
+
+    /// Plays the current video at another picture size, from the same moment. 0 chooses by the connection.
+    func setQuality(_ limit: Int) {
+        VideoPreferences.quality = limit
+        guard let detail, let stream = Self.pick(detail.streams, limit: limit, expensive: VideoNetwork.shared.isExpensive,
+                                                constrained: VideoNetwork.shared.isConstrained,
+                                                lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled), stream.height != height else { return }
+        phase = .loading
+        play(stream, at: clock.time)
+    }
+
+    func playNext() {
+        guard let next = upNext else { return }
+        open(next)
+    }
+
+    func playPrevious() {
+        guard let previous = trail.popLast() else { seek(to: 0); return }
+        open(previous, keepsTrail: true)
+    }
+
+    func retry() {
+        guard let item else { return }
+        retried = false
+        Task {
+            await source.forget(key: item.key)
+            load(item, at: clock.time > 1 ? clock.time : nil)
+        }
+    }
+
+    @ObservationIgnored private var learned: String?
+    func minimize() { if item != nil { stage = .mini } }
+
+    /// Stops the video and puts the player away.
+    func close() {
+        recordProgress(force: true)
+        loading?.cancel()
+        relatedTask?.cancel()
+        sleepTask?.cancel()
+        sleepsAt = nil
+        player.replaceCurrentItem(with: nil)
+        if pictureInPicture?.isPictureInPictureActive == true { pictureInPicture?.stopPictureInPicture() }
+        item = nil
+        detail = nil
+        resetFrames()
+        moreRelated = []
+        trail = []
+        peaks = []
+        phase = .idle
+        stage = .hidden
+        isPlaying = false
+        ended = false
+        updateIdleTimer()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Pauses after a while, for watching in bed. Nil turns the timer off.
+    func sleep(after minutes: Int?) {
+        sleepTask?.cancel()
+        guard let minutes else { sleepsAt = nil; return }
+        let fire = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepsAt = fire
+        sleepTask = Task {
+            try? await Task.sleep(for: .seconds(Double(minutes) * 60))
+            guard !Task.isCancelled else { return }
+            sleepsAt = nil
+            pause()
+        }
+    }
+
+    // MARK: Following the player
+
+    private func tick(_ seconds: Double) {
+        guard seconds.isFinite, phase == .ready else { return }
+        if !isScrubbing { clock.time = seconds }
+        if let range = player.currentItem?.loadedTimeRanges.first?.timeRangeValue {
+            let end = (range.start + range.duration).seconds
+            if end.isFinite { clock.buffered = end }
+        }
+        recordProgress(force: false)
+    }
+
+    private func reachedEnd() {
+        if loops {
+            player.seek(to: .zero)
+            player.playImmediately(atRate: rate)
+            return
+        }
+        ended = true
+        isPlaying = false
+        clock.time = clock.duration
+        recordProgress(force: true)
+        updateIdleTimer()
+    }
+
+    /// Notes where the video is, every few seconds and whenever it stops.
+    private func recordProgress(force: Bool) {
+        guard let item, phase == .ready, clock.duration > 0 else { return }
+        guard force || Date().timeIntervalSince(lastRecorded) >= 5 else { return }
+        lastRecorded = Date()
+        store.record(item, position: clock.time, duration: clock.duration)
+        // A video watched for a while, not one glanced at, tells Smart what the person likes.
+        if learned != item.id, let detail, detail.item.id == item.id, clock.time >= min(45, clock.duration * 0.25) {
+            learned = item.id
+            store.learn(from: detail)
+        }
+    }
+
+    private func configureAudio() {
+        guard item != nil else { return }
+        let session = AVAudioSession.sharedInstance()
+        // Without sound, whatever the person is listening to keeps playing.
+        try? session.setCategory(.playback, mode: .moviePlayback, options: isMuted ? [.mixWithOthers] : [])
+        try? session.setActive(true)
+    }
+
+    private func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = isPlaying && stage != .hidden
+    }
+
+    /// The app left the front, or video mode was left for another mode.
+    func leftScreen() {
+        guard !isPictureInPicture else { return }
+        if isPlaying { pause() }
+    }
+
+    // MARK: Picture in Picture
+
+    var canPictureInPicture: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+
+    private func updatePictureInPicture() {
+        guard canPictureInPicture else { return }
+        if pictureInPicture == nil {
+            pictureInPicture = AVPictureInPictureController(playerLayer: surface.playerLayer)
+            pictureInPicture?.delegate = self
+        }
+        pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = VideoPreferences.pictureInPicture
+    }
+
+    func togglePictureInPicture() {
+        updatePictureInPicture()
+        guard let pictureInPicture else { return }
+        if pictureInPicture.isPictureInPictureActive { pictureInPicture.stopPictureInPicture() }
+        else { pictureInPicture.startPictureInPicture() }
+    }
+
+    // MARK: Stills
+
+    private func resetFrames() {
+        framesTask?.cancel()
+        frames?.cancelAllCGImageGeneration()
+        frames = nil
+        frameCache.removeAllObjects()
+        hasPreviews = false
+    }
+
+    /// Finds where stills of this video can come from. The website's own sheets of small pictures exist for
+    /// older videos only, so stills are drawn from the video's smallest plain file, which every video has;
+    /// the sheets are the fallback.
+    private func prepareFrames(_ detail: VideoDetail) {
+        framesTask = Task { [source] in
+            let files = (try? await source.files(detail)) ?? []
+            guard !Task.isCancelled, self.item?.id == detail.item.id else { return }
+            if let smallest = files.min(by: { $0.height < $1.height }) {
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: smallest.url, options: ["AVURLAssetHTTPHeaderFieldsKey": source.playbackHeaders]))
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 384, height: 384)
+                // Any frame near the moment will do, which lets it take the nearest one it can decode at once.
+                generator.requestedTimeToleranceBefore = CMTime(seconds: Self.frameStep, preferredTimescale: 600)
+                generator.requestedTimeToleranceAfter = CMTime(seconds: Self.frameStep, preferredTimescale: 600)
+                frames = generator
+            }
+            let works = await previewTile(at: min(30, clock.duration / 2)) != nil
+            guard !Task.isCancelled, self.item?.id == detail.item.id else { return }
+            if works { hasPreviews = true; return }
+            frames = nil
+            let sheet = await previewTile(at: 0)
+            guard !Task.isCancelled, self.item?.id == detail.item.id else { return }
+            hasPreviews = sheet != nil
+        }
+    }
+
+    /// A still of the video at a moment, for the seek bar and the moment tiles.
+    func previewTile(at seconds: Double) async -> UIImage? {
+        guard seconds.isFinite else { return nil }
+        if let frames {
+            let slot = (max(0, seconds) / Self.frameStep).rounded(.down)
+            if let cached = frameCache.object(forKey: NSNumber(value: slot)) { return cached }
+            guard let made = try? await frames.image(at: CMTime(seconds: slot * Self.frameStep, preferredTimescale: 600)) else { return nil }
+            let image = UIImage(cgImage: made.image)
+            frameCache.setObject(image, forKey: NSNumber(value: slot))
+            return image
+        }
+        guard let (sheet, rect) = detail?.storyboard?.tile(at: seconds),
+              let image = await VideoThumbnailCache.shared.image(url: sheet), let source = image.cgImage,
+              let tile = source.cropping(to: rect.applying(CGAffineTransform(scaleX: image.scale, y: image.scale))) else { return nil }
+        return UIImage(cgImage: tile)
+    }
+}
+
+extension VideoPlayback: AVPictureInPictureControllerDelegate {
+    nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        Task { @MainActor in self.isPictureInPicture = true }
+    }
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        Task { @MainActor in self.isPictureInPicture = false }
+    }
+    nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
+                                                restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        Task { @MainActor in
+            if self.item != nil { self.stage = .full }
+            completionHandler(true)
+        }
+    }
+}
+
+/// The view the video is drawn in. One view for the whole app: the full player and the small one
+/// show the same view, so the picture never restarts when the player changes size.
+final class VideoSurfaceView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    var fills = false { didSet { playerLayer.videoGravity = fills ? .resizeAspectFill : .resizeAspect } }
+
+    init(player: AVPlayer) {
+        super.init(frame: .zero)
+        backgroundColor = .black
+        playerLayer.player = player
+        playerLayer.videoGravity = .resizeAspect
+        isUserInteractionEnabled = false
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}

@@ -1,0 +1,510 @@
+import SwiftUI
+
+/// A video as a row: picture on the left, words on the right. Used wherever many are listed tightly.
+struct VideoRow: View {
+    let item: VideoItem
+    var subtitle: String?
+    var playing = false
+    private var store: VideoStore { .shared }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Color.black
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay { VideoThumbnail(item: item) }
+                .overlay(alignment: .bottomTrailing) {
+                    if item.duration > 0 { VideoBadge(text: VideoFormat.duration(item.duration)).padding(5) }
+                }
+                .overlay {
+                    if playing {
+                        Color.black.opacity(0.5)
+                        Image(systemName: "waveform").font(.title3.weight(.bold)).foregroundStyle(VideoStyle.accent)
+                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                    }
+                }
+                .overlay(alignment: .bottom) { VideoWatchedBar(watch: store.watch(for: item)) }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 150)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.subheadline.weight(.medium)).foregroundStyle(playing ? VideoStyle.accent : .primary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                Text(subtitle ?? VideoText.byline(item)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct VideoSavedSearch: Identifiable, Hashable {
+    let query: String
+    var id: String { query }
+}
+
+/// Saved in video mode, laid out as the other libraries lay theirs out: a search of everything
+/// saved, then the folders as cards, with what was watched lately as the first of them. Videos left
+/// part-way sit above the folders, since carrying on with one is what a person most often comes for.
+struct VideoSavedView: View {
+    @State private var creating = false
+    @State private var newName = ""
+    @State private var renaming: VideoFolder?
+    @State private var showRename = false
+    @State private var renameDraft = ""
+    @State private var recoloring: VideoFolder?
+    @State private var deleting: VideoFolder?
+    @State private var reordering = false
+    @State private var searchText = ""
+    @State private var searchResults: VideoSavedSearch?
+    @SwiftUI.AppStorage("video.showsRecentInSaved", store: ContentPreferences.defaults) private var showsRecent = true
+    private var store: VideoStore { .shared }
+    private var folders: [VideoFolder] { store.shownFolders(unfiledName: L10n.text("Uncategorized")) }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                if !store.continuing.isEmpty { VideoContinueCard().padding(.horizontal, 16).padding(.top, 8) }
+                ArtworkGrid(mode: .video, kind: .folders) { _ in
+                    if showsRecent {
+                        NavigationLink(value: VideoRoute.history) {
+                            VideoFolderCard(title: L10n.text("Recent Videos"), color: RecentFolderStyle.color, items: store.history.prefix(4).map(\.item), count: store.history.count)
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .contextMenu { Button(L10n.text("Hide from Saved"), systemImage: "eye.slash") { showsRecent = false } }
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("video.recentFolder")
+                    }
+                    ForEach(folders) { folder in
+                        NavigationLink(value: VideoRoute.folder(folder)) {
+                            card(folder).contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .contextMenu { menu(for: folder) }
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("video.folder.\(folder.id)")
+                    }
+                }
+            }
+        }
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L10n.text("Search saved videos"))
+        .autocorrectionDisabled().textInputAutocapitalization(.never)
+        .onSubmit(of: .search) {
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !query.isEmpty { searchResults = VideoSavedSearch(query: query) }
+        }
+        .navigationDestination(item: $searchResults) { VideoFolderContentsView(kind: .search($0.query)) }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                AppToolbarActions {
+                    Button { creating = true } label: { Image(systemName: "folder.badge.plus").font(.system(size: 17, weight: .medium)) }
+                        .accessibilityLabel(L10n.text("Create Folder")).accessibilityIdentifier("video.createFolder")
+                }
+            }
+        }
+        .background {
+            FolderNameAlert(isPresented: $creating, name: $newName, identifier: "video.folderName") { store.addFolder($0) }.frame(width: 0, height: 0)
+            FolderNameAlert(isPresented: $showRename, name: $renameDraft, identifier: "folder.rename", title: "Rename Folder", actionTitle: "Save") { value in
+                if let renaming { store.rename(renaming, to: value) }
+            }.frame(width: 0, height: 0)
+        }
+        .appSheet(isPresented: $reordering) { VideoFolderOrderView() }
+        .appSheet(item: $recoloring) { folder in
+            FolderColorSheet(title: folder.name, color: folder.color) { store.recolor(folder, to: $0) } preview: { color in
+                card(folder.recolored(color))
+            }
+        }
+        .confirmationDialog(L10n.text("Delete Folder?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button(L10n.text("Delete"), role: .destructive) { if let deleting { store.remove(deleting) }; deleting = nil }
+        } message: { Text(L10n.text("Videos in this folder will move to Uncategorized.")) }
+        .videoMiniClearance()
+        .accessibilityIdentifier("video.library")
+    }
+
+    private func card(_ folder: VideoFolder) -> some View {
+        let saved = store.saved(in: folder.id)
+        return VideoFolderCard(title: folder.name, color: folder.color, items: saved.prefix(4).map(\.item), count: saved.count)
+    }
+
+    @ViewBuilder private func menu(for folder: VideoFolder) -> some View {
+        Button(L10n.text("Change Color"), systemImage: "paintpalette") { recoloring = folder }
+        if store.folders.count > 1 { Button(L10n.text("Reorder Folders"), systemImage: "arrow.up.arrow.down") { reordering = true } }
+        if !folder.isUnfiled {
+            Button(L10n.text("Rename Folder"), systemImage: "pencil") { renaming = folder; renameDraft = folder.name; showRename = true }
+            Button(L10n.text("Delete Folder"), systemImage: "trash", role: .destructive) { deleting = folder }
+        }
+    }
+}
+
+/// A folder of videos as the other libraries draw a folder: four pictures over its name and count, on its color.
+struct VideoFolderCard: View {
+    @Environment(\.artworkCellStyle) private var style
+    let title: String
+    let color: Int64
+    let items: [VideoItem]
+    let count: Int
+    var body: some View {
+        let text = FolderBentoFrame<EmptyView>.textColor(color)
+        FolderBentoFrame(color: color, title: title, count: count) { index in
+            text.opacity(0.12).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    if items.indices.contains(index) { VideoThumbnail(item: items[index]) }
+                    else { Image(systemName: "play.rectangle").font(.system(size: style.fontSize(20))).foregroundStyle(text.opacity(0.3)) }
+                }
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: style.radius(8), style: .continuous))
+        }
+    }
+}
+
+/// Videos left part-way, in a strip above the folders, drawn as Explore draws an artist's run of works.
+private struct VideoContinueCard: View {
+    private var store: VideoStore { .shared }
+    var body: some View {
+        let watches = Array(store.continuing.prefix(12))
+        VStack(alignment: .leading, spacing: 10) {
+            NavigationLink(value: VideoRoute.history) {
+                HStack(spacing: 10) {
+                    Image(systemName: "play.circle").font(.body.weight(.semibold)).foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.text("Continue Watching")).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Text(L10n.text("%@ videos", String(store.continuing.count))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).padding(.horizontal, 12)
+            .accessibilityElement(children: .combine)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(watches) { watch in
+                        VideoLibraryCell(item: watch.item, caption: L10n.text("%@ left", VideoFormat.duration(Int(max(0, watch.duration - watch.position)))), showsSaved: true) {
+                            VideoItemMenu(item: watch.item, openUploader: { VideoRouter.shared.open($0) })
+                            Button(role: .destructive) { store.forget(watch.item) } label: { Label(L10n.text("Remove from History"), systemImage: "clock.badge.xmark") }
+                        }
+                        .frame(width: 200)
+                    }
+                }.padding(.horizontal, 12)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityIdentifier("video.continue")
+    }
+}
+
+/// A folder's videos, what was watched lately, or a search of everything saved: the same screen
+/// the other libraries show for a folder, with its search field, Select and the grid.
+struct VideoFolderContentsView: View {
+    enum Kind: Hashable { case folder(VideoFolder), history, search(String) }
+    let kind: Kind
+    @State private var query = ""
+    @State private var queryLoaded = false
+    @State private var selecting = false
+    @State private var selection = Set<String>()
+    @State private var confirmingDelete = false
+    @State private var isSearchBarVisible = true
+    @State private var searchScroll = ScrollSearchVisibility()
+    @FocusState private var searchFocused: Bool
+    private var store: VideoStore { .shared }
+
+    private var isHistory: Bool { kind == .history }
+    private var folder: VideoFolder? { if case .folder(let folder) = kind { return folder }; return nil }
+    private struct Entry: Identifiable { let item: VideoItem; let caption: String?; var id: String { item.id } }
+    private var entries: [Entry] {
+        if isHistory {
+            let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+            return store.history.filter { watch in
+                let hay = (watch.item.title + " " + (watch.item.uploader?.name ?? "")).lowercased()
+                return words.allSatisfy { hay.contains($0) }
+            }.map { watch in
+                Entry(item: watch.item, caption: [watch.watchedAt.formatted(.relative(presentation: .named).locale(Locale(identifier: L10n.language))), watch.item.uploader?.name]
+                    .compactMap { $0 }.joined(separator: " · "))
+            }
+        }
+        return store.saved(in: folder?.id, matching: query).map { Entry(item: $0.item, caption: nil) }
+    }
+    private var title: String {
+        switch kind {
+        case .folder(let folder): store.folders.first { $0.id == folder.id }?.name ?? folder.name
+        case .history: L10n.text("Recent Videos")
+        case .search: L10n.text("Saved")
+        }
+    }
+
+    var body: some View {
+        let entries = entries
+        ScrollViewReader { proxy in
+            ZStack(alignment: .top) {
+                ScrollView {
+                    Group {
+                        if entries.isEmpty, !query.isEmpty {
+                            ContentUnavailableView.search(text: query).padding(.top, 48)
+                        } else if entries.isEmpty, isHistory {
+                            ContentUnavailableView(L10n.text("No Recent Videos"), systemImage: "clock", description: Text(L10n.text("Videos you watch are listed here. Nothing is recorded in Incognito Mode."))).padding(.top, 48)
+                        } else if entries.isEmpty {
+                            ContentUnavailableView(L10n.text("No Videos"), systemImage: "bookmark", description: Text(L10n.text("Hold a video to save it, or choose Save to Folder from its menu."))).padding(.top, 48)
+                        } else {
+                            ArtworkGrid(mode: .video) { _ in
+                                ForEach(entries) { entry in
+                                    VideoLibraryCell(item: entry.item, caption: entry.caption, selection: selecting ? $selection : nil, showsSaved: isHistory) {
+                                        VideoItemMenu(item: entry.item, openUploader: { VideoRouter.shared.open($0) })
+                                        if isHistory {
+                                            Button(role: .destructive) { store.forget(entry.item) } label: { Label(L10n.text("Remove from History"), systemImage: "clock.badge.xmark") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }.padding(.top, 56)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .trackScrollGeometry { oldY, newY in
+                    if let visible = searchScroll.update(oldY: oldY, newY: newY, focused: searchFocused) { isSearchBarVisible = visible }
+                }
+                ScrollSearchBar(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch")
+                    .offset(y: isSearchBarVisible ? 0 : -60).opacity(isSearchBarVisible ? 1 : 0)
+                    .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
+            }
+            .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
+            .onChange(of: searchFocused) { _, focused in if focused { isSearchBarVisible = true } }
+            .onAppear {
+                guard !queryLoaded else { return }
+                queryLoaded = true
+                if case .search(let text) = kind { query = text }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 2) {
+                        if selecting {
+                            Button { selection = Set(entries.map(\.id)) } label: { Image(systemName: "checkmark.circle.fill") }.accessibilityLabel(L10n.text("Select All"))
+                            if !isHistory {
+                                Menu {
+                                    ForEach(store.shownFolders(unfiledName: L10n.text("Uncategorized"))) { target in
+                                        Button(target.name) { store.move(chosen(entries), to: target.id); selection.removeAll(); selecting = false }
+                                    }
+                                } label: { Image(systemName: "folder") }.disabled(selection.isEmpty).accessibilityLabel(L10n.text("Move to Another Folder"))
+                            }
+                            Button(role: .destructive) { confirmingDelete = true } label: { Image(systemName: "trash") }
+                                .disabled(selection.isEmpty).accessibilityLabel(L10n.text("Delete")).accessibilityIdentifier("video.deleteSelected")
+                        } else {
+                            Menu {
+                                Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { if let first = entries.first { proxy.scrollTo(first.id, anchor: .top) } }
+                                Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { if let last = entries.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                            } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(entries.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
+                        }
+                        Button { selecting.toggle(); selection.removeAll() } label: { Image(systemName: selecting ? "xmark" : "checkmark.circle") }
+                            .disabled(entries.isEmpty && !selecting)
+                            .accessibilityLabel(L10n.text(selecting ? "Done" : "Select")).accessibilityIdentifier("video.select")
+                    }
+                }
+            }
+            .alert(L10n.text("Delete Selected Items?"), isPresented: $confirmingDelete) {
+                Button(L10n.text("Delete"), role: .destructive) {
+                    let items = chosen(entries)
+                    if isHistory { for item in items { store.forget(item) } } else { store.unsave(items) }
+                    selection.removeAll(); selecting = false
+                }
+                Button(L10n.text("Cancel"), role: .cancel) {}
+            } message: {
+                Text(isHistory ? L10n.text("They leave Recent Videos, and the place you left each one is forgotten. Saved videos stay saved.")
+                     : L10n.text("%@ videos will be removed from Saved.", selection.count.formatted()))
+            }
+        }
+        .videoMiniClearance()
+        .accessibilityIdentifier("video.folderContents")
+    }
+
+    private func chosen(_ entries: [Entry]) -> [VideoItem] { entries.filter { selection.contains($0.id) }.map(\.item) }
+}
+
+/// The folder list a saved video is filed from, the same sheet the other libraries show.
+struct VideoFolderPicker: View {
+    let item: VideoItem
+    private var store: VideoStore { .shared }
+    var body: some View {
+        let current = store.folderID(of: item)
+        FolderPickerSheet(rows: store.shownFolders(unfiledName: L10n.text("Uncategorized")).map {
+            FolderPickerRow(id: $0.id, name: $0.name, color: $0.color, isCurrent: $0.id == current)
+        }, identifier: "video.pickFolder", pick: { row in
+            store.move(item, to: row.id)
+            VideoActions.filed(item, in: VideoFolder(id: row.id, name: row.name, position: 0))
+        }, create: { _ in }, named: { name in
+            guard let folder = store.addFolder(name) else { return }
+            store.move(item, to: folder.id)
+            VideoActions.filed(item, in: folder)
+        })
+    }
+}
+
+/// Puts the folders in the person's own order.
+struct VideoFolderOrderView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var entries: [VideoFolder] = []
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(entries) { Text($0.name) }
+                    .onMove { from, to in entries.move(fromOffsets: from, toOffset: to) }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle(L10n.text("Reorder Folders")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Save")) { VideoStore.shared.reorderFolders(entries.map(\.id)); dismiss() } }
+            }
+            .onAppear { entries = VideoStore.shared.folders }
+        }
+    }
+}
+
+/// The whole of Up Next, as comics mode lists its own: reorder, swipe away, save, or tap a video to play it.
+struct VideoQueueView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmingClear = false
+    private var store: VideoStore { .shared }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.queue.isEmpty {
+                    ContentUnavailableView(L10n.text("video.upNextEmpty"), systemImage: "text.line.last.and.arrowtriangle.forward",
+                                           description: Text(L10n.text("video.upNextHint")))
+                } else {
+                    List {
+                        Section {
+                            ForEach(store.queue) { item in
+                                HStack(spacing: 8) {
+                                    Button {
+                                        store.dequeue(item)
+                                        dismiss()
+                                        VideoPlayback.shared.open(item)
+                                    } label: { row(item) }
+                                        .buttonStyle(.plain)
+                                        .accessibilityIdentifier("video.queue.item.\(item.key)")
+                                    saveButton(item)
+                                }
+                            }
+                            .onMove { store.moveQueue(from: $0, to: $1) }
+                            .onDelete { offsets in for item in offsets.map({ store.queue[$0] }) { store.dequeue(item) } }
+                        } footer: {
+                            Text(L10n.text("video.upNextFooter"))
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                }
+            }
+            .navigationTitle(L10n.text("video.upNext"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button(L10n.text("Done")) { dismiss() } }
+                if !store.queue.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(L10n.text("Delete All"), role: .destructive) { confirmingClear = true }
+                            .tint(.red)
+                            .accessibilityIdentifier("video.queue.deleteAll")
+                    }
+                }
+            }
+            .confirmationDialog(L10n.text("Delete All"), isPresented: $confirmingClear, titleVisibility: .hidden) {
+                Button(L10n.text("Delete All"), role: .destructive) { store.clearQueue() }
+            }
+        }
+        .accessibilityIdentifier("video.queue")
+    }
+
+    private func row(_ item: VideoItem) -> some View {
+        HStack(spacing: 12) {
+            Color.black.frame(width: 82, height: 46).overlay { VideoThumbnail(item: item) }
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).font(.body.weight(.medium)).lineLimit(2)
+                let byline = [item.uploader?.name, item.duration > 0 ? VideoFormat.duration(item.duration) : nil].compactMap { $0 }.joined(separator: " · ")
+                if !byline.isEmpty { Text(byline).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// Saves the video or takes it out of the library, as holding it does in a list.
+    private func saveButton(_ item: VideoItem) -> some View {
+        let saved = store.isSaved(item)
+        return Button { store.toggleSaved(item); UISelectionFeedbackGenerator().selectionChanged() } label: {
+            Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(saved ? Color.yellow : Color.secondary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 40, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(L10n.text(saved ? "Remove from Saved" : "Save"))
+        .accessibilityIdentifier("video.queue.save.\(item.key)")
+    }
+}
+
+/// Video mode's own settings.
+struct VideoSettingsView: View {
+    @SwiftUI.AppStorage("video.previews", store: ContentPreferences.defaults) private var previews = VideoPreferences.Previews.always.rawValue
+    @SwiftUI.AppStorage("video.quality", store: ContentPreferences.defaults) private var quality = 0
+    @SwiftUI.AppStorage("video.autoplayNext", store: ContentPreferences.defaults) private var autoplaysNext = true
+    @SwiftUI.AppStorage("video.skip", store: ContentPreferences.defaults) private var skip = 10
+    @SwiftUI.AppStorage("video.pip", store: ContentPreferences.defaults) private var pictureInPicture = true
+    @SwiftUI.AppStorage(VideoCardAction.doubleTapKey, store: ContentPreferences.defaults) private var doubleTap = VideoCardAction.upNext.rawValue
+    @SwiftUI.AppStorage(VideoCardAction.holdKey, store: ContentPreferences.defaults) private var hold = VideoCardAction.save.rawValue
+    @SwiftUI.AppStorage("video.showsRecentInSaved", store: ContentPreferences.defaults) private var showsRecent = true
+    @State private var muted = VideoPlayback.shared.isMuted
+    @State private var cleared = false
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(L10n.text("Start Without Sound"), isOn: $muted)
+                    .onChange(of: muted) { _, value in VideoPlayback.shared.isMuted = value }
+                Picker(L10n.text("Picture Quality"), selection: $quality) {
+                    Text(L10n.text("Automatic")).tag(0)
+                    ForEach([1080, 720, 480, 240], id: \.self) { Text(verbatim: "\($0)p").tag($0) }
+                }
+                Picker(L10n.text("Double-Tap Skips"), selection: $skip) {
+                    ForEach([5, 10, 15, 30], id: \.self) { Text(L10n.text("%@ seconds", String($0))).tag($0) }
+                }
+                Toggle(L10n.text("Play the Next Video"), isOn: $autoplaysNext)
+                Toggle(L10n.text("Picture in Picture"), isOn: $pictureInPicture)
+            } header: { Text(L10n.text("Playback")) } footer: {
+                Text(L10n.text("Automatic chooses a smaller picture on mobile data and in Low Data Mode. Picture in Picture keeps a video playing in a small window when you leave the app."))
+            }
+            Section {
+                Picker(L10n.text("Preview Clips"), selection: $previews) {
+                    Text(L10n.text("video.always")).tag(VideoPreferences.Previews.always.rawValue)
+                    Text(L10n.text("Wi-Fi Only")).tag(VideoPreferences.Previews.wifi.rawValue)
+                    Text(L10n.text("Never")).tag(VideoPreferences.Previews.never.rawValue)
+                }
+                Toggle(L10n.text("Show Recent Videos in Saved"), isOn: $showsRecent)
+            } header: { Text(L10n.text("Lists")) } footer: {
+                Text(L10n.text("A preview clip plays, without sound, in the card resting in the middle of the screen. Columns and spacing are set in Settings > Appearance."))
+            }
+            Section {
+                Picker(L10n.text("Double Tap"), selection: $doubleTap) {
+                    ForEach(VideoCardAction.doubleTapChoices) { Text($0.title).tag($0.rawValue) }
+                }
+                Picker(L10n.text("Touch and Hold"), selection: $hold) {
+                    ForEach(VideoCardAction.holdChoices) { Text($0.title).tag($0.rawValue) }
+                }
+            } header: { Text(L10n.text("Thumbnail Gestures")) } footer: {
+                Text(L10n.text("A tap plays the video. With No Action for a double tap, a tap plays at once."))
+            }
+            Section {
+                Button(cleared ? L10n.text("Cleared") : L10n.text("Clear Picture Cache")) {
+                    Task { await VideoThumbnailCache.shared.clear(); cleared = true }
+                }.disabled(cleared)
+            } footer: {
+                Text(L10n.text("Pictures of videos in your library are kept."))
+            }
+        }
+        .navigationTitle(L10n.text("Video Playback"))
+        .navigationBarTitleDisplayMode(.inline)
+        .videoMiniClearance()
+        .accessibilityIdentifier("video.settings")
+    }
+}

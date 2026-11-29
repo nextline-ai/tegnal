@@ -3,7 +3,7 @@ import SwiftUI
 
 enum ContentUITestSupport {
     static var unitTestsEnabled: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil }
-    static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--native-content-ui-test") || BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled }
+    static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("--native-content-ui-test") || BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled || VideoUITestSupport.enabled }
     static let source = FixtureContentSource()
     static var libraryJumpTest: Bool { enabled && ProcessInfo.processInfo.arguments.contains("--library-jump-test") }
     static var categoryLibraryTest: Bool { enabled && ProcessInfo.processInfo.arguments.contains("--category-library-test") }
@@ -33,7 +33,7 @@ enum ContentUITestSupport {
         if !ProcessInfo.processInfo.arguments.contains("--onboarding-test") && !ProcessInfo.processInfo.arguments.contains("--comics-setup-test") {
             _ = env.verifySite(input: "comics.example")
         }
-        if !BooruUITestSupport.enabled && !BooruUITestSupport.liveEnabled { env.mode = .manga }
+        if !BooruUITestSupport.enabled && !BooruUITestSupport.liveEnabled { env.mode = VideoUITestSupport.enabled ? .video : .manga }
         if BooruUITestSupport.enabled {
             ReaderPreferences.booruDefaults.set(!ProcessInfo.processInfo.arguments.contains("--reader-help-test"), forKey: "reader.helpHidden")
             env.mode = .booru
