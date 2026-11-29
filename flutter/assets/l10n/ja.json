@@ -3002,5 +3002,19 @@
  "First Page": "最初のページ",
  "This website doesn't number the pages of this list.": "このウェブサイトはこの一覧にページ番号を付けていません。",
  "Enter a page from 1 to %@.": "1から%@までのページを入力してください。",
- "Enter a page number.": "ページ番号を入力してください。"
+ "Enter a page number.": "ページ番号を入力してください。",
+ "On-Device AI Model": "オンデバイスAIモデル",
+ "Checking…": "確認中…",
+ "Available": "利用可能",
+ "Not Downloaded": "未ダウンロード",
+ "Not Supported": "非対応",
+ "AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.": "AI翻訳は、Android AICoreを通じてデバイス上で動作するGemini Nanoを使います。一部のスマートフォンにのみ搭載されており、ほかの機種はシステムアップデートで届くこともあります。Gemini Nanoがない場合、翻訳には標準のオンデバイス翻訳が使われます。",
+ "The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.": "オンデバイスAIモデルをダウンロードしています。準備ができるまで、AI翻訳には標準の翻訳が表示されます。",
+ "Gemini Nano downloads the first time you translate. Until it is ready, AI translation shows the standard translation.": "Gemini Nanoは最初に翻訳するときにダウンロードされます。準備ができるまで、AI翻訳には標準の翻訳が表示されます。",
+ "This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it.": "このデバイスは、AI翻訳に必要なオンデバイスAIモデルGemini Nanoに対応していないか、まだ受け取っていません。翻訳には標準のオンデバイス翻訳が使われ、背景の設定はそれに適用されます。",
+ "Gestures in the Viewer": "ビューアのジェスチャー",
+ "Two-Finger Tap": "2本指でタップ",
+ "Zoom In or Out": "拡大/縮小",
+ "Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. TalkBack offers each action in the image’s actions.": "ビューアの画像に適用されます。左右のタップ、スワイプ、ピンチ、下に引いて閉じる操作はそのままです。ダブルタップに操作を割り当てると、シングルタップは2回目のタップを少し待ちます。「操作なし」にするとすぐに反応します。動画では2本指タップでクイックメニューが開き、ダブルタップはプレーヤーが使います。TalkBackでは各操作を画像のアクションから使えます。",
+ "Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. TalkBack offers each action in the page’s actions.": "ビューアのページに、すべての読み方と方向で適用されます。左右のタップ、スワイプ、ピンチ、下に引いて閉じる操作はそのままです。ダブルタップに操作を割り当てると、シングルタップは2回目のタップを少し待ちます。「操作なし」にするとすぐに反応します。TalkBackでは各操作をページのアクションから使えます。"
 }
