@@ -70,7 +70,38 @@ actor VideoThumbnailCache {
         let sharp = Self.sharp(url)
         if let image = await image(key: item.id, url: sharp) { return image }
         // Some picture hosts sign the size too and refuse another; the size the list gave still loads.
-        return sharp == url ? nil : await image(key: item.id, url: url)
+        if sharp != url, let image = await image(key: item.id, url: url) { return image }
+        return await refreshed(item)
+    }
+
+    /// Asks for a video's picture address again. A library that came from iCloud or a backup holds
+    /// addresses signed on another day, which no longer answer; the video's own page has today's.
+    private var refresh: (@Sendable (VideoItem) async -> URL?)?
+    private var refreshTried: Set<String> = []
+    private var refreshQueue: Task<Void, Never>?
+    /// Pages read for pictures in one run of the app, so a large library never reads the website in bulk.
+    static let refreshLimit = 40
+
+    func setRefresh(_ refresh: (@Sendable (VideoItem) async -> URL?)?) { self.refresh = refresh }
+
+    private func refreshed(_ item: VideoItem) async -> UIImage? {
+        guard let refresh, item.thumbnailURL?.scheme != "fixture", refreshTried.count < Self.refreshLimit, refreshTried.insert(item.id).inserted else { return nil }
+        // One page at a time, each after the last.
+        let previous = refreshQueue
+        let work = Task<UIImage?, Never> {
+            await previous?.value
+            guard let url = await refresh(item) else { return nil }
+            if let image = await self.image(key: item.id, url: Self.sharp(url)) { return image }
+            return await self.image(key: item.id, url: url)
+        }
+        refreshQueue = Task { _ = await work.value }
+        let image = await work.value
+        if image != nil, let data = disk.read(item.id) {
+            // Kept for good, as a library video's picture is.
+            try? FileManager.default.createDirectory(at: keptDirectory, withIntermediateDirectories: true)
+            try? data.write(to: keptFile(item.id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        return image
     }
 
     func image(url: URL) async -> UIImage? {

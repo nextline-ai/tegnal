@@ -84,8 +84,19 @@ struct LibrarySyncAdapter {
         "booru.study_awards": ["id", "earned", "seen"],
         "booru.study_stats": ["name", "value"],
         // The AI lab's cards, 망작, purchases and state (see LabRecords.swift).
-        "booru.lab_records": ["key", "value", "text", "at"]
+        "booru.lab_records": ["key", "value", "text", "at"],
+        // Video mode: what is saved and where, what was watched and where it was left, Up Next, who is
+        // followed, searches and kept tags. What Smart learned stays on the device that learned it.
+        "booru.video_saved": ["id", "payload", "saved_at", "folder_id"],
+        "booru.video_folders": ["id", "name", "position", "color"],
+        "booru.video_history": ["id", "payload", "watched_at", "position", "duration"],
+        "booru.video_queue": ["id", "payload", "position"],
+        "booru.video_follows": ["id", "payload", "followed_at"],
+        "booru.video_searches": ["query", "used_at"],
+        "booru.video_topics": ["id", "payload", "position"],
+        "booru.video_settings": ["key", "value"]
     ]
+    static let videoTables = ["video_folders", "video_saved", "video_history", "video_queue", "video_follows", "video_searches", "video_topics", "video_settings"]
     /// Columns a peer that does not know the value yet sends empty: they fill in, never clear.
     static let keepsKnownValue: Set<String> = ["site", "page_count"]
 
@@ -255,9 +266,21 @@ struct LibrarySyncAdapter {
                 }
             }
             servers.removeAll()
-            for table in ["folders", "favorites", "history", "saved_tags", "settings", "challenges", "study_progress", "study_days", "study_lessons", "study_awards", "study_stats", "lab_records"] {
+            for table in ["folders", "favorites", "history", "saved_tags", "settings", "challenges", "study_progress", "study_days", "study_lessons", "study_awards", "study_stats", "lab_records"] + Self.videoTables {
                 for change in values where change.row.table == "booru." + table {
                     var row = change.row
+                    if table.hasPrefix("video_") {
+                        if change.deleted {
+                            // A folder gone leaves its videos saved, filed nowhere.
+                            if table == "video_folders", let id = row.values["id"]?.string {
+                                try db.execute(sql: "UPDATE video_saved SET folder_id = '' WHERE folder_id = ?", arguments: [id])
+                            }
+                            try Self.delete(row, db: db)
+                        } else if VideoStore.accepts(table: table, values: row.values) {
+                            try Self.upsert(row, db: db)
+                        }
+                        continue
+                    }
                     if table == "study_progress", !change.deleted {
                         guard let tag = row.values["tag"]?.string, !tag.isEmpty, tag.count <= 200,
                               let step = row.values["step"]?.integer, (0...Int64(StudyProgress.lastStep)).contains(step) else { continue }

@@ -3175,3 +3175,5 @@
 "video.releaseToUpNext" = "放すと「次に再生」に追加";
 "video.upNextHint" = "「探す」で動画を長押ししたまま、下に現れるエリアへドラッグするか、動画をダブルタップしてください。";
 "video.upNextFooter" = "リストから再生した動画はリストから外れます。長押しで並べ替え、スワイプで削除できます。";
+"Double-tap a video, or choose Add to Up Next from its menu." = "動画をダブルタップするか、メニューで「次に再生に追加」を選んでください。";
+"video.cast" = "出演";

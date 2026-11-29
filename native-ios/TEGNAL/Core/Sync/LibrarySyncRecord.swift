@@ -48,6 +48,9 @@ struct LibrarySyncRow: Codable, Equatable, Sendable {
         "booru.saved_tags": ["server_id", "name", "kind"], "booru.history": ["server_id", "query"],
         "booru.settings": ["key"], "booru.study_progress": ["tag"], "booru.study_days": ["day"],
         "booru.study_lessons": ["lesson"], "booru.study_awards": ["id"], "booru.study_stats": ["name"], "booru.lab_records": ["key"],
+        // Video mode's library lives in the image database (see VideoStore.swift).
+        "booru.video_saved": ["id"], "booru.video_folders": ["id"], "booru.video_history": ["id"], "booru.video_queue": ["id"],
+        "booru.video_follows": ["id"], "booru.video_searches": ["query"], "booru.video_topics": ["id"], "booru.video_settings": ["key"],
         "preferences.manga": ["key"], "preferences.booru": ["key"],
         "recent.works": ["id"], "recent.images": ["server_id", "post_id"]
     ]

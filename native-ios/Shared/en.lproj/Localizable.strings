@@ -3175,3 +3175,5 @@
 "video.releaseToUpNext" = "Release to Add to Up Next";
 "video.upNextHint" = "Hold a video in Explore and drag it down to the panel that appears, or double-tap it.";
 "video.upNextFooter" = "A video played from the list leaves it. Hold a row to reorder, or swipe to remove.";
+"Double-tap a video, or choose Add to Up Next from its menu." = "Double-tap a video, or choose Add to Up Next from its menu.";
+"video.cast" = "Cast";

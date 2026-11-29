@@ -478,11 +478,80 @@ final class VideoStore {
         write { try $0.execute(sql: "DELETE FROM video_interests") }
     }
 
+    /// Whether the library shows the video anywhere: saved, watched or waiting.
+    func holds(_ item: VideoItem) -> Bool {
+        savedIDs.contains(item.id) || watchByID[item.id] != nil || queue.contains { $0.id == item.id }
+    }
+
     // MARK: Pictures
 
     /// A kept picture is let go once nothing in the library shows the video any more.
     private func releasePicture(_ item: VideoItem) {
         guard !savedIDs.contains(item.id), watchByID[item.id] == nil, !queue.contains(where: { $0.id == item.id }) else { return }
         VideoThumbnailCache.shared.release(item)
+    }
+}
+
+// MARK: Sync and backup
+
+extension VideoStore {
+    /// Whether a row from another device, or from a backup, is one this library can hold.
+    nonisolated static func accepts(table: String, values: [String: SyncValue]) -> Bool {
+        func text(_ key: String, limit: Int = 200) -> String? {
+            guard let value = values[key]?.string, !value.isEmpty, value.count <= limit else { return nil }
+            return value
+        }
+        func decodes<T: Decodable>(_ type: T.Type) -> Bool {
+            guard let data = values["payload"]?.data, data.count <= 64 * 1024 else { return false }
+            return (try? JSONDecoder().decode(type, from: data)) != nil
+        }
+        func number(_ key: String) -> Double? {
+            switch values[key] {
+            case .real(let value)?: return value.isFinite ? value : nil
+            case .integer(let value)?: return Double(value)
+            default: return nil
+            }
+        }
+        switch table {
+        case "video_saved": return text("id") != nil && decodes(VideoItem.self) && number("saved_at") != nil && (values["folder_id"]?.string?.count ?? 0) <= 200
+        case "video_history": return text("id") != nil && decodes(VideoItem.self) && number("watched_at") != nil && (number("position") ?? -1) >= 0 && (number("duration") ?? 0) > 0
+        case "video_queue": return text("id") != nil && decodes(VideoItem.self) && number("position") != nil
+        case "video_follows": return text("id") != nil && decodes(VideoPerson.self) && number("followed_at") != nil
+        case "video_topics": return text("id") != nil && decodes(VideoTopic.self) && number("position") != nil
+        case "video_folders": return text("id") != nil && text("name") != nil && number("position") != nil && (0...0xFFFFFFFF).contains(values["color"]?.integer ?? -1)
+        case "video_searches": return text("query") != nil && number("used_at") != nil
+        case "video_settings": return text("key") == "unfiledColor" && text("value") != nil
+        default: return false
+        }
+    }
+
+    /// Video mode's part of a library backup: each table's rows as sync carries them.
+    nonisolated static func exportBackup(_ db: Database) throws -> [String: [[String: SyncValue]]]? {
+        var tables: [String: [[String: SyncValue]]] = [:]
+        for table in LibrarySyncAdapter.videoTables {
+            guard let columns = LibrarySyncAdapter.columns["booru." + table] else { continue }
+            let rows = try Row.fetchAll(db, sql: "SELECT \(columns.joined(separator: ",")) FROM \(table)").map { row in
+                Dictionary(uniqueKeysWithValues: columns.map { ($0, SyncValue(row[$0] as DatabaseValue)) })
+            }
+            if !rows.isEmpty { tables[table] = rows }
+        }
+        return tables.isEmpty ? nil : tables
+    }
+
+    /// Adds a backup's videos to the library. What is here stays; a video in both keeps the backup's
+    /// folder and the place it was left, as restoring a backup means going back to it.
+    nonisolated static func restoreBackup(_ tables: [String: [[String: SyncValue]]], db: Database) throws {
+        for table in LibrarySyncAdapter.videoTables {
+            guard let columns = LibrarySyncAdapter.columns["booru." + table], let keys = LibrarySyncRow.keys["booru." + table] else { continue }
+            for values in tables[table] ?? [] where accepts(table: table, values: values) {
+                let fields = columns.filter { values[$0] != nil }
+                guard keys.allSatisfy(fields.contains) else { continue }
+                let updates = fields.filter { !keys.contains($0) }.map { "\($0) = excluded.\($0)" }.joined(separator: ",")
+                try db.execute(sql: "INSERT INTO \(table) (\(fields.joined(separator: ","))) VALUES (\(fields.map { _ in "?" }.joined(separator: ","))) ON CONFLICT(\(keys.joined(separator: ","))) DO UPDATE SET \(updates)",
+                               arguments: StatementArguments(fields.map { values[$0]!.databaseValue }))
+            }
+        }
+        // A video filed in a folder the backup did not carry is filed nowhere.
+        try db.execute(sql: "UPDATE video_saved SET folder_id = '' WHERE folder_id != '' AND folder_id NOT IN (SELECT id FROM video_folders)")
     }
 }

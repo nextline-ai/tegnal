@@ -154,6 +154,95 @@ final class VideoTests: XCTestCase {
         XCTAssertFalse(carry.isOverDropZone, "Nothing is carried, so nothing is over the panel")
     }
 
+    // MARK: iCloud and backups
+
+    private func syncAdapter() throws -> LibrarySyncAdapter {
+        func defaults() -> UserDefaults { UserDefaults(suiteName: "video-sync-tests-" + UUID().uuidString)! }
+        return LibrarySyncAdapter(manga: try .inMemory(), booru: try BooruStore(), mangaDefaults: defaults(), booruDefaults: defaults())
+    }
+    private func exchange(_ a: LibrarySyncAdapter, _ b: LibrarySyncAdapter, _ la: inout LibrarySyncLedger, _ lb: inout LibrarySyncLedger) throws {
+        la.capture(try a.snapshot(), device: "A"); lb.capture(try b.snapshot(), device: "B")
+        la.merge(lb.changes); lb.merge(la.changes)
+        try a.apply(la.changes); try b.apply(lb.changes)
+        la.baseline = try a.snapshot(); lb.baseline = try b.snapshot()
+    }
+
+    func testVideoLibraryTravelsThroughICloudRows() throws {
+        let a = try syncAdapter(), b = try syncAdapter()
+        let first = VideoStore(database: a.booru.database)
+        let folder = try XCTUnwrap(first.addFolder("Trips"))
+        first.recolor(folder, to: FolderPalette.pink)
+        first.save(item("a"), folderID: folder.id); first.save(item("b"))
+        first.record(item("a"), position: 120, duration: 600)
+        first.enqueue(item("c"))
+        first.toggleFollow(VideoPerson(kind: .channel, slug: "harbor", name: "Harbor"))
+        first.toggle(VideoTopic(kind: .tag, name: "harbor"))
+        first.recordSearch("rooftop")
+        var detail = VideoDetail(item: item("a")); detail.tags = ["only-here"]
+        first.learn(from: detail)
+        var la = LibrarySyncLedger(), lb = LibrarySyncLedger()
+        try exchange(a, b, &la, &lb)
+
+        let second = VideoStore(database: b.booru.database)
+        XCTAssertEqual(second.folders.map(\.name), ["Trips"])
+        XCTAssertEqual(second.folders.first?.color, FolderPalette.pink)
+        XCTAssertEqual(second.saved(in: folder.id).map(\.item.key), ["a"])
+        XCTAssertEqual(Set(second.saved.map(\.item.key)), ["a", "b"])
+        XCTAssertEqual(second.resumePosition(for: item("a")), 117, "Where a video was left follows to the other device")
+        XCTAssertEqual(second.queue.map(\.key), ["c"])
+        XCTAssertEqual(second.follows.map(\.name), ["Harbor"])
+        XCTAssertEqual(second.topics(.tag).map(\.name), ["harbor"])
+        XCTAssertEqual(second.searches, ["rooftop"])
+        XCTAssertTrue(second.interests.isEmpty, "What Smart learned stays on the device that learned it")
+
+        // Removing a folder and a saved video on one device removes them on the other; the folder's video stays saved.
+        second.remove(folder); second.unsave(item("b"))
+        try exchange(a, b, &la, &lb)
+        let again = VideoStore(database: a.booru.database)
+        XCTAssertTrue(again.folders.isEmpty)
+        XCTAssertEqual(again.saved.map(\.item.key), ["a"])
+        XCTAssertEqual(again.saved.first?.folderID, "")
+        // Nothing left to say: a settled library makes no new changes.
+        let before = la.changes
+        la.capture(try a.snapshot(), device: "A")
+        XCTAssertEqual(la.changes, before)
+    }
+
+    func testSyncTurnsAwayRowsTheLibraryCannotHold() {
+        let payload = SyncValue.blob((try? JSONEncoder().encode(item("a"))) ?? Data())
+        XCTAssertTrue(VideoStore.accepts(table: "video_saved", values: ["id": .text("pornhub:a"), "payload": payload, "saved_at": .real(1), "folder_id": .text("")]))
+        XCTAssertFalse(VideoStore.accepts(table: "video_saved", values: ["id": .text("pornhub:a"), "payload": .blob(Data("not a video".utf8)), "saved_at": .real(1), "folder_id": .text("")]))
+        XCTAssertFalse(VideoStore.accepts(table: "video_saved", values: ["id": .text(""), "payload": payload, "saved_at": .real(1)]))
+        XCTAssertFalse(VideoStore.accepts(table: "video_history", values: ["id": .text("x"), "payload": payload, "watched_at": .real(1), "position": .real(5), "duration": .real(0)]))
+        XCTAssertFalse(VideoStore.accepts(table: "video_folders", values: ["id": .text("f"), "name": .text(""), "position": .integer(0), "color": .integer(1)]))
+        XCTAssertFalse(VideoStore.accepts(table: "video_settings", values: ["key": .text("anything"), "value": .text("1")]))
+        XCTAssertFalse(VideoStore.accepts(table: "video_interests", values: ["id": .text("x")]))
+    }
+
+    func testVideoLibraryIsInTheImageLibraryBackup() throws {
+        let source = try BooruStore()
+        let library = VideoStore(database: source.database)
+        let folder = try XCTUnwrap(library.addFolder("Trips"))
+        library.save(item("a"), folderID: folder.id)
+        library.record(item("b"), position: 90, duration: 300)
+        library.toggle(VideoTopic(kind: .category, name: "Scenery", ref: "7"))
+        let data = try source.exportBackup().encoded()
+        let backup = try BooruBackup.decode(data)
+        XCTAssertNotNil(backup.video)
+
+        let destination = try BooruStore()
+        let existing = VideoStore(database: destination.database)
+        existing.save(item("z"))
+        try destination.restoreBackup(backup)
+        try destination.restoreBackup(backup)
+        let restored = VideoStore(database: destination.database)
+        XCTAssertEqual(Set(restored.saved.map(\.item.key)), ["a", "z"], "What was here stays, and a second restore adds nothing twice")
+        XCTAssertEqual(restored.saved(in: folder.id).map(\.item.key), ["a"])
+        XCTAssertEqual(restored.resumePosition(for: item("b")), 87)
+        XCTAssertEqual(restored.topics(.category).first?.ref, "7")
+        XCTAssertNil(try BooruStore().exportBackup().video, "A library with no videos writes nothing for them")
+    }
+
     func testCardGesturesDefaultToComicsModes() {
         ContentPreferences.defaults.removeObject(forKey: VideoCardAction.doubleTapKey)
         ContentPreferences.defaults.removeObject(forKey: VideoCardAction.holdKey)
