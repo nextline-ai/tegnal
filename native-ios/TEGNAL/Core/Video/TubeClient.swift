@@ -1,16 +1,16 @@
 import Foundation
 
-/// Reads TubeSite's public pages. The website has no list interface of its own for apps, so lists and
-/// videos are read from the same pages a browser gets; `TubeSiteParser` turns them into models.
+/// Reads a tube website's public pages. The website has no list interface of its own for apps, so lists and
+/// videos are read from the same pages a browser gets; `TubeParser` turns them into models.
 /// Nothing is sent but page requests: no account, no votes, no viewing reports.
-actor TubeSiteClient: VideoProviding {
-    static let shared = TubeSiteClient()
+actor TubeClient: VideoProviding {
+    static let shared = TubeClient()
 
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     /// The desktop pages carry the most for each video, so that is the layout asked for.
     static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15"
-    nonisolated let playbackHeaders = ["Referer": "https://www.tubesite.com/", "Origin": "https://www.tubesite.com"]
+    nonisolated var playbackHeaders: [String: String] { TubeParser.playbackHeaders }
 
     private let transport: Transport
     /// The signed-in account's cookies, read for every request so signing in or out takes effect at once.
@@ -49,20 +49,20 @@ actor TubeSiteClient: VideoProviding {
     // MARK: Lists
 
     func feed(_ request: VideoFeedRequest, page: Int) async throws -> VideoPage {
-        let html = try await html(TubeSiteParser.feedURL(request, page: page))
-        return try TubeSiteParser.page(html, scope: request.scope)
+        let html = try await html(TubeParser.feedURL(request, page: page))
+        return try TubeParser.page(html, scope: request.scope)
     }
 
     func categories() async throws -> [VideoCategory] {
         if let categoryList, Date().timeIntervalSince(categoryList.at) < 24 * 3600 { return categoryList.value }
-        let value = try TubeSiteParser.categories(try await html(TubeSiteParser.categoriesURL))
+        let value = try TubeParser.categories(try await html(TubeParser.categoriesURL))
         categoryList = (value, Date())
         return value
     }
 
     func profile(_ person: VideoPerson) async throws -> VideoPerson {
-        let html = try await html(TubeSiteParser.feedURL(VideoFeedRequest(scope: .person(person)), page: 1))
-        return TubeSiteParser.profile(html, person: person)
+        let html = try await html(TubeParser.feedURL(VideoFeedRequest(scope: .person(person)), page: 1))
+        return TubeParser.profile(html, person: person)
     }
 
     // MARK: One video
@@ -70,7 +70,7 @@ actor TubeSiteClient: VideoProviding {
     func detail(key: String) async throws -> VideoDetail {
         if let cached = details[key], Date().timeIntervalSince(cached.at) < Self.detailLife { return cached.value }
         if let pending = pendingDetails[key] { return try await pending.value }
-        let task = Task { try TubeSiteParser.detail(try await self.html(TubeSiteParser.videoURL(key: key)), key: key) }
+        let task = Task { try TubeParser.detail(try await self.html(TubeParser.videoURL(key: key)), key: key) }
         pendingDetails[key] = task
         defer { pendingDetails[key] = nil }
         let value = try await task.value
@@ -91,12 +91,12 @@ actor TubeSiteClient: VideoProviding {
 
     func related(_ detail: VideoDetail) async throws -> [VideoItem] {
         guard let url = detail.relatedURL else { return [] }
-        return try TubeSiteParser.related(try await data(url, accept: "application/json"))
+        return try TubeParser.related(try await data(url, accept: "application/json"))
     }
 
     func files(_ detail: VideoDetail) async throws -> [VideoStream] {
         guard let url = detail.filesURL else { return [] }
-        return try TubeSiteParser.files(try await data(url, accept: "application/json"))
+        return try TubeParser.files(try await data(url, accept: "application/json"))
     }
 
     // MARK: Search help
@@ -105,17 +105,41 @@ actor TubeSiteClient: VideoProviding {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return VideoSuggestions() }
         for attempt in 0..<2 {
-            if searchToken == nil { _ = try await html(TubeSiteParser.base) }
+            if searchToken == nil { _ = try await html(TubeParser.base) }
             guard let token = searchToken else { throw VideoError.unreadable }
-            do { return try TubeSiteParser.suggestions(try await data(TubeSiteParser.suggestionsURL(text, token: token), accept: "application/json")) }
+            do { return try TubeParser.suggestions(try await data(TubeParser.suggestionsURL(text, token: token), accept: "application/json")) }
             catch VideoError.blocked where attempt == 0 { searchToken = nil } // The token is good for a while only.
         }
         throw VideoError.blocked
     }
 
     func trending() async throws -> [String] {
-        if trendingSearches.isEmpty { _ = try await html(TubeSiteParser.base) }
+        if trendingSearches.isEmpty { _ = try await html(TubeParser.base) }
         return trendingSearches
+    }
+
+    // MARK: The signed-in account
+
+    /// The account's name: what the sign-in page showed, or what the front page says once signed in.
+    func accountName() async throws -> String {
+        if let name = VideoAccount.name { return name }
+        guard VideoAccount.isSignedIn else { throw VideoError.membersOnly }
+        guard let name = TubeParser.accountName(try await html(TubeParser.base)) else { throw VideoError.unreadable }
+        VideoAccount.setName(name)
+        return name
+    }
+
+    /// One page of the videos the account marked as favorites on the website.
+    func accountFavorites(page: Int) async throws -> VideoPage {
+        let name = try await accountName()
+        let html = try await html(TubeParser.favoritesURL(account: name, page: page))
+        return try TubeParser.page(html, scope: .person(VideoPerson(kind: .user, slug: name, name: name)))
+    }
+
+    /// Everyone the account subscribes to.
+    func accountSubscriptions() async throws -> [VideoPerson] {
+        let name = try await accountName()
+        return TubeParser.subscriptions(try await html(TubeParser.subscriptionsURL(account: name)), account: name)
     }
 
     // MARK: Transport
@@ -124,15 +148,15 @@ actor TubeSiteClient: VideoProviding {
     private func html(_ url: URL) async throws -> String {
         for _ in 0..<4 {
             let html = String(decoding: try await data(url, accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"), as: UTF8.self)
-            if let cookie = TubeSiteParser.challengeCookie(html) {
+            if let cookie = TubeParser.challengeCookie(html) {
                 // The website sends a small sum for a browser to work out; its answer is a cookie.
                 cookies[cookie.name] = cookie.value
                 try await Task.sleep(for: challengeDelay)
                 continue
             }
-            if TubeSiteParser.isChallenge(html) { throw VideoError.blocked }
-            if let token = TubeSiteParser.searchToken(html) { searchToken = token }
-            let trending = TubeSiteParser.trending(html)
+            if TubeParser.isChallenge(html) { throw VideoError.blocked }
+            if let token = TubeParser.searchToken(html) { searchToken = token }
+            let trending = TubeParser.trending(html)
             if !trending.isEmpty { trendingSearches = trending }
             return html
         }

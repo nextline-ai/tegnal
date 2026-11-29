@@ -56,11 +56,13 @@ struct BooruServersView: View {
 enum ServerType: Hashable, Identifiable, Sendable {
     case comics
     case booru(BooruEngine)
+    case video(VideoEngine)
 
     var id: String {
         switch self {
         case .comics: return "comics"
         case .booru(let engine): return engine.rawValue
+        case .video(let engine): return "video." + engine.rawValue
         }
     }
 
@@ -68,6 +70,7 @@ enum ServerType: Hashable, Identifiable, Sendable {
         switch self {
         case .comics: return L10n.text("Comics Mode")
         case .booru(let engine): return engine.title
+        case .video: return L10n.text("Video Mode")
         }
     }
 
@@ -75,19 +78,31 @@ enum ServerType: Hashable, Identifiable, Sendable {
         switch self {
         case .comics: return AppMode.manga.icon
         case .booru: return "checkmark.circle"
+        case .video: return AppMode.video.icon
         }
     }
 
-    /// Image Mode only for the image engines the app supports; every other website is a comics
-    /// site. Comics Mode finds the site's protocol itself once it connects, including sites that
-    /// show first visitors a check, a sign-in page or nothing at all.
-    static func recognizing(_ html: String) -> Self {
-        if MangaUrls.isDocumentPage(html) || MangaUrls.isIndexedPage(html) || MangaUrls.isKeyedPage(html) { return .comics }
-        if let engine = BooruEngine.recognizing(html) { return .booru(engine) }
-        return .comics
+    var mode: AppMode {
+        switch self {
+        case .comics: return .manga
+        case .booru: return .booru
+        case .video: return .video
+        }
     }
 
-    @MainActor static func detect(at url: URL, loadHTML: (URL) async throws -> String = { try await ContentBrowserTransport.inspectWebsite(at: $0) }) async throws -> Self {
+    /// The kind of website a home page belongs to, by what the page is made of: a comics site, one
+    /// of the image engines, or a video site. Nil when it is none the app knows. Nothing is assumed:
+    /// a page that shows first visitors a check or a sign-in is not recognized, and its mode is then
+    /// chosen by hand.
+    static func recognizing(_ html: String) -> Self? {
+        if MangaUrls.isDocumentPage(html) || MangaUrls.isIndexedPage(html) || MangaUrls.isKeyedPage(html) { return .comics }
+        if let engine = BooruEngine.recognizing(html) { return .booru(engine) }
+        if let engine = VideoEngine.recognizing(html) { return .video(engine) }
+        return nil
+    }
+
+    /// Throws when the website could not be reached at all; returns nil when it answered with a page of no known kind.
+    @MainActor static func detect(at url: URL, loadHTML: (URL) async throws -> String = { try await ContentBrowserTransport.inspectWebsite(at: $0) }) async throws -> Self? {
         if let engine = BooruEngine.suggested(for: url) { return .booru(engine) }
         #if DEBUG
         if ContentUITestSupport.enabled { return recognizing(try await ContentUITestSupport.websiteHTML(for: url)) }
@@ -101,6 +116,7 @@ struct WebsiteModeGuide: View {
         VStack(alignment: .leading, spacing: 12) {
             mode(.manga, description: "Read multi-page works by their work number.", icon: AppMode.manga.icon)
             mode(.booru, description: "Browse individual images using tags.", icon: "photo")
+            mode(.video, description: "website.videoModeGuide", icon: AppMode.video.icon)
         }.accessibilityElement(children: .contain).accessibilityIdentifier("website.modeGuide")
     }
     private func mode(_ mode: AppMode, description: String, icon: String) -> some View {
@@ -127,7 +143,8 @@ struct WebsiteConnectionEditor: View {
     @State private var serverTypeChoice: ServerType?
     @State private var showOptions = false
     private enum Detection: Equatable {
-        case idle, checking(URL), recognized(URL, ServerType), failed(URL)
+        /// `unknown`: the website answered, with a page of no kind the app knows. `failed`: it could not be reached.
+        case idle, checking(URL), recognized(URL, ServerType), unknown(URL), failed(URL)
     }
     @State private var detection = Detection.idle
     @State private var detectionRetry = 0
@@ -135,14 +152,15 @@ struct WebsiteConnectionEditor: View {
         if case .failed(let url) = detection { return url == addressURL }
         return false
     }
+    private var isUnrecognized: Bool {
+        if case .unknown(let url) = detection { return url == addressURL }
+        return false
+    }
     private var addressURL: URL? { try? BooruServer.validatedURL(address) }
     private var allowsComics: Bool { server == nil }
 
     private var detectedServerType: ServerType? {
         if case .recognized(let url, let type) = detection, url == addressURL { return type }
-        // A home page this device couldn't load may still open through the comics connection,
-        // which reaches sites the inspecting browser can't; the image engines are named above.
-        if case .failed(let url) = detection, url == addressURL { return .comics }
         if let suggested = addressURL.flatMap(BooruEngine.suggested) {
             return .booru(suggested)
         }
@@ -155,7 +173,7 @@ struct WebsiteConnectionEditor: View {
 
     private var automaticTitle: String {
         guard let detectedServerType else { return L10n.text("Automatic") }
-        return L10n.text("Automatic") + " · " + L10n.text(detectedServerType == .comics ? "Comics Mode" : "Image Mode")
+        return L10n.text("Automatic") + " · " + detectedServerType.mode.title
     }
 
     private var isComics: Bool {
@@ -195,12 +213,21 @@ struct WebsiteConnectionEditor: View {
                     ForEach(BooruEngine.allCases) { engine in
                         Text(L10n.text("Image Mode") + " · " + engine.title).tag(Optional(ServerType.booru(engine)))
                     }
+                    if allowsComics {
+                        ForEach(VideoEngine.allCases) { engine in
+                            Text(L10n.text("Video Mode")).tag(Optional(ServerType.video(engine)))
+                        }
+                    }
                 }.accessibilityIdentifier("booru.serverEngine")
                 if case .checking(let url) = detection, url == addressURL, serverTypeChoice == nil {
                     ProgressView(L10n.text("Identifying website…")).accessibilityIdentifier("website.detecting")
-                } else if effectiveServerType == nil, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(L10n.text("Couldn’t identify this website. Check the connection or select its mode manually."))
-                        .font(.footnote).foregroundStyle(.secondary)
+                } else if serverTypeChoice == nil, needsConnectionHelp {
+                    // Not "unknown": the website never answered.
+                    Label(L10n.text("website.blocked"), systemImage: "wifi.exclamationmark")
+                        .font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("website.blocked")
+                } else if serverTypeChoice == nil, isUnrecognized {
+                    Label(L10n.text("website.unrecognized"), systemImage: "questionmark.circle")
+                        .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("website.unrecognized")
                 }
             } header: { Text(L10n.text("Connection")) }
             if needsConnectionHelp {
@@ -277,7 +304,7 @@ struct WebsiteConnectionEditor: View {
                     let type = try await ServerType.detect(at: url)
                     try Task.checkCancellation()
                     guard addressURL == url else { return }
-                    detection = .recognized(url, type)
+                    detection = type.map { .recognized(url, $0) } ?? .unknown(url)
                 } catch {
                     if !Task.isCancelled, addressURL == url { detection = .failed(url) }
                 }
@@ -300,6 +327,13 @@ struct WebsiteConnectionEditor: View {
             } else {
                 self.error = L10n.text("This address is not supported. Check the website address and try again.")
             }
+        case .video(let engine):
+            guard let url = try? BooruServer.validatedURL(address), VideoStore.shared.connect(url, engine: engine) != nil else {
+                self.error = L10n.text("This address is not supported. Check the website address and try again.")
+                return
+            }
+            dismiss()
+            env.mode = .video
         case .booru(let engine):
             do {
                 let url = try BooruServer.validatedURL(address)

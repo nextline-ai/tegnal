@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 
 private struct VideoSourceKey: EnvironmentKey {
-    static let defaultValue: any VideoProviding = TubeSiteClient.shared
+    static let defaultValue: any VideoProviding = TubeClient.shared
 }
 extension EnvironmentValues {
     /// The website video mode reads from; a fixture in UI tests.
@@ -480,6 +480,9 @@ struct VideoFeedView: View {
             if let found = try? await source.suggestions(trimmed), !Task.isCancelled { suggestions = found }
         }
         .videoMiniClearance()
+        .toolbar { if isRoot { ToolbarItem(placement: .topBarTrailing) { VideoSiteMenu() } } }
+        // Another website chosen: its own list, from the top.
+        .onChange(of: VideoStore.shared.selectedSite?.id) { _, _ in Task { await loader.load(request, source: source) } }
         .modifier(VideoFeedTitle(title: title, topic: topic))
         .accessibilityIdentifier(isRoot ? "video.explore" : "video.feedScreen")
     }

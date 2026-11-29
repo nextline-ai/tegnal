@@ -18,8 +18,42 @@ struct VideoPerson: Codable, Hashable, Identifiable, Sendable {
 
 /// One video in a list. Its picture and preview addresses are signed and stop working within a day,
 /// so they are shown from a cache kept by `id`, never stored as the way back to the picture.
+/// How a video website is read. Websites are connected by their address and recognized by what
+/// their pages are made of, never by name; more kinds join here as they are supported.
+enum VideoEngine: String, Codable, CaseIterable, Identifiable, Sendable {
+    case tube
+    var id: String { rawValue }
+
+    /// The kind of video website a home page belongs to, by its structure.
+    static func recognizing(_ html: String) -> VideoEngine? {
+        // Lists of cards that carry a video key, a category list by number, and the player's variables.
+        let marks = ["data-video-vkey", "pcVideoListItem", "videoCategory", "flashvars_", "data-mediabook"]
+        return marks.filter(html.contains).count >= 2 ? .tube : nil
+    }
+}
+
+/// A video website the person connected.
+struct VideoSite: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    var baseURL: URL
+    var engine: VideoEngine
+    /// The address without its scheme or a leading "www.": what its cookies and pages share.
+    var domain: String { Self.domain(of: baseURL) }
+    static func domain(of url: URL) -> String {
+        let host = url.host?.lowercased() ?? ""
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+    /// The home address a typed address stands for.
+    static func home(_ url: URL) -> URL? {
+        guard url.scheme == "https", let host = url.host, !host.isEmpty else { return nil }
+        return URL(string: "https://" + host.lowercased())
+    }
+}
+
 struct VideoItem: Codable, Hashable, Identifiable, Sendable {
-    var site = "tubesite"
+    /// The kind of website it is from (`VideoEngine`).
+    var site = VideoEngine.tube.rawValue
     /// The website's key for the video's page.
     var key: String
     var title: String

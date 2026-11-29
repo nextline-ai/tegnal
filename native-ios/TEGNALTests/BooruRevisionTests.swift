@@ -128,11 +128,21 @@ final class BooruRevisionTests: XCTestCase {
         }
     }
 
-    @MainActor func testWebsitesThatAreNoSupportedImageEngineOpenInComicsMode() async throws {
+    @MainActor func testWebsitesOfNoKnownKindAreNotAssumedToBeComics() async throws {
         for address in ["https://comics.la", "https://test.la", "https://custom.example"] {
             let type = try await ServerType.detect(at: URL(string: address)!, loadHTML: { _ in "<html>Unrecognized</html>" })
-            XCTAssertEqual(type, .comics, "Comics Mode finds the protocol itself once it connects")
+            XCTAssertNil(type, "A page of no known kind is reported as such; its mode is then chosen by hand")
         }
+        // A website that cannot be reached is a different answer from one that is not recognized.
+        do {
+            _ = try await ServerType.detect(at: URL(string: "https://custom.example")!, loadHTML: { _ in throw URLError(.cannotConnectToHost) })
+            XCTFail("An unreachable website throws")
+        } catch {}
+        let video = try await ServerType.detect(at: URL(string: "https://custom.example")!, loadHTML: { _ in
+            #"<ul id="videoCategory"><li class="catPic" data-category="1"></li></ul><li class="pcVideoListItem" data-video-vkey="k1"></li>"#
+        })
+        XCTAssertEqual(video, .video(.tube), "A video website is known by what its pages are made of")
+        XCTAssertNil(VideoEngine.recognizing(#"<a href="/video?id=1">a page that merely mentions videoCategory</a>"#), "One mark alone is not enough")
         let renamedBooru = try await ServerType.detect(at: URL(string: "https://renamed.example")!, loadHTML: { _ in #"<a href="/posts?tags=blue_sky">blue sky</a>"# })
         XCTAssertEqual(renamedBooru, .booru(.danbooru), "A renamed image engine is still known by its own pages")
     }
@@ -149,11 +159,11 @@ final class BooruRevisionTests: XCTestCase {
         XCTAssertEqual(ServerType.recognizing(#"<a href="/post/show/1234">Post</a>"#), .booru(.moebooru))
         XCTAssertEqual(ServerType.recognizing(#"<a href="https://renamed.example/post?tags=sky">sky</a>"#), .booru(.moebooru))
         XCTAssertEqual(ServerType.recognizing(#"<a class="search-tag" href="/posts?tags=sky">sky</a>"#), .booru(.danbooru))
-        // A first visitor may see only a check, a sign-in page, a picture or nothing; Comics Mode handles each.
+        // A first visitor may see only a check, a sign-in page, a picture or nothing: none of these is taken for a comics website.
         for page in ["<html><title>Unknown website</title></html>", "<title>Just a moment...</title>", "<html><body><img src=\"/a.gif\"></body></html>", "",
                      "<script>const gallery = {\"images\":[]};</script><a href='/ajax/search'>Search</a>", "<script>const domain = 'analytics.example';</script>",
                      #"<a href="/posts/12">Blog post</a>"#] {
-            XCTAssertEqual(ServerType.recognizing(page), .comics, page)
+            XCTAssertNil(ServerType.recognizing(page), page)
         }
     }
 
@@ -173,7 +183,7 @@ final class BooruRevisionTests: XCTestCase {
         XCTAssertEqual(MangaUrls.configuredHost, "existing.example")
         XCTAssertEqual(MangaUrls.dataHost, before)
         let unknown = try await ServerType.detect(at: address, loadHTML: { _ in "<html>Unknown</html>" })
-        XCTAssertEqual(unknown, .comics, "An unknown response must not silently register an image server")
+        XCTAssertNil(unknown, "An unknown response registers nothing")
         XCTAssertEqual(MangaUrls.configuredHost, "existing.example")
     }
 

@@ -77,6 +77,10 @@ final class VideoStore {
     private(set) var follows: [VideoPerson] = []
     private(set) var searches: [String] = []
     private(set) var topics: [VideoTopic] = []
+    /// The video websites connected, in the person's order, and the one being browsed.
+    private(set) var sites: [VideoSite] = []
+    private(set) var selectedSiteID = ContentPreferences.defaults.string(forKey: "video.selectedSite") ?? ""
+    var selectedSite: VideoSite? { sites.first { $0.id == selectedSiteID } ?? sites.first }
     private(set) var interests: [VideoInterest] = []
     /// The color of the folder for videos filed nowhere; it has no row of its own.
     private(set) var unfiledColor: Int64 = FolderPalette.blue
@@ -93,6 +97,16 @@ final class VideoStore {
             CREATE TABLE video_follows(id TEXT PRIMARY KEY, payload BLOB NOT NULL, followed_at REAL NOT NULL);
             CREATE TABLE video_searches(query TEXT PRIMARY KEY, used_at REAL NOT NULL);
             """)
+    }
+
+    /// Connected websites. Videos kept before sites were connected by address are filed under their kind of website.
+    nonisolated static func migrateSites(_ db: Database) throws {
+        try db.execute(sql: "CREATE TABLE video_sites(id TEXT PRIMARY KEY, payload BLOB NOT NULL, position INTEGER NOT NULL)")
+        let prefix = VideoEngine.tube.rawValue + ":"
+        for table in ["video_saved", "video_history", "video_queue", "video_downloads"] {
+            guard try db.tableExists(table) else { continue }
+            try db.execute(sql: "UPDATE OR REPLACE \(table) SET id = ? || substr(id, instr(id, ':') + 1) WHERE id NOT LIKE ? AND instr(id, ':') > 0", arguments: [prefix, prefix + "%"])
+        }
     }
 
     /// Folder colors, the Tags tab's saved names, and what Smart learns from.
@@ -133,6 +147,9 @@ final class VideoStore {
             interests = try Row.fetchAll(db, sql: "SELECT kind, name, payload, weight FROM video_interests ORDER BY weight DESC").compactMap { row in
                 VideoInterest.Kind(rawValue: row["kind"]).map { VideoInterest(kind: $0, name: row["name"], payload: row["payload"], weight: row["weight"]) }
             }
+            sites = try db.tableExists("video_sites") ? Row.fetchAll(db, sql: "SELECT payload FROM video_sites ORDER BY position").compactMap {
+                try? decoder.decode(VideoSite.self, from: $0["payload"] as Data)
+            } : []
             unfiledColor = try Int64.fetchOne(db, sql: "SELECT CAST(value AS INTEGER) FROM video_settings WHERE key = 'unfiledColor'") ?? FolderPalette.blue
             history = try Row.fetchAll(db, sql: "SELECT payload, watched_at, position, duration FROM video_history ORDER BY watched_at DESC").compactMap { row in
                 (try? decoder.decode(VideoItem.self, from: row["payload"] as Data)).map {
@@ -147,7 +164,48 @@ final class VideoStore {
             }
             searches = try String.fetchAll(db, sql: "SELECT query FROM video_searches ORDER BY used_at DESC LIMIT ?", arguments: [Self.searchLimit])
         }
+        // A video's kind of website is one this version reads; anything older is the first kind.
+        func settle(_ item: inout VideoItem) { if VideoEngine(rawValue: item.site) == nil { item.site = VideoEngine.tube.rawValue } }
+        for index in saved.indices { settle(&saved[index].item) }
+        for index in history.indices { settle(&history[index].item) }
+        for index in queue.indices { settle(&queue[index]) }
         index()
+        applySelectedSite()
+    }
+
+    // MARK: Websites
+
+    /// Points the reader at the chosen website; with none connected it points nowhere.
+    private func applySelectedSite() {
+        let base = selectedSite?.baseURL ?? URL(string: "https://video.invalid")!
+        guard TubeParser.base != base else { return }
+        TubeParser.base = base
+        Task { await TubeClient.shared.accountChanged() }
+    }
+
+    /// Connects a website, or returns the one already connected at that address.
+    @discardableResult func connect(_ url: URL, name: String = "", engine: VideoEngine) -> VideoSite? {
+        guard let home = VideoSite.home(url) else { return nil }
+        if let existing = sites.first(where: { $0.baseURL == home }) { select(existing); return existing }
+        let site = VideoSite(id: UUID().uuidString, name: name.isEmpty ? VideoSite.domain(of: home) : name, baseURL: home, engine: engine)
+        sites.append(site)
+        let position = sites.count - 1
+        write { try $0.execute(sql: "INSERT OR REPLACE INTO video_sites VALUES (?, ?, ?)", arguments: [site.id, Self.payload(site), position]) }
+        select(site)
+        return site
+    }
+
+    func select(_ site: VideoSite) {
+        selectedSiteID = site.id
+        ContentPreferences.defaults.set(site.id, forKey: "video.selectedSite")
+        applySelectedSite()
+    }
+
+    /// Disconnects a website. What was saved from it stays in the library.
+    func disconnect(_ site: VideoSite) {
+        sites.removeAll { $0.id == site.id }
+        write { try $0.execute(sql: "DELETE FROM video_sites WHERE id = ?", arguments: [site.id]) }
+        applySelectedSite()
     }
 
     private func index() {
@@ -521,6 +579,10 @@ extension VideoStore {
         case "video_folders": return text("id") != nil && text("name") != nil && number("position") != nil && (0...0xFFFFFFFF).contains(values["color"]?.integer ?? -1)
         case "video_searches": return text("query") != nil && number("used_at") != nil
         case "video_settings": return text("key") == "unfiledColor" && text("value") != nil
+        case "video_sites":
+            guard text("id") != nil, number("position") != nil, let data = values["payload"]?.data, data.count <= 4096,
+                  let site = try? JSONDecoder().decode(VideoSite.self, from: data) else { return false }
+            return VideoSite.home(site.baseURL) == site.baseURL
         default: return false
         }
     }

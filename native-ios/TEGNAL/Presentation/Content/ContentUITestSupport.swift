@@ -19,7 +19,11 @@ enum ContentUITestSupport {
         case "delayed.example":
             try await Task.sleep(for: .seconds(2))
             return #"<script src="/js/index.search.tail.js"></script>"#
-        default: return "<html><title>Website</title></html>"
+        case "unknown.example": return "<html><title>Website</title></html>"
+        case "blocked.example": throw URLError(.cannotConnectToHost)
+        case "video.example": return #"<ul id="videoCategory"></ul><li class="pcVideoListItem" data-video-vkey="abc"></li>"#
+        // Every other made-up address is a comics website, as the tests that connect one expect.
+        default: return #"<script src="/js/index.search.tail.js"></script>"#
         }
     }
     @MainActor static func environment() -> AppEnvironment {

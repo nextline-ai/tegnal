@@ -22,8 +22,8 @@ struct VideoSignInView: View {
                 } else {
                     VStack(spacing: 0) {
                         if loading { ProgressView().progressViewStyle(.linear) }
-                        VideoSignInWebView(loading: $loading, failure: $failure) { cookies in
-                            guard VideoAccount.signIn(cookies) else { return }
+                        VideoSignInWebView(loading: $loading, failure: $failure) { cookies, name in
+                            guard VideoAccount.signIn(cookies, name: name) else { return }
                             finished()
                             dismiss()
                         }
@@ -42,7 +42,7 @@ struct VideoSignInView: View {
 private struct VideoSignInWebView: UIViewRepresentable {
     @Binding var loading: Bool
     @Binding var failure: String?
-    let signedIn: ([HTTPCookie]) -> Void
+    let signedIn: ([HTTPCookie], String?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -50,20 +50,23 @@ private struct VideoSignInWebView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         // A browser of its own for this one sign-in: nothing of it stays behind but the cookies kept.
         configuration.websiteDataStore = .nonPersistent()
+        // Signing in with another service opens that service in a window of its own, which talks back to this page.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         NetworkBypass.apply(to: configuration.websiteDataStore)
         let view = WKWebView(frame: .zero, configuration: configuration)
         // The same browser the app's requests name, so the sign-in holds for them.
-        view.customUserAgent = TubeSiteClient.userAgent
+        view.customUserAgent = TubeClient.userAgent
         view.navigationDelegate = context.coordinator
+        view.uiDelegate = context.coordinator
         view.accessibilityIdentifier = "video.signIn.web"
         context.coordinator.watch(view)
         // The person passed the app's own age check long ago; the website's gate is answered as the app's requests answer it.
         let store = configuration.websiteDataStore.httpCookieStore
         Task { @MainActor in
             for name in ["accessAgeDisclaimerPH", "age_verified", "cookiesBannerSeen"] {
-                if let cookie = HTTPCookie(properties: [.name: name, .value: "1", .domain: ".tubesite.com", .path: "/", .secure: true]) { await store.setCookie(cookie) }
+                if let cookie = HTTPCookie(properties: [.name: name, .value: "1", .domain: "." + TubeParser.domain, .path: "/", .secure: true]) { await store.setCookie(cookie) }
             }
-            view.load(URLRequest(url: TubeSiteParser.base.appendingPathComponent("login")))
+            view.load(URLRequest(url: TubeParser.base.appendingPathComponent("login")))
         }
         return view
     }
@@ -72,7 +75,30 @@ private struct VideoSignInWebView: UIViewRepresentable {
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        /// The window another sign-in service opened, over the page that opened it.
+        private var popups: [WKWebView] = []
+
+        /// A pop-up gets a real window made from the configuration the page hands over, so it stays tied to
+        /// its opener: the service's Continue button answers the page through that tie and then closes itself.
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            guard let url = action.request.url, url.scheme == "https" || url.absoluteString.isEmpty || url.absoluteString == "about:blank" else { return nil }
+            let popup = WKWebView(frame: webView.bounds, configuration: configuration)
+            popup.customUserAgent = webView.customUserAgent
+            popup.navigationDelegate = self
+            popup.uiDelegate = self
+            popup.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            popup.accessibilityIdentifier = "video.signIn.popup"
+            webView.addSubview(popup)
+            popups.append(popup)
+            return popup
+        }
+
+        func webViewDidClose(_ webView: WKWebView) {
+            webView.removeFromSuperview()
+            popups.removeAll { $0 === webView }
+        }
+
         let parent: VideoSignInWebView
         private var watcher: Task<Void, Never>?
         private var sawForm = false
@@ -86,34 +112,37 @@ private struct VideoSignInWebView: UIViewRepresentable {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
                     guard let self, let view, !self.done, !view.isLoading,
-                          let host = view.url?.host?.lowercased(), host == "tubesite.com" || host.hasSuffix(".tubesite.com") else { continue }
+                          TubeParser.isOwn(host: view.url?.host) else { continue }
                     let script = "[!!document.querySelector('input[type=password]'), !!document.querySelector('a[href*=\"/user/logout\"], a[href*=\"logout\"]')]"
                     guard let state = try? await view.evaluateJavaScript(script) as? [Bool], state.count == 2 else { continue }
                     if state[0] { self.sawForm = true; continue }
                     guard self.sawForm, state[1] else { continue }
                     self.done = true
                     let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+                    // The account's own page, for reading its favorites and subscriptions later.
+                    let link = try? await view.evaluateJavaScript("(function(){var a=document.querySelector('a[href*=\"/users/\"]');return a?a.getAttribute('href'):''})()") as? String
                     self.stop()
-                    self.parent.signedIn(cookies)
+                    self.parent.signedIn(cookies, link.flatMap(TubeParser.accountName(link:)))
                 }
             }
         }
 
         func stop() { watcher?.cancel(); watcher = nil }
 
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { parent.loading = true }
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { if popups.isEmpty { parent.loading = true } }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { parent.loading = false }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error) }
         private func fail(_ error: Error) {
             parent.loading = false
-            guard (error as NSError).code != NSURLErrorCancelled else { return }
+            guard (error as NSError).code != NSURLErrorCancelled, popups.isEmpty else { return }
             parent.failure = error.localizedDescription
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             // Only secure pages, and nothing opened in a window of its own.
             guard let url = action.request.url, url.scheme == "https" || url.absoluteString == "about:blank" else { decisionHandler(.cancel); return }
-            if action.targetFrame == nil { webView.load(action.request); decisionHandler(.cancel) } else { decisionHandler(.allow) }
+            // A new window is made in `createWebViewWith`; loading it here instead would cut it off from its opener.
+            decisionHandler(.allow)
         }
     }
 }

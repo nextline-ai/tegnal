@@ -33,7 +33,7 @@ final class VideoDownloads {
     @ObservationIgnored private var database: DatabaseQueue?
     @ObservationIgnored private var byID: [String: Int] = [:]
     @ObservationIgnored private var worker: Task<Void, Never>?
-    @ObservationIgnored var source: any VideoProviding = TubeSiteClient.shared
+    @ObservationIgnored var source: any VideoProviding = TubeClient.shared
     @ObservationIgnored let directory: URL
     @ObservationIgnored private let fetch: Fetch
     /// The wait between two files; tests wait no time.

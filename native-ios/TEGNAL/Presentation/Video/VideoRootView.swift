@@ -91,7 +91,7 @@ struct VideoRootView: View {
         #if DEBUG
         if VideoUITestSupport.enabled { return VideoUITestSupport.source }
         #endif
-        return TubeSiteClient.shared
+        return TubeClient.shared
     }
     private var active: Bool { env.mode == .video }
 
@@ -159,6 +159,9 @@ struct VideoRootView: View {
             }
             .appRootHeader(title)
             .accessibilityIdentifier("video.safeMode.hidden")
+        } else if VideoStore.shared.sites.isEmpty, title != "Settings" {
+            // No video website connected yet: the same way in as the other libraries show.
+            WebsiteSetupView().appRootHeader(title)
         } else {
             content().appRootHeader(title).videoDestinations()
         }
@@ -341,5 +344,29 @@ private struct VideoCarryCard: View {
         }
         .padding(14).frame(width: 320, alignment: .topLeading)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
+    }
+}
+
+/// Chooses which connected video website is browsed, where image mode keeps its server menu.
+struct VideoSiteMenu: View {
+    var compact = false
+    @State private var connecting = false
+    private var store: VideoStore { .shared }
+    var body: some View {
+        Menu {
+            Picker(L10n.text("Servers"), selection: Binding(get: { store.selectedSite?.id ?? "" }, set: { id in
+                if let site = store.sites.first(where: { $0.id == id }) { store.select(site) }
+            })) {
+                ForEach(store.sites) { Text($0.name).tag($0.id) }
+            }
+            Divider()
+            Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }
+        } label: {
+            Image(systemName: "server.rack").font(.system(size: 17, weight: .medium))
+                .frame(width: compact ? nil : 36, height: compact ? nil : 44)
+        }
+        .accessibilityLabel(L10n.text("Servers") + ": " + (store.selectedSite?.name ?? L10n.text("None")))
+        .accessibilityIdentifier("video.site")
+        .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
     }
 }
