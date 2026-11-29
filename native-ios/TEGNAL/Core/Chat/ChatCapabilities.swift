@@ -3,8 +3,9 @@ import Foundation
 // The tools a bot can call (`docs/features/chatbots.md` §4), read from their input. A tool whose input does not read is
 // shown as nothing, like one this app does not know; it stays in the history either way.
 
-/// `exercise`: one drawing exercise, played with Challenge Roulette's timer, counter and reference images — or, with
-/// `media: "video"` (§11.2), reference videos found by `query` in video mode.
+/// `exercise`: one drawing exercise, played with Challenge Roulette's timer and counter. Its own references (§11.2, revised):
+/// reference images found by `tags` and/or reference videos found by `query` in video mode — either, both or neither, with no
+/// other capability needed.
 struct ChatExercise: Codable, Equatable, Sendable {
     struct Goal: Codable, Equatable, Sendable {
         var kind: String
@@ -14,9 +15,9 @@ struct ChatExercise: Codable, Equatable, Sendable {
     var instruction: String
     var tags: [String]
     var goal: Goal
-    /// `image` (or absent) or `video`.
+    /// Read from the first §11 builds' stored exercises only: `image` or `video` (then `query` is its references).
     var media: String?
-    /// The video search, for `media: "video"`.
+    /// The video search for reference videos; nil or empty: none.
     var query: String?
 
     init(title: String, instruction: String, tags: [String], goal: Goal, media: String? = nil, query: String? = nil) {
@@ -33,17 +34,20 @@ struct ChatExercise: Codable, Equatable, Sendable {
         case "count": guard (1...100).contains(value.goal.value) else { return nil }
         default: return nil
         }
-        switch value.media ?? "image" {
-        case "image": break
+        switch value.media {
+        case nil, "image": break
         case "video": guard ChatVideos.validQuery(value.query) else { return nil }
         default: return nil
         }
+        guard value.videoQuery.count <= ChatVideos.maximumQuery else { return nil }
         self = value
     }
 
-    /// Reference videos instead of images (§11.2).
-    var isVideo: Bool { media == "video" }
     var videoQuery: String { query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+    /// Reference videos come with it (a query).
+    var hasVideos: Bool { !videoQuery.isEmpty }
+    /// Reference images come with it: tags, or neither tags nor a query (as before §11, the feed without tags).
+    var hasImages: Bool { !tags.isEmpty || !hasVideos }
 
     var kind: ChallengeGoalRule.Mode { goal.kind == "count" ? .count : .time }
     var goalText: String { ChallengeMission.goalText(kind: kind, value: goal.value) }

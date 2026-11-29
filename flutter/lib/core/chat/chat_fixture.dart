@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/services.dart' show rootBundle;
 
 import '../video/video_models.dart';
 import 'chat_client.dart';
@@ -26,8 +27,10 @@ import 'chat_store.dart';
 /// - `TEGNAL_CHAT_CODE` (debug builds, real server): redeemed once at launch without ever being shown, for live checks
 ///   with a real code, which must not appear on screen or in logs.
 /// - Video mode (§11.2): `TEGNAL_CHAT_VIDEO=true` lends the chats made-up videos ([ChatFixtureVideos]) and counts as a
-///   connected video website (nothing is written to the library). A message with "영상" or "video" then gets a video
-///   exercise and video cards when the app says it supports videos, and pictures when it does not. With
+///   connected video website (nothing is written to the library). The coach here has the exercise card but not `videos`
+///   (video cards). A message with "영상" or "video" then gets an exercise with reference images and reference videos, one
+///   with "영상만" or "only video" an exercise with reference videos alone — when the app says it supports videos; without
+///   that, an exercise with reference images. With
 ///   `TEGNAL_CHAT_THREADS=true` one conversation has the coach's video cards and a finished video exercise.
 /// The fixture keeps its token in memory and its files in a temporary folder that starts empty each launch.
 abstract final class ChatFixture {
@@ -218,7 +221,7 @@ class ChatFixtureTransport implements ChatTransport {
   {"id": "croquis-coach", "revision": 1, "order": 10, "name": {"ko": "크로키 코치", "en": "Croquis Coach", "ja": "クロッキーコーチ"},
    "summary": {"ko": "약점을 말하면 과제를 내 줘요", "en": "Tell it what feels weak and get an exercise", "ja": "苦手を話すと課題を出してくれます"},
    "greeting": {"ko": "안녕하세요! 요즘 그림에서 어떤 점이 아쉬운가요?", "en": "Hi! What has been bothering you in your drawings lately?", "ja": "こんにちは！最近の絵で気になるところはありますか？"},
-   "safe": true, "color": "8E5CF6", "product": null, "minBuild": {"ios": 1, "android": 1}, "capabilities": ["exercise", "images", "videos", "choices"], "futureField": true,
+   "safe": true, "color": "8E5CF6", "product": null, "minBuild": {"ios": 1, "android": 1}, "capabilities": ["exercise", "images", "choices"], "futureField": true,
    "view": "chat", "models": ["claude-haiku-5-5"], "efforts": ["low"],
    "options": {"models": [{"id": "claude-haiku-5-5", "cost": 9}], "efforts": [{"id": "low", "cost": 9}], "default": {"model": "claude-haiku-5-5", "effort": "low", "cost": 9}, "costs": {"claude-haiku-5-5": {"low": 9}}}},
   {"id": "pose-mentor", "revision": 1, "order": 20, "name": {"ko": "포즈 멘토", "en": "Pose Mentor", "ja": "ポーズメンター"},
@@ -385,41 +388,36 @@ $characters,$novel${device.unlocked ? tester : ''}
     });
     final said = (last['text'] as String? ?? '');
     final wantsVideo = said.contains('영상') || said.toLowerCase().contains('video');
+    final videoOnly = said.contains('영상만') || said.toLowerCase().contains('only video');
     final supports = (body['supports'] as List?)?.cast<String>() ?? const [];
     if (wantsVideo && supports.contains('videos')) {
-      // §11.2: the app said it can show videos now.
-      text(korean ? '좋아요! 크로키 영상을 몇 개 찾아 봤어요. 영상을 보면서 동세만 빠르게 잡아 봐요.' : 'Sure! Here are a few croquis videos. Catch just the gesture while you watch.');
-      events.add((
-        'tool',
-        jsonEncode({
-          'name': 'videos',
-          'input': {'query': 'figure drawing', 'caption': korean ? '동세 크로키 영상' : 'Gesture drawing videos'},
-        }),
-      ));
+      // §11.2: the app said it can show videos now; the exercise carries its own references, no video cards needed.
+      text(korean ? '좋아요! 영상을 보면서 동세만 빠르게 잡아 봐요.' : 'Sure! Catch just the gesture while you watch.');
       events.add((
         'tool',
         jsonEncode({
           'name': 'exercise',
           'input': {
-            'title': korean ? '영상 보고 동세 크로키' : 'Gesture drawing from video',
+            'title': korean ? (videoOnly ? '영상 보고 동세 크로키' : '사진과 영상으로 동세 크로키') : 'Gesture drawing from video',
             'instruction': korean ? '영상을 멈춰 가며 30초 안에 동세선만 잡아 보세요.' : 'Pause the video and catch the line of action in 30 seconds.',
-            'tags': <String>[],
+            'tags': videoOnly ? <String>[] : ['dynamic_pose', 'solo'],
             'goal': {'kind': 'time', 'value': 120},
-            'media': 'video',
             'query': 'figure drawing',
           },
         }),
       ));
     } else if (wantsVideo) {
-      // An app that cannot show videos now is offered pictures, as the server offers it no video tools.
-      text(korean ? '지금은 영상 대신 사진으로 볼게요.' : "Let's look at pictures instead for now.");
+      // An app that cannot show videos now gets an exercise with pictures, as the server offers it no query.
+      text(korean ? '지금은 영상 대신 사진으로 해 봐요.' : "Let's use pictures instead for now.");
       events.add((
         'tool',
         jsonEncode({
-          'name': 'images',
+          'name': 'exercise',
           'input': {
+            'title': korean ? '사진으로 동세 크로키' : 'Gesture from pictures',
+            'instruction': '',
             'tags': ['dynamic_pose', 'solo'],
-            'caption': korean ? '동세 참고' : 'Gesture references',
+            'goal': {'kind': 'time', 'value': 120},
           },
         }),
       ));
@@ -540,7 +538,26 @@ class ChatFixtureVideos implements VideoProviding {
   @override
   Future<VideoDetail> detail(String key) async {
     await Future<void>.delayed(const Duration(milliseconds: 120));
-    return VideoDetail(item: item(int.tryParse(key.replaceFirst('fixture', '')) ?? 0));
+    final detail = VideoDetail(item: item(int.tryParse(key.replaceFirst('fixture', '')) ?? 0))
+      ..tags = ['sample', 'harbor', 'evening']
+      ..categories = [VideoCategory(id: '1', name: 'Scenery')];
+    // The short film bundled for the home scene stands in for a stream (as on iOS), copied out once so the player can open it.
+    final film = await _film();
+    if (film != null) detail.streams = [VideoStream(kind: VideoStreamKind.mp4, height: 720, width: 1280, url: film)];
+    return detail;
+  }
+
+  String? _filmPath;
+  Future<String?> _film() async {
+    if (_filmPath != null) return _filmPath;
+    try {
+      final data = await rootBundle.load('assets/home/home_loop.mp4');
+      final file = File('${Directory.systemTemp.path}/chat-fixture-film.mp4');
+      await file.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      return _filmPath = file.uri.toString();
+    } on Object {
+      return null;
+    }
   }
 
   @override

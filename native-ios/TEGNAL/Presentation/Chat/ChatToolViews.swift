@@ -164,7 +164,7 @@ struct ChatExerciseMarker: View {
     private var symbol: String {
         if running != nil { return "timer" }
         if finished { return tool.outcome?.completed ?? (tool.result == "completed") ? "checkmark" : "forward.end" }
-        return exercise.isVideo ? "play.rectangle" : "pencil.and.scribble"
+        return exercise.hasVideos && exercise.tags.isEmpty ? "play.rectangle" : "pencil.and.scribble"
     }
 
     @ViewBuilder private var state: some View {
@@ -183,6 +183,9 @@ struct ChatExerciseMarker: View {
         }
     }
 }
+
+/// The references an exercise with both kinds shows.
+enum ChatReferenceKind: Hashable { case images, videos }
 
 /// How far the exercise panel is pulled up.
 enum ChatPanelDetent: Int, Comparable, CaseIterable {
@@ -210,6 +213,8 @@ struct ChatExercisePanel: View {
     @Environment(AppEnvironment.self) private var env
     /// A reference video playing in video mode's player over the chat (§11.2).
     @State private var playingVideo: VideoItem?
+    /// Which references show when the exercise has both (§11.2).
+    @State private var referenceKind = ChatReferenceKind.images
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @GestureState private var drag: CGFloat = 0
@@ -388,22 +393,29 @@ struct ChatExercisePanel: View {
                     Text(exercise.instruction).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Divider()
-                if exercise.isVideo { videoReferences(run) } else { references(run) }
+                if exercise.hasImages && exercise.hasVideos {
+                    // Both kinds: one at a time, switched at the top, so neither long grid buries the other.
+                    Picker(L10n.text("chat.references.kind"), selection: $referenceKind) {
+                        Text(L10n.text("chat.references")).tag(ChatReferenceKind.images)
+                        Text(L10n.text("chat.references.videos")).tag(ChatReferenceKind.videos)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("chat.exercise.referenceKind")
+                    if referenceKind == .images { references(run, titled: false) } else { videoReferences(run, titled: false) }
+                } else if exercise.hasVideos {
+                    videoReferences(run)
+                } else {
+                    references(run)
+                }
             } else {
                 if !exercise.instruction.isEmpty {
                     Text(exercise.instruction).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if exercise.isVideo {
-                    ChatQueryChip(query: exercise.videoQuery)
-                    if env.chatVideoUsable {
-                        Text(L10n.text("chat.exercise.startHintVideo")).font(.footnote).foregroundStyle(.tertiary)
-                    } else {
-                        ChatVideoUnavailable()
-                    }
-                } else {
-                    if !exercise.tags.isEmpty { ChatTagChips(tags: exercise.tags) }
-                    Text(L10n.text("chat.exercise.startHint")).font(.footnote).foregroundStyle(.tertiary)
-                }
+                if !exercise.tags.isEmpty { ChatTagChips(tags: exercise.tags) }
+                if exercise.hasVideos { ChatQueryChip(query: exercise.videoQuery) }
+                if exercise.hasVideos && !env.chatVideoUsable { ChatVideoUnavailable() }
+                Text(L10n.text(exercise.hasVideos ? (exercise.hasImages ? "chat.exercise.startHintBoth" : "chat.exercise.startHintVideo") : "chat.exercise.startHint"))
+                    .font(.footnote).foregroundStyle(.tertiary)
             }
         }
     }
@@ -467,11 +479,11 @@ struct ChatExercisePanel: View {
         }
     }
 
-    @ViewBuilder private func references(_ run: ChatExerciseRun) -> some View {
+    @ViewBuilder private func references(_ run: ChatExerciseRun, titled: Bool = true) -> some View {
         let posts = run.loader.visiblePosts
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(L10n.text("chat.references")).font(.subheadline.weight(.semibold))
+                if titled { Text(L10n.text("chat.references")).font(.subheadline.weight(.semibold)) }
                 Spacer()
                 Group {
                     Button { choosingSource = true } label: {
@@ -505,15 +517,15 @@ struct ChatExercisePanel: View {
         }
     }
 
-    /// §11.2: a video exercise's references: video mode's cards for the query. A card plays in video mode's player, with the
+    /// §11.2: an exercise's reference videos: video mode's cards for its query. A card plays in video mode's player, with the
     /// exercise's pill on top; the clock keeps running.
-    @ViewBuilder private func videoReferences(_ run: ChatExerciseRun) -> some View {
+    @ViewBuilder private func videoReferences(_ run: ChatExerciseRun, titled: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L10n.text("chat.references.videos")).font(.subheadline.weight(.semibold))
+            if titled { Text(L10n.text("chat.references.videos")).font(.subheadline.weight(.semibold)) }
             ChatQueryChip(query: exercise.videoQuery)
             if run.videoUnavailable {
                 ChatVideoUnavailable()
-            } else if run.searching {
+            } else if run.searchingVideos {
                 HStack { Spacer(); ProgressView(L10n.text("chat.exercise.finding")); Spacer() }.frame(minHeight: 100)
             } else if run.videos.isEmpty {
                 Text(run.videoFailure ?? L10n.text("chat.videos.none")).font(.footnote).foregroundStyle(.secondary)

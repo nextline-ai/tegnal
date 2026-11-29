@@ -23,6 +23,9 @@ import '../design/tegnal_theme.dart';
 import 'chat_kit.dart';
 import 'chat_video_views.dart';
 
+/// The references an exercise with both kinds shows.
+enum ChatReferenceKind { images, videos }
+
 /// A tool under an answer. A tool this app does not know, or whose input does not read, shows nothing.
 class ChatToolView extends StatelessWidget {
   const ChatToolView({
@@ -130,7 +133,7 @@ class ChatExerciseMarker extends StatelessWidget {
         ? CupertinoIcons.timer
         : finished
         ? (skipped ? CupertinoIcons.forward_end : CupertinoIcons.checkmark)
-        : exercise.isVideo
+        : exercise.hasVideos && exercise.tags.isEmpty
         ? CupertinoIcons.play_rectangle
         : CupertinoIcons.pencil;
     final String state;
@@ -267,6 +270,9 @@ class ChatExercisePanel extends StatefulWidget {
 class _ChatExercisePanelState extends State<ChatExercisePanel> {
   double _drag = 0;
   bool _dragging = false;
+
+  /// Which references show when the exercise has both (§11.2).
+  ChatReferenceKind _referenceKind = ChatReferenceKind.images;
 
   ChatStore get chat => widget.chat;
   ChatExercise get exercise => widget.exercise;
@@ -529,20 +535,29 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
             _buttons(context, run),
             if (exercise.instruction.isNotEmpty) instruction(),
             Container(height: 0.5, color: TegnalColors.separator.resolveFrom(context)),
-            if (exercise.isVideo) ..._videoReferences(context, run) else ..._references(context, run),
+            if (exercise.hasImages && exercise.hasVideos) ...[
+              // Both kinds: one at a time, switched at the top, so neither long grid buries the other.
+              TegnalSegmented<ChatReferenceKind>(
+                key: const Key('chat.exercise.referenceKind'),
+                options: [(ChatReferenceKind.images, L10n.text('chat.references')), (ChatReferenceKind.videos, L10n.text('chat.references.videos'))],
+                selected: _referenceKind,
+                onSelected: (kind) => setState(() => _referenceKind = kind),
+              ),
+              if (_referenceKind == ChatReferenceKind.images) ..._references(context, run, titled: false) else ..._videoReferences(context, run, titled: false),
+            ] else if (exercise.hasVideos)
+              ..._videoReferences(context, run)
+            else
+              ..._references(context, run),
           ]
         : <Widget>[
             if (exercise.instruction.isNotEmpty) instruction(),
-            if (exercise.isVideo) ...[
-              ChatQueryChip(query: exercise.videoQuery),
-              if (ChatVideoSupport.usable(widget.booru))
-                Text(L10n.text('chat.exercise.startHintVideo'), style: TegnalType.style(13, color: TegnalColors.tertiaryLabel.resolveFrom(context)))
-              else
-                const ChatVideoUnavailable(),
-            ] else ...[
-              if (exercise.tags.isNotEmpty) ChatTagChips(tags: exercise.tags),
-              Text(L10n.text('chat.exercise.startHint'), style: TegnalType.style(13, color: TegnalColors.tertiaryLabel.resolveFrom(context))),
-            ],
+            if (exercise.tags.isNotEmpty) ChatTagChips(tags: exercise.tags),
+            if (exercise.hasVideos) ChatQueryChip(query: exercise.videoQuery),
+            if (exercise.hasVideos && !ChatVideoSupport.usable(widget.booru)) const ChatVideoUnavailable(),
+            Text(
+              L10n.text(exercise.hasVideos ? (exercise.hasImages ? 'chat.exercise.startHintBoth' : 'chat.exercise.startHintVideo') : 'chat.exercise.startHint'),
+              style: TegnalType.style(13, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
+            ),
           ];
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
@@ -682,7 +697,7 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
     );
   }
 
-  List<Widget> _references(BuildContext context, ChatExerciseRun run) {
+  List<Widget> _references(BuildContext context, ChatExerciseRun run, {bool titled = true}) {
     final posts = run.loader.visiblePosts;
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     final place = run.place;
@@ -739,10 +754,12 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
       Row(
         children: [
           Expanded(
-            child: Text(
-              L10n.text('chat.references'),
-              style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
-            ),
+            child: titled
+                ? Text(
+                    L10n.text('chat.references'),
+                    style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
+                  )
+                : const SizedBox.shrink(),
           ),
           ChatButton(
             key: const Key('chat.exercise.source'),
@@ -780,12 +797,12 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
 
   /// §11.2: a video exercise's references: video mode's cards for the query. A card plays in video mode's player, with the
   /// exercise's pill on top; the clock keeps running.
-  List<Widget> _videoReferences(BuildContext context, ChatExerciseRun run) {
+  List<Widget> _videoReferences(BuildContext context, ChatExerciseRun run, {bool titled = true}) {
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     Widget body;
     if (run.videoUnavailable) {
       body = const ChatVideoUnavailable();
-    } else if (run.searching) {
+    } else if (run.searchingVideos) {
       body = SizedBox(
         height: 100,
         child: Center(
@@ -824,10 +841,11 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
       );
     }
     return [
-      Text(
-        L10n.text('chat.references.videos'),
-        style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
-      ),
+      if (titled)
+        Text(
+          L10n.text('chat.references.videos'),
+          style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
+        ),
       ChatQueryChip(query: exercise.videoQuery),
       KeyedSubtree(key: const Key('chat.exercise.videos'), child: body),
     ];
