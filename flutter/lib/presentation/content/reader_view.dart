@@ -1168,7 +1168,7 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
   void initState() {
     super.initState();
     // Whether this device has the model AI translation needs, asked again as it may have arrived.
-    if (!widget.booru) AITranslationModel.check().then((_) => mounted ? setState(() {}) : null);
+    AITranslationModel.check().then((_) => mounted ? setState(() {}) : null);
   }
 
   /// AI translation turns on only where the on-device AI model is; elsewhere it says why.
@@ -1311,24 +1311,20 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
             FormSection(
               prominentHeader: true,
               header: Text(L10n.text('Translation')),
-              footer: widget.booru
-                  ? null
-                  : switch (AITranslationModel.status) {
-                      AITranslationModel.unavailable => Text(
-                        L10n.text(
-                          'This device doesn’t have the on-device AI model that AI translation needs. Translate uses the standard on-device translation.',
-                        ),
-                      ),
-                      AITranslationModel.available => null,
-                      _ => Text(L10n.text('The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.')),
-                    },
+              footer: switch (AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
+                final note? => Text(L10n.text(note)),
+                null => null,
+              },
               children: [
+                // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
+                _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
                 if (!widget.booru)
                   _ToggleRow(
                     title: L10n.text('AI Translation (Beta)'),
                     help: 'Keeps translation on while you turn pages. Each page shows the standard translation at once, then the on-device AI’s reading of the whole page with the lines before it replaces it. Turn this off to translate one page at a time.',
                     value: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
-                    onChanged: _setAITranslation,
+                    // Off and greyed where the model cannot run; the footer says why.
+                    onChanged: AITranslationModel.checked && !AITranslationModel.usable ? null : _setAITranslation,
                   ),
                 _PickerRow<TranslationBackground>(
                   title: L10n.text('AI Translation Background'),
@@ -1579,6 +1575,45 @@ class _PickerRow<T> extends StatelessWidget {
             Icon(CupertinoIcons.chevron_up_chevron_down, size: 15, color: secondary),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The Translation section's first row: whether Gemini Nano, the on-device AI model, runs on this
+/// device, as a title with its state in secondary text, like a `LabeledContent` row.
+class _AIModelRow extends StatelessWidget {
+  const _AIModelRow({required this.status, required this.checked});
+  final String status;
+  final bool checked;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = L10n.text('On-Device AI Model');
+    return FormRow(
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(child: Text(title)),
+                const SizedBox(width: 4),
+                FormHelpButton(
+                  title: title,
+                  message: L10n.text(
+                    'AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            L10n.text(AITranslationModel.label(status, checked: checked)),
+            key: const ValueKey('reader.settings.aiModelStatus'),
+            style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+          ),
+        ],
       ),
     );
   }
