@@ -26,6 +26,7 @@ import 'study_lesson_steps.dart';
 import 'study_mode_model.dart';
 import 'study_reactions.dart';
 import 'study_welcome_view.dart';
+import '../../core/support/store_review.dart';
 
 /// A lesson played from its first step to its results (`StudyPlayView`). A full page: it pops itself when the
 /// learner leaves or presses the last Continue.
@@ -63,6 +64,8 @@ class _StudyPlayViewState extends State<StudyPlayView> {
   @override
   void initState() {
     super.initState();
+    // The rating prompt waits until this screen closes.
+    StoreReview.shared.play(this, true);
     _phase = _session.phase;
     _session.addListener(_changed);
     unawaited(_session.start());
@@ -80,6 +83,7 @@ class _StudyPlayViewState extends State<StudyPlayView> {
 
   @override
   void dispose() {
+    StoreReview.shared.play(this, false);
     _session.removeListener(_changed);
     _bannerTimer?.cancel();
     super.dispose();

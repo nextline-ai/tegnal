@@ -334,7 +334,13 @@ struct NativeReaderView: View {
             recordViewing(); viewedGallery = gallery
             if viewingActive { viewing.resume(); showViewingPage() }
         }
-        .onDisappear { pagePrefetcher.cancel(); UIApplication.shared.isIdleTimerDisabled = previousIdleTimer; recordViewing() }
+        .onDisappear {
+            pagePrefetcher.cancel(); UIApplication.shared.isIdleTimerDisabled = previousIdleTimer; recordViewing()
+            // Closed, or another work took its place: a work read to the end leaves Up Next now.
+            env.readingQueue.left(galleryID)
+        }
+        // The rating prompt waits until this screen closes.
+        .storeReviewPlay()
     }
     private var viewingActive: Bool { readerActive && gallery != nil && sheet == nil }
     private func showViewingPage() {
@@ -342,7 +348,10 @@ struct NativeReaderView: View {
         let isLast = currentPage + ReaderLayout.count(pagesPerSpread) >= gallery.pages.count
         viewing.show(currentPage, isLast: isLast)
         // Read to the end, a work waiting in Up Next has been read.
-        if isLast { env.readingQueue.finished(gallery.id) }
+        if isLast {
+            env.readingQueue.finished(gallery.id)
+            StoreReview.shared.success("read.\(gallery.id)")
+        }
     }
     private func recordViewing() {
         guard let dwell = viewing.finish(), let gallery = viewedGallery else { return }

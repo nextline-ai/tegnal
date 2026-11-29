@@ -9,6 +9,7 @@ import 'lab_goods.dart';
 import 'lab_records.dart';
 import 'lab_sheet.dart';
 import 'lab_shop.dart';
+import '../support/store_review.dart';
 
 // The lab's progress and its money: one shared store, saved after every change. Ported from `LabStore.swift`.
 
@@ -287,6 +288,7 @@ class LabStore extends ChangeNotifier {
     final first = !progress.cards.containsKey(key(episode.id));
     final pays = this.pays;
     if (first) {
+      StoreReview.shared.success('lab.${episode.id}');
       progress.cards[key(episode.id)] = now;
       if (pays) progress.cardGems[key(episode.id)] = paid(episode.reward);
       _save();

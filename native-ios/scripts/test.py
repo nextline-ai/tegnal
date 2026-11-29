@@ -41,6 +41,7 @@ SCOPES = {
     "presentation": ["AppPresentationTests"],
     "settings": ["SettingsCatalogTests"],
     "settings-model": ["SettingsAssistantModelTests"],
+    "video": ["VideoTests", "VideoSiteTests"],
 }
 
 

@@ -20,13 +20,18 @@ enum PrivacySettings {
 /// The app's own encrypted DNS: website names are looked up over HTTPS, so a network that reads
 /// or rewrites DNS answers can neither see nor redirect them. It covers every URLSession and
 /// Network.framework connection in the app; WebKit pages use the system's resolver.
+/// `automatic` uses it only on the bypass route, so with the bypass off it is the same as `off`.
 enum EncryptedDNS: String, CaseIterable, Identifiable {
-    case off, cloudflare, google, quad9
+    case automatic, cloudflare, google, quad9, off
+
+    /// What the person can pick: while the bypass is on, names are always looked up encrypted on its route.
+    static var choices: [EncryptedDNS] { allCases.filter { $0 != .off || !NetworkBypass.isOn } }
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .automatic: return L10n.text("Automatic")
         case .off: return L10n.text("Off")
         case .cloudflare: return "Cloudflare"
         case .google: return "Google"
@@ -36,7 +41,7 @@ enum EncryptedDNS: String, CaseIterable, Identifiable {
 
     var resolver: URL? {
         switch self {
-        case .off: return nil
+        case .automatic, .off: return nil
         case .cloudflare: return URL(string: "https://cloudflare-dns.com/dns-query")
         case .google: return URL(string: "https://dns.google/dns-query")
         case .quad9: return URL(string: "https://dns.quad9.net/dns-query")
@@ -46,7 +51,7 @@ enum EncryptedDNS: String, CaseIterable, Identifiable {
     /// The resolver's own addresses, so reaching it needs no plain DNS lookup.
     var bootstrapAddresses: [String] {
         switch self {
-        case .off: return []
+        case .automatic, .off: return []
         case .cloudflare: return ["1.1.1.1", "1.0.0.1"]
         case .google: return ["8.8.8.8", "8.8.4.4"]
         case .quad9: return ["9.9.9.9", "149.112.112.112"]
@@ -54,14 +59,15 @@ enum EncryptedDNS: String, CaseIterable, Identifiable {
     }
 
     static var current: EncryptedDNS {
-        EncryptedDNS(rawValue: ContentPreferences.defaults.string(forKey: PrivacySettings.encryptedDNSKey) ?? "") ?? .off
+        let stored = EncryptedDNS(rawValue: ContentPreferences.defaults.string(forKey: PrivacySettings.encryptedDNSKey) ?? "") ?? .automatic
+        return stored == .off && NetworkBypass.isOn ? .automatic : stored
     }
 
     /// Applies the stored choice to the app's default privacy context. Off leaves the system's
     /// own settings (including a DNS profile the person installed) untouched.
     static func applyStored(changed: Bool = false) {
         let choice = current
-        guard choice != .off || changed else { return }
+        guard choice.resolver != nil || changed else { return }
         let context = NWParameters.PrivacyContext.default
         if let url = choice.resolver {
             let servers: [NWEndpoint] = choice.bootstrapAddresses.compactMap { address in

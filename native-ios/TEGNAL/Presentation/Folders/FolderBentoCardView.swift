@@ -69,6 +69,8 @@ struct FolderBentoFrame<Cell: View>: View {
     let title: String
     var isSmart = false
     let count: Int
+    /// A folder shown whichever website is chosen wears the globe image mode's global folders wear.
+    var isGlobal = false
     @ViewBuilder let cell: (Int) -> Cell
 
     /// Determines white or black text depending on background luminance
@@ -100,7 +102,7 @@ struct FolderBentoFrame<Cell: View>: View {
             .clipped()
 
             // Bottom: Folder title & count
-            FolderCardCaption(title: title, isSmart: isSmart, count: count, color: Self.textColor(color))
+            FolderCardCaption(title: title, isSmart: isSmart, count: count, color: Self.textColor(color), isGlobal: isGlobal)
         }
         .background(Color(argb: color))
         .clipShape(RoundedRectangle(cornerRadius: style.radius(16), style: .continuous))

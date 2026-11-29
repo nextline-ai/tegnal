@@ -32,6 +32,8 @@ import '../design/alert_dialog.dart';
 import '../../core/taste/taste_models.dart';
 import 'content_bookmark.dart';
 import 'reading_queue_views.dart';
+import '../../core/content/reading_queue.dart';
+import '../../core/support/store_review.dart';
 import 'viewer_quick_menu.dart';
 import '../../core/content/recent_works.dart';
 import '../../core/content/site_fallback_content.dart';
@@ -54,6 +56,7 @@ Future<void> openReader(
   required Future<void> Function(NativeGallery gallery) bookmark,
   ValueChanged<String>? search,
   void Function(BuildContext context, NativeGallery gallery)? download,
+  void Function(BuildContext context, ReadingQueueItem item)? saveQueued,
 }) => Navigator.of(context, rootNavigator: true).push<void>(
   ViewerRoute<void>(
     builder: (context) => _ReaderSession(
@@ -73,6 +76,7 @@ Future<void> openReader(
         bookmark: bookmark,
         search: search,
         download: download,
+        saveQueued: saveQueued,
         openWork: open,
       ),
     ),
@@ -111,6 +115,7 @@ class NativeReaderView extends StatefulWidget {
     this.resumesProgress = true,
     this.search,
     this.download,
+    this.saveQueued,
     this.openWork,
   });
 
@@ -133,6 +138,9 @@ class NativeReaderView extends StatefulWidget {
 
   /// Switches the reader to another work, as a work from Up Next opens in place.
   final ValueChanged<int>? openWork;
+
+  /// Saves a work in Up Next to the library or takes it out, from the list's bookmark buttons.
+  final void Function(BuildContext context, ReadingQueueItem item)? saveQueued;
 
   @override
   State<NativeReaderView> createState() => _NativeReaderViewState();
@@ -239,6 +247,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   @override
   void initState() {
     super.initState();
+    // The rating prompt waits until this screen closes.
+    StoreReview.shared.play(this, true);
     final saved = widget.savesProgress ? _defaults.integer('reader_page_${widget.galleryID}') : 0;
     _opening = ReaderResumeBehavior.stored(_defaults).opening(initial: widget.initialPage, saved: saved, resumesProgress: widget.resumesProgress);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -254,6 +264,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
 
   @override
   void dispose() {
+    StoreReview.shared.play(this, false);
+    // Closed, or another work took its place: a work read to the end leaves Up Next now.
+    _queue?.left(widget.galleryID);
     _toastTimer?.cancel();
     _lifecycle.dispose();
     _prefetcher.cancel();
@@ -361,7 +374,19 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   void _markReadIfLast() {
     final gallery = _gallery;
     if (gallery == null || gallery.pages.isEmpty) return;
-    if (_current + _count >= gallery.pages.length) ReadingQueueScope.read(context)?.finished(gallery.id);
+    if (_current + _count >= gallery.pages.length) {
+      _queue?.finished(gallery.id);
+      StoreReview.shared.success('read.${gallery.id}');
+    }
+  }
+
+  /// Up Next, held here so the work can leave it as the reader closes, when the tree is gone.
+  ReadingQueue? _queue;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _queue = ReadingQueueScope.read(context);
   }
 
   void _setMenu(bool visible) {
@@ -376,6 +401,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     builder: (sheetContext, controller) => ReadingQueueView(
       queue: ReadingQueueScope.read(context)!,
       scrollController: controller,
+      isSaved: (id) => widget.database.getWork(id) != null,
+      save: widget.saveQueued,
       read: (id) {
         Navigator.of(sheetContext).pop();
         _openQueued(id);

@@ -1,0 +1,344 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../content/manga_urls.dart' show ContentPreferences;
+import '../support/privacy_settings.dart' show NetworkPrivacy;
+import '../support/sql_database.dart';
+import '../support/swift_json.dart';
+import 'tube_client.dart';
+import 'video_models.dart';
+import 'video_playback.dart';
+import 'video_store.dart';
+import 'video_thumbnail_cache.dart';
+
+enum VideoDownloadState { waiting, loading, done, failed }
+
+/// A video kept on the device to watch without a connection.
+class VideoDownload {
+  VideoDownload({required this.item, required this.state, this.height = 0, this.bytes = 0, required this.addedAt});
+  final VideoItem item;
+  VideoDownloadState state;
+
+  /// The picture height of the file kept, once known.
+  int height;
+  int bytes;
+
+  /// Seconds since 1970.
+  final double addedAt;
+  String get id => item.id;
+}
+
+/// Fetches one file to [destination], reporting how far it has come; answers its size.
+typedef VideoFileFetch = Future<int> Function(Uri url, Map<String, String> headers, File destination, void Function(double progress) report);
+
+/// Offline videos, ported from `VideoDownloads.swift`. One file is fetched at a time over one connection,
+/// with a pause before the next, the way the downloaders this was modelled on (yt-dlp's default) treat the
+/// website: a download is one read of the video's page, one read of its file list, and the file itself.
+///
+/// The files are plain mp4s from the website's own list (`get_media`); a video that offers none cannot be
+/// kept. They live in the app's support folder, outside the library database, backups and sync.
+class VideoDownloads extends ChangeNotifier {
+  VideoDownloads({SqlDatabase? database, Directory? directory, VideoFileFetch? fetch})
+    : directory = directory ?? Directory('${Directory.systemTemp.path}/VideoDownloads'),
+      _fetch = fetch ?? _fetchFile {
+    if (database != null) attach(database);
+  }
+
+  static VideoDownloads shared = VideoDownloads();
+
+  List<VideoDownload> entries = [];
+
+  /// How far the file being fetched has come, 0 to 1.
+  double progress = 0;
+  SqlDatabase? _database;
+  Map<String, int> _byID = {};
+  Future<void>? _worker;
+  int _generation = 0;
+  VideoProviding? _source;
+  VideoProviding get source => _source ?? TubeClient.shared;
+  set source(VideoProviding value) => _source = value;
+  final Directory directory;
+  final VideoFileFetch _fetch;
+
+  /// The wait between two files; tests wait no time.
+  Duration pause = const Duration(seconds: 2);
+
+  static void migrate(SqlDatabase db) => db.execute(
+    'CREATE TABLE video_downloads(id TEXT PRIMARY KEY, payload BLOB NOT NULL, state TEXT NOT NULL, height INTEGER NOT NULL, bytes INTEGER NOT NULL, added_at REAL NOT NULL)',
+  );
+
+  void attach(SqlDatabase database) {
+    _database = database;
+    reload();
+  }
+
+  void reload() {
+    final db = _database;
+    if (db == null) return;
+    try {
+      entries = [
+        for (final row in db.rows('SELECT payload, state, height, bytes, added_at FROM video_downloads ORDER BY added_at DESC'))
+          if (_item(row['payload']) case final item?)
+            VideoDownload(
+              item: item,
+              // A fetch cut short by the app closing starts over.
+              state: switch (VideoDownloadState.values.where((state) => state.name == row['state']).firstOrNull ?? VideoDownloadState.failed) {
+                VideoDownloadState.loading => VideoDownloadState.waiting,
+                final state => state,
+              },
+              height: row['height'] as int? ?? 0,
+              bytes: row['bytes'] as int? ?? 0,
+              addedAt: (row['added_at'] as num).toDouble(),
+            ),
+      ];
+    } on Object {
+      entries = [];
+    }
+    // A file that has gone missing is no download.
+    for (final entry in entries) {
+      if (entry.state == VideoDownloadState.done && !file(entry.item).existsSync()) entry.state = VideoDownloadState.failed;
+    }
+    _index();
+    if (entries.any((entry) => entry.state == VideoDownloadState.waiting)) run();
+  }
+
+  static VideoItem? _item(Object? data) {
+    if (data is! List<int>) return null;
+    try {
+      return VideoItem.fromJson(decodeJsonObject(data));
+    } on Object {
+      return null;
+    }
+  }
+
+  void _index() {
+    _byID = {};
+    for (final (index, entry) in entries.indexed) {
+      _byID.putIfAbsent(entry.id, () => index);
+    }
+    notifyListeners();
+  }
+
+  // MARK: Reading
+
+  VideoDownload? download(VideoItem item) => _byID[item.id] == null ? null : entries[_byID[item.id]!];
+  /// The chosen website's downloads, as Saved lists them.
+  List<VideoDownload> get shown => entries.where((entry) => VideoStore.shared.inScope(entry.item)).toList();
+  List<VideoDownload> get finished => entries.where((entry) => entry.state == VideoDownloadState.done).toList();
+  int get totalBytes => finished.fold(0, (total, entry) => total + entry.bytes);
+
+  File file(VideoItem item) {
+    final name = item.id.replaceAll(RegExp(r'[^A-Za-z0-9]'), '_');
+    return File('${directory.path}/$name.mp4');
+  }
+
+  /// The kept file, when the video is fully on the device.
+  File? localFile(VideoItem item) {
+    if (download(item)?.state != VideoDownloadState.done) return null;
+    final kept = file(item);
+    return kept.existsSync() ? kept : null;
+  }
+
+  // MARK: Changing
+
+  /// Queues a video. One already kept or waiting is left as it is; a failed one is tried again.
+  void add(VideoItem original, {double? at}) {
+    final item = VideoStore.shared.stamped(original);
+    final existing = download(item);
+    if (existing != null && existing.state != VideoDownloadState.failed) return;
+    entries.removeWhere((entry) => entry.id == item.id);
+    entries.insert(0, VideoDownload(item: item, state: VideoDownloadState.waiting, addedAt: at ?? DateTime.now().millisecondsSinceEpoch / 1000));
+    _index();
+    _persist(entries.first);
+    VideoThumbnailCache.shared?.keep(item);
+    run();
+  }
+
+  void remove(VideoItem item) {
+    final wasLoading = download(item)?.state == VideoDownloadState.loading;
+    entries.removeWhere((entry) => entry.id == item.id);
+    _index();
+    _write((db) => db.execute('DELETE FROM video_downloads WHERE id = ?', [item.id]));
+    _delete(file(item));
+    if (wasLoading) {
+      _cancelActive();
+      _generation++;
+      _worker = null;
+      progress = 0;
+      run();
+    }
+  }
+
+  void removeAll() {
+    _cancelActive();
+    _generation++;
+    _worker = null;
+    progress = 0;
+    entries = [];
+    _index();
+    _write((db) => db.execute('DELETE FROM video_downloads'));
+    try {
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    } on Object {
+      // What could not be removed now is removed with the next delete.
+    }
+  }
+
+  static void _delete(File file) {
+    try {
+      if (file.existsSync()) file.deleteSync();
+    } on Object {
+      // Removed with the folder later.
+    }
+  }
+
+  void _set(String id, void Function(VideoDownload entry) change) {
+    final index = _byID[id];
+    if (index == null) return;
+    change(entries[index]);
+    _persist(entries[index]);
+    notifyListeners();
+  }
+
+  void _persist(VideoDownload entry) => _write(
+    (db) => db.execute('INSERT OR REPLACE INTO video_downloads VALUES (?, ?, ?, ?, ?, ?)', [
+      entry.id,
+      encodeJson(entry.item.toJson()),
+      entry.state.name,
+      entry.height,
+      entry.bytes,
+      entry.addedAt,
+    ]),
+  );
+
+  void _write(void Function(SqlDatabase db) work) {
+    try {
+      _database?.write(work);
+    } on Object {
+      // The list on screen stays as changed.
+    }
+  }
+
+  // MARK: Fetching
+
+  /// The picture height to keep: the tallest file no taller than the limit, or the smallest there is.
+  static VideoStream? pick(List<VideoStream> streams, int limit) {
+    final files = streams.where((stream) => stream.kind == VideoStreamKind.mp4).toList()..sort((a, b) => b.height.compareTo(a.height));
+    return files.where((stream) => limit <= 0 || stream.height <= limit).firstOrNull ?? files.lastOrNull;
+  }
+
+  /// Fetches the waiting videos, oldest first, one after another.
+  void run() {
+    if (_worker != null) return;
+    final generation = _generation;
+    _worker = () async {
+      await VideoNetwork.refresh();
+      while (generation == _generation) {
+        final next = entries.lastWhere((entry) => entry.state == VideoDownloadState.waiting, orElse: () => _none);
+        if (identical(next, _none)) break;
+        // On mobile data the list waits for Wi-Fi, unless Settings says otherwise.
+        if (VideoDownloadPreferences.onWiFiOnly && (VideoNetwork.isExpensive || VideoNetwork.isConstrained)) break;
+        await _fetchOne(next.item, generation);
+        if (generation != _generation) break;
+        await Future<void>.delayed(pause);
+      }
+      if (generation == _generation) _worker = null;
+    }();
+  }
+
+  static final _none = VideoDownload(
+    item: VideoItem(key: '', title: ''),
+    state: VideoDownloadState.failed,
+    addedAt: 0,
+  );
+
+  Future<void> _fetchOne(VideoItem item, int generation) async {
+    _set(item.id, (entry) => entry.state = VideoDownloadState.loading);
+    progress = 0;
+    try {
+      final detail = await source.detail(item.key);
+      final stream = pick(await source.files(detail), VideoDownloadPreferences.quality);
+      if (stream == null) throw VideoError.unreadable;
+      await directory.create(recursive: true);
+      final destination = file(item);
+      final bytes = await _fetch(Uri.parse(stream.url), source.playbackHeaders, destination, (value) {
+        if (generation != _generation) return;
+        progress = value;
+        notifyListeners();
+      });
+      if (_byID[item.id] == null || generation != _generation) {
+        _delete(destination);
+        return;
+      }
+      _set(item.id, (entry) {
+        entry.state = VideoDownloadState.done;
+        entry.height = stream.height;
+        entry.bytes = bytes;
+      });
+    } on Object {
+      if (generation != _generation) return;
+      _set(item.id, (entry) => entry.state = VideoDownloadState.failed);
+    }
+    progress = 0;
+    notifyListeners();
+  }
+
+  /// The connection of the file being fetched, closed when that download is taken away, so a new one
+  /// never runs beside it.
+  static HttpClient? _active;
+
+  static void _cancelActive() {
+    _active?.close(force: true);
+    _active = null;
+  }
+
+  /// One plain download over one connection, moved into place when whole.
+  static Future<int> _fetchFile(Uri url, Map<String, String> headers, File destination, void Function(double progress) report) async {
+    final client = HttpClient()..maxConnectionsPerHost = 1;
+    _active = client;
+    NetworkPrivacy.configure(client);
+    final partial = File('${destination.path}.part');
+    try {
+      final request = await client.getUrl(url);
+      headers.forEach((name, value) => request.headers.set(name, value, preserveHeaderCase: true));
+      final response = await request.close();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.drain<void>();
+        throw VideoError(VideoErrorKind.http, response.statusCode);
+      }
+      final total = response.contentLength;
+      final sink = partial.openWrite();
+      var received = 0;
+      try {
+        await for (final chunk in response) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) report(received / total);
+        }
+      } finally {
+        await sink.close();
+      }
+      if (destination.existsSync()) destination.deleteSync();
+      await partial.rename(destination.path);
+      return destination.lengthSync();
+    } catch (_) {
+      _delete(partial);
+      rethrow;
+    } finally {
+      client.close(force: true);
+      if (_active == client) _active = null;
+    }
+  }
+}
+
+/// Download choices, kept under the iOS app's keys.
+abstract final class VideoDownloadPreferences {
+  /// The tallest picture to keep offline.
+  static int get quality => ContentPreferences.defaults.integerOrNull('video.download.quality') ?? 720;
+  static set quality(int value) => ContentPreferences.defaults.set('video.download.quality', value);
+
+  static bool get onWiFiOnly => ContentPreferences.defaults.boolean('video.download.wifi') ?? true;
+  static set onWiFiOnly(bool value) => ContentPreferences.defaults.set('video.download.wifi', value);
+}

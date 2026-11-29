@@ -178,6 +178,11 @@ final class BooruStore: @unchecked Sendable {
         migrations.registerMigration("booru_v18_addon_origin") { try AddonStore.migrateOrigin($0) }
         migrations.registerMigration("booru_v19_system_folder_colors") { try AppDatabase.adoptFolderPalette($0) }
         migrations.registerMigration("booru_v20_lab_records") { try LabDatabaseRecords.migrate($0) }
+        migrations.registerMigration("booru_v21_video") { try VideoStore.migrate($0) }
+        migrations.registerMigration("booru_v22_video_library") { try VideoStore.migrateLibrary($0) }
+        migrations.registerMigration("booru_v23_video_downloads") { try VideoDownloads.migrate($0) }
+        migrations.registerMigration("booru_v24_video_sites") { try VideoStore.migrateSites($0) }
+        migrations.registerMigration("booru_v25_video_folder_sites") { try VideoStore.migrateFolderSites($0) }
         return migrations
     }
 

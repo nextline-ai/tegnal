@@ -402,8 +402,8 @@ private struct DownloadSettings: Codable {
                 self?.transferProgress[item.id] = fraction
             }
         }
-        let session = URLSession(configuration: config, delegate: progress, delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
+        let session = RoutedSessions(configuration: config, delegate: progress)
+        defer { session.invalidate() }
         let request = await BooruBrowserSession.prepare(URLRequest(url: url), server: server)
         let (temporary, response) = try await session.download(for: request, delegate: progress)
         defer { try? FileManager.default.removeItem(at: temporary) }

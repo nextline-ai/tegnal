@@ -11,6 +11,11 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player_media_kit/video_player_media_kit.dart';
 
+import 'core/video/video_account.dart';
+import 'core/video/video_downloads.dart';
+import 'core/video/video_store.dart';
+import 'core/video/video_thumbnail_cache.dart';
+
 import 'app/localization.dart';
 import 'app/privacy_cover.dart';
 import 'app/tegnal_app.dart';
@@ -20,6 +25,8 @@ import 'core/booru/booru_fixture_source.dart';
 import 'core/booru/booru_image_cache.dart';
 import 'core/booru/booru_models.dart';
 import 'core/booru/booru_store.dart';
+import 'core/chat/chat_client.dart' show ChatClient;
+import 'core/chat/chat_store.dart' show ChatDisk;
 import 'core/lab/lab_course.dart';
 import 'core/lab/lab_goods.dart';
 import 'core/lab/lab_sheet.dart';
@@ -58,9 +65,11 @@ import 'core/study/study_guide.dart';
 import 'core/study/study_models.dart';
 import 'core/study/study_path.dart';
 import 'core/support/app_platform.dart';
+import 'core/support/network_bypass.dart';
 import 'core/support/privacy_settings.dart';
 import 'presentation/settings/site_account_section.dart';
 import 'presentation/study_mode/study_kit.dart';
+import 'core/support/store_review.dart';
 
 /// `--dart-define=TEGNAL_FIXTURE=on` (or a comma-separated list of [FixtureOption] names,
 /// plus `setup` to start without a connected website, and `onboarding` to open the first-run onboarding) runs offline with the native UI
@@ -175,7 +184,7 @@ Future<void> main() async {
     TegnalApp(
       services: services,
       initialTab: AppTab.values.where((tab) => tab.name == _tab).firstOrNull ?? AppTab.folders,
-      initialMode: _mode == 'booru' ? AppMode.booru : AppMode.manga,
+      initialMode: AppMode.values.where((mode) => mode.name == _mode).firstOrNull ?? AppMode.manga,
       homeFreeze: kReleaseMode || _home == 'on' ? '' : _home,
     ),
   );
@@ -259,6 +268,10 @@ Future<AppServices> _launch() async {
   AppNotices.shared
     ..build = int.tryParse(await _build()) ?? 0
     ..putOffStore = (read: () => preferences.defaults.string('app.notice.putOff'), write: (id) => preferences.defaults.set('app.notice.putOff', id));
+  // When a Play rating may be asked for: days of use and what went well, counted from now.
+  StoreReview.shared
+    ..attach(preferences.defaults, build: AppNotices.shared.build)
+    ..opened();
   // Whether AI translation can be on; asked early, as Translate needs the answer.
   unawaited(AITranslationModel.check());
   final localizing = PerfTrace.span('launch localization', () => loadLocalization(preferences.defaults));
@@ -277,7 +290,10 @@ Future<AppServices> _launch() async {
   SiteAccount.store = secrets;
   // A site whose name a network filters is reached with Encrypted Client Hello after its first
   // cut connection, and the hidden browser page of the site is the last resort.
-  final network = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: EncryptedHelloFetcher(), preferences: preferences.defaults);
+  // The split route comes first because it works on every Android version; ECH follows on Android 14 and later.
+  final filtered = FilteredNetworkFetcher(primary: SplitHelloFetcher(), fallback: EncryptedHelloFetcher());
+  final network = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: filtered, preferences: preferences.defaults);
+  unawaited(NetworkBypass.applyStored());
   ContentTransport.defaultFetcher = () => network;
   if (AppPlatform.hasWebView) {
     ContentTransport.shared = ContentTransport(browserFetch: ContentBrowserTransport.get, browserPost: ContentBrowserTransport.post);
@@ -292,6 +308,10 @@ Future<AppServices> _launch() async {
   if (AppPlatform.hasWebView) BooruWebTransport.factory = WebViewBooruPage.new;
   BooruWebTransport.preferences = preferences.defaults;
   final support = await loadingSupport;
+  // The AI chatbots keep their conversations in `Chat/` there, left out of every backup.
+  ChatDisk.supportDirectory = support;
+  // Every chat request says its platform and build (§10.3).
+  ChatClient.build = AppNotices.shared.build;
   // Keys of numbered works and where works opened elsewhere outlive the session.
   GalleryKeys.shared = GalleryKeys(file: GalleryKeys.defaultFile(support));
   // The list of where works last opened made them stay there after switching websites.
@@ -309,6 +329,8 @@ Future<AppServices> _launch() async {
   TagCourse.symbolExists = StudyGlyph.knows;
   LearningCourses.shared.attach(Directory('${support.path}/LearningCourses'));
   booru.addListener(LabStore.shared.reload);
+  VideoAccount.store = secrets;
+  _attachVideo(booru, caches: caches, support: support);
   final thumbnails = BooruImageCache.sharedThumbnails = BooruImageCache.thumbnails(caches);
   // Each disk cache indexes its folder on another isolate from the start: scanned on the main thread at the first image,
   // a full cache on a slow tablet held up input past Android's limit (Play vitals ANR, 1.6.1).
@@ -347,6 +369,9 @@ Future<AppServices> _launchFixture() async {
   // As the native UI tests do, the reader guide stays hidden unless `readerHelp` asks for it.
   ReaderPreferences.defaults.set('reader.helpHidden', !_fixture.split(',').map((name) => name.trim()).contains('readerHelp'));
   ReaderPreferences.install(preferences);
+  // Builds that need a later app (the chatbots' `minBuild`) compare this build, as a real launch does.
+  AppNotices.shared.build = int.tryParse(await _build()) ?? 0;
+  ChatClient.build = AppNotices.shared.build;
   await loadLocalization(preferences.defaults);
   await StudyCurriculum.loadBundled();
   await StudyGuide.loadBundled();
@@ -368,6 +393,10 @@ Future<AppServices> _launchFixture() async {
   final booru = BooruStore.inMemory(preferences: preferences);
   LabStore.shared.attach(booru.database);
   booru.addListener(LabStore.shared.reload);
+  _attachVideo(booru, caches: Directory('${Directory.systemTemp.path}/fixture-video'), support: Directory('${Directory.systemTemp.path}/fixture-video'));
+  // Every fixture run has the made-up video website connected, as the native UI tests do, so a run that
+  // passes through video mode sees its library rather than the setup screen.
+  VideoStore.shared.connect('https://video.example');
   if (_mode == 'booru' || names.any(_tasteFixtures.contains)) {
     // The taste fixtures save their own favorites below; seeding them here too would undo them.
     BooruFixtureEnvironment.seed(booru, options: booruOptions.difference({BooruFixtureOption.tasteRich}));
@@ -411,3 +440,24 @@ Future<AppServices> _launchFixture() async {
 /// `TEGNAL_FIXTURE` names for the taste, recap and challenge tests (`--taste-ui-rich`,
 /// `--taste-recap-test`, `--taste-sole-exclusion-test`, `--taste-recap-demo`, `--challenge-ui-test`).
 const _tasteFixtures = {'tasteRich', 'tasteRecap', 'tasteSoleExclusion', 'tasteRecapDemo', 'challenges'};
+
+/// Video mode's library lives in the image database, so it travels with it; a sync or a restored
+/// backup that changed the database is read again. Pictures of library videos are kept for good.
+void _attachVideo(BooruStore booru, {required Directory caches, required Directory support}) {
+  final pictures = VideoThumbnailCache.shared = VideoThumbnailCache(
+    directory: Directory('${caches.path}/VideoThumbnails'),
+    keptDirectory: Directory('${support.path}/VideoPictures'),
+  );
+  final store = VideoStore.shared
+    ..keepPicture = pictures.keep
+    ..releasePicture = pictures.release
+    ..attach(booru.database);
+  // Offline videos: their own folder, left out of backups and sync.
+  VideoDownloads.shared = VideoDownloads(database: booru.database, directory: Directory('${support.path}/VideoDownloads'));
+  var revision = booru.revision;
+  booru.addListener(() {
+    if (booru.revision == revision) return;
+    revision = booru.revision;
+    store.reload();
+  });
+}

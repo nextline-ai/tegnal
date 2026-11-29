@@ -23,6 +23,7 @@ import '../design/tegnal_theme.dart';
 import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
 import '../settings/downloads_view.dart';
+import '../settings/website_setup.dart' show WebsiteConnect;
 import '../works/artwork_grid.dart';
 import '../content/reading_queue_views.dart';
 import '../../core/support/app_platform.dart';
@@ -472,9 +473,14 @@ class BooruServerMenuButton extends StatelessWidget {
       // Safe Mode offers Safebooru alone.
       items: [
         for (final server in store.selectableServers) PullDownMenuItem(value: server.id, title: server.displayName, checked: selected.contains(server.id)),
+        PullDownMenuItem(value: WebsiteConnect.menuValue, title: L10n.text('Connect a Website')),
       ],
     );
     if (id == null) return;
+    if (id == WebsiteConnect.menuValue) {
+      if (context.mounted) WebsiteConnect.open?.call(context);
+      return;
+    }
     final server = store.servers.where((server) => server.id == id).firstOrNull;
     if (server != null) store.toggleServer(server);
   }
