@@ -543,15 +543,82 @@ void main() {
       expect(find.text('Show Less'), findsOneWidget);
     });
 
-    testWidgets('the player\'s details are a sheet with a grabber, raised and lowered by dragging its header (2026-11-30)', (tester) async {
+    testWidgets('the whole player is a sheet with a grabber; the grabber and the left edge lower it to the bar (2026-11-30)', (tester) async {
       final item = video(
         's',
         title: 'Sheet Clip',
         uploader: VideoPerson(kind: VideoPersonKind.channel, slug: 'sample-channel', name: 'Sample Channel'),
       );
-      VideoPlayback.shared
+      void open() => VideoPlayback.shared
         ..item = item
         ..detail = (VideoDetail(item: item)..tags = ['one'])
+        ..stage = VideoStage.full;
+      open();
+      addTearDown(
+        () => VideoPlayback.shared
+          ..item = null
+          ..stage = VideoStage.hidden,
+      );
+      await pump(
+        tester,
+        const Stack(
+          children: [
+            Positioned.fill(child: Text('Behind')),
+            Positioned.fill(child: VideoPlayerOverlay()),
+          ],
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull);
+      final sheet = find.byKey(const Key('video.sheet'));
+      final grabber = find.byKey(const Key('video.sheet.grabber'));
+      expect(sheet, findsOneWidget);
+      expect(grabber, findsOneWidget);
+      expect(find.text('Sheet Clip'), findsOneWidget, reason: 'The details are a plain page again, title on top');
+      expect(find.bySemanticsLabel('Share'), findsNothing, reason: 'Share left the button row for the player\'s menu');
+      expect(tester.getSemantics(grabber).label, 'Minimize Player', reason: 'The grabber is a button for TalkBack');
+      final top = tester.getTopLeft(sheet).dy;
+      expect(top, 0, reason: 'The sheet starts right under the status bar (none in a test), as the system sheet does');
+      // Pulled part way, the sheet follows the finger with the screen behind showing; let go early, it comes back.
+      final gesture = await tester.startGesture(tester.getCenter(grabber));
+      await gesture.moveBy(const Offset(0, 20));
+      await gesture.moveBy(const Offset(0, 60));
+      await tester.pump();
+      expect(tester.getTopLeft(sheet).dy, greaterThan(top + 40));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(VideoPlayback.shared.stage, VideoStage.full);
+      expect(tester.getTopLeft(sheet).dy, top, reason: 'Two rest positions only');
+      // A tap on the grabber lowers it to the small bar.
+      await tester.tap(grabber);
+      await tester.pumpAndSettle();
+      expect(VideoPlayback.shared.stage, VideoStage.mini);
+      expect(grabber, findsNothing);
+      // The left edge's swipe to the right does the same.
+      open();
+      await tester.pumpAndSettle();
+      // Slowly, frame by frame, past the point where the details give way to the bar: the drag is not cut off on the way.
+      final edge = await tester.startGesture(Offset(4, tester.getCenter(find.byType(VideoPlayerOverlay)).dy));
+      for (var step = 0; step < 30; step++) {
+        await edge.moveBy(const Offset(12, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await edge.up();
+      await tester.pumpAndSettle();
+      expect(VideoPlayback.shared.stage, VideoStage.mini);
+      // The test font (every glyph a full em square) overflows the controls' rows while the picture shrinks under the finger;
+      // that is not a finding here.
+      Object? error;
+      while ((error = tester.takeException()) != null) {
+        expect(error.toString(), anyOf(contains('overflowed'), contains('Multiple exceptions')));
+      }
+    });
+
+    testWidgets('the grabber band is the handle across its whole width: a drag from either end lowers it the same way (2026-11-30)', (tester) async {
+      final item = video('e', title: 'Ends Clip');
+      void open() => VideoPlayback.shared
+        ..item = item
+        ..detail = VideoDetail(item: item)
         ..stage = VideoStage.full;
       addTearDown(
         () => VideoPlayback.shared
@@ -559,27 +626,60 @@ void main() {
           ..stage = VideoStage.hidden,
       );
       await pump(tester, const VideoPlayerOverlay());
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(tester.takeException(), isNull);
-      final sheet = find.byKey(const Key('video.details'));
-      expect(sheet, findsOneWidget);
-      expect(find.byKey(const Key('video.details.grabber')), findsOneWidget);
-      expect(find.text('Sheet Clip'), findsOneWidget, reason: 'The title is the sheet\'s header, once');
-      expect(find.bySemanticsLabel('Share'), findsNothing, reason: 'Share left the button row for the player\'s menu');
-      final raisedTop = tester.getTopLeft(sheet).dy;
-      // Drag the header down: the sheet rests lowered, a peek at the bottom.
-      await tester.drag(find.byKey(const Key('video.title')), const Offset(0, 500));
+      for (final end in ['left', 'right']) {
+        open();
+        await tester.pumpAndSettle();
+        final band = find.byKey(const Key('video.sheet.grabber'));
+        final rect = tester.getRect(band);
+        expect(rect.width, tester.getSize(find.byType(VideoPlayerOverlay)).width, reason: 'The band spans the full width');
+        expect(rect.height, greaterThanOrEqualTo(44), reason: 'At least 44 to touch');
+        final sheet = find.byKey(const Key('video.sheet'));
+        final top = tester.getTopLeft(sheet).dy;
+        final start = Offset(end == 'left' ? rect.left + 4 : rect.right - 4, rect.center.dy);
+        final gesture = await tester.startGesture(start);
+        final seen = <double>[];
+        for (var step = 0; step < 25; step++) {
+          await gesture.moveBy(const Offset(0, 12));
+          await tester.pump(const Duration(milliseconds: 16));
+          if (sheet.evaluate().isNotEmpty) seen.add(tester.getTopLeft(sheet).dy - top);
+        }
+        // The sheet follows the finger step by step, never back up (no fight between two gestures).
+        for (var i = 1; i < seen.length; i++) {
+          expect(seen[i], greaterThanOrEqualTo(seen[i - 1]), reason: 'From the $end end, step $i');
+        }
+        expect(seen.last, greaterThan(200), reason: 'From the $end end the sheet follows the finger');
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(VideoPlayback.shared.stage, VideoStage.mini, reason: 'From the $end end it lowers to the bar');
+      }
+      Object? error;
+      while ((error = tester.takeException()) != null) {
+        expect(error.toString(), anyOf(contains('overflowed'), contains('Multiple exceptions')));
+      }
+    });
+
+    testWidgets('on Android the sheet starts under the system\'s own top swipe strip, so a drag on the grabber is the sheet\'s (2026-11-30)', (tester) async {
+      final item = video('g', title: 'Gesture Clip');
+      VideoPlayback.shared
+        ..item = item
+        ..detail = VideoDetail(item: item)
+        ..stage = VideoStage.full;
+      addTearDown(
+        () => VideoPlayback.shared
+          ..item = null
+          ..stage = VideoStage.hidden,
+      );
+      await pump(
+        tester,
+        Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(padding: const EdgeInsets.only(top: 50), systemGestureInsets: const EdgeInsets.only(top: 62)),
+            child: const VideoPlayerOverlay(),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
-      final loweredTop = tester.getTopLeft(sheet).dy;
-      expect(loweredTop, greaterThan(raisedTop + 200));
-      expect(874 - loweredTop, lessThan(200), reason: 'Lowered, only a peek of the title shows');
-      // A small drag up is not enough to move it; a longer one raises it again.
-      await tester.drag(find.byKey(const Key('video.title')), const Offset(0, -40));
-      await tester.pumpAndSettle();
-      expect(tester.getTopLeft(sheet).dy, loweredTop, reason: 'Two heights, no middle');
-      await tester.drag(find.byKey(const Key('video.title')), const Offset(0, -400));
-      await tester.pumpAndSettle();
-      expect(tester.getTopLeft(sheet).dy, raisedTop);
+      expect(tester.getTopLeft(find.byKey(const Key('video.sheet'))).dy, 62);
     });
 
     testWidgets('Share is in the player\'s More menu (2026-11-30)', (tester) async {

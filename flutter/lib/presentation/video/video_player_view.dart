@@ -55,20 +55,35 @@ class VideoSurface extends StatelessWidget {
 class VideoPlayerOverlay extends StatefulWidget {
   const VideoPlayerOverlay({super.key});
 
+  /// The whole player is a sheet over the screen it was opened from (2026-11-30, owner): its top right under the status bar,
+  /// where iOS's page sheet at full height starts, with the system sheet's rounded corners.
+  static const sheetGap = 0.0;
+  static const sheetRadius = 38.0;
+
+  /// The band at the sheet's top that holds the grabber, above the picture: the grabber as iOS's system sheet draws it
+  /// (measured on comics mode's work information sheet: 60 x 4, 6 under the sheet's top edge) and a clear band under it, so a
+  /// finger on the grabber does not land on the picture. The handle reaches a little above the sheet too, so the whole band is
+  /// 44 to touch.
+  static const grabberBand = 34.0;
+  static const grabberTop = 6.0;
+  static const grabberSize = Size(60, 4);
+  static const grabberReach = 10.0;
+
+  /// Where the sheet's top may start: under the status bar, and on Android under the top strip the system keeps for its own
+  /// swipe down (`mandatorySystemGestures`, a little taller than the status bar), or a drag that starts on the grabber would
+  /// go to the system instead of the sheet.
+  static double sheetTopInset(MediaQueryData media) => math.max(media.padding.top, media.systemGestureInsets.top);
+
+  /// How wide the left edge that listens for the swipe back is.
+  static const backEdge = 22.0;
+
   @override
   State<VideoPlayerOverlay> createState() => _VideoPlayerOverlayState();
 }
 
-class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProviderStateMixin {
+class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTickerProviderStateMixin {
   /// 0 is the full player, 1 the bar; a pull moves between them under the finger.
   late final _shape = AnimationController(vsync: this, duration: const Duration(milliseconds: 380), value: 1);
-
-  /// The details sheet under the picture (2026-11-30, owner): 0 raised (as the player always laid them out), 1 lowered to a
-  /// peek of the title, giving the video the screen. Kept while the player is open; a newly opened player starts raised.
-  late final _sheet = AnimationController(vsync: this, duration: const Duration(milliseconds: 380), value: 0);
-
-  /// The lowered sheet: its grabber and the title's first line with the line under it.
-  static const sheetPeek = 96.0;
   bool _immersed = false;
   Offset _miniDrag = Offset.zero;
   VideoStage _stage = VideoStage.hidden;
@@ -87,7 +102,6 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
   void dispose() {
     _playback.removeListener(_changed);
     _shape.dispose();
-    _sheet.dispose();
     super.dispose();
   }
 
@@ -97,23 +111,28 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     if (stage != _stage) {
       _stage = stage;
       if (stage == VideoStage.full) {
-        _shape.animateTo(0, curve: Curves.easeOutCubic);
+        _settle(0);
       } else {
         if (_immersed) _leaveImmersion();
-        _shape.animateTo(1, curve: Curves.easeOutCubic);
+        _settle(1);
       }
-      if (stage == VideoStage.hidden) _sheet.value = 0;
     }
     setState(() {});
   }
 
-  /// Raises (0) or lowers (1) the sheet, without motion when Reduce Motion is on.
-  void _settleSheet(double target) {
+  /// Settles the player's shape (0 full, 1 the bar), without motion when Reduce Motion is on.
+  void _settle(double target) {
     if (MediaQuery.disableAnimationsOf(context)) {
-      _sheet.value = target;
+      _shape.value = target;
     } else {
-      _sheet.animateTo(target, curve: Curves.easeOutCubic);
+      _shape.animateTo(target, curve: Curves.easeOutCubic);
     }
+  }
+
+  /// The grabber's tap (and its accessibility action): the player goes small at once, as a long pull down does.
+  void _minimize() {
+    _playback.stage = VideoStage.mini;
+    _settle(1);
   }
 
   void _toggleImmersion(bool sideways) {
@@ -147,9 +166,9 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     }
     if (distance > 130 || velocity > 260) {
       _playback.stage = VideoStage.mini;
-      _shape.animateTo(1, curve: Curves.easeOutCubic);
+      _settle(1);
     } else {
-      _shape.animateTo(0, curve: Curves.easeOutCubic);
+      _settle(0);
     }
   }
 
@@ -167,12 +186,17 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     final full = _playback.stage == VideoStage.full;
     final immersive = full && (_immersed || sideways);
     final vertical = _playback.detail?.isVertical == true;
-    // Raised, the picture keeps the film shape at the top (an upright video gets more room), the details sheet under it.
-    // Lowered, the sheet is a peek at the bottom and the picture takes all the room above it.
-    final raisedVideo = Rect.fromLTWH(0, safe.top, size.width, math.min(size.width * (vertical ? 4 / 5 : 9 / 16), size.height * (vertical ? 0.6 : 0.5)));
-    final peek = MediaQuery.textScalerOf(context).scale(sheetPeek) + safe.bottom;
-    final sheetRaisedTop = raisedVideo.bottom, sheetLoweredTop = math.max(raisedVideo.bottom, size.height - peek);
-    final loweredVideo = Rect.fromLTWH(0, safe.top, size.width, math.max(raisedVideo.height, sheetLoweredTop - safe.top - 8));
+    // The sheet (not when the picture has the whole screen): its top under the status bar, then the grabber's strip, then the
+    // picture in the film shape (an upright video gets more room), then the details.
+    final sheetTop = immersive ? 0.0 : VideoPlayerOverlay.sheetTopInset(media) + VideoPlayerOverlay.sheetGap;
+    final fullVideo = immersive
+        ? Offset.zero & size
+        : Rect.fromLTWH(
+            0,
+            sheetTop + VideoPlayerOverlay.grabberBand,
+            size.width,
+            math.min(size.width * (vertical ? 4 / 5 : 9 / 16), size.height * (vertical ? 0.6 : 0.5)),
+          );
     final barWidth = math.min(size.width - 42, 560.0);
     final bar = Rect.fromLTWH((size.width - barWidth) / 2, size.height - rootAccessoryBottom(context) - readingQueueBarHeight, barWidth, readingQueueBarHeight);
     final miniVideo = Rect.fromLTWH(bar.left + 14, bar.top + (bar.height - 50) / 2, 89, 50);
@@ -185,41 +209,75 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
         immersive ? _toggleImmersion(sideways) : _playback.minimize();
       },
       child: AnimatedBuilder(
-        animation: Listenable.merge([_shape, _sheet]),
+        animation: _shape,
         builder: (context, _) {
           final progress = _shape.value;
-          final lowered = _sheet.value;
-          final sheetTop = sheetRaisedTop + (sheetLoweredTop - sheetRaisedTop) * lowered;
-          final fullVideo = immersive ? Offset.zero & size : _blend(raisedVideo, loweredVideo, lowered);
           final video = _blend(fullVideo, miniVideo, progress);
+          // The sheet follows the finger (the picture meanwhile glides to the bar).
+          final lift = progress * travel;
+          // Every child is keyed: they come and go as the shape changes, and the grabber or edge under a moving finger must stay
+          // the same widget or its drag is cut off.
           return Stack(
             children: [
-              if (progress < 1)
+              if (immersive && progress < 1)
                 Positioned.fill(
+                  key: const ValueKey('shade'),
                   child: IgnorePointer(
                     ignoring: !full,
                     child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 1 - progress)),
                   ),
                 ),
-              if (!immersive && progress < 0.5)
+              if (!immersive && progress < 1) ...[
+                // The screen it was opened from shows dimmed above the sheet, and more of it as the sheet is pulled down.
+                Positioned.fill(
+                  key: const ValueKey('dim'),
+                  child: IgnorePointer(
+                    ignoring: !full,
+                    child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.45 * (1 - progress))),
+                  ),
+                ),
                 Positioned(
+                  key: const ValueKey('surface'),
                   left: 0,
                   right: 0,
-                  top: sheetTop + progress * size.height * 0.4,
+                  top: sheetTop + lift,
                   height: math.max(0, size.height - sheetTop),
+                  child: IgnorePointer(
+                    ignoring: !full,
+                    child: Opacity(
+                      opacity: (1 - progress * 1.2).clamp(0.0, 1.0),
+                      child: const DecoratedBox(
+                        key: Key('video.sheet'),
+                        decoration: ShapeDecoration(
+                          color: Color(0xFF000000),
+                          shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(VideoPlayerOverlay.sheetRadius))),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              if (!immersive && progress < 0.5)
+                Positioned(
+                  key: const ValueKey('details'),
+                  left: 0,
+                  right: 0,
+                  top: fullVideo.bottom + lift,
+                  height: math.max(0, size.height - fullVideo.bottom),
                   child: IgnorePointer(
                     ignoring: !full || progress > 0,
                     child: Opacity(
                       opacity: (1 - progress * 2.2).clamp(0.0, 1.0),
                       child: CupertinoTheme(
                         data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
-                        child: _detailsSheet(item, travel: sheetLoweredTop - sheetRaisedTop),
+                        child: VideoPlayerDetails(item: item),
                       ),
                     ),
                   ),
                 ),
               if (progress > 0.55)
                 Positioned(
+                  key: const ValueKey('bar'),
                   left: bar.left + _miniDrag.dx,
                   top: bar.top + math.max(0, _miniDrag.dy),
                   width: bar.width,
@@ -230,11 +288,17 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
                   ),
                 ),
               Positioned.fromRect(
+                key: const ValueKey('picture'),
                 rect: video,
                 child: IgnorePointer(
                   ignoring: !full,
-                  child: ClipRSuperellipse(
-                    borderRadius: BorderRadius.circular(12 * progress),
+                  // The picture (and its poster and controls) stays inside the sheet's rounded top, at rest and while the sheet is
+                  // pulled: a full-width picture would otherwise stick out at the corners.
+                  child: ClipPath(
+                    clipper: _PictureClip(
+                      corner: 12 * progress,
+                      sheet: immersive ? null : Rect.fromLTWH(-video.left, sheetTop + lift - video.top, size.width, size.height * 2),
+                    ),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -256,6 +320,10 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
                   ),
                 ),
               ),
+              if (!immersive && full) ...[
+                _grabber(sheetTop: sheetTop, lift: lift, width: size.width, travel: travel),
+                _backEdgeStrip(sheetTop: sheetTop, height: size.height, travel: travel),
+              ],
             ],
           );
         },
@@ -263,75 +331,75 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     );
   }
 
-  /// The details as a sheet with a grabber: its header (grabber and title) moves it between raised and lowered, as the chat's
-  /// exercise panel moves — two heights, the nearer one after a flick, no middle. The picture's own gestures are untouched
-  /// (they are on the picture), and the details scroll on their own under the header.
-  Widget _detailsSheet(VideoItem item, {required double travel}) {
-    final raised = _sheet.value < 0.5;
-    void toggle(bool raise) => _settleSheet(raise ? 0 : 1);
-    return DecoratedBox(
-      key: const Key('video.details'),
-      decoration: const ShapeDecoration(
-        // The raised surface of a sheet (lighter than the black around the picture), so its edge reads.
-        color: Color(0xFF1C1C1E),
-        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onVerticalDragUpdate: (details) => _sheet.value = (_sheet.value + details.delta.dy / math.max(1, travel)).clamp(0.0, 1.0),
-            onVerticalDragEnd: (details) {
-              // Nearer resting height, with the flick's speed counted in.
-              final target = _sheet.value + details.velocity.pixelsPerSecond.dy * 0.2 / math.max(1, travel);
-              toggle(target < 0.5);
-            },
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Semantics(
-                  key: const Key('video.details.grabber'),
-                  label: L10n.text('video.details'),
-                  value: L10n.text(raised ? 'video.details.raised' : 'video.details.lowered'),
-                  increasedValue: L10n.text('video.details.raised'),
-                  decreasedValue: L10n.text('video.details.lowered'),
-                  hint: L10n.text('video.details.hint'),
-                  onIncrease: () => toggle(true),
-                  onDecrease: () => toggle(false),
-                  onTap: () => toggle(!raised),
-                  excludeSemantics: true,
-                  child: SizedBox(
-                    height: 18,
-                    child: Center(
-                      child: Container(
-                        width: 36,
-                        height: 5,
-                        decoration: ShapeDecoration(color: TegnalColors.tertiaryLabel.resolveFrom(context), shape: const StadiumBorder()),
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: VideoDetailsHeading(item: item, compact: !raised, raise: () => toggle(true)),
-                ),
-              ],
+  /// The grabber at the sheet's top edge: a drag moves the whole player with the finger and lets go small (the bar above the
+  /// tabs) or back to full, as a drag down on the picture does; a tap makes it small at once. The bar opens it again. The whole
+  /// band is the handle, across the full width and from just above the sheet down to the picture (44), and nothing else of
+  /// the player sits in it, so a drag behaves the same wherever in the band it starts.
+  Widget _grabber({required double sheetTop, required double lift, required double width, required double travel}) => Positioned(
+    key: const ValueKey('grabber'),
+    left: 0,
+    top: sheetTop - VideoPlayerOverlay.grabberReach + lift,
+    width: width,
+    height: VideoPlayerOverlay.grabberReach + VideoPlayerOverlay.grabberBand,
+    child: Semantics(
+      key: const Key('video.sheet.grabber'),
+      button: true,
+      label: L10n.text('Minimize Player'),
+      onTap: _minimize,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _minimize,
+        onVerticalDragUpdate: (details) => _pulledBy(details.delta.dy, travel),
+        onVerticalDragCancel: () => _settle(0),
+        onVerticalDragEnd: (details) =>
+            _pulled(_shape.value * travel, ended: true, velocity: details.velocity.pixelsPerSecond.dy, immersive: false, sideways: false, travel: travel),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: const EdgeInsets.only(top: VideoPlayerOverlay.grabberReach + VideoPlayerOverlay.grabberTop),
+            child: Container(
+              width: VideoPlayerOverlay.grabberSize.width,
+              height: VideoPlayerOverlay.grabberSize.height,
+              // White at 38 %: the system grabber's grey on a dark sheet.
+              decoration: const ShapeDecoration(color: Color(0x61FFFFFF), shape: StadiumBorder()),
             ),
           ),
-          Expanded(
-            child: IgnorePointer(
-              ignoring: !raised,
-              child: Opacity(
-                opacity: (1 - _sheet.value * 3).clamp(0.0, 1.0),
-                child: VideoPlayerDetails(item: item, showsHeading: false),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
-    );
-  }
+    ),
+  );
+
+  /// A swipe to the right from the left edge goes back to the screen the player was opened from, as a pushed screen's edge
+  /// swipe does: the player follows the finger and lets go small or back to full. Only the edge listens, so the picture's
+  /// sideways scrub keeps the rest of the width. (With gesture navigation the system's own back gesture takes the edge
+  /// first; it puts the player away through the PopScope, the same result.)
+  Widget _backEdgeStrip({required double sheetTop, required double height, required double travel}) => Positioned(
+    key: const ValueKey('edge'),
+    left: 0,
+    top: sheetTop + VideoPlayerOverlay.grabberBand,
+    width: VideoPlayerOverlay.backEdge,
+    height: math.max(0, height - sheetTop - VideoPlayerOverlay.grabberBand),
+    child: ExcludeSemantics(
+      child: GestureDetector(
+        key: const Key('video.sheet.backEdge'),
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragUpdate: (details) => _pulledBy(details.delta.dx, travel),
+        onHorizontalDragCancel: () => _settle(0),
+        onHorizontalDragEnd: (details) => _pulled(
+          _shape.value * travel,
+          ended: true,
+          velocity: math.max(0, details.velocity.pixelsPerSecond.dx),
+          immersive: false,
+          sideways: false,
+          travel: travel,
+        ),
+      ),
+    ),
+  );
+
+  /// Moves the player by a drag's step, as `_pulled` does with the whole distance.
+  void _pulledBy(double delta, double travel) => _shape.value = (_shape.value + delta / travel).clamp(0.0, 1.0);
 
   /// The small player: a bar above the tabs with the place, the size and the glass of comics mode's Up Next bar.
   Widget _miniBar(VideoItem item, double videoWidth) {
@@ -430,6 +498,26 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
       ),
     );
   }
+}
+
+/// The picture's outline: its own rounded corners (none at full size, the bar's as it shrinks), and, while it is in the sheet,
+/// the sheet's rounded top placed where the sheet is (in the picture's own coordinates).
+class _PictureClip extends CustomClipper<Path> {
+  const _PictureClip({required this.corner, this.sheet});
+  final double corner;
+  final Rect? sheet;
+
+  @override
+  Path getClip(Size size) {
+    final own = RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(corner)).getOuterPath(Offset.zero & size);
+    final sheet = this.sheet;
+    if (sheet == null) return own;
+    final top = const RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(VideoPlayerOverlay.sheetRadius))).getOuterPath(sheet);
+    return Path.combine(PathOperation.intersect, own, top);
+  }
+
+  @override
+  bool shouldReclip(_PictureClip old) => old.corner != corner || old.sheet != sheet;
 }
 
 class _RingPainter extends CustomPainter {
@@ -1588,74 +1676,9 @@ class _CountdownPainter extends CustomPainter {
 /// Everything about the playing video, under the picture, laid out as Work Information lays out a
 /// work: what it is and who posted it, one row of actions, then a headed section for each kind of
 /// thing: its most-watched moments, who is in it, its categories and tags, and what plays next.
-/// The details sheet's header: the title (two lines, all of it on a tap; one line while the sheet is lowered) and the line of
-/// counts under it.
-class VideoDetailsHeading extends StatefulWidget {
-  const VideoDetailsHeading({super.key, required this.item, this.compact = false, this.raise});
-  final VideoItem item;
-  final bool compact;
-
-  /// A tap on the lowered sheet's title raises it.
-  final VoidCallback? raise;
-
-  @override
-  State<VideoDetailsHeading> createState() => _VideoDetailsHeadingState();
-}
-
-class _VideoDetailsHeadingState extends State<VideoDetailsHeading> {
-  bool _expanded = false;
-
-  @override
-  void didUpdateWidget(VideoDetailsHeading old) {
-    super.didUpdateWidget(old);
-    if (old.item.id != widget.item.id) _expanded = false;
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: VideoPlayback.shared,
-    builder: (context, _) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => widget.compact ? widget.raise?.call() : setState(() => _expanded = !_expanded),
-            child: Text(
-              widget.item.title,
-              key: const Key('video.title'),
-              maxLines: widget.compact ? 1 : (_expanded ? null : 2),
-              overflow: widget.compact || !_expanded ? TextOverflow.ellipsis : null,
-              style: TegnalType.style(20, weight: FontWeight.w700, color: TegnalColors.label.resolveFrom(context)),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            videoDetailsMeta(widget.item, VideoPlayback.shared.detail),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context)),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-/// Views, the share that liked it and when it was added, on one line.
-String videoDetailsMeta(VideoItem item, VideoDetail? detail) => [
-  if (item.views case final views?) VideoText.views(views),
-  if (detail?.item.rating ?? item.rating case final rating?) L10n.text('%@%% liked', ['$rating']),
-  if (detail?.uploaded case final date?) VideoText.relative(date.millisecondsSinceEpoch / 1000) else ?item.added,
-].join(' · ');
-
 class VideoPlayerDetails extends StatefulWidget {
-  const VideoPlayerDetails({super.key, required this.item, this.showsHeading = true});
+  const VideoPlayerDetails({super.key, required this.item});
   final VideoItem item;
-
-  /// The title and counts on top; off in the player's sheet, whose header carries them.
-  final bool showsHeading;
 
   /// A long list of tags shows this many until asked for the rest.
   static const foldedTags = 12;
@@ -1724,7 +1747,14 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
     ],
   );
 
-  String _meta(VideoDetail? detail) => videoDetailsMeta(widget.item, detail);
+  String _meta(VideoDetail? detail) {
+    final item = widget.item;
+    return [
+      if (item.views case final views?) VideoText.views(views),
+      if (detail?.item.rating ?? item.rating case final rating?) L10n.text('%@%% liked', ['$rating']),
+      if (detail?.uploaded case final date?) VideoText.relative(date.millisecondsSinceEpoch / 1000) else ?item.added,
+    ].join(' · ');
+  }
 
   Widget _pill(String title, Color color, VoidCallback open, {VideoTopic? topic}) => ArtworkTagPill(
     color: color,
@@ -1952,34 +1982,31 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
       final placeholder = TegnalColors.coverPlaceholder.resolveFrom(context);
       const gap = SizedBox(height: 22);
       return ColoredBox(
-        // In the player's sheet the sheet's own surface shows through.
-        color: widget.showsHeading ? TegnalColors.background.resolveFrom(context) : const Color(0x00000000),
+        color: TegnalColors.background.resolveFrom(context),
         child: ListView(
           controller: _scroll,
-          padding: EdgeInsets.fromLTRB(16, widget.showsHeading ? 16 : 2, 16, 28 + MediaQuery.paddingOf(context).bottom),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 28 + MediaQuery.paddingOf(context).bottom),
           children: [
-            if (widget.showsHeading) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    GestureDetector(
-                      onTap: () => setState(() => _expanded = !_expanded),
-                      child: Text(
-                        item.title,
-                        maxLines: _expanded ? null : 2,
-                        overflow: _expanded ? null : TextOverflow.ellipsis,
-                        style: TegnalType.style(20, weight: FontWeight.w700),
-                      ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  GestureDetector(
+                    onTap: () => setState(() => _expanded = !_expanded),
+                    child: Text(
+                      item.title,
+                      maxLines: _expanded ? null : 2,
+                      overflow: _expanded ? null : TextOverflow.ellipsis,
+                      style: TegnalType.style(20, weight: FontWeight.w700),
                     ),
-                    const SizedBox(height: 6),
-                    Text(_meta(detail), style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(_meta(detail), style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+                ],
               ),
-              const SizedBox(height: 14),
-            ],
+            ),
+            const SizedBox(height: 14),
             if (uploader != null) ...[_uploader(uploader), const SizedBox(height: 14)],
             _actions(),
             if (detail != null) ...[

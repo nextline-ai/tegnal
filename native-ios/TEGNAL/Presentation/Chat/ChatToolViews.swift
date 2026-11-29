@@ -650,6 +650,8 @@ struct ChatExercisePill: View {
     let tint: Color
     /// Over video mode's player (§11.2) it sits in the middle of the top, clear of the player's own corner buttons.
     var centered = false
+    /// From the top of the safe area; over the player sheet, below its grabber.
+    var top: CGFloat = 20
     @State private var open = false
     /// Goes up with every touch inside the open pill, restarting the wait before it folds.
     @State private var touched = 0
@@ -665,7 +667,7 @@ struct ChatExercisePill: View {
                     .accessibilityHidden(true)
             }
             pill
-                .padding(.horizontal, 14).padding(.top, 20)
+                .padding(.horizontal, 14).padding(.top, top)
         }
         .frame(maxWidth: .infinity, maxHeight: open ? .infinity : nil, alignment: corner)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: open)

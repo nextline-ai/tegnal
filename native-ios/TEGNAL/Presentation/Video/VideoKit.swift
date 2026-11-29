@@ -423,19 +423,23 @@ struct VideoDownloadButton: View {
     let item: VideoItem
     /// The label's inside height (and least width), to stand as tall as a button beside it; nil keeps its own size.
     var side: CGFloat?
+    /// A round glyph drawn at the headline size looks smaller than Save's bookmark (a tall glyph) at the same size: this one is
+    /// drawn larger, in the same weight, so the two stand as tall as each other (2026-11-30, owner).
+    @ScaledMetric(relativeTo: .headline) private var glyphSize: CGFloat = 18.5
+    private var glyph: Font { side == nil ? .headline : .system(size: glyphSize, weight: .semibold) }
     private var downloads: VideoDownloads { .shared }
     var body: some View {
         let entry = downloads.download(for: item)
         Group {
             switch entry?.state {
             case nil:
-                Button { downloads.add(item); UISelectionFeedbackGenerator().selectionChanged() } label: { Image(systemName: "arrow.down.circle").font(.headline).frame(minWidth: side, minHeight: side) }
+                Button { downloads.add(item); UISelectionFeedbackGenerator().selectionChanged() } label: { Image(systemName: "arrow.down.circle").font(glyph).frame(minWidth: side, minHeight: side) }
             case .failed?:
-                Button { downloads.add(item) } label: { Image(systemName: "exclamationmark.arrow.circlepath").font(.headline).frame(minWidth: side, minHeight: side) }.tint(.orange)
+                Button { downloads.add(item) } label: { Image(systemName: "exclamationmark.arrow.circlepath").font(glyph).frame(minWidth: side, minHeight: side) }.tint(.orange)
             case .done?:
                 Menu {
                     Button(role: .destructive) { downloads.remove(item) } label: { Label(L10n.text("video.removeDownload"), systemImage: "trash") }
-                } label: { Image(systemName: "checkmark.circle.fill").font(.headline).frame(minWidth: side, minHeight: side) }.tint(.green)
+                } label: { Image(systemName: "checkmark.circle.fill").font(glyph).frame(minWidth: side, minHeight: side) }.tint(.green)
             case .waiting?, .loading?:
                 Menu {
                     Button(role: .destructive) { downloads.remove(item) } label: { Label(L10n.text("Cancel"), systemImage: "xmark") }
@@ -445,7 +449,7 @@ struct VideoDownloadButton: View {
                         Circle().trim(from: 0, to: entry?.state == .loading ? max(0.03, downloads.progress) : 0)
                             .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
                     }
-                    .frame(width: 20, height: 20)
+                    .frame(width: side == nil ? 20 : glyphSize + 2, height: side == nil ? 20 : glyphSize + 2)
                     .frame(minWidth: side, minHeight: side)
                     .animation(.linear(duration: 0.2), value: downloads.progress)
                 }
