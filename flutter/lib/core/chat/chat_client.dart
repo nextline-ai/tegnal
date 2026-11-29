@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
 
@@ -194,6 +195,24 @@ class ChatClient {
       ),
     );
     return ChatBotList.parse(_decode(data)) ?? (throw ChatError.server(200));
+  }
+
+  /// `POST /v1/compact` (§12): the new summary and the credits left after it. Any failure throws; the caller stays quiet.
+  Future<({String text, ChatCredits? credits})> compact({required String token, required ChatCompactRequest request}) async {
+    final data = await _send(
+      ChatHttpRequest(
+        method: 'POST',
+        url: _url('v1/compact'),
+        headers: {'X-Tegnal-Client': clientTag, 'Authorization': 'Bearer $token', ..._json},
+        body: request.encode(),
+        timeout: const Duration(seconds: 90),
+      ),
+    );
+    final answer = _decode(data);
+    final summary = answer is Map ? answer['summary'] : null;
+    final text = summary is Map && summary['text'] is String ? (summary['text'] as String).trim() : '';
+    if (text.isEmpty) throw ChatError.server(200);
+    return (text: text.characters.take(ChatSummary.maximumText).toString(), credits: ChatCredits.parse((answer as Map)['credits']));
   }
 
   /// `POST /v1/chat`: the answer's events as they arrive. HTTP errors and `error` events end it with a [ChatError];

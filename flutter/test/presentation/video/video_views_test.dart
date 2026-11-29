@@ -682,6 +682,63 @@ void main() {
       expect(tester.getTopLeft(find.byKey(const Key('video.sheet'))).dy, 62);
     });
 
+    testWidgets('the centre row is previous · play · next; skip buttons are gone; nowhere to go is dimmed (2026-11-30)', (tester) async {
+      final item = video('c', title: 'Controls Clip');
+      VideoPlayback.shared
+        ..item = item
+        ..detail = VideoDetail(item: item)
+        ..stage = VideoStage.full;
+      addTearDown(
+        () => VideoPlayback.shared
+          ..item = null
+          ..stage = VideoStage.hidden,
+      );
+      await pump(
+        tester,
+        SizedBox(
+          width: 402,
+          height: 226,
+          child: VideoControls(immersive: false, insets: EdgeInsets.zero, toggleImmersive: () {}, onPull: (_, {required ended, velocity = 0}) {}),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.bySemanticsLabel('Skip Back'), findsNothing);
+      expect(find.bySemanticsLabel('Skip Forward'), findsNothing);
+      expect(find.bySemanticsLabel('Previous Video'), findsOneWidget);
+      expect(find.bySemanticsLabel('Next Video'), findsOneWidget);
+      // No trail and nothing related: both are dimmed and ignore taps.
+      expect(find.byWidgetPredicate((w) => w is Opacity && w.opacity == 0.35), findsNWidgets(2));
+      // The seek bar is drawn across the width it is given (it was once laid out 0 wide under a centring column).
+      expect(tester.getSize(find.byType(VideoScrubber)).width, greaterThan(300));
+      expect(
+        tester.getSize(find.descendant(of: find.byType(VideoScrubber), matching: find.byType(CustomPaint)).first).width,
+        tester.getSize(find.byType(VideoScrubber)).width,
+      );
+      // The round buttons are at least 44 to touch.
+      expect(tester.getSize(find.bySemanticsLabel('Full Screen')).height, greaterThanOrEqualTo(44));
+      expect(
+        tester
+            .getSize(
+              find.bySemanticsLabel('Turn Sound Off').evaluate().isEmpty ? find.bySemanticsLabel('Turn Sound On') : find.bySemanticsLabel('Turn Sound Off'),
+            )
+            .width,
+        greaterThanOrEqualTo(44),
+      );
+    });
+
+    test('the seek bar snaps to a Most Replayed mark nearby, lets go with slack, and not when the finger is fast', () {
+      const peaks = [100.0, 200.0];
+      expect(VideoSnap.resolve(x: 106, peaks: peaks, speed: 50), 0, reason: 'Within 8: caught');
+      expect(VideoSnap.resolve(x: 110, peaks: peaks, speed: 50), isNull, reason: '10 away, coming from outside: free');
+      expect(VideoSnap.resolve(x: 112, peaks: peaks, current: 0, speed: 50), 0, reason: 'Held until 14 away');
+      expect(VideoSnap.resolve(x: 115, peaks: peaks, current: 0, speed: 50), isNull, reason: 'Let go past 14');
+      expect(VideoSnap.resolve(x: 102, peaks: peaks, speed: 2000), isNull, reason: 'A fast finger is not caught');
+      expect(VideoSnap.resolve(x: 102, peaks: peaks, current: 0, speed: 2000), 0, reason: 'A held peak stays while the finger is near');
+      expect(VideoSnap.resolve(x: 196, peaks: peaks, speed: -50), 1, reason: 'The nearest, in either direction');
+      expect(VideoSnap.resolve(x: 150, peaks: const [], speed: 0), isNull, reason: 'No peaks, no snapping');
+      expect(VideoSnap.resolve(x: 150, peaks: const [], current: 3, speed: 0), isNull, reason: 'A stale index is ignored');
+    });
+
     testWidgets('Share is in the player\'s More menu (2026-11-30)', (tester) async {
       final item = video('m', title: 'Menu Clip');
       VideoPlayback.shared.item = item;
