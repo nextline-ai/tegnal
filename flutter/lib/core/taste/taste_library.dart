@@ -64,14 +64,16 @@ extension AppDatabaseTaste on AppDatabase {
     );
   }
 
-  void observeTaste({required int id, required List<String> tags, required DiscoveryContext context}) => tasteStore.record(
+  void observeTaste({required int id, required List<String> tags, required DiscoveryContext context, List<String> artists = const []}) => tasteStore.record(
     TasteEventKind.open,
-    TasteItem(source: MangaUrls.source, id: id, tags: tags),
+    TasteItem(source: MangaUrls.source, id: id, tags: tags, credits: TasteItem.creditsOf(artists: artists)),
     context: context,
   );
 
-  void recordDwell(TasteDwell dwell, {required int id, required List<String> tags, required DiscoveryContext context}) =>
-      dbWriter.write((db) => TasteStore.recordDwell(dwell, TasteItem(source: MangaUrls.source, id: id, tags: tags), context, db));
+  void recordDwell(TasteDwell dwell, {required int id, required List<String> tags, required DiscoveryContext context, List<String> artists = const []}) =>
+      dbWriter.write(
+        (db) => TasteStore.recordDwell(dwell, TasteItem(source: MangaUrls.source, id: id, tags: tags, credits: TasteItem.creditsOf(artists: artists)), context, db),
+      );
 
   Map<String, RecapWorkInfo> recapLibrary({Set<int> hidden = const {}}) {
     List<String> split(Object? value) => ((value as String?) ?? '').split(',').map((part) => part.trim()).where((part) => part.isNotEmpty).toList();

@@ -192,6 +192,157 @@ class TasteShelfPlan {
   };
 }
 
+/// Every weight of the taste model in one place. iOS's `TasteWeights` holds the same
+/// numbers; both apps' tests pin the results. Reasoning: docs/features/taste-algorithm.md.
+abstract final class TasteWeights {
+  /// A dislike fades more slowly than a like: half its pull after three months.
+  static const dislikeHalfLife = 90.0;
+
+  /// Not interested lands mostly on who made the work.
+  static const artistShare = 0.8;
+
+  /// A circle beside named artists; with no artist named, the circle takes `artistShare`.
+  static const groupShare = 0.3;
+  static const seriesShare = 0.15;
+  static const characterShare = 0.05;
+
+  /// Per tag and per *further* artist: the first artist behind a disliked tag adds nothing.
+  static const tagShare = 0.15;
+
+  /// A comic opened and left on its first page, by an artist never read or saved.
+  static const bounce = 0.1;
+
+  /// Fewer pages than this was not a read.
+  static const readPages = 2;
+
+  /// Later readings of a work add this share of a first reading, at most `rereads` times.
+  static const reread = 0.35;
+  static const rereads = 2;
+
+  /// Image viewing: only deliberate actions count; a bare view is worth nothing.
+  static const actions = {'zoom': 0.2, 'download': 0.5, 'share': 0.5};
+  static const actionCap = 0.7;
+
+  /// How much an everywhere tag is discounted (1 would discount it to nothing).
+  static const ubiquity = 0.8;
+
+  /// Credits that name nobody in particular.
+  static const anonymous = {'anonymous', 'unknown', 'unknown_artist', 'artist_request', 'original'};
+
+  /// A comic reading's worth: zero below two pages, then depth, pace and finishing.
+  static double read(TasteDwell dwell) {
+    if (dwell.pages < readPages) return 0;
+    final total = dwell.total;
+    final depth = total != null ? math.min(1.0, dwell.pages / math.max(readPages, total)) : math.min(1.0, dwell.pages / 24);
+    final pace = math.min(1.0, dwell.seconds / 45);
+    return pace * (0.2 + 0.4 * depth + (dwell.finished ? 0.2 : 0));
+  }
+
+  /// An image viewing's worth: only what was done with it.
+  static double image(TasteDwell dwell) {
+    final names = {...?dwell.actions}.toList()..sort();
+    return math.min(actionCap, names.fold(0.0, (sum, name) => sum + (actions[name] ?? 0)));
+  }
+}
+
+/// The parts of a work a signal can land on. Credits come from the work's own record
+/// (`TasteItem.credits`), the saved library, namespaced comics tags and, on image sites,
+/// tags that are known artist names. Everything else is a plain tag.
+class TasteFacets {
+  TasteFacets._(this.artists, this.groups, this.series, this.characters, this.tags, this.author);
+
+  factory TasteFacets({
+    required String key,
+    required TasteItem item,
+    required List<String> tags,
+    RecapWorkInfo? library,
+    Set<String> knownArtists = const {},
+  }) {
+    final artists = <String>[], groups = <String>[], series = <String>[], characters = <String>[];
+    void add(List<String> list, String name) {
+      final value = TasteTagPolicy.normalize(name);
+      if (value.isNotEmpty && !TasteWeights.anonymous.contains(value) && !list.contains(value)) list.add(value);
+    }
+
+    for (final credit in item.credits ?? const <String>[]) {
+      final colon = credit.indexOf(':');
+      if (colon < 0) continue;
+      final name = credit.substring(colon + 1);
+      switch (credit.substring(0, colon)) {
+        case 'artist':
+          add(artists, name);
+        case 'series':
+          add(series, name);
+        case 'character':
+          add(characters, name);
+        case 'group':
+          add(groups, name);
+      }
+    }
+    for (final name in library?.artists ?? const <String>[]) {
+      add(artists, name);
+    }
+    for (final name in library?.series ?? const <String>[]) {
+      add(series, name);
+    }
+    for (final name in library?.characters ?? const <String>[]) {
+      add(characters, name);
+    }
+    final plain = <String>[];
+    for (final tag in tags) {
+      final colon = tag.indexOf(':');
+      if (colon >= 0) {
+        final name = tag.substring(colon + 1);
+        final handled = switch (tag.substring(0, colon)) {
+          'artist' => artists,
+          'group' => groups,
+          'series' || 'parody' => series,
+          'character' => characters,
+          _ => null,
+        };
+        if (handled != null) {
+          add(handled, name);
+          continue;
+        }
+      }
+      if (knownArtists.contains(tag)) {
+        add(artists, tag);
+        continue;
+      }
+      plain.add(tag);
+    }
+    final credited = {...artists, ...series, ...characters, ...groups};
+    final author = artists.isNotEmpty
+        ? 'artist:${([...artists]..sort()).join(',')}'
+        : groups.isNotEmpty
+        ? 'group:${([...groups]..sort()).join(',')}'
+        : 'work:$key';
+    return TasteFacets._(artists, groups, series, characters, plain.where((tag) => !credited.contains(tag)).toList(), author);
+  }
+
+  final List<String> artists;
+  final List<String> groups;
+  final List<String> series;
+  final List<String> characters;
+  final List<String> tags;
+
+  /// Who stands behind the work when tag dislikes are corroborated: its artists, else its
+  /// circle, else the work itself (an unknown artist is never assumed to be a known one).
+  final String author;
+
+  static String keyOf({required String source, required String role, required String name}) => TasteControl.tagKey(source: source, tag: '$role:$name');
+
+  /// Facet keys: authors (artists and circles), series and characters.
+  (List<String> authors, List<String> series, List<String> characters) keys(String source) => (
+    [
+      for (final name in artists) keyOf(source: source, role: 'artist', name: name),
+      for (final name in groups) keyOf(source: source, role: 'group', name: name),
+    ],
+    [for (final name in series) keyOf(source: source, role: 'series', name: name)],
+    [for (final name in characters) keyOf(source: source, role: 'character', name: name)],
+  );
+}
+
 /// What the app has learned, rebuilt from history on every refresh. Nothing here
 /// is sent anywhere, and every number traces back to events the person can delete.
 class TasteLearning {
@@ -203,8 +354,19 @@ class TasteLearning {
   List<(TasteLearnedTag first, TasteLearnedTag second, int count)> pairs = [];
   final seen = <String>{};
   final dismissed = <String>{};
-  final _penalties = <String, double>{};
+
+  /// Decayed negative evidence by facet key (`TasteFacets.keyOf`).
+  final aversion = <String, double>{};
+
+  /// Decayed positive evidence by the same facet keys, which a dislike is weighed against.
+  final fondness = <String, double>{};
+
+  /// Corroborated tag dislike by tag key.
+  final tagAversion = <String, double>{};
   final _personOf = <String, List<TasteLearnedPerson>>{};
+  final _knownArtists = <String, Set<String>>{};
+  final _frequency = <String, int>{};
+  int _corpus = 0;
   final Map<String, int> _boosts;
   final int level;
   double _peak = 1;
@@ -216,12 +378,46 @@ class TasteLearning {
     : _boosts = {...?control.tasteBoosts},
       level = math.min(2, math.max(0, control.discoveryLevel ?? 1)) {
     final clock = unixSecondsOf(now ?? DateTime.now());
-    double decay(double at) => math.pow(0.5, math.max(0, clock - at) / 86400 / halfLife).toDouble();
+    double decay(double at, [double life = halfLife]) => math.pow(0.5, math.max(0, clock - at) / 86400 / life).toDouble();
+    // First pass: who is known as an artist, and how common each tag is among the works met.
+    final artists = <String, Set<String>>{}, works = <String, Set<String>>{};
+    for (final MapEntry(:key, value: info) in index.library.entries) {
+      final hash = key.lastIndexOf('#');
+      if (hash < 0) continue;
+      artists.putIfAbsent(key.substring(0, hash), () => {}).addAll(info.artists.map(TasteTagPolicy.normalize));
+    }
+    for (final entry in index.entries) {
+      if (entry.kind == TasteEventKind.search) continue;
+      for (final credit in entry.item.credits ?? const <String>[]) {
+        if (credit.startsWith('artist:')) artists.putIfAbsent(entry.item.source, () => {}).add(credit.substring(7));
+      }
+      if (entry.signal == null &&
+          const {TasteEventKind.save, TasteEventKind.seed, TasteEventKind.imported, TasteEventKind.open}.contains(entry.kind)) {
+        works.putIfAbsent(entry.key, () => {}).addAll(entry.tags);
+      }
+    }
+    for (final names in artists.values) {
+      names.removeAll(TasteWeights.anonymous);
+    }
+    _knownArtists.addAll(artists);
+    for (final MapEntry(:key, value: names) in works.entries) {
+      final hash = key.lastIndexOf('#');
+      final source = hash < 0 ? '' : key.substring(0, hash);
+      for (final name in names) {
+        final tag = TasteControl.tagKey(source: source, tag: name);
+        _frequency[tag] = (_frequency[tag] ?? 0) + 1;
+      }
+    }
+    _corpus = works.length;
+    TasteFacets facets(RecapIndexEntry entry) =>
+        TasteFacets(key: entry.key, item: entry.item, tags: entry.tags, library: index.library[entry.key], knownArtists: artists[entry.item.source] ?? const {});
+
     final persons = <String, TasteLearnedPerson>{};
     final active = <String, RecapIndexEntry>{};
     final together = <String, int>{};
-    final restored = <String>{};
     final savedCredit = <String, (double, bool)>{};
+    final reads = <String, int>{}, engaged = <String>{};
+    final dismissals = <String, RecapIndexEntry>{}, bounces = <String, RecapIndexEntry>{};
     void credit(RecapIndexEntry entry, double amount, {required bool saved}) {
       for (final name in entry.tags) {
         final key = TasteControl.tagKey(source: entry.item.source, tag: name);
@@ -231,6 +427,10 @@ class TasteLearning {
           tag.saves += 1;
           if (clock - entry.at < 30 * 86400) tag.recent += 1;
         }
+      }
+      final parts = facets(entry).keys(entry.item.source);
+      for (final key in [...parts.$1, ...parts.$2, ...parts.$3]) {
+        fondness[key] = (fondness[key] ?? 0) + amount;
       }
       final info = index.library[entry.key];
       if (info == null) return;
@@ -261,6 +461,7 @@ class TasteLearning {
           credit(entry, amount, saved: true);
           savedCredit[entry.key] = (amount, clock - entry.at < 30 * 86400);
           active[entry.key] = entry;
+          engaged.add(entry.key);
           if (clock - entry.at < 120 * 86400) {
             final names = entry.tags.take(16).toList();
             for (var offset = 0; offset < names.length; offset++) {
@@ -275,6 +476,7 @@ class TasteLearning {
           final amount = 0.2 * math.max(fade, 0.25);
           credit(entry, amount, saved: true);
           active[entry.key] = entry;
+          engaged.add(entry.key);
           savedCredit[entry.key] = (amount, clock - entry.at < 30 * 86400);
         case TasteEventKind.remove:
           // Unsaving takes back exactly what the save gave.
@@ -291,29 +493,86 @@ class TasteLearning {
           active.remove(entry.key);
         case TasteEventKind.open:
           if (entry.signal == TasteSignal.dismissed.name) {
+            // Only the latest word on a work counts, so an undo takes it back exactly.
             dismissed.add(entry.key);
-            restored.remove(entry.key);
-            for (final name in entry.tags) {
-              final key = TasteControl.tagKey(source: entry.item.source, tag: name);
-              _penalties[key] = (_penalties[key] ?? 0) + 0.35 * fade;
-            }
+            dismissals[entry.key] = entry;
           } else if (entry.signal == TasteSignal.restored.name) {
-            restored.add(entry.key);
             dismissed.remove(entry.key);
-            for (final name in entry.tags) {
-              final key = TasteControl.tagKey(source: entry.item.source, tag: name);
-              _penalties[key] = (_penalties[key] ?? 0) - 0.35 * fade;
-            }
+            dismissals.remove(entry.key);
           } else {
             seen.add(entry.key);
             final dwell = entry.dwell;
-            if (dwell != null && dwell.seconds >= 20) {
-              credit(entry, (math.min(1, dwell.seconds / 240) * 0.6 + (dwell.finished ? 0.3 : 0)) * fade, saved: false);
+            if (dwell == null) break;
+            if (index.mode == TasteMode.comics) {
+              // Fewer than two pages was not a read. A first reading counts fully,
+              // later ones (re-reads, resumed reading) add a smaller share.
+              final value = TasteWeights.read(dwell);
+              if (value <= 0) {
+                if (dwell.pages < TasteWeights.readPages) bounces[entry.key] = entry;
+                break;
+              }
+              final count = reads[entry.key] ?? 0;
+              reads[entry.key] = count + 1;
+              engaged.add(entry.key);
+              final share = count == 0
+                  ? 1.0
+                  : count <= TasteWeights.rereads
+                  ? TasteWeights.reread
+                  : 0.0;
+              if (share > 0) credit(entry, value * share * fade, saved: false);
+            } else {
+              // Having viewed an image is not liking it: only what was done with it counts.
+              final value = TasteWeights.image(dwell);
+              if (value > 0) {
+                credit(entry, value * fade, saved: false);
+                engaged.add(entry.key);
+              }
             }
           }
         default:
           break;
       }
+    }
+    final votes = <String, Map<String, double>>{};
+    for (final key in dismissals.keys.toList()..sort()) {
+      final entry = dismissals[key]!;
+      final fade = decay(entry.at, TasteWeights.dislikeHalfLife), parts = facets(entry), source = entry.item.source;
+      void spread(List<String> names, String role, double share) {
+        for (final name in names) {
+          final facet = TasteFacets.keyOf(source: source, role: role, name: name);
+          aversion[facet] = (aversion[facet] ?? 0) + share * fade / names.length;
+        }
+      }
+
+      if (parts.artists.isEmpty) {
+        spread(parts.groups, 'group', TasteWeights.artistShare);
+      } else {
+        spread(parts.artists, 'artist', TasteWeights.artistShare);
+        spread(parts.groups, 'group', TasteWeights.groupShare);
+      }
+      spread(parts.series, 'series', TasteWeights.seriesShare);
+      spread(parts.characters, 'character', TasteWeights.characterShare);
+      for (final name in parts.tags) {
+        final authors = votes.putIfAbsent(TasteControl.tagKey(source: source, tag: name), () => {});
+        authors[parts.author] = math.max(authors[parts.author] ?? 0, fade);
+      }
+    }
+    for (final key in bounces.keys.toList()..sort()) {
+      if (engaged.contains(key) || dismissals.containsKey(key)) continue;
+      final entry = bounces[key]!;
+      final parts = facets(entry), fade = decay(entry.at);
+      final names = parts.artists.isEmpty ? [for (final name in parts.groups) ('group', name)] : [for (final name in parts.artists) ('artist', name)];
+      for (final (role, name) in names) {
+        final facet = TasteFacets.keyOf(source: entry.item.source, role: role, name: name);
+        aversion[facet] = (aversion[facet] ?? 0) + TasteWeights.bounce * fade / names.length;
+      }
+    }
+    for (final MapEntry(key: tag, value: authors) in votes.entries) {
+      // The strongest artist behind a tag is set aside: one artist's works say nothing
+      // about the tag itself. Each further artist adds a share.
+      final values = authors.values.toList()..sort();
+      final total = values.take(values.length - 1).fold(0.0, (sum, value) => sum + value);
+      if (total > 0) tagAversion[tag] = TasteWeights.tagShare * informativenessOf(_frequency[tag] ?? 0, corpus: _corpus) * total;
     }
     _peak = tags.isEmpty ? 1 : math.max(1, tags.values.map((tag) => tag.weight).reduce(math.max));
     people = persons.values.where((person) => person.saves >= 2).toList()
@@ -338,6 +597,29 @@ class TasteLearning {
   }
 
   static double unixSecondsOf(DateTime date) => date.microsecondsSinceEpoch / 1e6;
+
+  /// 1 for a tag met on a single work, falling toward 0.2 for a tag on every work met.
+  static double informativenessOf(int frequency, {required int corpus}) => 1 - TasteWeights.ubiquity * math.max(0, frequency - 1) / (corpus + 3);
+  double informativeness(String key) => informativenessOf(_frequency[key] ?? 0, corpus: _corpus);
+
+  /// A dislike in 0..<1 shrunk toward nothing: one event moves it only part of the way,
+  /// and liking the same thing offsets it.
+  static double shrunk(double negative, {required double against}) => negative <= 0 ? 0 : negative / (negative + math.max(0, against) + 1);
+
+  /// How much the person avoids a facet (`TasteFacets.keyOf`).
+  double dislike(String key) => shrunk(aversion[key] ?? 0, against: fondness[key] ?? 0);
+  double artistDislike({required String source, required String name}) =>
+      dislike(TasteFacets.keyOf(source: source, role: 'artist', name: TasteTagPolicy.normalize(name)));
+  double tagDislike({required String source, required String tag}) {
+    final key = TasteControl.tagKey(source: source, tag: tag);
+    return shrunk(tagAversion[key] ?? 0, against: tags[key]?.weight ?? 0);
+  }
+
+  /// Someone passed on more than enjoyed loses their shelf and their credit in reasons.
+  bool isAverse(TasteLearnedPerson person) =>
+      dislike(TasteFacets.keyOf(source: person.source, role: person.role.name, name: TasteTagPolicy.normalize(person.name))) >= 0.2;
+  TasteFacets facets(TasteItem item, List<String> names) =>
+      TasteFacets(key: item.key, item: item, tags: names, knownArtists: _knownArtists[item.source] ?? const {});
 
   int boost(String key) => _boosts[key] ?? 0;
   bool isMuted(TasteTag tag) => boost(tag.id) < 0;
@@ -380,7 +662,7 @@ class TasteLearning {
           .map((value) => TasteShelfPlan(kind: TasteShelfKind.recent, source: value.source, seed: tag(value), why: WhyRecent(value.name)))
           .toList(),
       people
-          .where((person) => allowed.contains(person.source) && boost(person.key) >= 0)
+          .where((person) => allowed.contains(person.source) && boost(person.key) >= 0 && !isAverse(person))
           .take(5)
           .map(
             (person) => TasteShelfPlan(
@@ -440,14 +722,15 @@ class TasteLearning {
       final key = TasteControl.tagKey(source: source, tag: name);
       final learned = tags[key];
       if (learned != null && learned.weight > 0) {
+        // A tag on nearly every work met says little, so it lends less.
         known += 1;
-        affinity += math.min(learned.weight, _peak);
+        affinity += math.min(learned.weight, _peak) * informativeness(key);
         if (_personOf[key] == null) {
           factors.add(RecommendationFactor(kind: RecommendationFactorKind.tag, name: name, key: key, strength: learned.weight / _peak));
         }
       }
       final person = _personOf[key]?.firstOrNull;
-      if (person != null && (credited == null || person.weight > credited.weight)) credited = person;
+      if (person != null && !isAverse(person) && (credited == null || person.weight > credited.weight)) credited = person;
       final steered = _boosts[key] ?? 0;
       if (steered != 0) {
         explicit += steered > 0 ? 0.3 : -0.6;
@@ -455,13 +738,26 @@ class TasteLearning {
           RecommendationFactor(kind: steered > 0 ? RecommendationFactorKind.boosted : RecommendationFactorKind.reduced, name: name, key: key, strength: 1),
         );
       }
-      penalty += _penalties[key] ?? 0;
+      penalty += tagDislike(source: source, tag: name);
     }
+    // Not interested mostly marks who made a work, so that weighs most.
+    final parts = facets(candidate.item, names.toList()..sort()).keys(source);
+    double strongest(List<String> keys) => keys.fold(0.0, (value, key) => math.max(value, dislike(key)));
+    final author = strongest(parts.$1), series = strongest(parts.$2), character = strongest(parts.$3);
     final spread = math.sqrt(math.max(1, names.length));
     final novelty = names.isEmpty ? 0.0 : 1 - known / names.length;
     result.novel = names.isNotEmpty && novelty >= 0.6;
     final reach = (level - 1) * 0.3 * novelty;
-    result.score = candidate.score + 0.6 * affinity / _peak / spread + (credited == null ? 0 : 0.2) + explicit - 0.5 * penalty / spread + reach;
+    result.score =
+        candidate.score +
+        0.6 * affinity / _peak / spread +
+        (credited == null ? 0 : 0.2) +
+        explicit -
+        0.5 * penalty / spread -
+        1.0 * author -
+        0.3 * series -
+        0.1 * character +
+        reach;
     if (credited != null) {
       factors.add(
         RecommendationFactor(kind: RecommendationFactorKind.person, name: credited.name, key: credited.key, strength: math.min(1, credited.weight / _peak)),

@@ -511,6 +511,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
         if (!_zoomed) _openDetails();
       case BooruZoom(:final zoomed):
         if (_zoomed != zoomed) setState(() => _zoomed = zoomed);
+        if (zoomed) _viewing.note(TasteViewingAction.zoom);
         _scheduleAuto();
       case BooruVideoMenu():
         _toggleMenu();
@@ -723,10 +724,12 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
 
   void _download() {
     _booru.downloads.store.enqueuePost(_post, _server);
+    _viewing.note(TasteViewingAction.download);
     _sheet((context, controller) => DownloadsView(downloads: _booru.downloads, booru: true, inSheet: true), grabber: false);
   }
 
   Future<void> _share() async {
+    _viewing.note(TasteViewingAction.share);
     try {
       await AppAway.run(() => const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': _server.pageURLFor(_post)}));
     } on Object {

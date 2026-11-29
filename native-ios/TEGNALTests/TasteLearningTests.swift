@@ -14,9 +14,13 @@ final class TasteLearningTests: XCTestCase {
         value.id = "event-\(counter)"; value.at = daysAgo(days).timeIntervalSince1970
         return value
     }
-    private func learning(_ events: [TasteEvent], library: [String: RecapWorkInfo] = [:], control: TasteControl = .init()) -> TasteLearning {
-        TasteLearning(index: RecapIndex(events: events, control: control, mode: .booru, library: library), control: control, now: now)
+    private func learning(_ events: [TasteEvent], library: [String: RecapWorkInfo] = [:], control: TasteControl = .init(), mode: TasteMode = .booru) -> TasteLearning {
+        TasteLearning(index: RecapIndex(events: events, control: control, mode: mode, library: library), control: control, now: now)
     }
+    private func credited(_ id: Int64, tags: [String], artist: String, score: Double = 0.2) -> TasteRecommendation {
+        .init(item: .init(source: source, id: id, tags: tags, credits: ["artist:" + artist]), post: nil, gallery: nil, reason: .init(source: source, name: tags[0]), score: score, rankingTags: Set(tags))
+    }
+    private func by(_ artist: String, _ value: TasteEvent) -> TasteEvent { var copy = value; copy.item.credits = ["artist:" + artist]; return copy }
     private func weight(_ model: TasteLearning, _ tag: String) -> Double { model.tags[TasteControl.tagKey(source: source, tag: tag)]?.weight ?? 0 }
     private func candidate(_ id: Int64, tags: [String], score: Double = 0.2) -> TasteRecommendation {
         .init(item: .init(source: source, id: id, tags: tags), post: nil, gallery: nil, reason: .init(source: source, name: tags[0]), score: score, rankingTags: Set(tags))
@@ -69,10 +73,123 @@ final class TasteLearningTests: XCTestCase {
             event(.open, 1, tags: ["read"], dwell: .init(seconds: 240, pages: 30, finished: true)),
             event(.open, 2, tags: ["glance"], dwell: .init(seconds: 8, pages: 1)),
             event(.open, 3, tags: ["opened"])
-        ])
-        XCTAssertGreaterThan(weight(model, "read"), 0.8)
+        ], mode: .comics)
+        XCTAssertGreaterThan(weight(model, "read"), 0.78)
         XCTAssertEqual(weight(model, "glance"), 0)
         XCTAssertEqual(weight(model, "opened"), 0)
+    }
+
+    // MARK: Signal model (same numbers as Android's taste_learning_test.dart)
+
+    func testAComicOpenedForFewerThanTwoPagesWasNotRead() {
+        let model = learning([
+            event(.open, 1, tags: ["one_page"], days: 0, dwell: .init(seconds: 600, pages: 1)),
+            event(.open, 2, tags: ["two_pages"], days: 0, dwell: .init(seconds: 60, pages: 2, total: 20)),
+            event(.open, 3, tags: ["whole"], days: 0, dwell: .init(seconds: 300, pages: 20, finished: true, total: 20))
+        ], mode: .comics)
+        XCTAssertEqual(weight(model, "one_page"), 0, "a long look at the first page is still not a read")
+        XCTAssertEqual(weight(model, "two_pages"), 0.24, accuracy: 0.0001)
+        XCTAssertEqual(weight(model, "whole"), 0.8, accuracy: 0.0001)
+        XCTAssertEqual(TasteWeights.read(.init(seconds: 20, pages: 12)), 20.0 / 45 * 0.4, accuracy: 0.0001, "no page count: depth over 24 pages, pace over 45 s")
+    }
+    func testLeavingAComicOnItsFirstPageBarelyMarksItsArtist() {
+        let bounce = by("mira", event(.open, 1, tags: ["rain"], days: 0, dwell: .init(seconds: 30, pages: 1)))
+        let model = learning([bounce], mode: .comics)
+        XCTAssertEqual(model.artistDislike(source: source, name: "mira"), 0.1 / 1.1, accuracy: 0.0001)
+        XCTAssertEqual(model.tagDislike(source: source, tag: "rain"), 0)
+        let read = by("mira", event(.open, 1, tags: ["rain"], days: 0, dwell: .init(seconds: 90, pages: 10, total: 10)))
+        XCTAssertEqual(learning([bounce, read], mode: .comics).artistDislike(source: source, name: "mira"), 0, "a work read another time was no bounce")
+    }
+    func testReReadsAddASmallerShareAtMostTwice() {
+        let reads = (0..<4).map { _ in event(.open, 1, tags: ["again"], days: 0, dwell: .init(seconds: 60, pages: 2, total: 20)) }
+        XCTAssertEqual(weight(learning(reads, mode: .comics), "again"), 0.24 * (1 + 0.35 + 0.35), accuracy: 0.0001)
+    }
+    func testViewingAnImageWithoutDoingAnythingTeachesNothing() {
+        let model = learning([
+            event(.open, 1, tags: ["viewed"], days: 0, dwell: .init(seconds: 600, pages: 1)),
+            event(.open, 2, tags: ["downloaded"], days: 0, dwell: .init(seconds: 10, pages: 1, actions: ["download"])),
+            event(.open, 3, tags: ["everything"], days: 0, dwell: .init(seconds: 10, pages: 1, actions: ["zoom", "download", "share"]))
+        ])
+        XCTAssertEqual(weight(model, "viewed"), 0, "a view alone is not liking")
+        XCTAssertEqual(weight(model, "downloaded"), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(weight(model, "everything"), 0.7, accuracy: 0.0001)
+        XCTAssertTrue(model.seen.contains(source + "#1"), "a viewed image is still not shown again")
+    }
+    func testAQuickActionStillRecordsAViewing() throws {
+        var session = TasteViewingSession()
+        let start = Date(timeIntervalSince1970: 100)
+        session.resume(at: start); session.note(.download); session.note(.download)
+        let dwell = try XCTUnwrap(session.finish(at: start.addingTimeInterval(1), total: 0))
+        XCTAssertEqual(dwell.actions, ["download"]); XCTAssertNil(dwell.total)
+        XCTAssertNil(session.finish(at: start.addingTimeInterval(2)))
+    }
+    func testNotInterestedLandsOnTheArtistFarMoreThanOnItsTags() {
+        let base = [by("sora", event(.save, 9, tags: ["kept"], days: 3))]
+        let model = learning(base + [by("mira", event(.open, 1, tags: ["rain", "umbrella"], days: 0, signal: .dismissed))])
+        XCTAssertEqual(model.artistDislike(source: source, name: "mira"), 0.8 / 1.8, accuracy: 0.0001)
+        XCTAssertEqual(model.tagDislike(source: source, tag: "rain"), 0, "one artist's work says nothing about its tags")
+        func scored(_ model: TasteLearning, _ artist: String) -> Double {
+            model.personalize(credited(5, tags: ["rain", "umbrella"], artist: artist)).score
+        }
+        let plain = learning(base)
+        XCTAssertEqual(scored(model, "sora"), scored(plain, "sora"), accuracy: 0.0001, "the same tags by someone else are untouched")
+        XCTAssertEqual(scored(plain, "mira") - scored(model, "mira"), 0.8 / 1.8, accuracy: 0.0001)
+    }
+    func testATagIsDislikedOnlyAcrossDifferentArtists() {
+        let same = (1...3).map { by("mira", event(.open, Int64($0), tags: ["rain", "x\($0)"], days: 0, signal: .dismissed)) }
+        XCTAssertEqual(learning(same).tagDislike(source: source, tag: "rain"), 0)
+        let different = (1...3).map { by("artist\($0)", event(.open, Int64($0), tags: ["rain", "x\($0)"], days: 0, signal: .dismissed)) }
+        let model = learning(different)
+        XCTAssertEqual(model.tagDislike(source: source, tag: "rain"), 0.3 / 1.3, accuracy: 0.0001)
+        XCTAssertEqual(model.tagDislike(source: source, tag: "x1"), 0)
+        XCTAssertEqual(model.artistDislike(source: source, name: "artist1"), 0.8 / 1.8, accuracy: 0.0001)
+    }
+    func testLikingAnArtistOffsetsOneDismissalAndUndoIsExact() {
+        let library = Dictionary(uniqueKeysWithValues: (1...2).map { (source + "#\($0)", RecapWorkInfo(artists: ["Mira"])) })
+        let saves = (1...2).map { event(.save, Int64($0), tags: ["sky"], days: 0) }
+        let dismissal = by("mira", event(.open, 3, tags: ["sky"], days: 0, signal: .dismissed))
+        let model = learning(saves + [dismissal], library: library)
+        XCTAssertEqual(model.artistDislike(source: source, name: "Mira"), 0.8 / 3.8, accuracy: 0.0001)
+        XCTAssertTrue(model.isAverse(model.people[0]))
+        let undone = learning(saves + [dismissal, by("mira", event(.open, 3, tags: ["sky"], days: 0, signal: .restored))], library: library)
+        XCTAssertEqual(undone.artistDislike(source: source, name: "mira"), 0)
+        XCTAssertFalse(undone.isAverse(undone.people[0]))
+    }
+    func testImageSitesFindTheArtistAmongTagsOfOlderDismissals() {
+        let library = [source + "#1": RecapWorkInfo(artists: ["mira"])]
+        let model = learning([event(.save, 1, tags: ["mira", "sky"], days: 0), event(.open, 2, tags: ["mira", "rain"], days: 0, signal: .dismissed)], library: library)
+        XCTAssertEqual(model.artistDislike(source: source, name: "mira"), 0.8 / 2.8, accuracy: 0.0001)
+    }
+    func testComicsCreditsComeFromNamespacedTags() {
+        let item = TasteItem(source: source, id: 1, tags: [], credits: ["artist:mira"])
+        let facets = TasteFacets(key: item.key, item: item, tags: ["group:circle", "series:atlas", "character:kai", "female:glasses"], library: nil, knownArtists: [])
+        XCTAssertEqual(facets.artists, ["mira"]); XCTAssertEqual(facets.groups, ["circle"]); XCTAssertEqual(facets.series, ["atlas"])
+        XCTAssertEqual(facets.characters, ["kai"]); XCTAssertEqual(facets.tags, ["female:glasses"]); XCTAssertEqual(facets.author, "artist:mira")
+        let unknown = TasteItem(source: source, id: 2, tags: [])
+        XCTAssertEqual(TasteFacets(key: unknown.key, item: unknown, tags: ["rain"], library: nil, knownArtists: []).author, "work:" + unknown.key)
+        XCTAssertEqual(TasteItem.credits(artists: ["Mira Sato", "anonymous"], categories: ["sky_atlas": 3, "kai": 4, "rain": 0]), ["artist:mira_sato", "artist:anonymous", "character:kai", "series:sky_atlas"])
+        XCTAssertNil(TasteItem.credits(artists: []))
+    }
+    func testCreditsAndActionsAreOptionalOnTheWire() throws {
+        let plain = try JSONEncoder().encode(TasteItem(source: source, id: 1, tags: ["a"]))
+        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("credits"))
+        let old = Data(#"{"source":"s","id":1,"tags":["a"],"metadata":[]}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(TasteItem.self, from: old).credits)
+        XCTAssertNil(try JSONDecoder().decode(TasteDwell.self, from: Data(#"{"seconds":5,"pages":2,"finished":false}"#.utf8)).actions)
+        let credited = TasteItem(source: source, id: 1, tags: ["a"], credits: ["artist:mira"])
+        XCTAssertEqual(try JSONDecoder().decode(TasteItem.self, from: JSONEncoder().encode(credited)), credited)
+    }
+    func testEverywhereTagsCarryLessInformation() {
+        XCTAssertEqual(TasteLearning.informativeness(1, corpus: 10), 1)
+        XCTAssertEqual(TasteLearning.informativeness(10, corpus: 10), 1 - 0.8 * 9 / 13, accuracy: 0.0001)
+    }
+    func testOneArtistCannotTakeOverThePage() {
+        func item(_ id: Int64, _ artist: String, _ score: Double) -> TasteRecommendation {
+            credited(id, tags: ["t\(id)"], artist: artist, score: score)
+        }
+        let deck = (1...5).map { item(Int64($0), "mira", 1) } + (6...10).map { item(Int64($0), "sora", 0.9) }
+        let top = RecommendationService.mix(deck, limit: 4, discoverySlots: 0).map { $0.item.credits?.first }
+        XCTAssertEqual(top.filter { $0 == "artist:sora" }.count, 2)
     }
     func testImportedLibrariesCountLessThanDeliberateSaves() {
         let model = learning([event(.imported, 1, tags: ["imported"]), event(.save, 2, tags: ["chosen"], context: .init(origin: .search, query: "chosen", session: "s"))])

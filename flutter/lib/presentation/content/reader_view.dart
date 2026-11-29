@@ -30,6 +30,8 @@ import 'reader_pager.dart';
 import 'reader_translation.dart';
 import '../design/alert_dialog.dart';
 import '../../core/taste/taste_models.dart';
+import '../../core/taste/taste_library.dart';
+import '../../core/taste/taste_viewing.dart';
 import 'content_bookmark.dart';
 import 'reading_queue_views.dart';
 import '../../core/content/reading_queue.dart';
@@ -190,6 +192,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   late final AppLifecycleListener _lifecycle;
   bool _foreground = true;
 
+  /// Reading time and pages for taste learning; fewer than two pages is not a read.
+  final _viewing = TasteViewingSession();
+
   Preferences get _defaults => widget.preferences;
   String get _mode => _defaults.string('reader.mode') ?? ReaderMode.horizontal.rawValue;
   bool get _rtl => _defaults.boolean('reader.rtl') ?? false;
@@ -256,14 +261,34 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     _lifecycle = AppLifecycleListener(
       onStateChange: (state) {
         _foreground = state == AppLifecycleState.resumed;
+        _foreground ? _viewing.resume() : _viewing.pause();
         _syncPrefetch();
       },
     );
     _load();
   }
 
+  /// Counts the visible page toward this reading.
+  void _showViewingPage() {
+    final gallery = _gallery;
+    if (gallery == null || gallery.pages.isEmpty) return;
+    _viewing.show(_current, isLast: _current + _count >= gallery.pages.length);
+  }
+
+  void _recordViewing() {
+    final gallery = _gallery;
+    final dwell = _viewing.finish(null, gallery?.pages.length);
+    if (gallery == null || dwell == null) return;
+    try {
+      widget.database.recordDwell(dwell, id: gallery.id, tags: gallery.tags, context: DiscoveryContext.unknown, artists: gallery.artists);
+    } on Object {
+      // Taste learning never interrupts closing the reader.
+    }
+  }
+
   @override
   void dispose() {
+    _recordViewing();
     StoreReview.shared.play(this, false);
     // Closed, or another work took its place: a work read to the end leaves Up Next now.
     _queue?.left(widget.galleryID);
@@ -294,6 +319,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
           _current = ReaderLayout.initialPage(_opening.initialPage, saved: 0, total: gallery.pages.length, count: _pagesPerSpread);
           _gallery = gallery;
         });
+        _viewing.resume();
+        _showViewingPage();
         // Opened straight into the reader, the work information that says so was skipped.
         final source = widget.source;
         final site = source is SiteFallbackContent ? source.servingSite(widget.galleryID) : null;
@@ -364,6 +391,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       _current = start;
       _zoomedPages.clear();
     });
+    _showViewingPage();
     _markReadIfLast();
     _saveProgress();
     _scheduleAuto();
@@ -509,8 +537,10 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   Future<void> _sheet(Widget Function(BuildContext context, ScrollController controller) builder) async {
     setState(() => _sheetOpen = true);
     _autoTimer?.cancel();
+    _viewing.pause();
     await showAppSheet<void>(context, grabber: true, builder: builder);
     if (!mounted) return;
+    _viewing.resume();
     setState(() {
       _sheetOpen = false;
       if (_pendingGuide) {
