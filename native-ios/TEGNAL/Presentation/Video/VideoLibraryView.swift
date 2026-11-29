@@ -177,7 +177,7 @@ struct VideoFolderCard: View {
                     else { Image(systemName: "play.rectangle").font(.system(size: style.fontSize(20))).foregroundStyle(text.opacity(0.3)) }
                 }
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: style.radius(8), style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: style.radius(FolderBentoMetrics.cellRadius), style: .continuous))
         }
     }
 }

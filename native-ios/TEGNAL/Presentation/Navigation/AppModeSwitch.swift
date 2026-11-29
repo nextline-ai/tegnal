@@ -406,6 +406,11 @@ struct AppModeSwitch: View {
     /// Three places wide at rest: the chosen mode with one neighbour on each side. Five while
     /// dragged, so every mode is in sight wherever the row stands.
     static let width: CGFloat = 136, expandedWidth: CGFloat = 224
+    /// The shade over the capsule's two ends: darkest at the tips, gone a third of the way in.
+    static let endShade: [Gradient.Stop] = [
+        .init(color: .black.opacity(0.32), location: 0), .init(color: .black.opacity(0.1), location: 0.16), .init(color: .clear, location: 0.32),
+        .init(color: .clear, location: 0.68), .init(color: .black.opacity(0.1), location: 0.84), .init(color: .black.opacity(0.32), location: 1),
+    ]
     private var expanded: Bool { motion.expanded && isActiveControl }
     private var width: CGFloat { expanded ? Self.expandedWidth : Self.width }
     private var resize: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.8) }
@@ -445,7 +450,12 @@ struct AppModeSwitch: View {
         .allowsHitTesting(false)
         .frame(width: Self.width, height: 44)
         // Plain translucent grey behind; the glass is the lens in front.
-        .background { Capsule().fill(Color.gray.opacity(0.24)).frame(width: width, height: 44).animation(resize, value: expanded) }
+        // Its two ends darken a little, so the row seems to turn away under the lens.
+        .background {
+            Capsule().fill(Color.gray.opacity(0.24))
+                .overlay { LinearGradient(stops: Self.endShade, startPoint: .leading, endPoint: .trailing).clipShape(Capsule()) }
+                .frame(width: width, height: 44).animation(resize, value: expanded)
+        }
         .contentShape(Capsule())
         // A tap brings the mode it lands on to the middle. The whole capsule answers, so the
         // padding and the rounded ends choose the nearest place rather than doing nothing.

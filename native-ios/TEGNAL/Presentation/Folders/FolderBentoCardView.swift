@@ -34,13 +34,13 @@ public struct FolderBentoCardView: View {
                             }
                         }
                     } else {
-                        RoundedRectangle(cornerRadius: style.radius(8), style: .continuous)
+                        RoundedRectangle(cornerRadius: style.radius(FolderBentoMetrics.cellRadius), style: .continuous)
                             .fill(textColor.opacity(0.08))
                     }
                 }
             )
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: style.radius(8), style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: style.radius(FolderBentoMetrics.cellRadius), style: .continuous))
     }
 }
 
@@ -50,7 +50,7 @@ struct FolderBentoPlaceholder: View {
     let galleryID: Int64
     let color: Color
     var body: some View {
-        RoundedRectangle(cornerRadius: style.radius(8), style: .continuous)
+        RoundedRectangle(cornerRadius: style.radius(FolderBentoMetrics.cellRadius), style: .continuous)
             .fill(color.opacity(0.14))
             .overlay(
                 Text(verbatim: String(galleryID))
@@ -60,6 +60,12 @@ struct FolderBentoPlaceholder: View {
                     .padding(style.inset(2))
             )
     }
+}
+
+/// Sizes every library's folder card shares.
+enum FolderBentoMetrics {
+    /// The corners of the four previews follow the tile's own: its radius (16) less their inset from its edge (6).
+    static let cellRadius: CGFloat = 10
 }
 
 /// The folder card of every library: a square tile, a 2×2 preview above the caption, on the folder's color.
