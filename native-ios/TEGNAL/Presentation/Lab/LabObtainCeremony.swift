@@ -141,7 +141,7 @@ struct LabObtainCeremony: View {
         .opacity(phase == .opened && !risen ? 0 : 1)
         .animation(reduceMotion ? .easeInOut(duration: 0.3) : .spring(duration: 0.5), value: phase)
         .animation(.easeInOut(duration: 0.35), value: line)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private var buttons: some View {

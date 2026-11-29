@@ -16,6 +16,8 @@ import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
+import '../../core/lab/lab_shop.dart' show LabGoodsScope;
+import '../lab/lab_obtain_ceremony.dart' show labScopeIcon;
 
 /// The symbol of an add-on kind, as `AddonKind.symbol` names it on iOS.
 Widget addonKindSymbol(AddonKind kind, Color color, {double size = 22}) => switch (kind) {
@@ -549,6 +551,8 @@ class _AddonRow extends StatelessWidget implements FormSeparatorInset {
                     ],
                   ),
                   const SizedBox(height: 3),
+                  AddonScopeBadge(scope: LabGoodsScope.ofMode(item.addon.mode)),
+                  const SizedBox(height: 3),
                   Text(
                     item.addon.contents.kinds.map((kind) => kind.title).join(' · '),
                     maxLines: 2,
@@ -1081,6 +1085,7 @@ class _AddonListingRow extends StatelessWidget implements FormSeparatorInset {
                           style: TegnalType.style(17, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
                         ),
                         AddonGradeBadge(grade: listing.addonGrade),
+                        AddonScopeBadge(scope: listing.goodsScope),
                       ],
                     ),
                     const SizedBox(height: 3),
@@ -1133,6 +1138,42 @@ class _HelpHeader extends StatelessWidget {
       FormHelpButton(title: L10n.text(title), message: L10n.text(help)),
     ],
   );
+}
+
+/// Which mode an add-on works in, as a small badge on its row ("Image Mode only"), so an add-on is never taken for another
+/// mode's (`AddonScopeBadge`).
+class AddonScopeBadge extends StatelessWidget {
+  const AddonScopeBadge({super.key, required this.scope});
+  final LabGoodsScope scope;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = TegnalColors.secondaryLabel.resolveFrom(context);
+    return Semantics(
+      label: scope.note,
+      excludeSemantics: true,
+      child: Container(
+        key: Key('addons.scope.${scope.name}'),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: ShapeDecoration(shape: const StadiumBorder(), color: SystemColors.gray.resolveFrom(context).withValues(alpha: 0.15)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(labScopeIcon(scope), size: 11, color: color),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                L10n.text('addon.scope.${scope.name}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TegnalType.style(11, weight: FontWeight.w600, color: color),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// An official add-on's grade, drawn as a small badge beside its name (`AddonGradeBadge`).

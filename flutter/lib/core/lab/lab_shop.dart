@@ -7,6 +7,8 @@ import 'package:pointycastle/export.dart';
 import '../addons/addon_market.dart';
 import '../addons/addon_models.dart';
 import '../chat/chat_models.dart' show ChatBot;
+import '../support/l10n.dart';
+import 'lab_app_icon.dart';
 import 'lab_course.dart';
 
 // The shop list, read from TEGNAL's server. Ported from `LabShop.swift`; format in `docs/features/live-shop.md`.
@@ -87,6 +89,25 @@ class LabShop {
 
   /// The permanent goods together: what can be owned once, not used up. The cards are priced against this.
   int get permanentTotal => items.where((item) => !item.isRepeat).fold(0, (total, item) => total + (item.price ?? 0));
+
+  /// This list with the app icons the app carries ([LabAppIcon]) added where the list does not sell them itself. The icons are
+  /// artwork inside the app, like the course it carries, so they are on sale whichever list is read; a list that names an
+  /// icon's item (to change its price or picture, or to mark it `soon`) is used for that item instead.
+  LabShop withAppIcons() {
+    final missing = [
+      for (final icon in LabAppIcon.values)
+        if (item(icon.item) == null) icon.shopItem,
+    ];
+    if (missing.isEmpty) return this;
+    return LabShop(
+      currency: currency,
+      note: note,
+      sections: [
+        ...sections,
+        LabShopSection(title: LabAppIcon.sectionTitle, items: missing),
+      ],
+    );
+  }
 
   /// Reads a list's JSON. Throws [LabShopError.newer] for a list written for a later app.
   static LabShop decode(List<int> data) {
@@ -225,6 +246,63 @@ enum LabFeature {
   final String id;
   String get item => 'feature.$id';
   static LabFeature? named(String? id) => values.where((feature) => feature.id == id).firstOrNull;
+
+  /// Where the feature is used. The prompt analyzer opens from a picture's details in image mode only.
+  LabGoodsScope get scope => switch (this) {
+    LabFeature.promptAnalyzer => LabGoodsScope.images,
+  };
+}
+
+/// Where a good or an add-on is used, shown on it so nobody buys something for a mode they do not use (user, 2026-11-29: the
+/// prompt analyzer is for image mode only). Shop items and official add-on listings may say it in `scope`; without it, it is
+/// worked out from what the item is ([LabShopItem.goodsScope], `AddonListing.goodsScope`). Ported from `LabShop.swift`.
+enum LabGoodsScope {
+  /// Image mode only.
+  images,
+
+  /// Comics mode only.
+  comics,
+
+  /// Video mode only.
+  video,
+
+  /// Every viewing mode (`"both"` or `"viewing"` in a list).
+  viewing,
+
+  /// Learning mode.
+  learning,
+
+  /// The whole app, such as the home scene or the app icon.
+  app;
+
+  /// Reads a list's `scope`: `images`, `comics`, `video`, `both` (or `viewing`), `learning`, `app`. Anything else is not a scope.
+  static LabGoodsScope? field(String? value) => switch (value?.toLowerCase()) {
+    'images' || 'image' => images,
+    'comics' || 'comic' => comics,
+    'video' || 'videos' => video,
+    'both' || 'viewing' => viewing,
+    'learning' => learning,
+    'app' => app,
+    _ => null,
+  };
+
+  static LabGoodsScope ofMode(AddonMode mode) => mode == AddonMode.comics ? comics : images;
+
+  /// A few words for a chip: "Image Mode".
+  String get title => L10n.text('lab.scope.$name');
+
+  /// A sentence for an item's page: "Works only in Image Mode."
+  String get note => L10n.text('lab.scope.$name.note');
+
+  /// The SF Symbol name; Android draws its counterpart.
+  String get symbol => switch (this) {
+    images => 'photo.on.rectangle',
+    comics => 'book.closed',
+    video => 'play.rectangle',
+    viewing => 'rectangle.on.rectangle',
+    learning => 'graduationcap',
+    app => 'iphone',
+  };
 }
 
 class LabShopItem {
@@ -250,10 +328,12 @@ class LabShopItem {
     this.color,
     this.detail,
     this.image,
+    this.icon,
+    this.scope,
   });
 
   /// The kinds of goods this app knows how to deliver, and the newest item fields it reads.
-  static const kinds = {'course', 'feature', 'addon', 'home', 'ticket', 'chatbot'};
+  static const kinds = {'course', 'feature', 'addon', 'home', 'ticket', 'chatbot', 'icon'};
   static const fieldsVersion = 1;
 
   /// The courses in the app that the shop sells, by course id, with the item that sells each.
@@ -309,6 +389,31 @@ class LabShopItem {
   /// A picture that fills the item's card and page in place of its colour and symbol (`LabShopImages`).
   final LabShopFile? image;
 
+  /// `icon`: the app icon it sells, one the app carries ([LabAppIcon]).
+  final String? icon;
+
+  /// Where it is used: `images`, `comics`, `video`, `both`, `learning` or `app`. Null: worked out from its kind ([goodsScope]).
+  final String? scope;
+
+  /// Where the item is used: its own `scope`, else what its kind says. The prompt analyzer reads pictures of image mode; an
+  /// add-on works in its mode; courses and tickets are learning mode's; a home scene and an app icon are the whole app's.
+  LabGoodsScope? get goodsScope {
+    final own = LabGoodsScope.field(scope);
+    if (own != null) return own;
+    return switch (kind) {
+      'feature' => LabFeature.named(feature)?.scope,
+      'addon' => addon == null ? LabGoodsScope.viewing : LabGoodsScope.ofMode(addon!.mode),
+      // The AI chatbots open from image mode's settings, below Challenge Roulette.
+      'chatbot' => LabGoodsScope.images,
+      'course' || 'ticket' => LabGoodsScope.learning,
+      'home' || 'icon' => LabGoodsScope.app,
+      _ => null,
+    };
+  }
+
+  /// The app icon an `icon` item sells, when this app carries it.
+  LabAppIcon? get appIcon => LabAppIcon.named(icon);
+
   bool get isLimited => limited ?? false;
   bool get isRepeat => repeat ?? false;
   bool get isSoon => soon ?? false;
@@ -325,6 +430,7 @@ class LabShopItem {
       'home' => home?.valid ?? false,
       'ticket' => (count ?? 0) > 0,
       'chatbot' => bot != null && ChatBot.validID(bot!),
+      'icon' => appIcon?.item == id,
       _ => false,
     };
   }
@@ -354,6 +460,8 @@ class LabShopItem {
     color: color,
     detail: detail,
     image: image,
+    icon: icon,
+    scope: scope,
   );
 
   static final _identifier = RegExp(r'^[a-z0-9][a-z0-9._-]*$');
@@ -408,6 +516,8 @@ class LabShopItem {
         final file? when file.valid && file.size <= LabShopFile.imageBytes => file,
         _ => null,
       },
+      icon: read<String>('icon'),
+      scope: read<String>('scope'),
     );
   }
 }

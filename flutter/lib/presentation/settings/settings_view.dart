@@ -27,6 +27,8 @@ import '../../core/addons/addon_store.dart';
 import 'addons_view.dart';
 import 'comics_cache_settings_view.dart';
 import '../lab/creator_view.dart';
+import '../lab/member_badge_view.dart';
+import '../../core/lab/member_since.dart';
 import 'settings_home.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
@@ -854,6 +856,8 @@ class DeveloperSection extends StatelessWidget {
             ),
           ),
         ),
+        // Since when this person has used TEGNAL (the member badge), beside who makes it.
+        if (MemberBadge.shared.since != null) MemberBadgeRow(separatorInset: settingsIconInset),
         // "누가 만들었나요?": the page the courses show, about NextLine.
         FormRow(
           key: const Key('settings.creator'),

@@ -156,6 +156,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         privacyCover.show()
+        // A launcher icon chosen in the shop changes only once the app is left (`AppIconSwitcher`).
+        AppIconSwitcher.applyPending(applicationContext)
         super.onStop()
     }
 
@@ -316,6 +318,15 @@ class MainActivity : FlutterActivity() {
         }
         // Backups are saved and opened through the system document picker, so the app
         // needs no storage permission and the person chooses where files go.
+        // The launcher icon bought in the shop, and when this install was made (the member badge).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "work.nextline.tegnal/icon").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "current" -> result.success(AppIconSwitcher.wanted(applicationContext))
+                "choose" -> result.success(AppIconSwitcher.choose(applicationContext, call.argument<String>("name") ?: "default"))
+                "installTime" -> result.success(AppIconSwitcher.installTime(applicationContext))
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "work.nextline.tegnal/files").setMethodCallHandler { call, result ->
             when (call.method) {
                 "createDocument" -> createDocument(call.argument<String>("name"), call.argument<String>("mimeType"), call.argument<String>("sourcePath"), result)
