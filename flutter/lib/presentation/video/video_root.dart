@@ -29,6 +29,8 @@ import 'video_feed.dart';
 import 'video_kit.dart';
 import 'video_library_view.dart';
 import 'video_player_view.dart';
+import 'video_sites_view.dart';
+import '../design/symbols.dart';
 import 'video_tags_view.dart';
 
 /// Video mode: the tabs every library has, with the player over them (`VideoRootView`).
@@ -163,12 +165,25 @@ class VideoRootPages {
       active: _isActive(AppTab.settings),
       builder: (context) => BooruMoreView(
         dependencies: settings,
-        video: (context) => SettingsLinkRow(
-          title: L10n.text('Video Playback'),
-          icon: CupertinoIcons.play_rectangle_fill,
-          tile: SystemColors.orange,
-          onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const VideoSettingsView())),
-        ),
+        video: (context) => [
+          // First, as in the other modes: which websites video mode reads.
+          ListenableBuilder(
+            listenable: VideoStore.shared,
+            builder: (context, _) => SettingsLinkRow(
+              title: L10n.text('Website Connection'),
+              symbol: (color) => ServerRackSymbol(color: color),
+              tile: SystemColors.blue,
+              value: VideoStore.shared.selectedSite?.name,
+              onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const VideoSitesView())),
+            ),
+          ),
+          SettingsLinkRow(
+            title: L10n.text('Video Playback'),
+            icon: CupertinoIcons.play_rectangle_fill,
+            tile: SystemColors.orange,
+            onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const VideoSettingsView())),
+          ),
+        ],
       ),
     ),
     AppTab.insights: TabNavigator(

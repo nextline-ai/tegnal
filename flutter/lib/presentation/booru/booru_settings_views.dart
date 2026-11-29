@@ -83,7 +83,7 @@ class BooruMoreView extends StatefulWidget {
   final BooruSettingsDependencies dependencies;
 
   /// Video mode's Settings: image mode's pages, with its own Video Playback page on top and its own grid density.
-  final Widget Function(BuildContext context)? video;
+  final List<Widget> Function(BuildContext context)? video;
 
   /// A page of Settings; null for its top level.
   final SettingsCategory? category;
@@ -212,7 +212,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                       leading: [if (_deps.invitation != null) _deps.invitation!(context)],
                       bottom: const [DeveloperSection()],
                       // The servers and the places they lead come first, as an account does in the system Settings app.
-                      top: widget.video != null ? [widget.video!(context)] : [
+                      top: widget.video != null ? widget.video!(context) : [
                         SettingsLinkRow(
                           title: L10n.text('Servers'),
                           symbol: (color) => ServerRackSymbol(color: color),

@@ -10,6 +10,7 @@ import '../support/swift_json.dart';
 import 'tube_client.dart';
 import 'video_models.dart';
 import 'video_playback.dart';
+import 'video_store.dart';
 import 'video_thumbnail_cache.dart';
 
 enum VideoDownloadState { waiting, loading, done, failed }
@@ -123,6 +124,8 @@ class VideoDownloads extends ChangeNotifier {
   // MARK: Reading
 
   VideoDownload? download(VideoItem item) => _byID[item.id] == null ? null : entries[_byID[item.id]!];
+  /// The chosen website's downloads, as Saved lists them.
+  List<VideoDownload> get shown => entries.where((entry) => VideoStore.shared.inScope(entry.item)).toList();
   List<VideoDownload> get finished => entries.where((entry) => entry.state == VideoDownloadState.done).toList();
   int get totalBytes => finished.fold(0, (total, entry) => total + entry.bytes);
 
@@ -141,7 +144,8 @@ class VideoDownloads extends ChangeNotifier {
   // MARK: Changing
 
   /// Queues a video. One already kept or waiting is left as it is; a failed one is tried again.
-  void add(VideoItem item, {double? at}) {
+  void add(VideoItem original, {double? at}) {
+    final item = VideoStore.shared.stamped(original);
     final existing = download(item);
     if (existing != null && existing.state != VideoDownloadState.failed) return;
     entries.removeWhere((entry) => entry.id == item.id);

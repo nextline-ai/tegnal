@@ -93,12 +93,13 @@ class VideoRow extends StatelessWidget {
 
 /// A folder of videos as the other libraries draw a folder: four pictures over its name and count, on its color.
 class VideoFolderCard extends StatelessWidget {
-  const VideoFolderCard({super.key, required this.title, required this.color, required this.items, required this.count, required this.style});
+  const VideoFolderCard({super.key, required this.title, required this.color, required this.items, required this.count, required this.style, this.isGlobal = false});
   final String title;
   final int color;
   final List<VideoItem> items;
   final int count;
   final ArtworkCellStyle style;
+  final bool isGlobal;
 
   @override
   Widget build(BuildContext context) => FolderBentoFrame(
@@ -106,6 +107,7 @@ class VideoFolderCard extends StatelessWidget {
     title: title,
     count: count,
     style: style,
+    isGlobal: isGlobal,
     cell: (index, text) => FolderBentoFrame.clip(
       style,
       ColoredBox(
@@ -159,7 +161,15 @@ class _VideoSavedViewState extends State<VideoSavedView> {
 
   Widget _card(VideoFolder folder, ArtworkCellStyle style) {
     final saved = _store.savedIn(folder.id);
-    return VideoFolderCard(title: folder.name, color: folder.color, items: [for (final entry in saved.take(4)) entry.item], count: saved.length, style: style);
+    return VideoFolderCard(
+      title: folder.name,
+      color: folder.color,
+      items: [for (final entry in saved.take(4)) entry.item],
+      count: saved.length,
+      style: style,
+      // The globe tells folders apart only when there is more than one website to tell them apart from.
+      isGlobal: !folder.isUnfiled && folder.isGlobal && _store.sites.length > 1,
+    );
   }
 
   Future<void> _create() async {
@@ -198,6 +208,13 @@ class _VideoSavedViewState extends State<VideoSavedView> {
         ),
       if (!folder.isUnfiled) ...[
         ContextMenuAction(title: L10n.text('Rename Folder'), icon: CupertinoIcons.pencil, onSelected: () => _rename(folder)),
+        // As image mode's: a global folder shows under every website, holding each one's own videos there.
+        ContextMenuAction(
+          title: L10n.text('Global Folder'),
+          icon: CupertinoIcons.globe,
+          checked: folder.isGlobal,
+          onSelected: () => _store.setGlobal(folder, !folder.isGlobal),
+        ),
         ContextMenuAction(title: L10n.text('Delete Folder'), icon: CupertinoIcons.trash, destructive: true, onSelected: () => _confirmDelete(folder)),
       ],
     ],
@@ -907,77 +924,6 @@ class VideoQueueView extends StatelessWidget {
   }
 }
 
-/// The connected video websites: the one browsed is ticked; swipe one away to disconnect it.
-class _SitesSection extends StatelessWidget {
-  const _SitesSection();
-
-  Future<void> _confirmDisconnect(BuildContext context, VideoSite site) async {
-    final delete = await showCupertinoModalPopup<bool>(
-      context: context,
-      builder: (context) => CupertinoActionSheet(
-        title: Text(L10n.text('Delete Server?')),
-        message: Text(L10n.text('video.sites.deleteNote')),
-        actions: [CupertinoActionSheetAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('Delete')))],
-        cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Cancel'))),
-      ),
-    );
-    if (delete == true) VideoStore.shared.disconnect(site);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final store = VideoStore.shared;
-    final tint = TegnalColors.tint.resolveFrom(context);
-    return ListenableBuilder(
-      listenable: store,
-      builder: (context, _) => FormSection(
-        prominentHeader: true,
-        rowColor: FormColors.listRow.resolveFrom(context),
-        header: Text(L10n.text('Website Connection')),
-        footer: Text(L10n.text('video.sites.footer')),
-        children: [
-          for (final site in store.sites)
-            Dismissible(
-              key: ValueKey('video.site.${site.id}'),
-              direction: DismissDirection.endToStart,
-              confirmDismiss: (_) async {
-                await _confirmDisconnect(context, site);
-                return false;
-              },
-              background: Container(
-                alignment: Alignment.centerRight,
-                padding: const EdgeInsets.only(right: 20),
-                color: SystemColors.red.resolveFrom(context),
-                child: Text(L10n.text('Delete'), style: TegnalType.style(17, color: const Color(0xFFFFFFFF))),
-              ),
-              child: FormRow(
-                onTap: () => store.select(site),
-                child: Row(
-                  children: [
-                    SizedBox(width: 28, child: ServerRackSymbol(size: 20, color: tint)),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text(site.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    if (site.id == store.selectedSite?.id) Icon(Symbols.checkmark, size: 18, color: tint),
-                  ],
-                ),
-              ),
-            ),
-          FormRow(
-            onTap: () => VideoRouter.shared.connect?.call(context),
-            child: Row(
-              children: [
-                SizedBox(width: 28, child: Icon(CupertinoIcons.plus, size: 20, color: tint)),
-                const SizedBox(width: 10),
-                Text(L10n.text('Connect a Website'), style: TegnalType.style(17, color: tint)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// Video mode's own settings.
 class VideoSettingsView extends StatefulWidget {
   const VideoSettingsView({super.key});
@@ -1010,8 +956,6 @@ class _VideoSettingsViewState extends State<VideoSettingsView> {
     return SettingsPage(
       title: L10n.text('Video Playback'),
       children: [
-        const _SitesSection(),
-        gap,
         for (final widget in VideoSettingsView.top(context, () => setState(() {}))) ...[widget, gap],
         section(
           header: L10n.text('Playback'),

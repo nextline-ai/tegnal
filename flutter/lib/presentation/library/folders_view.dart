@@ -401,10 +401,14 @@ class FolderBentoFrame extends StatelessWidget {
     required this.count,
     required this.style,
     required this.cell,
+    this.isGlobal = false,
   });
   final int color;
   final String title;
   final bool isSmart;
+
+  /// A folder shown under every website, marked with the globe image mode's global folders wear.
+  final bool isGlobal;
   final int count;
   final ArtworkCellStyle style;
 
@@ -496,7 +500,7 @@ class FolderBentoFrame extends StatelessWidget {
                   ),
                 ),
               ),
-              FolderCardCaption(title: title, isSmart: isSmart, count: count, color: text, style: style),
+              FolderCardCaption(title: title, isSmart: isSmart, count: count, color: text, style: style, isGlobal: isGlobal),
             ],
           ),
         ),

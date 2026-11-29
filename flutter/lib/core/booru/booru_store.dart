@@ -296,6 +296,7 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
     migrations.registerMigration('booru_v22_video_library', VideoStore.migrateLibrary);
     migrations.registerMigration('booru_v23_video_downloads', VideoDownloads.migrate);
     migrations.registerMigration('booru_v24_video_sites', VideoStore.migrateSites);
+    migrations.registerMigration('booru_v25_video_folder_sites', VideoStore.migrateFolderSites);
     return migrations;
   }
 
