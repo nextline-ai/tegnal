@@ -2620,5 +2620,14 @@
  "lab.restart.note": "すべてのカードを刻みました。最初からやり直せます。そのときジェムは1/4です。",
  "lab.restart.round": "%@周目 · ジェム1/4",
  "lab.restart.2d.note": "すべてのレッスンを終えました。最初からやり直せます。その場合、ジェムは1/4になります。",
- "lab.restart.2d.message": "レッスンの道が最初のレッスンに戻ります。これまでのジェム・経験値・バッジ・タグの学習記録はそのままで、やり直し中はレッスン・星3つ・セクションのジェムが1/4になります。"
+ "lab.restart.2d.message": "レッスンの道が最初のレッスンに戻ります。これまでのジェム・経験値・バッジ・タグの学習記録はそのままで、やり直し中はレッスン・星3つ・セクションのジェムが1/4になります。",
+ "On-Device AI Model": "オンデバイスAIモデル",
+ "Checking…": "確認中…",
+ "Available": "利用可能",
+ "Not Downloaded": "未ダウンロード",
+ "Not Supported": "非対応",
+ "AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.": "AI翻訳は、Android AICoreを通じてデバイス上で動作するGemini Nanoを使います。一部のスマートフォンにのみ搭載されており、ほかの機種はシステムアップデートで届くこともあります。Gemini Nanoがない場合、翻訳には標準のオンデバイス翻訳が使われます。",
+ "The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.": "オンデバイスAIモデルをダウンロードしています。準備ができるまで、AI翻訳には標準の翻訳が表示されます。",
+ "Gemini Nano downloads the first time you translate. Until it is ready, AI translation shows the standard translation.": "Gemini Nanoは最初に翻訳するときにダウンロードされます。準備ができるまで、AI翻訳には標準の翻訳が表示されます。",
+ "This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it.": "このデバイスは、AI翻訳に必要なオンデバイスAIモデルGemini Nanoに対応していないか、まだ受け取っていません。翻訳には標準のオンデバイス翻訳が使われ、背景の設定はそれに適用されます。"
 }

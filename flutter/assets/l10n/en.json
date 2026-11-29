@@ -2620,5 +2620,14 @@
  "lab.restart.note": "Every card is engraved. Start over to play it again; gems then come at a quarter.",
  "lab.restart.round": "Round %@ · gems ¼",
  "lab.restart.2d.note": "Every lesson is finished. Start over to play it again; gems then come at a quarter.",
- "lab.restart.2d.message": "The path goes back to its first lesson. Gems, experience, badges and what you learned about each tag stay yours; playing again pays a quarter for every lesson, three stars and section."
+ "lab.restart.2d.message": "The path goes back to its first lesson. Gems, experience, badges and what you learned about each tag stay yours; playing again pays a quarter for every lesson, three stars and section.",
+ "On-Device AI Model": "On-Device AI Model",
+ "Checking…": "Checking…",
+ "Available": "Available",
+ "Not Downloaded": "Not Downloaded",
+ "Not Supported": "Not Supported",
+ "AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.": "AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.",
+ "The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.": "The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.",
+ "Gemini Nano downloads the first time you translate. Until it is ready, AI translation shows the standard translation.": "Gemini Nano downloads the first time you translate. Until it is ready, AI translation shows the standard translation.",
+ "This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it.": "This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it."
 }
