@@ -429,7 +429,14 @@ struct AppModeSwitch: View {
             .accessibilityIdentifier("app.mode")
     }
 
-    private var control: some View {
+    private var shade: some View {
+        LinearGradient(stops: Self.endShade, startPoint: .leading, endPoint: .trailing).clipShape(Capsule())
+            .frame(width: width, height: 44).animation(resize, value: expanded)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    /// The capsule as drawn: the row under its mask, on the grey, under the end shade.
+    private var plate: some View {
         AppModeStrip(icons: modes.map(\.icon), position: motion.position(for: current), transition: motion.transition,
                      expanded: expanded, animatesLens: !reduceMotion,
                      // Every bar follows, shown or not: the bar being left must not bring its items
@@ -450,12 +457,13 @@ struct AppModeSwitch: View {
         .allowsHitTesting(false)
         .frame(width: Self.width, height: 44)
         // Plain translucent grey behind; the glass is the lens in front.
-        // Its two ends darken a little, so the row seems to turn away under the lens.
-        .background {
-            Capsule().fill(Color.gray.opacity(0.24))
-                .overlay { LinearGradient(stops: Self.endShade, startPoint: .leading, endPoint: .trailing).clipShape(Capsule()) }
-                .frame(width: width, height: 44).animation(resize, value: expanded)
-        }
+        .background { Capsule().fill(Color.gray.opacity(0.24)).frame(width: width, height: 44).animation(resize, value: expanded) }
+        // Its two ends darken a little, icons and all, so the row seems to turn away under the lens.
+        .overlay { shade }
+    }
+
+    private var control: some View {
+        plate
         .contentShape(Capsule())
         // A tap brings the mode it lands on to the middle. The whole capsule answers, so the
         // padding and the rounded ends choose the nearest place rather than doing nothing.
