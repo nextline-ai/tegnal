@@ -27,6 +27,7 @@ import '../settings/website_setup.dart';
 import 'challenge_editor_view.dart';
 import 'challenge_library_view.dart' show showChallengeError;
 import '../design/alert_dialog.dart';
+import '../../core/support/store_review.dart';
 
 /// Opens a challenge full screen, as `appFullScreenCover` with `ChallengePlayHost` does.
 Future<void> openChallenge(BuildContext context, {required BooruContext booru, required ChallengeDefinition game}) =>
@@ -271,12 +272,15 @@ class _ChallengePlayViewState extends State<ChallengePlayView> {
   @override
   void initState() {
     super.initState();
+    // The rating prompt waits until this screen closes.
+    StoreReview.shared.play(this, true);
     _controller.addListener(_changed);
     _reveal.update();
   }
 
   @override
   void dispose() {
+    StoreReview.shared.play(this, false);
     _controller.removeListener(_changed);
     _reveal.cancel();
     super.dispose();

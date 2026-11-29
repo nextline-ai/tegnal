@@ -7,7 +7,7 @@ enum ContentPreferences {
         let info = ProcessInfo.processInfo
         return info.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
             || info.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-            || info.arguments.contains("--native-content-ui-test") || info.arguments.contains("--booru-ui-test")
+            || info.arguments.contains("--native-content-ui-test") || info.arguments.contains("--booru-ui-test") || info.arguments.contains("--video-ui-test")
             || info.arguments.contains("--booru-live-test")
         #else
         return false

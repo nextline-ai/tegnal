@@ -10,6 +10,7 @@ import '../design/alert_dialog.dart';
 import '../design/grouped_form.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
+import '../imports/import_hub.dart';
 import '../imports/import_views.dart';
 import '../navigation/app_header.dart' show AppModeSwitch;
 import '../navigation/app_state.dart';
@@ -382,89 +383,7 @@ class _OnboardingViewState extends State<OnboardingView> {
     child: DriveInvitationContent(connectedEmail: widget.drive?.account?.email),
   );
 
-  Widget _imports(BuildContext context) {
-    final label = TegnalColors.label.resolveFrom(context);
-    final tint = TegnalColors.tint.resolveFrom(context);
-    Widget kind({required Key key, required IconData icon, required String title, required String kinds, required WidgetBuilder page}) => _card(
-      context,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 22, color: label),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  L10n.text(title),
-                  style: TegnalType.style(17, weight: FontWeight.w600, color: label),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(kinds, style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),
-          const SizedBox(height: 12),
-          Semantics(
-            button: true,
-            label: L10n.text('Import'),
-            excludeSemantics: true,
-            child: GestureDetector(
-              key: key,
-              onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: page)),
-              child: Container(
-                height: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                // `.bordered`: the tertiary system fill under tinted text.
-                decoration: ShapeDecoration(color: ImportDataView.borderedFill.resolveFrom(context), shape: const StadiumBorder()),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DocumentBadgePlus(color: tint),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        L10n.text('Import'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TegnalType.style(17, color: tint),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    final imports = widget.imports;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(CupertinoIcons.square_arrow_down, size: 42, color: tint),
-        const SizedBox(height: 20),
-        _title(context, 'Import Data', size: 28),
-        const SizedBox(height: 20),
-        kind(
-          key: const Key('onboarding.import'),
-          icon: Symbols.photoFill,
-          title: 'Other Image Viewer',
-          kinds: '.abbj · .json · .db',
-          page: (_) => AnimeBoxesImportView(booru: imports.booru, inSheet: true),
-        ),
-        const SizedBox(height: 12),
-        kind(
-          key: const Key('onboarding.mangaViewerImport'),
-          icon: Symbols.bookFill,
-          title: 'Other Comics Viewer',
-          kinds: '.db · .json · .tachibk · .html · .txt',
-          page: (_) =>
-              OtherAppImportView(database: imports.database, startCoverQueue: imports.startCoverQueue, libraryChanged: imports.libraryChanged, inSheet: true),
-        ),
-      ],
-    );
-  }
+  Widget _imports(BuildContext context) => ImportHub(imports: widget.imports, content: widget.content);
 
   Widget _tutorial(BuildContext context) {
     final label = TegnalColors.label.resolveFrom(context);
@@ -485,7 +404,6 @@ class _OnboardingViewState extends State<OnboardingView> {
           child: ListenableBuilder(
             listenable: _preview,
             builder: (context, _) {
-              final manga = _preview.mode == AppMode.manga;
               return Column(
                 children: [
                   Row(
@@ -495,7 +413,7 @@ class _OnboardingViewState extends State<OnboardingView> {
                         style: TegnalType.style(17, weight: FontWeight.w600, color: label),
                       ),
                       const Spacer(),
-                      AppModeSwitch(state: _preview),
+                      AppModeSwitch(state: _preview, preview: true),
                       const Spacer(),
                       SizedBox(width: 32, child: Icon(CupertinoIcons.plus, size: 20, color: label)),
                     ],
@@ -503,11 +421,24 @@ class _OnboardingViewState extends State<OnboardingView> {
                   const SizedBox(height: 28),
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 250),
-                    child: Icon(manga ? Symbols.bookFill : Symbols.photoFill, key: ValueKey(manga), size: 64, color: tint),
+                    child: Icon(
+                      switch (_preview.mode) {
+                        AppMode.manga => Symbols.bookFill,
+                        AppMode.booru => Symbols.photoFill,
+                        AppMode.video => CupertinoIcons.play_rectangle_fill,
+                      },
+                      key: ValueKey(_preview.mode),
+                      size: 64,
+                      color: tint,
+                    ),
                   ),
                   const SizedBox(height: 28),
                   Text(
-                    L10n.text(manga ? 'Comics Mode' : 'Image Mode'),
+                    L10n.text(switch (_preview.mode) {
+                      AppMode.manga => 'Comics Mode',
+                      AppMode.booru => 'Image Mode',
+                      AppMode.video => 'Video Mode',
+                    }),
                     style: TegnalType.style(22, weight: FontWeight.w700, color: label),
                   ),
                 ],

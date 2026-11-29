@@ -122,12 +122,7 @@ public struct FoldersView: View {
                     .accessibilityLabel(L10n.text("Create Folder"))
                     .accessibilityIdentifier("manga.createFolder")
 
-                    Button {
-                        showAddSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 18, weight: .medium))
-                    }
+                    ComicSiteMenu(addWork: { showAddSheet = true })
                 }
             }
         }

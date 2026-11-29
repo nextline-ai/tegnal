@@ -67,7 +67,8 @@ class ReadingQueueItem {
 }
 
 /// `ReadingQueue`: Up Next for comics, like a music queue. Works held and carried down, or added
-/// from a menu, wait here in order; a work leaves once it is read to its last page or removed.
+/// from a menu, wait here in order. A work read to its last page stays while it is open, and leaves
+/// once the reader closes it or moves on to another work; removing it takes it away at once.
 class ReadingQueue extends ChangeNotifier {
   ReadingQueue(this._preferences, {Directory? covers}) : _covers = covers ?? defaultCoverDirectory {
     final stored = _preferences.string(key);
@@ -97,6 +98,9 @@ class ReadingQueue extends ChangeNotifier {
 
   bool contains(int id) => _items.any((item) => item.id == id);
 
+  /// Works read to their last page that are still open in the reader.
+  final Set<int> readThrough = {};
+
   /// Adds the work at the end. A work already waiting keeps its place.
   bool add(ReadingQueueItem item, {Future<Uint8List?>? cover}) {
     if (contains(item.id)) return false;
@@ -111,6 +115,7 @@ class ReadingQueue extends ChangeNotifier {
   void remove(int id) {
     if (!contains(id)) return;
     _items = _items.where((item) => item.id != id).toList();
+    readThrough.remove(id);
     _coverCache.remove(id);
     try {
       _coverFile(id).deleteSync();
@@ -133,6 +138,7 @@ class ReadingQueue extends ChangeNotifier {
 
   void clear() {
     _items = [];
+    readThrough.clear();
     _coverCache.clear();
     try {
       if (_covers.existsSync()) _covers.deleteSync(recursive: true);
@@ -144,7 +150,16 @@ class ReadingQueue extends ChangeNotifier {
   }
 
   /// A work read to its last page has been read.
-  void finished(int id) => remove(id);
+  /// It stays in the list while it is open, so the list and the reader's Up Next bar keep their
+  /// place until the reader leaves it.
+  void finished(int id) {
+    if (contains(id)) readThrough.add(id);
+  }
+
+  /// The reader closed the work or moved on: a work it read to the end leaves the list now.
+  void left(int id) {
+    if (readThrough.contains(id)) remove(id);
+  }
 
   /// The works from the given one to the end, in the order the reader pages through them.
   List<int> sequence(int from) {

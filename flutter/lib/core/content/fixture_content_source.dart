@@ -156,8 +156,15 @@ abstract final class FixtureWebsites {
       case 'delayed.example':
         await Future<void>.delayed(const Duration(seconds: 2));
         return '<script src="/js/index.search.tail.js"></script>';
-      default:
+      case 'unknown.example':
         return '<html><title>Website</title></html>';
+      case 'blocked.example':
+        throw const NetworkError(NetworkErrorCode.cannotConnectToHost);
+      case 'video.example':
+        return '<ul id="videoCategory"></ul><li class="pcVideoListItem" data-video-vkey="abc"></li>';
+      // Every other made-up address is a comics website, as the tests that connect one expect.
+      default:
+        return '<script src="/js/index.search.tail.js"></script>';
     }
   }
 }

@@ -13,6 +13,15 @@ import 'package:tegnal/presentation/content/gallery_preview_models.dart';
 import 'package:tegnal/presentation/works/artwork_grid.dart';
 
 void main() {
+  test('a long tag list folds only when it hides several tags', () {
+    expect(const ArtworkTagFold(count: 40, limit: null).folds, isFalse);
+    expect(const ArtworkTagFold(count: 20, limit: 16).folds, isFalse, reason: 'Hiding four or fewer is not worth a button');
+    const fold = ArtworkTagFold(count: 21, limit: 16);
+    expect(fold.folds, isTrue);
+    expect(fold.shown, 16);
+    expect(fold.hidden, 5);
+  });
+
   test('detail previews require meaningful scroll and reaching metadata end', () {
     for (final height in [320.0, 678.0, 1024.0]) {
       for (final travel in [0.0, 12.0, 48.0, 120.0]) {

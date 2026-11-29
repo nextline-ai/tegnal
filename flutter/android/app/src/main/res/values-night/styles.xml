@@ -11,7 +11,9 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast" tools:targetApi="q">false</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
-        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="r">always</item>
+        <!-- shortEdges, not always: Android 9 and 10 have no "always" (3) and throw on it while creating
+             the window (Play vitals, Galaxy Note8 on Android 9). values-v31 keeps "always". -->
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="p">shortEdges</item>
     </style>
     <!-- Theme applied to the Android Window as soon as the process has started.
          This theme determines the color of the Android Window while your
@@ -28,6 +30,8 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast" tools:targetApi="q">false</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
-        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="r">always</item>
+        <!-- shortEdges, not always: Android 9 and 10 have no "always" (3) and throw on it while creating
+             the window (Play vitals, Galaxy Note8 on Android 9). values-v31 keeps "always". -->
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="p">shortEdges</item>
     </style>
 </resources>

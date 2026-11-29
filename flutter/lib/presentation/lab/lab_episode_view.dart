@@ -21,6 +21,7 @@ import '../study_mode/study_kit.dart';
 import 'lab_kit.dart';
 import 'lab_pages.dart';
 import 'lab_tools.dart';
+import '../../core/support/store_review.dart';
 
 // One episode, played full screen: the disaster and the choice, the tool, then the card's engraving.
 // Ported from `LabEpisodeView.swift`.
@@ -54,6 +55,19 @@ class LabEpisodeView extends StatefulWidget {
 }
 
 class _LabEpisodeViewState extends State<LabEpisodeView> {
+  @override
+  void dispose() {
+    StoreReview.shared.play(this, false);
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // The rating prompt waits until this screen closes.
+    StoreReview.shared.play(this, true);
+  }
+
   _Phase phase = _Phase.choice;
 
   /// The choice picked, shown with its verdict until the learner goes back to the choices.
