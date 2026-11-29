@@ -491,6 +491,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
           else if (widget.header == null)
             // The shared search field above the list, as in every library; a pool lists without one.
             SearchScrollView(
+              startsHidden: false,
               controller: _scroll,
               top: barBottom,
               text: _search,

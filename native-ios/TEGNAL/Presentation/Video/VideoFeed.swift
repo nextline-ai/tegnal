@@ -445,7 +445,7 @@ struct VideoFeedView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search videos"), identifier: "video.search", showsField: showsSearch, submit: { submit(searchText) }) {
+        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search videos"), identifier: "video.search", showsField: showsSearch, startsHidden: false, submit: { submit(searchText) }) {
             searchPanel
         } content: {
                 LazyVStack(spacing: 8) {

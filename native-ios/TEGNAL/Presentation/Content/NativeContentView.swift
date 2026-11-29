@@ -425,7 +425,7 @@ private struct GalleryFeedView: View {
     var body: some View {
         let visibleEntries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
         ScrollViewReader { scrollProxy in
-        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", submit: submitSearch) {
+        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", startsHidden: false, submit: submitSearch) {
             searchPanel
         } content: {
             LazyVStack(spacing: 8) {

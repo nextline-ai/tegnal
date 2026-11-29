@@ -1084,6 +1084,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
               return false;
             },
             child: SearchScrollView(
+              startsHidden: false,
               controller: _scroll,
               top: barBottom,
               text: _search,
