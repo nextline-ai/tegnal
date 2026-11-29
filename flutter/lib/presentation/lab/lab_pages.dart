@@ -245,7 +245,8 @@ class LabSheetStamp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const red = Color(0xFFD0432A);
+    // A deeper red on light paper, for 4.5:1.
+    final red = CupertinoTheme.brightnessOf(context) == Brightness.dark ? const Color(0xFFD0432A) : const Color(0xFFB23520);
     return Semantics(
       key: const Key('lab.sheet.stamp'),
       label: L10n.text('lab.sheet.stamp', [edition.stamp]),

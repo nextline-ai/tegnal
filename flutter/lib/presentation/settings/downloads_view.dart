@@ -10,6 +10,7 @@ import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import '../content/page_image_store.dart';
 import '../content/reader_view.dart';
+import '../design/announce.dart';
 import '../design/context_menu.dart';
 import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
@@ -54,16 +55,37 @@ class _DownloadsViewState extends State<DownloadsView> {
 
   DownloadStore get _store => widget.downloads.store;
 
+  /// Each download's status when last drawn, so a download that finishes or fails is said once.
+  late Map<String, WorkDownloadStatus> _statuses = _currentStatuses();
+
+  Map<String, WorkDownloadStatus> _currentStatuses() => {for (final item in _store.items) item.id: item.status};
+
   @override
   void initState() {
     super.initState();
-    _store.addListener(_changed);
+    _store.addListener(_storeChanged);
     _query.addListener(_changed);
+  }
+
+  /// TalkBack hears when a download finishes or fails, as the list shows it.
+  void _storeChanged() {
+    final now = _currentStatuses();
+    if (mounted) {
+      for (final item in _store.items) {
+        final before = _statuses[item.id];
+        if (before == null || before == item.status) continue;
+        if (item.status == WorkDownloadStatus.completed || item.status == WorkDownloadStatus.failed) {
+          announce(context, '${item.title}: ${L10n.text(item.status.title)}');
+        }
+      }
+    }
+    _statuses = now;
+    _changed();
   }
 
   @override
   void dispose() {
-    _store.removeListener(_changed);
+    _store.removeListener(_storeChanged);
     _query.dispose();
     _focus.dispose();
     _scroll.dispose();

@@ -763,64 +763,68 @@ class _LabMarksToolState extends State<LabMarksTool> {
       for (final (index, piece) in pieces.indexed)
         _shake(
           index,
-          GestureDetector(
-            key: Key('lab.piece.$index'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => _tap(index),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 3,
-                      height: 18,
-                      margin: const EdgeInsets.only(top: 1),
-                      decoration: BoxDecoration(
-                        color: marked.contains(index) ? labSecondary(context).withValues(alpha: 0.3) : LabPalette.gauge.resolveFrom(context),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            studyWords(piece.text.text),
-                            style: LabFont.text(
-                              14,
-                              color: style == 'cut' && marked.contains(index) ? labSecondary(context) : labLabel(context),
-                            ).copyWith(decoration: style == 'cut' && marked.contains(index) ? TextDecoration.lineThrough : null),
-                          ),
-                          if (style == 'flag' && marked.contains(index) && piece.why != null) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              piece.why!.text,
-                              style: LabFont.text(12, weight: FontWeight.w600, color: fail),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (style == 'flag' && marked.contains(index))
-                      Transform.rotate(
-                        angle: -0.1,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                          decoration: BoxDecoration(
-                            border: Border.all(color: fail, width: 1.5),
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            L10n.text('lab.marks.fake'),
-                            style: LabFont.text(11, weight: FontWeight.w800, color: fail),
-                          ),
+          Semantics(
+            button: true,
+            selected: marked.contains(index),
+            child: GestureDetector(
+              key: Key('lab.piece.$index'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _tap(index),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 3,
+                        height: 18,
+                        margin: const EdgeInsets.only(top: 1),
+                        decoration: BoxDecoration(
+                          color: marked.contains(index) ? labSecondary(context).withValues(alpha: 0.3) : LabPalette.gauge.resolveFrom(context),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
-                  ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              studyWords(piece.text.text),
+                              style: LabFont.text(
+                                14,
+                                color: style == 'cut' && marked.contains(index) ? labSecondary(context) : labLabel(context),
+                              ).copyWith(decoration: style == 'cut' && marked.contains(index) ? TextDecoration.lineThrough : null),
+                            ),
+                            if (style == 'flag' && marked.contains(index) && piece.why != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                piece.why!.text,
+                                style: LabFont.text(12, weight: FontWeight.w600, color: fail),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (style == 'flag' && marked.contains(index))
+                        Transform.rotate(
+                          angle: -0.1,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                            decoration: BoxDecoration(
+                              border: Border.all(color: fail, width: 1.5),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              L10n.text('lab.marks.fake'),
+                              style: LabFont.text(11, weight: FontWeight.w800, color: fail),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -844,18 +848,22 @@ class _LabMarksToolState extends State<LabMarksTool> {
           for (final (index, piece) in pieces.indexed)
             _shake(
               index,
-              GestureDetector(
-                key: Key('lab.piece.$index'),
-                onTap: () => _tap(index),
-                child: Container(
-                  padding: EdgeInsets.symmetric(horizontal: marked.contains(index) ? 6 : 0, vertical: 2),
-                  decoration: BoxDecoration(color: marked.contains(index) ? label : null, borderRadius: BorderRadius.circular(5)),
-                  child: Text(
-                    marked.contains(index) ? (piece.swap?.text ?? '●●●') : piece.text.text,
-                    style: LabFont.text(
-                      16,
-                      weight: piece.isTarget || marked.contains(index) ? FontWeight.w600 : FontWeight.w400,
-                      color: marked.contains(index) ? background : label,
+              Semantics(
+                button: true,
+                selected: marked.contains(index),
+                child: GestureDetector(
+                  key: Key('lab.piece.$index'),
+                  onTap: () => _tap(index),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(horizontal: marked.contains(index) ? 6 : 0, vertical: 2),
+                    decoration: BoxDecoration(color: marked.contains(index) ? label : null, borderRadius: BorderRadius.circular(5)),
+                    child: Text(
+                      marked.contains(index) ? (piece.swap?.text ?? '●●●') : piece.text.text,
+                      style: LabFont.text(
+                        16,
+                        weight: piece.isTarget || marked.contains(index) ? FontWeight.w600 : FontWeight.w400,
+                        color: marked.contains(index) ? background : label,
+                      ),
                     ),
                   ),
                 ),

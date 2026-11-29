@@ -22,6 +22,7 @@ import 'lab_kit.dart';
 import 'lab_pages.dart';
 import 'lab_tools.dart';
 import '../../core/support/store_review.dart';
+import '../design/announce.dart';
 
 // One episode, played full screen: the disaster and the choice, the tool, then the card's engraving.
 // Ported from `LabEpisodeView.swift`.
@@ -136,6 +137,8 @@ class _LabEpisodeViewState extends State<LabEpisodeView> {
       }
     }
     setState(() => picked = index);
+    // The verdict replaces the choices without taking the focus; TalkBack says it.
+    announce(context, '${L10n.text(choice.isRight ? 'lab.pass' : 'Incorrect')}. ${labWords(choice.verdict.text)}');
   }
 
   @override

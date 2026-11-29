@@ -13,6 +13,7 @@ import '../../core/support/l10n.dart';
 import '../design/glass.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
+import '../home/home_stage.dart';
 import 'app_state.dart';
 import '../../core/support/privacy_settings.dart';
 
@@ -682,6 +683,10 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
       decreasedValue: _title(_neighbor(current, -1, wraps: false)),
       onIncrease: () => _change(_neighbor(current, 1, wraps: false)),
       onDecrease: () => _change(_neighbor(current, -1, wraps: false)),
+      // The way back to the home scene the swipe from the bottom takes, where that scene is in use.
+      customSemanticsActions: HomeStage.shared.enabled && HomeStage.shared.goHome != null
+          ? {CustomSemanticsAction(label: L10n.text('Back to the Start')): () => HomeStage.shared.goHome?.call()}
+          : null,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,

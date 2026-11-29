@@ -45,6 +45,7 @@ import '../design/desktop_input.dart';
 import '../browser/in_app_manga_browser_view.dart' show shareBrowserAddress;
 import '../settings/settings_rows.dart' show SettingsLinkRow;
 import '../settings/settings_view.dart' show ViewerGestureSettings;
+import '../design/announce.dart';
 
 /// Opens the reader full screen over everything, as `fullScreenCover` does.
 Future<void> openReader(
@@ -971,6 +972,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   }
 
   void _showToast(String message) {
+    announce(context, message);
     _toastTimer?.cancel();
     setState(() => _toast = message);
     _toastTimer = Timer(const Duration(seconds: 2), () {
@@ -997,6 +999,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         rtl: _rtl,
         onZoomChanged: zoomChanged,
         isActive: _active,
+        move: _move,
       );
     }
     return ReaderPager(
@@ -1012,6 +1015,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       count: _count,
       onZoomChanged: zoomChanged,
       isActive: _active,
+      move: _move,
     );
   }
 
@@ -1658,7 +1662,11 @@ class _PickerRow<T> extends StatelessWidget {
                 ],
               ),
             ),
-            Text(current, style: TegnalType.style(17, color: secondary)),
+            // A long choice or Larger Text wraps the value instead of pushing the row off the screen.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.45),
+              child: Text(current, textAlign: TextAlign.end, style: TegnalType.style(17, color: secondary)),
+            ),
             const SizedBox(width: 4),
             Icon(CupertinoIcons.chevron_up_chevron_down, size: 15, color: secondary),
           ],

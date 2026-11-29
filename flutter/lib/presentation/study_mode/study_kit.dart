@@ -280,6 +280,11 @@ Color studyHex(String hex) {
   return Color(0xFF000000 | (value & 0xFFFFFF));
 }
 
+/// The label colour on a filled face: the theme's dark ink on the light signal colours (gold, green, red, flame), where
+/// white does not reach 4.5:1, and white on the rest, the violet among them.
+Color studyInkOn(Color fill) =>
+    const {0xFFFFB627, 0xFF1FBF8F, 0xFFFF5D6C, 0xFFFF8A3D}.contains(fill.toARGB32()) ? StudyTheme.light.ink : const Color(0xFFFFFFFF);
+
 /// A darker shade of the same colour, for the edge a raised button stands on (`Color.studyEdge()`).
 Color studyEdge(Color color) {
   final hsv = HSVColor.fromColor(color);
@@ -309,7 +314,8 @@ class StudyTheme {
     sunken: Color(0xFFECE8FB),
     line: Color(0xFFDDD7F3),
     ink: Color(0xFF241F47),
-    muted: Color(0xFF7A7499),
+    // 6A6488 reaches 4.5:1 on the page and on cards; 7A7499 did not.
+    muted: Color(0xFF6A6488),
   );
 
   /// Dark appearance.
@@ -340,8 +346,8 @@ class StudyTheme {
   /// Secondary text.
   final Color muted;
 
-  /// The violet that marks what can be pressed (`7C5CFF`), the same in both appearances.
-  Color get primary => const Color(0xFF7C5CFF);
+  /// The violet that marks what can be pressed (`6B4EFF`, white on it 5.5:1), the same in both appearances.
+  Color get primary => const Color(0xFF6B4EFF);
 
   /// Right answers and progress (`1FBF8F`).
   Color get good => const Color(0xFF1FBF8F);
@@ -441,7 +447,7 @@ class StudyPressButton extends StatefulWidget {
     required this.child,
     required this.onPressed,
     this.color,
-    this.ink = const Color(0xFFFFFFFF),
+    this.ink,
     this.radius = 18,
     this.depth = 5,
     this.outlined = false,
@@ -456,8 +462,8 @@ class StudyPressButton extends StatefulWidget {
   /// The face colour; null is the theme's primary.
   final Color? color;
 
-  /// The colour of the label.
-  final Color ink;
+  /// The colour of the label; null chooses it from the face ([studyInkOn]).
+  final Color? ink;
 
   /// The corner radius of the face.
   final double radius;
@@ -496,7 +502,7 @@ class _StudyPressButtonState extends State<StudyPressButton> {
     final enabled = _enabled;
     final fill = !enabled ? theme.sunken : (widget.outlined ? theme.surface : color);
     final edge = !enabled || widget.outlined ? theme.line : studyEdge(color);
-    final foreground = !enabled ? theme.muted : (widget.outlined ? theme.ink : widget.ink);
+    final foreground = !enabled ? theme.muted : (widget.outlined ? theme.ink : widget.ink ?? studyInkOn(color));
     final depth = widget.depth;
     return Semantics(
       button: true,

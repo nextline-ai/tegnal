@@ -7,11 +7,13 @@ import '../../core/lab/lab_course.dart';
 import '../../core/support/l10n.dart';
 import '../design/glass.dart';
 import '../design/tegnal_theme.dart';
+import '../home/home_stage.dart';
+import '../study_mode/study_kit.dart' show StudyMode;
 
 // The AI lab's own look: cards, paper, gauges and the engraving. Everything else is the app's stock look.
 // Ported from `LabKit.swift`.
 
-/// The lab's few colours. Material rule: deep solid colour is what no longer changes (an engraved card); paper is what
+/// The lab's few colours; the light signal colours reach 4.5:1 as text on paper and the grey surfaces. Material rule: deep solid colour is what no longer changes (an engraved card); paper is what
 /// still changes (a blank card, the cheat sheet).
 abstract final class LabPalette {
   static const paper = Color(0xFFECE9E2);
@@ -20,13 +22,13 @@ abstract final class LabPalette {
   static const paperRule = Color(0xFF8A867D);
 
   /// Measured values: the rate and every gauge.
-  static const gauge = CupertinoDynamicColor.withBrightness(color: Color(0xFFA86400), darkColor: Color(0xFFFFB02E));
+  static const gauge = CupertinoDynamicColor.withBrightness(color: Color(0xFF8A5200), darkColor: Color(0xFFFFB02E));
 
   /// A tool passed.
-  static const pass = CupertinoDynamicColor.withBrightness(color: Color(0xFF1E8A50), darkColor: Color(0xFF5BE49B));
+  static const pass = CupertinoDynamicColor.withBrightness(color: Color(0xFF17703F), darkColor: Color(0xFF5BE49B));
 
   /// A 망작.
-  static const fail = CupertinoDynamicColor.withBrightness(color: Color(0xFFD0432A), darkColor: Color(0xFFFF6B4A));
+  static const fail = CupertinoDynamicColor.withBrightness(color: Color(0xFFB23520), darkColor: Color(0xFFFF6B4A));
 
   /// 먹, the system sheet's sixth card colour, kept for card No. 000.
   static const ink = '3A3A3C';
@@ -138,7 +140,39 @@ class LabHeader extends StatelessWidget {
             ),
           ),
           if (trailing != null) ...[const SizedBox(width: 12), trailing!],
+          const SizedBox(width: 12),
+          const LabHomeButton(),
         ],
+      ),
+    );
+  }
+}
+
+/// The way out of the lab at the end of each tab's header, as the 2D course's bar has one: back to the home scene it was
+/// reached from, or, where that scene is not in use, to the library next door.
+class LabHomeButton extends StatelessWidget {
+  const LabHomeButton({super.key, this.mode});
+
+  /// The mode the button leaves; null is [StudyMode.shared].
+  final StudyMode? mode;
+
+  @override
+  Widget build(BuildContext context) {
+    final home = HomeStage.shared.enabled;
+    return Semantics(
+      button: true,
+      label: L10n.text(home ? 'Back to the Start' : 'Back to the Library'),
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: const Key('lab.exit'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => home ? HomeStage.shared.goHome?.call() : (mode ?? StudyMode.shared).leave(),
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: ShapeDecoration(color: LabPalette.surface(context, 1), shape: const CircleBorder()),
+          child: Icon(home ? CupertinoIcons.house_fill : CupertinoIcons.book_fill, size: 16, color: labSecondary(context)),
+        ),
       ),
     );
   }

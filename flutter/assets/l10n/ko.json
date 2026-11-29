@@ -3069,5 +3069,6 @@
  "member.firstBuild": "처음 받은 버전",
  "member.hint": "배지의 뜻을 보여 줍니다",
  "lab.shop.kind.icon": "앱 아이콘",
- "lab.icon.whenLeft": "앱을 나가면 아이콘이 바뀝니다."
+ "lab.icon.whenLeft": "앱을 나가면 아이콘이 바뀝니다.",
+ "Page %@ of %@": "%2$@페이지 중 %1$@페이지"
 }

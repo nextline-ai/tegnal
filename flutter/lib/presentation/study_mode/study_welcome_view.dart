@@ -409,7 +409,7 @@ class _StudyWelcomeViewState extends State<StudyWelcomeView> {
     required Widget Function(Color ink) child,
   }) {
     final theme = StudyTheme.of(context);
-    final ink = chosen ? const Color(0xFFFFFFFF) : theme.ink;
+    final ink = chosen ? studyInkOn(color) : theme.ink;
     return Semantics(
       key: key,
       selected: chosen,

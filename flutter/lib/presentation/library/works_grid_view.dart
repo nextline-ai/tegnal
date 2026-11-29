@@ -3,6 +3,7 @@ import '../../core/addons/addon_models.dart';
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
 import '../../core/content/site_fallback_content.dart';
@@ -238,6 +239,31 @@ class _WorksGridViewState extends State<WorksGridView> {
     } on Object catch (error) {
       _toast('$error');
     }
+  }
+
+  /// The hold menu's choices TalkBack offers on a card: Up Next, details, moving (through the menu, which lists the
+  /// folders) and delete.
+  Map<CustomSemanticsAction, VoidCallback> _workActions(BuildContext cardContext, Work work) {
+    final id = work.galleryId;
+    final queue = ReadingQueueScope.read(context);
+    return {
+      if (queue != null && queue.contains(id)) CustomSemanticsAction(label: L10n.text('Remove from Up Next')): () => queue.remove(id),
+      if (queue != null && !queue.contains(id))
+        CustomSemanticsAction(label: L10n.text('Add to Up Next')): () => queue.add(
+          ReadingQueueItem.fromGallery(
+            id: id,
+            title: work.hasTitle ? work.title : null,
+            artists: work.artists,
+            language: work.language,
+            type: work.type,
+            site: work.site,
+            pages: work.pageCount,
+          ),
+        ),
+      CustomSemanticsAction(label: L10n.text('Work Details')): () => widget.routes.openDetails(context, id),
+      CustomSemanticsAction(label: L10n.text('Move to Another Folder')): () => _workMenu(cardContext, work),
+      CustomSemanticsAction(label: L10n.text('Delete')): () => _confirmDelete(work),
+    };
   }
 
   void _workMenu(BuildContext cardContext, Work work) {
@@ -480,20 +506,29 @@ class _WorksGridViewState extends State<WorksGridView> {
                       final key = _keys.putIfAbsent(work.galleryId, GlobalKey.new);
                       return Builder(
                         key: key,
-                        builder: (cardContext) => GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _open(work),
-                          onLongPress: _selecting ? null : () => _workMenu(cardContext, work),
-                          child: Stack(
-                            children: [
-                              WorkCard(work: work, style: style),
-                              if (_selecting)
-                                Positioned(
-                                  top: style.inset(10),
-                                  right: style.inset(10),
-                                  child: SelectionMark(selected: _selection.contains(work.galleryId), size: style.fontSize(22, minimum: 12)),
-                                ),
-                            ],
+                        builder: (cardContext) => MergeSemantics(
+                          // One element per work: its card's words, a button, chosen or not while selecting, and the
+                          // hold menu's main choices as actions.
+                          child: Semantics(
+                            button: true,
+                            selected: _selecting ? _selection.contains(work.galleryId) : null,
+                            customSemanticsActions: _selecting ? null : _workActions(cardContext, work),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => _open(work),
+                              onLongPress: _selecting ? null : () => _workMenu(cardContext, work),
+                              child: Stack(
+                                children: [
+                                  WorkCard(work: work, style: style),
+                                  if (_selecting)
+                                    Positioned(
+                                      top: style.inset(10),
+                                      right: style.inset(10),
+                                      child: SelectionMark(selected: _selection.contains(work.galleryId), size: style.fontSize(22, minimum: 12)),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       );

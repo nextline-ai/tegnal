@@ -1198,9 +1198,15 @@ class _VideoScrubberState extends State<VideoScrubber> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final width = constraints.maxWidth;
+      final time = _playback.clock.time, duration = _playback.clock.duration, skip = VideoPreferences.skipSeconds.toDouble();
+      String position(double seconds) =>
+          L10n.text('%1\$@ of %2\$@', [VideoFormat.duration(seconds.clamp(0, math.max(duration, 0)).toInt()), VideoFormat.duration(duration.toInt())]);
       return Semantics(
         label: L10n.text('Position'),
-        value: L10n.text('%1\$@ of %2\$@', [VideoFormat.duration(_playback.clock.time.toInt()), VideoFormat.duration(_playback.clock.duration.toInt())]),
+        value: position(time),
+        // What a skip leads to, which a node that can be increased must say.
+        increasedValue: position(time + skip),
+        decreasedValue: position(time - skip),
         onIncrease: () => _playback.skip(VideoPreferences.skipSeconds.toDouble()),
         onDecrease: () => _playback.skip(-VideoPreferences.skipSeconds.toDouble()),
         child: GestureDetector(
