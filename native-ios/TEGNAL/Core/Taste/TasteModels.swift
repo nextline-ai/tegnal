@@ -70,10 +70,27 @@ struct TasteItem: Codable, Hashable, Sendable {
     var id: Int64
     var tags: [String]
     var metadata: [String] = []
+    /// Who made the work, as `artist:name`, plus `series:`/`character:` where a site keeps
+    /// them apart from its tags. Optional: older events and peers leave it out, and the
+    /// learner then reads credits from the tags and the library instead.
+    var credits: [String]? = nil
     var key: String { source + "#" + String(id) }
     var eligibleTags: [String] { TasteTagPolicy.filter(tags, metadata: metadata) }
     static func comic(_ id: Int64, tags: String? = nil) -> Self {
         .init(source: MangaUrls.source, id: id, tags: (tags ?? "").components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+    }
+    /// Credits from a work's artists and an image site's tag categories (1 artist, 3 series, 4 character).
+    static func credits(artists: [String], categories: [String: Int]? = nil) -> [String]? {
+        var values: [String] = []
+        func add(_ role: String, _ name: String) {
+            let value = role + ":" + TasteTagPolicy.normalize(name)
+            if !name.trimmingCharacters(in: .whitespaces).isEmpty, !values.contains(value) { values.append(value) }
+        }
+        artists.forEach { add("artist", $0) }
+        for (name, category) in (categories ?? [:]).sorted(by: { $0.key < $1.key }) {
+            switch category { case 1: add("artist", name); case 3: add("series", name); case 4: add("character", name); default: break }
+        }
+        return values.isEmpty ? nil : values
     }
 }
 
@@ -82,7 +99,14 @@ struct TasteDwell: Codable, Hashable, Sendable {
     var seconds: Double
     var pages = 1
     var finished = false
+    /// Pages the work has, so depth can be read as a share. Older events leave it out.
+    var total: Int? = nil
+    /// Deliberate actions during the viewing (`TasteViewingAction`). Older events leave it out.
+    var actions: [String]? = nil
 }
+
+/// What a person did with an image beyond looking at it. Only these make a viewing positive.
+enum TasteViewingAction: String, Sendable, CaseIterable { case zoom, download, share }
 
 struct TasteEvent: Codable, Hashable, Sendable {
     enum Kind: String, Codable, Sendable { case save, remove, open, search, seed, imported, metadata, taxonomy }

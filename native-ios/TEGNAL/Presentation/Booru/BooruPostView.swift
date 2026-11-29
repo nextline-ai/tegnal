@@ -639,7 +639,7 @@ struct BooruPostView: View {
     private func menuActions(compact: Bool) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: compact ? 4 : 3), spacing: compact ? 18 : 20) {
             menuButton(L10n.text("Download Work"), icon: "arrow.down.circle", id: "download", compact: compact) {
-                DownloadStore.shared.enqueue(post, server: server); showDownloads = true
+                DownloadStore.shared.enqueue(post, server: server); viewing.note(.download); showDownloads = true
             }
             menuButton(L10n.text(store.isFavorite(post) ? "Remove Favorite" : "Add Favorite"), icon: store.isFavorite(post) ? "heart.fill" : "heart", id: "favorite", compact: compact,
                        color: store.isFavorite(post) ? WorkSaveResult.added(.booru).color : nil) { toggleFavorite() }
@@ -651,6 +651,7 @@ struct BooruPostView: View {
             menuButton(L10n.text("Notes"), icon: showNotes ? "text.bubble.fill" : "text.bubble", id: "notes", compact: compact) { showNotes.toggle() }
             menuButton(L10n.text("Details"), icon: "info.circle", id: "info", compact: compact) { info = true }
             ShareLink(item: server.pageURL(post: post)) { menuLabel(L10n.text("Share"), icon: "square.and.arrow.up", compact: compact) }
+                .simultaneousGesture(TapGesture().onEnded { viewing.note(.share) })
             menuButton(L10n.text("More Settings"), icon: "slider.horizontal.3", id: "readerSettings", compact: compact) { readerSettings = true }
         }.buttonStyle(.plain).foregroundStyle(.white).tint(.white)
     }
@@ -698,7 +699,7 @@ struct BooruPostView: View {
         case .hold:
             toggleFavorite()
         case .details: if !zoomed { info = true }
-        case .zoom(let value): if zoomed != value { zoomed = value }
+        case .zoom(let value): if zoomed != value { zoomed = value; if value { viewing.note(.zoom) } }
         case .viewport(let rect):
             viewport.rect = rect
             // AI translation reads a zoomed-in area again, for text too small to read on the whole image.
