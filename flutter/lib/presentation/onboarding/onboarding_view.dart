@@ -413,7 +413,7 @@ class _OnboardingViewState extends State<OnboardingView> {
                         style: TegnalType.style(17, weight: FontWeight.w600, color: label),
                       ),
                       const Spacer(),
-                      AppModeSwitch(state: _preview),
+                      AppModeSwitch(state: _preview, preview: true),
                       const Spacer(),
                       SizedBox(width: 32, child: Icon(CupertinoIcons.plus, size: 20, color: label)),
                     ],

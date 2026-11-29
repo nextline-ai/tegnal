@@ -35,18 +35,32 @@ final class BooruUITests: XCTestCase {
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", modeTitles(mode)), object: element(app, "app.mode"))
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
     }
+    private let modeOrder = ["manga", "booru", "video"]
+    private func currentMode(_ app: XCUIApplication) -> String {
+        let value = element(app, "app.mode").value as? String ?? ""
+        return modeOrder.first { modeTitles($0).contains(value) } ?? "booru"
+    }
+    /// The chosen mode sits in the middle of the switch with its neighbours on either side, so a
+    /// tap on the left or right third moves one mode that way.
+    private func tapMode(_ app: XCUIApplication, towards mode: String) {
+        let steps = modeOrder.firstIndex(of: mode)! - modeOrder.firstIndex(of: currentMode(app))!
+        guard steps != 0 else { return }
+        element(app, "app.mode").coordinate(withNormalizedOffset: CGVector(dx: steps > 0 ? 5.0 / 6 : 1.0 / 6, dy: 0.5)).tap()
+    }
     private func selectMode(_ app: XCUIApplication, _ mode: String) {
-        let control = element(app, "app.mode")
-        // Three places, left to right: comics, images, videos.
-        let place = mode == "manga" ? 1.0 / 6 : mode == "video" ? 5.0 / 6 : 0.5
-        if !modeTitles(mode).contains(control.value as? String ?? "") { control.coordinate(withNormalizedOffset: CGVector(dx: place, dy: 0.5)).tap() }
+        for _ in 0..<4 where currentMode(app) != mode {
+            let before = currentMode(app)
+            tapMode(app, towards: mode)
+            let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in self.currentMode(app) != before }, object: nil)
+            _ = XCTWaiter.wait(for: [moved], timeout: 3)
+        }
         assertMode(app, mode)
     }
     private func dragMode(_ app: XCUIApplication, to mode: String) {
         let control = element(app, "app.mode")
-        // Between the first two places: images sit in the middle, comics on the left.
-        let (start, end) = mode == "manga" ? (0.5, 1.0 / 6) : (1.0 / 6, 0.5)
-        control.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5)).press(forDuration: 0.05,
+        // The row follows the finger: pulling it right brings the mode on the left to the middle.
+        let end = modeOrder.firstIndex(of: mode)! < modeOrder.firstIndex(of: currentMode(app))! ? 5.0 / 6 : 1.0 / 6
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05,
             thenDragTo: control.coordinate(withNormalizedOffset: CGVector(dx: end, dy: 0.5)))
     }
     private func launch(extra: [String] = []) -> XCUIApplication {
@@ -641,11 +655,11 @@ final class BooruUITests: XCTestCase {
             case 1: dragMode(app, to: target)
             case 3:
                 // A second tap lands mid-transition; the guard must absorb it, not wedge.
-                control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+                control.coordinate(withNormalizedOffset: CGVector(dx: target == "manga" ? 1.0 / 6 : 5.0 / 6, dy: 0.5)).doubleTap()
             case 5:
-                control.tap()
+                tapMode(app, towards: target)
                 XCUIDevice.shared.press(.home); app.activate()
-            default: control.tap()
+            default: tapMode(app, towards: target)
             }
             let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", modeTitles(target) + modeTitles(mode)), object: control)
             _ = XCTWaiter.wait(for: [settled], timeout: 2)
@@ -655,7 +669,7 @@ final class BooruUITests: XCTestCase {
                 if XCTWaiter.wait(for: [changed], timeout: 3) == .completed { current = target } else {
                     capture(app, "Mode switch ignored input at \(index)")
                     let attachment = XCTAttachment(string: app.debugDescription); attachment.lifetime = .keepAlways; add(attachment)
-                    control.tap()
+                    tapMode(app, towards: target)
                     let retry = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", modeTitles(target)), object: control)
                     let recovered = XCTWaiter.wait(for: [retry], timeout: 5) == .completed
                     XCTFail("Iteration \(index) on \(tab): no response to input, recovered on retry: \(recovered)")
@@ -706,11 +720,13 @@ final class BooruUITests: XCTestCase {
         XCTAssertEqual(cards.element(boundBy: 2).frame.maxX, cards.element(boundBy: 4).frame.maxX, accuracy: 1)
         app.swipeDown(); app.swipeDown()
         var comicID: String?
-        // Each place chooses its own mode: comics on the left third, images in the middle. Include a
-        // place's edges, its padding, the side of a seam and the icon already selected.
-        let points: [(CGVector, String)] = [(.init(dx: 0.17, dy: 0.5), "manga"), (.init(dx: 0.5, dy: 0.5), "booru"),
-                                            (.init(dx: 0.1, dy: 0.5), "manga"), (.init(dx: 0.5, dy: 0.08), "booru"),
-                                            (.init(dx: 0.29, dy: 0.5), "manga"), (.init(dx: 0.62, dy: 0.5), "booru"),
+        // The chosen mode sits in the middle: the left third brings the mode before it, the right
+        // third the one after. Include a place's edges, its padding, the side of a seam and the
+        // icon already chosen.
+        selectMode(app, "booru")
+        let points: [(CGVector, String)] = [(.init(dx: 0.17, dy: 0.5), "manga"), (.init(dx: 0.83, dy: 0.5), "booru"),
+                                            (.init(dx: 0.1, dy: 0.5), "manga"), (.init(dx: 0.83, dy: 0.08), "booru"),
+                                            (.init(dx: 0.29, dy: 0.5), "manga"), (.init(dx: 0.71, dy: 0.5), "booru"),
                                             (.init(dx: 0.4, dy: 0.9), "booru")]
         for (point, target) in points {
             let control = element(app, "app.mode")
@@ -2160,8 +2176,7 @@ final class BooruUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [changesColor], timeout: 6), .completed)
         }
         capture(app, "First-use mode switch color cue")
-        control.tap()
-        assertMode(app, "manga")
+        selectMode(app, currentMode(app) == "manga" ? "booru" : "manga")
         let cueReturns = expectation(for: NSPredicate { _, _ in self.switchAccent(control).count > initial.count / 2 }, evaluatedWith: control)
         cueReturns.isInverted = true
         waitForExpectations(timeout: 3)
@@ -2179,7 +2194,9 @@ final class BooruUITests: XCTestCase {
         var count = 0, color = [0, 0, 0]
         for offset in stride(from: 0, to: bytes.count, by: 4) {
             let rgb = (0..<3).map { Int(bytes[offset + $0]) }
-            if rgb.max()! - rgb.min()! > 20, rgb.max()! > 100 {
+            // The chosen mode's own icon is lit yellow (amber on light glass); it is not part of the cue.
+            let lit = rgb[0] > rgb[2] + 80 && rgb[1] > rgb[2] + 50 && rgb[0] - rgb[1] < 75
+            if !lit, rgb.max()! - rgb.min()! > 20, rgb.max()! > 100 {
                 count += 1
                 for channel in 0..<3 { color[channel] += rgb[channel] }
             }
@@ -2282,17 +2299,14 @@ final class BooruUITests: XCTestCase {
     func testRapidModeSwitchingKeepsTheDisplayedLibraryAndThumbInSync() {
         let app = launch()
         let control = element(app, "app.mode")
-        for _ in 0..<6 {
-            control.tap(withNumberOfTaps: 4, numberOfTouches: 1)
+        for round in 0..<6 {
+            // Bursts of taps on alternating sides walk the row back and forth across every mode.
+            let side = control.coordinate(withNormalizedOffset: CGVector(dx: round.isMultiple(of: 2) ? 1.0 / 6 : 5.0 / 6, dy: 0.5))
+            side.doubleTap(); side.doubleTap()
             let mode = control.value as? String ?? ""
-            if modeTitles("manga").contains(mode) {
-                XCTAssertTrue(app.tabBars.buttons["Tags"].waitForExistence(timeout: 5))
-                XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
-            } else {
-                XCTAssertTrue(modeTitles("booru").contains(mode))
-                XCTAssertTrue(app.tabBars.buttons["Tags"].waitForExistence(timeout: 5))
-                XCTAssertTrue(app.tabBars.buttons["Settings"].exists, "Both modes call the last tab Settings")
-            }
+            XCTAssertTrue(modeOrder.contains { modeTitles($0).contains(mode) })
+            XCTAssertTrue(app.tabBars.buttons["Tags"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.tabBars.buttons["Settings"].exists, "Every mode calls the last tab Settings")
         }
         selectMode(app, "manga")
         app.tabBars.buttons["Explore"].tap()
