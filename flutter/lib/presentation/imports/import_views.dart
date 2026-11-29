@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/booru/anime_boxes_import.dart';
+import '../../core/content/content_environment.dart';
 import '../../core/migration/manga_viewer_import.dart';
 import '../../core/migration/other_app_import.dart';
 import '../../core/migration/violet_import.dart';
@@ -13,19 +14,22 @@ import '../booru/booru_common.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
 import '../design/ios_controls.dart';
-import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_rows.dart';
+import 'import_hub.dart';
 
 /// What the import screens change: both libraries, and the cover queue that fills
 /// imported comics afterwards.
 class ImportContext {
-  const ImportContext({required this.booru, required this.database, this.startCoverQueue, this.libraryChanged});
+  const ImportContext({required this.booru, required this.database, this.startCoverQueue, this.libraryChanged, this.content});
   final BooruContext booru;
   final AppDatabase database;
   final VoidCallback? startCoverQueue;
+
+  /// The comics websites, for signing in to one where favorites are imported from a website.
+  final ContentEnvironment? content;
 
   /// Tells the comics library screens to read their folders and works again.
   final VoidCallback? libraryChanged;
@@ -34,8 +38,11 @@ class ImportContext {
 /// `AnimeBoxesImportView`: reads a backup or export from another image viewer. One button takes
 /// every kind of file: what the file is, is worked out from the file.
 class AnimeBoxesImportView extends StatefulWidget {
-  const AnimeBoxesImportView({super.key, required this.booru, this.inSheet = false});
+  const AnimeBoxesImportView({super.key, required this.booru, this.inSheet = false, this.backup});
   final BooruContext booru;
+
+  /// A backup already read, as one picked where any app's file is taken.
+  final AnimeBoxesBackup? backup;
 
   /// Pushed inside the import sheet, the page keeps the sheet's colors.
   final bool inSheet;
@@ -45,7 +52,7 @@ class AnimeBoxesImportView extends StatefulWidget {
 }
 
 class _AnimeBoxesImportViewState extends State<AnimeBoxesImportView> {
-  AnimeBoxesBackup? _backup;
+  late AnimeBoxesBackup? _backup = widget.backup;
   String _folderID = 'by-site';
   bool _history = true;
   bool _blacklist = true;
@@ -241,8 +248,21 @@ class _AnimeBoxesImportViewState extends State<AnimeBoxesImportView> {
 /// another comics viewer, shows what it holds, and merges it into the library when the person
 /// confirms. One button takes every kind of file; what the file is, is worked out from the file.
 class OtherAppImportView extends StatefulWidget {
-  const OtherAppImportView({super.key, required this.database, this.startCoverQueue, this.libraryChanged, this.inSheet = false, this.done = false});
+  const OtherAppImportView({
+    super.key,
+    required this.database,
+    this.startCoverQueue,
+    this.libraryChanged,
+    this.inSheet = false,
+    this.done = false,
+    this.library,
+    this.viewerDatabase,
+  });
   final AppDatabase database;
+
+  /// A file already read, as one picked where any app's file is taken.
+  final OtherAppLibrary? library;
+  final (ViewerDatabase, File)? viewerDatabase;
   final VoidCallback? startCoverQueue;
   final VoidCallback? libraryChanged;
 
@@ -260,8 +280,9 @@ class _OtherAppImportViewState extends State<OtherAppImportView> {
   /// The picker's value for the file's own folders.
   static const _fromFile = -1;
 
-  OtherAppLibrary? _library;
-  var _includeHistory = false;
+  late OtherAppLibrary? _library = widget.library;
+  // A file that only remembers what was read imports that history by default.
+  late var _includeHistory = widget.library?.workCount == 0 && (widget.library?.history.isNotEmpty ?? false);
   var _destination = _fromFile;
   var _loading = false;
   var _foldersOpen = false;
@@ -269,7 +290,7 @@ class _OtherAppImportViewState extends State<OtherAppImportView> {
   String? _error;
 
   /// The picked file, when it is a viewer's own database, kept until it is imported or replaced.
-  (ViewerDatabase, File)? _database;
+  late (ViewerDatabase, File)? _database = widget.viewerDatabase;
 
   /// What a viewer database import is doing, or how it ended.
   String? _status;
@@ -786,8 +807,7 @@ class ImageImportSection extends StatelessWidget {
   );
 }
 
-/// `OnboardingView(importsOnly:)`: one way in for each kind of library. Either screen takes any
-/// file and works out what it is.
+/// `OnboardingView(importsOnly:)`: another app's file, or a website account's favorites.
 Future<void> showImportData(BuildContext context, ImportContext imports) =>
     showAppSheet<void>(context, builder: (context, controller) => _ImportSheetNavigator(imports: imports));
 
@@ -819,63 +839,9 @@ class ImportDataView extends StatelessWidget {
 
   static const borderedFill = CupertinoDynamicColor.withBrightness(color: Color(0x1F767680), darkColor: Color(0x3D767680));
 
-  Widget _card(BuildContext context, {required IconData icon, required String title, required String kinds, required WidgetBuilder page}) {
-    final label = TegnalColors.label.resolveFrom(context);
-    final tint = TegnalColors.tint.resolveFrom(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: ShapeDecoration(
-        color: FormColors.row.resolveFrom(context),
-        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(20)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 22, color: label),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  title,
-                  style: TegnalType.style(17, weight: FontWeight.w600, color: label),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(kinds, style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),
-          const SizedBox(height: 12),
-          Semantics(
-            button: true,
-            child: GestureDetector(
-              onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: page)),
-              child: Container(
-                height: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                // `.bordered`: the tertiary system fill under tinted text.
-                decoration: ShapeDecoration(color: borderedFill.resolveFrom(context), shape: const StadiumBorder()),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DocumentBadgePlus(color: tint),
-                    const SizedBox(width: 6),
-                    Text(L10n.text('Import'), style: TegnalType.style(17, color: tint)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final tint = TegnalColors.tint.resolveFrom(context);
-    final label = TegnalColors.label.resolveFrom(context);
     final media = MediaQuery.of(context);
     void close() => Navigator.of(context, rootNavigator: true).pop();
     return ColoredBox(
@@ -885,38 +851,7 @@ class ImportDataView extends StatelessWidget {
           Positioned.fill(
             child: ListView(
               padding: EdgeInsets.fromLTRB(24, 69 + 28, 24, 24 + 94 + media.padding.bottom),
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Icon(CupertinoIcons.square_arrow_down, size: 50, color: tint),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  L10n.text('Import Data'),
-                  style: TegnalType.style(28, weight: FontWeight.w700, color: label),
-                ),
-                const SizedBox(height: 20),
-                _card(
-                  context,
-                  icon: Symbols.photoFill,
-                  title: L10n.text('Other Image Viewer'),
-                  kinds: '.abbj · .json · .db',
-                  page: (_) => AnimeBoxesImportView(booru: imports.booru, inSheet: true),
-                ),
-                const SizedBox(height: 20),
-                _card(
-                  context,
-                  icon: Symbols.bookFill,
-                  title: L10n.text('Other Comics Viewer'),
-                  kinds: '.db · .json · .tachibk · .html · .txt',
-                  page: (_) => OtherAppImportView(
-                    database: imports.database,
-                    startCoverQueue: imports.startCoverQueue,
-                    libraryChanged: imports.libraryChanged,
-                    inSheet: true,
-                  ),
-                ),
-              ],
+              children: [ImportHub(imports: imports)],
             ),
           ),
           Positioned(
@@ -1016,12 +951,12 @@ class _ImportReminderBannerState extends State<ImportReminderBanner> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              L10n.text('Import from Other Apps'),
+                              L10n.text('Import Data'),
                               style: TegnalType.style(15, weight: FontWeight.w600, color: label),
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '${L10n.text('Other Image Viewer')} · ${L10n.text('Other Comics Viewer')}',
+                              L10n.text('Another App · Website Account'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TegnalType.style(12, color: secondary),

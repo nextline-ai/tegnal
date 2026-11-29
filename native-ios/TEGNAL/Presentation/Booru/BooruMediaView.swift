@@ -27,10 +27,10 @@ actor BooruThumbnailCache {
     private var prefetchGeneration = UUID()
     private var generation = UUID()
     private let loadData: (@Sendable (URL, BooruServer) async throws -> Data)?
-    private let session: URLSession = {
+    private let session: RoutedSessions = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
-        return URLSession(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), delegateQueue: nil)
+        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true))
     }()
     func clear() {
         generation = UUID(); inFlight.values.forEach { $0.cancel() }; inFlight = [:]
@@ -923,12 +923,12 @@ actor BooruViewerImageCache {
     }
     private var inFlight: [String: Flight] = [:]
     private let loadData: (@Sendable (URL, BooruServer) async throws -> Data)?
-    private let session: URLSession = {
+    private let session: RoutedSessions = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = 25
         config.timeoutIntervalForResource = 60
-        return URLSession(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), delegateQueue: nil)
+        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true))
     }()
     init(directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("BooruViewerImages"),
          capacity: Int = 512 * 1024 * 1024, loadData: (@Sendable (URL, BooruServer) async throws -> Data)? = nil) {

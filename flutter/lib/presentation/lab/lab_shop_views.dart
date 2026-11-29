@@ -27,7 +27,7 @@ import 'lab_root.dart' show LabTab;
 
 /// The shop's goods each have a colour ([LabShopItem.color], else their kind's) and a symbol, from which their art is drawn.
 abstract final class LabShopStyle {
-  static const kindColors = {'course': '6B4EFF', 'feature': '0A84FF', 'addon': '2F9E62', 'home': 'E8743B', 'ticket': 'C9971C'};
+  static const kindColors = {'course': '6B4EFF', 'feature': '0A84FF', 'addon': '2F9E62', 'home': 'E8743B', 'ticket': 'C9971C', 'chatbot': '8E5CF6'};
 
   static String hex(LabShopItem item) => item.color ?? kindColors[item.kind] ?? '636366';
   static Color color(LabShopItem item) => Color(0xFF000000 | (int.tryParse(hex(item), radix: 16) ?? 0x636366));
@@ -1091,7 +1091,16 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
     if (widget.onOpen case final onOpen?) return [_wide(context, L10n.text('lab.shop.open'), Key('lab.shop.open.${item.id}'), onOpen)];
     return [
       _wide(context, L10n.text('OK'), Key('lab.shop.done.${item.id}'), _close),
-      _caption(context, L10n.text(item.feature == LabFeature.promptAnalyzer.id ? 'prompt.offer.bought' : 'lab.shop.owned')),
+      _caption(
+        context,
+        L10n.text(
+          item.feature == LabFeature.promptAnalyzer.id
+              ? 'prompt.offer.bought'
+              : item.kind == 'chatbot'
+              ? 'chat.shop.owned'
+              : 'lab.shop.owned',
+        ),
+      ),
     ];
   }
 }

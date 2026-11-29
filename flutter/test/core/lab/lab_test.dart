@@ -18,6 +18,7 @@ import 'package:tegnal/core/lab/lab_sheet.dart';
 import 'package:tegnal/core/lab/lab_store.dart';
 import 'package:tegnal/core/lab/learning_courses.dart';
 import 'package:tegnal/core/storage/app_database.dart';
+import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/study/study_models.dart';
 import 'package:tegnal/core/study/study_path.dart';
 import 'package:tegnal/core/study/study_store.dart';
@@ -666,6 +667,81 @@ void main() {
     expect(current.current, isNull, reason: 'Builds that are new enough see nothing');
     old.show(urgent.copyWith(noAndroid: true));
     expect(old.current, isNull, reason: 'A notice for the other platform only');
+  });
+
+  test('an update notice can name a build range, days, a reminder, buttons and what is new', () {
+    const json = '''
+      {"format": "tegnal-app-notice", "schemaVersion": 1, "id": "n3", "level": "recommended", "title": "업데이트", "message": "새 버전",
+       "details": {"ko": "## 새로운 점\n- 하나", "en": "## New\n- One"}, "updateLabel": {"ko": "지금 받기"}, "laterLabel": {"ko": "다음에"},
+       "remindDays": 3, "start": "2026-12-01", "end": "2026-12-10", "android": {"below": 30, "atLeast": 25}}''';
+    final source = json.replaceAll('\n- ', r'\n- ');
+    final notice = AppNotice.decode(utf8.encode(source));
+    final inside = DateTime(2026, 12, 5);
+    expect(notice.appliesTo(29, date: inside), isTrue);
+    expect(notice.appliesTo(25, date: inside), isTrue);
+    expect(notice.appliesTo(24, date: inside), isFalse, reason: 'Below the range');
+    expect(notice.appliesTo(30, date: inside), isFalse, reason: 'New enough');
+    expect(notice.appliesTo(29, date: DateTime(2026, 11, 30, 23)), isFalse, reason: 'Before its first day');
+    expect(notice.appliesTo(29, date: DateTime(2026, 12, 10, 23, 59)), isTrue, reason: 'The last day is included');
+    expect(notice.appliesTo(29, date: DateTime(2026, 12, 11)), isFalse, reason: 'After its last day');
+    expect(notice.hasDetails, isTrue);
+    expect(notice.updateLabel?.resolved('ko'), '지금 받기');
+    expect(() => AppNotice.decode(utf8.encode(source.replaceFirst('2026-12-10', '12/10'))), throwsA(LabShopError.invalid), reason: 'A day it cannot read');
+
+    var clock = inside;
+    String? stored;
+    final notices = AppNotices(build: 29, fetch: () async => const [], putOffStore: (read: () => stored, write: (value) => stored = value), now: () => clock);
+    final undated = notice.copyWith(undated: true);
+    notices.show(undated);
+    expect(notices.current, isNotNull);
+    notices.putOff();
+    clock = inside.add(const Duration(days: 2));
+    notices.show(undated);
+    expect(notices.current, isNull, reason: 'Put off, it waits for its reminder');
+    clock = inside.add(const Duration(days: 3));
+    notices.show(undated);
+    expect(notices.current, isNotNull, reason: 'The reminder is due');
+
+    final info = AppNotice(
+      id: 'n4',
+      level: AppNoticeLevel.info,
+      title: notice.title,
+      message: notice.message,
+      android: const AppNoticePlatform(below: 30),
+    );
+    expect(info.opensAddress, isFalse, reason: 'An announcement without an address only closes');
+    expect(info.closeTitle, L10n.text('OK'));
+    notices.show(info);
+    notices.putOff();
+    clock = clock.add(const Duration(days: 400));
+    notices.show(info);
+    expect(notices.current, isNull, reason: 'Without a reminder it never comes back');
+  });
+
+  testWidgets('a notice with what is new opens as a card that can be put off', (tester) async {
+    final notices = AppNotices(build: 1, fetch: () async => const []);
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: AppNoticeGate(notices: notices, child: const CupertinoPageScaffold(child: Center(child: Text('app')))),
+      ),
+    );
+    notices.show(
+      const AppNotice(
+        id: 'n5',
+        level: AppNoticeLevel.recommended,
+        title: LabText({'en': 'New'}),
+        message: LabText({'en': 'Update'}),
+        details: LabText({'en': '- Folded tags'}),
+        android: AppNoticePlatform(below: 2),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('notice.card')), findsOneWidget);
+    expect(find.textContaining('Folded tags'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('notice.later')));
+    await tester.pump();
+    expect(find.byKey(const Key('notice.card')), findsNothing);
+    expect(notices.current, isNull);
   });
 
   testWidgets('a required update notice stays over the app', (tester) async {

@@ -29,7 +29,8 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// Up Next for comics, like a music queue: works held and carried down, or added from a menu,
-/// wait here in order. A work leaves once it is read to its last page or removed.
+/// wait here in order. A work read to its last page stays while it is open, and leaves once the
+/// reader closes it or moves on to another work; removing it takes it away at once.
 @MainActor @Observable final class ReadingQueue {
     static let key = "manga.readingQueue"
     private(set) var items: [ReadingQueueItem] = []
@@ -37,6 +38,8 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     private(set) var arrivals = 0
     /// The work being carried to the drop panel, and where the finger is.
     private(set) var carried: ReadingQueueItem?
+    /// Works read to their last page that are still open in the reader.
+    private(set) var readThrough: Set<Int64> = []
     private(set) var carryLocation: CGPoint = .zero
     private(set) var isOverDropZone = false
     @ObservationIgnored private(set) var carriedCover: UIImage?
@@ -65,6 +68,7 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     func remove(_ id: Int64) {
         guard contains(id) else { return }
         items.removeAll { $0.id == id }
+        readThrough.remove(id)
         try? FileManager.default.removeItem(at: coverURL(id))
         save()
     }
@@ -74,11 +78,21 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     }
     func clear() {
         items.removeAll()
+        readThrough.removeAll()
         try? FileManager.default.removeItem(at: covers)
         save()
     }
-    /// A work read to its last page has been read.
-    func finished(_ id: Int64) { remove(id) }
+    /// A work read to its last page has been read. It stays in the list while it is open, so the
+    /// list and the reader's Up Next bar keep their place until the reader leaves it.
+    func finished(_ id: Int64) {
+        guard contains(id) else { return }
+        readThrough.insert(id)
+    }
+    /// The reader closed the work or moved on: a work it read to the end leaves the list now.
+    func left(_ id: Int64) {
+        guard readThrough.contains(id) else { return }
+        remove(id)
+    }
 
     /// The works from the given one to the end, in the order the reader pages through them.
     func sequence(from id: Int64) -> [Int64] {
@@ -139,23 +153,36 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// What a held card is carried with to an Up Next panel: comics mode's list, or video mode's.
+struct WorkCarry {
+    let isCarrying: () -> Bool
+    /// The finger moved while carrying; the first call picks the card up.
+    let move: (CGPoint, _ isHeld: @escaping () -> Bool) -> Void
+    /// The finger let go; true when the card joined the list.
+    let end: () -> Bool
+}
+
 extension View {
     /// Holding a work bookmarks it, while the finger is still down; moving the finger soon after
     /// the hold carries it down to the Up Next panel instead.
     func workHold(_ queue: ReadingQueue, item: @escaping () -> ReadingQueueItem, cover: @escaping () -> UIImage?,
                   bookmark: @escaping () -> Void) -> some View {
-        modifier(WorkHoldModifier(queue: queue, item: item, cover: cover, bookmark: bookmark))
+        workHold(carry: WorkCarry(isCarrying: { queue.carried != nil }, move: { location, isHeld in
+            if queue.carried == nil { queue.beginCarry(item(), cover: cover(), at: location, isHeld: isHeld) } else { queue.moveCarry(to: location) }
+        }, end: { queue.endCarry() }), bookmark: bookmark)
+    }
+    /// The same hold and carry, for a library that keeps its own Up Next.
+    func workHold(carry: WorkCarry, bookmark: @escaping () -> Void) -> some View {
+        modifier(WorkHoldModifier(carry: carry, bookmark: bookmark))
     }
     /// Holding a work saves it, with the same press and timing as comics, where nothing is carried.
     func holdToSave(_ save: @escaping () -> Void) -> some View {
-        modifier(WorkHoldModifier(queue: nil, item: nil, cover: { nil }, bookmark: save))
+        modifier(WorkHoldModifier(carry: nil, bookmark: save))
     }
 }
 
 private struct WorkHoldModifier: ViewModifier {
-    let queue: ReadingQueue?
-    let item: (() -> ReadingQueueItem)?
-    let cover: () -> UIImage?
+    let carry: WorkCarry?
     let bookmark: () -> Void
     @State private var pressed = false
 
@@ -163,38 +190,35 @@ private struct WorkHoldModifier: ViewModifier {
         if #available(iOS 18.0, *) {
             content
                 .scaleEffect(pressed ? 0.95 : 1)
-                .opacity(queue?.carried != nil && pressed ? 0.45 : 1)
+                .opacity(carry?.isCarrying() == true && pressed ? 0.45 : 1)
                 .animation(.spring(response: 0.28, dampingFraction: 0.7), value: pressed)
                 .gesture(WorkHoldGesture(
-                    carries: queue != nil && item != nil,
+                    carries: carry != nil,
                     pressed: { pressed = true; UIImpactFeedbackGenerator(style: .light).impactOccurred() },
                     bookmark: {
                         // A work that can be carried springs back as it is bookmarked; one that is
                         // only saved stays pressed until the finger lifts, so the press shows.
-                        if queue != nil && item != nil { pressed = false }
+                        if carry != nil { pressed = false }
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         bookmark()
                     },
                     lifted: { pressed = false },
-                    carry: { location, isHeld in
-                        guard let queue, let item else { return }
-                        if queue.carried == nil { queue.beginCarry(item(), cover: cover(), at: location, isHeld: isHeld) } else { queue.moveCarry(to: location) }
-                    },
+                    carry: { location, isHeld in carry?.move(location, isHeld) },
                     release: {
                         pressed = false
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                            if queue?.endCarry() == true { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                            if carry?.end() == true { UINotificationFeedbackGenerator().notificationOccurred(.success) }
                         }
                     },
                     cancel: {
                         pressed = false
-                        withAnimation(.easeOut(duration: 0.2)) { _ = queue?.endCarry() }
+                        withAnimation(.easeOut(duration: 0.2)) { _ = carry?.end() }
                     }))
                 // A cell scrolled away or rebuilt mid-gesture never reports the gesture's end.
                 .onDisappear {
                     guard pressed else { return }
                     pressed = false
-                    _ = queue?.endCarry()
+                    if carry?.isCarrying() == true { _ = carry?.end() }
                 }
         } else {
             content.onLongPressGesture(minimumDuration: 0.55, perform: bookmark)
@@ -310,7 +334,8 @@ struct ReadingQueueCarryOverlay: View {
             let origin = proxy.frame(in: .global).origin
             ZStack(alignment: .bottom) {
                 if shown != nil {
-                    ReadingQueueDropPanel(over: queue.isOverDropZone, count: queue.items.count)
+                    ReadingQueueDropPanel(over: queue.isOverDropZone, title: L10n.text(queue.isOverDropZone ? "Release to Add to Up Next" : "Drag Here to Read Later"),
+                                          count: queue.items.isEmpty ? nil : L10n.text("Up Next · %@", String(queue.items.count)))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { queue.dropZone = $0 }
                         .frame(maxWidth: ReadingQueueAccessory.maximumWidth)
                         .padding(.horizontal, 16)
@@ -342,18 +367,21 @@ struct ReadingQueueCarryOverlay: View {
     }
 }
 
-private struct ReadingQueueDropPanel: View {
+/// The panel a carried card is let go on. Comics and video mode word it for their own lists.
+struct ReadingQueueDropPanel: View {
     let over: Bool
-    let count: Int
+    let title: String
+    /// How many already wait, when any do.
+    let count: String?
     var body: some View {
         VStack(spacing: 7) {
             Image(systemName: over ? "plus.circle.fill" : "text.line.last.and.arrowtriangle.forward")
                 .font(.system(size: 28, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
-            Text(L10n.text(over ? "Release to Add to Up Next" : "Drag Here to Read Later"))
+            Text(title)
                 .font(.subheadline.weight(.semibold)).multilineTextAlignment(.center).padding(.horizontal, 12)
-            if count > 0 {
-                Text(L10n.text("Up Next · %@", String(count))).font(.caption).foregroundStyle(over ? Color.accentColor.opacity(0.8) : .secondary)
+            if let count {
+                Text(count).font(.caption).foregroundStyle(over ? Color.accentColor.opacity(0.8) : .secondary)
             }
         }
         .foregroundStyle(over ? Color.accentColor : .primary)
@@ -527,6 +555,9 @@ struct ReadingQueueView: View {
     @Environment(\.dismiss) private var dismiss
     let read: (Int64) -> Void
     @State private var confirmingClear = false
+    /// Works in the list that are in the library, read when the list opens and after each change.
+    @State private var saved: Set<Int64> = []
+    @State private var saveFeedback: WorkSaveFeedback?
     private var queue: ReadingQueue { env.readingQueue }
 
     var body: some View {
@@ -539,14 +570,17 @@ struct ReadingQueueView: View {
                     List {
                         Section {
                             ForEach(queue.items) { item in
-                                Button { read(item.id) } label: { row(item) }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("readingQueue.item.\(item.id)")
+                                HStack(spacing: 8) {
+                                    Button { read(item.id) } label: { row(item) }
+                                        .buttonStyle(.plain)
+                                        .accessibilityIdentifier("readingQueue.item.\(item.id)")
+                                    saveButton(item)
+                                }
                             }
                             .onMove { queue.move(fromOffsets: $0, toOffset: $1) }
                             .onDelete { offsets in offsets.map { queue.items[$0].id }.forEach(queue.remove) }
                         } footer: {
-                            Text(L10n.text("A work leaves the list once you read it to the last page."))
+                            Text(L10n.text("A work read to the last page leaves the list when you close it or move on to the next work."))
                         }
                     }
                     .listStyle(.insetGrouped)
@@ -567,7 +601,34 @@ struct ReadingQueueView: View {
             .confirmationDialog(L10n.text("Delete All"), isPresented: $confirmingClear, titleVisibility: .hidden) {
                 Button(L10n.text("Delete All"), role: .destructive) { queue.clear() }
             }
+            .workSaveFeedback($saveFeedback, identifier: "readingQueue.toast")
         }
+        .task(id: queue.items.map(\.id)) { readSaved() }
+    }
+
+    /// Saves the work to the library or takes it out, as holding a work does elsewhere.
+    private func saveButton(_ item: ReadingQueueItem) -> some View {
+        let isSaved = saved.contains(item.id)
+        return Button {
+            saveFeedback = .perform(galleryID: item.id) {
+                try ContentBookmarkAction.toggle(id: item.id, gallery: nil, env: env, site: item.site ?? ComicSites.active, known: item)
+            }
+            readSaved()
+        } label: {
+            Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(isSaved ? Color.yellow : Color.secondary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 40, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(WorkSaveResult.actionTitle(saved: isSaved, mode: .comics))
+        .accessibilityIdentifier("readingQueue.save.\(item.id)")
+    }
+
+    private func readSaved() {
+        saved = Set(queue.items.map(\.id).filter { (try? env.database.getWork(galleryId: $0)) != nil })
     }
 
     private func row(_ item: ReadingQueueItem) -> some View {

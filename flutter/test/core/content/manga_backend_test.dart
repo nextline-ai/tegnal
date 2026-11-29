@@ -91,11 +91,11 @@ b: '123/' };
 }
 
 void main() {
-  test('a work the site blocks reads as missing', () {
+  test('a work the site blocks still opens', () {
     List<int> info(int blocked) => utf8.encode(
       'var galleryinfo = {"id":"4000","blocked":$blocked,"title":"Sample","files":[{"hash":"${'a' * 64}","name":"1.webp","width":1,"height":1,"hasavif":1}]}',
     );
-    expect(() => NativeGallery.parse(info(1), 4000), throwsA(ContentError.galleryNotFound), reason: "The site's own page answers it with its not-found page");
+    expect(NativeGallery.parse(info(1), 4000).pages.length, 1, reason: 'Its reader and files still work');
     expect(NativeGallery.parse(info(0), 4000).pages.length, 1);
   });
 

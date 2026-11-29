@@ -73,6 +73,8 @@ flutter {
 }
 
 dependencies {
+    // The in-app proxy for web pages (ProxyController); the web view plugin already brings this library.
+    implementation("androidx.webkit:webkit:1.15.0")
     // On-device image translation (ML Kit). Text recognition models arrive through Google Play
     // services; translation models download once per language pair. No app server is involved.
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
@@ -80,6 +82,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1")
     implementation("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.1")
     implementation("com.google.android.gms:play-services-mlkit-language-id:17.0.0")
+    // Google Play's own rating prompt (`StoreReview` in Dart), shown at a quiet moment.
+    implementation("com.google.android.play:review:2.0.2")
     implementation("com.google.mlkit:translate:17.0.3")
     // Gemini Nano through Android AICore, on the devices that have it: a whole page translated on
     // the device with the lines before it as context. Older devices keep ML Kit Translate.

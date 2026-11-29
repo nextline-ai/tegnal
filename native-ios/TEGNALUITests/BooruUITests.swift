@@ -25,22 +25,43 @@ final class BooruUITests: XCTestCase {
         return false
     }
     private func modeTitles(_ mode: String) -> [String] {
-        mode == "manga" ? ["Comics Mode", "만화 모드", "漫画モード"] : ["Image Mode", "이미지 모드", "画像モード"]
+        switch mode {
+        case "manga": return ["Comics Mode", "만화 모드", "漫画モード"]
+        case "video": return ["Video Mode", "동영상 모드", "動画モード"]
+        default: return ["Image Mode", "이미지 모드", "画像モード"]
+        }
     }
     private func assertMode(_ app: XCUIApplication, _ mode: String) {
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", modeTitles(mode)), object: element(app, "app.mode"))
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
     }
+    private let modeOrder = ["manga", "booru", "video"]
+    private func currentMode(_ app: XCUIApplication) -> String {
+        let value = element(app, "app.mode").value as? String ?? ""
+        return modeOrder.first { modeTitles($0).contains(value) } ?? "booru"
+    }
+    /// The chosen mode sits in the middle of the switch with its neighbours on either side, so a
+    /// tap on the left or right third moves one mode that way.
+    private func tapMode(_ app: XCUIApplication, towards mode: String) {
+        let steps = modeOrder.firstIndex(of: mode)! - modeOrder.firstIndex(of: currentMode(app))!
+        guard steps != 0 else { return }
+        element(app, "app.mode").coordinate(withNormalizedOffset: CGVector(dx: steps > 0 ? 5.0 / 6 : 1.0 / 6, dy: 0.5)).tap()
+    }
     private func selectMode(_ app: XCUIApplication, _ mode: String) {
-        let control = element(app, "app.mode")
-        if !modeTitles(mode).contains(control.value as? String ?? "") { control.tap() }
+        for _ in 0..<4 where currentMode(app) != mode {
+            let before = currentMode(app)
+            tapMode(app, towards: mode)
+            let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in self.currentMode(app) != before }, object: nil)
+            _ = XCTWaiter.wait(for: [moved], timeout: 3)
+        }
         assertMode(app, mode)
     }
     private func dragMode(_ app: XCUIApplication, to mode: String) {
         let control = element(app, "app.mode")
-        let start = mode == "manga" ? 0.75 : 0.25
-        control.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.5)).press(forDuration: 0.05,
-            thenDragTo: control.coordinate(withNormalizedOffset: CGVector(dx: 1 - start, dy: 0.5)))
+        // The row follows the finger: pulling it right brings the mode on the left to the middle.
+        let end = modeOrder.firstIndex(of: mode)! < modeOrder.firstIndex(of: currentMode(app))! ? 5.0 / 6 : 1.0 / 6
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05,
+            thenDragTo: control.coordinate(withNormalizedOffset: CGVector(dx: end, dy: 0.5)))
     }
     private func launch(extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
@@ -634,11 +655,11 @@ final class BooruUITests: XCTestCase {
             case 1: dragMode(app, to: target)
             case 3:
                 // A second tap lands mid-transition; the guard must absorb it, not wedge.
-                control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+                control.coordinate(withNormalizedOffset: CGVector(dx: target == "manga" ? 1.0 / 6 : 5.0 / 6, dy: 0.5)).doubleTap()
             case 5:
-                control.tap()
+                tapMode(app, towards: target)
                 XCUIDevice.shared.press(.home); app.activate()
-            default: control.tap()
+            default: tapMode(app, towards: target)
             }
             let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", modeTitles(target) + modeTitles(mode)), object: control)
             _ = XCTWaiter.wait(for: [settled], timeout: 2)
@@ -648,7 +669,7 @@ final class BooruUITests: XCTestCase {
                 if XCTWaiter.wait(for: [changed], timeout: 3) == .completed { current = target } else {
                     capture(app, "Mode switch ignored input at \(index)")
                     let attachment = XCTAttachment(string: app.debugDescription); attachment.lifetime = .keepAlways; add(attachment)
-                    control.tap()
+                    tapMode(app, towards: target)
                     let retry = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value IN %@", modeTitles(target)), object: control)
                     let recovered = XCTWaiter.wait(for: [retry], timeout: 5) == .completed
                     XCTFail("Iteration \(index) on \(tab): no response to input, recovered on retry: \(recovered)")
@@ -676,6 +697,12 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(element(app, "booru.createFolder").waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["Tags"].exists)
         XCTAssertTrue(app.tabBars.buttons["Settings"].exists, "Both modes call the last tab Settings")
+        // Video mode is the same library with the same tabs.
+        selectMode(app, "video")
+        XCTAssertTrue(element(app, "video.createFolder").waitForExistence(timeout: 5))
+        for tab in ["Saved", "Explore", "Tags", "Settings", "Smart"] { XCTAssertTrue(app.tabBars.buttons[tab].exists, "Video mode has the \(tab) tab") }
+        selectMode(app, "booru")
+        XCTAssertTrue(element(app, "booru.createFolder").waitForExistence(timeout: 5))
         app.tabBars.buttons["Explore"].tap()
         dragMode(app, to: "manga"); assertMode(app, "manga")
         XCTAssertTrue(element(app, "content.search").waitForExistence(timeout: 5))
@@ -693,14 +720,17 @@ final class BooruUITests: XCTestCase {
         XCTAssertEqual(cards.element(boundBy: 2).frame.maxX, cards.element(boundBy: 4).frame.maxX, accuracy: 1)
         app.swipeDown(); app.swipeDown()
         var comicID: String?
-        // Include the seam, padding, edges, and the already selected icon.
-        let points: [CGVector] = [.init(dx: 0.5, dy: 0.5), .init(dx: 0.05, dy: 0.5),
-                                 .init(dx: 0.5, dy: 0.08), .init(dx: 0.95, dy: 0.5),
-                                 .init(dx: 0.75, dy: 0.5), .init(dx: 0.25, dy: 0.5)]
-        for (index, point) in points.enumerated() {
+        // The chosen mode sits in the middle: the left third brings the mode before it, the right
+        // third the one after. Include a place's edges, its padding, the side of a seam and the
+        // icon already chosen.
+        selectMode(app, "booru")
+        let points: [(CGVector, String)] = [(.init(dx: 0.17, dy: 0.5), "manga"), (.init(dx: 0.83, dy: 0.5), "booru"),
+                                            (.init(dx: 0.1, dy: 0.5), "manga"), (.init(dx: 0.83, dy: 0.08), "booru"),
+                                            (.init(dx: 0.29, dy: 0.5), "manga"), (.init(dx: 0.71, dy: 0.5), "booru"),
+                                            (.init(dx: 0.4, dy: 0.9), "booru")]
+        for (point, target) in points {
             let control = element(app, "app.mode")
             control.coordinate(withNormalizedOffset: point).tap()
-            let target = index.isMultiple(of: 2) ? "manga" : "booru"
             assertMode(app, target)
             let card = firstTasteCard(app, containing: target == "manga" ? "900000" : "").identifier
             if target == "manga" {
@@ -1489,8 +1519,8 @@ final class BooruUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         XCTAssertFalse(element(app, "booru.serverMenu").exists)
         app.openSettingsPage("importData")
-        XCTAssertTrue(element(app, "onboarding.import").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(app, "onboarding.mangaViewerImport").exists)
+        XCTAssertTrue(element(app, "onboarding.appImport").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "onboarding.websiteImport").exists)
         capture(app, "Import Data page")
     }
 
@@ -1605,7 +1635,7 @@ final class BooruUITests: XCTestCase {
         app.settingsRow("settings.onboarding").tap()
         XCTAssertTrue(element(app, "onboarding.addServer").waitForExistence(timeout: 10))
         element(app, "onboarding.continue").tap()
-        XCTAssertTrue(element(app, "onboarding.mangaViewerImport").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "onboarding.websiteImport").waitForExistence(timeout: 5))
         element(app, "onboarding.continue").tap()
         XCTAssertTrue(element(app, "onboarding.tutorial").waitForExistence(timeout: 5))
         element(app, "onboarding.continue").tap()
@@ -1857,14 +1887,23 @@ final class BooruUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Safebooru"].exists)
         XCTAssertFalse(app.buttons["Validate Client Danbooru"].exists)
         XCTAssertFalse(element(app, "onboarding.chooseImport").exists)
-        XCTAssertFalse(element(app, "onboarding.import").exists)
+        XCTAssertFalse(element(app, "onboarding.appImport").exists)
         capture(app, "Unified onboarding addresses")
         element(app, "onboarding.continue").tap()
-        XCTAssertTrue(element(app, "onboarding.mangaViewerImport").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(app, "onboarding.import").exists)
+        XCTAssertTrue(element(app, "onboarding.websiteImport").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "onboarding.appImport").exists)
         capture(app, "Unified onboarding both imports")
-        element(app, "onboarding.import").tap()
+        element(app, "onboarding.appImport").tap()
+        XCTAssertTrue(element(app, "otherAppFile.choose").waitForExistence(timeout: 5))
+        capture(app, "Unified onboarding another app import")
+        element(app, "otherAppFile.choose").tap()
         XCTAssertTrue(app.staticTexts["Backup Contents"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(element(app, "otherAppFile.choose").waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        element(app, "onboarding.websiteImport").tap()
+        XCTAssertTrue(element(app, "websiteImport").waitForExistence(timeout: 5))
+        capture(app, "Unified onboarding website import")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         element(app, "onboarding.continue").tap()
         XCTAssertTrue(element(app, "onboarding.tutorial").waitForExistence(timeout: 5))
@@ -2024,7 +2063,7 @@ final class BooruUITests: XCTestCase {
         element(app, "booru.serverSave").tap()
         XCTAssertTrue(app.staticTexts["sample.booru.org"].waitForExistence(timeout: 5))
         element(app, "onboarding.continue").tap()
-        XCTAssertTrue(element(app, "onboarding.mangaViewerImport").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "onboarding.websiteImport").waitForExistence(timeout: 5))
     }
 
     func testOnboardingConnectsComicsWithoutAddingAnImageServer() {
@@ -2053,7 +2092,7 @@ final class BooruUITests: XCTestCase {
     func testFirstRunOnboardingAsksNoStartingMode() {
         let app = launch(extra: ["--onboarding-test"])
         element(app, "onboarding.continue").tap()
-        XCTAssertTrue(element(app, "onboarding.mangaViewerImport").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "onboarding.websiteImport").waitForExistence(timeout: 5))
         element(app, "onboarding.continue").tap()
         XCTAssertTrue(element(app, "onboarding.tutorial").waitForExistence(timeout: 5), "The tutorial follows the imports")
         XCTAssertFalse(element(app, "onboarding.mode").exists)
@@ -2147,8 +2186,7 @@ final class BooruUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [changesColor], timeout: 6), .completed)
         }
         capture(app, "First-use mode switch color cue")
-        control.tap()
-        assertMode(app, "manga")
+        selectMode(app, currentMode(app) == "manga" ? "booru" : "manga")
         let cueReturns = expectation(for: NSPredicate { _, _ in self.switchAccent(control).count > initial.count / 2 }, evaluatedWith: control)
         cueReturns.isInverted = true
         waitForExpectations(timeout: 3)
@@ -2166,7 +2204,9 @@ final class BooruUITests: XCTestCase {
         var count = 0, color = [0, 0, 0]
         for offset in stride(from: 0, to: bytes.count, by: 4) {
             let rgb = (0..<3).map { Int(bytes[offset + $0]) }
-            if rgb.max()! - rgb.min()! > 20, rgb.max()! > 100 {
+            // The chosen mode's own icon is lit yellow (amber on light glass); it is not part of the cue.
+            let lit = rgb[0] > rgb[2] + 80 && rgb[1] > rgb[2] + 50 && rgb[0] - rgb[1] < 75
+            if !lit, rgb.max()! - rgb.min()! > 20, rgb.max()! > 100 {
                 count += 1
                 for channel in 0..<3 { color[channel] += rgb[channel] }
             }
@@ -2220,8 +2260,8 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(element(app, "booru.serverSave").isEnabled)
         app.buttons["Cancel"].tap()
         element(app, "onboarding.continue").tap()
-        XCTAssertTrue(element(app, "onboarding.import").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(app, "onboarding.mangaViewerImport").exists)
+        XCTAssertTrue(element(app, "onboarding.appImport").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "onboarding.websiteImport").exists)
     }
 
     func testChangingTheAddressRejectsAStaleComicsDetection() {
@@ -2269,17 +2309,14 @@ final class BooruUITests: XCTestCase {
     func testRapidModeSwitchingKeepsTheDisplayedLibraryAndThumbInSync() {
         let app = launch()
         let control = element(app, "app.mode")
-        for _ in 0..<6 {
-            control.tap(withNumberOfTaps: 4, numberOfTouches: 1)
+        for round in 0..<6 {
+            // Bursts of taps on alternating sides walk the row back and forth across every mode.
+            let side = control.coordinate(withNormalizedOffset: CGVector(dx: round.isMultiple(of: 2) ? 1.0 / 6 : 5.0 / 6, dy: 0.5))
+            side.doubleTap(); side.doubleTap()
             let mode = control.value as? String ?? ""
-            if modeTitles("manga").contains(mode) {
-                XCTAssertTrue(app.tabBars.buttons["Tags"].waitForExistence(timeout: 5))
-                XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
-            } else {
-                XCTAssertTrue(modeTitles("booru").contains(mode))
-                XCTAssertTrue(app.tabBars.buttons["Tags"].waitForExistence(timeout: 5))
-                XCTAssertTrue(app.tabBars.buttons["Settings"].exists, "Both modes call the last tab Settings")
-            }
+            XCTAssertTrue(modeOrder.contains { modeTitles($0).contains(mode) })
+            XCTAssertTrue(app.tabBars.buttons["Tags"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.tabBars.buttons["Settings"].exists, "Every mode calls the last tab Settings")
         }
         selectMode(app, "manga")
         app.tabBars.buttons["Explore"].tap()
@@ -2292,11 +2329,11 @@ final class BooruUITests: XCTestCase {
     func testModeSwitchSlidesBetweenLibraries() {
         let app = launch()
         let mode = element(app, "app.mode")
-        mode.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).press(forDuration: 0.05,
-            thenDragTo: mode.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)))
+        mode.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05,
+            thenDragTo: mode.coordinate(withNormalizedOffset: CGVector(dx: 1.0 / 6, dy: 0.5)))
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 5))
-        mode.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).press(forDuration: 0.05,
-            thenDragTo: mode.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)))
+        mode.coordinate(withNormalizedOffset: CGVector(dx: 1.0 / 6, dy: 0.5)).press(forDuration: 0.05,
+            thenDragTo: mode.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.tabBars.buttons.element(boundBy: 0).label, "Saved")
     }

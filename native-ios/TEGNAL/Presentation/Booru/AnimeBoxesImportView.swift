@@ -12,6 +12,8 @@ struct AnimeBoxesImportView: View {
     @State private var result: AnimeBoxesImportResult?
     @State private var error: String?
     @State private var readTask: Task<Void, Never>?
+    /// Opens on a backup already read, as one picked where any app's file is taken.
+    init(backup: AnimeBoxesBackup? = nil) { _backup = State(initialValue: backup) }
     var body: some View {
         Form {
             Section {
@@ -80,7 +82,7 @@ struct AnimeBoxesImportView: View {
         .onDisappear { readTask?.cancel() }
         #if DEBUG
         .task {
-            if ProcessInfo.processInfo.arguments.contains("--booru-import-test") {
+            if backup == nil, ProcessInfo.processInfo.arguments.contains("--booru-import-test") {
                 do { backup = try AnimeBoxesBackup.parse(BooruUITestSupport.importFixture) } catch { self.error = error.localizedDescription }
             }
         }

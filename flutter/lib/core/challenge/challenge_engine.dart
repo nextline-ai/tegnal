@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
 
 import '../booru/booru_models.dart';
@@ -256,6 +257,31 @@ class ChallengeSessionController extends ChangeNotifier {
     final restored = session.copy();
     this.engine.reconcile(restored, this.now(), restore: true);
     if (restored != session) _persist(restored);
+  }
+
+  /// Starts on a mission given from outside, such as a chatbot's exercise: no reels, nothing saved, and the score never
+  /// reaches an ending. Completing the mission scores a point and goes idle; skipping goes idle with none.
+  factory ChallengeSessionController.preset(ChallengeMission mission, {required String title, DateTime Function()? now}) {
+    final name = title.characters.take(200).toString();
+    ChallengeGroup fixed() => ChallengeGroup(
+      title: name,
+      options: [ChallengeOption(text: name)],
+    );
+    final game = ChallengeDefinition(
+      title: name,
+      reels: [fixed(), fixed()],
+      template: '{reel1}',
+      target: 100000,
+      bands: [ChallengeScoreBand(through: 100000, minimum: 1, maximum: 1)],
+      endings: [ChallengeEnding(title: name, detail: '', badge: '')],
+    );
+    final controller = ChallengeSessionController(game: game, now: now);
+    controller.session
+      ..mission = mission
+      ..phase = ChallengePhase.active
+      ..remaining = mission.kind == ChallengeGoalMode.time ? mission.goal : 0
+      ..spinSpeed = 'instant';
+    return controller;
   }
 
   final ChallengeStore? store;

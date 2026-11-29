@@ -245,16 +245,13 @@ struct SettingsAssistantHero: View {
                         .onChange(of: proxy.size.height) { _, value in fieldHeight = value; fieldMinHeight = min(fieldMinHeight, value) }
                 })
                 .accessibilityIdentifier("settings.assistant.field")
-            let canSend = !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !assistant.busy
-            // The send button is exactly as tall as the field, so the two line up at any line count.
+            // The send button keeps its look and is as tall as the one-line field, bottom-aligned as the field grows.
             Button(action: send) {
-                Image(systemName: "arrow.up").font(.headline.weight(.bold)).foregroundStyle(.white)
-                    .frame(width: fieldMinHeight, height: fieldHeight)
-                    .background(canSend ? Color.accentColor : Color.secondary.opacity(0.35), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .contentShape(Rectangle())
+                Image(systemName: "arrow.up.circle.fill").resizable().scaledToFit()
+                    .frame(width: fieldMinHeight, height: fieldMinHeight)
             }
-            .buttonStyle(.plain)
-            .disabled(!canSend)
+            .buttonStyle(.borderless)
+            .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || assistant.busy)
             .accessibilityLabel(L10n.text("Ask Apple Intelligence"))
             .accessibilityIdentifier("settings.assistant.send")
         }

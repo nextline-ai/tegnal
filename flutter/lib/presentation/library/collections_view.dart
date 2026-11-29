@@ -376,16 +376,12 @@ class _CollectionsViewState extends State<CollectionsView> {
               title: L10n.text('Tags'),
               state: widget.state,
               onBack: widget.onBack,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
+              // One capsule, as Saved's bar has its two icons, so the mode switch sits in the middle.
+              trailing: ToolbarGroup(
                 children: [
-                  for (final action in widget.headerActions) ...[action, const SizedBox(width: 8)],
-                  GlassTextButton(
-                    label: L10n.text(_editing ? 'Done' : 'Edit'),
-                    prominent: _editing,
-                    elevated: false,
-                    onPressed: () => setState(() => _editing = !_editing),
-                  ),
+                  CollectionsEditButton(editing: _editing, onPressed: () => setState(() => _editing = !_editing)),
+                  // Last in every library's capsule: which websites this screen shows.
+                  ...widget.headerActions,
                 ],
               ),
             ),
@@ -394,6 +390,21 @@ class _CollectionsViewState extends State<CollectionsView> {
       ),
     );
   }
+}
+
+/// `CollectionsEditButton`: Edit as a pencil, a checkmark while editing, in the Tags tab's capsule.
+class CollectionsEditButton extends StatelessWidget {
+  const CollectionsEditButton({super.key, required this.editing, required this.onPressed});
+  final bool editing;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => ToolbarIconButton(
+    label: L10n.text(editing ? 'Done' : 'Edit'),
+    icon: editing ? CupertinoIcons.checkmark : CupertinoIcons.pencil,
+    symbol: editing ? (color) => Icon(CupertinoIcons.checkmark, size: 22, color: TegnalColors.tint.resolveFrom(context)) : null,
+    onPressed: onPressed,
+  );
 }
 
 /// `SavedCollectionSection`: a kind's title and count, its entries, and Show More past five.

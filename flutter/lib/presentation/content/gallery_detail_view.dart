@@ -1073,7 +1073,7 @@ class _GalleryDetailMetadata extends StatelessWidget {
               ),
             ],
           ),
-          _tagFlow(context, GalleryDetailMetadata.tags(gallery)),
+          _tagFlow(context, GalleryDetailMetadata.tags(gallery), foldAfter: GalleryDetailMetadata.foldedTags),
         ),
         // Who put the work up, where the website says so. Searches for it differ from site to site, so it copies like the number.
         if (gallery.uploader?.trim() case final uploader? when uploader.isNotEmpty) ...[
@@ -1093,10 +1093,12 @@ class _GalleryDetailMetadata extends StatelessWidget {
   }
 
   /// Each tag keeps its own category's color, so tags gathered in one section stay apart.
-  Widget _tagFlow(BuildContext context, ArtworkTagGroup group) {
+  /// With [foldAfter], a long list shows that many tags and a pill that shows the rest.
+  Widget _tagFlow(BuildContext context, ArtworkTagGroup group, {int? foldAfter}) {
     if (group.tags.isEmpty) return const _MetadataPlaceholder();
-    return FlowLayout(
-      spacing: 6,
+    return _FoldingTagFlow(
+      key: ValueKey(gallery.id),
+      fold: ArtworkTagFold(count: group.tags.length, limit: foldAfter),
       children: [
         for (final tag in group.tags)
           ArtworkTagPill(
@@ -1114,6 +1116,51 @@ class _GalleryDetailMetadata extends StatelessWidget {
             child: Text(tag.name),
           ),
       ],
+    );
+  }
+}
+
+/// The tags in a flow, folded to the first few when there are many, with "more" as the last pill.
+class _FoldingTagFlow extends StatefulWidget {
+  const _FoldingTagFlow({super.key, required this.fold, required this.children});
+  final ArtworkTagFold fold;
+  final List<Widget> children;
+
+  @override
+  State<_FoldingTagFlow> createState() => _FoldingTagFlowState();
+}
+
+class _FoldingTagFlowState extends State<_FoldingTagFlow> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final fold = widget.fold;
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: FlowLayout(
+        spacing: 6,
+        children: [
+          ...(_expanded || !fold.folds ? widget.children : widget.children.take(fold.shown)),
+          if (fold.folds)
+            ArtworkTagPill(
+              key: const Key('tags.fold'),
+              color: secondary,
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(_expanded ? L10n.text('Show Less') : L10n.text('Show %@ More', ['${fold.hidden}'])),
+                  const SizedBox(width: 4),
+                  Icon(_expanded ? CupertinoIcons.chevron_up : CupertinoIcons.chevron_down, size: 13, color: secondary),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

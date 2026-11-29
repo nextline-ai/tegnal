@@ -36,6 +36,8 @@ import '../settings/website_setup.dart';
 import 'booru_account_views.dart';
 import 'booru_common.dart';
 import '../challenge/challenge_library_view.dart';
+import '../chat/chat_area_views.dart';
+import '../chat/chat_views.dart';
 import 'booru_feed_view.dart';
 import '../design/alert_dialog.dart';
 import '../content/image_translation.dart';
@@ -81,8 +83,11 @@ class BooruSettingsDependencies {
 
 /// `BooruMoreView`: image mode's settings, with each selected server's filters and connection.
 class BooruMoreView extends StatefulWidget {
-  const BooruMoreView({super.key, required this.dependencies, this.category});
+  const BooruMoreView({super.key, required this.dependencies, this.category, this.video});
   final BooruSettingsDependencies dependencies;
+
+  /// Video mode's Settings: image mode's pages, with its own Video Playback page on top and its own grid density.
+  final List<Widget> Function(BuildContext context)? video;
 
   /// A page of Settings; null for its top level.
   final SettingsCategory? category;
@@ -175,7 +180,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
       case SettingsCategory.privacy:
         _push((_) => const PrivacySecurityView());
       default:
-        _push((_) => BooruMoreView(dependencies: _deps, category: category));
+        _push((_) => BooruMoreView(dependencies: _deps, category: category, video: widget.video));
     }
   }
 
@@ -213,21 +218,26 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                       leading: [if (_deps.invitation != null) _deps.invitation!(context)],
                       bottom: const [DeveloperSection()],
                       // The servers and the places they lead come first, as an account does in the system Settings app.
-                      top: [
+                      top: widget.video != null ? widget.video!(context) : [
                         SettingsLinkRow(
                           title: L10n.text('Servers'),
                           symbol: (color) => ServerRackSymbol(color: color),
+                          tile: SystemColors.blue,
                           onTap: () => _push((context) => BooruServersView(booru: _booru, content: _deps.content)),
                         ),
                         SettingsLinkRow(
                           title: L10n.text('Challenge Roulette'),
-                          symbol: (_) => DiceSymbol(color: SystemColors.purple.resolveFrom(context)),
+                          symbol: (color) => DiceSymbol(color: color),
+                          tile: SystemColors.purple,
                           onTap: () => _push((context) => ChallengeLibraryView(booru: _booru)),
                         ),
+                        // The chatbots open as their own space over everything, with their own dock (§8.1).
+                        ChatSettingsRow(onTap: () => openChatArea(context, booru: _booru)),
                         if (store.servers.isNotEmpty)
                           SettingsLinkRow(
                             title: L10n.text('Pools'),
-                            icon: CupertinoIcons.rectangle_stack,
+                            icon: CupertinoIcons.rectangle_stack_fill,
+                            tile: SystemColors.brown,
                             onTap: () => _push(
                               (context) => store.selectedServers.length == 1
                                   ? BooruPoolsView(booru: _booru, server: store.selectedServers.first)
@@ -253,6 +263,8 @@ class _BooruMoreViewState extends State<BooruMoreView> {
         ),
       );
     }
+    // Video mode keeps its own density: its cards are wide, where the others' are tall.
+    final grid = widget.video != null ? 'video.' : 'booru.';
     if (category == SettingsCategory.viewer) return ReaderSettingsView(preferences: viewer, booru: true, page: true);
     const automatic = 0;
     final columnOptions = [(automatic, L10n.text('Automatic')), for (var count = 1; count <= 5; count++) (count, '$count')];
@@ -327,23 +339,23 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               title: L10n.text('Folder Columns'),
               help: L10n.text(columnHelp),
               options: columnOptions,
-              selected: _booru.folderColumns,
-              onSelected: (value) => _setBrowser('booru.folder_columns', value),
+              selected: preferences.integer('${grid}folder_columns').clamp(0, 5),
+              onSelected: (value) => _setBrowser('${grid}folder_columns', value),
             ),
             SettingsSegmentedRow<int>(
               title: L10n.text('Grid Columns'),
               help: L10n.text(columnHelp),
               options: columnOptions,
-              selected: _booru.gridPreferences.columns,
-              onSelected: (value) => _setBrowser('booru.grid_columns', value),
+              selected: preferences.integer('${grid}grid_columns').clamp(0, 5),
+              onSelected: (value) => _setBrowser('${grid}grid_columns', value),
             ),
             SettingsToggleRow(
               title: L10n.text('Show Without Spacing'),
               help: L10n.text('Removes the gaps and outer margins around artwork and folder thumbnails.'),
-              value: _booru.gridPreferences.removesPadding,
-              onChanged: (value) => _setBrowser('booru.grid.noPadding', value),
+              value: preferences.boolean('${grid}grid.noPadding') ?? false,
+              onChanged: (value) => _setBrowser('${grid}grid.noPadding', value),
             ),
-            SettingsToggleRow(
+            if (widget.video == null) SettingsToggleRow(
               title: L10n.text('Fit Entire Thumbnails'),
               help: L10n.text('Shows the whole image inside each thumbnail. When off, thumbnails fill the card and may crop the edges.'),
               value: _booru.fitsThumbnails,

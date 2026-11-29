@@ -66,12 +66,21 @@ abstract final class AppAway {
 /// so a network that reads or rewrites DNS answers can neither see nor redirect them. It covers
 /// the app's own connections; web pages and the encrypted-hello route use the system's resolver.
 enum EncryptedDNS {
-  off,
+  /// Only on the bypass route, so with the bypass off it is the same as [off].
+  automatic,
   cloudflare,
   google,
-  quad9;
+  quad9,
+  off;
+
+  static const _bypassKey = 'network.bypass';
+  static bool get _bypassOn => ContentPreferences.defaults.boolean(_bypassKey) ?? true;
+
+  /// What the person can pick: while the bypass is on, names are always looked up encrypted on its route.
+  static List<EncryptedDNS> get choices => [for (final choice in values) if (choice != off || !_bypassOn) choice];
 
   String get title => switch (this) {
+    automatic => L10n.text('Automatic'),
     off => L10n.text('Off'),
     cloudflare => 'Cloudflare',
     google => 'Google',
@@ -80,7 +89,7 @@ enum EncryptedDNS {
 
   /// The resolver by its own address, so reaching it needs no plain DNS lookup.
   Uri? get endpoint => switch (this) {
-    off => null,
+    automatic || off => null,
     cloudflare => Uri.parse('https://1.1.1.1/dns-query'),
     google => Uri.parse('https://8.8.8.8/dns-query'),
     quad9 => Uri.parse('https://9.9.9.9/dns-query'),
@@ -88,7 +97,8 @@ enum EncryptedDNS {
 
   static EncryptedDNS get current {
     final stored = ContentPreferences.defaults.string(PrivacySettings.encryptedDNSKey);
-    return values.where((choice) => choice.name == stored).firstOrNull ?? off;
+    final choice = values.where((choice) => choice.name == stored).firstOrNull ?? automatic;
+    return choice == off && _bypassOn ? automatic : choice;
   }
 }
 

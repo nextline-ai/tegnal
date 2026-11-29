@@ -12,54 +12,226 @@ struct AppToolbarActions<Content: View>: View {
 }
 
 struct AppModeSwitchTransition: Identifiable {
-    static let seconds = 0.24
+    static let seconds = 0.42
+    /// How long the library takes to slide across once the mode has changed.
+    static let librarySeconds = 0.24
     let id = UUID()
     let from: CGFloat
     let to: CGFloat
     let started: ContinuousClock.Instant
-    var deadline: ContinuousClock.Instant { started.advanced(by: .milliseconds(240)) }
+    var deadline: ContinuousClock.Instant { started.advanced(by: .milliseconds(Int(Self.seconds * 1000))) }
 
+    /// A spring that never overshoots: quick off the mark, then a long soft landing.
+    static func eased(_ progress: Double) -> Double {
+        let k = 7.0
+        func spring(_ p: Double) -> Double { 1 - (1 + k * p) * exp(-k * p) }
+        return spring(min(1, max(0, progress))) / spring(1)
+    }
     func position(at now: ContinuousClock.Instant) -> CGFloat {
         let elapsed = started.duration(to: now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        let progress = min(1, max(0, seconds / Self.seconds))
-        let eased = progress * progress * (3 - 2 * progress)
-        return from + (to - from) * CGFloat(eased)
+        return from + (to - from) * CGFloat(Self.eased(seconds / Self.seconds))
     }
 }
 
-private struct AppModeThumb: UIViewRepresentable {
+/// The switch's moving parts. The lens stays in the middle and the row of icons slides under it,
+/// so the chosen mode always sits at the centre with its neighbours on either side.
+private struct AppModeStrip: UIViewRepresentable {
+    let icons: [String]
     let position: CGFloat
     let transition: AppModeSwitchTransition?
-    func makeUIView(context: Context) -> AppModeThumbView { AppModeThumbView() }
-    func updateUIView(_ view: AppModeThumbView, context: Context) { view.display(position: position, transition: transition) }
+    let expanded: Bool
+    let animatesLens: Bool
+    let sidesAway: Bool
+    /// Where the row stands right now, read from the shared motion rather than from this update.
+    let live: () -> (position: CGFloat, transition: AppModeSwitchTransition?, sidesAway: Bool)
+    func makeUIView(context: Context) -> AppModeStripView { AppModeStripView() }
+    func updateUIView(_ view: AppModeStripView, context: Context) {
+        view.live = live
+        view.display(icons: icons, position: position, transition: transition, expanded: expanded, animatesLens: animatesLens)
+        view.moveSides(away: sidesAway, animated: animatesLens)
+    }
 }
 
-private final class AppModeThumbView: UIView {
-    private let bubble = UIView()
+private final class AppModeStripView: UIView {
+    /// The chosen mode's colour: the yellow of a lit control, deepened where the glass is light.
+    static let chosen = UIColor { $0.userInterfaceStyle == .dark ? .systemYellow : UIColor(red: 0.72, green: 0.47, blue: 0, alpha: 1) }
+    /// A lens of Liquid Glass over the plain capsule behind. Before iOS 26 it is a tinted pill.
+    private let lens: UIView = {
+        if #available(iOS 26, *) {
+            let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+            glass.cornerConfiguration = .capsule()
+            return glass
+        }
+        let pill = UIView()
+        pill.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.08) }
+        return pill
+    }()
+    /// Outlined icons everywhere but under the lens; filled, lit icons only under it. Both rows
+    /// move as one, so an icon changes colour as it crosses the lens edge.
+    private let plain = UIView(), lit = UIView()
+    private let plainRow = UIView(), litRow = UIView()
+    private let plainMask = CAShapeLayer(), litMask = CAShapeLayer()
+    private var icons: [String] = []
     private var transitionID: UUID?
+    private var expanded = false
+    var live: (() -> (position: CGFloat, transition: AppModeSwitchTransition?, sidesAway: Bool))?
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        bubble.isUserInteractionEnabled = false
-        bubble.backgroundColor = .white
-        bubble.layer.cornerRadius = 19
-        bubble.layer.cornerCurve = .continuous
-        addSubview(bubble)
+        lens.isUserInteractionEnabled = false
+        plainMask.fillRule = .evenOdd
+        plain.layer.mask = plainMask
+        lit.layer.mask = litMask
+        plain.addSubview(plainRow); lit.addSubview(litRow)
+        addSubview(lens); addSubview(plain); addSubview(lit)
+        shape(expanded: false)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static func lensSize(expanded: Bool) -> CGSize { expanded ? CGSize(width: 52, height: 42) : CGSize(width: 42, height: 38) }
+    /// Both masks are drawn around their own origin, which layout keeps at the middle of the view.
+    /// Nothing here depends on the view's size, so a switch that has just been mounted in a new
+    /// bar is right from its first frame.
+    private static func paths(expanded: Bool) -> (lens: CGPath, hole: CGPath) {
+        let size = lensSize(expanded: expanded)
+        let rect = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+        let lens = CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil)
+        let hole = CGMutablePath()
+        hole.addRect(CGRect(x: -2000, y: -2000, width: 4000, height: 4000))
+        hole.addPath(lens)
+        return (lens, hole)
+    }
+    private func shape(expanded: Bool) {
+        let size = Self.lensSize(expanded: expanded), paths = Self.paths(expanded: expanded)
+        lens.bounds = CGRect(origin: .zero, size: size)
+        if #unavailable(iOS 26) { lens.layer.cornerRadius = size.height / 2 }
+        litMask.path = paths.lens
+        plainMask.path = paths.hole
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
-        bubble.bounds = CGRect(x: 0, y: 0, width: 42, height: 38)
-        bubble.center = CGPoint(x: 21, y: 19)
-    }
-    func display(position: CGFloat, transition: AppModeSwitchTransition?) {
+        let middle = CGPoint(x: bounds.midX, y: bounds.midY)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bubble.layer.transform = CATransform3DMakeTranslation(transition?.to ?? position, 0, 0)
+        for view in [plain, lit, plainRow, litRow] { view.bounds = bounds; view.center = middle }
+        lens.center = middle
+        plainMask.position = middle; litMask.position = middle
+        place()
         CATransaction.commit()
-        guard let transition else {
-            bubble.layer.removeAnimation(forKey: "mode.thumb")
+    }
+    private func place() {
+        for row in [plainRow, litRow] {
+            for (index, icon) in row.subviews.enumerated() {
+                icon.bounds = CGRect(x: 0, y: 0, width: 42, height: 38)
+                icon.center = CGPoint(x: bounds.midX + CGFloat(index) * AppModeSwitchMotion.step, y: bounds.midY)
+            }
+        }
+    }
+    private func show(_ icons: [String]) {
+        guard icons != self.icons else { return }
+        self.icons = icons
+        // The same size and weight as the icons of the bar's action group (AppToolbarActions). A
+        // navigation bar draws its items' symbols at the large scale, so the same is asked for here.
+        let font = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium, scale: .large)
+        for (row, suffix, color) in [(plainRow, "", UIColor.label), (litRow, ".fill", Self.chosen)] {
+            row.subviews.forEach { $0.removeFromSuperview() }
+            for icon in icons {
+                let view = UIImageView(image: UIImage(systemName: icon + suffix, withConfiguration: font))
+                view.contentMode = .center
+                view.tintColor = color
+                row.addSubview(view)
+            }
+        }
+        place()
+    }
+
+    func display(icons: [String], position: CGFloat, transition: AppModeSwitchTransition?, expanded: Bool, animatesLens: Bool) {
+        show(icons)
+        // The lens itself never moves: only the row slides under it, and it grows while held.
+        if expanded != self.expanded { resize(expanded, animated: animatesLens && window != nil) }
+        slide(to: position, transition: transition)
+    }
+    /// Every library keeps its own bar, and the bars of the libraries that are not on screen stay
+    /// alive off screen and keep receiving updates. An animation given to a layer that is not on
+    /// screen is held and played late, when its bar comes back: the row would jump backwards at
+    /// the end of a change, or replay a change made long before. So a switch that is off screen
+    /// only takes its resting place, and joins the motion in progress the moment it is shown.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        transitionID = nil
+        for row in [plainRow.layer, litRow.layer] { row.removeAnimation(forKey: "mode.row") }
+        guard window != nil, let now = live?() else { return }
+        slide(to: now.position, transition: now.transition)
+        // A bar that comes on screen while the others' items are away starts with its own away
+        // too, and brings them in once the library has changed. Its items may not be laid out
+        // until the end of this pass, so they are placed again then.
+        sidesAway = nil
+        moveSides(away: now.sidesAway, animated: false)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil, let now = self.live?(), now.sidesAway else { return }
+            self.sidesAway = nil
+            self.moveSides(away: true, animated: false)
+        }
+    }
+    /// While the row is dragged the capsule is wide, so the bar's other items, the title on the
+    /// left and the actions on the right, slide off their own edge of the screen, glass and all,
+    /// and slide back when the library has changed. The bar draws each in a glass view of its
+    /// own, apart from this switch's branch of the bar; they are found by their place, as views
+    /// narrower than the bar inside the bar's container of such glass. In a bar built some other
+    /// way, or outside a bar, nothing is found and nothing moves.
+    private var sidesAway: Bool?
+    /// Each side item is a view holding its contents, and its glass is a separate layer of the same
+    /// frame drawn elsewhere in the same container. Both are returned, to be moved together.
+    private func sideLayers() -> [(layer: CALayer, away: CGFloat)] {
+        var branch: UIView = self, containers: [UIView] = []
+        while let parent = branch.superview, !(parent is UINavigationBar) {
+            containers += parent.subviews.filter { $0 !== branch && String(describing: type(of: $0)).contains("Platter") }
+            branch = parent
+        }
+        guard let bar = branch.superview as? UINavigationBar, bar.bounds.width > 0 else { return [] }
+        var found: [(CALayer, CGFloat)] = []
+        func search(_ layer: CALayer) {
+            // Where the layer rests, whatever this view has already done to it.
+            let rest = CGRect(x: layer.position.x - layer.bounds.width * layer.anchorPoint.x, y: layer.position.y - layer.bounds.height * layer.anchorPoint.y,
+                              width: layer.bounds.width, height: layer.bounds.height)
+            let place = layer.superlayer?.convert(rest, to: bar.layer) ?? rest
+            if place.width > 0, place.height > 0, place.width < bar.bounds.width * 0.6 {
+                found.append((layer, place.midX < bar.bounds.midX ? -(place.maxX + 12) : bar.bounds.width - place.minX + 12))
+            } else { layer.sublayers?.forEach(search) }
+        }
+        containers.forEach { search($0.layer) }
+        return found
+    }
+    func moveSides(away: Bool, animated: Bool) {
+        guard away != sidesAway else { return }
+        sidesAway = away
+        for side in sideLayers() {
+            let target = away ? side.away : 0
+            let from = side.layer.presentation()?.value(forKeyPath: "transform.translation.x") as? CGFloat ?? 0
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            side.layer.setValue(target, forKeyPath: "transform.translation.x")
+            CATransaction.commit()
+            side.layer.removeAnimation(forKey: "mode.side")
+            guard animated, window != nil, abs(from - target) > 0.5 else { continue }
+            let spring = CASpringAnimation(keyPath: "transform.translation.x")
+            spring.fromValue = from
+            spring.toValue = target
+            spring.mass = 1; spring.stiffness = away ? 340 : 200; spring.damping = away ? 34 : 24
+            spring.duration = spring.settlingDuration
+            side.layer.add(spring, forKey: "mode.side")
+        }
+    }
+    private func slide(to position: CGFloat, transition: AppModeSwitchTransition?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let rows = [plainRow.layer, litRow.layer]
+        for row in rows { row.transform = CATransform3DMakeTranslation(-(transition?.to ?? position), 0, 0) }
+        CATransaction.commit()
+        guard let transition, window != nil else {
+            for row in rows { row.removeAnimation(forKey: "mode.row") }
             transitionID = nil
             return
         }
@@ -67,18 +239,41 @@ private final class AppModeThumbView: UIView {
         transitionID = transition.id
         let elapsed = transition.started.duration(to: .now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        guard seconds < AppModeSwitchTransition.seconds else { bubble.layer.removeAnimation(forKey: "mode.thumb"); return }
+        guard seconds < AppModeSwitchTransition.seconds else { for row in rows { row.removeAnimation(forKey: "mode.row") }; return }
         // The compositor interpolates the shared curve. No SwiftUI view update
         // or layout work is needed for each animation frame.
-        let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        animation.values = (0...60).map { frame in
-            NSNumber(value: Double(transition.position(at: transition.started.advanced(by: .milliseconds(frame * 4)))))
+        let frames = 60
+        let slide = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        slide.values = (0...frames).map { frame in
+            let progress = Double(frame) / Double(frames)
+            return NSNumber(value: Double(-(transition.from + (transition.to - transition.from) * CGFloat(AppModeSwitchTransition.eased(progress)))))
         }
-        animation.duration = AppModeSwitchTransition.seconds
-        animation.beginTime = bubble.layer.convertTime(CACurrentMediaTime(), from: nil) - max(0, seconds)
-        animation.calculationMode = .linear
-        animation.fillMode = .backwards
-        bubble.layer.add(animation, forKey: "mode.thumb")
+        slide.duration = AppModeSwitchTransition.seconds
+        slide.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - max(0, seconds)
+        slide.calculationMode = .linear
+        slide.fillMode = .backwards
+        for row in rows { row.add(slide, forKey: "mode.row") }
+    }
+    /// The lens grows while the row is held, as a magnifier over the mode it will land on.
+    private func resize(_ expanded: Bool, animated: Bool) {
+        self.expanded = expanded
+        let from = (lit: litMask.presentation()?.path ?? litMask.path, plain: plainMask.presentation()?.path ?? plainMask.path)
+        guard animated else {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            shape(expanded: expanded)
+            CATransaction.commit()
+            for mask in [litMask, plainMask] { mask.removeAnimation(forKey: "mode.lens") }
+            return
+        }
+        UIView.animate(springDuration: 0.34, bounce: 0.2, options: [.beginFromCurrentState]) { shape(expanded: expanded) }
+        for (mask, start) in [(litMask, from.lit), (plainMask, from.plain)] {
+            let spring = CASpringAnimation(keyPath: "path")
+            spring.fromValue = start
+            spring.toValue = mask.path
+            spring.mass = 1; spring.stiffness = 340; spring.damping = 30
+            spring.duration = spring.settlingDuration
+            mask.add(spring, forKey: "mode.lens")
+        }
     }
 }
 
@@ -87,16 +282,66 @@ private final class AppModeThumbView: UIView {
 @Observable final class AppModeSwitchMotion {
     private(set) var transition: AppModeSwitchTransition?
     private var restingPosition: CGFloat?
+    /// Held and being dragged: the capsule widens to show every mode and its neighbours step aside.
+    private(set) var expanded = false
+    func expand(_ expanded: Bool) {
+        if self.expanded != expanded { self.expanded = expanded }
+        if expanded, !sidesAway { sidesAway = true }
+    }
+    /// The bar's other items are off the screen: from the start of a drag until the capsule has
+    /// closed and, if the drag chose another mode, that library has slid in.
+    private(set) var sidesAway = false
+    func returnSides() { if sidesAway, !expanded, chosen == nil { sidesAway = false } }
+    /// A mode that a tap has chosen and the library has not changed to yet. Changing the library
+    /// swaps the whole bar and takes the main thread a moment, so the row moves first, in the bar
+    /// that is already on screen, and the library follows once the row has all but arrived.
+    private(set) var chosen: AppMode?
+    @ObservationIgnored private var commit: Task<Void, Never>?
+    static let commitDelay: Duration = .milliseconds(220)
+    /// After a drag the wide capsule also has to close, and the bar's other items to come back,
+    /// in the bar they opened in. A new bar would show them already closed, with no motion at all.
+    static let closingDelay: Duration = .milliseconds(380)
+    func choose(_ mode: AppMode, after delay: Duration = commitDelay, commit change: @escaping @MainActor (AppMode) -> Void) {
+        commit?.cancel()
+        chosen = mode
+        commit = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.chosen == mode else { return }
+            change(mode)
+            self.chosen = nil
+            guard self.sidesAway else { return }
+            try? await Task.sleep(for: .milliseconds(Int(AppModeSwitchTransition.librarySeconds * 1000) + 60))
+            self.returnSides()
+        }
+    }
+    /// The library is changing now, or changed by some other way: any waiting choice is void.
+    func cancelChoice() { commit?.cancel(); commit = nil; if chosen != nil { chosen = nil }; returnSides() }
     @ObservationIgnored private var lastInteraction: ContinuousClock.Instant?
-    static func position(_ mode: AppMode) -> CGFloat { mode == .manga ? 0 : 44 }
+    static let step: CGFloat = 44
+    static func position(_ mode: AppMode, in modes: [AppMode] = AppMode.allCases) -> CGFloat {
+        CGFloat(modes.firstIndex(of: mode) ?? 0) * step
+    }
+    /// The mode whose place is nearest a position of the row.
+    static func mode(at position: CGFloat, in modes: [AppMode] = AppMode.allCases) -> AppMode {
+        modes[min(modes.count - 1, max(0, Int((position / step).rounded())))]
+    }
+    /// Where a drag settles. The row stays at the place it was let go over; a short flick that
+    /// never left its place moves one place on. Momentum alone never carries it past a place, so a
+    /// drag to the middle of three ends in the middle.
+    static func mode(from origin: CGFloat, released: CGFloat, predicted: CGFloat, in modes: [AppMode] = AppMode.allCases) -> AppMode {
+        let start = mode(at: origin, in: modes), end = mode(at: released, in: modes)
+        guard end == start, abs(predicted - origin) > step / 2, let index = modes.firstIndex(of: start) else { return end }
+        return modes[min(modes.count - 1, max(0, index + (predicted > origin ? 1 : -1)))]
+    }
+    @ObservationIgnored var modes: [AppMode] = AppMode.allCases
     func position(for mode: AppMode, at now: ContinuousClock.Instant = .now) -> CGFloat {
-        transition?.position(at: now) ?? restingPosition ?? Self.position(mode)
+        transition?.position(at: now) ?? restingPosition ?? Self.position(mode, in: modes)
     }
     func prepare(for mode: AppMode) {
-        if restingPosition == nil { restingPosition = Self.position(mode) }
+        if restingPosition == nil { restingPosition = Self.position(mode, in: modes) }
     }
     func move(to mode: AppMode, reducedMotion: Bool, at now: ContinuousClock.Instant = .now) {
-        let target = Self.position(mode)
+        let target = Self.position(mode, in: modes)
         if reducedMotion { transition = nil; restingPosition = target; return }
         guard transition?.to != target else { return }
         let from = position(for: mode, at: now)
@@ -106,7 +351,7 @@ private final class AppModeThumbView: UIView {
     }
     func drag(to position: CGFloat) {
         transition = nil
-        restingPosition = min(44, max(0, position))
+        restingPosition = min(Self.step * CGFloat(modes.count - 1), max(0, position))
     }
     func finish(_ id: UUID) {
         guard transition?.id == id else { return }
@@ -143,33 +388,55 @@ struct AppModeSwitch: View {
     @Environment(\.displayedAppMode) private var displayedAppMode
     /// A tutorial can preview the switch without changing the active library.
     var previewMode: Binding<AppMode>? = nil
+    /// The modes offered. A preview of two libraries (statistics, the tutorial's pair) leaves the others out.
+    var modes: [AppMode] = AppMode.allCases
     @State private var previewMotion = AppModeSwitchMotion()
     @State private var dragOrigin: CGFloat?
     @GestureState private var dragging = false
     @State private var visible = false
     @State private var hintPhase = 0
+    @State private var tick = UISelectionFeedbackGenerator()
     private let hintColors: [Color] = [.cyan, .purple, .pink, .orange, .green]
     private var isActiveControl: Bool { previewMode != nil || displayedAppMode == nil || displayedAppMode == env.mode }
     private var animatesHint: Bool { env.modeSwitchHintPending && visible && isActiveControl && scenePhase == .active && !reduceMotion }
     private var activeMode: AppMode { previewMode?.wrappedValue ?? env.mode }
-    private var current: AppMode { activeMode }
+    /// What the switch shows: a choice still on its way to the library counts from the moment it is made.
+    private var current: AppMode { motion.chosen ?? activeMode }
     private var motion: AppModeSwitchMotion { previewMode == nil ? env.modeSwitchMotion : previewMotion }
+    /// Three places wide at rest: the chosen mode with one neighbour on each side. Five while
+    /// dragged, so every mode is in sight wherever the row stands.
+    static let width: CGFloat = 136, expandedWidth: CGFloat = 224
+    private var expanded: Bool { motion.expanded && isActiveControl }
+    private var width: CGFloat { expanded ? Self.expandedWidth : Self.width }
+    private var resize: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.8) }
     var body: some View {
-        Button { change(current == .manga ? .booru : .manga) } label: {
-            HStack(spacing: 2) {
-                mode(.manga)
-                mode(.booru)
+        AppModeStrip(icons: modes.map(\.icon), position: motion.position(for: current), transition: motion.transition,
+                     expanded: expanded, animatesLens: !reduceMotion,
+                     // Every bar follows, shown or not: the bar being left must not bring its items
+                     // back in its last frame, and the bar coming in must start with its own away.
+                     sidesAway: motion.sidesAway,
+                     live: { [motion, current] in (motion.position(for: current), motion.transition, motion.sidesAway) })
+        .transaction { $0.animation = nil }
+        .frame(width: Self.expandedWidth, height: 44)
+        // Icons fade out towards the ends of the capsule rather than being cut off.
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 10)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 10)
             }
-            .background(alignment: .leading) {
-                AppModeThumb(position: motion.position(for: current), transition: motion.transition)
-                    .frame(width: 42, height: 38, alignment: .leading)
-                    .transaction { $0.animation = nil }
-            }
-            .padding(3)
-            .contentShape(Capsule())
+            .frame(width: width - 4).animation(resize, value: expanded)
         }
-        .buttonStyle(.plain)
-        .glassCapsule()
+        .allowsHitTesting(false)
+        .frame(width: Self.width, height: 44)
+        // Plain translucent grey behind; the glass is the lens in front.
+        .background { Capsule().fill(Color.gray.opacity(0.24)).frame(width: width, height: 44).animation(resize, value: expanded) }
+        .contentShape(Capsule())
+        // A tap brings the mode it lands on to the middle. The whole capsule answers, so the
+        // padding and the rounded ends choose the nearest place rather than doing nothing.
+        .onTapGesture(coordinateSpace: .local) { point in
+            change(AppModeSwitchMotion.mode(at: position(current) + point.x - Self.width / 2, in: modes))
+        }
         .overlay {
             if env.modeSwitchHintPending {
                 Capsule().strokeBorder(hintColors[hintPhase], lineWidth: 2.5)
@@ -196,63 +463,85 @@ struct AppModeSwitch: View {
             .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
                 guard isActiveControl else { return }
+                motion.expand(true)
                 var transaction = Transaction(); transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     if dragOrigin == nil { dragOrigin = motion.position(for: current) }
-                    motion.drag(to: (dragOrigin ?? position(current)) + value.translation.width)
+                    // The row follows the finger, so the modes run the other way from the drag.
+                    let before = AppModeSwitchMotion.mode(at: motion.position(for: current), in: modes)
+                    motion.drag(to: (dragOrigin ?? position(current)) - value.translation.width)
+                    if AppModeSwitchMotion.mode(at: motion.position(for: current), in: modes) != before { tick.selectionChanged() }
                 }
             }
             .onEnded { value in
-                let end = (dragOrigin ?? position(current)) + value.predictedEndTranslation.width
+                let origin = dragOrigin ?? position(current)
                 dragOrigin = nil
-                change(end > 22 ? .booru : .manga)
+                motion.expand(false)
+                change(AppModeSwitchMotion.mode(from: origin, released: origin - value.translation.width,
+                                                predicted: origin - value.predictedEndTranslation.width, in: modes), coalesces: false)
             })
         .onChange(of: dragging) { _, active in
             guard !active else { return }
             DispatchQueue.main.async {
-                // Cancellation has no onEnded callback. Keep the absolute thumb
-                // position until it can settle, rather than resetting a translation.
-                if visible && isActiveControl && !dragging && dragOrigin != nil { dragOrigin = nil; settle(activeMode) }
+                // Cancellation has no onEnded callback. Keep the row where
+                // it stands until it can settle, rather than resetting a translation.
+                if visible && isActiveControl && !dragging && dragOrigin != nil { dragOrigin = nil; motion.expand(false); settle(current); motion.returnSides() }
             }
         }
         .onChange(of: activeMode) { _, _ in
             dragOrigin = nil
-            if isActiveControl { settle(activeMode) }
+            if let chosen = motion.chosen, chosen != activeMode { motion.cancelChoice() }
+            if isActiveControl { settle(current) }
         }
         .onAppear {
             visible = true
-            motion.prepare(for: activeMode)
-            settle(activeMode)
+            if previewMode != nil { previewMotion.modes = modes }
+            motion.prepare(for: current)
+            settle(current)
         }
         .onDisappear {
             visible = false
+            if dragOrigin != nil { motion.expand(false); motion.returnSides() }
             dragOrigin = nil
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(L10n.text("Switch Modes"))
-        .accessibilityHint(L10n.text("Tap or swipe to switch between comics and images."))
+        .accessibilityHint(L10n.text("Tap or swipe to switch between comics, images and videos."))
         .accessibilityValue(current.title)
+        // One element, as before: activating it moves on to the next mode, and a swipe up or down steps through them.
+        .accessibilityAction { change(neighbor(1, wraps: true)) }
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: change(neighbor(1, wraps: false))
+            case .decrement: change(neighbor(-1, wraps: false))
+            @unknown default: break
+            }
+        }
         .accessibilityIdentifier("app.mode")
     }
-    private func mode(_ mode: AppMode) -> some View {
-        Image(systemName: current == mode ? mode.icon + ".fill" : mode.icon)
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: 16, weight: .semibold))
-            .frame(width: 42, height: 38)
-            .foregroundStyle(current == mode ? Color.black : Color.gray)
-            .contentTransition(.identity)
-            .transaction { $0.animation = nil }
-            .accessibilityHidden(true)
+    private func position(_ mode: AppMode) -> CGFloat { AppModeSwitchMotion.position(mode, in: modes) }
+    private func neighbor(_ step: Int, wraps: Bool) -> AppMode {
+        let index = (modes.firstIndex(of: current) ?? 0) + step
+        if wraps { return modes[(index + modes.count) % modes.count] }
+        return modes[min(modes.count - 1, max(0, index))]
     }
-    private func position(_ mode: AppMode) -> CGFloat { mode == .manga ? 0 : 44 }
-    private func change(_ mode: AppMode) {
+    /// A drag has already shown where it will land, so letting go is never dropped as a repeat.
+    private func change(_ mode: AppMode, coalesces: Bool = true) {
         guard isActiveControl else { return }
-        guard mode != current, motion.acceptInteraction() else { settle(current); return }
+        guard mode != current, motion.acceptInteraction() || !coalesces else { settle(current); motion.returnSides(); return }
         env.acknowledgeModeSwitch()
         // The shared selection is authoritative immediately. A disappearing
         // toolbar must never commit an older selection from an animation callback.
         settle(mode)
-        if let previewMode { previewMode.wrappedValue = mode }
-        else { env.mode = mode }
+        if let previewMode { previewMode.wrappedValue = mode; motion.returnSides() }
+        // The switch finishes moving in the bar it is in before the library, and its bar, change:
+        // a tap's slide, or after a drag the capsule closing.
+        else if !reduceMotion {
+            let env = env
+            motion.choose(mode, after: coalesces ? AppModeSwitchMotion.commitDelay : AppModeSwitchMotion.closingDelay) { env.mode = $0 }
+        }
+        else { motion.cancelChoice(); env.mode = mode }
     }
     private func settle(_ mode: AppMode) {
         var transaction = Transaction(); transaction.disablesAnimations = true
@@ -286,7 +575,7 @@ private struct ImportReminderBanner: View {
     @State private var showingImport = false
     var body: some View {
         Group {
-            if env.isOnboardingCompleted && !hidden {
+            if env.isOnboardingCompleted && !hidden && env.mode != .video {
                 HStack(spacing: 12) {
                     Button {
                         hidden = true
@@ -295,8 +584,8 @@ private struct ImportReminderBanner: View {
                         HStack(spacing: 12) {
                             Image(systemName: "square.and.arrow.down").font(.title3)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(L10n.text("Import from Other Apps")).font(.subheadline.weight(.semibold))
-                                Text(L10n.text("Other Image Viewer") + " · " + L10n.text("Other Comics Viewer")).font(.caption).foregroundStyle(.secondary)
+                                Text(L10n.text("Import Data")).font(.subheadline.weight(.semibold))
+                                Text(L10n.text("Another App · Website Account")).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)

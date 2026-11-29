@@ -91,7 +91,7 @@ class BooruRootPages {
             onBack: onBack,
             header: StudyEntrySection(booru: booru),
             openQuery: (context, query) => BooruFeedView.push(context, booru: booru, server: server, query: query),
-            headerActions: [if (onBack == null) BooruServerMenuButton(store: booru.store)],
+            headerActions: [if (onBack == null) BooruServerMenuButton(store: booru.store, grouped: true)],
           ),
         ),
       ),
