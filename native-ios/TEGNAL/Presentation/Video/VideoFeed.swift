@@ -105,7 +105,8 @@ final class VideoPreviewer {
     var suspended = false { didSet { if suspended != oldValue { suspended ? stop() : schedule() } } }
 
     static var allowed: Bool {
-        if ProcessInfo.processInfo.isLowPowerModeEnabled || UIAccessibility.isReduceMotionEnabled { return false }
+        // Previews start on their own, so they also follow Accessibility's Auto-Play Video Previews switch.
+        if ProcessInfo.processInfo.isLowPowerModeEnabled || UIAccessibility.isReduceMotionEnabled || !UIAccessibility.isVideoAutoplayEnabled { return false }
         switch VideoPreferences.previews {
         case .always: return !VideoNetwork.shared.isConstrained
         case .wifi: return !VideoNetwork.shared.isExpensive && !VideoNetwork.shared.isConstrained

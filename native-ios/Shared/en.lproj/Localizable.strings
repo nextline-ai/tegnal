@@ -3382,3 +3382,10 @@
 "Open ${page} settings" = "Open ${page} settings";
 "Open the AI Lab’s ${place}" = "Open the AI Lab’s ${place}";
 "Look up ${entry} in the cheat sheet" = "Look up ${entry} in the cheat sheet";
+"Home Screen" = "Home Screen";
+"home.wayBack.viewing.button" = "To return to the start, choose Back to the Start in Settings or on the mode switch.";
+"home.wayBack.learning.button" = "To return to the start, choose Back to the Start at the top of the screen.";
+"Last Page" = "Last Page";
+"Page %@ of %@" = "Page %1$@ of %2$@";
+"video.expand" = "Open Player";
+"Keep Controls Visible" = "Keep Controls Visible";

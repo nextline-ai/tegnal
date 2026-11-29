@@ -355,6 +355,7 @@ extension View {
 /// is doing now, and cards that fill in as a wave passes over them, so a long first load reads
 /// as progress rather than a stalled spinner.
 struct SmartLoadingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var step = 0
     @State private var sweep = false
     private static let steps = ["Reading what you've saved…", "Matching the tags you love…", "Picking works for you…", "Almost there…"]
@@ -365,7 +366,7 @@ struct SmartLoadingView: View {
                 Image(systemName: "sparkles")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(.tint)
-                    .symbolEffect(.variableColor.iterative.reversing, options: .repeating)
+                    .symbolEffect(.variableColor.iterative.reversing, options: .repeating, isActive: !reduceMotion)
                 Text(L10n.text(Self.steps[step]))
                     .font(.headline)
                     .foregroundStyle(.secondary)
@@ -382,8 +383,9 @@ struct SmartLoadingView: View {
                         RoundedRectangle(cornerRadius: 4).fill(.quaternary).frame(height: 10)
                         RoundedRectangle(cornerRadius: 4).fill(.quaternary).frame(width: 46, height: 8)
                     }
-                    .opacity(sweep ? 1 : 0.45)
-                    .animation(.easeInOut(duration: 0.9).repeatForever().delay(Double(index % 3) * 0.18 + Double(index / 3) * 0.12), value: sweep)
+                    // With motion reduced the cards wait, dimmed, without the wave passing over them.
+                    .opacity(sweep && !reduceMotion ? 1 : 0.45)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever().delay(Double(index % 3) * 0.18 + Double(index / 3) * 0.12), value: sweep)
                 }
             }
         }

@@ -654,6 +654,7 @@ private struct WorkSaveFeedbackModifier: ViewModifier {
             guard let current = feedback else { return }
             do { try await Task.sleep(for: .seconds(current.changesFolder ? 5 : 3)); feedback = nil } catch { }
         }
+        .announcesNotice(feedback.map { $0.changesFolder ? $0.message + ". " + L10n.text("Change Folder") : $0.message }, id: feedback?.id)
         .appSheet(item: $filing, onDismiss: {
             guard let filed else { return }
             feedback = WorkSaveFeedback(.added(.comics), galleryID: filed.id, folder: filed.folder)
@@ -674,6 +675,19 @@ extension View {
     func workSaveFeedback(_ feedback: Binding<WorkSaveFeedback?>, identifier: String) -> some View {
         modifier(WorkSaveFeedbackModifier(feedback: feedback, identifier: identifier))
     }
+
+    /// A notice that comes and goes on its own is also spoken by VoiceOver, once, when it appears.
+    func announcesNotice(_ message: String?, id: AnyHashable? = nil) -> some View {
+        onChange(of: NoticeKey(message: message, id: id)) { _, key in
+            guard let message = key.message, !message.isEmpty else { return }
+            AccessibilityNotification.Announcement(message).post()
+        }
+    }
+}
+
+private struct NoticeKey: Equatable {
+    let message: String?
+    let id: AnyHashable?
 }
 
 

@@ -5,6 +5,7 @@ struct VideoRow: View {
     let item: VideoItem
     var subtitle: String?
     var playing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var store: VideoStore { .shared }
 
     var body: some View {
@@ -18,15 +19,16 @@ struct VideoRow: View {
                 .overlay {
                     if playing {
                         Color.black.opacity(0.5)
+                        // Over the darkened picture the bright orange reads best. It stands still with motion reduced.
                         Image(systemName: "waveform").font(.title3.weight(.bold)).foregroundStyle(VideoStyle.accent)
-                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                     }
                 }
                 .overlay(alignment: .bottom) { VideoWatchedBar(watch: store.watch(for: item)) }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .frame(width: 150)
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.subheadline.weight(.medium)).foregroundStyle(playing ? VideoStyle.accent : .primary)
+                Text(item.title).font(.subheadline.weight(.medium)).foregroundStyle(playing ? VideoStyle.accentText : .primary)
                     .lineLimit(2).multilineTextAlignment(.leading)
                 Text(subtitle ?? VideoText.byline(item)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -484,6 +486,7 @@ struct VideoSettingsView: View {
     @SwiftUI.AppStorage("video.autoplayNext", store: ContentPreferences.defaults) private var autoplaysNext = true
     @SwiftUI.AppStorage("video.skip", store: ContentPreferences.defaults) private var skip = 10
     @SwiftUI.AppStorage("video.pip", store: ContentPreferences.defaults) private var pictureInPicture = false
+    @SwiftUI.AppStorage(VideoPreferences.keepsControlsKey, store: ContentPreferences.defaults) private var keepsControls = false
     @SwiftUI.AppStorage(VideoCardAction.doubleTapKey, store: ContentPreferences.defaults) private var doubleTap = VideoCardAction.upNext.rawValue
     @SwiftUI.AppStorage(VideoCardAction.holdKey, store: ContentPreferences.defaults) private var hold = VideoCardAction.save.rawValue
     @SwiftUI.AppStorage("video.showsRecentInSaved", store: ContentPreferences.defaults) private var showsRecent = true
@@ -507,6 +510,7 @@ struct VideoSettingsView: View {
                 }
                 Toggle(L10n.text("Play the Next Video"), isOn: $autoplaysNext)
                 Toggle(L10n.text("Picture in Picture"), isOn: $pictureInPicture)
+                Toggle(L10n.text("Keep Controls Visible"), isOn: $keepsControls).accessibilityIdentifier("video.settings.keepsControls")
             } header: { Text(L10n.text("Playback")) } footer: {
                 Text(L10n.text("Automatic chooses a smaller picture on mobile data and in Low Data Mode. Picture in Picture keeps a video playing in a small window when you leave the app."))
             }

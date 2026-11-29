@@ -102,11 +102,33 @@ struct LabHeader<Trailing: View>: View {
             }
             Spacer(minLength: 8)
             trailing
+            LabExitButton()
         }
         .padding(.top, 8)
     }
 
     private var line: some View { kicker.font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1) }
+}
+
+/// The way out of learning mode as a button, beside the swipe up from the dock: back to the home scene, or to the library
+/// where that scene is not in use. Every tab of the lab shows it in its header, as the 2D course's bar does.
+struct LabExitButton: View {
+    @ScaledMetric(relativeTo: .body) private var size = 36
+    var body: some View {
+        let home = HomeStage.shared.enabled
+        let title = L10n.text(home ? "Back to the Start" : "Back to the Library")
+        Button { if home { HomeStage.shared.goHome?() } else { StudyMode.shared.leave() } } label: {
+            Image(systemName: home ? "house.fill" : "books.vertical.fill")
+                .font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(width: size, height: size)
+                .background(LabPalette.surface(), in: Circle())
+                .frame(minWidth: 44, minHeight: 44).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityInputLabels([title, L10n.text("Home Screen")])
+        .accessibilityIdentifier("lab.exit")
+    }
 }
 
 extension LabHeader where Trailing == EmptyView {

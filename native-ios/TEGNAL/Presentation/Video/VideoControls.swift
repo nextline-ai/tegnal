@@ -419,7 +419,10 @@ struct VideoControls: View {
         guard playback.isPlaying else { return }
         hideTask = Task {
             try? await Task.sleep(for: .seconds(3.2))
-            guard !Task.isCancelled, playback.isPlaying, scrub == nil, !UIAccessibility.isVoiceOverRunning else { return }
+            // VoiceOver and Switch Control move through the controls one at a time, and Voice Control needs them in sight to name
+            // them: with either running, or with Keep Controls Visible on, they stay.
+            guard !Task.isCancelled, playback.isPlaying, scrub == nil, !UIAccessibility.isVoiceOverRunning,
+                  !UIAccessibility.isSwitchControlRunning, !VideoPreferences.keepsControls else { return }
             visible = false
         }
     }
@@ -427,6 +430,7 @@ struct VideoControls: View {
     private func announceResume(_ position: Double?) {
         guard let position, position > 0 else { return }
         withAnimation(.snappy) { resumeNotice = position }
+        AccessibilityNotification.Announcement(L10n.text("Resumed at %@", VideoFormat.duration(Int(position)))).post()
         Task {
             try? await Task.sleep(for: .seconds(5))
             withAnimation(.easeOut) { if resumeNotice == position { resumeNotice = nil } }
@@ -443,7 +447,7 @@ struct VideoControls: View {
             .font(.footnote.weight(.bold)).foregroundStyle(VideoStyle.accent)
             .accessibilityIdentifier("video.startOver")
         }
-        .padding(.horizontal, 14).frame(height: 36)
+        .padding(.horizontal, 14).frame(minHeight: 36)
         .background(.black.opacity(0.7), in: Capsule())
         .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, visible ? 74 : 16)
         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -571,11 +575,11 @@ struct VideoControls: View {
             Text(message.detail).font(.footnote).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).frame(maxWidth: 360)
             HStack(spacing: 12) {
                 Button { playback.minimize() } label: {
-                    Text(L10n.text("Close")).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 38)
+                    Text(L10n.text("Close")).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 38)
                         .foregroundStyle(.white).background(.white.opacity(0.18), in: Capsule())
                 }
                 Button { playback.retry() } label: {
-                    Text(L10n.text("Try Again")).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 38)
+                    Text(L10n.text("Try Again")).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 38)
                         .foregroundStyle(.black).background(.white, in: Capsule())
                 }.accessibilityIdentifier("video.player.retry")
             }.padding(.top, 4)

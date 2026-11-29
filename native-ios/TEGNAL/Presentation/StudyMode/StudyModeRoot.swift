@@ -252,7 +252,9 @@ struct StudyHUD: View {
                 Image(systemName: home ? "house.fill" : "books.vertical.fill").font(.system(size: 17, weight: .bold)).foregroundStyle(StudyTheme.muted)
                     .frame(width: 40, height: 40).background(StudyTheme.surface, in: Circle())
                     .overlay { Circle().strokeBorder(StudyTheme.line, lineWidth: 2) }
-            }.buttonStyle(.plain).accessibilityLabel(L10n.text(home ? "Back to the Start" : "Back to the Library")).accessibilityIdentifier("study.exit")
+            }.buttonStyle(.plain).accessibilityLabel(L10n.text(home ? "Back to the Start" : "Back to the Library"))
+                .accessibilityInputLabels([L10n.text(home ? "Back to the Start" : "Back to the Library"), L10n.text("Home Screen")])
+                .accessibilityIdentifier("study.exit")
             StudyStat(symbol: "flame.fill", color: model.summary.streak > 0 ? StudyTheme.flame : StudyTheme.muted, value: String(model.summary.streak))
                 .accessibilityLabel(L10n.text("Day streak") + " " + String(model.summary.streak)).accessibilityIdentifier("study.hud.streak")
             StudyStat(symbol: "bolt.fill", color: StudyTheme.gold, value: String(model.game.xp))

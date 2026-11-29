@@ -490,7 +490,7 @@ struct ReadingQueueBar: View {
             Button(action: showList) {
                 HStack(spacing: 10) {
                     ReadingQueueCover(id: next.id, width: compact ? 26 : 50, height: compact ? 26 : 50, cornerRadius: compact ? 9 : 17)
-                        .phaseAnimator([1.0, 1.18, 1.0], trigger: bounce) { cover, scale in cover.scaleEffect(scale) }
+                        .phaseAnimator([1.0, 1.18, 1.0], trigger: bounce) { cover, scale in cover.scaleEffect(UIAccessibility.isReduceMotionEnabled ? 1 : scale) }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(next.displayTitle).font(compact ? .subheadline.weight(.semibold) : .body.weight(.semibold)).lineLimit(1)
                         if !compact {

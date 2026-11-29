@@ -198,6 +198,9 @@ struct LabObtainCeremony: View {
             let message = (error as? LabObtainError)?.message ?? LabGoods.message(error)
             withAnimation(.snappy) { phase = .failed(message) }
             if !reduceMotion { withAnimation(.linear(duration: 0.5)) { shake += 1 } }
+            // The box is drawn, not read: VoiceOver hears how it ended.
+            let charged = request.kind == .purchase ? " " + L10n.text("lab.obtain.notCharged") : ""
+            AccessibilityNotification.Announcement(L10n.text("lab.obtain.failed") + ". " + message + charged).post()
         }
     }
 
@@ -207,6 +210,7 @@ struct LabObtainCeremony: View {
         if !reduceMotion { try? await Task.sleep(for: .milliseconds(420)) }
         LabHaptic.pass()
         withAnimation(reduceMotion ? .easeInOut(duration: 0.4) : .spring(duration: 0.7, bounce: 0.32)) { risen = true }
+        AccessibilityNotification.Announcement(L10n.text(request.kind == .purchase ? "lab.obtain.bought" : "lab.obtain.received") + ". " + item.name.text).post()
         if !reduceMotion { withAnimation(.easeInOut(duration: 1.0).delay(0.35)) { sheen = 1 } }
     }
 }
@@ -306,7 +310,7 @@ struct LabObtainRays: View {
         AngularGradient(colors: Array(repeating: [color.opacity(0.35), .clear, .white.opacity(0.12), .clear], count: 4).flatMap { $0 }, center: .center)
             .mask(RadialGradient(colors: [.white, .clear], center: .center, startRadius: 30, endRadius: 250))
             .rotationEffect(.degrees(turn))
-            .onAppear { withAnimation(.linear(duration: 24).repeatForever(autoreverses: false)) { turn = 360 } }
+            .onAppear { if !UIAccessibility.isReduceMotionEnabled { withAnimation(.linear(duration: 24).repeatForever(autoreverses: false)) { turn = 360 } } }
             .allowsHitTesting(false)
     }
 }
@@ -324,7 +328,7 @@ struct LabObtainProgress: View {
             }
             .clipShape(Capsule())
         }
-        .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { run = true } }
+        .onAppear { if !UIAccessibility.isReduceMotionEnabled { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { run = true } } }
     }
 }
 

@@ -89,8 +89,11 @@ public struct WorksGridView: View {
                                         } else { open(work) }
                                     }
                                     .overlay(alignment: .topTrailing) {
-                                        if selecting { Image(systemName: selection.contains(work.galleryId) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false) }
+                                        if selecting { Image(systemName: selection.contains(work.galleryId) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false).accessibilityHidden(true) }
                                     }
+                                    // The card is pressed like a button; while selecting, it says whether it is chosen.
+                                    .accessibilityAddTraits(selecting && selection.contains(work.galleryId) ? [.isButton, .isSelected] : .isButton)
+                                    .accessibilityActions { workAccessibilityActions(for: work) }
                                     .contextMenu {
                                         workContextMenu(for: work)
                                     } preview: {
@@ -345,6 +348,7 @@ public struct WorksGridView: View {
 
     private func showToast(_ message: String) {
         toastMessage = message
+        AccessibilityNotification.Announcement(message).post()
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if toastMessage == message {
@@ -397,6 +401,18 @@ public struct WorksGridView: View {
         guard work.thumbStatus == "ready", let path = work.thumbPath else { return nil }
         return LocalThumbnailCache.shared.image(forPath: path) ?? UIImage(contentsOfFile: path)
     }
+    /// The hold menu's commands, for VoiceOver's Actions and Voice Control. A folder is chosen in the menu itself.
+    @ViewBuilder private func workAccessibilityActions(for work: Work) -> some View {
+        if env.readingQueue.contains(work.galleryId) {
+            Button(L10n.text("Remove from Up Next")) { env.readingQueue.remove(work.galleryId) }
+        } else {
+            Button(L10n.text("Add to Up Next")) { _ = env.readingQueue.add(ReadingQueueItem(work: work), cover: Self.cover(of: work)) }
+        }
+        Button(L10n.text("Work Details")) { selectedDetailGalleryId = work.galleryId }
+        Button(L10n.text("Find works with a similar art style")) { similarity = .init(work: work) }
+        Button(L10n.text("Delete")) { workPendingDelete = work }
+    }
+
     @ViewBuilder
     private func workContextMenu(for work: Work) -> some View {
         if env.readingQueue.contains(work.galleryId) {

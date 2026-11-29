@@ -293,7 +293,11 @@ private struct SavedCollectionRow: View {
                 Button(L10n.text("Move Down")) { model.move(entry, direction: 1) }
             }
         }
-        .contextMenu { Button(L10n.text("Remove"), role: .destructive) { model.remove(entry.name, kind: entry.kind) } }
+        .contextMenu {
+            // The hold that saves a tag, as a menu item too: Voice Control and Switch Control reach it here.
+            Button(L10n.text("Save Tag"), systemImage: "star") { model.toggle(entry.name, kind: entry.kind) }
+            Button(L10n.text("Remove"), role: .destructive) { model.remove(entry.name, kind: entry.kind) }
+        }
         .accessibilityAction(named: L10n.text("Save Tag")) { model.toggle(entry.name, kind: entry.kind) }
     }
     private var rowButton: some View {
