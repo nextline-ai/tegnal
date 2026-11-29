@@ -174,18 +174,21 @@ enum LabGoodsScope: String, CaseIterable, Sendable {
     case images
     /// Comics mode only.
     case comics
-    /// Both viewing modes (`"both"` in a list).
+    /// Video mode only.
+    case video
+    /// Every viewing mode (`"both"` or `"viewing"` in a list).
     case viewing
     /// Learning mode.
     case learning
     /// The whole app, such as the home scene or the app icon.
     case app
 
-    /// Reads a list's `scope`: `images`, `comics`, `both` (or `viewing`), `learning`, `app`. Anything else is not a scope.
+    /// Reads a list's `scope`: `images`, `comics`, `video`, `both` (or `viewing`), `learning`, `app`. Anything else is not a scope.
     init?(field: String?) {
         switch field?.lowercased() {
         case "images", "image": self = .images
         case "comics", "comic": self = .comics
+        case "video", "videos": self = .video
         case "both", "viewing": self = .viewing
         case "learning": self = .learning
         case "app": self = .app
@@ -203,6 +206,7 @@ enum LabGoodsScope: String, CaseIterable, Sendable {
         switch self {
         case .images: return "photo.on.rectangle"
         case .comics: return "book.closed"
+        case .video: return "play.rectangle"
         case .viewing: return "rectangle.on.rectangle"
         case .learning: return "graduationcap"
         case .app: return "iphone"
@@ -256,7 +260,7 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
     var image: LabShopFile?
     /// `icon`: the app icon it sells, one the app carries (`LabAppIcon`).
     var icon: String?
-    /// Where it is used: `images`, `comics`, `both`, `learning` or `app`. Missing: worked out from its kind (`goodsScope`).
+    /// Where it is used: `images`, `comics`, `video`, `both`, `learning` or `app`. Missing: worked out from its kind (`goodsScope`).
     var scope: String?
 
     init(id: String, kind: String, name: LabText, summary: LabText? = nil, symbol: String? = nil, price: Int? = nil, limited: Bool? = nil,
@@ -308,6 +312,8 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
         switch kind {
         case "feature": return feature.flatMap(LabFeature.init(rawValue:))?.scope
         case "addon": return addon.map { LabGoodsScope($0.mode) } ?? .viewing
+        // The AI chatbots open from image mode's settings, below Challenge Roulette.
+        case "chatbot": return .images
         case "course", "ticket": return .learning
         case "home", "icon": return .app
         default: return nil

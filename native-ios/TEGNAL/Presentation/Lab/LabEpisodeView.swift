@@ -533,7 +533,7 @@ struct LabGemsView: View {
     /// The cheapest thing on sale that is not owned yet and can be bought now or later.
     private var goal: LabShopItem? {
         store.shop.items
-            .filter { !$0.isRepeat && !$0.isSoon && $0.price != nil && !store.owns($0.id) && ($0.requires.map(store.owns) ?? true) }
+            .filter { $0.kind != "icon" && !$0.isRepeat && !$0.isSoon && $0.price != nil && !store.owns($0.id) && ($0.requires.map(store.owns) ?? true) }
             .min { ($0.price ?? 0) < ($1.price ?? 0) }
     }
 
