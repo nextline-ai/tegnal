@@ -25,7 +25,7 @@ class VideoSaved {
 }
 
 class VideoFolder {
-  VideoFolder({required this.id, required this.name, required this.position, this.color = FolderPalette.blue});
+  VideoFolder({required this.id, required this.name, required this.position, this.color = FolderPalette.blue, this.site = ''});
 
   /// Saved videos filed nowhere: shown as a folder, as the other libraries show theirs.
   static const unfiledID = '';
@@ -33,8 +33,12 @@ class VideoFolder {
   String name;
   int position;
   int color;
+
+  /// The website the folder belongs to; empty for a global one, shown whichever website is chosen.
+  String site;
+  bool get isGlobal => site.isEmpty;
   bool get isUnfiled => id == unfiledID;
-  VideoFolder recolored(int color) => VideoFolder(id: id, name: name, position: position, color: color);
+  VideoFolder recolored(int color) => VideoFolder(id: id, name: name, position: position, color: color, site: site);
 }
 
 enum VideoTopicKind { tag, category, search }
@@ -111,10 +115,28 @@ class VideoStore extends ChangeNotifier {
   static const searchLimit = 50;
 
   SqlDatabase? _database;
-  List<VideoSaved> saved = [];
-  List<VideoFolder> folders = [];
-  List<VideoWatch> history = [];
-  List<VideoItem> queue = [];
+  /// Everything kept, from every website.
+  List<VideoSaved> allSaved = [];
+  List<VideoFolder> allFolders = [];
+  List<VideoWatch> allHistory = [];
+  List<VideoItem> allQueue = [];
+
+  /// What the chosen website's library holds. Each connected website keeps its own saved videos,
+  /// folders, history and Up Next, as each image server keeps its own; folders made global show
+  /// under every one.
+  List<VideoSaved> get saved => allSaved.where((entry) => inScope(entry.item)).toList();
+  List<VideoFolder> get folders =>
+      allFolders.where((folder) => folder.site.isEmpty || sites.isEmpty || folder.site == selectedSite?.id).toList();
+  List<VideoWatch> get history => allHistory.where((watch) => inScope(watch.item)).toList();
+  List<VideoItem> get queue => allQueue.where(inScope).toList();
+
+  bool inScope(VideoItem item) => item.origin == null || sites.isEmpty || item.origin == selectedSite?.id;
+
+  /// Marks a video as the chosen website's, when it enters the library.
+  VideoItem stamped(VideoItem item) {
+    if (item.origin != null) return item;
+    return item.copy()..origin = selectedSite?.id;
+  }
   List<VideoPerson> follows = [];
   List<String> searches = [];
   List<VideoTopic> topics = [];
@@ -155,6 +177,9 @@ class VideoStore extends ChangeNotifier {
     ''');
   }
 
+  /// Each website keeps its own folders, as each image server does; the ones made before stay global.
+  static void migrateFolderSites(SqlDatabase db) => db.execute("ALTER TABLE video_folders ADD COLUMN site TEXT NOT NULL DEFAULT ''");
+
   /// Connected websites. Videos kept before sites were connected by address are filed under their kind of website.
   static void migrateSites(SqlDatabase db) {
     db.execute('CREATE TABLE video_sites(id TEXT PRIMARY KEY, payload BLOB NOT NULL, position INTEGER NOT NULL)');
@@ -188,14 +213,20 @@ class VideoStore extends ChangeNotifier {
     final db = _database;
     if (db == null) return;
     try {
-      saved = [
+      allSaved = [
         for (final row in db.rows('SELECT payload, saved_at, folder_id FROM video_saved ORDER BY saved_at DESC'))
           if (_decoded(row['payload'], VideoItem.fromJson) case final item?)
             VideoSaved(item: item, savedAt: _real(row['saved_at']), folderID: row['folder_id'] as String? ?? ''),
       ];
-      folders = [
-        for (final row in db.rows('SELECT id, name, position, color FROM video_folders ORDER BY position, name'))
-          VideoFolder(id: row['id']! as String, name: row['name']! as String, position: row['position']! as int, color: row['color']! as int),
+      allFolders = [
+        for (final row in db.rows('SELECT * FROM video_folders ORDER BY position, name'))
+          VideoFolder(
+            id: row['id']! as String,
+            name: row['name']! as String,
+            position: row['position']! as int,
+            color: row['color']! as int,
+            site: row['site'] as String? ?? '',
+          ),
       ];
       topics = [for (final data in db.column<Object?>('SELECT payload FROM video_topics ORDER BY position')) ?_decoded(data, VideoTopic.fromJson)];
       interests = [
@@ -209,12 +240,12 @@ class VideoStore extends ChangeNotifier {
             ),
       ];
       unfiledColor = db.value<int>("SELECT CAST(value AS INTEGER) FROM video_settings WHERE key = 'unfiledColor'") ?? FolderPalette.blue;
-      history = [
+      allHistory = [
         for (final row in db.rows('SELECT payload, watched_at, position, duration FROM video_history ORDER BY watched_at DESC'))
           if (_decoded(row['payload'], VideoItem.fromJson) case final item?)
             VideoWatch(item: item, watchedAt: _real(row['watched_at']), position: _real(row['position']), duration: _real(row['duration'])),
       ];
-      queue = [for (final data in db.column<Object?>('SELECT payload FROM video_queue ORDER BY position')) ?_decoded(data, VideoItem.fromJson)];
+      allQueue = [for (final data in db.column<Object?>('SELECT payload FROM video_queue ORDER BY position')) ?_decoded(data, VideoItem.fromJson)];
       follows = [for (final data in db.column<Object?>('SELECT payload FROM video_follows ORDER BY followed_at DESC')) ?_decoded(data, VideoPerson.fromJson)];
       searches = db.column<String>('SELECT query FROM video_searches ORDER BY used_at DESC LIMIT ?', [searchLimit]);
       sites = db.tableExists('video_sites')
@@ -228,21 +259,21 @@ class VideoStore extends ChangeNotifier {
       if (!VideoEngine.values.any((engine) => engine.name == item.site)) item.site = VideoEngine.tube.name;
     }
 
-    for (final entry in saved) {
+    for (final entry in allSaved) {
       settle(entry.item);
     }
-    for (final watch in history) {
+    for (final watch in allHistory) {
       settle(watch.item);
     }
-    queue.forEach(settle);
+    allQueue.forEach(settle);
     _applySelectedSite();
     _index();
   }
 
   void _index() {
-    _savedIDs = {for (final entry in saved) entry.id};
+    _savedIDs = {for (final entry in allSaved) entry.id};
     _watchByID = {};
-    for (final watch in history) {
+    for (final watch in allHistory) {
       _watchByID.putIfAbsent(watch.id, () => watch);
     }
     notifyListeners();
@@ -276,11 +307,47 @@ class VideoStore extends ChangeNotifier {
       return existing;
     }
     final site = VideoSite(id: uuidString(), name: name.isEmpty ? VideoSite.domainOf(home) : name, baseURL: home, engine: engine);
+    if (sites.isEmpty) _adopt(site);
     sites.add(site);
     final position = sites.length - 1;
     _write((db) => db.execute('INSERT OR REPLACE INTO video_sites VALUES (?, ?, ?)', [site.id, payload(site.toJson()), position]));
     select(site);
     return site;
+  }
+
+  /// A site's name as the app shows it.
+  void renameSite(VideoSite site, String raw) {
+    final name = raw.trim();
+    final index = sites.indexWhere((other) => other.id == site.id);
+    if (name.isEmpty || index < 0 || sites[index].name == name) return;
+    final changed = VideoSite(id: site.id, name: name, baseURL: sites[index].baseURL, engine: sites[index].engine);
+    sites[index] = changed;
+    notifyListeners();
+    _write((db) => db.execute('UPDATE video_sites SET payload = ? WHERE id = ?', [payload(changed.toJson()), changed.id]));
+  }
+
+  /// The first website connected takes what the library already held: it all came from there.
+  void _adopt(VideoSite site) {
+    for (final entry in allSaved) {
+      entry.item.origin ??= site.id;
+    }
+    for (final watch in allHistory) {
+      watch.item.origin ??= site.id;
+    }
+    for (final item in allQueue) {
+      item.origin ??= site.id;
+    }
+    final saved = [for (final entry in allSaved) (entry.id, payload(entry.item.toJson()))];
+    final history = [for (final watch in allHistory) (watch.id, payload(watch.item.toJson()))];
+    _write((db) {
+      for (final row in saved) {
+        db.execute('UPDATE video_saved SET payload = ? WHERE id = ?', [row.$2, row.$1]);
+      }
+      for (final row in history) {
+        db.execute('UPDATE video_history SET payload = ? WHERE id = ?', [row.$2, row.$1]);
+      }
+    });
+    _persistQueue();
   }
 
   void select(VideoSite site) {
@@ -300,20 +367,21 @@ class VideoStore extends ChangeNotifier {
   // MARK: Saved
 
   bool isSaved(VideoItem item) => _savedIDs.contains(item.id);
-  String? folderID(VideoItem item) => saved.where((entry) => entry.id == item.id).firstOrNull?.folderID;
+  String? folderID(VideoItem item) => allSaved.where((entry) => entry.id == item.id).firstOrNull?.folderID;
   List<VideoSaved> savedIn(String? folderID) => folderID == null ? saved : saved.where((entry) => entry.folderID == folderID).toList();
 
   void save(VideoItem item, {String folderID = '', double? at}) {
     final date = at ?? _now();
-    saved.removeWhere((entry) => entry.id == item.id);
-    saved.insert(0, VideoSaved(item: item, savedAt: date, folderID: folderID));
+    item = stamped(item);
+    allSaved.removeWhere((entry) => entry.id == item.id);
+    allSaved.insert(0, VideoSaved(item: item, savedAt: date, folderID: folderID));
     _index();
     _write((db) => db.execute('INSERT OR REPLACE INTO video_saved VALUES (?, ?, ?, ?)', [item.id, payload(item.toJson()), date, folderID]));
     keepPicture?.call(item);
   }
 
   void unsave(VideoItem item) {
-    saved.removeWhere((entry) => entry.id == item.id);
+    allSaved.removeWhere((entry) => entry.id == item.id);
     _index();
     _write((db) => db.execute('DELETE FROM video_saved WHERE id = ?', [item.id]));
     _releasePicture(item);
@@ -330,9 +398,9 @@ class VideoStore extends ChangeNotifier {
   }
 
   void move(VideoItem item, String folderID) {
-    final index = saved.indexWhere((entry) => entry.id == item.id);
+    final index = allSaved.indexWhere((entry) => entry.id == item.id);
     if (index < 0) return save(item, folderID: folderID);
-    saved[index].folderID = folderID;
+    allSaved[index].folderID = folderID;
     notifyListeners();
     _write((db) => db.execute('UPDATE video_saved SET folder_id = ? WHERE id = ?', [folderID, item.id]));
   }
@@ -340,6 +408,7 @@ class VideoStore extends ChangeNotifier {
   VideoFolder? addFolder(String raw) {
     final name = raw.trim();
     if (name.isEmpty) return null;
+    // A name is taken only within the chosen website's own folders and the global ones.
     final existing = folders.where((folder) => folder.name.toLowerCase() == name.toLowerCase()).firstOrNull;
     if (existing != null) return existing;
     // Colors far apart first, as the other libraries hand them out; the unfiled folder holds the first.
@@ -347,13 +416,14 @@ class VideoStore extends ChangeNotifier {
     final folder = VideoFolder(
       id: uuidString(),
       name: name,
-      position: (folders.isEmpty ? -1 : folders.map((folder) => folder.position).reduce(math.max)) + 1,
+      position: (allFolders.isEmpty ? -1 : allFolders.map((folder) => folder.position).reduce(math.max)) + 1,
       color: order[(folders.length + 1) % order.length],
+      site: selectedSite?.id ?? '',
     );
-    folders.add(folder);
+    allFolders.add(folder);
     notifyListeners();
     _write(
-      (db) => db.execute('INSERT INTO video_folders(id, name, position, color) VALUES (?, ?, ?, ?)', [folder.id, folder.name, folder.position, folder.color]),
+      (db) => db.execute('INSERT INTO video_folders(id, name, position, color, site) VALUES (?, ?, ?, ?, ?)', [folder.id, folder.name, folder.position, folder.color, folder.site]),
     );
     return folder;
   }
@@ -371,21 +441,31 @@ class VideoStore extends ChangeNotifier {
       _write((db) => db.execute("INSERT OR REPLACE INTO video_settings VALUES ('unfiledColor', ?)", ['$color']));
       return;
     }
-    final index = folders.indexWhere((other) => other.id == folder.id);
+    final index = allFolders.indexWhere((other) => other.id == folder.id);
     if (index < 0) return;
-    folders[index].color = color;
+    allFolders[index].color = color;
     notifyListeners();
     _write((db) => db.execute('UPDATE video_folders SET color = ? WHERE id = ?', [color, folder.id]));
   }
 
+  /// Makes a folder show under every website, or gives it back to the chosen one.
+  void setGlobal(VideoFolder folder, bool global) {
+    final index = allFolders.indexWhere((other) => other.id == folder.id);
+    if (index < 0) return;
+    final site = global ? '' : (selectedSite?.id ?? '');
+    allFolders[index].site = site;
+    notifyListeners();
+    _write((db) => db.execute('UPDATE video_folders SET site = ? WHERE id = ?', [site, folder.id]));
+  }
+
   void reorderFolders(List<String> ids) {
     final places = {for (final (index, id) in ids.indexed) id: index};
-    for (final (index, folder) in folders.indexed) {
+    for (final (index, folder) in allFolders.indexed) {
       folder.position = places[folder.id] ?? ids.length + index;
     }
-    folders.sort((a, b) => a.position.compareTo(b.position));
+    allFolders.sort((a, b) => a.position.compareTo(b.position));
     notifyListeners();
-    final rows = [for (final folder in folders) (folder.position, folder.id)];
+    final rows = [for (final folder in allFolders) (folder.position, folder.id)];
     _write((db) {
       for (final row in rows) {
         db.execute('UPDATE video_folders SET position = ? WHERE id = ?', [row.$1, row.$2]);
@@ -418,17 +498,17 @@ class VideoStore extends ChangeNotifier {
 
   void rename(VideoFolder folder, String raw) {
     final name = raw.trim();
-    final index = folders.indexWhere((other) => other.id == folder.id);
+    final index = allFolders.indexWhere((other) => other.id == folder.id);
     if (name.isEmpty || index < 0) return;
-    folders[index].name = name;
+    allFolders[index].name = name;
     notifyListeners();
     _write((db) => db.execute('UPDATE video_folders SET name = ? WHERE id = ?', [name, folder.id]));
   }
 
   /// Removes the folder; its videos stay saved, in no folder.
   void removeFolder(VideoFolder folder) {
-    folders.removeWhere((other) => other.id == folder.id);
-    for (final entry in saved) {
+    allFolders.removeWhere((other) => other.id == folder.id);
+    for (final entry in allSaved) {
       if (entry.folderID == folder.id) entry.folderID = '';
     }
     notifyListeners();
@@ -453,13 +533,14 @@ class VideoStore extends ChangeNotifier {
   void record(VideoItem item, {required double position, required double duration, double? at}) {
     if (PrivacySettings.isIncognito || !position.isFinite || !duration.isFinite || duration <= 0) return;
     final date = at ?? _now();
+    item = stamped(item);
     final watch = VideoWatch(item: item, watchedAt: date, position: math.max(0, position), duration: duration);
-    history.removeWhere((entry) => entry.id == item.id);
-    history.insert(0, watch);
+    allHistory.removeWhere((entry) => entry.id == item.id);
+    allHistory.insert(0, watch);
     var dropped = <VideoWatch>[];
-    if (history.length > historyLimit) {
-      dropped = history.sublist(historyLimit);
-      history.removeRange(historyLimit, history.length);
+    if (allHistory.length > historyLimit) {
+      dropped = allHistory.sublist(historyLimit);
+      allHistory.removeRange(historyLimit, allHistory.length);
     }
     _index();
     _write((db) {
@@ -475,18 +556,24 @@ class VideoStore extends ChangeNotifier {
   }
 
   void forget(VideoItem item) {
-    history.removeWhere((entry) => entry.id == item.id);
+    allHistory.removeWhere((entry) => entry.id == item.id);
     _index();
     _write((db) => db.execute('DELETE FROM video_history WHERE id = ?', [item.id]));
     _releasePicture(item);
   }
 
+  /// The chosen website's history; another website's is its own.
   void clearHistory() {
     final old = history;
-    history = [];
+    allHistory.removeWhere((watch) => inScope(watch.item));
     interests = [];
     _index();
-    _write((db) => db.execute('DELETE FROM video_history; DELETE FROM video_interests'));
+    _write((db) {
+      for (final watch in old) {
+        db.execute('DELETE FROM video_history WHERE id = ?', [watch.id]);
+      }
+      db.execute('DELETE FROM video_interests');
+    });
     for (final watch in old) {
       _releasePicture(watch.item);
     }
@@ -497,40 +584,45 @@ class VideoStore extends ChangeNotifier {
 
   // MARK: Up Next
 
-  bool isQueued(VideoItem item) => queue.any((other) => other.id == item.id);
+  bool isQueued(VideoItem item) => allQueue.any((other) => other.id == item.id);
 
   void enqueue(VideoItem item, {bool next = false}) {
-    queue.removeWhere((other) => other.id == item.id);
-    next ? queue.insert(0, item) : queue.add(item);
+    item = stamped(item);
+    allQueue.removeWhere((other) => other.id == item.id);
+    next ? allQueue.insert(0, item) : allQueue.add(item);
     _persistQueue();
     keepPicture?.call(item);
   }
 
   void dequeue(VideoItem item) {
-    queue.removeWhere((other) => other.id == item.id);
+    allQueue.removeWhere((other) => other.id == item.id);
     _persistQueue();
     _releasePicture(item);
   }
 
-  /// Moves a waiting video, as a reorderable list reports it.
+  /// Moves a waiting video within the chosen website's list, as a reorderable list reports it; the other
+  /// websites' videos keep their places after it.
   void moveQueue(int from, int to) {
-    if (from < 0 || from >= queue.length) return;
-    final item = queue.removeAt(from);
-    queue.insert((to > from ? to - 1 : to).clamp(0, queue.length), item);
+    final shown = queue;
+    if (from < 0 || from >= shown.length) return;
+    final item = shown.removeAt(from);
+    shown.insert((to > from ? to - 1 : to).clamp(0, shown.length), item);
+    allQueue = [...shown, ...allQueue.where((other) => !inScope(other))];
     _persistQueue();
   }
 
-  /// Takes the first waiting video off the list, to play it.
+  /// Takes the first waiting video of the chosen website's own list, to play it.
   VideoItem? popQueue() {
-    if (queue.isEmpty) return null;
-    final item = queue.removeAt(0);
+    final item = queue.firstOrNull;
+    if (item == null) return null;
+    allQueue.removeWhere((other) => other.id == item.id);
     _persistQueue();
     return item;
   }
 
   void clearQueue() {
     final old = queue;
-    queue = [];
+    allQueue.removeWhere(inScope);
     _persistQueue();
     for (final item in old) {
       _releasePicture(item);
@@ -539,7 +631,7 @@ class VideoStore extends ChangeNotifier {
 
   void _persistQueue() {
     notifyListeners();
-    final rows = [for (final (index, item) in queue.indexed) (item.id, payload(item.toJson()), index)];
+    final rows = [for (final (index, item) in allQueue.indexed) (item.id, payload(item.toJson()), index)];
     _write((db) {
       db.execute('DELETE FROM video_queue');
       for (final row in rows) {
@@ -729,7 +821,7 @@ class VideoStore extends ChangeNotifier {
   /// Each table's columns, as sync names them (without the `booru.` prefix).
   static const columns = <String, List<String>>{
     'video_saved': ['id', 'payload', 'saved_at', 'folder_id'],
-    'video_folders': ['id', 'name', 'position', 'color'],
+    'video_folders': ['id', 'name', 'position', 'color', 'site'],
     'video_history': ['id', 'payload', 'watched_at', 'position', 'duration'],
     'video_queue': ['id', 'payload', 'position'],
     'video_follows': ['id', 'payload', 'followed_at'],
@@ -797,7 +889,12 @@ class VideoStore extends ChangeNotifier {
         return text('id') != null && decodes(VideoTopic.fromJson) && number('position') != null;
       case 'video_folders':
         final color = values['color']?.integer ?? -1;
-        return text('id') != null && text('name') != null && number('position') != null && color >= 0 && color <= 0xFFFFFFFF;
+        return text('id') != null &&
+            text('name') != null &&
+            number('position') != null &&
+            color >= 0 &&
+            color <= 0xFFFFFFFF &&
+            (values['site']?.string?.characters.length ?? 0) <= 200;
       case 'video_searches':
         return text('query') != null && number('used_at') != null;
       case 'video_sites':

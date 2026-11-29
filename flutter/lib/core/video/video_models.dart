@@ -129,9 +129,14 @@ class VideoItem {
     this.uploader,
     this.added,
     this.isHD = false,
+    this.origin,
   });
 
   String site;
+
+  /// The connected website it was kept from (`VideoSite.id`), set when it enters the library; null for
+  /// one kept before websites were told apart, which every website's library shows.
+  String? origin;
 
   /// The website's key for the video's page.
   String key;
@@ -167,6 +172,7 @@ class VideoItem {
     uploader: uploader?.copy(),
     added: added,
     isHD: isHD,
+    origin: origin,
   );
 
   factory VideoItem.fromJson(JsonObject json) => VideoItem(
@@ -181,6 +187,7 @@ class VideoItem {
     uploader: json.objectOrNull('uploader') == null ? null : VideoPerson.fromJson(json.object('uploader')),
     added: json.stringOrNull('added'),
     isHD: json.boolean('isHD'),
+    origin: json.stringOrNull('origin'),
   );
 
   JsonObject toJson() => <String, Object?>{'site': site, 'key': key, 'title': title, 'duration': duration, 'isHD': isHD}
@@ -189,7 +196,8 @@ class VideoItem {
     ..putIfPresent('views', views)
     ..putIfPresent('rating', rating)
     ..putIfPresent('uploader', uploader?.toJson())
-    ..putIfPresent('added', added);
+    ..putIfPresent('added', added)
+    ..putIfPresent('origin', origin);
 
   @override
   bool operator ==(Object other) =>
@@ -204,7 +212,8 @@ class VideoItem {
       other.rating == rating &&
       other.uploader == uploader &&
       other.added == added &&
-      other.isHD == isHD;
+      other.isHD == isHD &&
+      other.origin == origin;
 
   @override
   int get hashCode => Object.hash(site, key, title, thumbnailURL, previewURL, duration, views, rating, uploader, added, isHD);

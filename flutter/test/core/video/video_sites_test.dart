@@ -29,6 +29,7 @@ void main() {
     VideoStore.migrate(database);
     VideoStore.migrateLibrary(database);
     VideoStore.migrateSites(database);
+    VideoStore.migrateFolderSites(database);
     return database;
   }
 
@@ -88,6 +89,7 @@ void main() {
     final payload = encodeJson(VideoItem(site: 'oldsite', key: 'k1', title: 'Old').toJson());
     database.execute("INSERT INTO video_saved VALUES ('oldsite:k1', ?, 1, '')", [payload]);
     VideoStore.migrateSites(database);
+    VideoStore.migrateFolderSites(database);
     final store = VideoStore(database: database);
     expect([for (final entry in store.saved) entry.id], ['tube:k1'], reason: 'It is filed under its kind of website');
     expect(store.isSaved(VideoItem(key: 'k1', title: 'Old')), isTrue);
@@ -143,5 +145,46 @@ void main() {
     lb.merge(la.changes);
     b.apply(lb.changes);
     expect([for (final other in VideoStore(database: b.booru.database).sites) other.baseURL], [site.baseURL]);
+  });
+
+  test('each website keeps its own library and global folders show under all', () {
+    final database = newDatabase();
+    final store = VideoStore(database: database);
+    // Kept before any website was connected: the first one connected takes it.
+    store.save(item('early'));
+    final first = store.connect('https://first.example')!;
+    final trips = store.addFolder('Trips')!;
+    expect(trips.site, first.id);
+    store.save(item('a'), folderID: trips.id);
+    store.record(item('a'), position: 100, duration: 600);
+    store.enqueue(item('q'));
+    expect({for (final entry in store.saved) entry.item.key}, {'early', 'a'});
+
+    final second = store.connect('https://second.example')!;
+    expect(store.selectedSite?.id, second.id);
+    expect(store.saved, isEmpty, reason: 'Another website, another library');
+    expect(store.folders, isEmpty);
+    expect(store.history, isEmpty);
+    expect(store.queue, isEmpty);
+    expect(store.popQueue(), isNull);
+    final other = store.addFolder('Trips')!;
+    expect(other.id, isNot(trips.id), reason: 'The same name may be used again under another website');
+    store.save(item('b'), folderID: other.id);
+    store.setGlobal(other, true);
+
+    store.select(first);
+    expect({for (final entry in store.saved) entry.item.key}, {'early', 'a'});
+    expect({for (final folder in store.folders) folder.id}, {trips.id, other.id}, reason: 'A global folder shows under every website');
+    expect(store.savedIn(other.id), isEmpty, reason: 'but holds only the chosen website\'s videos there');
+    expect([for (final queued in store.queue) queued.key], ['q']);
+    expect(store.resumePosition(item('a')), 97);
+    store.clearHistory();
+    store.select(second);
+    final reopened = VideoStore(database: database);
+    reopened.select(second);
+    expect([for (final entry in reopened.saved) entry.item.key], ['b']);
+    expect([for (final folder in reopened.folders) folder.id], [other.id]);
+    store.disconnect(first);
+    store.disconnect(second);
   });
 }

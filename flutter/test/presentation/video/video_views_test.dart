@@ -54,6 +54,8 @@ VideoStore memoryStore() {
   final db = SqlDatabase.inMemory();
   VideoStore.migrate(db);
   VideoStore.migrateLibrary(db);
+  VideoStore.migrateSites(db);
+  VideoStore.migrateFolderSites(db);
   return VideoStore(database: db);
 }
 

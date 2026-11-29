@@ -19,6 +19,8 @@ void main() {
     final database = SqlDatabase.inMemory();
     VideoStore.migrate(database);
     VideoStore.migrateLibrary(database);
+    VideoStore.migrateSites(database);
+    VideoStore.migrateFolderSites(database);
     return database;
   }
 

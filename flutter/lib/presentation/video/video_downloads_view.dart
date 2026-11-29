@@ -30,7 +30,7 @@ void installVideoDownloadsAndAccount() {
   final downloads = VideoDownloads.shared;
   VideoPlayerDetails.extraActions = (context, item) => [VideoDownloadButton(item: item)];
   videoLibraryExtraFolders = (context, push) => [
-    if (downloads.entries.isNotEmpty)
+    if (downloads.shown.isNotEmpty)
       (style) => PressableCard(
         onTap: () => push(() => const VideoFolderContentsView(kind: VideoContentsKind.downloads)),
         onLongPress: () {},
@@ -39,8 +39,8 @@ void installVideoDownloadsAndAccount() {
           builder: (context, _) => VideoFolderCard(
             title: L10n.text('video.downloads'),
             color: recentFolderColor,
-            items: [for (final entry in downloads.entries.take(4)) entry.item],
-            count: downloads.entries.length,
+            items: [for (final entry in downloads.shown.take(4)) entry.item],
+            count: downloads.shown.length,
             style: style,
           ),
         ),
@@ -49,12 +49,11 @@ void installVideoDownloadsAndAccount() {
   VideoFolderContentsView.downloads = (query) {
     final words = query.toLowerCase().split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
     return [
-      for (final entry in downloads.entries)
+      for (final entry in downloads.shown)
         if (words.every(entry.item.title.toLowerCase().contains)) (item: entry.item, caption: VideoText.downloadState(entry, downloads.progress)),
     ];
   };
   VideoFolderContentsView.removeDownloads = (items) => items.forEach(downloads.remove);
-  VideoSettingsView.top = (context, changed) => [const _AccountSection()];
   VideoSettingsView.bottom = (context, changed) => [const _DownloadsSection()];
   VideoAccount.changes.addListener(() {
     final client = VideoRouter.shared.source;
@@ -156,9 +155,10 @@ class _DownloadRing extends CustomPainter {
   bool shouldRepaint(_DownloadRing old) => old.progress != progress || old.color != color;
 }
 
-/// The website account, at the top of Video Playback.
-class _AccountSection extends StatelessWidget {
-  const _AccountSection();
+/// A connected website's account, on that website's own settings page.
+class VideoAccountSection extends StatelessWidget {
+  const VideoAccountSection({super.key, required this.site});
+  final VideoSite site;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
@@ -179,7 +179,11 @@ class _AccountSection extends StatelessWidget {
                 title: L10n.text('Sign In to Website'),
                 tinted: true,
                 chevron: false,
-                onTap: () => showAppSheet<void>(context, builder: (context, controller) => const VideoSignInView()),
+                onTap: () {
+                  // Signing in from a website's page signs in to that website.
+                  VideoStore.shared.select(site);
+                  showAppSheet<void>(context, builder: (context, controller) => const VideoSignInView());
+                },
               ),
             ],
     ),
