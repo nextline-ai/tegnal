@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 /// The same developer identity and support destinations in both library modes, last on Settings'
 /// top level, with the "누가 만들었나요?" page the courses show.
@@ -51,9 +50,13 @@ struct DeveloperInfoSection: View {
     }
     private func developerButton(_ service: String, destination: URL, identifier: String) -> some View {
         Link(destination: destination) {
-            Image("Developer" + service + "_" + (L10n.language == "ko" ? "kr" : "en"))
-                .resizable().scaledToFit().frame(maxWidth: 400)
-                .frame(maxWidth: .infinity)
+            Group {
+                if let image = BundledWebP.image(service + "_button_" + (L10n.language == "ko" ? "kr" : "en")) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                }
+            }
+            .frame(maxWidth: 400)
+            .frame(maxWidth: .infinity)
         }.buttonStyle(.plain)
             .accessibilityLabel(service == "Discord" ? L10n.text("Community & Bug Reports") + " · Discord" : L10n.text("View on GitHub"))
             .accessibilityIdentifier(identifier)
@@ -92,33 +95,24 @@ struct DiscordInvitationBanner: View {
 }
 
 
-private struct DeveloperLogo: UIViewRepresentable {
+private struct DeveloperLogo: View {
     @Environment(\.colorScheme) private var colorScheme
 
-    final class Coordinator {
-        var renderedScheme: ColorScheme?
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.isOpaque = false; view.backgroundColor = .clear; view.scrollView.isScrollEnabled = false
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.renderedScheme != colorScheme else { return }
-        if let url = Bundle.main.url(forResource: "nextline-logo", withExtension: "svg"), let svg = try? String(contentsOf: url, encoding: .utf8) {
-            // Trim the square artboard's empty margins for display; preserve the bundled SVG unchanged.
-            let artwork = svg.replacingOccurrences(of: "viewBox=\"0 0 1024 1024\"", with: "viewBox=\"210 440 600 144\"")
-            let textColor = colorScheme == .dark ? "#fff" : "#000"
-            view.loadHTMLString("<meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\"><style>html,body{margin:0;background:transparent}svg{width:100%;height:64px}svg .cls-1{fill:\(textColor)}</style>" + artwork, baseURL: nil)
-            context.coordinator.renderedScheme = colorScheme
+    var body: some View {
+        if let image = BundledWebP.image(colorScheme == .dark ? "nextline-logo-dark" : "nextline-logo-light") {
+            Image(uiImage: image).resizable().scaledToFit()
         }
+    }
+}
+
+/// WebP artwork shipped as plain bundle resources (asset catalogs don't take WebP); iOS decodes it natively.
+enum BundledWebP {
+    private static let cache = NSCache<NSString, UIImage>()
+    static func image(_ name: String) -> UIImage? {
+        if let hit = cache.object(forKey: name as NSString) { return hit }
+        guard let url = Bundle.main.url(forResource: name, withExtension: "webp"),
+              let image = UIImage(contentsOfFile: url.path) else { return nil }
+        cache.setObject(image, forKey: name as NSString)
+        return image
     }
 }
