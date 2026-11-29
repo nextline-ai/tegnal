@@ -3187,10 +3187,6 @@
 "video.cast" = "出演";
 "AirPlay" = "AirPlay";
 "video.download" = "ダウンロード";
-"video.details" = "動画の情報";
-"video.details.raised" = "表示中";
-"video.details.lowered" = "下げています";
-"video.details.hint" = "上下にスワイプして、情報を表示するか動画に画面を譲ります。";
 "video.removeDownload" = "ダウンロードを削除";
 "video.downloads" = "ダウンロード";
 "video.download.waiting" = "待機中";

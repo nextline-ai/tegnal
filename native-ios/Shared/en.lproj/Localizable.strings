@@ -3187,10 +3187,6 @@
 "video.cast" = "Cast";
 "AirPlay" = "AirPlay";
 "video.download" = "Download";
-"video.details" = "Video Details";
-"video.details.raised" = "Shown";
-"video.details.lowered" = "Lowered";
-"video.details.hint" = "Swipe up or down to show the details or give the video the screen.";
 "video.removeDownload" = "Remove Download";
 "video.downloads" = "Downloads";
 "video.download.waiting" = "Waiting";

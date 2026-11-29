@@ -61,7 +61,8 @@ abstract final class ChatVideoSupport {
   static Future<void> open(BuildContext context, {required VideoItem item, ChatExerciseRun? run, required ChatStore chat, required Color tint}) =>
       Navigator.of(context, rootNavigator: true).push<void>(
         PageRouteBuilder<void>(
-          opaque: true,
+          // The player is a sheet over the chat, which shows behind it (and as it is pulled down).
+          opaque: false,
           transitionDuration: const Duration(milliseconds: 250),
           pageBuilder: (context, _, _) => ChatVideoPlayer(item: item, run: run, chat: chat, tint: tint),
           transitionsBuilder: (context, animation, _, child) => FadeTransition(opacity: animation, child: child),
@@ -325,9 +326,8 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
   @override
   Widget build(BuildContext context) {
     final run = widget.run;
-    return ColoredBox(
+    return KeyedSubtree(
       key: const Key('chat.video.player'),
-      color: const Color(0xFF000000),
       child: Stack(
         children: [
           const Positioned.fill(child: VideoPlayerOverlay()),
@@ -336,7 +336,19 @@ class _ChatVideoPlayerState extends State<ChatVideoPlayer> {
               left: 0,
               right: 0,
               top: 0,
-              child: ChatExercisePill(run: run, chat: widget.chat, tint: widget.tint, centered: true),
+              // Under the sheet's grabber, so neither covers the other.
+              child: ChatExercisePill(
+                run: run,
+                chat: widget.chat,
+                tint: widget.tint,
+                centered: true,
+                top:
+                    VideoPlayerOverlay.sheetTopInset(MediaQuery.of(context)) -
+                    MediaQuery.paddingOf(context).top +
+                    VideoPlayerOverlay.sheetGap +
+                    VideoPlayerOverlay.grabberBand +
+                    10,
+              ),
             ),
         ],
       ),
