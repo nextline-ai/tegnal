@@ -297,11 +297,11 @@ struct RecentWorksFolderCard: View {
                     if let cover = recents.cover(entries[index].id) { Image(uiImage: cover).resizable().scaledToFill() }
                     else { FolderBentoPlaceholder(galleryID: entries[index].id, color: text) }
                 } else {
-                    RoundedRectangle(cornerRadius: style.radius(8), style: .continuous).fill(text.opacity(0.08))
+                    RoundedRectangle(cornerRadius: style.radius(FolderBentoMetrics.cellRadius), style: .continuous).fill(text.opacity(0.08))
                 }
             }
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: style.radius(8), style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: style.radius(FolderBentoMetrics.cellRadius), style: .continuous))
         }
     }
 }

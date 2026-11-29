@@ -154,7 +154,7 @@ private struct BooruFolderCard: View {
                 if posts.indices.contains(index), let server = store.servers.first(where: { $0.id == posts[index].serverID }) {
                     BooruThumbnail(post: posts[index], server: server)
                 } else { Image(systemName: "photo").font(.system(size: style.fontSize(20))).foregroundStyle(text.opacity(0.3)) }
-            }.clipped().clipShape(RoundedRectangle(cornerRadius: style.radius(8), style: .continuous))
+            }.clipped().clipShape(RoundedRectangle(cornerRadius: style.radius(FolderBentoMetrics.cellRadius), style: .continuous))
         }
     }
 }
