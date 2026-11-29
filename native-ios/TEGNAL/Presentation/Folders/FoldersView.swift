@@ -28,6 +28,7 @@ public struct FoldersView: View {
     @State private var folderMessage: String?
     @State private var smartFolder: SmartFolderTarget?
     @State private var searchText = ""
+    @State private var siriFolder: Folder?
     @State private var searchResults: SavedWorksSearch?
     @FocusState private var searchFocused: Bool
 
@@ -104,6 +105,18 @@ public struct FoldersView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationDestination(for: Folder.self) { folder in
             WorksGridView(folder: folder).readingQueueClearance()
+        }
+        // A folder or a search Siri was asked for.
+        .navigationDestination(item: $siriFolder) { WorksGridView(folder: $0).readingQueueClearance() }
+        .onChange(of: SiriNavigator.shared.folder, initial: true) { _, id in
+            guard let id, env.mode == .manga else { return }
+            SiriNavigator.shared.folder = nil
+            siriFolder = try? env.database.listFolders().first { $0.id == id }
+        }
+        .onChange(of: SiriNavigator.shared.search, initial: true) { _, query in
+            guard let query, env.mode == .manga else { return }
+            SiriNavigator.shared.search = nil
+            searchResults = SavedWorksSearch(query: query)
         }
         .toolbar {
             ToolbarItem(placement: .principal) { AppModeSwitch() }

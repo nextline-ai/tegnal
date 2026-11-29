@@ -1,0 +1,22 @@
+/* Siri phrases for TEGNAL's App Shortcuts (TEGNAL/App/Siri/SiriShortcuts.swift). Every phrase names the app. */
+"Continue reading in ${applicationName}" = "Continue reading in ${applicationName}";
+"Resume my comic in ${applicationName}" = "Resume my comic in ${applicationName}";
+"Open ${mode} in ${applicationName}" = "Open ${mode} in ${applicationName}";
+"Open viewing mode in ${applicationName}" = "Open viewing mode in ${applicationName}";
+"Show my library in ${applicationName}" = "Show my library in ${applicationName}";
+"Show ${tab} in ${applicationName}" = "Show ${tab} in ${applicationName}";
+"Open ${tab} in ${applicationName}" = "Open ${tab} in ${applicationName}";
+"Search my library in ${applicationName}" = "Search my library in ${applicationName}";
+"Find a saved work in ${applicationName}" = "Find a saved work in ${applicationName}";
+"Open learning mode in ${applicationName}" = "Open learning mode in ${applicationName}";
+"Start learning in ${applicationName}" = "Start learning in ${applicationName}";
+"Continue my lesson in ${applicationName}" = "Continue my lesson in ${applicationName}";
+"Play the next card in ${applicationName}" = "Play the next card in ${applicationName}";
+"Open the ${place} in ${applicationName}" = "Open the ${place} in ${applicationName}";
+"Show the ${place} in ${applicationName}" = "Show the ${place} in ${applicationName}";
+"How many gems do I have in ${applicationName}" = "How many gems do I have in ${applicationName}";
+"Check my gems in ${applicationName}" = "Check my gems in ${applicationName}";
+"What's my next lesson in ${applicationName}" = "What's my next lesson in ${applicationName}";
+"What should I learn next in ${applicationName}" = "What should I learn next in ${applicationName}";
+"Open ${page} settings in ${applicationName}" = "Open ${page} settings in ${applicationName}";
+"Open ${applicationName} settings" = "Open ${applicationName} settings";

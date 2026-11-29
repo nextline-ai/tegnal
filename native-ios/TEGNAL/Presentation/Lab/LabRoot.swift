@@ -40,6 +40,12 @@ struct LabRoot: View {
             }
             .labLines()
             .appFullScreenCover(item: $playing) { LabEpisodeView(episode: $0) }
+            // A card Siri was asked to play: the next one, or one named.
+            .onChange(of: SiriNavigator.shared.episode, initial: true) { _, id in
+                guard let id, playing == nil, let episode = store.course.episodes.first(where: { $0.id == id }), store.state(episode) != .locked else { return }
+                SiriNavigator.shared.episode = nil
+                playing = episode
+            }
             .appFullScreenCover(isPresented: $diagnosing) { LabDiagnosisView(introduces: welcoming) }
             .alert(L10n.text("lab.legacy.title"), isPresented: Binding(get: { legacy != nil }, set: { if !$0 { legacy = nil } })) {
                 Button(L10n.text("lab.legacy.open")) { mode.labTab = .courses; legacy = nil; greet() }

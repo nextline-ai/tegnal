@@ -38,6 +38,7 @@ struct LabEpisodeView: View {
                     }
                 }
             }
+            .siriOnScreen(episode: episode.id)
             .toolbar {
                 if phase == .choice || phase == .tool {
                     ToolbarItem(placement: .topBarLeading) {
