@@ -1113,7 +1113,11 @@ class _VideoFeedViewState extends State<VideoFeedView> {
               title: widget.title ?? L10n.text('Explore'),
               state: VideoRouter.shared.state!,
               onBack: _isRoot ? null : () => Navigator.of(context).pop(),
-              trailing: topic == null ? null : _TopicStar(topic: topic),
+              trailing: topic != null
+                  ? _TopicStar(topic: topic)
+                  : _isRoot
+                  ? const VideoSiteMenuButton()
+                  : null,
             ),
           ),
         ],

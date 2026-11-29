@@ -3,14 +3,40 @@ import 'dart:math' as math;
 
 import 'video_models.dart';
 
-/// Reads Pornhub's pages and answers into the app's video models, and writes the addresses to ask for.
+/// Reads a tube website's pages and answers into the app's video models, and writes the addresses to ask for.
 /// Only inert text is taken out; no remote markup or JavaScript is run. The one script that is "followed"
 /// is the arithmetic of the website's are-you-a-browser page, worked out here by hand.
 ///
-/// Ported from `PornhubParser.swift` line for line: the same patterns, read case-insensitively with `.`
+/// Ported from `TubeParser.swift` line for line: the same patterns, read case-insensitively with `.`
 /// crossing lines, as `NSRegularExpression` reads them there.
-abstract final class PornhubParser {
-  static const base = 'https://www.pornhub.com';
+abstract final class TubeParser {
+  /// The connected website's home address, set when a site is chosen. No address is built in.
+  static String base = 'https://video.invalid';
+
+  /// What the website's pages and cookies share: its address without "www.".
+  static String get domain => VideoSite.domainOf(base);
+
+  static bool isOwn(String? host) {
+    var name = (host ?? '').toLowerCase();
+    while (name.startsWith('.')) {
+      name = name.substring(1);
+    }
+    while (name.endsWith('.')) {
+      name = name.substring(0, name.length - 1);
+    }
+    final own = domain;
+    if (name.isEmpty || own.isEmpty) return false;
+    return name == own || name.endsWith('.$own');
+  }
+
+  /// What the media hosts want to be told about who is asking.
+  static Map<String, String> get playbackHeaders {
+    var origin = base;
+    while (origin.endsWith('/')) {
+      origin = origin.substring(0, origin.length - 1);
+    }
+    return {'Referer': '$origin/', 'Origin': origin};
+  }
 
   // MARK: Addresses
 
@@ -196,7 +222,7 @@ abstract final class PornhubParser {
         throw VideoError.removed;
       }
       if (html.contains('id="lockedPlayer"') ||
-          html.contains('Upgrade to Pornhub Premium') ||
+          RegExp('Upgrade to [A-Za-z]+ Premium').hasMatch(html) ||
           _matches(r'VIDEO_SHOW\s*=\s*\{[^\n]*?"isPremium"\s*:\s*(?:1|true)\b', html).isNotEmpty ||
           _matches(r'"saleVideo"\s*:\s*true', html).isNotEmpty) {
         throw VideoError.membersOnly;
@@ -446,6 +472,49 @@ abstract final class PornhubParser {
       }
     }
     return person;
+  }
+
+  // MARK: The signed-in account
+
+  /// The account's name from a link to its own page ("/users/name", with or without the website's address).
+  static String? accountNameFromLink(String link) {
+    final found = _first(r'''/users/([^/?#"']+)''', link);
+    if (found == null) return null;
+    final name = _percentDecoded(found);
+    return name.isEmpty || name.length > 100 ? null : name;
+  }
+
+  /// The account's name from a page read while signed in: the first link to a user's own page in the page's top menu.
+  static String? accountName(String html) {
+    final head = html.length > 200000 ? html.substring(0, 200000) : html;
+    final link = _first(r'href="((?:https?://[^"/]+)?/users/[^"/?#]+)"', head);
+    return link == null ? null : accountNameFromLink(link);
+  }
+
+  static String favoritesURL(String account, int page) =>
+      _address('/users/${_escaped(account, path: true)}/videos/favorites', [if (page > 1) ('page', '$page')]);
+
+  static String subscriptionsURL(String account) => _address('/users/${_escaped(account, path: true)}/subscriptions', const []);
+
+  /// Everyone a subscriptions page links to: performers, models and channels, each once, in page order.
+  static List<VideoPerson> subscriptions(String html, String account) {
+    final seen = <String>{};
+    final people = <VideoPerson>[];
+    for (final m in _matches(r'<a\b[^>]*href="(?:https?://[^"/]+)?/(model|pornstar|channels)/([^"/?#]+)"[^>]*>(.*?)</a>', html)) {
+      final kind = switch (m[1].toLowerCase()) {
+        'model' => VideoPersonKind.model,
+        'pornstar' => VideoPersonKind.pornstar,
+        _ => VideoPersonKind.channel,
+      };
+      final slug = m[2];
+      if (slug.length > 100 || slug.toLowerCase() == account.toLowerCase() || !seen.add('${kind.name}/${slug.toLowerCase()}')) continue;
+      final shown = _plainText(m[3]);
+      final name = shown.isEmpty || shown.length > 80
+          ? slug.replaceAll('-', ' ').split(' ').map((word) => word.isEmpty ? word : word[0].toUpperCase() + word.substring(1).toLowerCase()).join(' ')
+          : shown;
+      people.add(VideoPerson(kind: kind, slug: _percentDecoded(slug), name: name));
+    }
+    return people;
   }
 
   // MARK: The are-you-a-browser page

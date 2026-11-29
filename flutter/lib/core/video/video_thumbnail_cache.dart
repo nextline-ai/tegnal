@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 
 import '../booru/booru_thumbnail_disk_cache.dart';
 import '../content/content_transport.dart';
+import 'tube_parser.dart';
 import 'video_models.dart';
 
 /// Pictures for video mode: list thumbnails, seek-bar sheets and people's pictures. Ported from
@@ -37,7 +38,7 @@ class VideoThumbnailCache {
     final fetcher = ContentTransport.defaultFetcher();
     return (url) async {
       final reply = await fetcher.send(
-        HttpExchange(method: 'GET', url: Uri.parse(url), headers: const {'Referer': 'https://www.pornhub.com/'}, timeout: const Duration(seconds: 20)),
+        HttpExchange(method: 'GET', url: Uri.parse(url), headers: {'Referer': TubeParser.playbackHeaders['Referer']!}, timeout: const Duration(seconds: 20)),
       );
       if (reply.statusCode < 200 || reply.statusCode >= 300) {
         reply.abort?.call();

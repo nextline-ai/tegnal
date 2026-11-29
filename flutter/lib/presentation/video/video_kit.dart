@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
-import '../../core/video/pornhub_parser.dart';
+import '../../core/video/tube_parser.dart';
 import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
@@ -18,7 +18,9 @@ import '../design/context_menu.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../library/folder_picker_sheet.dart';
-import '../library/folders_view.dart' show ContentUnavailable;
+import '../design/symbols.dart';
+import '../library/folders_view.dart' show ContentUnavailable, anchorOf;
+import '../navigation/app_header.dart' show ToolbarGroup, ToolbarIconButton;
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 
@@ -222,6 +224,49 @@ class VideoRouter extends ChangeNotifier {
 
   /// The Up Next list, opened from the bar, the small player or the details.
   VoidCallback? showQueue;
+
+  /// Opens the Connect a Website sheet; set by the root, which knows the other libraries.
+  void Function(BuildContext context)? connect;
+}
+
+/// Chooses which connected video website is browsed, where image mode keeps its server menu.
+class VideoSiteMenuButton extends StatelessWidget {
+  const VideoSiteMenuButton({super.key, this.grouped = false});
+
+  /// Inside a capsule beside other buttons, rather than in one of its own.
+  final bool grouped;
+
+  void _open(BuildContext context) {
+    final store = VideoStore.shared;
+    final selected = store.selectedSite?.id;
+    showActionMenu(
+      context,
+      anchor: anchorOf(context),
+      actions: [
+        for (final site in store.sites)
+          ContextMenuAction(title: site.name, symbol: (color) => ServerRackSymbol(color: color), checked: site.id == selected, onSelected: () => store.select(site)),
+        ContextMenuAction(
+          title: L10n.text('Connect a Website'),
+          icon: CupertinoIcons.plus,
+          startsSection: store.sites.isNotEmpty,
+          onSelected: () => VideoRouter.shared.connect?.call(context),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = VideoStore.shared;
+    final button = Builder(
+      builder: (context) => ToolbarIconButton(
+        label: '${L10n.text('Servers')}: ${store.selectedSite?.name ?? L10n.text('None')}',
+        symbol: (color) => ServerRackSymbol(size: 22, color: color),
+        onPressed: () => _open(context),
+      ),
+    );
+    return grouped ? button : ToolbarGroup(children: [button]);
+  }
 }
 
 /// Whether a bar sits above the tabs: the small player, or Up Next while nothing plays.
@@ -331,7 +376,7 @@ abstract final class VideoActions {
   }
 
   static void share(String key) {
-    unawaited(const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': PornhubParser.videoURL(key)}).catchError((Object _) {}));
+    unawaited(const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': TubeParser.videoURL(key)}).catchError((Object _) {}));
   }
 }
 

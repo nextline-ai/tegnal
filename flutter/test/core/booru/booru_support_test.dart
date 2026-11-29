@@ -25,6 +25,7 @@ import 'package:tegnal/core/content/content_errors.dart';
 import 'package:tegnal/core/content/site_account.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/taste/taste_models.dart';
+import 'package:tegnal/core/video/video_models.dart';
 
 import '../../support/fixtures.dart';
 
@@ -272,7 +273,7 @@ void main() {
     expect(ServerType.recognizing('<a href="/post/show/1234">Post</a>'), ServerType.booru(BooruEngine.moebooru));
     expect(ServerType.recognizing('<a href="https://renamed.example/post?tags=sky">sky</a>'), ServerType.booru(BooruEngine.moebooru));
     expect(ServerType.recognizing('<a class="search-tag" href="/posts?tags=sky">sky</a>'), ServerType.booru(BooruEngine.danbooru));
-    // A first visitor may see only a check, a sign-in page, a picture or nothing; Comics Mode handles each.
+    // A first visitor may see only a check, a sign-in page, a picture or nothing: none of these is taken for a comics website.
     for (final page in [
       '<html><title>Unknown website</title></html>',
       '<title>Just a moment...</title>',
@@ -282,14 +283,26 @@ void main() {
       "<script>const domain = 'analytics.example';</script>",
       '<a href="/posts/12">Blog post</a>',
     ]) {
-      expect(ServerType.recognizing(page), ServerType.comics, reason: page);
+      expect(ServerType.recognizing(page), isNull, reason: page);
     }
   });
 
-  test('websites that are no supported image engine open in comics mode', () async {
+  test('websites of no known kind are not assumed to be comics', () async {
     for (final address in ['https://comics.la', 'https://test.la', 'https://custom.example']) {
-      expect(await ServerType.detect(Uri.parse(address), loadHTML: (_) async => '<html>Unrecognized</html>'), ServerType.comics);
+      expect(await ServerType.detect(Uri.parse(address), loadHTML: (_) async => '<html>Unrecognized</html>'), isNull, reason: 'A page of no known kind is reported as such');
     }
+    // A website that cannot be reached is a different answer from one that is not recognized.
+    await expectLater(
+      ServerType.detect(Uri.parse('https://custom.example'), loadHTML: (_) async => throw const NetworkError(NetworkErrorCode.cannotConnectToHost)),
+      throwsA(anything),
+    );
+    final video = await ServerType.detect(
+      Uri.parse('https://custom.example'),
+      loadHTML: (_) async => '<ul id="videoCategory"><li class="catPic" data-category="1"></li></ul><li class="pcVideoListItem" data-video-vkey="k1"></li>',
+    );
+    expect(video, const VideoServerType(VideoEngine.tube));
+    expect(video?.id, 'video.tube', reason: 'A video website is known by what its pages are made of');
+    expect(VideoEngine.recognizing('<a href="/video?id=1">a page that merely mentions videoCategory</a>'), isNull, reason: 'One mark alone is not enough');
     final renamed = await ServerType.detect(Uri.parse('https://renamed.example'), loadHTML: (_) async => '<a href="/posts?tags=blue_sky">blue sky</a>');
     expect(renamed, ServerType.booru(BooruEngine.danbooru), reason: 'A renamed image engine is still known by its own pages');
   });

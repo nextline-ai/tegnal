@@ -7,7 +7,7 @@ import '../content/manga_urls.dart' show ContentPreferences;
 import '../support/privacy_settings.dart' show NetworkPrivacy;
 import '../support/sql_database.dart';
 import '../support/swift_json.dart';
-import 'pornhub_client.dart';
+import 'tube_client.dart';
 import 'video_models.dart';
 import 'video_playback.dart';
 import 'video_thumbnail_cache.dart';
@@ -56,7 +56,7 @@ class VideoDownloads extends ChangeNotifier {
   Future<void>? _worker;
   int _generation = 0;
   VideoProviding? _source;
-  VideoProviding get source => _source ?? PornhubClient.shared;
+  VideoProviding get source => _source ?? TubeClient.shared;
   set source(VideoProviding value) => _source = value;
   final Directory directory;
   final VideoFileFetch _fetch;

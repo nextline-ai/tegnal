@@ -2988,5 +2988,14 @@
  "video.download.footer": "Videos are fetched one at a time with a pause between them, so the website is never asked for much at once. Downloaded files are not part of backups or iCloud.",
  "video.account": "Website Account",
  "video.account.signedIn": "Signed In",
- "video.account.footer": "You sign in on the website's own page. The app does not keep your password; only the sign-in itself (its cookies) is kept in this device's keychain. Signed in, videos your account may watch open."
+ "video.account.footer": "You sign in on the website's own page. The app does not keep your password; only the sign-in itself (its cookies) is kept in this device's keychain. Signed in, videos your account may watch open.",
+ "website.videoModeGuide": "Search and watch videos.",
+ "website.unrecognized": "Couldn’t tell what kind of website this is. Check the address, or choose its mode yourself.",
+ "website.blocked": "Couldn’t reach this website. Your network may be blocking it.",
+ "video.sites.footer": "The video websites you connected. Tap one to browse it; swipe to disconnect.",
+ "video.sites.deleteNote": "Only the connection is removed. Saved videos and your history stay.",
+ "video.account.import": "Import Favorites and Subscriptions",
+ "video.account.favoritesFolder": "Website Favorites",
+ "video.account.imported": "Saved %1$@ videos and followed %2$@.",
+ "None": "None"
 }

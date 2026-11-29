@@ -264,12 +264,12 @@ void main() {
   test('sync turns away rows the library cannot hold', () {
     final payload = SyncValue.blob(encodeJson(item('a').toJson()));
     expect(
-      VideoStore.accepts('video_saved', {'id': const SyncValue.text('pornhub:a'), 'payload': payload, 'saved_at': const SyncValue.real(1), 'folder_id': const SyncValue.text('')}),
+      VideoStore.accepts('video_saved', {'id': const SyncValue.text('tube:a'), 'payload': payload, 'saved_at': const SyncValue.real(1), 'folder_id': const SyncValue.text('')}),
       isTrue,
     );
     expect(
       VideoStore.accepts('video_saved', {
-        'id': const SyncValue.text('pornhub:a'),
+        'id': const SyncValue.text('tube:a'),
         'payload': SyncValue.blob('not a video'.codeUnits),
         'saved_at': const SyncValue.real(1),
         'folder_id': const SyncValue.text(''),

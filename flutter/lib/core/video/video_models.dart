@@ -6,6 +6,52 @@ import '../support/swift_json.dart';
 // payload written by either app reads in the other: required keys always present, optionals left out when empty.
 // Addresses are kept as the text the website gave, so a signed address goes back unchanged.
 
+/// How a video website is read. Websites are connected by their address and recognized by what
+/// their pages are made of, never by name; more kinds join here as they are supported.
+enum VideoEngine {
+  tube;
+
+  /// The kind of video website a home page belongs to, by its structure.
+  static VideoEngine? recognizing(String html) {
+    // Lists of cards that carry a video key, a category list by number, and the player's variables.
+    const marks = ['data-video-vkey', 'pcVideoListItem', 'videoCategory', 'flashvars_', 'data-mediabook'];
+    return marks.where(html.contains).length >= 2 ? VideoEngine.tube : null;
+  }
+}
+
+/// A video website the person connected.
+class VideoSite {
+  const VideoSite({required this.id, required this.name, required this.baseURL, required this.engine});
+  final String id;
+  final String name;
+
+  /// The website's home address, "https://host".
+  final String baseURL;
+  final VideoEngine engine;
+
+  /// The address without its scheme or a leading "www.": what its cookies and pages share.
+  String get domain => domainOf(baseURL);
+  static String domainOf(String url) {
+    final host = (Uri.tryParse(url)?.host ?? '').toLowerCase();
+    return host.startsWith('www.') ? host.substring(4) : host;
+  }
+
+  /// The home address a typed address stands for.
+  static String? home(String url) {
+    final parsed = Uri.tryParse(url);
+    if (parsed == null || parsed.scheme != 'https' || parsed.host.isEmpty) return null;
+    return 'https://${parsed.host.toLowerCase()}';
+  }
+
+  factory VideoSite.fromJson(JsonObject json) => VideoSite(
+    id: json.string('id'),
+    name: json.string('name'),
+    baseURL: json.string('baseURL'),
+    engine: VideoEngine.values.where((engine) => engine.name == json.string('engine')).firstOrNull ?? (throw SwiftJsonError('Unknown engine')),
+  );
+  JsonObject toJson() => {'id': id, 'name': name, 'baseURL': baseURL, 'engine': engine.name};
+}
+
 /// Who a video belongs to or shows: an uploader's own page, a performer, or a studio's channel.
 enum VideoPersonKind { model, pornstar, channel, user }
 
@@ -69,7 +115,7 @@ class VideoPerson {
 /// so they are shown from a cache kept by [id], never stored as the way back to the picture.
 class VideoItem {
   VideoItem({
-    this.site = 'pornhub',
+    this.site = 'tube',
     required this.key,
     required this.title,
     this.thumbnailURL,

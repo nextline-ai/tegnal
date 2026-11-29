@@ -6,9 +6,10 @@ import 'package:tegnal/core/content/manga_urls.dart' show ContentPreferences;
 import 'package:tegnal/core/content/site_account.dart' show MemorySecretStore;
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/support/sql_database.dart';
-import 'package:tegnal/core/video/pornhub_client.dart';
+import 'package:tegnal/core/video/tube_client.dart';
 import 'package:tegnal/core/video/video_account.dart';
 import 'package:tegnal/core/video/video_downloads.dart';
+import 'package:tegnal/core/video/tube_parser.dart';
 import 'package:tegnal/core/video/video_models.dart';
 
 /// A website that offers one plain file per video, at 240p.
@@ -26,7 +27,7 @@ class _Source extends VideoProviding {
   ];
 
   @override
-  Map<String, String> get playbackHeaders => const {'Referer': 'https://www.pornhub.com/', 'Origin': 'https://www.pornhub.com'};
+  Map<String, String> get playbackHeaders => const {'Referer': 'https://www.tube.example/', 'Origin': 'https://www.tube.example'};
   @override
   Future<VideoPage> feed(VideoFeedRequest request, int page) async => const VideoPage(items: [], hasMore: false);
   @override
@@ -51,13 +52,17 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory directory;
 
+  late String savedBase;
   setUp(() {
+    savedBase = TubeParser.base;
+    TubeParser.base = 'https://www.tube.example';
     ContentPreferences.defaults = MemoryPreferences();
     ContentPreferences.defaults.set('video.download.wifi', false);
     directory = Directory.systemTemp.createTempSync('video-downloads-');
   });
 
   tearDown(() {
+    TubeParser.base = savedBase;
     if (directory.existsSync()) directory.deleteSync(recursive: true);
   });
 
@@ -93,8 +98,8 @@ void main() {
     expect(downloads.totalBytes, 2468);
     expect(downloads.localFile(first), isNotNull);
     expect(downloads.download(first)?.height, 240, reason: 'The file kept is the one the website listed');
-    expect(headers.first['Referer'], 'https://www.pornhub.com/');
-    expect(headers.first['Origin'], 'https://www.pornhub.com');
+    expect(headers.first['Referer'], 'https://www.tube.example/');
+    expect(headers.first['Origin'], 'https://www.tube.example');
 
     final reopened = VideoDownloads(database: database, directory: directory, fetch: (_, _, _, _) async => 0);
     expect(reopened.finished.length, 2, reason: 'Kept across launches');
@@ -129,13 +134,13 @@ void main() {
     VideoAccount.reset(to: MemorySecretStore());
     final now = DateTime.utc(2026, 11, 29);
     final kept = VideoAccount.usable([
-      VideoCookie(name: 'il', value: 'session', domain: '.pornhub.com', expires: now.add(const Duration(days: 30))),
-      const VideoCookie(name: 'ss', value: 'visit', domain: 'www.pornhub.com'),
-      VideoCookie(name: 'old', value: 'x', domain: '.pornhub.com', expires: now.subtract(const Duration(days: 1))),
-      const VideoCookie(name: 'gone', value: 'deleted', domain: '.pornhub.com'),
-      const VideoCookie(name: 'empty', value: '', domain: '.pornhub.com'),
+      VideoCookie(name: 'il', value: 'session', domain: '.tube.example', expires: now.add(const Duration(days: 30))),
+      const VideoCookie(name: 'ss', value: 'visit', domain: 'www.tube.example'),
+      VideoCookie(name: 'old', value: 'x', domain: '.tube.example', expires: now.subtract(const Duration(days: 1))),
+      const VideoCookie(name: 'gone', value: 'deleted', domain: '.tube.example'),
+      const VideoCookie(name: 'empty', value: '', domain: '.tube.example'),
       const VideoCookie(name: 'other', value: 'y', domain: '.example.com'),
-      const VideoCookie(name: 'look', value: 'z', domain: 'pornhub.com.example.com'),
+      const VideoCookie(name: 'look', value: 'z', domain: 'tube.example.example.com'),
     ], now: now);
     expect(kept, {'il': 'session', 'ss': 'visit'});
     expect(VideoAccount.isSignedIn, isFalse);
@@ -153,7 +158,7 @@ void main() {
   test('the client sends the account with every request and the visit\'s own cookies win', () async {
     final cookies = <String>[];
     var account = {'il': 'session', 'ss': 'old'};
-    final client = PornhubClient(
+    final client = TubeClient(
       challengeDelay: Duration.zero,
       account: () => account,
       transport: (url, headers) async {

@@ -18,6 +18,7 @@ import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../library/folders_view.dart' show anchorOf;
+import '../library/collections_view.dart' show CollectionsEditButton;
 import '../navigation/app_header.dart';
 import '../settings/settings_page.dart';
 import 'video_feed.dart';
@@ -348,11 +349,11 @@ class _VideoTagsViewState extends State<VideoTagsView> {
             child: RootHeader(
               title: L10n.text('Tags'),
               state: VideoRouter.shared.state!,
-              trailing: GlassTextButton(
-                label: L10n.text(_editing ? 'Done' : 'Edit'),
-                prominent: _editing,
-                elevated: false,
-                onPressed: () => setState(() => _editing = !_editing),
+              trailing: ToolbarGroup(
+                children: [
+                  const VideoSiteMenuButton(grouped: true),
+                  CollectionsEditButton(editing: _editing, onPressed: () => setState(() => _editing = !_editing)),
+                ],
               ),
             ),
           ),
