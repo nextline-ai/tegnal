@@ -40,6 +40,9 @@ import '../../core/content/site_fallback_content.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
+import '../browser/in_app_manga_browser_view.dart' show shareBrowserAddress;
+import '../settings/settings_rows.dart' show SettingsLinkRow;
+import '../settings/settings_view.dart' show ViewerGestureSettings;
 
 /// Opens the reader full screen over everything, as `fullScreenCover` does.
 Future<void> openReader(
@@ -465,6 +468,33 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         _pageChanged(next);
       }
     });
+  }
+
+  /// A hold, double tap or two-finger tap on a page does what Gestures in the Viewer says.
+  void _viewerGesture(ViewerGesture gesture) {
+    final action = gesture.action();
+    final gallery = _gallery;
+    if (action != ViewerAction.bookmark && action != ViewerAction.none) HapticFeedback.lightImpact();
+    switch (action) {
+      case ViewerAction.bookmark || ViewerAction.favorite:
+        _bookmark();
+      case ViewerAction.download:
+        if (gallery != null && widget.download != null) widget.download!(context, gallery);
+      case ViewerAction.share:
+        final address = MangaUrls.galleryUrl(widget.galleryID);
+        if (address.isNotEmpty) shareBrowserAddress(address);
+      case ViewerAction.details || ViewerAction.folder:
+        if (gallery != null) _openInformation();
+      case ViewerAction.previews:
+        if (gallery != null) _openPreviews();
+      case ViewerAction.menu:
+        _setMenu(!_menuVisible);
+        _scheduleAuto();
+      case ViewerAction.translate:
+        if (gallery != null && AppPlatform.hasImageTranslation) _translate();
+      case ViewerAction.zoom || ViewerAction.none:
+        break;
+    }
   }
 
   Future<void> _bookmark() async {
@@ -932,7 +962,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         current: _current,
         onPageChanged: _pageChanged,
         tap: _tapped,
-        bookmark: _bookmark,
+        gesture: _viewerGesture,
         count: _count,
         rtl: _rtl,
         onZoomChanged: zoomChanged,
@@ -948,7 +978,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       current: _current,
       onPageChanged: _pageChanged,
       tap: _tapped,
-      bookmark: _bookmark,
+      gesture: _viewerGesture,
       count: _count,
       onZoomChanged: zoomChanged,
       isActive: _active,
@@ -1195,7 +1225,7 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
   void initState() {
     super.initState();
     // Whether this device has the model AI translation needs, asked again as it may have arrived.
-    if (!widget.booru) AITranslationModel.check().then((_) => mounted ? setState(() {}) : null);
+    AITranslationModel.check().then((_) => mounted ? setState(() {}) : null);
   }
 
   /// AI translation turns on only where the on-device AI model is; elsewhere it says why.
@@ -1297,13 +1327,14 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
                 value: _bool('reader.tapNavigation', true),
                 onChanged: (value) => _set('reader.tapNavigation', value),
               ),
-              _ToggleRow(
-                title: L10n.text('Double Tap to Zoom'),
-                help: widget.booru
-                    ? 'Turn off so quick taps on the sides never zoom in. Images then change without waiting for a second tap. Pinch still zooms.'
-                    : 'Turn off so quick taps on the sides never zoom in. Pages then turn without waiting for a second tap. Pinch still zooms.',
-                value: _bool(ReaderPreferences.doubleTapZoomKey, true),
-                onChanged: (value) => _set(ReaderPreferences.doubleTapZoomKey, value),
+              SettingsLinkRow(
+                key: const ValueKey('reader.settings.gestures'),
+                title: L10n.text('Gestures in the Viewer'),
+                onTap: () async {
+                  await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ViewerGestureSettings(booru: widget.booru)));
+                  if (mounted) setState(() {});
+                  widget.onChanged?.call();
+                },
               ),
             ],
           ),
@@ -1338,24 +1369,20 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
             FormSection(
               prominentHeader: true,
               header: Text(L10n.text('Translation')),
-              footer: widget.booru
-                  ? null
-                  : switch (AITranslationModel.status) {
-                      AITranslationModel.unavailable => Text(
-                        L10n.text(
-                          'This device doesn’t have the on-device AI model that AI translation needs. Translate uses the standard on-device translation.',
-                        ),
-                      ),
-                      AITranslationModel.available => null,
-                      _ => Text(L10n.text('The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.')),
-                    },
+              footer: switch (AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
+                final note? => Text(L10n.text(note)),
+                null => null,
+              },
               children: [
+                // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
+                _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
                 if (!widget.booru)
                   _ToggleRow(
                     title: L10n.text('AI Translation (Beta)'),
                     help: 'Keeps translation on while you turn pages. Each page shows the standard translation at once, then the on-device AI’s reading of the whole page with the lines before it replaces it. Turn this off to translate one page at a time.',
                     value: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
-                    onChanged: _setAITranslation,
+                    // Off and greyed where the model cannot run; the footer says why.
+                    onChanged: AITranslationModel.checked && !AITranslationModel.usable ? null : _setAITranslation,
                   ),
                 _PickerRow<TranslationBackground>(
                   title: L10n.text('AI Translation Background'),
@@ -1606,6 +1633,45 @@ class _PickerRow<T> extends StatelessWidget {
             Icon(CupertinoIcons.chevron_up_chevron_down, size: 15, color: secondary),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The Translation section's first row: whether Gemini Nano, the on-device AI model, runs on this
+/// device, as a title with its state in secondary text, like a `LabeledContent` row.
+class _AIModelRow extends StatelessWidget {
+  const _AIModelRow({required this.status, required this.checked});
+  final String status;
+  final bool checked;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = L10n.text('On-Device AI Model');
+    return FormRow(
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(child: Text(title)),
+                const SizedBox(width: 4),
+                FormHelpButton(
+                  title: title,
+                  message: L10n.text(
+                    'AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            L10n.text(AITranslationModel.label(status, checked: checked)),
+            key: const ValueKey('reader.settings.aiModelStatus'),
+            style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+          ),
+        ],
       ),
     );
   }

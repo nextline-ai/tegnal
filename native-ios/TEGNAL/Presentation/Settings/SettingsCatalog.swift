@@ -255,6 +255,15 @@ enum SettingsCatalog {
                   control: .toggle(reader, "reader.tapNavigation", default: true)))
         add(.init(id: "reader.doubleTapZoom", titleKey: "Double Tap to Zoom", category: .viewer,
                   control: .toggle(reader, ReaderPreferences.doubleTapZoomKey, default: true)))
+        add(.init(id: "reader.gestures", titleKey: "Gestures in the Viewer", category: .viewer, keywords: "hold long press two fingers"))
+        // The double tap stays with Double Tap to Zoom above, which it follows.
+        for gesture in [ViewerGesture.hold, .twoFingerTap] {
+            let choices = gesture.choices(booru: booru)
+            add(.init(id: "reader.gesture." + gesture.rawValue, titleKey: "Gestures in the Viewer", detailKey: gesture == .hold ? "Touch and Hold" : "Two-Finger Tap",
+                      category: .viewer, hint: "what this gesture does on a page in the viewer",
+                      control: .choice({ ViewerGesture.store(booru: booru) }, gesture.key, default: gesture.standard(booru: booru).rawValue, choices.map { ($0.rawValue, $0.title) }),
+                      listed: false))
+        }
         if booru {
             add(.init(id: "reader.notes", titleKey: "Show Notes on Images", category: .viewer, control: .toggle(reader, "booru.showNotes", default: true)))
             add(.init(id: "reader.original", titleKey: "Load Original Images", category: .viewer, hint: "full-size files, more data", keywords: "quality data",

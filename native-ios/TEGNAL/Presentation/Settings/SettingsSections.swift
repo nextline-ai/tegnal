@@ -159,5 +159,6 @@ enum ReaderPreferenceReset {
     static func reset(booru: Bool, defaults: UserDefaults? = nil) {
         let store = defaults ?? (booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults)
         for key in keys + (booru ? ["booru.original", "booru.reducedData", "booru.showNotes"] : []) { store.removeObject(forKey: key) }
+        ViewerGesture.reset(booru: booru, in: store)
     }
 }

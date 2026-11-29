@@ -3207,3 +3207,10 @@
 "This website doesn't number the pages of this list." = "This website doesn't number the pages of this list.";
 "Enter a page from 1 to %@." = "Enter a page from 1 to %@.";
 "Enter a page number." = "Enter a page number.";
+/* Gestures in the viewer */
+"Gestures in the Viewer" = "Gestures in the Viewer";
+"Two-Finger Tap" = "Two-Finger Tap";
+"Zoom In or Out" = "Zoom In or Out";
+"Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. VoiceOver offers each action in the image’s actions." = "Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. VoiceOver offers each action in the image’s actions.";
+"Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. VoiceOver offers each action in the page’s actions." = "Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. VoiceOver offers each action in the page’s actions.";
+"what this gesture does on a page in the viewer" = "what this gesture does on a page in the viewer";

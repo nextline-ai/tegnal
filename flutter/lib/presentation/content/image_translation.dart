@@ -140,6 +140,9 @@ abstract final class AITranslationModel {
   /// The last answer; unavailable until the device has been asked.
   static String status = unavailable;
 
+  /// Whether the device has answered at least once, so [status] is its answer, not the default.
+  static bool checked = false;
+
   /// The model is installed, or the device is getting it.
   static bool get usable => status != unavailable;
 
@@ -150,7 +153,31 @@ abstract final class AITranslationModel {
     } on Object {
       status = unavailable;
     }
+    checked = true;
     return status;
+  }
+
+  /// The status row's value in viewer settings, from [status] (`checked` false: still asking).
+  static String label(String status, {bool checked = true}) {
+    if (!checked) return 'Checking…';
+    return switch (status) {
+      available => 'Available',
+      downloadable => 'Not Downloaded',
+      downloading => 'Downloading',
+      _ => 'Not Supported',
+    };
+  }
+
+  /// What the Translation section's footer says about the model, or null when it is ready.
+  static String? note(String status, {bool checked = true}) {
+    if (!checked) return null;
+    return switch (status) {
+      available => null,
+      downloadable => 'Gemini Nano downloads the first time you translate. Until it is ready, AI translation shows the standard translation.',
+      downloading => 'The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.',
+      _ =>
+        'This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it.',
+    };
   }
 }
 

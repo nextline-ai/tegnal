@@ -52,6 +52,16 @@ class BooruVideoMenu extends BooruMediaGesture {
   const BooruVideoMenu();
 }
 
+/// A double tap given another action than zoom in Gestures in the Viewer.
+class BooruDoubleTap extends BooruMediaGesture {
+  const BooruDoubleTap();
+}
+
+/// A quick two-finger tap on an image, when Gestures in the Viewer gives it an action.
+class BooruTwoFingerTap extends BooruMediaGesture {
+  const BooruTwoFingerTap();
+}
+
 /// `BooruMediaView`: one post's image or video on black. Images fit the screen and zoom to
 /// eight times; notes sit over the image. Taps, holds and swipes follow the native document's
 /// rules: the center third toggles the menu, the sides and horizontal swipes change posts at
@@ -327,7 +337,16 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
     _holdTimer = null;
   }
 
+  /// When the first finger of this touch went down, and whether any finger has moved since.
+  DateTime? _touchStart;
+  bool _touchMoved = false;
+
   void _pointerDown(PointerDownEvent event) {
+    if (_pointers.isEmpty) {
+      _touchStart = DateTime.now();
+      _touchMoved = false;
+      _moved = Offset.zero;
+    }
     _pointers[event.pointer] = event.localPosition;
     _maxPointers = math.max(_maxPointers, _pointers.length);
     _cancelHold();
@@ -354,6 +373,8 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
   }
 
   void _pointerMove(PointerMoveEvent event) {
+    final from = _pointers[event.pointer];
+    if (from != null && (event.localPosition - from).distance > 0) _touchMovedBy(event.localPosition - from);
     _pointers[event.pointer] = event.localPosition;
     final start = _start;
     if (start == null) return;
@@ -381,6 +402,16 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
     _start = null;
     if (twoFingerTap && _isVideo) {
       widget.onGesture(const BooruVideoMenu());
+      return;
+    }
+    // On an image a two-finger tap must be quick and still, so a pinch never counts.
+    final touchStart = _touchStart;
+    if (twoFingerTap &&
+        !_touchMoved &&
+        touchStart != null &&
+        DateTime.now().difference(touchStart) <= const Duration(milliseconds: 350) &&
+        ViewerGesture.twoFingerTap.action(booru: true) != ViewerAction.none) {
+      widget.onGesture(const BooruTwoFingerTap());
       return;
     }
     if (start == null || _held || _pointers.isNotEmpty) return;
@@ -411,8 +442,9 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
       _scheduleControlsHide();
       return;
     }
-    // Without double tap zoom a tap acts at once instead of waiting for a second one.
-    if (!(ReaderPreferences.booruDefaults.boolean(ReaderPreferences.doubleTapZoomKey) ?? true)) {
+    // Without a double tap action a tap acts at once instead of waiting for a second one.
+    final doubleTap = ViewerGesture.doubleTap.action(booru: true);
+    if (doubleTap == ViewerAction.none) {
       _tapTimer?.cancel();
       widget.onGesture(BooruTap(atOriginal && size.width > 0 ? event.localPosition.dx / size.width : 0.5));
       return;
@@ -421,12 +453,23 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
     if (_lastTap != null && now.difference(_lastTap!).inMilliseconds < 300) {
       _tapTimer?.cancel();
       _lastTap = null;
-      _toggleZoom(event.localPosition);
+      if (doubleTap == ViewerAction.zoom) {
+        _toggleZoom(event.localPosition);
+      } else {
+        widget.onGesture(const BooruDoubleTap());
+      }
     } else {
       _lastTap = now;
       final x = atOriginal && size.width > 0 ? event.localPosition.dx / size.width : 0.5;
       _tapTimer = Timer(const Duration(milliseconds: 300), () => widget.onGesture(BooruTap(x)));
     }
+  }
+
+  /// Movement summed per touch: more than a small slop is a pinch or a pan.
+  Offset _moved = Offset.zero;
+  void _touchMovedBy(Offset delta) {
+    _moved += Offset(delta.dx.abs(), delta.dy.abs());
+    if (_moved.distance > 18) _touchMoved = true;
   }
 
   void _pointerCancel(PointerCancelEvent event) {
@@ -512,7 +555,8 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
                             fit: StackFit.expand,
                             children: [
                               media,
-                              if (widget.translation.isNotEmpty && !_isVideo) TranslatedRegionsLayer(regions: widget.translation, style: widget.translationStyle),
+                              if (widget.translation.isNotEmpty && !_isVideo)
+                                TranslatedRegionsLayer(regions: widget.translation, style: widget.translationStyle),
                               if (widget.showNotes && !_isVideo) ..._notes(rect.size),
                             ],
                           ),

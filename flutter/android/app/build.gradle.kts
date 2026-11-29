@@ -90,4 +90,6 @@ dependencies {
     implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
     // `WindowCompat.enableEdgeToEdge`, so older Android versions draw edge to edge like Android 15.
     implementation("androidx.core:core:1.17.0")
+    // JVM unit tests of the page-text geometry (`PageText`); never part of the app.
+    testImplementation("junit:junit:4.13.2")
 }

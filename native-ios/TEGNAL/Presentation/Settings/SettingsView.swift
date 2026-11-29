@@ -489,3 +489,41 @@ struct ThumbnailGestureSettings: View {
         }.accessibilityIdentifier("gestures." + gesture.rawValue)
     }
 }
+
+/// Chooses what each free gesture inside the viewer does, for comics or for image mode, in the
+/// same form as Thumbnail Gestures.
+struct ViewerGestureSettings: View {
+    let booru: Bool
+    @State private var actions: [ViewerGesture: ViewerAction] = [:]
+    init(booru: Bool = false) {
+        self.booru = booru
+        _actions = State(initialValue: Self.read(booru: booru))
+    }
+    private static func read(booru: Bool) -> [ViewerGesture: ViewerAction] {
+        Dictionary(uniqueKeysWithValues: ViewerGesture.allCases.map { ($0, $0.action(booru: booru)) })
+    }
+    var body: some View {
+        List {
+            Section {
+                ForEach(ViewerGesture.allCases) { gesture in
+                    Picker(gesture.title, selection: Binding(get: { actions[gesture] ?? gesture.standard(booru: booru) }, set: { action in
+                        gesture.choose(action, booru: booru); actions = Self.read(booru: booru)
+                    })) {
+                        ForEach(gesture.choices(booru: booru)) { Text($0.title).tag($0) }
+                    }.accessibilityIdentifier("viewerGestures." + gesture.rawValue)
+                }
+            } footer: {
+                Text(L10n.text(booru
+                    ? "Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. VoiceOver offers each action in the image’s actions."
+                    : "Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. VoiceOver offers each action in the page’s actions."))
+            }
+            Section {
+                Button(L10n.text("Reset to Defaults")) {
+                    for gesture in ViewerGesture.allCases { gesture.choose(gesture.standard(booru: booru), booru: booru) }
+                    actions = Self.read(booru: booru)
+                }.accessibilityIdentifier("viewerGestures.reset")
+            }
+        }
+        .navigationTitle(L10n.text("Gestures in the Viewer")).navigationBarTitleDisplayMode(.inline)
+    }
+}

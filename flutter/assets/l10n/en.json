@@ -3002,5 +3002,19 @@
  "First Page": "First Page",
  "This website doesn't number the pages of this list.": "This website doesn't number the pages of this list.",
  "Enter a page from 1 to %@.": "Enter a page from 1 to %@.",
- "Enter a page number.": "Enter a page number."
+ "Enter a page number.": "Enter a page number.",
+ "On-Device AI Model": "On-Device AI Model",
+ "Checking…": "Checking…",
+ "Available": "Available",
+ "Not Downloaded": "Not Downloaded",
+ "Not Supported": "Not Supported",
+ "AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.": "AI translation uses Gemini Nano, which runs on the device through Android AICore. Only some phones have it; others may get it with a system update. Without it, Translate uses the standard on-device translation.",
+ "The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.": "The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.",
+ "Gemini Nano downloads the first time you translate. Until it is ready, AI translation shows the standard translation.": "Gemini Nano downloads the first time you translate. Until it is ready, AI translation shows the standard translation.",
+ "This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it.": "This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it.",
+ "Gestures in the Viewer": "Gestures in the Viewer",
+ "Two-Finger Tap": "Two-Finger Tap",
+ "Zoom In or Out": "Zoom In or Out",
+ "Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. TalkBack offers each action in the image’s actions.": "Applies on images in the viewer. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. On videos, two fingers open the quick menu and a double tap is left to the player. TalkBack offers each action in the image’s actions.",
+ "Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. TalkBack offers each action in the page’s actions.": "Applies on pages in the viewer, in every reading mode and direction. Taps on the sides, swipes, pinching and pulling down to close stay as they are. A double tap action makes single taps wait a moment for a second tap; No Action lets them act at once. TalkBack offers each action in the page’s actions."
 }
