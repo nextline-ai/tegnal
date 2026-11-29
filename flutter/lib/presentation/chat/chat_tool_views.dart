@@ -21,6 +21,7 @@ import '../design/grouped_form.dart';
 import '../design/ios_controls.dart';
 import '../design/tegnal_theme.dart';
 import 'chat_kit.dart';
+import 'chat_video_views.dart';
 
 /// A tool under an answer. A tool this app does not know, or whose input does not read, shows nothing.
 class ChatToolView extends StatelessWidget {
@@ -57,6 +58,10 @@ class ChatToolView extends StatelessWidget {
         final images = ChatImages.parse(tool.input);
         if (images == null) return const SizedBox.shrink();
         return ChatImagesStrip(images: images, chat: chat, booru: booru);
+      case 'videos':
+        final videos = ChatVideos.parse(tool.input);
+        if (videos == null) return const SizedBox.shrink();
+        return ChatVideosStrip(videos: videos, chat: chat, booru: booru, tint: tint);
       case 'choices':
         final choices = ChatChoices.parse(tool.input);
         if (choices == null) return const SizedBox.shrink();
@@ -125,6 +130,8 @@ class ChatExerciseMarker extends StatelessWidget {
         ? CupertinoIcons.timer
         : finished
         ? (skipped ? CupertinoIcons.forward_end : CupertinoIcons.checkmark)
+        : exercise.isVideo
+        ? CupertinoIcons.play_rectangle
         : CupertinoIcons.pencil;
     final String state;
     if (running != null) {
@@ -191,7 +198,15 @@ class ChatExerciseMarker extends StatelessWidget {
                   title: L10n.text('chat.exercise.again'),
                   tint: tint,
                   small: true,
-                  onPressed: () => chat.startExercise(exercise, tool: tool.id, message: messageID, thread: thread, booru: booru.store, source: booru.source),
+                  onPressed: () => chat.startExercise(
+                    exercise,
+                    tool: tool.id,
+                    message: messageID,
+                    thread: thread,
+                    booru: booru.store,
+                    source: booru.source,
+                    videos: chatExerciseVideos(booru, exercise),
+                  ),
                 )
               else
                 Padding(
@@ -486,6 +501,7 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
       thread: widget.thread,
       booru: widget.booru.store,
       source: widget.booru.source,
+      videos: chatExerciseVideos(widget.booru, exercise),
     );
     if (!started) {
       showCupertinoDialog<void>(
@@ -513,12 +529,20 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
             _buttons(context, run),
             if (exercise.instruction.isNotEmpty) instruction(),
             Container(height: 0.5, color: TegnalColors.separator.resolveFrom(context)),
-            ..._references(context, run),
+            if (exercise.isVideo) ..._videoReferences(context, run) else ..._references(context, run),
           ]
         : <Widget>[
             if (exercise.instruction.isNotEmpty) instruction(),
-            if (exercise.tags.isNotEmpty) ChatTagChips(tags: exercise.tags),
-            Text(L10n.text('chat.exercise.startHint'), style: TegnalType.style(13, color: TegnalColors.tertiaryLabel.resolveFrom(context))),
+            if (exercise.isVideo) ...[
+              ChatQueryChip(query: exercise.videoQuery),
+              if (ChatVideoSupport.usable(widget.booru))
+                Text(L10n.text('chat.exercise.startHintVideo'), style: TegnalType.style(13, color: TegnalColors.tertiaryLabel.resolveFrom(context)))
+              else
+                const ChatVideoUnavailable(),
+            ] else ...[
+              if (exercise.tags.isNotEmpty) ChatTagChips(tags: exercise.tags),
+              Text(L10n.text('chat.exercise.startHint'), style: TegnalType.style(13, color: TegnalColors.tertiaryLabel.resolveFrom(context))),
+            ],
           ];
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
@@ -754,6 +778,61 @@ class _ChatExercisePanelState extends State<ChatExercisePanel> {
     ];
   }
 
+  /// §11.2: a video exercise's references: video mode's cards for the query. A card plays in video mode's player, with the
+  /// exercise's pill on top; the clock keeps running.
+  List<Widget> _videoReferences(BuildContext context, ChatExerciseRun run) {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    Widget body;
+    if (run.videoUnavailable) {
+      body = const ChatVideoUnavailable();
+    } else if (run.searching) {
+      body = SizedBox(
+        height: 100,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CupertinoActivityIndicator(),
+              const SizedBox(height: 8),
+              Text(L10n.text('chat.exercise.finding'), style: TegnalType.style(15, color: secondary)),
+            ],
+          ),
+        ),
+      );
+    } else if (run.videos.isEmpty) {
+      final failure = run.videoFailure;
+      body = Text(failure == null ? L10n.text('chat.videos.none') : ChatVideoSupport.message(failure), style: TegnalType.style(13, color: secondary));
+    } else {
+      body = LayoutBuilder(
+        builder: (context, constraints) {
+          const spacing = 10.0;
+          final columns = ((constraints.maxWidth + spacing) / (150 + spacing)).floor().clamp(1, 8);
+          final width = math.min(260.0, (constraints.maxWidth - spacing * (columns - 1)) / columns);
+          return Wrap(
+            spacing: spacing,
+            runSpacing: 14,
+            children: [
+              for (final item in run.videos)
+                ChatVideoCard(
+                  item: item,
+                  width: width,
+                  open: () => ChatVideoSupport.open(context, item: item, run: run, chat: chat, tint: tint),
+                ),
+            ],
+          );
+        },
+      );
+    }
+    return [
+      Text(
+        L10n.text('chat.references.videos'),
+        style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
+      ),
+      ChatQueryChip(query: exercise.videoQuery),
+      KeyedSubtree(key: const Key('chat.exercise.videos'), child: body),
+    ];
+  }
+
   String _sourceName(ChatExerciseRun run) {
     final place = run.place;
     if (place == null) return L10n.text('Image Source');
@@ -921,10 +1000,13 @@ class ChatReferenceThumbnail extends StatelessWidget {
 /// to pause or resume (or count one more), Done and Skip; a tap anywhere else, or a few quiet seconds, folds it again.
 /// Folded, it never finishes the exercise.
 class ChatExercisePill extends StatefulWidget {
-  const ChatExercisePill({super.key, required this.run, required this.chat, required this.tint});
+  const ChatExercisePill({super.key, required this.run, required this.chat, required this.tint, this.centered = false});
   final ChatExerciseRun run;
   final ChatStore chat;
   final Color tint;
+
+  /// Over video mode's player (§11.2) it sits in the middle of the top, clear of the player's own corner buttons.
+  final bool centered;
 
   /// How long the open pill waits, untouched, before it folds.
   static const quiet = Duration(seconds: 6);
@@ -965,7 +1047,7 @@ class _ChatExercisePillState extends State<ChatExercisePill> {
     final pill = Padding(
       padding: EdgeInsets.fromLTRB(14, top + 20, 14, 0),
       child: Align(
-        alignment: Alignment.topRight,
+        alignment: widget.centered ? Alignment.topCenter : Alignment.topRight,
         child: ListenableBuilder(listenable: run, builder: (context, _) => _pill(context)),
       ),
     );

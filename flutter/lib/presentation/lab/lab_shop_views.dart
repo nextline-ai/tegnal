@@ -638,7 +638,6 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
                         ),
                       ),
                       Positioned(right: 9, top: 9, child: _corner(context, item, state, owned)),
-                      if (item.goodsScope case final scope?) Positioned(left: 9, bottom: 12, child: LabScopeChip(scope: scope, onDark: true, compact: true)),
                       if (_shortBar(context, item, state) case final bar?) Positioned(left: 0, right: 0, bottom: 0, child: bar),
                     ],
                   ),
@@ -648,10 +647,15 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        LabShopStyle.kind(item).toUpperCase(),
-                        style: LabFont.text(10, weight: FontWeight.w800, color: LabShopStyle.kindText(item, LabPalette.surface(context)), tracking: 1),
-                      ),
+                      // Where it works, in words only: "Image Mode".
+                      if (item.goodsScope case final scope?)
+                        Text(
+                          scope.title,
+                          key: Key('lab.shop.scope.${item.id}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: LabFont.text(10, weight: FontWeight.w800, color: LabShopStyle.kindText(item, LabPalette.surface(context)), tracking: 1),
+                        ),
                       Text(
                         item.name.text,
                         maxLines: 2,

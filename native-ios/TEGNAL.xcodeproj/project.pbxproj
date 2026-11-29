@@ -16,6 +16,7 @@
 		5121A1C0DE00000000000032 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000031 /* AppShortcuts.strings */; };
 		941D1E50CE5BAA2397556091 /* TEGNAL/Core/Chat/ChatMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6FA6D41DDA11F2A5E910F6F /* TEGNAL/Core/Chat/ChatMarkdown.swift */; };
 		2A19EBFDB33DD198A2C408D7 /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77570CBE7F8E293AE444DD3B /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift */; };
+		0CE52562118BC985BB838241 /* TEGNAL/Presentation/Chat/ChatVideoViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7086577AA983D4EF04EAB14 /* TEGNAL/Presentation/Chat/ChatVideoViews.swift */; };
 		3ACE114B2BB3664BE5D5E829 /* TEGNAL/Presentation/Chat/ChatRichText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 187B8D132EBDB55AAB4AE185 /* TEGNAL/Presentation/Chat/ChatRichText.swift */; };
 		8107C1579DAC7B8A5365FF9A /* TEGNAL/Presentation/Chat/ChatBotInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 324E6D3669B3E757B7823AF8 /* TEGNAL/Presentation/Chat/ChatBotInfoView.swift */; };
 		846A95E45BE3235E7F08C6D4 /* TEGNAL/Core/Chat/ChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08B18BF61C52B71D8FD097DC /* TEGNAL/Core/Chat/ChatModels.swift */; };
@@ -391,6 +392,7 @@
 		5121A1C0DE00000000000035 /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		F6FA6D41DDA11F2A5E910F6F /* TEGNAL/Core/Chat/ChatMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatMarkdown.swift; sourceTree = SOURCE_ROOT; };
 		77570CBE7F8E293AE444DD3B /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatExerciseRun.swift; sourceTree = SOURCE_ROOT; };
+		F7086577AA983D4EF04EAB14 /* TEGNAL/Presentation/Chat/ChatVideoViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatVideoViews.swift; sourceTree = SOURCE_ROOT; };
 		187B8D132EBDB55AAB4AE185 /* TEGNAL/Presentation/Chat/ChatRichText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatRichText.swift; sourceTree = SOURCE_ROOT; };
 		324E6D3669B3E757B7823AF8 /* TEGNAL/Presentation/Chat/ChatBotInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatBotInfoView.swift; sourceTree = SOURCE_ROOT; };
 		08B18BF61C52B71D8FD097DC /* TEGNAL/Core/Chat/ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatModels.swift; sourceTree = SOURCE_ROOT; };
@@ -1101,6 +1103,7 @@
 				FD9B9108B0B252C95F752E85 /* TEGNAL/Core/Challenge/ChallengeEngine.swift */,
 				F6FA6D41DDA11F2A5E910F6F /* TEGNAL/Core/Chat/ChatMarkdown.swift */,
 				77570CBE7F8E293AE444DD3B /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift */,
+				F7086577AA983D4EF04EAB14 /* TEGNAL/Presentation/Chat/ChatVideoViews.swift */,
 				187B8D132EBDB55AAB4AE185 /* TEGNAL/Presentation/Chat/ChatRichText.swift */,
 				324E6D3669B3E757B7823AF8 /* TEGNAL/Presentation/Chat/ChatBotInfoView.swift */,
 				08B18BF61C52B71D8FD097DC /* TEGNAL/Core/Chat/ChatModels.swift */,
@@ -1577,6 +1580,7 @@
 				97F275EFC03DF3E4A1834733 /* TEGNAL/Core/Challenge/ChallengeEngine.swift in Sources */,
 				941D1E50CE5BAA2397556091 /* TEGNAL/Core/Chat/ChatMarkdown.swift in Sources */,
 				2A19EBFDB33DD198A2C408D7 /* TEGNAL/Presentation/Chat/ChatExerciseRun.swift in Sources */,
+				0CE52562118BC985BB838241 /* TEGNAL/Presentation/Chat/ChatVideoViews.swift in Sources */,
 				3ACE114B2BB3664BE5D5E829 /* TEGNAL/Presentation/Chat/ChatRichText.swift in Sources */,
 				8107C1579DAC7B8A5365FF9A /* TEGNAL/Presentation/Chat/ChatBotInfoView.swift in Sources */,
 				846A95E45BE3235E7F08C6D4 /* TEGNAL/Core/Chat/ChatModels.swift in Sources */,

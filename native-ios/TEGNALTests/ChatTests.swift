@@ -419,6 +419,92 @@ final class ChatTests: XCTestCase {
         XCTAssertNotNil(ChatChoices(.object(["options": .array([.string("a"), .string("b")])])))
     }
 
+    // MARK: §11 video mode and free tags
+
+    func testTagsAreFreeButAtomicAndVideoExercisesNeedAQuery() throws {
+        func input(_ extra: [String: ChatJSON], tags: [String] = []) -> ChatJSON {
+            var object: [String: ChatJSON] = ["title": .string("T"), "instruction": .string("i"), "tags": .array(tags.map(ChatJSON.string)),
+                                              "goal": .object(["kind": .string("time"), "value": .number(60)])]
+            object.merge(extra) { $1 }
+            return .object(object)
+        }
+        XCTAssertNotNil(ChatExercise(input([:], tags: ["some_artist", "not_in_any_list"])), "§11.3: any atomic tag, in the bot's list or not")
+        XCTAssertNil(ChatExercise(input([:], tags: ["long hair"])), "Still one word")
+        XCTAssertNotNil(ChatImages(.object(["tags": .array([.string("artist_name")]), "caption": .string("")])))
+        let video = try XCTUnwrap(ChatExercise(input(["media": .string("video"), "query": .string(" figure drawing ")])))
+        XCTAssertTrue(video.isVideo); XCTAssertEqual(video.videoQuery, "figure drawing")
+        XCTAssertEqual(video.mission().tags, [], "A video exercise has no image search")
+        XCTAssertNil(ChatExercise(input(["media": .string("video")])), "A video exercise needs a query")
+        XCTAssertNil(ChatExercise(input(["media": .string("video"), "query": .string("  ")])))
+        XCTAssertNil(ChatExercise(input(["media": .string("video"), "query": .string(String(repeating: "가", count: 81))])))
+        XCTAssertNotNil(ChatExercise(input(["media": .string("video"), "query": .string(String(repeating: "가", count: 80))])))
+        XCTAssertNil(ChatExercise(input(["media": .string("audio"), "query": .string("q")])), "Only image or video")
+        let image = try XCTUnwrap(ChatExercise(input(["media": .string("image"), "query": .string("")])))
+        XCTAssertFalse(image.isVideo)
+        XCTAssertFalse(try XCTUnwrap(ChatExercise(Self.exerciseInput)).isVideo, "No media: an image exercise, as before")
+        XCTAssertEqual(ChatVideos(.object(["query": .string("croquis"), "caption": .string("c")])), ChatVideos(query: "croquis", caption: "c"))
+        XCTAssertNil(ChatVideos(.object(["query": .string(""), "caption": .string("c")])))
+        XCTAssertNil(ChatVideos(.object(["caption": .string("c")])))
+        XCTAssertTrue(ChatCapability.known.contains("videos"), "A bot with videos does not ask for an update")
+    }
+
+    func testVideosAreOfferedOnlyWhileVideoModeIsUsable() async throws {
+        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 1), ["videos"])
+        XCTAssertEqual(ChatSupports.current(safeMode: true, videoSites: 2), [], "Safe Mode hides video mode")
+        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 0), [], "No video website connected")
+        let history: [ChatMessage] = [.init(role: .user, text: "hi")]
+        func body(_ request: ChatWireRequest?) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(request))) as? [String: Any])
+        }
+        XCTAssertEqual(try body(ChatWireRequest.make(bot: "croquis-coach", locale: "ko", supports: ["videos"], history: history))["supports"] as? [String], ["videos"])
+        XCTAssertNil(try body(ChatWireRequest.make(bot: "croquis-coach", locale: "ko", history: history))["supports"], "Nothing to say: left out, as older apps send it")
+
+        let (store, transport, _, _) = makeStore()
+        var sent: [Any?] = []
+        transport.sse = { request in
+            let object = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            sent.append(object?["supports"])
+            return (200, ["event: done\ndata: {}\n\n"])
+        }
+        var usable = true
+        store.supports = { ChatSupports.current(safeMode: !usable, videoSites: 1) }
+        let thread = store.newThread(bot: "croquis-coach")
+        store.send("a", in: thread); await waitUntilIdle(store)
+        usable = false
+        store.send("b", in: thread); await waitUntilIdle(store)
+        XCTAssertEqual(sent.first as? [String], ["videos"])
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertNil(sent.last ?? nil, "Read at each send: Safe Mode turned on in between")
+    }
+
+    func testAVideoExerciseFindsVideoModesVideosOrSaysItCannot() async throws {
+        let input: ChatJSON = .object(["title": .string("영상 크로키"), "instruction": .string(""), "tags": .array([]),
+                                       "goal": .object(["kind": .string("time"), "value": .number(120)]),
+                                       "media": .string("video"), "query": .string("figure drawing")])
+        let exercise = try XCTUnwrap(ChatExercise(input))
+        let (store, _, _, _) = makeStore()
+        let booru = try BooruStore()
+        let source = BooruClient(session: URLSession(configuration: .ephemeral))
+        let run = try ChatExerciseRun(exercise: exercise, threadID: UUID(), messageID: UUID(), toolID: UUID())
+        run.prepare(chat: store, booru: booru, source: source, videos: VideoFixtureSource())
+        for _ in 0..<100 where run.searching { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(run.searching)
+        XCTAssertEqual(run.videos.count, ChatVideoSupport.limit, "The first page of video mode's search, at most twelve")
+        XCTAssertNil(run.videoFailure); XCTAssertFalse(run.videoUnavailable)
+        XCTAssertEqual(run.controller.session.phase, .active, "The roulette's clock runs a video exercise too")
+
+        let empty = try ChatExerciseRun(exercise: ChatExercise(title: "e", instruction: "", tags: [], goal: .init(kind: "count", value: 3), media: "video", query: "empty"),
+                                        threadID: UUID(), messageID: UUID(), toolID: UUID())
+        empty.prepare(chat: store, booru: booru, source: source, videos: VideoFixtureSource())
+        for _ in 0..<100 where empty.searching { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(empty.videos, []); XCTAssertNil(empty.videoFailure)
+
+        let off = try ChatExerciseRun(exercise: exercise, threadID: UUID(), messageID: UUID(), toolID: UUID())
+        off.prepare(chat: store, booru: booru, source: source, videos: nil)
+        XCTAssertTrue(off.videoUnavailable, "Video mode cannot be used now: a quiet state, never a search")
+        XCTAssertFalse(off.searching)
+    }
+
     func testEmptySearchesDropTagsFromTheEnd() async {
         XCTAssertEqual(ChatTags.attempts(["solo", "monochrome", "chiaroscuro"]), [["solo", "monochrome", "chiaroscuro"], ["solo", "monochrome"], ["solo"], []])
         XCTAssertEqual(ChatTags.attempts([]), [[]])

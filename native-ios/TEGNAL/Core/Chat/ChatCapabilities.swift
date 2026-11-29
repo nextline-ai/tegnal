@@ -3,7 +3,8 @@ import Foundation
 // The tools a bot can call (`docs/features/chatbots.md` §4), read from their input. A tool whose input does not read is
 // shown as nothing, like one this app does not know; it stays in the history either way.
 
-/// `exercise`: one drawing exercise, played with Challenge Roulette's timer, counter and reference images.
+/// `exercise`: one drawing exercise, played with Challenge Roulette's timer, counter and reference images — or, with
+/// `media: "video"` (§11.2), reference videos found by `query` in video mode.
 struct ChatExercise: Codable, Equatable, Sendable {
     struct Goal: Codable, Equatable, Sendable {
         var kind: String
@@ -13,12 +14,17 @@ struct ChatExercise: Codable, Equatable, Sendable {
     var instruction: String
     var tags: [String]
     var goal: Goal
+    /// `image` (or absent) or `video`.
+    var media: String?
+    /// The video search, for `media: "video"`.
+    var query: String?
 
-    init(title: String, instruction: String, tags: [String], goal: Goal) {
-        self.title = title; self.instruction = instruction; self.tags = tags; self.goal = goal
+    init(title: String, instruction: String, tags: [String], goal: Goal, media: String? = nil, query: String? = nil) {
+        self.title = title; self.instruction = instruction; self.tags = tags; self.goal = goal; self.media = media; self.query = query
     }
 
-    /// Nil unless the input has the shape and limits §4 gives (the server checks the same before sending it).
+    /// Nil unless the input has the shape and limits §4 and §11 give (the server checks the same before sending it). Any atomic
+    /// tag reads (§11.3); a video exercise needs a query.
     init?(_ input: ChatJSON) {
         guard let value = input.decoded(ChatExercise.self), !value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               value.tags.count <= 3, value.tags.allSatisfy(ChatTags.atomic) else { return nil }
@@ -27,8 +33,17 @@ struct ChatExercise: Codable, Equatable, Sendable {
         case "count": guard (1...100).contains(value.goal.value) else { return nil }
         default: return nil
         }
+        switch value.media ?? "image" {
+        case "image": break
+        case "video": guard ChatVideos.validQuery(value.query) else { return nil }
+        default: return nil
+        }
         self = value
     }
+
+    /// Reference videos instead of images (§11.2).
+    var isVideo: Bool { media == "video" }
+    var videoQuery: String { query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
 
     var kind: ChallengeGoalRule.Mode { goal.kind == "count" ? .count : .time }
     var goalText: String { ChallengeMission.goalText(kind: kind, value: goal.value) }
@@ -51,6 +66,26 @@ struct ChatImages: Codable, Equatable, Sendable {
     }
 }
 
+/// `videos` (§11.2): a few videos for a search, inside the conversation, from video mode.
+struct ChatVideos: Codable, Equatable, Sendable {
+    var query: String
+    var caption: String
+
+    init(query: String, caption: String) { self.query = query; self.caption = caption }
+
+    init?(_ input: ChatJSON) {
+        guard let value = input.decoded(ChatVideos.self), Self.validQuery(value.query) else { return nil }
+        self = value
+    }
+
+    static let maximumQuery = 80
+    /// A search the server would send: 1–80 characters once trimmed.
+    static func validQuery(_ query: String?) -> Bool {
+        guard let query = query?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return !query.isEmpty && query.count <= maximumQuery
+    }
+}
+
 /// `choices`: replies offered as buttons under the answer.
 struct ChatChoices: Codable, Equatable, Sendable {
     var options: [String]
@@ -63,7 +98,8 @@ struct ChatChoices: Codable, Equatable, Sendable {
 }
 
 enum ChatTags {
-    /// The challenge's rule: no spaces, `:`, braces, or `-`/`~` in front, so a tag never changes the user's own filters.
+    /// The challenge's rule: no spaces, `:`, braces, or `-`/`~` in front, so a tag never changes the user's own filters. Since
+    /// §11.3 this is the only rule: a tag need not be in the bot's list (an artist's name, say).
     static func atomic(_ tag: String) -> Bool {
         !tag.isEmpty && tag.count <= 64 && !tag.contains(where: { $0.isWhitespace || $0 == ":" || $0 == "{" || $0 == "}" })
             && !tag.hasPrefix("-") && !tag.hasPrefix("~")

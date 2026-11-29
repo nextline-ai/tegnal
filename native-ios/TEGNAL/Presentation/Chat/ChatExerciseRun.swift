@@ -3,7 +3,8 @@ import UIKit
 
 /// An exercise running inside a conversation. The timing is Challenge Roulette's own session engine
 /// (`ChallengeSessionController` started from a preset mission); the reference images are the image feed's loader with the
-/// user's servers or folder, blocked tags and rating filters. Only the views are the chat's.
+/// user's servers or folder, blocked tags and rating filters — or, for a video exercise (§11.2), video mode's search for the
+/// exercise's query. Only the views are the chat's.
 @MainActor @Observable
 final class ChatExerciseRun {
     /// The conversation it belongs to.
@@ -21,6 +22,12 @@ final class ChatExerciseRun {
     @ObservationIgnored private var search: Task<Void, Never>?
     @ObservationIgnored private weak var booru: BooruStore?
     @ObservationIgnored private var source: (any BooruProviding)?
+    /// §11.2: the reference videos of a video exercise, from the first page of video mode's search.
+    private(set) var videos: [VideoItem] = []
+    /// The search failed (the website could not be read), or video mode cannot be used now (nil source).
+    private(set) var videoFailure: String?
+    private(set) var videoUnavailable = false
+    @ObservationIgnored private(set) var videoSource: (any VideoProviding)?
 
     init(exercise: ChatExercise, threadID: UUID, messageID: UUID, toolID: UUID) throws {
         self.exercise = exercise; self.threadID = threadID; self.messageID = messageID; self.toolID = toolID
@@ -72,7 +79,9 @@ final class ChatExerciseRun {
 
     // MARK: Reference images
 
-    func prepare(chat: ChatStore, booru: BooruStore, source: any BooruProviding) {
+    /// `videos` is video mode's reader when video mode can be used now; nil shows the quiet unavailable state.
+    func prepare(chat: ChatStore, booru: BooruStore, source: any BooruProviding, videos: (any VideoProviding)?) {
+        if exercise.isVideo { prepareVideos(videos); return }
         self.booru = booru; self.source = source
         place = ChatImageSource(chat: chat, store: booru, source: source)
         refresh(fallback: true)
@@ -102,6 +111,25 @@ final class ChatExerciseRun {
         controller.source(kind: kind, servers: servers, folder: folder)
         place = ChatImageSource(chat: chat, store: booru, source: source)
         refresh(fallback: true)
+    }
+
+    /// The first page of video mode's search for the query; no fallback (a search is one query, not tags to drop).
+    private func prepareVideos(_ provider: (any VideoProviding)?) {
+        search?.cancel()
+        guard let provider else { videoUnavailable = true; searching = false; return }
+        videoSource = provider
+        searching = true; videoFailure = nil
+        let query = exercise.videoQuery
+        search = Task { [weak self] in
+            let result: Result<[VideoItem], Error>
+            do { result = .success(try await ChatVideoSupport.search(query, source: provider)) } catch { result = .failure(error) }
+            guard let self, !Task.isCancelled else { return }
+            switch result {
+            case .success(let items): self.videos = items
+            case .failure(let error): self.videoFailure = ChatVideoSupport.message(error)
+            }
+            self.searching = false
+        }
     }
 
     func loadMore() async {

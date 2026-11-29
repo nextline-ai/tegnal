@@ -386,10 +386,19 @@ enum ChatUserName {
     }
 }
 
-/// The capabilities this app has code for (§4). A bot that needs any other asks for an update.
+/// The capabilities this app has code for (§4, §11). A bot that needs any other asks for an update.
 enum ChatCapability: String, CaseIterable, Sendable {
-    case exercise, images, choices
+    case exercise, images, videos, choices
     static let known = Set(allCases.map(\.rawValue))
+}
+
+/// §11.2: what this app tells the server it can do right now, with every chat request. `videos` only while video mode is
+/// usable (Safe Mode off and a video website connected, as video mode itself decides); otherwise nothing, and the request is
+/// what an older app sends.
+enum ChatSupports {
+    static let videos = "videos"
+    static func current(safeMode: Bool, videoSites: Int) -> [String] { videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : [] }
+    static func videoUsable(safeMode: Bool, videoSites: Int) -> Bool { !safeMode && videoSites > 0 }
 }
 
 /// What a bot's card can do now.
@@ -509,6 +518,8 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
     /// §8.4: the model and reasoning level picked, when the user picked one.
     var model: String?
     var effort: String?
+    /// §11.2: what this app can do now (`["videos"]`), or nil (left out of the body).
+    var supports: [String]?
     var messages: [Message]
 
     static let maximumBytes = 64 * 1024
@@ -519,7 +530,9 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
     /// user message with text (the server does the same with its own window); the start's opening message (§7.2) stays
     /// in front while nothing after it had to be dropped. Assistant text has `{{user}}` filled in. Nil when nothing can
     /// be sent.
-    static func make(bot: String, locale: String, start: String? = nil, user: String? = nil, model: String? = nil, effort: String? = nil, history: [ChatMessage]) -> ChatWireRequest? {
+    static func make(bot: String, locale: String, start: String? = nil, user: String? = nil, model: String? = nil, effort: String? = nil,
+                     supports: [String] = [], history: [ChatMessage]) -> ChatWireRequest? {
+        let supports = supports.isEmpty ? nil : supports
         let user = user.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatUserName.maximumLength)) }.flatMap { $0.isEmpty ? nil : $0 }
         let all = history.map { message -> Message in
             switch message.role {
@@ -540,11 +553,11 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
             guard first < all.count else { break }
             var messages = Array(all[first...])
             if first == 1, let opening {
-                let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, messages: [opening] + messages)
+                let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, messages: [opening] + messages)
                 if fits(request) { return request }
             }
             messages[0].results = nil
-            let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, messages: messages)
+            let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, messages: messages)
             if fits(request) { return request }
             first += 1
         }

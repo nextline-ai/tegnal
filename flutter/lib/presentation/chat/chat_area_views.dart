@@ -19,6 +19,7 @@ import '../navigation/app_header.dart' show rootBarHeight;
 import 'chat_bot_info_view.dart';
 import 'chat_conversation_view.dart';
 import 'chat_kit.dart';
+import 'chat_video_views.dart';
 import 'chat_views.dart';
 
 // AI 챗봇 (beta) as its own space (§8.1): opened from image-mode settings over the whole screen, with its own dock of three
@@ -47,7 +48,8 @@ class ChatArea extends StatefulWidget {
 }
 
 class _ChatAreaState extends State<ChatArea> {
-  late final ChatStore chat = widget.chat ?? ChatStore.shared;
+  // §11.2: every chat request says whether video mode can be used now.
+  late final ChatStore chat = (widget.chat ?? ChatStore.shared)..supports = () => ChatVideoSupport.supports(widget.booru);
   ChatAreaTab _tab = ChatAreaTab.characters;
   final _opened = <ChatAreaTab>{ChatAreaTab.characters};
   final _navigators = {for (final tab in ChatAreaTab.values) tab: GlobalKey<NavigatorState>()};
