@@ -18,6 +18,20 @@ final class VideoTests: XCTestCase {
         ContentPreferences.defaults.removeObject(forKey: PrivacySettings.incognitoKey)
     }
 
+    /// The seek bar holds on to a Most Replayed mark near the finger, lets go with some slack, and ignores a fast finger.
+    func testTheSeekBarSnapsToPeaksWithSlackAndNotWhenFast() {
+        let peaks: [CGFloat] = [100, 200]
+        XCTAssertEqual(VideoSnap.resolve(x: 106, peaks: peaks, current: nil, speed: 50), 0, "Within 8 points: caught")
+        XCTAssertNil(VideoSnap.resolve(x: 110, peaks: peaks, current: nil, speed: 50), "10 points away, coming from outside: free")
+        XCTAssertEqual(VideoSnap.resolve(x: 112, peaks: peaks, current: 0, speed: 50), 0, "Held until 14 points away")
+        XCTAssertNil(VideoSnap.resolve(x: 115, peaks: peaks, current: 0, speed: 50), "Let go past 14 points")
+        XCTAssertNil(VideoSnap.resolve(x: 102, peaks: peaks, current: nil, speed: 2000), "A fast finger is not caught")
+        XCTAssertEqual(VideoSnap.resolve(x: 102, peaks: peaks, current: 0, speed: 2000), 0, "A held peak stays while the finger is near")
+        XCTAssertEqual(VideoSnap.resolve(x: 196, peaks: peaks, current: nil, speed: -50), 1, "The nearest, in either direction")
+        XCTAssertNil(VideoSnap.resolve(x: 150, peaks: [], current: nil, speed: 0), "No peaks, no snapping")
+        XCTAssertNil(VideoSnap.resolve(x: 150, peaks: [], current: 3, speed: 0), "A stale index is ignored")
+    }
+
     func testSavedVideosFoldersAndReload() throws {
         let database = try DatabaseQueue()
         try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }

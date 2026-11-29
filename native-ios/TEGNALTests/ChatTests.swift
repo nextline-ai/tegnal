@@ -1015,6 +1015,179 @@ final class ChatTests: XCTestCase {
         XCTAssertFalse(store.canRegenerate(thread))
     }
 
+    // MARK: Compaction (§12)
+
+    func testTheDoneEventCarriesTheCompactionHint() {
+        XCTAssertEqual(ChatEvent(.init(event: "done", data: #"{"stop":"end_turn","cost":3,"compact":{"keep":12}}"#)), .done(stop: "end_turn", cost: 3, credits: nil, compact: 12))
+        XCTAssertEqual(ChatEvent(.init(event: "done", data: #"{"stop":"end_turn","compact":{"keep":"x"}}"#)), .done(stop: "end_turn", cost: nil, credits: nil), "A malformed hint is no hint")
+        XCTAssertEqual(ChatEvent(.init(event: "done", data: #"{"compact":{"keep":0}}"#)), .done(stop: nil, cost: nil, credits: nil))
+    }
+
+    func testTheCompactionPlanKeepsTheNewestHalfStartingOnTheUsersText() {
+        func m(_ role: ChatMessage.Role, _ text: String) -> ChatMessage { .init(role: role, text: text) }
+        let messages = [m(.assistant, "opening"), m(.user, "u1"), m(.assistant, "a1"), m(.user, "u2"), m(.assistant, "a2"), m(.user, "u3"), m(.assistant, "a3")]
+        let plan = ChatStore.compactionPlan(messages, after: nil, keep: 3)
+        XCTAssertEqual(plan?.folded.map(\.text), ["opening", "u1", "a1"], "Keeping 3 would start on a2: the cut moves back to u2, keeping more")
+        XCTAssertEqual(plan?.through, messages[2].id)
+        // After a summary only the newer part is considered.
+        let next = ChatStore.compactionPlan(messages, after: messages[2].id, keep: 2)
+        XCTAssertEqual(next?.folded.map(\.text), ["u2", "a2"])
+        XCTAssertNil(ChatStore.compactionPlan(messages, after: messages[4].id, keep: 2), "Nothing older than the newest two")
+        XCTAssertNil(ChatStore.compactionPlan(messages, after: nil, keep: 7))
+        // A note or an empty results-only message does not open a turn.
+        let quiet = [m(.user, "u1"), m(.assistant, "a1"), .init(role: .user, text: "", results: ["completed"]), m(.assistant, "a2"), m(.user, "u3")]
+        XCTAssertEqual(ChatStore.compactionPlan(quiet, after: nil, keep: 3)?.folded.map(\.text), ["u1", "a1", "", "a2"], "No user text to start on before u3: the cut moves forward")
+    }
+
+    func testAnAnswerOverTheWindowCompactsOnceAndLaterRequestsCarryTheSummary() async throws {
+        let (store, transport, _, disk) = makeStore()
+        var bodies: [[String: Any]] = []
+        var compactions: [[String: Any]] = []
+        transport.sse = { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            bodies.append(body)
+            let count = (body["messages"] as? [Any])?.count ?? 0
+            let hint = count > 4 ? #","compact":{"keep":2}"# : ""
+            return (200, ["event: text\ndata: {\"delta\":\"a\(bodies.count)\"}\n\nevent: done\ndata: {\"stop\":\"end_turn\",\"cost\":3\(hint)}\n\n"])
+        }
+        transport.respond = { request in
+            XCTAssertEqual(request.url?.path, "/v1/compact")
+            compactions.append(try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]))
+            return (200, #"{"summary":{"text":"summary \#(compactions.count)"},"cost":2,"credits":{"weekly":100,"weeklyLeft":50,"bonus":0}}"#)
+        }
+        let thread = store.newThread(bot: "croquis-coach")
+        for word in ["u1", "u2", "u3"] { store.send(word, in: thread); await waitUntilIdle(store); await waitForCompaction(store) }
+        XCTAssertEqual(compactions.count, 1, "The third request (5 messages) was over the window: compacted once")
+        let folded = try XCTUnwrap(compactions.first)
+        XCTAssertEqual((folded["messages"] as? [[String: Any]])?.map { $0["text"] as? String }, ["u1", "a1", "u2", "a2"])
+        XCTAssertNil(folded["summary"])
+        XCTAssertEqual(folded["bot"] as? String, "croquis-coach")
+        let summary = try XCTUnwrap(store.summary(of: thread))
+        XCTAssertEqual(summary.text, "summary 1")
+        XCTAssertEqual(summary.through, store.messages(thread)[3].id)
+        XCTAssertEqual(store.credits?.weeklyLeft, 50, "The balance follows; nothing is said in the conversation")
+        XCTAssertEqual(store.messages(thread).map(\.text), ["u1", "a1", "u2", "a2", "u3", "a3"], "The transcript is unchanged")
+        // The next request carries the summary and only what came after it.
+        store.send("u4", in: thread); await waitUntilIdle(store); await waitForCompaction(store)
+        XCTAssertEqual((bodies.last?["summary"] as? [String: Any])?["text"] as? String, "summary 1")
+        XCTAssertEqual((bodies.last?["messages"] as? [[String: Any]])?.map { $0["text"] as? String }, ["u3", "a3", "u4"])
+        XCTAssertEqual(compactions.count, 1, "3 messages after the summary: under the window, no hint")
+        // Kept on disk with the thread; an older index without the field still reads.
+        XCTAssertEqual(disk.threads().first { $0.id == thread }?.summary?.text, "summary 1")
+        let old = #"[{"id":"\#(UUID().uuidString)","bot":"croquis-coach","created":0,"updated":0,"count":2,"preview":"x","previewMine":false}]"#
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .secondsSince1970
+        XCTAssertNil(try decoder.decode([ChatThread].self, from: Data(old.utf8)).first?.summary)
+    }
+
+    func testASecondCompactionFoldsTheEarlierSummaryIn() async throws {
+        let (store, transport, _, _) = makeStore()
+        var compactions: [[String: Any]] = []
+        transport.sse = { request in
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
+            let count = (body["messages"] as? [Any])?.count ?? 0
+            return (200, ["event: text\ndata: {\"delta\":\"ok\"}\n\nevent: done\ndata: {\"stop\":\"end_turn\"\(count > 4 ? #","compact":{"keep":2}"# : "")}\n\n"])
+        }
+        transport.respond = { request in
+            compactions.append(try XCTUnwrap(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]))
+            return (200, #"{"summary":{"text":"s\#(compactions.count)"}}"#)
+        }
+        let thread = store.newThread(bot: "croquis-coach")
+        for i in 1...5 { store.send("u\(i)", in: thread); await waitUntilIdle(store); await waitForCompaction(store) }
+        XCTAssertEqual(compactions.count, 2)
+        XCTAssertEqual((compactions[1]["summary"] as? [String: Any])?["text"] as? String, "s1", "The earlier summary goes with the newer messages")
+        XCTAssertEqual((compactions[1]["messages"] as? [[String: Any]])?.map { $0["text"] as? String }, ["u3", "ok", "u4", "ok"])
+        XCTAssertEqual(store.summary(of: thread)?.text, "s2")
+    }
+
+    func testAFailedCompactionIsQuietAndTriedAgainAtTheNextHint() async throws {
+        let (store, transport, _, _) = makeStore()
+        var calls = 0
+        transport.sse = { _ in (200, ["event: done\ndata: {\"stop\":\"end_turn\",\"compact\":{\"keep\":1}}\n\n"]) }
+        transport.respond = { _ in calls += 1; return (429, #"{"error":"credits"}"#) }
+        let thread = store.newThread(bot: "croquis-coach")
+        store.send("u1", in: thread); await waitUntilIdle(store); await waitForCompaction(store)
+        XCTAssertEqual(calls, 0, "One message: nothing to fold yet")
+        store.send("u2", in: thread); await waitUntilIdle(store); await waitForCompaction(store)
+        XCTAssertEqual(calls, 1)
+        XCTAssertNil(store.summary(of: thread))
+        XCTAssertNil(store.failure(thread), "Never shown to the user")
+        store.send("u3", in: thread); await waitUntilIdle(store); await waitForCompaction(store)
+        XCTAssertEqual(calls, 2, "Once per hint, not in a loop")
+    }
+
+    func testASummaryIsDroppedWhenFoldedHistoryChangesAndKeptWhenTheLatestAnswerIsRegenerated() async throws {
+        let (store, transport, _, _) = makeStore()
+        transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"answer\"}\n\nevent: tool\ndata: {\"name\":\"exercise\",\"input\":\(Self.exerciseJSON)}\n\nevent: done\ndata: {}\n\n"]) }
+        let thread = store.newThread(bot: "croquis-coach")
+        for word in ["u1", "u2", "u3"] { store.send(word, in: thread); await waitUntilIdle(store) }
+        let messages = store.messages(thread)
+        store.keepSummary(ChatSummary(text: "s", through: messages[1].id), over: nil, thread: thread)
+        XCTAssertNotNil(store.summary(of: thread))
+        store.regenerate(thread); await waitUntilIdle(store)
+        XCTAssertEqual(store.summary(of: thread)?.text, "s", "Regenerating the latest answer keeps it")
+        // Finishing an exercise on a folded answer changes folded history.
+        let folded = store.messages(thread)[1]
+        store.finishExercise(.init(completed: true, seconds: 5, goal: 300), kind: .time, tool: folded.tools[0].id, in: folded.id, thread: thread)
+        await waitUntilIdle(store)
+        XCTAssertNil(store.summary(of: thread), "The folded part changed")
+        XCTAssertNil(store.thread(thread)?.summary)
+        // A new conversation starts without one.
+        XCTAssertNil(store.summary(of: store.newThread(bot: "croquis-coach")))
+    }
+
+    func testAResultArrivingAfterTheConversationMovedOnIsKeptOnlyIfItStillMatches() async throws {
+        let (store, transport, _, _) = makeStore()
+        transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"answer\"}\n\nevent: done\ndata: {}\n\n"]) }
+        let thread = store.newThread(bot: "croquis-coach")
+        for word in ["u1", "u2", "u3"] { store.send(word, in: thread); await waitUntilIdle(store) }
+        let messages = store.messages(thread)
+        // Built on no summary, but meanwhile another one was stored: not kept.
+        store.keepSummary(ChatSummary(text: "first", through: messages[1].id), over: nil, thread: thread)
+        store.keepSummary(ChatSummary(text: "late", through: messages[3].id), over: nil, thread: thread)
+        XCTAssertEqual(store.summary(of: thread)?.text, "first")
+        // Built on the current one: kept. A message that is gone: not kept.
+        let current = store.summary(of: thread)
+        store.keepSummary(ChatSummary(text: "gone", through: UUID()), over: current, thread: thread)
+        XCTAssertEqual(store.summary(of: thread)?.text, "first")
+        store.keepSummary(ChatSummary(text: "second", through: messages[3].id), over: current, thread: thread)
+        XCTAssertEqual(store.summary(of: thread)?.text, "second")
+        // The user went on chatting meanwhile: the request uses what is current.
+        XCTAssertEqual(ChatStore.sent(store.messages(thread), summary: store.summary(of: thread)).history.map(\.text), ["u3", "answer"])
+    }
+
+    func testTheFixtureServerHintsPastItsWindowAndAnswersCompact() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ChatTests-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let disk = ChatDisk(directory: folder)
+        var state = disk.state(); state.noticeAccepted = true; disk.save(state)
+        let transport = ChatFixtureTransport(cannedEverything: true)
+        let store = ChatStore(client: ChatClient(base: URL(string: "https://chat.test")!, transport: transport),
+                              credentials: ChatMemoryCredentials(token: "fixture-token"), disk: disk, locale: { "ko" })
+        let thread = store.newThread(bot: "cafe-haru")
+        for i in 0..<5 {
+            store.send("hello \(i)", in: thread)
+            for _ in 0..<600 where store.sendingThread != nil { try? await Task.sleep(for: .milliseconds(10)) }
+            await waitForCompaction(store)
+        }
+        XCTAssertEqual(transport.device.compactions, 1, "The fifth request (9 messages) is past the fixture's window of 8")
+        XCTAssertTrue(store.summary(of: thread)?.text.hasPrefix("Fixture summary #1") == true)
+    }
+
+    func testTheCompactRequestIsShapedLikeChatAndSizeChecked() throws {
+        let folded: [ChatMessage] = [.init(role: .user, text: "hi"), .init(role: .assistant, text: "hello {{user}}", tools: [.init(name: "choices", input: .object(["options": .array([.string("a")])]))])]
+        let request = try XCTUnwrap(ChatCompactRequest.make(bot: "b", locale: "ko", user: " 민수 ", summary: "before", folded: folded))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        XCTAssertEqual(body["user"] as? String, "민수")
+        XCTAssertEqual((body["summary"] as? [String: Any])?["text"] as? String, "before")
+        XCTAssertEqual((body["messages"] as? [[String: Any]])?.last?["text"] as? String, "hello 민수")
+        XCTAssertNil(ChatCompactRequest.make(bot: "b", locale: "ko", user: nil, summary: nil, folded: []))
+        let huge = Array(repeating: ChatMessage(role: .assistant, text: String(repeating: "x", count: 10_000)), count: 8)
+        XCTAssertNil(ChatCompactRequest.make(bot: "b", locale: "ko", user: nil, summary: nil, folded: huge), "Too large: the conversation goes on trimmed")
+        let chat = try XCTUnwrap(ChatWireRequest.make(bot: "b", locale: "ko", summary: "s", history: [.init(role: .user, text: "hi")]))
+        XCTAssertEqual(chat.summary?.text, "s")
+        XCTAssertNil(try XCTUnwrap(ChatWireRequest.make(bot: "b", locale: "ko", summary: "  ", history: [.init(role: .user, text: "hi")])).summary)
+    }
+
     // MARK: Helpers
 
     static let exerciseJSON = #"{"title":"명암 3단계 크로키","instruction":"밝은 면, 중간, 그림자만 칠해 보세요.","tags":["solo","monochrome","chiaroscuro"],"goal":{"kind":"time","value":300}}"#
@@ -1038,6 +1211,15 @@ final class ChatTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("The answer never finished", file: file, line: line)
+    }
+
+    private func waitForCompaction(_ store: ChatStore, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0..<200 {
+            await Task.yield()
+            if store.compacting.isEmpty { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("The compaction never finished", file: file, line: line)
     }
 
     private func assertThrows(_ expected: ChatError, _ message: String = "", file: StaticString = #filePath, line: UInt = #line, _ run: () async throws -> Void) async {

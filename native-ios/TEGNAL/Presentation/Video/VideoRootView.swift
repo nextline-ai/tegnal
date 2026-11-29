@@ -150,7 +150,12 @@ struct VideoRootView: View {
             router.wantsExplore = false
         }
         .onChange(of: active) { _, _ in leftIfNeeded() }
-        .onChange(of: scenePhase) { _, _ in leftIfNeeded() }
+        .onChange(of: scenePhase) { _, phase in
+            // Leaving the front: a playing video gets ready to float before the app reaches the background.
+            if active, phase == .inactive { playback.willLeaveFront() }
+            if phase == .active { playback.cameToFront() }
+            leftIfNeeded()
+        }
         .onChange(of: env.booruSafeMode) { _, safe in if safe { playback.close() } }
         .onChange(of: playback.stage) { _, _ in syncPreviews() }
     }
@@ -175,7 +180,7 @@ struct VideoRootView: View {
 
     private func leftIfNeeded() {
         // Another mode, the home scene or the app switcher: the video stops unless it floats in its own window.
-        if !active || scenePhase == .background { playback.leftScreen() }
+        if !active { playback.leftScreen() } else if scenePhase == .background { playback.leftScreen(background: true) }
         syncPreviews()
     }
 

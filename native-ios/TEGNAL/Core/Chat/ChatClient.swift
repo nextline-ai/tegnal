@@ -150,6 +150,29 @@ struct ChatClient: Sendable {
         }
     }
 
+    /// `POST /v1/compact` (§12): the new summary and the credits left after it. Any failure throws; the caller stays quiet.
+    func compact(token: String, request body: ChatCompactRequest) async throws -> (text: String, credits: ChatCredits?) {
+        struct Answer: Decodable {
+            struct Summary: Decodable { var text: String }
+            var summary: Summary; var credits: ChatCredits?
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                summary = try c.decode(Summary.self, forKey: .summary)
+                credits = try? c.decodeIfPresent(ChatCredits.self, forKey: .credits)
+            }
+            enum CodingKeys: String, CodingKey { case summary, credits }
+        }
+        var request = post("v1/compact")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 90
+        request.httpBody = try JSONEncoder().encode(body)
+        let data = try await send(request)
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw ChatError.server(200) }
+        let text = answer.summary.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw ChatError.server(200) }
+        return (String(text.prefix(ChatSummary.maximumText)), answer.credits)
+    }
+
     /// `X-Tegnal-Client` on every request (§10.3): the platform and build, for the dashboard.
     static var clientTag: String { "ios/\(AppNotice.build)" }
 

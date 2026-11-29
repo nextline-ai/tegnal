@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart' as vp;
 
@@ -750,6 +751,33 @@ class _VideoControlsState extends State<VideoControls> {
     child: _icon(icon, size: size),
   );
 
+  /// A round button over the picture: a larger glyph on a soft disc (the end card's material), 44 to touch.
+  Widget _roundButton(IconData icon, String label, VoidCallback onTap) => VideoPress(
+    label: label,
+    scale: 0.9,
+    onTap: onTap,
+    child: SizedBox.square(
+      dimension: 44,
+      child: Center(
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: const ShapeDecoration(color: Color(0x2EFFFFFF), shape: CircleBorder()),
+          child: Icon(icon, size: 19, color: _white),
+        ),
+      ),
+    ),
+  );
+
+  /// Previous or next video: dimmed and still when there is nowhere to go.
+  Widget _videoButton(IconData icon, String label, {required bool enabled, required VoidCallback onTap}) => Semantics(
+    enabled: enabled,
+    child: IgnorePointer(
+      ignoring: !enabled,
+      child: Opacity(opacity: enabled ? 1 : 0.35, child: _button(icon, label, onTap, size: 26)),
+    ),
+  );
+
   Widget _topRow() {
     final item = _playback.item;
     return Padding(
@@ -794,28 +822,21 @@ class _VideoControlsState extends State<VideoControls> {
     );
   }
 
-  /// Three controls, no more: everything else is a gesture or the menu.
+  /// Three controls, no more: the previous video, play or pause, the next video (2026-11-30, owner: skipping is a double tap
+  /// on either side). A side with nowhere to go is dimmed and does nothing.
   Widget _transport() {
-    final skip = VideoPreferences.skipSeconds;
-    IconData back = switch (skip) {
-      10 => CupertinoIcons.gobackward_10,
-      15 => CupertinoIcons.gobackward_15,
-      30 => CupertinoIcons.gobackward_30,
-      _ => CupertinoIcons.gobackward,
-    };
-    IconData forward = switch (skip) {
-      10 => CupertinoIcons.goforward_10,
-      15 => CupertinoIcons.goforward_15,
-      30 => CupertinoIcons.goforward_30,
-      _ => CupertinoIcons.goforward,
-    };
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        _button(back, L10n.text('Skip Back'), () {
-          _skip(-skip);
-          _show();
-        }, size: 28),
+        _videoButton(
+          CupertinoIcons.backward_end_fill,
+          L10n.text('Previous Video'),
+          enabled: _playback.trail.isNotEmpty,
+          onTap: () {
+            _playback.playPrevious();
+            _show();
+          },
+        ),
         const SizedBox(width: 44),
         Opacity(
           opacity: _playback.phase == VideoPhaseKind.loading ? 0 : 1,
@@ -830,10 +851,15 @@ class _VideoControlsState extends State<VideoControls> {
           ),
         ),
         const SizedBox(width: 44),
-        _button(forward, L10n.text('Skip Forward'), () {
-          _skip(skip);
-          _show();
-        }, size: 28),
+        _videoButton(
+          CupertinoIcons.forward_end_fill,
+          L10n.text('Next Video'),
+          enabled: _playback.upNext != null,
+          onTap: () {
+            _playback.playNext();
+            _show();
+          },
+        ),
       ],
     );
   }
@@ -844,7 +870,7 @@ class _VideoControlsState extends State<VideoControls> {
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: 36,
+          height: 44,
           child: Row(
             children: [
               const SizedBox(width: 8),
@@ -878,27 +904,28 @@ class _VideoControlsState extends State<VideoControls> {
                 ),
               ],
               const Spacer(),
-              _button(
+              _roundButton(
                 _playback.isMuted ? CupertinoIcons.speaker_slash_fill : CupertinoIcons.speaker_2_fill,
                 L10n.text(_playback.isMuted ? 'Turn Sound On' : 'Turn Sound Off'),
                 () {
                   _playback.isMuted = !_playback.isMuted;
                   _show();
                 },
-                size: 16,
               ),
-              _button(
+              _roundButton(
                 widget.immersive ? CupertinoIcons.arrow_down_right_arrow_up_left : CupertinoIcons.arrow_up_left_arrow_down_right,
                 L10n.text(widget.immersive ? 'Exit Full Screen' : 'Full Screen'),
                 widget.toggleImmersive,
-                size: 16,
               ),
+              const SizedBox(width: 6),
             ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14),
           child: VideoScrubber(
+            // The inline player draws no hills (2026-11-30, owner), so its bar is shorter and the row above sits just over it.
+            showsHeat: widget.immersive,
             scrub: _scrub,
             changed: (value) {
               _hide?.cancel();
@@ -1335,11 +1362,39 @@ class _StillPainter extends CustomPainter {
   bool shouldRepaint(_StillPainter old) => old.still != still;
 }
 
-/// The seek bar: what is played and loaded, the most-watched hills above it, the uploader's marks on it.
+/// How the seek bar holds on to a Most Replayed moment (2026-11-30, owner): a finger that comes within [enter] of a peak's
+/// mark, not moving fast, lands exactly on it; it lets go once the finger is more than [leave] away, so a spot just beside
+/// a peak can still be reached by coming at it from the other side. Distances are on screen (logical pixels), not in time.
+abstract final class VideoSnap {
+  static const enter = 8.0;
+  static const leave = 14.0;
+
+  /// Logical pixels per second; faster than this the finger is travelling, not looking for a moment.
+  static const maxSpeed = 700.0;
+
+  /// The peak (an index into [peaks], their x positions) the finger at [x] is held on, given the one it was held on
+  /// ([current]) and how fast it moves.
+  static int? resolve({required double x, required List<double> peaks, int? current, required double speed}) {
+    if (current != null && current >= 0 && current < peaks.length && (x - peaks[current]).abs() <= leave) return current;
+    if (speed.abs() > maxSpeed || peaks.isEmpty) return null;
+    var nearest = 0;
+    for (var i = 1; i < peaks.length; i++) {
+      if ((x - peaks[i]).abs() < (x - peaks[nearest]).abs()) nearest = i;
+    }
+    return (x - peaks[nearest]).abs() <= enter ? nearest : null;
+  }
+}
+
+/// The seek bar: what is played and loaded, the most-watched hills above it (full screen only), the uploader's marks and the
+/// Most Replayed marks on it.
 class VideoScrubber extends StatefulWidget {
-  const VideoScrubber({super.key, required this.scrub, required this.changed});
+  const VideoScrubber({super.key, required this.scrub, required this.changed, this.showsHeat = true, this.moments});
   final double? scrub;
   final ValueChanged<double?> changed;
+  final bool showsHeat;
+
+  /// The Most Replayed moments to mark, in seconds; the player's own when left out.
+  final List<double>? moments;
 
   @override
   State<VideoScrubber> createState() => _VideoScrubberState();
@@ -1349,15 +1404,39 @@ class _VideoScrubberState extends State<VideoScrubber> {
   DateTime _lastSeek = DateTime.fromMillisecondsSinceEpoch(0);
   int _notch = 0;
 
+  /// The Most Replayed moment the finger is held on, and where and when the finger was last (for its speed).
+  int? _snapped;
+  double? _lastX;
+  DateTime? _lastAt;
+
   VideoPlayback get _playback => VideoPlayback.shared;
 
-  /// Which marked stretch a moment falls in, so a finger feels each mark it crosses.
-  int _mark(double seconds) =>
-      (_playback.detail?.chapters.where((chapter) => chapter.start <= seconds).length ?? 0) * 100 + _playback.peaks.where((peak) => peak <= seconds).length;
+  /// The moments that fall inside the playing video (a site's heat may run past a stream that ends sooner).
+  List<double> get _peaks {
+    final duration = _playback.clock.duration;
+    return [
+      for (final peak in widget.moments ?? _playback.peaks)
+        if (peak >= 0 && (duration <= 0 || peak <= duration)) peak,
+    ];
+  }
 
-  void _drag(double x, double width) {
+  /// Which of the uploader's marked stretches a moment falls in, so a finger feels each mark it crosses. (A Most Replayed
+  /// moment is felt when the bar catches it.)
+  int _mark(double seconds) => _playback.detail?.chapters.where((chapter) => chapter.start <= seconds).length ?? 0;
+
+  void _drag(double rawX, double width) {
     final duration = math.max(_playback.clock.duration, 1);
-    final target = (x / math.max(1, width)).clamp(0.0, 1.0) * duration;
+    final x = rawX.clamp(0.0, width);
+    final now = DateTime.now();
+    final elapsed = _lastAt == null ? 0 : now.difference(_lastAt!).inMicroseconds;
+    final speed = _lastX == null || elapsed <= 0 ? 0.0 : (x - _lastX!) / (elapsed / 1e6);
+    _lastX = x;
+    _lastAt = now;
+    final peaks = _peaks;
+    final held = VideoSnap.resolve(x: x, peaks: [for (final peak in peaks) width * (peak / duration).clamp(0.0, 1.0)], current: _snapped, speed: speed);
+    if (held != null && held != _snapped) HapticFeedback.lightImpact();
+    if (held != _snapped) setState(() => _snapped = held);
+    final target = held != null ? peaks[held] : (x / math.max(1, width)).clamp(0.0, 1.0) * duration;
     _playback.isScrubbing = true;
     final notch = _mark(target);
     if (notch != _notch) {
@@ -1377,6 +1456,9 @@ class _VideoScrubberState extends State<VideoScrubber> {
     if (scrub != null) _playback.seek(scrub);
     widget.changed(null);
     _playback.isScrubbing = false;
+    _lastX = null;
+    _lastAt = null;
+    if (_snapped != null) setState(() => _snapped = null);
   }
 
   @override
@@ -1405,15 +1487,20 @@ class _VideoScrubberState extends State<VideoScrubber> {
             _end();
           },
           child: SizedBox(
-            height: 52,
+            // The full width it is given (a CustomPaint has no size of its own: under a centring Column it was drawn 0 wide).
+            width: width,
+            // Without the hills (the inline player) the bar needs only its own touch band.
+            height: widget.showsHeat ? 52 : 34,
             child: ListenableBuilder(
               listenable: _playback.clock,
               builder: (context, _) => CustomPaint(
                 painter: _ScrubberPainter(
                   fraction: (widget.scrub ?? _playback.clock.time) / math.max(_playback.clock.duration, 1),
                   buffered: _playback.clock.buffered / math.max(_playback.clock.duration, 1),
-                  heat: _playback.detail?.heat ?? const [],
+                  heat: widget.showsHeat ? (_playback.detail?.heat ?? const []) : const [],
                   chapters: [for (final chapter in _playback.detail?.chapters ?? const <VideoChapter>[]) chapter.start / math.max(_playback.clock.duration, 1)],
+                  peaks: [for (final peak in _peaks) peak / math.max(_playback.clock.duration, 1)],
+                  snapped: _snapped,
                   dragging: widget.scrub != null,
                 ),
               ),
@@ -1426,11 +1513,23 @@ class _VideoScrubberState extends State<VideoScrubber> {
 }
 
 class _ScrubberPainter extends CustomPainter {
-  _ScrubberPainter({required this.fraction, required this.buffered, required this.heat, required this.chapters, required this.dragging});
+  _ScrubberPainter({
+    required this.fraction,
+    required this.buffered,
+    required this.heat,
+    required this.chapters,
+    required this.peaks,
+    required this.snapped,
+    required this.dragging,
+  });
   final double fraction;
   final double buffered;
   final List<double> heat;
   final List<double> chapters;
+
+  /// The Most Replayed moments, as fractions of the video; [snapped] is the one the finger holds.
+  final List<double> peaks;
+  final int? snapped;
   final bool dragging;
 
   @override
@@ -1471,6 +1570,13 @@ class _ScrubberPainter extends CustomPainter {
     for (final mark in chapters) {
       canvas.drawRect(Rect.fromLTWH(width * mark.clamp(0.0, 1.0) - 1, line.top, 2, track), Paint()..color = const Color(0xB3000000));
     }
+    // The Most Replayed moments: a small dot on the bar at each, the one the finger holds a little larger.
+    for (var index = 0; index < peaks.length; index++) {
+      final radius = index == snapped ? 4.0 : 2.5;
+      final at = Offset(width * peaks[index].clamp(0.0, 1.0), center);
+      canvas.drawCircle(at, radius + 1, Paint()..color = const Color(0x59000000));
+      canvas.drawCircle(at, radius, Paint()..color = _white);
+    }
     final knob = dragging ? 10.0 : 6.5;
     canvas.drawCircle(
       Offset(width * played, center),
@@ -1484,7 +1590,13 @@ class _ScrubberPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScrubberPainter old) =>
-      old.fraction != fraction || old.buffered != buffered || old.dragging != dragging || old.heat != heat || old.chapters.length != chapters.length;
+      old.fraction != fraction ||
+      old.buffered != buffered ||
+      old.dragging != dragging ||
+      old.heat != heat ||
+      old.chapters.length != chapters.length ||
+      old.snapped != snapped ||
+      !listEquals(old.peaks, peaks);
 }
 
 /// Counts down to the next video once this one ends.
