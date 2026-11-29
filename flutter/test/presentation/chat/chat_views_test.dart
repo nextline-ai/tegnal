@@ -138,6 +138,42 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('§11.2: video cards and a video exercise say quietly that video mode cannot be used now', (tester) async {
+    // No video website is connected in the harness, so video mode is not usable: no search, no empty hole.
+    await pumpConversation(
+      tester,
+      tool: ChatToolCall(name: 'videos', input: {'query': 'figure drawing', 'caption': '동세 크로키 영상'}),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byKey(const Key('chat.videos')), findsOneWidget);
+    expect(find.text('동세 크로키 영상'), findsOneWidget);
+    expect(find.byKey(const Key('chat.videos.unavailable')), findsOneWidget);
+    expect(find.byKey(const Key('chat.video.card')), findsNothing);
+  });
+
+  testWidgets('§11.2: a video exercise shows its search and the quiet unavailable state', (tester) async {
+    await pumpConversation(
+      tester,
+      tool: ChatToolCall(
+        name: 'exercise',
+        input: {
+          'title': '영상 크로키',
+          'instruction': '',
+          'tags': <String>[],
+          'goal': {'kind': 'time', 'value': 120},
+          'media': 'video',
+          'query': 'figure drawing',
+        },
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('영상 크로키'), findsWidgets, reason: 'The marker and the panel');
+    await tester.tap(find.byKey(const Key('chat.panel.grabber')));
+    await tester.pumpAndSettle();
+    expect(find.text('figure drawing'), findsOneWidget, reason: 'The search, where an image exercise shows its tags');
+    expect(find.byKey(const Key('chat.videos.unavailable')), findsOneWidget);
+  });
+
   testWidgets('the marker shows proposed, running, finished and skipped', (tester) async {
     final (chat, _, _) = await pumpConversation(tester);
     final marker = find.byKey(const Key('chat.exercise.marker'));

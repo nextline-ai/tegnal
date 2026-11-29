@@ -157,6 +157,8 @@ final class ChatStore {
     @ObservationIgnored private let credentials: any ChatCredentials
     @ObservationIgnored private let disk: ChatDisk
     @ObservationIgnored private let locale: () -> String
+    /// §11.2: what the app can do right now, sent with every chat request (`ChatSupports`). Set by the app's environment.
+    @ObservationIgnored var supports: () -> [String] = { [] }
 
     /// The server gave this device a token (it registers itself, without a code).
     private(set) var registered: Bool
@@ -608,10 +610,12 @@ final class ChatStore {
         if shownExercise[thread] == toolID { shownExercise[thread] = nil }
     }
 
-    /// Start (or Do it again): the exercise runs on the roulette's session engine, with its reference images.
-    func startExercise(_ exercise: ChatExercise, tool toolID: UUID, in messageID: UUID, thread: UUID, booru: BooruStore, source: any BooruProviding) {
+    /// Start (or Do it again): the exercise runs on the roulette's session engine, with its reference images — or videos from
+    /// `videos`, video mode's reader while video mode can be used (nil: the panel says videos cannot be shown now, §11.2).
+    func startExercise(_ exercise: ChatExercise, tool toolID: UUID, in messageID: UUID, thread: UUID, booru: BooruStore, source: any BooruProviding,
+                       videos: (any VideoProviding)? = nil) {
         guard let run = try? ChatExerciseRun(exercise: exercise, threadID: thread, messageID: messageID, toolID: toolID) else { return }
-        run.prepare(chat: self, booru: booru, source: source)
+        run.prepare(chat: self, booru: booru, source: source, videos: videos)
         shownExercise[thread] = nil
         begin(run)
         panelRaise += 1
@@ -653,7 +657,7 @@ final class ChatStore {
         let user = bot.flatMap { userName(for: $0) }
         let pick: (model: String?, effort: String?) = bot.map(requestChoice) ?? (nil, nil)
         guard let request = ChatWireRequest.make(bot: botID, locale: locale(), start: start, user: user, model: pick.model, effort: pick.effort,
-                                                 history: messages(thread)) else {
+                                                 supports: supports(), history: messages(thread)) else {
             failures[thread] = .request; return
         }
         failures[thread] = nil

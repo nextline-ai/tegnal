@@ -18,6 +18,8 @@ struct ChatToolView: View {
             }
         case ChatCapability.images.rawValue:
             if let images = ChatImages(tool.input) { ChatImagesStrip(images: images, chat: chat, source: source) }
+        case ChatCapability.videos.rawValue:
+            if let videos = ChatVideos(tool.input) { ChatVideosStrip(videos: videos, chat: chat, tint: tint) }
         case ChatCapability.choices.rawValue:
             if let choices = ChatChoices(tool.input) {
                 ChatChoicesView(choices: choices, chosen: tool.result, enabled: latest && !chat.isSending(thread) && !chat.closed, tint: tint) { option in
@@ -122,6 +124,7 @@ struct ChatExerciseMarker: View {
     let source: any BooruProviding
     let tint: Color
     @Environment(BooruStore.self) private var booru
+    @Environment(AppEnvironment.self) private var env
 
     private var running: ChatExerciseRun? { chat.run.flatMap { $0.toolID == tool.id ? $0 : nil } }
     private var finished: Bool { running == nil && (tool.outcome != nil || tool.result == "completed" || tool.result == "skipped") }
@@ -138,7 +141,10 @@ struct ChatExerciseMarker: View {
             }
             Spacer(minLength: 8)
             if finished {
-                Button(L10n.text("chat.exercise.again")) { chat.startExercise(exercise, tool: tool.id, in: messageID, thread: thread, booru: booru, source: source) }
+                Button(L10n.text("chat.exercise.again")) {
+                    chat.startExercise(exercise, tool: tool.id, in: messageID, thread: thread, booru: booru, source: source,
+                                       videos: ChatVideoSupport.source(usable: env.chatVideoUsable))
+                }
                     .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(tint)
                     .accessibilityIdentifier("chat.exercise.again")
             } else {
@@ -158,7 +164,7 @@ struct ChatExerciseMarker: View {
     private var symbol: String {
         if running != nil { return "timer" }
         if finished { return tool.outcome?.completed ?? (tool.result == "completed") ? "checkmark" : "forward.end" }
-        return "pencil.and.scribble"
+        return exercise.isVideo ? "play.rectangle" : "pencil.and.scribble"
     }
 
     @ViewBuilder private var state: some View {
@@ -201,6 +207,9 @@ struct ChatExercisePanel: View {
     /// The height from the input bar up to the top safe area: what full fills.
     let available: CGFloat
     @Environment(BooruStore.self) private var booru
+    @Environment(AppEnvironment.self) private var env
+    /// A reference video playing in video mode's player over the chat (§11.2).
+    @State private var playingVideo: VideoItem?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @GestureState private var drag: CGFloat = 0
@@ -251,6 +260,9 @@ struct ChatExercisePanel: View {
         .accessibilityIdentifier("chat.exercise.panel")
         .appFullScreenCover(item: $viewing) { post in
             if let run { ChatExerciseViewer(post: post, run: run, chat: chat, tint: tint) }
+        }
+        .appFullScreenCover(item: $playingVideo) { item in
+            if let run { ChatVideoPlayer(item: item, run: run, chat: chat, tint: tint) }
         }
         .appSheet(isPresented: $choosingSource) { if let run { ChatSourceSheet(run: run, chat: chat, tint: tint) } }
         .appSheet(isPresented: $editingTags) { if let run { ChatTagsSheet(run: run, tint: tint) } }
@@ -376,13 +388,22 @@ struct ChatExercisePanel: View {
                     Text(exercise.instruction).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Divider()
-                references(run)
+                if exercise.isVideo { videoReferences(run) } else { references(run) }
             } else {
                 if !exercise.instruction.isEmpty {
                     Text(exercise.instruction).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if !exercise.tags.isEmpty { ChatTagChips(tags: exercise.tags) }
-                Text(L10n.text("chat.exercise.startHint")).font(.footnote).foregroundStyle(.tertiary)
+                if exercise.isVideo {
+                    ChatQueryChip(query: exercise.videoQuery)
+                    if env.chatVideoUsable {
+                        Text(L10n.text("chat.exercise.startHintVideo")).font(.footnote).foregroundStyle(.tertiary)
+                    } else {
+                        ChatVideoUnavailable()
+                    }
+                } else {
+                    if !exercise.tags.isEmpty { ChatTagChips(tags: exercise.tags) }
+                    Text(L10n.text("chat.exercise.startHint")).font(.footnote).foregroundStyle(.tertiary)
+                }
             }
         }
     }
@@ -484,6 +505,30 @@ struct ChatExercisePanel: View {
         }
     }
 
+    /// §11.2: a video exercise's references: video mode's cards for the query. A card plays in video mode's player, with the
+    /// exercise's pill on top; the clock keeps running.
+    @ViewBuilder private func videoReferences(_ run: ChatExerciseRun) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.text("chat.references.videos")).font(.subheadline.weight(.semibold))
+            ChatQueryChip(query: exercise.videoQuery)
+            if run.videoUnavailable {
+                ChatVideoUnavailable()
+            } else if run.searching {
+                HStack { Spacer(); ProgressView(L10n.text("chat.exercise.finding")); Spacer() }.frame(minHeight: 100)
+            } else if run.videos.isEmpty {
+                Text(run.videoFailure ?? L10n.text("chat.videos.none")).font(.footnote).foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 10)], alignment: .leading, spacing: 14) {
+                    ForEach(run.videos) { item in
+                        ChatVideoCard(item: item) { playingVideo = item }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.exercise.videos")
+    }
+
     private func sourceName(_ run: ChatExerciseRun) -> String {
         guard let place = run.place else { return L10n.text("Image Source") }
         if place.kind == "folder", let id = place.folderID, let folder = booru.folders().first(where: { $0.id == id }) { return L10n.folderName(folder.name) }
@@ -492,7 +537,8 @@ struct ChatExercisePanel: View {
     }
 
     private func start() {
-        chat.startExercise(exercise, tool: toolID, in: messageID, thread: thread, booru: booru, source: source)
+        chat.startExercise(exercise, tool: toolID, in: messageID, thread: thread, booru: booru, source: source,
+                           videos: ChatVideoSupport.source(usable: env.chatVideoUsable))
         if chat.run == nil { failed = L10n.text("chat.error.upstream") }
         else { detent = .full }
     }
@@ -590,6 +636,8 @@ struct ChatExercisePill: View {
     let run: ChatExerciseRun
     let chat: ChatStore
     let tint: Color
+    /// Over video mode's player (§11.2) it sits in the middle of the top, clear of the player's own corner buttons.
+    var centered = false
     @State private var open = false
     /// Goes up with every touch inside the open pill, restarting the wait before it folds.
     @State private var touched = 0
@@ -597,7 +645,7 @@ struct ChatExercisePill: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: corner) {
             if open {
                 // Anywhere else folds it; nothing underneath is touched by that tap.
                 Color.black.opacity(0.001).ignoresSafeArea()
@@ -607,7 +655,7 @@ struct ChatExercisePill: View {
             pill
                 .padding(.horizontal, 14).padding(.top, 20)
         }
-        .frame(maxWidth: .infinity, maxHeight: open ? .infinity : nil, alignment: .topTrailing)
+        .frame(maxWidth: .infinity, maxHeight: open ? .infinity : nil, alignment: corner)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: open)
         .task(id: open ? touched : -1) {
             // VoiceOver users fold it themselves.
@@ -617,6 +665,8 @@ struct ChatExercisePill: View {
         }
         .tint(tint)
     }
+
+    private var corner: Alignment { centered ? .top : .topTrailing }
 
     private var pill: some View {
         HStack(spacing: open ? 6 : 0) {

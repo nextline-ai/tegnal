@@ -119,7 +119,7 @@ struct VideoRootView: View {
                 smart: AnyView(NavigationStack(path: $router.smart) { tab("Smart") { VideoSmartView(explore: { selectedTab = .works }) } }))
             if !env.booruSafeMode {
                 VideoQueueAccessory(hidden: selectedTab == .settings)
-                VideoPlayerOverlay()
+                if playback.host == .videoMode { VideoPlayerOverlay() }
                 VideoNoticeOverlay()
                 VideoCarryOverlay()
             }

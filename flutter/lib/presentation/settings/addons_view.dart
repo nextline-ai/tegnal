@@ -17,7 +17,6 @@ import '../design/tegnal_theme.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
 import '../../core/lab/lab_shop.dart' show LabGoodsScope;
-import '../lab/lab_obtain_ceremony.dart' show labScopeIcon;
 
 /// The symbol of an add-on kind, as `AddonKind.symbol` names it on iOS.
 Widget addonKindSymbol(AddonKind kind, Color color, {double size = 22}) => switch (kind) {
@@ -1156,20 +1155,11 @@ class AddonScopeBadge extends StatelessWidget {
         key: Key('addons.scope.${scope.name}'),
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         decoration: ShapeDecoration(shape: const StadiumBorder(), color: SystemColors.gray.resolveFrom(context).withValues(alpha: 0.15)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(labScopeIcon(scope), size: 11, color: color),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                L10n.text('addon.scope.${scope.name}'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TegnalType.style(11, weight: FontWeight.w600, color: color),
-              ),
-            ),
-          ],
+        child: Text(
+          L10n.text('addon.scope.${scope.name}'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TegnalType.style(11, weight: FontWeight.w600, color: color),
         ),
       ),
     );

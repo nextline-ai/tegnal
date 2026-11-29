@@ -10,6 +10,7 @@ import '../booru/booru_client.dart';
 import '../booru/booru_store.dart';
 import '../content/site_account.dart' show SiteAccount;
 import '../support/l10n.dart';
+import '../video/video_models.dart' show VideoProviding;
 import '../support/swift_json.dart' show uuidString;
 import 'chat_capabilities.dart';
 import 'chat_client.dart';
@@ -337,6 +338,9 @@ class ChatStore extends ChangeNotifier {
   final ChatCredentials credentials;
   final ChatDisk disk;
   final String Function() _locale;
+
+  /// §11.2: what the app can do right now, sent with every chat request ([ChatSupports]). Set by the chatbot area.
+  List<String> Function() supports = () => const [];
 
   static ChatStore? _shared;
 
@@ -882,6 +886,7 @@ class ChatStore extends ChangeNotifier {
     required String thread,
     required BooruStore booru,
     required BooruProviding source,
+    VideoProviding? videos,
   }) {
     final ChatExerciseRun run;
     try {
@@ -889,7 +894,8 @@ class ChatStore extends ChangeNotifier {
     } on Object {
       return false;
     }
-    run.prepare(chat: this, booru: booru, source: source);
+    // §11.2: `videos` is video mode's reader while video mode can be used now; null shows the quiet unavailable state.
+    run.prepare(chat: this, booru: booru, source: source, videos: videos);
     shownExercise.remove(thread);
     begin(run);
     panelRaise += 1;
@@ -953,6 +959,7 @@ class ChatStore extends ChangeNotifier {
       user: user,
       model: pick.model,
       effort: pick.effort,
+      supports: supports(),
       history: messages(thread),
     );
     if (request == null) {
