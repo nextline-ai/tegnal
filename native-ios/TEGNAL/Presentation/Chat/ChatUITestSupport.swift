@@ -10,8 +10,10 @@ import Foundation
 ///   with 50 credits left this week (enough only for the cheapest picks); `--chat-closed` lists the bots with the beta paused; `--chat-threads` starts with several conversations, one of them in
 ///   the old one-per-bot file (so the migration runs), one ending in a cut-off answer, and one with the coach's video cards and
 ///   a finished video exercise (§11.2; shown as unavailable when video mode cannot be used).
-/// - Video mode (§11.2): add `--video-ui-test` (made-up videos, a made-up website connected). A message with "영상" or "video"
-///   then gets a video exercise and video cards when the app says it supports videos, and pictures when it does not.
+/// - Video mode (§11.2): add `--video-ui-test` (made-up videos, a made-up website connected). The coach here has the exercise
+///   card but not `videos` (video cards). A message with "영상" or "video" then gets an exercise with reference images and
+///   reference videos, one with "영상만" or "only video" an exercise with reference videos alone — when the app says it supports
+///   videos; without that, an exercise with reference images.
 /// The fixture keeps its token in memory and its files in a temporary folder that starts empty each launch.
 enum ChatUITestSupport {
     static var mode: String? {
@@ -146,7 +148,7 @@ struct ChatFixtureTransport: ChatTransport {
           {"id": "croquis-coach", "revision": 1, "order": 10, "name": {"ko": "크로키 코치", "en": "Croquis Coach", "ja": "クロッキーコーチ"},
            "summary": {"ko": "약점을 말하면 과제를 내 줘요", "en": "Tell it what feels weak and get an exercise", "ja": "苦手を話すと課題を出してくれます"},
            "greeting": {"ko": "안녕하세요! 요즘 그림에서 어떤 점이 아쉬운가요?", "en": "Hi! What has been bothering you in your drawings lately?", "ja": "こんにちは！最近の絵で気になるところはありますか？"},
-           "safe": true, "color": "8E5CF6", "product": null, "minBuild": {"ios": 1, "android": 1}, "capabilities": ["exercise", "images", "videos", "choices"], "futureField": true,
+           "safe": true, "color": "8E5CF6", "product": null, "minBuild": {"ios": 1, "android": 1}, "capabilities": ["exercise", "images", "choices"], "futureField": true,
            "view": "chat", "models": ["claude-haiku-5-5"], "efforts": ["low"],
            "options": {"models": [{"id": "claude-haiku-5-5", "cost": 9}], "efforts": [{"id": "low", "cost": 9}], "default": {"model": "claude-haiku-5-5", "effort": "low", "cost": 9}, "costs": {"claude-haiku-5-5": {"low": 9}}}},
           {"id": "pose-mentor", "revision": 1, "order": 20, "name": {"ko": "포즈 멘토", "en": "Pose Mentor", "ja": "ポーズメンター"},
@@ -310,16 +312,18 @@ struct ChatFixtureTransport: ChatTransport {
             var rest = Substring(value)
             while !rest.isEmpty { let piece = rest.prefix(7); rest = rest.dropFirst(7); events.append(("text", Self.json(["delta": String(piece)]))) }
         }
-        let wantsVideo = body?.messages.last.map { $0.text.contains("영상") || $0.text.lowercased().contains("video") } ?? false
+        let said = body?.messages.last?.text ?? ""
+        let wantsVideo = said.contains("영상") || said.lowercased().contains("video")
+        let videoOnly = said.contains("영상만") || said.lowercased().contains("only video")
         if wantsVideo, body?.supports?.contains("videos") == true {
-            // §11.2: the app said it can show videos now.
-            text(korean ? "좋아요! 크로키 영상을 몇 개 찾아 봤어요. 영상을 보면서 동세만 빠르게 잡아 봐요." : "Sure! Here are a few croquis videos. Catch just the gesture while you watch.")
-            events.append(("tool", #"{"name":"videos","input":{"query":"figure drawing","caption":"\#(korean ? "동세 크로키 영상" : "Gesture drawing videos")"}}"#))
-            events.append(("tool", #"{"name":"exercise","input":{"title":"\#(korean ? "영상 보고 동세 크로키" : "Gesture drawing from video")","instruction":"\#(korean ? "영상을 멈춰 가며 30초 안에 동세선만 잡아 보세요." : "Pause the video and catch the line of action in 30 seconds.")","tags":[],"goal":{"kind":"time","value":120},"media":"video","query":"figure drawing"}}"#))
+            // §11.2: the app said it can show videos now; the exercise carries its own references, no video cards needed.
+            text(korean ? "좋아요! 영상을 보면서 동세만 빠르게 잡아 봐요." : "Sure! Catch just the gesture while you watch.")
+            let tags = videoOnly ? "[]" : #"["dynamic_pose","solo"]"#
+            events.append(("tool", #"{"name":"exercise","input":{"title":"\#(korean ? (videoOnly ? "영상 보고 동세 크로키" : "사진과 영상으로 동세 크로키") : "Gesture drawing from video")","instruction":"\#(korean ? "영상을 멈춰 가며 30초 안에 동세선만 잡아 보세요." : "Pause the video and catch the line of action in 30 seconds.")","tags":\#(tags),"goal":{"kind":"time","value":120},"query":"figure drawing"}}"#))
         } else if wantsVideo {
-            // An app that cannot show videos now is offered pictures, as the server offers it no video tools.
-            text(korean ? "지금은 영상 대신 사진으로 볼게요." : "Let's look at pictures instead for now.")
-            events.append(("tool", #"{"name":"images","input":{"tags":["dynamic_pose","solo"],"caption":"\#(korean ? "동세 참고" : "Gesture references")"}}"#))
+            // An app that cannot show videos now gets an exercise with pictures, as the server offers it no query.
+            text(korean ? "지금은 영상 대신 사진으로 해 봐요." : "Let's use pictures instead for now.")
+            events.append(("tool", #"{"name":"exercise","input":{"title":"\#(korean ? "사진으로 동세 크로키" : "Gesture from pictures")","instruction":"","tags":["dynamic_pose","solo"],"goal":{"kind":"time","value":120}}}"#))
         } else if results.contains("completed") {
             text(korean ? "잘했어요! **명암 단계**가 한결 또렷해졌을 거예요. 참고로 역광 사진 몇 장을 볼까요?" : "Well done! Your **value steps** should read more clearly now. Here are a few backlit pictures.")
             events.append(("tool", #"{"name":"images","input":{"tags":["backlighting","solo"],"caption":"\#(korean ? "역광에서 명암 보기" : "Values in backlight")"}}"#))

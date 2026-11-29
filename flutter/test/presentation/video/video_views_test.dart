@@ -246,7 +246,9 @@ void main() {
       await tester.pumpWidget(
         CupertinoApp(
           theme: tegnalTheme(Brightness.light),
-          home: Center(child: AppModeSwitch(state: state, modes: const [AppMode.manga, AppMode.booru], preview: true)),
+          home: Center(
+            child: AppModeSwitch(state: state, modes: const [AppMode.manga, AppMode.booru], preview: true),
+          ),
         ),
       );
       final box = tester.getRect(find.byType(AppModeSwitch));
@@ -259,7 +261,11 @@ void main() {
       CupertinoApp(
         theme: tegnalTheme(Brightness.light),
         home: CupertinoPageScaffold(
-          child: RootHeader(title: 'Saved', state: state, trailing: const ToolbarGroup(children: [SizedBox(width: 36, height: 44)])),
+          child: RootHeader(
+            title: 'Saved',
+            state: state,
+            trailing: const ToolbarGroup(children: [SizedBox(width: 36, height: 44)]),
+          ),
         ),
       ),
     );
@@ -535,6 +541,64 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
       expect(find.text('Show Less'), findsOneWidget);
+    });
+
+    testWidgets('the player\'s details are a sheet with a grabber, raised and lowered by dragging its header (2026-11-30)', (tester) async {
+      final item = video(
+        's',
+        title: 'Sheet Clip',
+        uploader: VideoPerson(kind: VideoPersonKind.channel, slug: 'sample-channel', name: 'Sample Channel'),
+      );
+      VideoPlayback.shared
+        ..item = item
+        ..detail = (VideoDetail(item: item)..tags = ['one'])
+        ..stage = VideoStage.full;
+      addTearDown(
+        () => VideoPlayback.shared
+          ..item = null
+          ..stage = VideoStage.hidden,
+      );
+      await pump(tester, const VideoPlayerOverlay());
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull);
+      final sheet = find.byKey(const Key('video.details'));
+      expect(sheet, findsOneWidget);
+      expect(find.byKey(const Key('video.details.grabber')), findsOneWidget);
+      expect(find.text('Sheet Clip'), findsOneWidget, reason: 'The title is the sheet\'s header, once');
+      expect(find.bySemanticsLabel('Share'), findsNothing, reason: 'Share left the button row for the player\'s menu');
+      final raisedTop = tester.getTopLeft(sheet).dy;
+      // Drag the header down: the sheet rests lowered, a peek at the bottom.
+      await tester.drag(find.byKey(const Key('video.title')), const Offset(0, 500));
+      await tester.pumpAndSettle();
+      final loweredTop = tester.getTopLeft(sheet).dy;
+      expect(loweredTop, greaterThan(raisedTop + 200));
+      expect(874 - loweredTop, lessThan(200), reason: 'Lowered, only a peek of the title shows');
+      // A small drag up is not enough to move it; a longer one raises it again.
+      await tester.drag(find.byKey(const Key('video.title')), const Offset(0, -40));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(sheet).dy, loweredTop, reason: 'Two heights, no middle');
+      await tester.drag(find.byKey(const Key('video.title')), const Offset(0, -400));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(sheet).dy, raisedTop);
+    });
+
+    testWidgets('Share is in the player\'s More menu (2026-11-30)', (tester) async {
+      final item = video('m', title: 'Menu Clip');
+      VideoPlayback.shared.item = item;
+      addTearDown(() => VideoPlayback.shared.item = null);
+      await pump(
+        tester,
+        CupertinoPageScaffold(
+          child: Center(
+            child: Builder(
+              builder: (context) => CupertinoButton(onPressed: () => showVideoOptionsMenu(context), child: const Text('More')),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share'), findsOneWidget);
     });
 
     testWidgets('the feed loads a page of videos', (tester) async {

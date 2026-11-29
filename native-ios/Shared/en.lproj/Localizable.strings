@@ -2946,6 +2946,8 @@
 "chat.exercise.startHint" = "Start shows the timer and reference images here.";
 "chat.references.videos" = "Reference Videos";
 "chat.exercise.startHintVideo" = "Start shows the timer and reference videos here.";
+"chat.exercise.startHintBoth" = "Start shows the timer, reference images and reference videos here.";
+"chat.references.kind" = "References";
 "chat.videos.search" = "Search: %@";
 "chat.videos.none" = "No videos were found for this search.";
 "chat.videos.item" = "Video: %@";
@@ -3185,6 +3187,10 @@
 "video.cast" = "Cast";
 "AirPlay" = "AirPlay";
 "video.download" = "Download";
+"video.details" = "Video Details";
+"video.details.raised" = "Shown";
+"video.details.lowered" = "Lowered";
+"video.details.hint" = "Swipe up or down to show the details or give the video the screen.";
 "video.removeDownload" = "Remove Download";
 "video.downloads" = "Downloads";
 "video.download.waiting" = "Waiting";

@@ -19,6 +19,13 @@ struct VideoPlayerOverlay: View {
     /// Fills the whole screen with the picture, when the device is not turned to do so by itself.
     @State private var immersed = false
     @State private var miniDrag: CGSize = .zero
+    /// The details sheet under the picture: raised (as the player always laid them out) or lowered to a peek of the title, giving
+    /// the video the screen. Kept while the player is open; a newly opened player starts raised.
+    @State private var detailsRaised = true
+    /// How far the sheet's header is being dragged, in points (down is positive).
+    @GestureState private var sheetDrag: CGFloat = 0
+    /// The lowered sheet: its grabber and the title's first line with the line under it.
+    @ScaledMetric(relativeTo: .title3) private var sheetPeek: CGFloat = 96
     private var playback: VideoPlayback { .shared }
     private static let spring = Animation.spring(response: 0.42, dampingFraction: 0.86)
 
@@ -41,6 +48,7 @@ struct VideoPlayerOverlay: View {
         .onChange(of: playback.stage) { _, stage in
             pull = 0
             if stage != .full { leaveImmersion() }
+            if stage == .hidden { detailsRaised = true }
         }
     }
 
@@ -53,13 +61,19 @@ struct VideoPlayerOverlay: View {
         let travel = max(1, size.height * 0.55)
         let progress: CGFloat = playback.stage == .mini ? 1 : min(1, max(0, pull / travel))
 
-        let fullVideo: CGRect = {
-            if immersive { return CGRect(origin: .zero, size: size) }
-            // An upright video gets more room; everything else keeps the film shape.
+        // Raised, the picture keeps the film shape at the top (an upright video gets more room), the details sheet under it.
+        // Lowered, the sheet is a peek at the bottom and the picture takes all the room above it.
+        let raisedVideo: CGRect = {
             let shape: CGFloat = playback.detail?.isVertical == true ? 4 / 5 : 9 / 16
             let height = min(size.width * shape, size.height * (playback.detail?.isVertical == true ? 0.6 : 0.5))
             return CGRect(x: 0, y: safe.top, width: size.width, height: height)
         }()
+        let peek = sheetPeek + safe.bottom
+        let sheetRaisedTop = raisedVideo.maxY, sheetLoweredTop = max(raisedVideo.maxY, size.height - peek)
+        let sheetTop = min(sheetLoweredTop, max(sheetRaisedTop, (detailsRaised ? sheetRaisedTop : sheetLoweredTop) + sheetDrag))
+        let lowered = sheetLoweredTop > sheetRaisedTop ? (sheetTop - sheetRaisedTop) / (sheetLoweredTop - sheetRaisedTop) : 0
+        let loweredVideo = CGRect(x: 0, y: safe.top, width: size.width, height: max(raisedVideo.height, sheetLoweredTop - safe.top - 8))
+        let fullVideo: CGRect = immersive ? CGRect(origin: .zero, size: size) : Self.blend(raisedVideo, loweredVideo, lowered)
         let barWidth = min(size.width - 42, VideoMiniPlayer.maximumWidth)
         let tabsAtBottom = ReadingQueueAccessory.tabsAtBottom(horizontalSizeClass)
         let bar = CGRect(x: (size.width - barWidth) / 2,
@@ -72,9 +86,8 @@ struct VideoPlayerOverlay: View {
         return ZStack(alignment: .topLeading) {
             Color.black.opacity(Double(1 - progress)).allowsHitTesting(full)
             if !immersive {
-                VideoPlayerDetails(item: item)
-                    .frame(width: size.width, height: max(0, size.height - fullVideo.maxY))
-                    .offset(y: fullVideo.maxY + progress * size.height * 0.4)
+                detailsSheet(item, top: sheetTop, raisedTop: sheetRaisedTop, loweredTop: sheetLoweredTop, size: size)
+                    .offset(y: sheetTop + progress * size.height * 0.4)
                     .opacity(Double(max(0, 1 - progress * 2.2)))
                     .allowsHitTesting(full && progress == 0)
             }
@@ -101,6 +114,55 @@ struct VideoPlayerOverlay: View {
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .accessibilityIdentifier("video.player")
+    }
+
+    // MARK: The details sheet
+
+    /// The details as a sheet with a grabber (2026-11-30, owner): its header (grabber and title) moves it between raised and
+    /// lowered, as the chat's exercise panel moves: two heights, the nearer one after a flick, no middle. The picture's own
+    /// gestures are untouched (they are on the picture), and the details scroll on their own under the header.
+    private func detailsSheet(_ item: VideoItem, top: CGFloat, raisedTop: CGFloat, loweredTop: CGFloat, size: CGSize) -> some View {
+        let drag = DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .updating($sheetDrag) { value, state, _ in state = value.translation.height }
+            .onEnded { value in
+                let from = detailsRaised ? raisedTop : loweredTop
+                let target = from + value.predictedEndTranslation.height
+                withAnimation(reduceMotion ? nil : Self.spring) { detailsRaised = abs(target - raisedTop) <= abs(target - loweredTop) }
+            }
+        return VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                Capsule().fill(Color(uiColor: .tertiaryLabel)).frame(width: 36, height: 5).frame(maxWidth: .infinity).frame(height: 18)
+                    .accessibilityElement()
+                    .accessibilityLabel(L10n.text("video.details"))
+                    .accessibilityValue(L10n.text(detailsRaised ? "video.details.raised" : "video.details.lowered"))
+                    .accessibilityHint(L10n.text("video.details.hint"))
+                    .accessibilityAdjustableAction { direction in
+                        withAnimation(reduceMotion ? nil : Self.spring) {
+                            switch direction {
+                            case .increment: detailsRaised = true
+                            case .decrement: detailsRaised = false
+                            @unknown default: break
+                            }
+                        }
+                    }
+                    .accessibilityAction { withAnimation(reduceMotion ? nil : Self.spring) { detailsRaised.toggle() } }
+                    .accessibilityIdentifier("video.details.grabber")
+                VideoDetailsHeading(item: item, compact: !detailsRaised) {
+                    withAnimation(reduceMotion ? nil : Self.spring) { detailsRaised = true }
+                }
+                .padding(.horizontal, 16).padding(.bottom, 12)
+            }
+            .contentShape(Rectangle())
+            .gesture(drag)
+            VideoPlayerDetails(item: item)
+                .opacity(detailsRaised || sheetDrag != 0 ? 1 : 0)
+                .allowsHitTesting(detailsRaised)
+        }
+        .frame(width: size.width, height: max(0, size.height - top), alignment: .top)
+        // The raised surface of a sheet (lighter than the black around the picture), so its edge reads.
+        .background(Color(uiColor: .secondarySystemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("video.details")
     }
 
     private static func blend(_ from: CGRect, _ to: CGRect, _ amount: CGFloat) -> CGRect {
@@ -238,12 +300,47 @@ private struct VideoMiniProgress: View {
     }
 }
 
+/// The details sheet's header: the title (two lines, all of it on a tap; one line while the sheet is lowered) and the line of
+/// counts under it.
+struct VideoDetailsHeading: View {
+    let item: VideoItem
+    var compact = false
+    /// A tap on the lowered sheet's title raises it.
+    var raise: () -> Void = {}
+    @State private var expanded = false
+    private var playback: VideoPlayback { .shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(item.title).font(.title3.weight(.bold)).lineLimit(compact ? 1 : expanded ? nil : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { if compact { raise() } else { withAnimation(.snappy) { expanded.toggle() } } }
+                .accessibilityIdentifier("video.title")
+            Text(meta(playback.detail)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.horizontal, GalleryDetailInset.label)
+        .frame(maxWidth: 760, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .onChange(of: item.id) { _, _ in expanded = false }
+    }
+
+    private func meta(_ detail: VideoDetail?) -> String {
+        var parts: [String] = []
+        if let views = item.views { parts.append(VideoText.views(views)) }
+        if let rating = detail?.item.rating ?? item.rating { parts.append(L10n.text("%@%% liked", String(rating))) }
+        if let date = detail?.uploaded {
+            parts.append(date.formatted(.relative(presentation: .named).locale(Locale(identifier: L10n.language))))
+        } else if let added = item.added { parts.append(added) }
+        return parts.joined(separator: " · ")
+    }
+}
+
 /// Everything about the playing video, under the picture, laid out as Work Information lays out a
 /// work: what it is and who posted it, one row of actions, then a headed section for each kind of
 /// thing: its most-watched moments, who is in it, its categories and tags, and what plays next.
 struct VideoPlayerDetails: View {
     let item: VideoItem
-    @State private var expanded = false
     @State private var showsAllTags = false
     private var playback: VideoPlayback { .shared }
     private var store: VideoStore { .shared }
@@ -257,10 +354,10 @@ struct VideoPlayerDetails: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     VStack(alignment: .leading, spacing: 14) {
-                        heading(detail).id("top")
                         if let uploader = detail?.item.uploader ?? item.uploader { uploaderRow(uploader) }
                         actions
                     }
+                    .id("top")
                     if let detail {
                         if !playback.peaks.isEmpty || !detail.chapters.isEmpty { moments(detail) }
                         if !detail.performers.isEmpty {
@@ -281,12 +378,11 @@ struct VideoPlayerDetails: View {
                     }
                     upNext
                 }
-                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 28)
+                .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 28)
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(uiColor: .systemBackground))
-            .onChange(of: item.id) { _, _ in expanded = false; showsAllTags = false; reader.scrollTo("top", anchor: .top) }
+            .onChange(of: item.id) { _, _ in showsAllTags = false; reader.scrollTo("top", anchor: .top) }
         }
     }
 
@@ -296,26 +392,6 @@ struct VideoPlayerDetails: View {
             Text(L10n.text(title)).font(.headline).padding(.leading, GalleryDetailInset.label).accessibilityAddTraits(.isHeader)
             content()
         }
-    }
-
-    private func heading(_ detail: VideoDetail?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(item.title).font(.title3.weight(.bold)).lineLimit(expanded ? nil : 2)
-                .onTapGesture { withAnimation(.snappy) { expanded.toggle() } }
-                .accessibilityIdentifier("video.title")
-            Text(meta(detail)).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, GalleryDetailInset.label)
-    }
-
-    private func meta(_ detail: VideoDetail?) -> String {
-        var parts: [String] = []
-        if let views = item.views { parts.append(VideoText.views(views)) }
-        if let rating = detail?.item.rating ?? item.rating { parts.append(L10n.text("%@%% liked", String(rating))) }
-        if let date = detail?.uploaded {
-            parts.append(date.formatted(.relative(presentation: .named).locale(Locale(identifier: L10n.language))))
-        } else if let added = item.added { parts.append(added) }
-        return parts.joined(separator: " · ")
     }
 
     private func uploaderRow(_ person: VideoPerson) -> some View {
@@ -347,24 +423,23 @@ struct VideoPlayerDetails: View {
         .padding(.horizontal, GalleryDetailInset.label)
     }
 
-    /// Saving is the one thing most people do here; sharing sits beside it. Speed, quality and the rest are the picture's own menu.
+    /// Saving is the one thing most people do here; keeping the file sits beside it, as tall. Sharing, speed, quality and the
+    /// rest are the picture's own menu.
     private var actions: some View {
         let saved = store.isSaved(item)
         return HStack(spacing: 10) {
             Button { VideoActions.toggleSaved(item) } label: {
                 Label(L10n.text(saved ? "video.saved" : "Save"), systemImage: saved ? "bookmark.fill" : "bookmark")
-                    .font(.headline).frame(maxWidth: .infinity)
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: actionHeight)
             }
             .contextMenu { Button(L10n.text("Save to Folder"), systemImage: "folder") { router.filing = item } }
             .accessibilityIdentifier("video.save")
-            VideoDownloadButton(item: item)
-            ShareLink(item: TubeParser.videoURL(key: item.key)) {
-                Image(systemName: "square.and.arrow.up").font(.headline)
-            }
-            .accessibilityLabel(L10n.text("Share"))
+            VideoDownloadButton(item: item, side: actionHeight)
         }
         .buttonStyle(.bordered).controlSize(.large)
     }
+    /// The inside height of the row's buttons, so Save and Download stand as tall as each other.
+    @ScaledMetric(relativeTo: .headline) private var actionHeight: CGFloat = 24
 
     /// The most-watched moments, or the ones the uploader named, each as a picture to jump to.
     private func moments(_ detail: VideoDetail) -> some View {
