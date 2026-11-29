@@ -207,7 +207,6 @@ private struct VideoEndCard: View {
         let counts = next != nil && VideoPreferences.autoplaysNext && !cancelled
         VStack(spacing: 14) {
             if let next {
-                Text(L10n.text("video.upNext")).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7)).textCase(.uppercase)
                 HStack(spacing: 12) {
                     Color.black.aspectRatio(16 / 9, contentMode: .fit).overlay { VideoThumbnail(item: next) }
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)).frame(width: 128)
@@ -220,9 +219,9 @@ private struct VideoEndCard: View {
             }
             HStack(spacing: 12) {
                 Button { playback.play() } label: {
-                    Label(L10n.text("video.replay"), systemImage: "arrow.counterclockwise").font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16).frame(height: 40).foregroundStyle(.white).background(.white.opacity(0.18), in: Capsule())
-                }.accessibilityIdentifier("video.replay")
+                    Image(systemName: "arrow.counterclockwise").font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40).foregroundStyle(.white).background(.white.opacity(0.18), in: Circle())
+                }.accessibilityLabel(L10n.text("video.replay")).accessibilityIdentifier("video.replay")
                 if next != nil {
                     Button { playback.playNext() } label: {
                         HStack(spacing: 8) {
@@ -308,7 +307,7 @@ struct VideoControls: View {
                 }
                 if let skipped { skipFlash(skipped.amount, size: size) }
                 if holding { speedPill }
-                if let resumeNotice { resumeToast(resumeNotice) }
+                if let resumeNotice, !playback.ended { resumeToast(resumeNotice) }
             }
         }
         .onChange(of: playback.isPlaying) { _, playing in playing ? scheduleHide() : show() }
@@ -467,8 +466,9 @@ struct VideoControls: View {
     private func chrome(_ size: CGSize) -> some View {
         ZStack {
             if visible {
-                LinearGradient(stops: [.init(color: .black.opacity(0.65), location: 0), .init(color: .clear, location: 0.3),
-                                       .init(color: .clear, location: 0.6), .init(color: .black.opacity(0.75), location: 1)],
+                // One even veil, so the three controls and the bar read on any picture.
+                LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0), .init(color: .black.opacity(0.28), location: 0.35),
+                                       .init(color: .black.opacity(0.28), location: 0.6), .init(color: .black.opacity(0.62), location: 1)],
                                startPoint: .top, endPoint: .bottom)
                     .allowsHitTesting(false)
                 VStack(spacing: 0) {
@@ -504,15 +504,6 @@ struct VideoControls: View {
                 }
             }
             Spacer(minLength: 8)
-            if !playback.peaks.isEmpty {
-                Button { playback.jumpToNextPeak(); show() } label: { icon("sparkles") }
-                    .accessibilityLabel(L10n.text("Jump to Most Replayed"))
-                    .accessibilityIdentifier("video.highlight")
-            }
-            if playback.canPictureInPicture {
-                Button { playback.togglePictureInPicture() } label: { icon("pip.enter") }
-                    .accessibilityLabel(L10n.text("Picture in Picture"))
-            }
             VideoRoutePicker().frame(width: 44, height: 44).accessibilityLabel(L10n.text("AirPlay"))
             VideoOptionsMenu { icon("ellipsis") }
                 .simultaneousGesture(TapGesture().onEnded { hideTask?.cancel() })
@@ -520,28 +511,24 @@ struct VideoControls: View {
         .padding(.horizontal, 6).padding(.top, 2)
     }
 
+    /// Three controls, no more: everything else is a gesture or the menu.
     private var transport: some View {
-        HStack(spacing: 30) {
-            Button { playback.playPrevious() } label: { icon("backward.end.fill", size: 20) }
-                .opacity(playback.trail.isEmpty ? 0 : 1).disabled(playback.trail.isEmpty)
-                .accessibilityLabel(L10n.text("Previous Video"))
-            Button { skip(-VideoPreferences.skipSeconds); show() } label: { icon("gobackward.\(VideoPreferences.skipSeconds)", size: 26) }
+        HStack(spacing: 44) {
+            Button { skip(-VideoPreferences.skipSeconds); show() } label: { icon("gobackward.\(VideoPreferences.skipSeconds)", size: 28) }
                 .accessibilityLabel(L10n.text("Skip Back"))
             Button { playback.togglePlay() } label: {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 34, weight: .bold)).foregroundStyle(.white)
+                    .font(.system(size: 38, weight: .bold)).foregroundStyle(.white)
                     .contentTransition(.symbolEffect(.replace.downUp))
-                    .frame(width: 72, height: 72).background(.black.opacity(0.35), in: Circle()).contentShape(Circle())
+                    .frame(width: 72, height: 72).contentShape(Circle())
             }
             .opacity(playback.phase == .loading ? 0 : 1)
             .accessibilityLabel(L10n.text(playback.isPlaying ? "Pause" : "video.play"))
             .accessibilityIdentifier("video.playPause")
-            Button { skip(VideoPreferences.skipSeconds); show() } label: { icon("goforward.\(VideoPreferences.skipSeconds)", size: 26) }
+            Button { skip(VideoPreferences.skipSeconds); show() } label: { icon("goforward.\(VideoPreferences.skipSeconds)", size: 28) }
                 .accessibilityLabel(L10n.text("Skip Forward"))
-            Button { playback.playNext() } label: { icon("forward.end.fill", size: 20) }
-                .opacity(playback.upNext == nil ? 0 : 1).disabled(playback.upNext == nil)
-                .accessibilityLabel(L10n.text("Next Video"))
         }
+        .shadow(color: .black.opacity(0.35), radius: 8)
         .buttonStyle(VideoPressStyle(scale: 0.88))
     }
 
@@ -549,11 +536,6 @@ struct VideoControls: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 VideoTimeLabel(scrub: scrub).padding(.leading, 8)
-                if playback.height > 0 {
-                    Text(verbatim: "\(playback.height)p").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 5).padding(.vertical, 2).background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
-                        .padding(.leading, 4)
-                }
                 if playback.rate != 1, !holding {
                     Text(String(format: "%g×", playback.rate)).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.black)
                         .padding(.horizontal, 5).padding(.vertical, 2).background(VideoStyle.accent, in: RoundedRectangle(cornerRadius: 4))
@@ -619,27 +601,52 @@ struct VideoOptionsMenu<Label: View>: View {
 
     var body: some View {
         Menu {
-            Menu {
-                Picker(L10n.text("Speed"), selection: Binding(get: { playback.rate }, set: { playback.rate = $0 })) {
-                    ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { Text($0 == 1 ? L10n.text("Normal") : String(format: "%g×", $0)).tag($0) }
-                }
-            } label: { SwiftUI.Label(L10n.text("Speed"), systemImage: "gauge.with.dots.needle.67percent") }
-            if !playback.heights.isEmpty {
+            Section {
                 Menu {
-                    Picker(L10n.text("Picture Quality"), selection: Binding(get: { VideoPreferences.quality }, set: { playback.setQuality($0) })) {
-                        Text(L10n.text("Automatic")).tag(0)
-                        ForEach(playback.heights, id: \.self) { Text(verbatim: "\($0)p").tag($0) }
+                    Picker(L10n.text("Speed"), selection: Binding(get: { playback.rate }, set: { playback.rate = $0 })) {
+                        ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { Text($0 == 1 ? L10n.text("Normal") : String(format: "%g×", $0)).tag($0) }
                     }
-                } label: { SwiftUI.Label(L10n.text("Picture Quality"), systemImage: "sparkles.tv") }
-            }
-            Toggle(isOn: Binding(get: { playback.loops }, set: { playback.loops = $0 })) { SwiftUI.Label(L10n.text("Repeat"), systemImage: "repeat") }
-            Toggle(isOn: Binding(get: { playback.fills }, set: { playback.fills = $0 })) { SwiftUI.Label(L10n.text("Fill Screen"), systemImage: "arrow.up.left.and.arrow.down.right") }
-            Menu {
-                Button(L10n.text("Off")) { playback.sleep(after: nil) }
-                ForEach([15, 30, 60], id: \.self) { minutes in
-                    Button(L10n.text("%@ minutes", String(minutes))) { playback.sleep(after: minutes) }
+                } label: { SwiftUI.Label(L10n.text("Speed"), systemImage: "gauge.with.dots.needle.67percent") }
+                if !playback.heights.isEmpty {
+                    Menu {
+                        Picker(L10n.text("Picture Quality"), selection: Binding(get: { VideoPreferences.quality }, set: { playback.setQuality($0) })) {
+                            Text(L10n.text("Automatic")).tag(0)
+                            ForEach(playback.heights, id: \.self) { Text(verbatim: "\($0)p").tag($0) }
+                        }
+                    } label: {
+                        SwiftUI.Label(playback.height > 0 ? L10n.text("Picture Quality") + " · \(playback.height)p" : L10n.text("Picture Quality"), systemImage: "sparkles.tv")
+                    }
                 }
-            } label: { SwiftUI.Label(L10n.text("Sleep Timer"), systemImage: playback.sleepsAt == nil ? "moon.zzz" : "moon.zzz.fill") }
+            }
+            Section {
+                if !playback.peaks.isEmpty {
+                    Button { playback.jumpToNextPeak() } label: { SwiftUI.Label(L10n.text("Jump to Most Replayed"), systemImage: "sparkles") }
+                }
+                if playback.upNext != nil {
+                    Button { playback.playNext() } label: { SwiftUI.Label(L10n.text("Next Video"), systemImage: "forward.end") }
+                }
+                if !playback.trail.isEmpty {
+                    Button { playback.playPrevious() } label: { SwiftUI.Label(L10n.text("Previous Video"), systemImage: "backward.end") }
+                }
+            }
+            Section {
+                Toggle(isOn: Binding(get: { VideoPreferences.autoplaysNext }, set: { VideoPreferences.autoplaysNext = $0 })) {
+                    SwiftUI.Label(L10n.text("Play the Next Video"), systemImage: "play.square.stack")
+                }
+                Toggle(isOn: Binding(get: { playback.loops }, set: { playback.loops = $0 })) { SwiftUI.Label(L10n.text("Repeat"), systemImage: "repeat") }
+                Toggle(isOn: Binding(get: { playback.fills }, set: { playback.fills = $0 })) { SwiftUI.Label(L10n.text("Fill Screen"), systemImage: "arrow.up.left.and.arrow.down.right") }
+            }
+            Section {
+                if playback.canPictureInPicture {
+                    Button { playback.togglePictureInPicture() } label: { SwiftUI.Label(L10n.text("Picture in Picture"), systemImage: "pip.enter") }
+                }
+                Menu {
+                    Button(L10n.text("Off")) { playback.sleep(after: nil) }
+                    ForEach([15, 30, 60], id: \.self) { minutes in
+                        Button(L10n.text("%@ minutes", String(minutes))) { playback.sleep(after: minutes) }
+                    }
+                } label: { SwiftUI.Label(L10n.text("Sleep Timer"), systemImage: playback.sleepsAt == nil ? "moon.zzz" : "moon.zzz.fill") }
+            }
         } label: { label() }
         .accessibilityLabel(L10n.text("Playback Options"))
         .accessibilityIdentifier("video.options")

@@ -126,6 +126,14 @@ struct VideoRootView: View {
             playback.source = source
             VideoPreviewer.shared.headers = source.playbackHeaders
             syncPreviews()
+            // A saved or watched video whose picture address has gone stale gets a fresh one from its page.
+            let source = source, store = VideoStore.shared
+            Task {
+                await VideoThumbnailCache.shared.setRefresh { item in
+                    guard await store.holds(item) else { return nil }
+                    return try? await source.detail(key: item.key).item.thumbnailURL
+                }
+            }
         }
         .onChange(of: router.wantsExplore) { _, wants in
             guard wants else { return }

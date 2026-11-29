@@ -226,39 +226,63 @@ private struct VideoMiniProgress: View {
     }
 }
 
-/// Everything about the playing video, under the picture: what it is, what can be done with it,
-/// its most-watched moments, who is in it, and what to watch after.
+/// Everything about the playing video, under the picture, laid out as Work Information lays out a
+/// work: what it is and who posted it, one row of actions, then a headed section for each kind of
+/// thing: its most-watched moments, who is in it, its categories and tags, and what plays next.
 struct VideoPlayerDetails: View {
     let item: VideoItem
     @State private var expanded = false
-    @State private var autoplays = VideoPreferences.autoplaysNext
+    @State private var showsAllTags = false
     private var playback: VideoPlayback { .shared }
     private var store: VideoStore { .shared }
     private var router: VideoRouter { .shared }
+    /// A long list of tags shows this many until asked for the rest.
+    private static let foldedTags = 12
 
     var body: some View {
         let detail = playback.detail
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    heading(detail).id("top")
-                    actions
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        heading(detail).id("top")
+                        if let uploader = detail?.item.uploader ?? item.uploader { uploaderRow(uploader) }
+                        actions
+                    }
                     if let detail {
                         if !playback.peaks.isEmpty || !detail.chapters.isEmpty { moments(detail) }
-                        if let uploader = detail.item.uploader { uploaderRow(uploader) }
-                        if !detail.performers.isEmpty { performers(detail.performers) }
-                        if !detail.categories.isEmpty || !detail.tags.isEmpty { topics(detail) }
+                        if !detail.performers.isEmpty {
+                            section("video.cast") {
+                                VideoFlow(spacing: 6) { ForEach(detail.performers) { person in pill(person.name, color: .accentColor) { router.open(person) } } }
+                            }
+                        }
+                        if !detail.categories.isEmpty {
+                            section("Categories") {
+                                VideoFlow(spacing: 6) {
+                                    ForEach(detail.categories) { topic(VideoTopic(kind: .category, name: $0.name, ref: $0.id), category: $0) }
+                                }
+                            }
+                        }
+                        if !detail.tags.isEmpty { tags(detail.tags) }
                     } else if playback.phase == .loading {
                         placeholder
                     }
                     upNext
                 }
-                .padding(.vertical, 14)
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 28)
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemBackground))
-            .onChange(of: item.id) { _, _ in expanded = false; reader.scrollTo("top", anchor: .top) }
+            .onChange(of: item.id) { _, _ in expanded = false; showsAllTags = false; reader.scrollTo("top", anchor: .top) }
+        }
+    }
+
+    /// A headed group, as Work Information heads its own.
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.text(title)).font(.headline).padding(.leading, GalleryDetailInset.label).accessibilityAddTraits(.isHeader)
+            content()
         }
     }
 
@@ -267,9 +291,9 @@ struct VideoPlayerDetails: View {
             Text(item.title).font(.title3.weight(.bold)).lineLimit(expanded ? nil : 2)
                 .onTapGesture { withAnimation(.snappy) { expanded.toggle() } }
                 .accessibilityIdentifier("video.title")
-            Text(meta(detail)).font(.footnote).foregroundStyle(.secondary)
+            Text(meta(detail)).font(.subheadline).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, GalleryDetailInset.label)
     }
 
     private func meta(_ detail: VideoDetail?) -> String {
@@ -282,182 +306,151 @@ struct VideoPlayerDetails: View {
         return parts.joined(separator: " · ")
     }
 
-    private func pill(_ title: String, symbol: String, active: Bool = false) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+    private func uploaderRow(_ person: VideoPerson) -> some View {
+        let following = store.isFollowing(person)
+        return HStack(spacing: 10) {
+            Button { router.open(person) } label: {
+                HStack(spacing: 10) {
+                    VideoAvatar(person: person, size: 36)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(person.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                            if person.verified { Image(systemName: "checkmark.seal.fill").font(.caption).foregroundStyle(.blue) }
+                        }
+                        Text(person.subscribers.map { L10n.text("%@ subscribers", $0) } ?? VideoText.title(person.kind))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("video.uploader")
+            Button { store.toggleFollow(person) } label: {
+                Text(L10n.text(following ? "Following" : "Follow")).font(.subheadline.weight(.semibold))
+            }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(following ? .secondary : .accentColor)
+            .sensoryFeedback(.selection, trigger: following)
+            .accessibilityIdentifier("video.follow")
         }
-        .padding(.horizontal, 14).frame(height: 38)
-        .foregroundStyle(active ? Color.black : .primary)
-        .background(active ? AnyShapeStyle(VideoStyle.accent) : AnyShapeStyle(Color(uiColor: .secondarySystemFill)), in: Capsule())
-        .contentShape(Capsule())
+        .padding(.horizontal, GalleryDetailInset.label)
     }
 
+    /// Saving is the one thing most people do here; sharing sits beside it. Speed, quality and the rest are the picture's own menu.
     private var actions: some View {
         let saved = store.isSaved(item)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button { VideoActions.toggleSaved(item) } label: { pill(L10n.text(saved ? "video.saved" : "Save"), symbol: saved ? "bookmark.fill" : "bookmark", active: saved) }
-                    .accessibilityIdentifier("video.save")
-                Button { router.filing = item } label: { pill(store.folders.first { $0.id == store.folderID(of: item) }?.name ?? L10n.text("Folder"), symbol: "folder") }
-                    .accessibilityIdentifier("video.folder")
-                ShareLink(item: TubeSiteParser.videoURL(key: item.key)) { pill(L10n.text("Share"), symbol: "square.and.arrow.up") }
-                VideoOptionsMenu { pill(playback.rate == 1 ? L10n.text("Speed") : String(format: "%g×", playback.rate), symbol: "gauge.with.dots.needle.67percent", active: playback.rate != 1) }
-                Button { playback.loops.toggle() } label: { pill(L10n.text("Repeat"), symbol: "repeat", active: playback.loops) }
+        return HStack(spacing: 10) {
+            Button { VideoActions.toggleSaved(item) } label: {
+                Label(L10n.text(saved ? "video.saved" : "Save"), systemImage: saved ? "bookmark.fill" : "bookmark")
+                    .font(.headline).frame(maxWidth: .infinity)
             }
-            .buttonStyle(VideoPressStyle())
-            .padding(.horizontal, 16)
+            .contextMenu { Button(L10n.text("Save to Folder"), systemImage: "folder") { router.filing = item } }
+            .accessibilityIdentifier("video.save")
+            ShareLink(item: TubeSiteParser.videoURL(key: item.key)) {
+                Image(systemName: "square.and.arrow.up").font(.headline)
+            }
+            .accessibilityLabel(L10n.text("Share"))
         }
+        .buttonStyle(.bordered).controlSize(.large)
     }
 
-    /// The most-watched moments, and the ones the uploader named, each as a picture to jump to.
+    /// The most-watched moments, or the ones the uploader named, each as a picture to jump to.
     private func moments(_ detail: VideoDetail) -> some View {
         let chapters = detail.chapters
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: chapters.isEmpty ? "sparkles" : "list.bullet.indent").font(.footnote.weight(.bold)).foregroundStyle(VideoStyle.accent)
-                Text(L10n.text(chapters.isEmpty ? "Most Replayed" : "Moments")).font(.headline)
-            }.padding(.horizontal, 16)
+        return section(chapters.isEmpty ? "Most Replayed" : "Moments") {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 10) {
                     if chapters.isEmpty {
-                        ForEach(playback.peaks, id: \.self) { peak in
-                            VideoMomentTile(seconds: max(0, peak - 3), title: nil)
-                        }
+                        ForEach(playback.peaks, id: \.self) { VideoMomentTile(seconds: max(0, $0 - 3), title: nil) }
                     } else {
                         ForEach(chapters) { VideoMomentTile(seconds: Double($0.start), title: $0.title) }
                     }
                 }.padding(.horizontal, 16)
             }
+            .padding(.horizontal, -16)
         }
     }
 
-    private func uploaderRow(_ person: VideoPerson) -> some View {
-        let following = store.isFollowing(person)
-        return HStack(spacing: 12) {
-            Button { router.open(person) } label: {
-                HStack(spacing: 12) {
-                    VideoAvatar(person: person, size: 44)
-                    VStack(alignment: .leading, spacing: 2) {
+    private func tags(_ all: [String]) -> some View {
+        let fold = ArtworkTagFold(count: all.count, limit: Self.foldedTags)
+        return section("Tags") {
+            VideoFlow(spacing: 6) {
+                ForEach(showsAllTags || !fold.folds ? all : Array(all.prefix(fold.shown)), id: \.self) { tag in
+                    topic(VideoTopic(kind: .tag, name: tag), category: nil)
+                }
+                if fold.folds {
+                    Button { withAnimation(.snappy) { showsAllTags.toggle() } } label: {
                         HStack(spacing: 4) {
-                            Text(person.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                            if person.verified { Image(systemName: "checkmark.seal.fill").font(.caption).foregroundStyle(.blue) }
+                            Text(showsAllTags ? L10n.text("Show Less") : L10n.text("Show %@ More", String(fold.hidden)))
+                            Image(systemName: showsAllTags ? "chevron.up" : "chevron.down").font(.caption.weight(.semibold))
                         }
-                        Text([person.subscribers.map { L10n.text("%@ subscribers", $0) }, person.videoCount.map { L10n.text("%@ videos", $0) }]
-                            .compactMap { $0 }.joined(separator: " · ").ifEmpty(VideoText.title(person.kind)))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .foregroundStyle(.secondary).modifier(ArtworkTagPill(color: .secondary))
                     }
+                    .buttonStyle(.plain)
                 }
             }
-            .buttonStyle(VideoPressStyle(scale: 0.98))
-            .accessibilityIdentifier("video.uploader")
-            Spacer(minLength: 0)
-            Button { store.toggleFollow(person) } label: {
-                Label(L10n.text(following ? "Following" : "Follow"), systemImage: following ? "checkmark" : "plus").font(.subheadline.weight(.semibold))
-            }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(following ? .secondary : .accentColor)
-            .sensoryFeedback(.selection, trigger: following)
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private func performers(_ people: [VideoPerson]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(people) { person in
-                    Button { router.open(person) } label: {
-                        HStack(spacing: 8) {
-                            VideoAvatar(person: person, size: 28)
-                            Text(person.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                        }
-                        .padding(.leading, 5).padding(.trailing, 13).frame(height: 38)
-                        .background(Color(uiColor: .secondarySystemFill), in: Capsule())
-                    }
-                }
-            }
-            .buttonStyle(VideoPressStyle())
-            .padding(.horizontal, 16)
         }
     }
 
-    /// Categories and tags as Work Information draws tags: a tap lists them, a hold keeps one in the Tags tab.
-    private func topics(_ detail: VideoDetail) -> some View {
-        VideoFlow(spacing: 8) {
-            ForEach(detail.categories) { category in
-                topic(VideoTopic(kind: .category, name: category.name, ref: category.id), color: .accentColor) { router.open(category) }
-            }
-            ForEach(detail.tags.prefix(expanded ? 60 : 10), id: \.self) { tag in
-                topic(VideoTopic(kind: .tag, name: tag), color: .secondary) { router.search(tag) }
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-
-    private func topic(_ topic: VideoTopic, color: Color, open: @escaping () -> Void) -> some View {
-        let saved = store.isSaved(topic)
-        return Button(action: open) {
+    private func pill(_ title: String, color: Color, saved: Bool = false, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
             HStack(spacing: 4) {
                 if saved { SavedTagStar(font: .caption) }
-                Text(topic.name)
+                Text(title)
             }
-            .foregroundStyle(color == .secondary ? Color.primary : color)
-            .modifier(ArtworkTagPill(color: color == .secondary ? .gray : color))
+            .foregroundStyle(color).modifier(ArtworkTagPill(color: color))
             .modifier(SavedTagResponse(saved: saved))
         }
         .buttonStyle(.plain)
+    }
+
+    /// A category or a tag as Work Information draws a tag: a tap lists it, a hold keeps it in the Tags tab.
+    private func topic(_ topic: VideoTopic, category: VideoCategory?) -> some View {
+        let saved = store.isSaved(topic)
+        return pill(topic.name, color: category == nil ? .primary : .accentColor, saved: saved) {
+            if let category { router.open(category) } else { router.search(topic.name) }
+        }
         .contextMenu { ArtworkTagMenu(copy: topic.name, saved: saved, save: { store.toggle(topic) }) }
         .accessibilityAction(named: L10n.text(saved ? "Remove Saved Tag" : "Save Tag")) { store.toggle(topic) }
     }
 
     private var placeholder: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Circle().fill(Color(uiColor: .secondarySystemFill)).frame(width: 44, height: 44)
-                RoundedRectangle(cornerRadius: 5).fill(Color(uiColor: .secondarySystemFill)).frame(width: 160, height: 14)
-            }
-            RoundedRectangle(cornerRadius: 5).fill(Color(uiColor: .tertiarySystemFill)).frame(height: 32)
+            RoundedRectangle(cornerRadius: 5).fill(Color(uiColor: .secondarySystemFill)).frame(width: 120, height: 16)
+            RoundedRectangle(cornerRadius: 18).fill(Color(uiColor: .tertiarySystemFill)).frame(height: 36)
         }
-        .padding(.horizontal, 16).videoShimmer()
+        .videoShimmer()
     }
 
-    private var upNext: some View {
+    @ViewBuilder private var upNext: some View {
         let queue = store.queue.filter { $0.id != item.id }
         let related = playback.related
-        return VStack(alignment: .leading, spacing: 4) {
-            if !queue.isEmpty || !related.isEmpty {
+        if !queue.isEmpty || !related.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(L10n.text("video.upNext")).font(.headline)
+                    Text(L10n.text("video.upNext")).font(.headline).padding(.leading, GalleryDetailInset.label).accessibilityAddTraits(.isHeader)
+                    Spacer()
                     if !queue.isEmpty {
                         // The whole list, to reorder or clear.
                         Button { router.showsQueue = true } label: {
                             HStack(spacing: 3) {
-                                Text(String(queue.count)).monospacedDigit()
+                                Text(L10n.text("video.upNextCount", String(queue.count)))
                                 Image(systemName: "chevron.right").font(.caption2.weight(.bold))
-                            }.font(.subheadline.weight(.semibold)).padding(.horizontal, 10).frame(height: 30)
-                                .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                            }.font(.subheadline.weight(.medium))
                         }
-                        .buttonStyle(VideoPressStyle())
-                        .accessibilityLabel(L10n.text("video.upNext"))
                         .accessibilityIdentifier("video.details.queue")
                     }
-                    Spacer()
-                    Toggle(L10n.text("Autoplay"), isOn: $autoplays).font(.footnote).foregroundStyle(.secondary)
-                        .toggleStyle(.switch).controlSize(.mini).fixedSize().tint(VideoStyle.accent)
-                        .onChange(of: autoplays) { _, value in VideoPreferences.autoplaysNext = value }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 6)
+                ForEach(queue) { row($0, queued: true) }
+                ForEach(related) { row($0, queued: false) }
             }
-            ForEach(queue) { queued in row(queued, queued: true) }
-            ForEach(related) { row($0, queued: false) }
         }
     }
 
     private func row(_ listed: VideoItem, queued: Bool) -> some View {
         Button { playback.open(listed) } label: {
             VideoRow(item: listed, subtitle: queued ? [L10n.text("In Up Next"), listed.uploader?.name].compactMap { $0 }.joined(separator: " · ") : nil)
-                .padding(.horizontal, 16).padding(.vertical, 7)
         }
-        .buttonStyle(VideoPressStyle(scale: 0.98))
+        .buttonStyle(.plain)
         .contextMenu { VideoItemMenu(item: listed, openUploader: { router.open($0) }) }
         .accessibilityIdentifier("video.related.\(listed.key)")
     }

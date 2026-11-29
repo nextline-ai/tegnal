@@ -66,6 +66,9 @@ struct BooruBackup: Codable, Sendable {
     /// The AI lab's records (`lab_records`); `at` is seconds since 1970. Optional so older backups still read.
     struct Lab: Codable, Sendable { var key: String; var value: Int; var text: String?; var at: Double }
     var lab: [Lab]?
+    /// Video mode's library, each table's rows as sync carries them (see `VideoStore.exportBackup`).
+    /// Optional so older backups still read; rows this version cannot hold are passed over on restore.
+    var video: [String: [[String: SyncValue]]]?
 
     static func read(_ url: URL) throws -> Self {
         let access = url.startAccessingSecurityScopedResource()
@@ -153,10 +156,12 @@ extension BooruStore {
             var stats: [String: Int] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT name, value FROM study_stats") { stats[row["name"]] = row["value"] }
             let lab = try Row.fetchAll(db, sql: "SELECT key, value, text, at FROM lab_records ORDER BY key").map { BooruBackup.Lab(key: $0["key"], value: $0["value"], text: $0["text"], at: $0["at"]) }
-            return BooruBackup(servers: servers, folders: folders, favorites: favorites, history: history, savedTags: tags, blacklist: blacklist, selectedServerIDs: selectedServerIDs, folderRules: try Self.fetchFolderRules(db).filter { rule in folders.contains { $0.id == rule.folder } },
+            var backup = BooruBackup(servers: servers, folders: folders, favorites: favorites, history: history, savedTags: tags, blacklist: blacklist, selectedServerIDs: selectedServerIDs, folderRules: try Self.fetchFolderRules(db).filter { rule in folders.contains { $0.id == rule.folder } },
                                study: learned.isEmpty && days.isEmpty && lessons.isEmpty && awards.isEmpty && stats.isEmpty ? nil
                                 : .init(progress: learned, days: days, lessons: lessons, awards: awards, stats: stats),
                                lab: lab.isEmpty ? nil : lab)
+            backup.video = try VideoStore.exportBackup(db)
+            return backup
         }
     }
 
@@ -255,6 +260,7 @@ extension BooruStore {
                 ON CONFLICT(key) DO UPDATE SET value = MAX(value, excluded.value), at = MIN(at, excluded.at), text = COALESCE(excluded.text, text)
                 """, arguments: [value.key, value.value, value.text, value.at])
         }
+        if let video = backup.video { try VideoStore.restoreBackup(video, db: db) }
         // Folders of an older backup go where their images are when each server keeps its own folders,
         // and stay shared otherwise; every image goes to a folder that may hold it.
         let split = try String.fetchOne(db, sql: "SELECT value FROM settings WHERE key = ?", arguments: [BooruFolderStyle.key]) == BooruFolderStyle.byServer.rawValue
