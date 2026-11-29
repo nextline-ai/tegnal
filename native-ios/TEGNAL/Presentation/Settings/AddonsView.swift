@@ -213,6 +213,7 @@ private struct AddonRow: View {
                     Text(item.addon.title).font(.headline).foregroundStyle(item.enabled ? .primary : .secondary)
                     if item.official { AddonOfficialBadge() }
                 }
+                AddonScopeBadge(scope: LabGoodsScope(item.addon.mode))
                 Text(item.addon.contents.kinds.map(\.title).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
@@ -454,6 +455,22 @@ struct AddonGradeBadge: View {
     }
 }
 
+/// Which mode an add-on works in, as a small badge on its row ("Image Mode only"), so an add-on is never taken for another mode's.
+struct AddonScopeBadge: View {
+    let scope: LabGoodsScope
+    var body: some View {
+        Label(L10n.text("addon.scope." + scope.rawValue), systemImage: scope.symbol)
+            .labelStyle(.titleAndIcon)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Capsule().fill(Color.secondary.opacity(0.15)))
+            .foregroundStyle(.secondary)
+            .fixedSize()
+            .accessibilityLabel(scope.note)
+            .accessibilityIdentifier("addons.scope." + scope.rawValue)
+    }
+}
+
 private struct AddonListingRow: View {
     let listing: AddonListing
     let state: AddonListingState
@@ -469,10 +486,14 @@ private struct AddonListingRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(listing.title).font(.headline).fixedSize()
                         AddonGradeBadge(grade: listing.addonGrade)
+                        AddonScopeBadge(scope: listing.goodsScope)
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(listing.title).font(.headline).fixedSize(horizontal: false, vertical: true)
-                        AddonGradeBadge(grade: listing.addonGrade)
+                        HStack(spacing: 6) {
+                            AddonGradeBadge(grade: listing.addonGrade)
+                            AddonScopeBadge(scope: listing.goodsScope)
+                        }
                     }
                 }
                 Text(L10n.text("By %@ · Version %@", listing.author, listing.version)).font(.caption).foregroundStyle(.secondary)

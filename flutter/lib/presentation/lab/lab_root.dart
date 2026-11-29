@@ -34,6 +34,7 @@ import 'creator_view.dart';
 import 'lab_kit.dart';
 import 'lab_pages.dart';
 import 'lab_shop_views.dart';
+import 'member_badge_view.dart';
 
 // AI 실험실: what learning mode opens on. Ported from `LabRoot.swift`.
 
@@ -1340,8 +1341,10 @@ class _LabCoursesViewState extends State<LabCoursesView> {
                 textAlign: TextAlign.center,
                 style: LabFont.text(13, color: labSecondary(context)),
               ),
-              // Who made the courses, at their foot.
+              // Since when this person has been with TEGNAL, beside who makes it.
               const SizedBox(height: 24),
+              const MemberBadgeCard(),
+              // Who made the courses, at their foot.
               const CreatorButton(),
             ],
           ),

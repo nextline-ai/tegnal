@@ -169,13 +169,19 @@ final class LabTests: XCTestCase {
         // A bought course pays back several times its price.
         XCTAssertGreaterThanOrEqual(tagPayout, 4 * course2D, "2D AI 배우기 pays back \(tagPayout) for \(course2D)")
         // Everything that lasts costs 50–70% of what all courses pay; the rest is left for tickets.
-        let share = Double(shop.permanentTotal) / Double(labPayout + tagPayout)
+        // The app icons the app carries are on sale whatever the list says, so they count too.
+        let sold = shop.withAppIcons()
+        let share = Double(sold.permanentTotal) / Double(labPayout + tagPayout)
         XCTAssertTrue((0.5...0.7).contains(share), "What lasts costs \(Int(share * 100))% of all courses")
-        XCTAssertLessThan(labPayout, shop.permanentTotal, "The free course alone does not buy everything")
+        XCTAssertLessThan(labPayout, sold.permanentTotal, "The free course alone does not buy everything")
         // What the app sells offline costs what the published list asks.
         for item in LabShop.builtIn.items {
             XCTAssertEqual(item.price, shop.item(item.id)?.price, "\(item.id): the app's offline price matches docs/live/shop.json")
             XCTAssertTrue(item.supported, item.id)
+        }
+        // An icon the published list names is priced as the app prices it.
+        for icon in LabAppIcon.allCases {
+            if let listed = shop.item(icon.item) { XCTAssertEqual(listed.price, LabAppIcon.price, icon.item) }
         }
     }
 
@@ -340,7 +346,7 @@ final class LabTests: XCTestCase {
         let key = P256.Signing.PrivateKey()
         let store = LabStore(course: .bundled, shop: nil, diagnosis: .bundled, records: LabMemoryRecords(), edition: nil)
         XCTAssertEqual(store.shopState, .loading)
-        XCTAssertEqual(store.shop.items.map(\.id), ["course.tags", "feature.prompt-analyzer"], "Before the list is read, only the goods the app carries")
+        XCTAssertEqual(store.shop.items.map(\.id), ["course.tags", "feature.prompt-analyzer"] + LabAppIcon.allCases.map(\.item), "Before the list is read, only the goods the app carries")
         let file = try signed(Self.fixtureShop, key: key)
         var market = AddonMarket(base: AddonMarket.liveBase, publicKey: key.publicKey)
         market.fetch = { _, _ in file }
@@ -355,7 +361,7 @@ final class LabTests: XCTestCase {
         market.fetch = { _, _ in newer }
         await store.refreshShop(market: market)
         XCTAssertEqual(store.shopState, .newer)
-        XCTAssertEqual(store.shop.items.map(\.id), LabShop.builtIn.items.map(\.id), "An old list is not sold from once a newer one is out; the app's own goods are")
+        XCTAssertEqual(store.shop.items.map(\.id), LabShop.builtIn.withAppIcons().items.map(\.id), "An old list is not sold from once a newer one is out; the app's own goods are")
     }
 
     /// Goods of a kind, a version or a feature this app does not know are shown, and ask for an update instead of a price.
@@ -943,5 +949,146 @@ final class LabTests: XCTestCase {
         XCTAssertTrue(LabSheetAlerts.news(later, known: bundled.date), "A later edition is news")
         XCTAssertFalse(LabSheetAlerts.news(correction, known: bundled.date), "A same-day correction is not")
         XCTAssertFalse(LabSheetAlerts.news(bundled, known: "2099-01-01"), "Nor is anything older than what was told")
+    }
+
+    // MARK: - Shop goods: where they work, the ceremony, app icons, member since
+
+    /// Every good says where it works: its `scope` when the list gives one, else its kind (the prompt analyzer: image mode).
+    func testGoodsSayWhereTheyWork() throws {
+        let analyzer = try XCTUnwrap(LabShop.builtIn.item(LabFeature.promptAnalyzer.item))
+        XCTAssertEqual(analyzer.goodsScope, .images, "The prompt analyzer is for image mode only")
+        XCTAssertEqual(LabShop.builtIn.item(LabStore.tagCourse)?.goodsScope, .learning)
+        let list = try LabShop.decode(Data("""
+            {"format": "tegnal-lab-shop", "schemaVersion": 1, "currency": "보석", "sections": [{"title": "x", "items": [
+              {"id": "addon.a", "kind": "addon", "name": "A", "price": 400, "soon": true},
+              {"id": "addon.b", "kind": "addon", "name": "B", "price": 400, "scope": "comics", "soon": true},
+              {"id": "home.a", "kind": "home", "name": "H", "price": 800, "soon": true},
+              {"id": "tickets.a", "kind": "ticket", "name": "T", "price": 100, "count": 10},
+              {"id": "bot.a", "kind": "chatbot", "name": "C", "price": 100, "bot": "coach"},
+              {"id": "later.a", "kind": "hologram", "name": "L", "price": 100},
+              {"id": "later.b", "kind": "hologram", "name": "L", "price": 100, "scope": "video"}
+            ]}]}
+            """.utf8))
+        XCTAssertEqual(list.item("addon.a")?.goodsScope, .viewing, "An add-on not yet on sale works in viewing mode")
+        XCTAssertEqual(list.item("addon.b")?.goodsScope, .comics)
+        XCTAssertEqual(list.item("home.a")?.goodsScope, .app)
+        XCTAssertEqual(list.item("tickets.a")?.goodsScope, .learning)
+        XCTAssertEqual(list.item("bot.a")?.goodsScope, .images, "The chatbots live in image mode's settings")
+        XCTAssertNil(list.item("later.a")?.goodsScope, "An unknown kind with no scope has no label")
+        XCTAssertEqual(list.item("later.b")?.goodsScope, .video, "An unknown kind still shows the scope the list gives")
+        for scope in LabGoodsScope.allCases {
+            XCTAssertNotEqual(scope.title, "lab.scope." + scope.rawValue)
+            XCTAssertNotEqual(scope.note, "lab.scope." + scope.rawValue + ".note")
+        }
+    }
+
+    /// The app icons the app carries are on sale with any list, offline too; a list that names one wins for that item.
+    func testAppIconsAreSoldWhateverListIsRead() throws {
+        let offline = LabStore(course: .bundled, shop: nil, diagnosis: .bundled, records: LabMemoryRecords(), edition: nil)
+        for icon in LabAppIcon.allCases {
+            let item = try XCTUnwrap(offline.shop.item(icon.item), icon.rawValue)
+            XCTAssertTrue(item.supported)
+            XCTAssertEqual(item.price, LabAppIcon.price)
+            XCTAssertEqual(item.goodsScope, .app)
+            XCTAssertFalse(item.isRepeat)
+            XCTAssertEqual(item.appIcon, icon)
+        }
+        let named = try LabShop.decode(Data("""
+            {"format": "tegnal-lab-shop", "schemaVersion": 1, "currency": "보석", "sections": [{"title": "x", "items": [
+              {"id": "icon.gold", "kind": "icon", "icon": "gold", "name": "Gold", "price": 300},
+              {"id": "icon.aurora", "kind": "icon", "icon": "aurora", "name": "Aurora", "price": 100}
+            ]}]}
+            """.utf8)).withAppIcons()
+        XCTAssertEqual(named.item("icon.gold")?.price, 300, "The list's own item wins")
+        XCTAssertEqual(named.items.filter { $0.id == "icon.gold" }.count, 1)
+        XCTAssertNotNil(named.item("icon.midnight"), "The others are added")
+        XCTAssertEqual(named.item("icon.aurora")?.supported, false, "An icon this app does not carry asks for an update")
+        XCTAssertEqual(named.withAppIcons().items.count, named.items.count, "Adding twice adds nothing")
+        // Bought like any permanent good, and kept in the records that sync.
+        let records = LabMemoryRecords()
+        let store = LabStore(course: .bundled, shop: nil, diagnosis: .bundled, records: records, edition: nil)
+        for episode in course.episodes.prefix(1) { store.engrave(episode, failsHung: 0) }
+        let midnight = try XCTUnwrap(store.shop.item(LabAppIcon.midnight.item))
+        XCTAssertEqual(store.buy(midnight), .bought)
+        XCTAssertEqual(store.buy(midnight), .owned)
+        XCTAssertTrue(LabStore(course: .bundled, shop: nil, diagnosis: .bundled, records: records, edition: nil).owns(midnight.id),
+                      "Owning an icon is a purchase record, so it syncs and is backed up like other purchases")
+        XCTAssertEqual(LabAppIcon.gold.alternateName, "AppIcon-Gold")
+        let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any]
+        let alternates = icons?["CFBundleAlternateIcons"] as? [String: Any] ?? [:]
+        for icon in LabAppIcon.allCases { XCTAssertNotNil(alternates[icon.alternateName], "\(icon.alternateName) is in the app") }
+    }
+
+    /// The ceremony takes at least its minimum however fast the work is, as long as the work when that is longer, and
+    /// spends 보석 only after the work succeeded.
+    func testObtainingTakesItsTimeAndChargesOnlyOnceTheWorkIsDone() async throws {
+        let store = LabStore(course: .bundled, shop: nil, diagnosis: .bundled, records: LabMemoryRecords(), edition: nil)
+        for episode in course.episodes.prefix(4) { store.engrave(episode, failsHung: 0) }
+        let clock = ContinuousClock()
+        let icon = try XCTUnwrap(store.shop.item(LabAppIcon.violet.item))
+        var start = clock.now
+        let bought = try await store.obtain(icon, minimum: .milliseconds(300)) { _ in }
+        XCTAssertEqual(bought, .bought)
+        XCTAssertGreaterThanOrEqual(clock.now - start, .milliseconds(300), "A purchase with nothing to fetch still takes the minimum")
+        start = clock.now
+        let value = try await LabObtain.run(minimum: .milliseconds(50)) { try await Task.sleep(for: .milliseconds(400)); return 7 }
+        XCTAssertEqual(value, 7)
+        XCTAssertGreaterThanOrEqual(clock.now - start, .milliseconds(400), "Longer work is waited for")
+        XCTAssertLessThan(clock.now - start, .milliseconds(1400))
+        // A failure spends nothing and owns nothing.
+        struct Offline: Error {}
+        let balance = store.balance
+        let gold = try XCTUnwrap(store.shop.item(LabAppIcon.gold.item))
+        start = clock.now
+        do {
+            _ = try await store.obtain(gold, minimum: .seconds(5)) { _ in throw Offline() }
+            XCTFail("The failure is thrown")
+        } catch is Offline {}
+        XCTAssertLessThan(clock.now - start, .seconds(2), "A failure is shown as soon as it happens")
+        XCTAssertEqual(store.balance, balance, "No 보석 were spent")
+        XCTAssertFalse(store.owns(gold.id))
+        // Something that cannot be bought fetches nothing.
+        var fetched = false
+        let again = try await store.obtain(icon, minimum: .zero) { _ in fetched = true }
+        XCTAssertEqual(again, .owned)
+        XCTAssertFalse(fetched)
+    }
+
+    /// The start date is the earliest believable evidence; it is kept in the records, only ever moves earlier, syncs as a
+    /// record, and survives starting learning mode over.
+    func testMemberSinceKeepsTheEarliestBelievableDate() throws {
+        let now = MemberSince.day(2027, 3, 1)
+        let evidence: [MemberSince.Evidence] = [
+            .init(date: MemberSince.day(2019, 1, 1), source: .install),        // an imported date from before TEGNAL: ignored
+            .init(date: MemberSince.day(2099, 1, 1), source: .learning),       // a clock set ahead: ignored
+            .init(date: MemberSince.day(2026, 12, 2), source: .appStore, version: "45"),
+            .init(date: MemberSince.day(2026, 10, 20), source: .backups),
+        ]
+        let found = MemberSince.resolve(evidence, now: now)
+        XCTAssertEqual(found.date, MemberSince.day(2026, 10, 20))
+        XCTAssertEqual(found.source, .backups)
+        XCTAssertEqual(MemberSince.resolve([], now: now), .init(date: now, source: .firstLaunch), "With nothing else, today is the first day")
+        // On a tie the stronger source names it.
+        let tie = MemberSince.resolve([.init(date: MemberSince.day(2026, 12, 2), source: .install), .init(date: MemberSince.day(2026, 12, 2), source: .appStore)], now: now)
+        XCTAssertEqual(tie.source, .appStore)
+        // Tiers and year marks.
+        XCTAssertEqual(MemberSince.Tier.of(MemberSince.day(2026, 10, 20)), .founder)
+        XCTAssertEqual(MemberSince.Tier.of(MemberSince.day(2026, 11, 9)), .early)
+        XCTAssertEqual(MemberSince.Tier.of(MemberSince.day(2027, 11, 9)), .member)
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
+        XCTAssertEqual(MemberSince.years(since: MemberSince.day(2026, 10, 20), now: MemberSince.day(2028, 10, 21), calendar: calendar), 2)
+        XCTAssertEqual(MemberSince.days(since: MemberSince.day(2026, 10, 20), now: MemberSince.day(2026, 10, 20), calendar: calendar), 1)
+        XCTAssertEqual(MemberSince.days(since: MemberSince.day(2026, 10, 20), now: MemberSince.day(2026, 10, 30), calendar: calendar), 11)
+        // Kept in the lab's records, earlier only.
+        let records = LabMemoryRecords()
+        let store = LabStore(course: .bundled, shop: Self.shop, diagnosis: .bundled, records: records, edition: nil)
+        XCTAssertTrue(store.noteMemberSince(MemberSince.day(2026, 11, 20)))
+        XCTAssertFalse(store.noteMemberSince(MemberSince.day(2026, 12, 20)), "A later date changes nothing")
+        XCTAssertTrue(store.noteMemberSince(MemberSince.day(2026, 10, 20)))
+        let row = try XCTUnwrap(try records.all().first { $0.key == "state:memberSince" })
+        XCTAssertEqual(row.at, MemberSince.day(2026, 10, 20), "The record's time is the date, which a sync merges to the earlier")
+        XCTAssertEqual(LabStore(course: .bundled, shop: Self.shop, diagnosis: .bundled, records: records, edition: nil).progress.memberSince, MemberSince.day(2026, 10, 20))
+        store.reset()
+        XCTAssertEqual(store.progress.memberSince, MemberSince.day(2026, 10, 20), "Starting learning mode over keeps it")
     }
 }

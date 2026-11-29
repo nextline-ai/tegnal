@@ -47,7 +47,9 @@ class LabGoods extends ChangeNotifier {
     final booru = _booru;
     if (booru == null) return;
     try {
-      addons = {for (final installed in AddonStore(booru.database).installed()) installed.addon.id: (version: installed.addon.version, official: installed.official)};
+      addons = {
+        for (final installed in AddonStore(booru.database).installed()) installed.addon.id: (version: installed.addon.version, official: installed.official),
+      };
     } on Object {
       // Left as it was.
     }
@@ -84,7 +86,25 @@ class LabGoods extends ChangeNotifier {
 
   /// Downloads and installs what an owned item brings. Safe to call again: it only redoes what is missing.
   Future<void> deliver(LabShopItem item) async {
-    if (working.contains(item.id) || !item.supported) return;
+    try {
+      await obtain(item);
+    } on Object catch (error) {
+      failures[item.id] = message(error);
+      notifyListeners();
+    }
+  }
+
+  /// What a failure to bring an item says: a file that is not the published one says so; anything else (offline, server) asks
+  /// to try again.
+  static String message(Object error) =>
+      error is AddonMarketError && error == const AddonMarketError.damaged() ? error.errorDescription : L10n.text('lab.shop.downloadFailed');
+
+  /// Downloads and installs what an item brings, throwing what went wrong. Items that bring no files return at once. Used
+  /// before an item is paid for ([LabStore.obtain]), so a failed download never costs 보석.
+  Future<void> obtain(LabShopItem item) async {
+    if (!item.supported) throw const AddonMarketError.damaged();
+    if (!item.downloads) return;
+    if (working.contains(item.id)) throw StateError('already downloading');
     working.add(item.id);
     failures.remove(item.id);
     notifyListeners();
@@ -109,11 +129,6 @@ class LabGoods extends ChangeNotifier {
         }
         HomeScenes.keep(item.id, home, files);
       }
-    } on AddonMarketError catch (error) {
-      // A file that is not the published one says so; anything else (offline, server) asks to try again.
-      failures[item.id] = error == const AddonMarketError.damaged() ? error.errorDescription : L10n.text('lab.shop.downloadFailed');
-    } on Object {
-      failures[item.id] = L10n.text('lab.shop.downloadFailed');
     } finally {
       working.remove(item.id);
       notifyListeners();
@@ -126,6 +141,22 @@ class LabGoods extends ChangeNotifier {
     final data = await market.fetch(market.base.resolve(file.path), file.size);
     if (data.length != file.size || LabCourseFile.digest(data) != file.sha256) throw const AddonMarketError.damaged();
     return data;
+  }
+}
+
+// MARK: - Taking time over it
+
+/// Getting something from the shop is shown as a short ceremony rather than happening at once (user, 2026-11-29): it takes at
+/// least [minimum], and as long as the real work when that is longer. A failure is thrown as soon as it happens.
+abstract final class LabObtain {
+  static const minimum = Duration(milliseconds: 3200);
+
+  static Future<T> run<T>(Future<T> Function() work, {Duration minimum = minimum}) async {
+    final clock = Stopwatch()..start();
+    final value = await work();
+    final left = minimum - clock.elapsed;
+    if (left > Duration.zero) await Future<void>.delayed(left);
+    return value;
   }
 }
 
@@ -171,7 +202,9 @@ abstract final class HomeScenes {
     try {
       final json = jsonDecode(File('${folder.path}/scene.json').readAsStringSync()) as Map;
       return (
-        files: {for (final entry in (json['files'] as Map).entries) '${entry.key}': [for (final value in entry.value as List) '$value']},
+        files: {
+          for (final entry in (json['files'] as Map).entries) '${entry.key}': [for (final value in entry.value as List) '$value'],
+        },
         palette: (json['palette'] as Map?)?.map((key, value) => MapEntry('$key', '$value')),
       );
     } on Object {

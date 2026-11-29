@@ -49,10 +49,14 @@ struct AddonListing: Codable, Equatable, Identifiable, Sendable {
     var sha256: String
     /// The add-on file format it is written in. One newer than the app's is shown but cannot be installed.
     var schemaVersion: Int?
+    /// Where it works, when the catalog says (`images`, `comics`, `video`, `both`, `learning`). Missing: its `mode`.
+    var scope: String?
 
     var title: String { name.addonResolved() }
     var addonGrade: AddonGrade { grade.flatMap(AddonGrade.init(rawValue:)) ?? .optional }
     var addonKinds: [AddonKind] { kinds.compactMap(AddonKind.init(rawValue:)) }
+    /// Where the add-on works, shown on its row: the catalog's `scope`, else its mode.
+    var goodsScope: LabGoodsScope { LabGoodsScope(field: scope) ?? LabGoodsScope(mode) }
     var path: String { "files/\(id)/\(version).\(Addon.fileExtension)" }
     var supported: Bool { (schemaVersion ?? 1) <= Addon.schemaVersion }
 

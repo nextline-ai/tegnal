@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placed in the 72dp viewport the launcher shows, as tegnal_launcher_inset places the default symbol. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/tegnal_icon_gold_symbol"
+    android:insetLeft="16.6667%" android:insetTop="16.6667%"
+    android:insetRight="16.6667%" android:insetBottom="16.6667%" />

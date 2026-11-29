@@ -36,6 +36,8 @@ public struct AppRootTabView: View {
             // The lab's records live in the image database and travel with it.
             LabStore.shared.attach(env.booru.database)
             LabGoods.shared.attach(env.booru)
+            // Since when this person has used TEGNAL, for the member badge; the lab's records are read by now.
+            Task { await MemberBadge.shared.refresh(backups: env.backups.items.map(\.createdAt)) }
             // Video mode's library lives there too.
             VideoStore.shared.attach(env.booru.database)
             VideoDownloads.shared.attach(env.booru.database)
@@ -45,7 +47,11 @@ public struct AppRootTabView: View {
             setupApp()
         }
         // A sync or a restored backup may have brought lab records from another device.
-        .onChange(of: env.booru.revision) { LabStore.shared.reload(); VideoStore.shared.reload() }
+        .onChange(of: env.booru.revision) {
+            LabStore.shared.reload(); VideoStore.shared.reload()
+            // A synced or restored start date may be earlier than this device's.
+            Task { await MemberBadge.shared.refresh(backups: env.backups.items.map(\.createdAt)) }
+        }
         .modifier(BackupReminderModifier())
         .onChange(of: studying) { _, studying in stage.follow(studying: studying) }
         // Filling in saved works is the library's work; it waits until the library has been opened.
