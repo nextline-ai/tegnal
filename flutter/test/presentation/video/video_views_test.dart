@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/content/gallery_content.dart' show PageJump;
 import 'package:tegnal/core/content/manga_urls.dart' show ContentPreferences;
 import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
@@ -550,6 +551,36 @@ void main() {
     });
   });
 
+  // testPageJumpReadsThatPageAloneWithTheWebsitesOwnPageNumber: a jump reads that page alone.
+  group('page jump', () {
+    test('reads that page alone, and a list with no pages opens on its one page', () async {
+      expect(videoPageJump(const VideoHomeScope()), const PageJump.unavailable(), reason: 'the front page is one page only');
+      expect(videoPageJump(const VideoBrowseScope()), const PageJump.numbered());
+      final source = _PageRecordingVideoSource(), loader = VideoFeedLoader();
+      addTearDown(loader.dispose);
+      const request = VideoFeedRequest(scope: VideoBrowseScope());
+      await loader.load(request, source, startPage: 6);
+      expect(source.pages, [6], reason: 'one request, never the pages before it');
+      expect(loader.firstPage, 6);
+      expect(loader.page, 6);
+      await loader.load(request, source);
+      expect(source.pages.last, 1);
+      expect(loader.firstPage, 1);
+      await loader.load(const VideoFeedRequest(scope: VideoHomeScope()), source, startPage: 4);
+      expect(source.pages.last, 1, reason: 'a list with no pages opens on its one page');
+    });
+  });
+
   // Keeps the image cache from carrying pictures between screens.
   tearDownAll(() => PaintingBinding.instance.imageCache.clear());
+}
+
+class _PageRecordingVideoSource extends FakeSource {
+  final pages = <int>[];
+
+  @override
+  Future<VideoPage> feed(VideoFeedRequest request, int page) async {
+    pages.add(page);
+    return VideoPage(items: [for (var index = 0; index < 4; index++) video('p${page}v$index')], hasMore: true, total: 400);
+  }
 }

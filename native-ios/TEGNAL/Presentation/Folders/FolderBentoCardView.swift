@@ -62,13 +62,15 @@ struct FolderBentoPlaceholder: View {
     }
 }
 
-/// The comics folder card: a 2×2 preview above the caption, on the folder's color.
+/// The folder card of every library: a square tile, a 2×2 preview above the caption, on the folder's color.
 struct FolderBentoFrame<Cell: View>: View {
     @Environment(\.artworkCellStyle) private var style
     let color: Int64
     let title: String
     var isSmart = false
     let count: Int
+    /// Shown in the count's place: the server an image folder belongs to, when several are chosen.
+    var detail: String? = nil
     /// A folder shown whichever website is chosen wears the globe image mode's global folders wear.
     var isGlobal = false
     @ViewBuilder let cell: (Int) -> Cell
@@ -84,26 +86,26 @@ struct FolderBentoFrame<Cell: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top: 2x2 thumbnails preview
-            Color.clear.aspectRatio(1.25, contentMode: .fit).overlay {
-                VStack(spacing: style.inset(4)) {
-                    HStack(spacing: style.inset(4)) {
-                        cell(0)
-                        cell(1)
-                    }
-                    HStack(spacing: style.inset(4)) {
-                        cell(2)
-                        cell(3)
-                    }
+            // Top: 2x2 thumbnails preview, taking what the caption leaves of the square
+            VStack(spacing: style.inset(4)) {
+                HStack(spacing: style.inset(4)) {
+                    cell(0)
+                    cell(1)
                 }
-                .padding(style.inset(6))
-                .frame(maxWidth: .infinity)
+                HStack(spacing: style.inset(4)) {
+                    cell(2)
+                    cell(3)
+                }
             }
+            .padding(style.inset(6))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
             // Bottom: Folder title & count
-            FolderCardCaption(title: title, isSmart: isSmart, count: count, color: Self.textColor(color), isGlobal: isGlobal)
+            FolderCardCaption(title: title, isSmart: isSmart, count: count, color: Self.textColor(color), detail: detail, isGlobal: isGlobal)
         }
+        .aspectRatio(1, contentMode: .fit)
+        .foregroundStyle(Self.textColor(color))
         .background(Color(argb: color))
         .clipShape(RoundedRectangle(cornerRadius: style.radius(16), style: .continuous))
         .overlay(

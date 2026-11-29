@@ -319,8 +319,6 @@ struct RecentWorksView: View {
     @State private var selection = Set<Int64>()
     @State private var confirmingDelete = false
     @State private var saved: [Int64: Work] = [:]
-    @State private var isSearchBarVisible = true
-    @State private var searchScroll = ScrollSearchVisibility()
     @FocusState private var isSearchFocused: Bool
     @SwiftUI.AppStorage(MangaThumbnailOpening.preferenceKey, store: ReaderPreferences.defaults) private var showsInformationBeforeReading = false
 
@@ -333,10 +331,10 @@ struct RecentWorksView: View {
         let recents = env.recentWorks
         let shown = shown
         ScrollViewReader { proxy in
-        ZStack(alignment: .top) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: 56).id("recentWorks.top")
+        SearchScrollView(text: $query, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "recentWorks.search") {
+            EmptyView()
+        } content: {
+                    Color.clear.frame(height: 0).id("recentWorks.top")
                     if recents.entries.isEmpty {
                         ContentUnavailableView(L10n.text("No Recent Works"), systemImage: "clock", description: Text(L10n.text("Works you open in the viewer appear here."))).padding(.top, 40)
                     } else if shown.isEmpty {
@@ -362,18 +360,8 @@ struct RecentWorksView: View {
                             }
                         }
                     }
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .trackScrollGeometry { oldY, newY in
-                if let visible = searchScroll.update(oldY: oldY, newY: newY, focused: isSearchFocused) { isSearchBarVisible = visible }
-            }
-            ScrollSearchBar(text: $query, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "recentWorks.search")
-                .offset(y: isSearchBarVisible ? 0 : -60).opacity(isSearchBarVisible ? 1 : 0)
-                .allowsHitTesting(isSearchBarVisible).accessibilityHidden(!isSearchBarVisible)
         }
-        .animation(isSearchBarVisible ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.32), value: isSearchBarVisible)
-        .onChange(of: isSearchFocused) { _, focused in if focused { isSearchBarVisible = true } }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -406,6 +394,7 @@ struct RecentWorksView: View {
                             }
                         } label: { Image(systemName: "arrow.up.arrow.down") }
                         .frame(height: 32).disabled(shown.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
+                        ComicSiteMenu()
                     }
                 }
             }

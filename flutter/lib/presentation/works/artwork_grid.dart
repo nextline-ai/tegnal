@@ -74,8 +74,23 @@ class ArtworkGridGeometry {
   /// than rows of phone-sized cards.
   static double artworkMinimum(double width) => math.min(300, 160 + math.max(0, width - 600) * 0.2);
 
-  /// Folders are larger cards: 240 pt once the window is wider than a phone.
+  /// The narrowest a folder tile in Saved may be before Automatic drops a column: wider once the
+  /// window is wider than a phone, whose folders are fine at that size.
   static double folderMinimum(double width) => width > wideWidth ? 240 : 160;
+
+  /// Saved's grid in every mode: its folder tiles and whatever else the tab shows take this size.
+  /// [regular] is a window wider than a phone (an iPad's regular width).
+  static ArtworkGridGeometry folders({required double width, required int chosen, bool? regular, required bool accessibility, required bool removesPadding}) {
+    final minimum = (regular ?? width > wideWidth) ? 240.0 : 160.0;
+    final columns = accessibility ? 1 : columnsFor(chosen: chosen, width: width, minimum: minimum);
+    return ArtworkGridGeometry(width: width, columns: columns, minimum: minimum, removesPadding: removesPadding, maximumColumns: 12);
+  }
+
+  /// A folder tile is square, as tall as it is wide, its name inside the square.
+  Size get folderTile => Size(cellWidth, cellWidth);
+
+  /// Large text sizes show one tile or card a row.
+  static bool accessibilityText(double textScale) => textScale >= 1.35;
 
   /// Wider than any phone, or a foldable on its side.
   static const wideWidth = 602.0;
@@ -156,20 +171,28 @@ class ArtworkGridSliver extends StatelessWidget {
   Widget build(BuildContext context) {
     return SliverLayoutBuilder(
       builder: (context, constraints) {
-        final textScale = MediaQuery.textScalerOf(context).scale(1);
+        final accessibility = ArtworkGridGeometry.accessibilityText(MediaQuery.textScalerOf(context).scale(1));
         final width = constraints.crossAxisExtent;
-        final minimum = folders
-            ? ArtworkGridGeometry.folderMinimum(width)
-            : wide
-            ? ArtworkGridGeometry.videoMinimum
-            : ArtworkGridGeometry.artworkMinimum(width);
-        final geometry = ArtworkGridGeometry(
-          width: width,
-          columns: textScale >= 1.35 ? 1 : ArtworkGridGeometry.columnsFor(chosen: preferences.columns, width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2),
-          minimum: minimum,
-          removesPadding: preferences.removesPadding,
-          maximumColumns: 12,
-        );
+        final ArtworkGridGeometry geometry;
+        if (folders) {
+          geometry = ArtworkGridGeometry.folders(
+            width: width,
+            chosen: preferences.columns,
+            accessibility: accessibility,
+            removesPadding: preferences.removesPadding,
+          );
+        } else {
+          final minimum = wide ? ArtworkGridGeometry.videoMinimum : ArtworkGridGeometry.artworkMinimum(width);
+          geometry = ArtworkGridGeometry(
+            width: width,
+            columns: accessibility
+                ? 1
+                : ArtworkGridGeometry.columnsFor(chosen: preferences.columns, width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2),
+            minimum: minimum,
+            removesPadding: preferences.removesPadding,
+            maximumColumns: 12,
+          );
+        }
         final style = ArtworkCellStyle(
           width: geometry.cellWidth,
           removesPadding: preferences.removesPadding,

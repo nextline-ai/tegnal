@@ -29,12 +29,17 @@ public struct FoldersView: View {
     @State private var smartFolder: SmartFolderTarget?
     @State private var searchText = ""
     @State private var searchResults: SavedWorksSearch?
-
+    @FocusState private var searchFocused: Bool
 
     public init() {}
 
     public var body: some View {
-        ScrollView {
+        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search saved works"), identifier: "folders.search", submit: {
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !query.isEmpty { searchResults = SavedWorksSearch(query: query) }
+        }) {
+            EmptyView()
+        } content: {
             if folders.isEmpty && !env.recentWorks.showsInSaved {
                 ContentUnavailableView(
                     L10n.text("No Folders"),
@@ -91,13 +96,8 @@ public struct FoldersView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .transientMessage($folderMessage)
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: L10n.text("Search saved works"))
-        .autocorrectionDisabled().textInputAutocapitalization(.never)
-        .onSubmit(of: .search) {
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !query.isEmpty { searchResults = SavedWorksSearch(query: query) }
-        }
         .navigationDestination(item: $searchResults) { WorksGridView(search: $0.query).readingQueueClearance() }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)

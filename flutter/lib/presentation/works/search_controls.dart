@@ -1,7 +1,11 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
+import '../../core/content/gallery_content.dart' show PageJump;
 import '../../core/support/l10n.dart';
+import '../design/context_menu.dart';
 import '../design/glass.dart';
+import '../navigation/app_header.dart' show ToolbarIconButton;
 import '../design/pull_down_menu.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
@@ -69,6 +73,344 @@ class ScrollSearchBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Where the shared search field sits in a list, and when it tucks itself away.
+abstract final class SearchFieldPlacement {
+  /// The field's full height in the list: the capsule and its margins.
+  static const double height = 56;
+
+  /// Where a list resting near its top settles: shown when pulled down past half the field, tucked
+  /// away otherwise. Null once the list rests below the field, or with the field fully in view or out.
+  /// [revealed] is how much of the field shows above the content.
+  static bool? settle(double revealed) {
+    if (revealed <= 0.5 || revealed >= height - 0.5) return null;
+    return revealed >= height / 2;
+  }
+
+  /// Whether a list that has just appeared or grown should tuck the field away: only while nobody
+  /// has used the list or the field yet, nothing is typed, and the field still shows.
+  static bool tucksAway({required bool settled, required bool focused, required String text, required double revealed}) =>
+      !settled && !focused && text.isEmpty && revealed > 0.5;
+
+  /// How visible the field is as it slides under the glass bar: gone before its last third leaves
+  /// the bar, whole once it is out, so a tucked-away field never shows through the glass.
+  static double opacity(double revealed) => ((3 * revealed - height) / (2 * height)).clamp(0.0, 1.0);
+}
+
+/// `SearchScrollView`: every viewing-mode list's search field, in all three modes. It sits above the
+/// content, out of sight until the list is pulled down at its top, and scrolls away with the
+/// content, as the system's search field does. What it offers under itself while it has focus
+/// ([panel]) differs by screen; the field and how it shows does not.
+///
+/// The list's slivers follow [top] (the bar's bottom edge) and the field; a list that cannot be
+/// searched sets [showsField] off and shows its content alone.
+class SearchScrollView extends StatefulWidget {
+  const SearchScrollView({
+    super.key,
+    required this.controller,
+    required this.top,
+    required this.text,
+    required this.focusNode,
+    required this.prompt,
+    required this.slivers,
+    this.showsField = true,
+    this.onSubmitted,
+    this.panel,
+    this.onRefresh,
+    this.physics,
+    this.keyboardDismissBehavior = ScrollViewKeyboardDismissBehavior.onDrag,
+  });
+
+  final ScrollController controller;
+
+  /// Where the list starts under the bar.
+  final double top;
+  final TextEditingController text;
+  final FocusNode focusNode;
+  final String prompt;
+  final List<Widget> slivers;
+  final bool showsField;
+  final ValueChanged<String>? onSubmitted;
+
+  /// Shown right under the field while the screen wants it, such as search history or suggestions.
+  final Widget? panel;
+
+  /// A pull past the field refreshes the list.
+  final Future<void> Function()? onRefresh;
+  final ScrollPhysics? physics;
+  final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
+
+  /// Where the content starts: right under the field, which is then out of sight.
+  static double contentOffset({required bool showsField}) => showsField ? SearchFieldPlacement.height : 0;
+
+  /// "Jump to Top": the top of the content, the field tucked away above it.
+  static Future<void> scrollToContent(ScrollController controller, {bool showsField = true}) async {
+    if (!controller.hasClients) return;
+    final target = contentOffset(showsField: showsField).clamp(0.0, controller.position.maxScrollExtent);
+    await controller.animateTo(target, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut);
+  }
+
+  @override
+  State<SearchScrollView> createState() => _SearchScrollViewState();
+}
+
+class _SearchScrollViewState extends State<SearchScrollView> {
+  /// Set once the list has been used, so the field never tucks itself away under the person's finger.
+  bool _settled = false;
+  bool _tuckScheduled = false;
+
+  ScrollController get _scroll => widget.controller;
+
+  /// How much of the field shows above the content.
+  double get _revealed => _scroll.hasClients ? SearchFieldPlacement.height - _scroll.offset : SearchFieldPlacement.height;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_focusChanged);
+    _scheduleTuck();
+  }
+
+  @override
+  void didUpdateWidget(SearchScrollView old) {
+    super.didUpdateWidget(old);
+    if (old.focusNode != widget.focusNode) {
+      old.focusNode.removeListener(_focusChanged);
+      widget.focusNode.addListener(_focusChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_focusChanged);
+    super.dispose();
+  }
+
+  /// Focusing the field scrolls it fully into view.
+  void _focusChanged() {
+    if (!widget.focusNode.hasFocus || !widget.showsField) return;
+    _settled = true;
+    if (_scroll.hasClients && _scroll.offset > 0.5) _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  void _scheduleTuck() {
+    if (_settled || _tuckScheduled || !widget.showsField) return;
+    _tuckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _tuckScheduled = false;
+      _tuckAway();
+    });
+  }
+
+  /// While the list first appears and grows, the field starts out of sight above the content.
+  void _tuckAway() {
+    if (!mounted || !widget.showsField || !_scroll.hasClients) return;
+    if (!SearchFieldPlacement.tucksAway(settled: _settled, focused: widget.focusNode.hasFocus, text: widget.text.text, revealed: _revealed)) return;
+    final position = _scroll.position;
+    final target = SearchFieldPlacement.height.clamp(0.0, position.maxScrollExtent);
+    if (target <= position.pixels + 0.5) return;
+    _scroll.jumpTo(target);
+    // Once tucked away, it stays where the person leaves it.
+    if (_revealed <= 0.5) _settled = true;
+  }
+
+  void _settle(bool show) {
+    _settled = true;
+    if (!_scroll.hasClients) return;
+    final target = show ? 0.0 : SearchFieldPlacement.height.clamp(0.0, _scroll.position.maxScrollExtent);
+    if ((target - _scroll.offset).abs() <= 0.5) return;
+    _scroll.animateTo(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification && notification.dragDetails != null) _settled = true;
+    if (notification is UserScrollNotification && notification.direction != ScrollDirection.idle) _settled = true;
+    // After a scroll comes to rest near the top, the field shows fully or tucks away, never half.
+    if (notification is ScrollEndNotification && widget.showsField) {
+      final show = SearchFieldPlacement.settle(_revealed);
+      if (show != null) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _settle(show) : null);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0) _scheduleTuck();
+        return false;
+      },
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: CustomScrollView(
+          controller: _scroll,
+          keyboardDismissBehavior: widget.keyboardDismissBehavior,
+          physics: widget.physics,
+          slivers: [
+            if (widget.onRefresh case final refresh?) CupertinoSliverRefreshControl(onRefresh: refresh),
+            SliverToBoxAdapter(child: SizedBox(height: widget.top)),
+            if (widget.showsField)
+              SliverToBoxAdapter(
+                // Only the field follows the scroll frame by frame; the list is not rebuilt. It fades
+                // under the bar, stays whole while focused, and screen readers still reach it.
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([_scroll, widget.focusNode]),
+                  builder: (context, field) => Opacity(
+                    opacity: widget.focusNode.hasFocus ? 1 : SearchFieldPlacement.opacity(_revealed),
+                    alwaysIncludeSemantics: true,
+                    child: field,
+                  ),
+                  child: ScrollSearchBar(controller: widget.text, focusNode: widget.focusNode, prompt: widget.prompt, onSubmitted: widget.onSubmitted),
+                ),
+              ),
+            ...widget.slivers,
+          ],
+        ),
+      ),
+    );
+    final panel = widget.panel;
+    if (!widget.showsField || panel == null) return list;
+    return Stack(
+      children: [
+        Positioned.fill(child: list),
+        Positioned(left: 0, right: 0, top: widget.top + SearchFieldPlacement.height, child: panel),
+      ],
+    );
+  }
+}
+
+/// `ExploreJumpMenu`: Explore's Quick Jump in every mode, before the site menu: back to the top, or
+/// straight to a page the way the website's own pager goes there. A website that pages its list by
+/// a cursor says so.
+class ExploreJumpMenu extends StatelessWidget {
+  const ExploreJumpMenu({super.key, required this.jump, required this.firstPage, required this.top, required this.choosePage, required this.first});
+  final PageJump jump;
+
+  /// The page the list starts on.
+  final int firstPage;
+  final VoidCallback top;
+  final VoidCallback choosePage;
+  final VoidCallback first;
+
+  @override
+  Widget build(BuildContext context) => Builder(
+    builder: (buttonContext) => ToolbarIconButton(
+      label: L10n.text('Quick Jump'),
+      icon: CupertinoIcons.arrow_up_arrow_down,
+      onPressed: () => showActionMenu(
+        buttonContext,
+        anchor: anchorRectOf(buttonContext),
+        actions: [
+          ContextMenuAction(title: L10n.text('Jump to Top'), icon: CupertinoIcons.arrow_up_to_line, onSelected: top),
+          if (jump.isAvailable) ...[
+            ContextMenuAction(title: L10n.text('Go to Page…'), icon: CupertinoIcons.number, onSelected: choosePage),
+            if (firstPage > 1) ContextMenuAction(title: L10n.text('First Page'), icon: CupertinoIcons.arrow_uturn_left, onSelected: first),
+          ] else
+            ContextMenuAction(title: L10n.text('Go to Page…'), subtitle: L10n.text("This website doesn't number the pages of this list.")),
+        ],
+      ),
+    ),
+  );
+}
+
+/// `ExplorePageHeader`: above a list opened past its first page, the page it starts on and the way back.
+class ExplorePageHeader extends StatelessWidget {
+  const ExplorePageHeader({super.key, required this.page, required this.previous, required this.first});
+  final int page;
+  final VoidCallback previous;
+  final VoidCallback first;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = TegnalColors.tint.resolveFrom(context);
+    final fill = CupertinoColors.quaternaryLabel.resolveFrom(context);
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: fill.withValues(alpha: fill.a * 0.5),
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          children: [
+            Semantics(
+              button: true,
+              label: L10n.text('Previous Page'),
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: previous,
+                child: SizedBox(width: 40, height: 40, child: Icon(CupertinoIcons.chevron_back, size: 20, color: tint)),
+              ),
+            ),
+            const Spacer(),
+            Text(
+              L10n.text('Page %@', [groupedNumber(page)]),
+              style: TegnalType.style(
+                15,
+                weight: FontWeight.w600,
+                color: TegnalColors.label.resolveFrom(context),
+              ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+            const Spacer(),
+            Semantics(
+              button: true,
+              label: L10n.text('First Page'),
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: first,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 40),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Center(
+                      widthFactor: 1,
+                      child: Text(L10n.text('First Page'), style: TegnalType.style(15, color: tint)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `Int.formatted()`: digits grouped by thousands.
+String groupedNumber(int value) => '$value'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
+/// `pageJumpPrompt`: asks which page to go to, as the reader asks, prefilled with [suggested]. The
+/// answer is within the list's pages; null when cancelled or not a number.
+Future<int?> showPageJumpPrompt(BuildContext context, {required PageJump jump, required int suggested}) async {
+  final controller = TextEditingController(text: '${jump.page(suggested) ?? 1}');
+  final last = jump.lastPage;
+  final typed = await showCupertinoDialog<int>(
+    context: context,
+    builder: (context) => TegnalAlertDialog(
+      title: Text(L10n.text('Go to Page')),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(last == null ? L10n.text('Enter a page number.') : L10n.text('Enter a page from 1 to %@.', [groupedNumber(last)])),
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: CupertinoTextField(controller: controller, keyboardType: TextInputType.number, placeholder: L10n.text('Page Number'), autofocus: true),
+          ),
+        ],
+      ),
+      actions: [
+        CupertinoDialogAction(onPressed: () => Navigator.pop(context, int.tryParse(controller.text.trim())), child: Text(L10n.text('Go'))),
+        CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('Cancel'))),
+      ],
+    ),
+  );
+  controller.dispose();
+  return typed == null ? null : jump.page(typed);
 }
 
 /// One bounded, scrollable surface under the search field (`searchResultsPanel`).

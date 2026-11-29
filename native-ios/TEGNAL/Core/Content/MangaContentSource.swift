@@ -363,15 +363,24 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
                 guard MangaUrls.home == site else { throw CancellationError() }
                 searchCache = (query, ids, Date())
             }
-            return GalleryBatch(ids: Array(ids.dropFirst(offset).prefix(count)), hasMore: ids.count > offset + count)
+            return GalleryBatch(ids: Array(ids.dropFirst(offset).prefix(count)), hasMore: ids.count > offset + count, total: ids.count)
         }
         let path = query.sort != .latest ? "popular/\(query.sort.rawValue)-\(query.language).nozomi" : query.artist.map { "artist/\(segment($0))-\(query.language).nozomi" } ?? "index-\(query.language).nozomi"
-        let range = (offset * 4)..<((offset + count) * 4)
+        let range = Self.indexRange(offset: offset, count: count)
         let (data, response) = try await transport.getData(path, limit: count * 4, range: range)
         guard MangaUrls.home == site else { throw CancellationError() }
         if response.statusCode == 416 { return GalleryBatch(ids: [], hasMore: false) }
         let total = try Self.validateRange(response, start: range.lowerBound, received: data.count)
-        return GalleryBatch(ids: try BinaryCursor.ids(data), hasMore: range.lowerBound + data.count < total)
+        return GalleryBatch(ids: try BinaryCursor.ids(data), hasMore: range.lowerBound + data.count < total, total: total / 4)
+    }
+
+    /// The bytes of a list file that hold `count` works from `offset`: four bytes a work, so any page
+    /// is one request for its own range, as the website's own pager asks for it.
+    nonisolated static func indexRange(offset: Int, count: Int) -> Range<Int> { (offset * 4)..<((offset + count) * 4) }
+
+    func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump {
+        guard let site = try? prepareSite(), let backend = try? await resolve(site) else { return .unavailable }
+        return PageJump.comics(backend: backend, query: query, pageSize: pageSize)
     }
 
     func image(_ page: GalleryPage, galleryID: Int64, thumbnail: Bool) async throws -> Data {

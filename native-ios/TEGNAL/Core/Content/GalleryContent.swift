@@ -413,6 +413,62 @@ enum TagBrowsing {
 struct GalleryBatch: Sendable {
     let ids: [Int64]
     let hasMore: Bool
+    /// How many works the whole list holds, when the website says.
+    var total: Int? = nil
+}
+
+/// Whether Explore can go straight to a page of a list, decided by how the website itself pages it.
+/// A jump costs at most the one request the website's own "page N" link makes, and never reads the
+/// pages before it; a website that pages by a cursor offers nothing beyond scrolling on.
+enum PageJump: Equatable, Sendable {
+    /// The website numbers this list's pages. `lastPage` is set when it says how many there are or
+    /// how far it lets anyone go.
+    case numbered(lastPage: Int?)
+    /// Paged by a cursor, merged from several lists, or one page only.
+    case unavailable
+
+    var isAvailable: Bool { self != .unavailable }
+    var lastPage: Int? { if case .numbered(let last) = self { return last }; return nil }
+
+    /// The page to go to for one asked for: within the list's pages, or nil when it has none to jump to.
+    func page(_ requested: Int) -> Int? {
+        guard isAvailable else { return nil }
+        let page = max(1, requested)
+        return lastPage.map { min(page, $0) } ?? page
+    }
+
+    /// The same list with what is known of its length: the lower of the two limits.
+    func limited(toTotal total: Int?, pageSize: Int) -> PageJump {
+        guard isAvailable, let total else { return self }
+        let last = Self.lastPage(total: total, pageSize: pageSize)
+        return .numbered(lastPage: lastPage.map { min($0, last) } ?? last)
+    }
+
+    /// Where page `page` starts in a list of `pageSize` a page.
+    static func offset(page: Int, pageSize: Int) -> Int { max(0, page - 1) * max(1, pageSize) }
+    /// The page the item at `offset` is on.
+    static func page(offset: Int, pageSize: Int) -> Int { max(0, offset) / max(1, pageSize) + 1 }
+    static func lastPage(total: Int, pageSize: Int) -> Int { max(1, (total + max(1, pageSize) - 1) / max(1, pageSize)) }
+
+    /// Comics, by the kind of website (known from its structure, never its name):
+    /// - indexed catalogs read a byte range of their list file, one request for any page, as their
+    ///   pager does; a search is worked out once and its pages are slices of it. Their merge of a
+    ///   language with visual collections in every language reads several lists from the start, so
+    ///   it has no jump.
+    /// - document catalogs take a starting offset in their list request, up to 5,000; the merge of
+    ///   two lanes, as above, has none.
+    /// - keyed catalogs page by a cursor (the last work shown), so a page number cannot be reached
+    ///   without reading every page before it: no jump.
+    static func comics(backend: MangaUrls.Backend, query: GalleryQuery, pageSize: Int) -> PageJump {
+        let merges = query.language != "all" && query.allowsLanguageExceptions
+        switch backend {
+        case .keyed: return .unavailable
+        case .document: return merges ? .unavailable : .numbered(lastPage: page(offset: DocumentCatalogSource.maximumOffset, pageSize: pageSize))
+        case .indexed:
+            let mergesIndex = merges && query.sort == .latest && query.artist == nil && query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return mergesIndex ? .unavailable : .numbered(lastPage: nil)
+        }
+    }
 }
 
 protocol ContentProviding: Sendable {
@@ -423,9 +479,12 @@ protocol ContentProviding: Sendable {
     func image(_ page: GalleryPage, galleryID: Int64, thumbnail: Bool) async throws -> Data
     func cachedGallery(_ id: Int64) -> NativeGallery?
     func cachedPreview(_ id: Int64) -> NativeGallery?
+    /// Whether this list can go straight to a page; see `PageJump`.
+    func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump
 }
 
 extension ContentProviding {
+    func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump { .unavailable }
     func cachedGallery(_ id: Int64) -> NativeGallery? { nil }
     func cachedPreview(_ id: Int64) -> NativeGallery? { cachedGallery(id) }
     /// What a list card shows: title, tags, cover and page count. Sources whose works are costly to

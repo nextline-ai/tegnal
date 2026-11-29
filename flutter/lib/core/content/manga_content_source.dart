@@ -397,7 +397,7 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
         if (MangaUrls.home != site) throw const CancellationError();
         _searchCache = (query, ids, DateTime.now());
       }
-      return GalleryBatch(ids: ids.skip(offset).take(count).toList(), hasMore: ids.length > offset + count);
+      return GalleryBatch(ids: ids.skip(offset).take(count).toList(), hasMore: ids.length > offset + count, total: ids.length);
     }
     final artist = query.artist;
     final path = query.sort != GallerySort.latest
@@ -405,12 +405,27 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
         : artist != null
         ? 'artist/${_segment(artist)}-${query.language}.nozomi'
         : 'index-${query.language}.nozomi';
-    final range = (offset * 4, (offset + count) * 4);
+    final range = indexRange(offset: offset, count: count);
     final result = await transport.getData(path, limit: count * 4, range: range);
     if (MangaUrls.home != site) throw const CancellationError();
     if (result.response.statusCode == 416) return const GalleryBatch(ids: [], hasMore: false);
     final total = validateRange(result.response, start: range.$1, received: result.data.length);
-    return GalleryBatch(ids: BinaryCursor.ids(result.data), hasMore: range.$1 + result.data.length < total);
+    return GalleryBatch(ids: BinaryCursor.ids(result.data), hasMore: range.$1 + result.data.length < total, total: total ~/ 4);
+  }
+
+  /// The bytes of a list file that hold [count] works from [offset]: four bytes a work, so any page
+  /// is one request for its own range, as the website's own pager asks for it.
+  static (int, int) indexRange({required int offset, required int count}) => (offset * 4, (offset + count) * 4);
+
+  @override
+  Future<PageJump> pageJump(GalleryQuery query, {required int pageSize}) async {
+    try {
+      final site = _prepareSite();
+      final backend = await _resolve(site);
+      return PageJump.comics(backend: backend, query: query, pageSize: pageSize);
+    } on Object {
+      return const PageJump.unavailable();
+    }
   }
 
   @override
