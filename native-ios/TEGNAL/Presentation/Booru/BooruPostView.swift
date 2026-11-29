@@ -187,6 +187,13 @@ enum BooruViewerSheet: Equatable, Identifiable {
     }
 }
 
+extension View {
+    /// Cuts a long modifier chain into pieces. Each modifier wraps the type of everything before it, and a
+    /// chain as long as the viewers' makes a type so deeply nested that building it overflows the main
+    /// thread's stack on a device (1 MB there, far more on the simulator).
+    func typeErased() -> AnyView { AnyView(self) }
+}
+
 struct BooruPostView: View {
     @Environment(\.discoveryContext) private var discovery
     @State private var sheet: BooruViewerSheet?
@@ -396,6 +403,7 @@ struct BooruPostView: View {
                 if #available(iOS 18.0, *) { ReaderTranslationHost(broker: translation.broker) }
             }
             .foregroundStyle(.white).tint(.white).preferredColorScheme(.dark)
+            .typeErased()
             .overlay(alignment: .top) {
                 ReaderDismissHandle(identifier: "booru.exitHandle", dismiss: closeViewer)
                     .ignoresSafeArea(edges: .top).allowsHitTesting(false)
@@ -424,6 +432,7 @@ struct BooruPostView: View {
             .persistentSystemOverlays(.hidden)
             .toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar)
             .interactiveDismissDisabled()
+            .typeErased()
             .task(id: post.id) {
                 if store.confirmedGoldRestrictedIDs.contains(post.id) { skipGoldRestricted(post.id); return }
                 try? store.observeTaste(post, context: activeDiscovery)
@@ -469,6 +478,7 @@ struct BooruPostView: View {
                 if ids.contains(post.id) { skipGoldRestricted(post.id) }
             }
             .onChange(of: keepAwake) { _, value in UIApplication.shared.isIdleTimerDisabled = value }
+            .typeErased()
             .onChange(of: post) { previous, current in
                 if previous.id != current.id { recordViewing(previous); viewing.resume(); if !isActive { viewing.pause() } }
                 if previous.id != current.id { followTranslation() }
@@ -488,6 +498,7 @@ struct BooruPostView: View {
             }
             .workSaveFeedback($saveFeedback, identifier: "booru.toast")
             .announcesNotice(toast)
+            .typeErased()
             .task(id: toast) {
                 guard toast != nil else { return }
                 do { try await Task.sleep(for: .seconds(2)); toast = nil } catch {}
