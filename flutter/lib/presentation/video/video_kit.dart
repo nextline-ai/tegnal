@@ -154,6 +154,10 @@ abstract final class VideoText {
 /// The accent video mode uses for progress, the playing mark and selected chips.
 abstract final class VideoStyle {
   static const accent = Color(0xFFFF8F00);
+
+  /// The accent as text on the list's own background: a deeper orange in light appearance, where `FF8F00` is 2.3:1
+  /// on white; bars, dots and marks on pictures keep [accent].
+  static const accentText = CupertinoDynamicColor.withBrightness(color: Color(0xFFC2410C), darkColor: Color(0xFFFF8F00));
 }
 
 /// What a video's card does on a double tap and on a hold, as Settings has them. The defaults are

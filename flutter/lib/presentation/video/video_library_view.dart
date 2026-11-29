@@ -73,7 +73,7 @@ class VideoRow extends StatelessWidget {
                 item.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TegnalType.style(15, weight: FontWeight.w500, color: playing ? VideoStyle.accent : TegnalColors.label.resolveFrom(context)),
+                style: TegnalType.style(15, weight: FontWeight.w500, color: (playing ? VideoStyle.accentText : TegnalColors.label).resolveFrom(context)),
               ),
               const SizedBox(height: 4),
               Text(

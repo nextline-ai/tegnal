@@ -52,9 +52,11 @@ class ScrollSearchBar extends StatelessWidget {
                   listenable: Listenable.merge([controller, focusNode]),
                   builder: (context, _) {
                     final visible = focusNode.hasFocus || controller.text.isNotEmpty;
+                    // Hidden, it is not offered to TalkBack either.
                     return Semantics(
-                      button: true,
-                      label: L10n.text('Clear Search'),
+                      button: visible,
+                      label: visible ? L10n.text('Clear Search') : null,
+                      excludeSemantics: !visible,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTap: visible ? () => controller.text.isEmpty ? focusNode.unfocus() : controller.clear() : null,

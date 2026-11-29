@@ -553,7 +553,7 @@ class _StudyComboBannerState extends State<StudyComboBanner> with SingleTickerPr
                 children: [
                   ScaleTransition(
                     scale: _pulse.drive(_scale),
-                    child: const StudyIcon('flame.fill', size: 22, color: white),
+                    child: StudyIcon('flame.fill', size: 22, color: studyInkOn(theme.flame)),
                   ),
                   const SizedBox(width: 8),
                   // On a narrow screen with large text the words shrink, then end in an ellipsis, rather than overflow.
@@ -564,7 +564,8 @@ class _StudyComboBannerState extends State<StudyComboBanner> with SingleTickerPr
                         L10n.text('%@ in a row!', ['${widget.combo}']),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: StudyTheme.title(20).copyWith(color: white),
+                        // The dark ink, as on the other light signal colours: white on flame and gold is under 3:1.
+                        style: StudyTheme.title(20).copyWith(color: studyInkOn(theme.flame)),
                       ),
                     ),
                   ),

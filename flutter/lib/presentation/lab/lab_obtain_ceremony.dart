@@ -10,6 +10,7 @@ import '../../core/lab/lab_store.dart';
 import '../../core/support/l10n.dart';
 import 'lab_kit.dart';
 import 'lab_shop_views.dart';
+import '../design/announce.dart';
 
 // The unboxing every shop good goes through when it is bought or downloaded. Ported from `LabObtainCeremony.swift`.
 
@@ -138,6 +139,7 @@ class _LabObtainCeremonyState extends State<LabObtainCeremony> with TickerProvid
       _orbit.stop();
       setState(() => _phase = _Phase.opened);
       LabHaptic.pass();
+      announce(context, '${L10n.text(widget.kind == LabObtainKind.purchase ? 'lab.obtain.bought' : 'lab.obtain.received')} ${widget.item.name.text}');
       if (_reduce) {
         _open.value = 1;
       } else {
@@ -156,6 +158,7 @@ class _LabObtainCeremonyState extends State<LabObtainCeremony> with TickerProvid
         _phase = _Phase.failed;
         _failure = error is LabObtainError ? error.message : LabGoods.message(error);
       });
+      announce(context, '${L10n.text('lab.obtain.failed')} $_failure');
       if (!_reduce) _shake.forward(from: 0);
     }
   }
@@ -605,7 +608,20 @@ class _RunningBar extends StatefulWidget {
 }
 
 class _RunningBarState extends State<_RunningBar> with SingleTickerProviderStateMixin {
-  late final _run = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat();
+  late final _run = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+
+  /// With animations off the light rests in the middle of the bar.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _run
+        ..stop()
+        ..value = 0.5;
+    } else if (!_run.isAnimating) {
+      _run.repeat();
+    }
+  }
 
   @override
   void dispose() {

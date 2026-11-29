@@ -3069,5 +3069,6 @@
  "member.firstBuild": "最初のバージョン",
  "member.hint": "バッジの意味を表示します",
  "lab.shop.kind.icon": "アプリアイコン",
- "lab.icon.whenLeft": "アプリを離れるとアイコンが変わります。"
+ "lab.icon.whenLeft": "アプリを離れるとアイコンが変わります。",
+ "Page %@ of %@": "%2$@ページ中%1$@ページ"
 }

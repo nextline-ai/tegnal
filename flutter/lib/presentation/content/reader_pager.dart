@@ -7,6 +7,7 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../../core/content/content_errors.dart';
 import '../../core/content/gallery_content.dart';
+import '../../core/support/l10n.dart';
 import 'image_translation.dart';
 import 'page_image_store.dart';
 import 'reader_models.dart';
@@ -33,6 +34,7 @@ class ReaderPager extends StatefulWidget {
     required this.count,
     required this.onZoomChanged,
     this.isActive = true,
+    this.move,
   });
 
   final NativeGallery gallery;
@@ -48,6 +50,9 @@ class ReaderPager extends StatefulWidget {
   final int count;
   final void Function(int index, bool zoomed) onZoomChanged;
   final bool isActive;
+
+  /// Turns a spread forward (1) or back (-1) in reading order, for TalkBack's page actions.
+  final ValueChanged<int>? move;
 
   @override
   State<ReaderPager> createState() => _ReaderPagerState();
@@ -90,6 +95,8 @@ class _ReaderPagerState extends State<ReaderPager> {
         start: spread * widget.count,
         count: widget.count,
         rtl: widget.rtl,
+        horizontal: !widget.vertical,
+        move: widget.move,
         tap: widget.tap,
         gesture: widget.gesture,
         isActive: widget.isActive,
@@ -116,6 +123,7 @@ class ReaderContinuousView extends StatefulWidget {
     required this.rtl,
     required this.onZoomChanged,
     this.isActive = true,
+    this.move,
   });
 
   final NativeGallery gallery;
@@ -130,6 +138,9 @@ class ReaderContinuousView extends StatefulWidget {
   final bool rtl;
   final void Function(int index, bool zoomed) onZoomChanged;
   final bool isActive;
+
+  /// Turns a spread forward (1) or back (-1), for TalkBack's page actions.
+  final ValueChanged<int>? move;
 
   @override
   State<ReaderContinuousView> createState() => _ReaderContinuousViewState();
@@ -217,6 +228,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
               start: spread * widget.count,
               count: widget.count,
               rtl: widget.rtl,
+              move: widget.move,
               tap: widget.tap,
               gesture: widget.gesture,
               isActive: widget.isActive,
@@ -242,6 +254,8 @@ class ReaderSpreadView extends StatelessWidget {
     required this.gesture,
     required this.onZoomChanged,
     this.isActive = true,
+    this.horizontal = false,
+    this.move,
   });
 
   final NativeGallery gallery;
@@ -249,6 +263,12 @@ class ReaderSpreadView extends StatelessWidget {
   final int start;
   final int count;
   final bool rtl;
+
+  /// Pages turn sideways, so TalkBack's scroll left and right turn them too.
+  final bool horizontal;
+
+  /// Turns a spread forward (1) or back (-1) in reading order.
+  final ValueChanged<int>? move;
   final ReaderTap tap;
 
   /// A hold, double tap or two-finger tap given an action in Gestures in the Viewer.
@@ -267,21 +287,61 @@ class ReaderSpreadView extends StatelessWidget {
           for (final (slotIndex, index) in ordered.indexed) ...[
             if (slotIndex > 0) const SizedBox(width: 2),
             Expanded(
-              child: ReaderPageView(
-                key: ValueKey(gallery.pages[index].hash),
+              child: ReaderPageSemantics(
                 index: index,
-                page: gallery.pages[index],
-                galleryID: gallery.id,
-                images: images,
-                isActive: isActive,
-                tap: (x) => tap((slotIndex + x) / ordered.length),
-                gesture: gesture,
-                onZoomChanged: (zoomed) => onZoomChanged(index, zoomed),
+                total: gallery.pages.length,
+                rtl: rtl,
+                horizontal: horizontal,
+                move: move,
+                child: ReaderPageView(
+                  key: ValueKey(gallery.pages[index].hash),
+                  index: index,
+                  page: gallery.pages[index],
+                  galleryID: gallery.id,
+                  images: images,
+                  isActive: isActive,
+                  tap: (x) => tap((slotIndex + x) / ordered.length),
+                  gesture: gesture,
+                  onZoomChanged: (zoomed) => onZoomChanged(index, zoomed),
+                ),
               ),
             ),
           ],
         ],
       ),
+    );
+  }
+}
+
+/// What TalkBack reads and offers on a page: "Page N of M", Next Page and Previous Page, and, where pages turn sideways,
+/// scroll left and right in the reading direction.
+class ReaderPageSemantics extends StatelessWidget {
+  const ReaderPageSemantics({super.key, required this.index, required this.total, required this.child, this.rtl = false, this.horizontal = false, this.move});
+  final int index;
+  final int total;
+  final bool rtl;
+  final bool horizontal;
+  final ValueChanged<int>? move;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final move = this.move;
+    final hasNext = index < total - 1, hasPrevious = index > 0;
+    // Scrolling left shows what lies to the right: the next page when reading left to right, the one before when right to left.
+    final towardRight = rtl ? -1 : 1;
+    return Semantics(
+      image: true,
+      label: L10n.text('Page %@ of %@', ['${index + 1}', '$total']),
+      customSemanticsActions: move == null
+          ? null
+          : {
+              if (hasNext) CustomSemanticsAction(label: L10n.text('Next Page')): () => move(1),
+              if (hasPrevious) CustomSemanticsAction(label: L10n.text('Previous Page')): () => move(-1),
+            },
+      onScrollLeft: move == null || !horizontal || !(towardRight > 0 ? hasNext : hasPrevious) ? null : () => move(towardRight),
+      onScrollRight: move == null || !horizontal || !(towardRight > 0 ? hasPrevious : hasNext) ? null : () => move(-towardRight),
+      child: child,
     );
   }
 }

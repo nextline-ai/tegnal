@@ -91,7 +91,14 @@ class TegnalSlider extends StatelessWidget {
   static const Size knob = Size(37, 24);
   static const double trackHeight = 6;
 
-  double get _fraction => max <= min ? 0 : ((value - min) / (max - min)).clamp(0, 1);
+  double get _fraction => _fractionOf(value);
+
+  double _fractionOf(double value) => max <= min ? 0 : ((value - min) / (max - min)).clamp(0, 1);
+
+  /// A tenth of the range up or down, as TalkBack's volume keys and swipes move it.
+  double _stepped(int direction) => (value + direction * (max - min) / 10).clamp(min, max).toDouble();
+
+  static String _percent(double fraction) => '${(fraction * 100).round()}%';
 
   void _update(double dx, double width) {
     final fraction = ((dx - knob.width / 2) / (width - knob.width)).clamp(0.0, 1.0);
@@ -105,9 +112,12 @@ class TegnalSlider extends StatelessWidget {
     return Semantics(
       label: label,
       slider: true,
-      value: '${(_fraction * 100).round()}%',
-      onIncrease: onChanged == null ? null : () => onChanged!((value + (max - min) / 10).clamp(min, max)),
-      onDecrease: onChanged == null ? null : () => onChanged!((value - (max - min) / 10).clamp(min, max)),
+      value: _percent(_fraction),
+      // A node that can be increased must also say what it becomes, or semantics assert.
+      increasedValue: onChanged == null ? null : _percent(_fractionOf(_stepped(1))),
+      decreasedValue: onChanged == null ? null : _percent(_fractionOf(_stepped(-1))),
+      onIncrease: onChanged == null ? null : () => onChanged!(_stepped(1)),
+      onDecrease: onChanged == null ? null : () => onChanged!(_stepped(-1)),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;

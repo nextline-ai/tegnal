@@ -3069,5 +3069,6 @@
  "member.firstBuild": "First version",
  "member.hint": "Shows what the badge means",
  "lab.shop.kind.icon": "App Icon",
- "lab.icon.whenLeft": "The icon changes when you leave the app."
+ "lab.icon.whenLeft": "The icon changes when you leave the app.",
+ "Page %@ of %@": "Page %1$@ of %2$@"
 }

@@ -21,6 +21,7 @@ import 'lab_kit.dart';
 import 'lab_obtain_ceremony.dart';
 import 'lab_pages.dart' show LabMarkdown, labDockClearance;
 import 'lab_root.dart' show LabTab;
+import '../design/contrast.dart';
 
 // The shop: the wallet, one item set apart, each section's cards, and an item's own page where it is bought.
 // Ported from `LabShopViews.swift`.
@@ -58,6 +59,9 @@ abstract final class LabShopStyle {
   static String symbol(LabShopItem item) => StudyGlyph.knows(item.symbol ?? '') ? item.symbol! : 'bag';
 
   static String kind(LabShopItem item) => LabShopItem.kinds.contains(item.kind) ? L10n.text('lab.shop.kind.${item.kind}') : '';
+
+  /// The item's colour as the small kind label over [background]: a shade of it that reaches 4.5:1 there.
+  static Color kindText(LabShopItem item, Color background) => Contrast.readable(color(item), background: background);
 }
 
 const _gold = Color(0xFFFFD36B), _amber = Color(0xFFFFB02E), _deepAmber = Color(0xFFE08A00);
@@ -646,7 +650,7 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
                     children: [
                       Text(
                         LabShopStyle.kind(item).toUpperCase(),
-                        style: LabFont.text(10, weight: FontWeight.w800, color: LabShopStyle.color(item), tracking: 1),
+                        style: LabFont.text(10, weight: FontWeight.w800, color: LabShopStyle.kindText(item, LabPalette.surface(context)), tracking: 1),
                       ),
                       Text(
                         item.name.text,
@@ -935,7 +939,12 @@ class _LabShopItemPageState extends State<LabShopItemPage> with TickerProviderSt
         const SizedBox(height: 18),
         Text(
           LabShopStyle.kind(item).toUpperCase(),
-          style: LabFont.text(12, weight: FontWeight.w800, color: color, tracking: 1.2),
+          style: LabFont.text(
+            12,
+            weight: FontWeight.w800,
+            color: LabShopStyle.kindText(item, CupertinoColors.systemGroupedBackground.resolveFrom(context)),
+            tracking: 1.2,
+          ),
         ),
         const SizedBox(height: 4),
         Text(

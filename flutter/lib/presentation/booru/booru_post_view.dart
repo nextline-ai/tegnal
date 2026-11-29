@@ -41,6 +41,7 @@ import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
 import '../../core/support/privacy_settings.dart';
 import '../../core/support/store_review.dart';
+import '../design/announce.dart';
 
 /// The next page of a feed, handed to an open viewer.
 class BooruViewerBatch {
@@ -631,6 +632,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   }
 
   void _showToast(String message) {
+    announce(context, message);
     _toastTimer?.cancel();
     setState(() => _toast = message);
     _toastTimer = Timer(const Duration(seconds: 2), () {
@@ -816,8 +818,12 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                 else if (url != null)
                   Positioned.fill(
                     child: Semantics(
+                      // Where this image is in the list, and the ways on to the others, which the swipes take.
+                      label: L10n.text('%@ of %@', ['${_index + 1}', '${_posts.length}']),
                       // The gestures' actions for TalkBack; on a video only the hold has one.
                       customSemanticsActions: {
+                        if (_index < _posts.length - 1 || widget.loadMore != null && _hasMore) CustomSemanticsAction(label: L10n.text('Next')): () => _move(1),
+                        if (_index > 0) CustomSemanticsAction(label: L10n.text('Previous')): () => _move(-1),
                         for (final (gesture, action) in ViewerGesture.customActions(booru: true))
                           if (!_post.isVideo || gesture == ViewerGesture.hold) CustomSemanticsAction(label: action.title): () => _viewerGesture(gesture),
                       },

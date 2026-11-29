@@ -10,6 +10,7 @@ import '../../core/support/l10n.dart';
 import '../study/study_result_view.dart' show StudyConfetti;
 import 'study_kit.dart';
 import 'study_reactions.dart';
+import '../design/announce.dart';
 
 // The 보석 a 2D AI 배우기 lesson paid, opened from a treasure chest. Ported from `StudyChestPage`, `StudyChest` and
 // `StudyChestArt` in `StudyReactions.swift`; the chest is painted on the same 220 × 200 grid.
@@ -94,7 +95,12 @@ class _StudyChestPageState extends State<StudyChestPage> with TickerProviderStat
   }
 
   void _setStage(int stage) {
-    if (!_disposed) setState(() => _stage = stage);
+    if (_disposed) return;
+    setState(() => _stage = stage);
+    // Once the chest is open, TalkBack says what it held and the new balance.
+    if (stage == 4) {
+      announce(context, '${L10n.text('study.chest.got', ['${widget.reward.paid.total}'])} ${LabStore.shared.shop.currency.text} ${widget.reward.after}');
+    }
   }
 
   Future<void> _open() async {

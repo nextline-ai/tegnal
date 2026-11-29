@@ -12,6 +12,7 @@ import '../design/system_colors.dart';
 import '../library/add_work_sheet.dart';
 import '../design/tegnal_theme.dart';
 import 'content_bookmark.dart';
+import '../design/announce.dart';
 
 OverlayEntry? _current;
 Timer? _timer;
@@ -36,6 +37,7 @@ void showWorkSaveFeedback(
     case WorkSaveHaptic.error:
       HapticFeedback.heavyImpact();
   }
+  announce(context, feedback.message);
   _timer?.cancel();
   _current?.remove();
   final overlay = Overlay.of(context, rootOverlay: true);
@@ -117,6 +119,7 @@ void showCapsuleNotice(
     case HapticFeedbackKind.selection:
       HapticFeedback.selectionClick();
   }
+  announce(context, message);
   _timer?.cancel();
   _current?.remove();
   final overlay = Overlay.of(context, rootOverlay: true);

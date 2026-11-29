@@ -871,16 +871,19 @@ class ImportDataView extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(24, 12, 24, 12 + media.padding.bottom),
               // `.bar` over the sheet.
               color: FormColors.row.resolveFrom(context).withValues(alpha: 0.94),
-              child: GestureDetector(
-                onTap: close,
-                child: Container(
-                  // A large prominent button with 10 pt of extra vertical padding.
-                  height: 69,
-                  alignment: Alignment.center,
-                  decoration: ShapeDecoration(color: tint, shape: const StadiumBorder()),
-                  child: Text(
-                    L10n.text('Done'),
-                    style: TegnalType.style(17, weight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
+              child: Semantics(
+                button: true,
+                child: GestureDetector(
+                  onTap: close,
+                  child: Container(
+                    // A large prominent button with 10 pt of extra vertical padding.
+                    constraints: const BoxConstraints(minHeight: 69),
+                    alignment: Alignment.center,
+                    decoration: ShapeDecoration(color: tint, shape: const StadiumBorder()),
+                    child: Text(
+                      L10n.text('Done'),
+                      style: TegnalType.style(17, weight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
+                    ),
                   ),
                 ),
               ),

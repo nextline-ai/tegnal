@@ -264,9 +264,12 @@ class _StudyChoiceButtonState extends State<StudyChoiceButton> {
       _ => 1.0,
     };
     final enabled = widget.onPressed != null;
+    // Right and wrong are told by a mark as well as by colour, and to TalkBack in words.
+    final judged = state == StudyChoiceState.right || state == StudyChoiceState.wrong;
     return Semantics(
       button: true,
       selected: state == StudyChoiceState.picked,
+      value: judged ? L10n.text(state == StudyChoiceState.right ? 'Correct' : 'Incorrect') : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: enabled ? (_) => _set(true) : null,
@@ -315,6 +318,22 @@ class _StudyChoiceButtonState extends State<StudyChoiceButton> {
                         ),
                       ),
                     ),
+                    if (judged)
+                      Positioned(
+                        key: Key('study.choice.mark.${state.name}'),
+                        top: -7,
+                        right: -7,
+                        child: ExcludeSemantics(
+                          child: DecoratedBox(
+                            decoration: ShapeDecoration(color: theme.surface, shape: const CircleBorder()),
+                            child: Icon(
+                              state == StudyChoiceState.right ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.xmark_circle_fill,
+                              size: 22,
+                              color: color,
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

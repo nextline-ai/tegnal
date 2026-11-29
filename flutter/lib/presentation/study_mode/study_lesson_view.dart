@@ -27,6 +27,7 @@ import 'study_mode_model.dart';
 import 'study_reactions.dart';
 import 'study_welcome_view.dart';
 import '../../core/support/store_review.dart';
+import '../design/announce.dart';
 
 /// A lesson played from its first step to its results (`StudyPlayView`). A full page: it pops itself when the
 /// learner leaves or presses the last Continue.
@@ -458,6 +459,10 @@ class _VerdictLineState extends State<_VerdictLine> {
   @override
   void initState() {
     super.initState();
+    // The verdict rises without taking the focus; TalkBack says it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) announce(context, '${L10n.text(widget.right ? 'Correct' : 'Incorrect')}. ${widget.text}');
+    });
     // The miss is counted just after the verdict appears, so the line shakes once it is on screen.
     if (!widget.right) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

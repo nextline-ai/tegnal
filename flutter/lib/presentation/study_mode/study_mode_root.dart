@@ -975,7 +975,7 @@ class _StudyPathViewState extends State<StudyPathView> {
     final symbol = open ? (record != null && lesson.kind != StudyPathLessonKind.boss ? 'checkmark' : lesson.symbol) : 'lock.fill';
     Widget button = StudyPressButton(
       color: open ? color : theme.sunken,
-      ink: open ? const Color(0xFFFFFFFF) : theme.muted,
+      ink: open ? studyInkOn(color) : theme.muted,
       radius: size / 2,
       depth: 7,
       onPressed: open
@@ -2592,7 +2592,7 @@ class StudyServerPicker extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: ShapeDecoration(color: theme.good, shape: const StadiumBorder()),
-                child: Text(L10n.text('Suggested'), style: StudyTheme.body(12, StudyTheme.heavy).copyWith(color: const Color(0xFFFFFFFF))),
+                child: Text(L10n.text('Suggested'), style: StudyTheme.body(12, StudyTheme.heavy).copyWith(color: studyInkOn(theme.good))),
               ),
             ],
             if (chosen) ...[const SizedBox(width: 10), StudyIcon('checkmark.circle.fill', size: 20, color: theme.primary)],
