@@ -37,7 +37,7 @@ struct RecapHomeView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if !env.booruSafeMode {
-                    AppModeSwitch(previewMode: Binding(get: { mode == .booru ? .booru : .manga }, set: { mode = $0 == .booru ? .booru : .comics }))
+                    AppModeSwitch(previewMode: Binding(get: { mode == .booru ? .booru : .manga }, set: { mode = $0 == .booru ? .booru : .comics }), modes: [.manga, .booru])
                 }
             }
         }

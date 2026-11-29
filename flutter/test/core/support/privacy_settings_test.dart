@@ -102,9 +102,23 @@ void main() {
       ContentPreferences.defaults.set(PrivacySettings.encryptedDNSKey, 'quad9');
       expect(EncryptedDNS.current, EncryptedDNS.quad9);
       expect(EncryptedDNS.off.endpoint, isNull);
-      for (final choice in EncryptedDNS.values.where((choice) => choice != EncryptedDNS.off)) {
+      for (final choice in EncryptedDNS.values.where((choice) => choice != EncryptedDNS.off && choice != EncryptedDNS.automatic)) {
         expect(choice.endpoint?.scheme, 'https');
       }
+      expect(EncryptedDNS.automatic.endpoint, isNull);
+    });
+
+    test('Auto is the default, and Off is not a choice while the bypass is on', () {
+      ContentPreferences.defaults.remove(PrivacySettings.encryptedDNSKey);
+      ContentPreferences.defaults.set('network.bypass', true);
+      expect(EncryptedDNS.current, EncryptedDNS.automatic);
+      expect(EncryptedDNS.choices, isNot(contains(EncryptedDNS.off)));
+      ContentPreferences.defaults.set(PrivacySettings.encryptedDNSKey, 'off');
+      expect(EncryptedDNS.current, EncryptedDNS.automatic);
+      ContentPreferences.defaults.set('network.bypass', false);
+      expect(EncryptedDNS.current, EncryptedDNS.off);
+      expect(EncryptedDNS.choices, contains(EncryptedDNS.off));
+      ContentPreferences.defaults.remove('network.bypass');
     });
   });
 

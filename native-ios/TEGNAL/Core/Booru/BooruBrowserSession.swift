@@ -34,7 +34,7 @@ enum BooruBrowserSession {
     }
 
     static func dataStore(for server: BooruServer) -> WKWebsiteDataStore {
-        if let store = stores[server.id] { return store }
+        if let store = stores[server.id] { NetworkBypass.apply(to: store); return store }
         let store: WKWebsiteDataStore
         #if DEBUG
         if ContentUITestSupport.enabled || ContentUITestSupport.unitTestsEnabled { store = .nonPersistent() }
@@ -43,6 +43,7 @@ enum BooruBrowserSession {
         store = WKWebsiteDataStore(forIdentifier: identifier(server.id))
         #endif
         stores[server.id] = store
+        NetworkBypass.apply(to: store)
         return store
     }
 

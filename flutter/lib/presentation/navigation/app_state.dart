@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-/// The two libraries, as `AppMode` in the native app.
-enum AppMode { manga, booru }
+/// The three libraries, as `AppMode` in the native app, in the mode switch's order.
+enum AppMode { manga, booru, video }
 
 /// Root destinations shared by both libraries, as `AppTab`.
 enum AppTab { folders, works, artists, settings, insights }

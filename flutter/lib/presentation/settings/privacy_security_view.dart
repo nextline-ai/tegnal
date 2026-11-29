@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../app/app_lock.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart';
 import '../../core/support/privacy_settings.dart';
 import '../design/grouped_form.dart';
 import 'settings_page.dart';
@@ -116,13 +119,33 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
           header: Text(L10n.text('Network')),
           footer: Text(
             L10n.text(
-              'Looks up website addresses over an encrypted connection, so the network can’t see or change them. Website checks and the in-app browser use the system’s DNS.',
+              'Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.',
+            ),
+          ),
+          children: [
+            SettingsToggleRow(
+              title: L10n.text('Bypass Network Filtering'),
+              value: NetworkBypass.isOn,
+              onChanged: (value) {
+                ContentPreferences.defaults.set(NetworkBypass.key, value);
+                unawaited(NetworkBypass.applyStored().then((_) => mounted ? setState(() {}) : null));
+                setState(() {});
+              },
+            ),
+          ],
+        ),
+        settingsSectionGap,
+        FormSection(
+          rowColor: row,
+          footer: Text(
+            L10n.text(
+              'Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.',
             ),
           ),
           children: [
             SettingsPickerRow<EncryptedDNS>(
               title: L10n.text('Encrypted DNS'),
-              options: [for (final choice in EncryptedDNS.values) (choice, choice.title)],
+              options: [for (final choice in EncryptedDNS.choices) (choice, choice.title)],
               selected: EncryptedDNS.current,
               onSelected: (value) => _set(PrivacySettings.encryptedDNSKey, value.name),
             ),

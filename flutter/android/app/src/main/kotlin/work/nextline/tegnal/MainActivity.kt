@@ -1,6 +1,14 @@
 package work.nextline.tegnal
 
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.PowerManager
+import android.util.Rational
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
 import android.app.KeyguardManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -24,6 +32,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.UUID
+import com.google.android.play.core.review.ReviewManagerFactory
 
 class MainActivity : FlutterActivity() {
     private val privacyCover by lazy(LazyThreadSafetyMode.NONE) { PrivacyCover(this) }
@@ -45,6 +54,10 @@ class MainActivity : FlutterActivity() {
     private var pendingOpen: MethodChannel.Result? = null
     private var pendingFolder: MethodChannel.Result? = null
     private var pendingUnlock: MethodChannel.Result? = null
+    /// Video mode's player: leaving the app floats it in its own window while this is set.
+    private var pictureInPictureArmed = false
+    private var pictureInPictureAspect = Rational(16, 9)
+    private var screenChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Edge to edge on every Android version, as Android 15 and later draw an app targeting
@@ -60,6 +73,29 @@ class MainActivity : FlutterActivity() {
         privacyCover.protectTaskSnapshot()
         // Plain black covers the window from the start, as the system launch screen does; the home scene fades in from it.
         privacyCover.show(launch = true)
+    }
+
+    /// The video plays in its own small window, which the privacy cover leaves in view.
+    private fun floating(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+
+    private fun pictureInPictureSupported(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun enterPictureInPicture(): Boolean {
+        if (!pictureInPictureSupported() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        // The system keeps the ratio between 1:2.39 and 2.39:1.
+        val ratio = pictureInPictureAspect.toFloat().coerceIn(0.42f, 2.39f)
+        val aspect = if (ratio == pictureInPictureAspect.toFloat()) pictureInPictureAspect else Rational((ratio * 1000).toInt(), 1000)
+        return try {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(aspect).build())
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        screenChannel?.invokeMethod("pictureInPictureChanged", isInPictureInPictureMode)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -92,24 +128,29 @@ class MainActivity : FlutterActivity() {
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
         topResumed = isTopResumedActivity
-        if (isTopResumedActivity) revealContent() else privacyCover.show()
+        if (isTopResumedActivity) revealContent() else if (!floating()) privacyCover.show()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         focused = hasFocus
-        if (hasFocus) revealContent() else if (uiDisplayed) privacyCover.show()
+        if (hasFocus) revealContent() else if (uiDisplayed && !floating()) privacyCover.show()
     }
 
     /// Home and Recents call this before onPause: the earliest moment to cover the window.
     override fun onUserLeaveHint() {
+        // A video floating in its own window stays in view; everything else is covered.
+        if (pictureInPictureArmed && enterPictureInPicture()) {
+            super.onUserLeaveHint()
+            return
+        }
         privacyCover.show()
         super.onUserLeaveHint()
     }
 
     override fun onPause() {
         resumed = false
-        privacyCover.show()
+        if (!floating()) privacyCover.show()
         super.onPause()
     }
 
@@ -163,8 +204,31 @@ class MainActivity : FlutterActivity() {
         // Alerts for a new cheat-sheet edition.
         LabSheetAlerts.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // The reader keeps the screen on while a work is open, as the native app does.
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "work.nextline.tegnal/screen").setMethodCallHandler { call, result ->
+        val screen = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "work.nextline.tegnal/screen")
+        screenChannel = screen
+        screen.setMethodCallHandler { call, result ->
             when (call.method) {
+                // Video mode chooses a picture size and whether preview clips play by the connection and the battery.
+                "network" -> {
+                    val connectivity = getSystemService(ConnectivityManager::class.java)
+                    val saver = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                        connectivity?.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+                    result.success(mapOf(
+                        "metered" to (connectivity?.isActiveNetworkMetered ?: false),
+                        "constrained" to saver,
+                        "lowPower" to (getSystemService(PowerManager::class.java)?.isPowerSaveMode ?: false),
+                    ))
+                }
+                // Video mode's Picture in Picture, only while its setting is on.
+                "pictureInPictureSupported" -> result.success(pictureInPictureSupported())
+                "armPictureInPicture" -> {
+                    pictureInPictureArmed = call.argument<Boolean>("armed") == true
+                    val width = call.argument<Int>("width") ?: 16
+                    val height = call.argument<Int>("height") ?: 9
+                    if (width > 0 && height > 0) pictureInPictureAspect = Rational(width, height)
+                    result.success(null)
+                }
+                "enterPictureInPicture" -> result.success(enterPictureInPicture())
                 "keepAwake" -> {
                     if (call.arguments == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -188,6 +252,14 @@ class MainActivity : FlutterActivity() {
                 }
                 // A Recap card goes to the system share sheet, as the native ShareLink offers it.
                 "shareImage" -> shareImage(call.argument<String>("path"), call.argument<String>("title"), result)
+                // Google Play's in-app rating prompt. Play decides whether it shows; the result says only that the flow ended.
+                "requestReview" -> {
+                    val manager = ReviewManagerFactory.create(this)
+                    manager.requestReviewFlow().addOnCompleteListener { request ->
+                        if (request.isSuccessful) manager.launchReviewFlow(this, request.result).addOnCompleteListener { result.success(true) }
+                        else result.success(false)
+                    }
+                }
                 // `TimeZone.current.identifier`: taste statistics divide days in this zone.
                 "timeZone" -> result.success(java.util.TimeZone.getDefault().id)
                 // The home scene stays silent while the user is already listening to something.
@@ -210,6 +282,17 @@ class MainActivity : FlutterActivity() {
                     result.success(proxy?.takeIf { !it.host.isNullOrEmpty() && it.port > 0 }?.let {
                         mapOf("host" to it.host, "port" to it.port, "exclusions" to (it.exclusionList?.toList() ?: emptyList<String>()))
                     })
+                }
+                // Web pages go through the app's own proxy (the port), or the system's route again (null).
+                "webProxy" -> {
+                    val port = call.arguments as? Int
+                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) result.success(false)
+                    else {
+                        val done = Runnable { result.success(true) }
+                        if (port == null) ProxyController.getInstance().clearProxyOverride({ it.run() }, done)
+                        else ProxyController.getInstance().setProxyOverride(
+                            ProxyConfig.Builder().addProxyRule("127.0.0.1:$port", ProxyConfig.MATCH_HTTPS).addDirect().build(), { it.run() }, done)
+                    }
                 }
                 // App lock: only offered when the device itself has a screen lock.
                 "canAuthenticate" -> result.success(getSystemService(KeyguardManager::class.java)?.isKeyguardSecure == true)

@@ -1,16 +1,22 @@
 import Foundation
+import Network
 import WebKit
 
 /// Bounded chunked downloads. The delegate rejects foreign redirects before following them.
 final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    static let shared = ContentTransport()
+    static let shared = ContentTransport(splitRoute: { NetworkBypass.route })
+    /// The route through the app's own proxy, which sends the first packet in pieces; nil when there is none.
+    typealias SplitRoute = @Sendable () -> ProxyConfiguration?
     typealias BrowserFetch = @Sendable (URL, URL, Int, Range<Int>?, TimeInterval) async throws -> (Data, HTTPURLResponse)
     typealias BrowserPost = @Sendable (URL, URL, Data, String, Int, TimeInterval) async throws -> (Data, HTTPURLResponse)
     private let browserFetch: BrowserFetch
     private let browserPost: BrowserPost
     private var session: URLSession!
+    private let splitRoute: SplitRoute?
+    private let splitConfiguration: URLSessionConfiguration
+    private var splitSession: URLSession?
     private let lock = NSLock()
-    private var requests: [Int: Download] = [:]
+    private var requests: [TaskKey: Download] = [:]
     private var browserOrigins = Set<String>()
     private var foreignRedirects: [URL: URL] = [:]
 
@@ -27,6 +33,16 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
         }
     }
 
+    /// Task numbers start over in each session.
+    private struct TaskKey: Hashable {
+        let session: ObjectIdentifier
+        let task: Int
+        init(_ session: URLSession, _ task: URLSessionTask) {
+            self.session = ObjectIdentifier(session)
+            self.task = task.taskIdentifier
+        }
+    }
+
     private final class Cancellation: @unchecked Sendable {
         private let lock = NSLock()
         private var task: URLSessionTask?
@@ -37,7 +53,7 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
         func cancel() { lock.withLock { cancelled = true; task?.cancel() } }
     }
 
-    init(configuration: URLSessionConfiguration = .ephemeral,
+    init(configuration: URLSessionConfiguration = .ephemeral, splitRoute: SplitRoute? = nil,
          browserFetch: @escaping BrowserFetch = { url, origin, limit, range, timeout in
              try await ContentBrowserTransport.get(url, origin: origin, limit: limit, range: range, timeout: timeout)
          },
@@ -46,13 +62,27 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
          }) {
         self.browserFetch = browserFetch
         self.browserPost = browserPost
-        super.init()
+        self.splitRoute = splitRoute
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 45
         configuration.httpMaximumConnectionsPerHost = 6
+        splitConfiguration = configuration.copy() as! URLSessionConfiguration
+        super.init()
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    }
+
+    /// The session that goes through the split route, while there is one.
+    private func splitRouteSession() -> URLSession? {
+        guard let route = splitRoute?() else { return nil }
+        return lock.withLock {
+            if let splitSession { return splitSession }
+            splitConfiguration.proxyConfigurations = [route]
+            let made = URLSession(configuration: splitConfiguration, delegate: self, delegateQueue: nil)
+            splitSession = made
+            return made
+        }
     }
 
     static func allows(_ url: URL) -> Bool {
@@ -75,7 +105,7 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        let scope = lock.withLock { requests[task.taskIdentifier]?.scope }
+        let scope = lock.withLock { requests[TaskKey(session, task)]?.scope }
         if SiteScope.$site.withValue(scope, operation: { request.url.map(Self.allows) == true }) { completionHandler(request); return }
         if let origin = task.originalRequest?.url, let target = request.url {
             lock.withLock {
@@ -130,6 +160,17 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
                 return result
             }
         }
+        // A website the network filters by name answers through the split route, and is asked there first for a while.
+        var triedSplit = false
+        if FilteredHosts.contains(url.host), let split = splitRouteSession() {
+            triedSplit = true
+            do { return try await direct(url, limit: limit, range: range, galleryID: galleryID, timeout: timeout, session: split) }
+            catch {
+                try Task.checkCancellation()
+                guard MangaUrls.home == site, Self.isTransient(error) else { throw error }
+                FilteredHosts.forget(url.host)
+            }
+        }
         do { return try await direct(url, limit: limit, range: range, galleryID: galleryID, timeout: timeout) }
         catch {
             try Task.checkCancellation()
@@ -137,6 +178,16 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
                   [.secureConnectionFailed, .networkConnectionLost].contains(network.code)
                     || (url.host == MangaUrls.configuredHost && [.timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code)),
                   let origin = URL(string: site) else { throw error }
+            if !triedSplit, let split = splitRouteSession() {
+                do {
+                    let result = try await direct(url, limit: limit, range: range, galleryID: galleryID, timeout: timeout, session: split)
+                    FilteredHosts.remember(url.host)
+                    return result
+                } catch {
+                    try Task.checkCancellation()
+                    guard MangaUrls.home == site, Self.isTransient(error) else { throw error }
+                }
+            }
             let result = try await browserFetch(url, origin, limit, range, timeout)
             if url.host == origin.host { _ = lock.withLock { browserOrigins.insert(site) } }
             return result
@@ -160,12 +211,24 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
         if usesBrowser, url.host == MangaUrls.configuredHost, let origin = URL(string: site) {
             return try await browserPost(url, origin, body, contentType, limit, timeout)
         }
-        do { return try await direct(url, limit: limit, range: nil, galleryID: nil, timeout: timeout, body: body, contentType: contentType) }
-        catch {
+        do {
+            let split = FilteredHosts.contains(url.host) ? splitRouteSession() : nil
+            return try await direct(url, limit: limit, range: nil, galleryID: nil, timeout: timeout, body: body, contentType: contentType, session: split)
+        } catch {
             try Task.checkCancellation()
             guard MangaUrls.home == site, url.host == MangaUrls.configuredHost, let network = error as? URLError,
                   [.secureConnectionFailed, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(network.code),
                   let origin = URL(string: site) else { throw error }
+            if let split = splitRouteSession() {
+                do {
+                    let result = try await direct(url, limit: limit, range: nil, galleryID: nil, timeout: timeout, body: body, contentType: contentType, session: split)
+                    FilteredHosts.remember(url.host)
+                    return result
+                } catch {
+                    try Task.checkCancellation()
+                    guard MangaUrls.home == site, Self.isTransient(error) else { throw error }
+                }
+            }
             let result = try await browserPost(url, origin, body, contentType, limit, timeout)
             _ = lock.withLock { browserOrigins.insert(site) }
             return result
@@ -173,7 +236,8 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     private func direct(_ url: URL, limit: Int, range: Range<Int>?, galleryID: Int64?, timeout: TimeInterval,
-                        body: Data? = nil, contentType: String? = nil) async throws -> (Data, HTTPURLResponse) {
+                        body: Data? = nil, contentType: String? = nil, session route: URLSession? = nil) async throws -> (Data, HTTPURLResponse) {
+        let session: URLSession = route ?? self.session
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         if let body {
@@ -193,7 +257,7 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
         return try await withTaskCancellationHandler {
             let result: (Data, HTTPURLResponse) = try await withCheckedThrowingContinuation { continuation in
                 let task = session.dataTask(with: request)
-                lock.withLock { requests[task.taskIdentifier] = Download(limit: limit, continuation: continuation) }
+                lock.withLock { requests[TaskKey(session, task)] = Download(limit: limit, continuation: continuation) }
                 cancellation.attach(task)
                 task.resume()
             }
@@ -274,39 +338,39 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let download = lock.withLock({ requests[dataTask.taskIdentifier] }), let http = response as? HTTPURLResponse else {
-            finish(dataTask, error: ContentError.invalidResponse); completionHandler(.cancel); return
+        guard let download = lock.withLock({ requests[TaskKey(session, dataTask)] }), let http = response as? HTTPURLResponse else {
+            finish(session, dataTask, error: ContentError.invalidResponse); completionHandler(.cancel); return
         }
         SiteScope.$site.withValue(download.scope) { SiteAccount.store(http) }
         guard [200, 206, 416].contains(http.statusCode) else {
             if Self.isBotCheck(http), let url = dataTask.originalRequest?.url ?? http.url {
                 Self.recordChallenge(url)
-                finish(dataTask, error: ContentError.verificationRequired); completionHandler(.cancel); return
+                finish(session, dataTask, error: ContentError.verificationRequired); completionHandler(.cancel); return
             }
-            finish(dataTask, error: ContentError.unavailable(http.statusCode)); completionHandler(.cancel); return
+            finish(session, dataTask, error: ContentError.unavailable(http.statusCode)); completionHandler(.cancel); return
         }
         download.response = http
-        if http.statusCode == 416 { finish(dataTask); completionHandler(.cancel); return }
+        if http.statusCode == 416 { finish(session, dataTask); completionHandler(.cancel); return }
         guard response.expectedContentLength <= Int64(download.limit) else {
-            finish(dataTask, error: ContentError.tooLarge); completionHandler(.cancel); return
+            finish(session, dataTask, error: ContentError.tooLarge); completionHandler(.cancel); return
         }
         download.data.reserveCapacity(min(download.limit, max(0, Int(response.expectedContentLength))))
         completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let download = lock.withLock({ requests[dataTask.taskIdentifier] }) else { return }
+        guard let download = lock.withLock({ requests[TaskKey(session, dataTask)] }) else { return }
         guard data.count <= download.limit - download.data.count else {
-            finish(dataTask, error: ContentError.tooLarge); dataTask.cancel(); return
+            finish(session, dataTask, error: ContentError.tooLarge); dataTask.cancel(); return
         }
         download.data.append(data)
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { finish(task, error: error) }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { finish(session, task, error: error) }
 
     // URLSession's delegate queue is serial; only dictionary registration/removal crosses queues.
-    private func finish(_ task: URLSessionTask, error: Error? = nil) {
-        guard let download = lock.withLock({ requests.removeValue(forKey: task.taskIdentifier) }) else { return }
+    private func finish(_ session: URLSession, _ task: URLSessionTask, error: Error? = nil) {
+        guard let download = lock.withLock({ requests.removeValue(forKey: TaskKey(session, task)) }) else { return }
         if let error { download.continuation.resume(throwing: error) }
         else if let response = download.response { download.continuation.resume(returning: (download.data, response)) }
         else { download.continuation.resume(throwing: ContentError.invalidResponse) }

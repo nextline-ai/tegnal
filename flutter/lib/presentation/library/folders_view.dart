@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../content/explore_view.dart' show ComicSiteMenu;
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/content/recent_works.dart';
@@ -286,7 +287,7 @@ class _FoldersViewState extends State<FoldersView> {
               trailing: ToolbarGroup(
                 children: [
                   ToolbarIconButton(label: L10n.text('Create Folder'), icon: CupertinoIcons.folder_badge_plus, size: 24, onPressed: _createFolder),
-                  ToolbarIconButton(label: L10n.text('Add Work Number'), icon: CupertinoIcons.plus, size: 24, onPressed: () => widget.routes.addWork(context)),
+                  ComicSiteMenu(content: widget.routes.content, grouped: true, addWork: () => widget.routes.addWork(context)),
                 ],
               ),
             ),
@@ -400,10 +401,14 @@ class FolderBentoFrame extends StatelessWidget {
     required this.count,
     required this.style,
     required this.cell,
+    this.isGlobal = false,
   });
   final int color;
   final String title;
   final bool isSmart;
+
+  /// A folder shown under every website, marked with the globe image mode's global folders wear.
+  final bool isGlobal;
   final int count;
   final ArtworkCellStyle style;
 
@@ -495,7 +500,7 @@ class FolderBentoFrame extends StatelessWidget {
                   ),
                 ),
               ),
-              FolderCardCaption(title: title, isSmart: isSmart, count: count, color: text, style: style),
+              FolderCardCaption(title: title, isSmart: isSmart, count: count, color: text, style: style, isGlobal: isGlobal),
             ],
           ),
         ),

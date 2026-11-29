@@ -1,0 +1,102 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/video/tube_client.dart';
+import 'package:tegnal/core/video/tube_parser.dart';
+import 'package:tegnal/core/video/video_models.dart';
+import 'package:tegnal/core/video/video_playback.dart';
+import 'package:tegnal/core/video/video_thumbnail_cache.dart';
+
+/// Ported from the logic parts of `VideoTests.swift`.
+void main() {
+  late String savedBase;
+  setUp(() {
+    savedBase = TubeParser.base;
+    TubeParser.base = 'https://www.tube.example';
+  });
+  tearDown(() => TubeParser.base = savedBase);
+
+  test('picks a picture size for the connection', () {
+    final streams = [
+      for (final height in [240, 480, 720, 1080])
+        VideoStream(kind: VideoStreamKind.hls, height: height, width: height * 16 ~/ 9, url: 'https://media.example/$height.m3u8'),
+    ];
+    int? pick(int limit, {bool expensive = false, bool constrained = false, bool lowPower = false}) =>
+        VideoPlayback.pick(streams, limit: limit, expensive: expensive, constrained: constrained, lowPower: lowPower)?.height;
+    expect(pick(0), 1080);
+    expect(pick(0, expensive: true), 480);
+    expect(pick(0, constrained: true), 240);
+    expect(pick(0, lowPower: true), 720);
+    expect(pick(720, expensive: true), 720, reason: "The person's own limit wins over the connection");
+    expect(pick(360), 240);
+    expect(pick(144), 240, reason: 'With nothing small enough, the smallest plays');
+    expect(VideoPlayback.pick(const [], limit: 0, expensive: false, constrained: false, lowPower: false), isNull);
+  });
+
+  test('Most Replayed peaks', () {
+    final heat = List<double>.filled(60, 0.2);
+    for (var index = 20; index <= 22; index++) {
+      heat[index] = 0.9;
+    }
+    heat[21] = 1;
+    for (var index = 40; index <= 42; index++) {
+      heat[index] = 0.7;
+    }
+    heat[41] = 0.8;
+    heat[23] = 0.85; // Part of the first rise, not a second peak.
+    final peaks = VideoHeat.peaks(heat, 5);
+    expect(peaks.length, 2);
+    expect(peaks[0], closeTo(105, 10));
+    expect(peaks[1], closeTo(205, 10));
+    expect(VideoHeat.peaks(List<double>.filled(60, 0.5), 5), isEmpty, reason: 'A flat video has no peaks');
+    expect(VideoHeat.peaks([0.1, 0.9], 5), isEmpty);
+  });
+
+  test('storyboard tile placement', () {
+    final sheets = [for (var index = 0; index < 3; index++) 'https://pictures.example/S$index.jpg'];
+    final board = VideoStoryboard(sheets: sheets, interval: 4, tileWidth: 160, tileHeight: 90);
+    final first = board.tile(0)!;
+    expect(first.sheet, sheets[0]);
+    expect(first.rect, const VideoTileRect(0, 0, 160, 90));
+    final seventh = board.tile(27)!; // index 6: second row, second column
+    expect(seventh.rect, const VideoTileRect(160, 90, 160, 90));
+    final nextSheet = board.tile(100)!; // index 25
+    expect(nextSheet.sheet, sheets[1]);
+    expect(nextSheet.rect, const VideoTileRect(0, 0, 160, 90));
+    expect(board.tile(99999)?.sheet, sheets[2], reason: 'Past the end, the last picture');
+    expect(VideoStoryboard(sheets: const [], interval: 4, tileWidth: 160, tileHeight: 90).tile(3), isNull);
+  });
+
+  test('formats and picture addresses', () {
+    expect(VideoFormat.duration(754), '12:34');
+    expect(VideoFormat.duration(3723), '1:02:03');
+    expect(VideoFormat.seconds('1:02:03'), 3723);
+    expect(VideoFormat.count('2.8M'), 2800000);
+    expect(VideoFormat.count('305,699'), 305699);
+    const signed = 'https://pictures.example/v/1/original.jpg/plain/rs:fit:320:180?hdnea=st=1~exp=2~hmac=abc';
+    expect(VideoThumbnailCache.sharp(signed), 'https://pictures.example/v/1/original.jpg/plain/rs:fit:640:360?hdnea=st=1~exp=2~hmac=abc');
+    const again = 'https://pictures.example/v/1/original.jpg/plain/rs:fit:320:180?hdnea=st=9~exp=10~hmac=xyz';
+    expect(VideoThumbnailCache.key(signed), VideoThumbnailCache.key(again), reason: 'The same picture under a new signature');
+  });
+
+  test('the client sends browser headers, keeps cookies and maps failures', () async {
+    final sent = <({Uri url, Map<String, String> headers})>[];
+    final client = TubeClient(
+      transport: (url, headers) async {
+        sent.add((url: url, headers: headers));
+        final status = url.path.contains('categories') ? 429 : 200;
+        return (status: status, cookies: ['ss=visit1; Path=/'], body: utf8.encode('<html><body><ul id="videoCategory"></ul></body></html>'));
+      },
+      challengeDelay: Duration.zero,
+    );
+    await client.feed(const VideoFeedRequest(), 1);
+    await client.feed(const VideoFeedRequest(), 2);
+    expect(sent.length, 2);
+    expect(sent[0].headers['Referer'], 'https://www.tube.example/');
+    expect(sent[0].headers['Cookie'], contains('age_verified=1'));
+    expect(sent[0].headers['Cookie'], isNot(contains('ss=')));
+    expect(sent[1].headers['Cookie'], contains('ss=visit1'), reason: "The visit's cookie goes back with the next request");
+    await expectLater(client.categories(), throwsA(VideoError.blocked));
+    expect(client.playbackHeaders['Origin'], 'https://www.tube.example');
+  });
+}

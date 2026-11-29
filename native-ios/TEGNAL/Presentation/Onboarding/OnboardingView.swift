@@ -86,29 +86,7 @@ public struct OnboardingView: View {
         }
     }
 
-    private var imports: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Image(systemName: "square.and.arrow.down").font(.system(size: 42)).foregroundStyle(.tint)
-            Text(L10n.text("Import Data")).font(.title.bold())
-            // One way in for each kind of library. Either screen takes any file and works out what it is.
-            VStack(alignment: .leading, spacing: 12) {
-                Label(L10n.text("Other Image Viewer"), systemImage: AppMode.booru.icon + ".fill").font(.headline)
-                Text(".abbj · .json · .db").font(.subheadline).foregroundStyle(.secondary)
-                NavigationLink { AnimeBoxesImportView() } label: {
-                    Label(L10n.text("Import"), systemImage: "doc.badge.plus")
-                }.buttonStyle(.bordered).accessibilityIdentifier("onboarding.import")
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-            VStack(alignment: .leading, spacing: 12) {
-                Label(L10n.text("Other Comics Viewer"), systemImage: AppMode.manga.icon + ".fill").font(.headline)
-                Text(".db · .json · .tachibk · .html · .txt").font(.subheadline).foregroundStyle(.secondary)
-                NavigationLink { OtherAppImportView() } label: {
-                    Label(L10n.text("Import"), systemImage: "doc.badge.plus")
-                }.buttonStyle(.bordered).accessibilityIdentifier("onboarding.mangaViewerImport")
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
-        }
-    }
+    private var imports: some View { ImportHub() }
 
     private var tutorial: some View {
         VStack(alignment: .leading, spacing: 24) {

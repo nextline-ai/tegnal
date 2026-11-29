@@ -16,6 +16,7 @@ import 'study_kit.dart';
 import 'study_lesson_parts.dart';
 import 'study_mode_model.dart';
 import 'study_reactions.dart';
+import '../../core/support/store_review.dart';
 
 // The end of a lesson and the pages after it. Ported from `StudyLessonResult` in `StudyLessonView.swift` and
 // `StudyMilestoneView` in `StudyReactions.swift`.
@@ -59,6 +60,13 @@ class StudyLessonResult extends StatefulWidget {
 }
 
 class _StudyLessonResultState extends State<StudyLessonResult> {
+  @override
+  void initState() {
+    super.initState();
+    // The rating prompt waits until this screen closes.
+    StoreReview.shared.play(this, true);
+  }
+
   static final _pageSpring = StudySpring(0.45, 0.2);
 
   /// How far the results have unfolded: 1 the guide and title, 2–4 the stars, 5 the tiles, 6 the goal.
@@ -91,6 +99,7 @@ class _StudyLessonResultState extends State<StudyLessonResult> {
 
   @override
   void dispose() {
+    StoreReview.shared.play(this, false);
     _disposed = true;
     super.dispose();
   }

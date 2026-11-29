@@ -56,6 +56,8 @@ struct ChallengePlayView: View {
             Button(L10n.text("Cancel"), role: .cancel) {}
         }
         .challengeError($controller.error)
+        // The rating prompt waits until this screen closes.
+        .storeReviewPlay()
     }
     private var controls: some View {
         Group {

@@ -201,6 +201,8 @@ struct BooruPostView: View {
     private var server: BooruServer { store.servers.first { $0.id == post.serverID } ?? initialServer }
     let source: any BooruProviding
     var challenge: ChallengeSessionController?
+    /// Shown in place of the roulette's viewer controls while `challenge` runs (a chatbot exercise has its own).
+    var challengeControls: AnyView?
     @Environment(BooruStore.self) private var store
     @Environment(AppEnvironment.self) private var env
     @Environment(\.booruBrowsingMode) private var browsingMode
@@ -271,8 +273,8 @@ struct BooruPostView: View {
     @State private var loadingIndicatorID: String?
     @State private var retry = 0
     @State private var refreshedMediaID: String?
-    init(post: BooruPost, posts: [BooruPost], server: BooruServer, source: any BooruProviding, loadMore: (() async -> BooruViewerBatch)? = nil, positionChanged: @escaping (BooruPost) -> Void = { _ in }, willClose: @escaping (BooruPost) -> Void = { _ in }, contextForPost: ((BooruPost) -> DiscoveryContext)? = nil, challenge: ChallengeSessionController? = nil) {
-        self.challenge = challenge
+    init(post: BooruPost, posts: [BooruPost], server: BooruServer, source: any BooruProviding, loadMore: (() async -> BooruViewerBatch)? = nil, positionChanged: @escaping (BooruPost) -> Void = { _ in }, willClose: @escaping (BooruPost) -> Void = { _ in }, contextForPost: ((BooruPost) -> DiscoveryContext)? = nil, challenge: ChallengeSessionController? = nil, challengeControls: AnyView? = nil) {
+        self.challenge = challenge; self.challengeControls = challengeControls
         _posts = State(initialValue: posts); self.loadMore = loadMore; self.positionChanged = positionChanged; self.willClose = willClose; self.contextForPost = contextForPost; self.initialServer = server; self.source = source; _post = State(initialValue: post)
         _accessNavigation = State(initialValue: BooruViewerAccessNavigation(removedIDs: Set(posts.lazy.filter(\.isRemoved).map(\.id))))
         _original = State(initialValue: ReaderPreferences.booruDefaults.bool(forKey: "booru.original"))
@@ -388,7 +390,9 @@ struct BooruPostView: View {
                 if bottomMenu && !menuVisible && translationRequest == nil { menuActions(compact: true).padding(12).modifier(ReaderMenuGlass()).padding(.horizontal, 12).padding(.bottom, 6) }
             }
             .overlay(alignment: .top) {
-                if let challenge, translationRequest == nil { ChallengeViewerControls(controller: challenge) }
+                if let challenge, translationRequest == nil {
+                    if let challengeControls { challengeControls } else { ChallengeViewerControls(controller: challenge) }
+                }
             }
             .onChange(of: challenge?.session.phase) { _, phase in
                 if phase == .idle || phase == .ended { closeViewer() }
@@ -538,6 +542,8 @@ struct BooruPostView: View {
             }
         }
         .background(ReaderExitGesture(enabled: isActive && sheet == nil && !zoomed && !showJump && translationRequest == nil, movesContainer: true, progress: { _ in }, exit: { closeViewer() }))
+        // The rating prompt waits until this screen closes.
+        .storeReviewPlay()
     }
     private var translationMode: ReaderTranslationMode {
         translation.isOn ? .ai : translationRequest != nil ? .standard : .off

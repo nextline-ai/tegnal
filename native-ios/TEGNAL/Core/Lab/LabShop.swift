@@ -212,13 +212,13 @@ enum LabGoodsScope: String, CaseIterable, Sendable {
 
 struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
     /// The kinds of goods this app knows how to deliver, and the newest item fields it reads.
-    static let kinds: Set<String> = ["course", "feature", "addon", "home", "ticket", "icon"]
+    static let kinds: Set<String> = ["course", "feature", "addon", "home", "ticket", "chatbot", "icon"]
     static let version = 1
     /// The courses in the app that the shop sells, by course id, with the item that sells each.
     static let bundledCourses = [LearningCourse.tagsID: "course.tags"]
 
     var id: String
-    /// `course`, `feature`, `addon`, `home` or `ticket`.
+    /// `course`, `feature`, `addon`, `home`, `ticket` or `chatbot`.
     var kind: String
     /// The version of the item's fields. One newer than the app's asks for an update.
     var version: Int?
@@ -246,6 +246,8 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
     var home: LabShopHome?
     /// `ticket`: tickets one purchase brings.
     var count: Int?
+    /// `chatbot`: the AI chatbot it opens, by bot id (the bot's `product` names this item; `docs/features/chatbots.md` §5).
+    var bot: String?
     /// The card's colour, six hexadecimal digits. Missing: the colour of its kind (`LabShopStyle`).
     var color: String?
     /// What the item's page says beyond the summary, as Markdown (`LabMarkdown`).
@@ -259,12 +261,12 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
 
     init(id: String, kind: String, name: LabText, summary: LabText? = nil, symbol: String? = nil, price: Int? = nil, limited: Bool? = nil,
          repeat again: Bool? = nil, soon: Bool? = nil, requires: String? = nil, course: String? = nil, file: LabShopFile? = nil,
-         feature: String? = nil, addon: LabShopAddon? = nil, home: LabShopHome? = nil, count: Int? = nil, color: String? = nil, detail: LabText? = nil,
+         feature: String? = nil, addon: LabShopAddon? = nil, home: LabShopHome? = nil, count: Int? = nil, bot: String? = nil, color: String? = nil, detail: LabText? = nil,
          icon: String? = nil, scope: String? = nil) {
         self.id = id; self.kind = kind; self.name = name; self.summary = summary; self.symbol = symbol; self.price = price
         self.limited = limited; self.repeat = again; self.soon = soon; self.requires = requires
         self.course = course; self.file = file; self.feature = feature; self.addon = addon; self.home = home; self.count = count
-        self.color = color; self.detail = detail; self.icon = icon; self.scope = scope
+        self.bot = bot; self.color = color; self.detail = detail; self.icon = icon; self.scope = scope
     }
 
     init(from decoder: Decoder) throws {
@@ -287,6 +289,7 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
         addon = try? c.decodeIfPresent(LabShopAddon.self, forKey: .addon)
         home = try? c.decodeIfPresent(LabShopHome.self, forKey: .home)
         count = try? c.decodeIfPresent(Int.self, forKey: .count)
+        bot = try? c.decodeIfPresent(String.self, forKey: .bot)
         color = (try? c.decodeIfPresent(String.self, forKey: .color)).flatMap { $0 }.flatMap { LabShopHome.hex($0) != nil ? $0 : nil }
         detail = try? c.decodeIfPresent(LabText.self, forKey: .detail)
         image = (try? c.decodeIfPresent(LabShopFile.self, forKey: .image)).flatMap { $0 }.flatMap { $0.valid && $0.size <= LabShopFile.imageBytes ? $0 : nil }
@@ -295,7 +298,7 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, version, name, summary, symbol, price, limited, `repeat`, soon, requires, course, file, feature, addon, home, count, color, detail, image, icon, scope
+        case id, kind, version, name, summary, symbol, price, limited, `repeat`, soon, requires, course, file, feature, addon, home, count, bot, color, detail, image, icon, scope
     }
 
     /// Where the item is used: its own `scope`, else what its kind says. The prompt analyzer reads pictures of image mode; an
@@ -331,6 +334,7 @@ struct LabShopItem: Decodable, Sendable, Identifiable, Hashable {
         case "addon": return addon?.valid ?? false
         case "home": return home?.valid ?? false
         case "ticket": return (count ?? 0) > 0
+        case "chatbot": return bot.map(ChatBot.validID) ?? false
         case "icon": return appIcon.map { $0.item == id } ?? false
         default: return false
         }
