@@ -75,20 +75,25 @@ class VideoDownloadButton extends StatelessWidget {
       builder: (context, _) {
         final entry = downloads.download(item);
         final tint = TegnalColors.tint.resolveFrom(context);
+        // Drawn as tall as Save's bookmark beside it (a circle at the bookmark's size reads smaller).
+        const glyph = 19.0;
         final Widget icon;
         Color color = tint;
         switch (entry?.state) {
           case null:
-            icon = Icon(CupertinoIcons.arrow_down_circle, size: 18, color: tint);
+            icon = Icon(CupertinoIcons.arrow_down_circle, size: glyph, color: tint);
           case VideoDownloadState.failed:
             color = SystemColors.orange.resolveFrom(context);
-            icon = Icon(CupertinoIcons.exclamationmark_circle, size: 18, color: color);
+            icon = Icon(CupertinoIcons.exclamationmark_circle, size: glyph, color: color);
           case VideoDownloadState.done:
             color = SystemColors.green.resolveFrom(context);
-            icon = Icon(CupertinoIcons.checkmark_circle_fill, size: 18, color: color);
+            icon = Icon(CupertinoIcons.checkmark_circle_fill, size: glyph, color: color);
           case VideoDownloadState.waiting || VideoDownloadState.loading:
             final progress = entry!.state == VideoDownloadState.loading ? math.max(0.03, downloads.progress) : 0.0;
-            icon = SizedBox.square(dimension: 20, child: CustomPaint(painter: _DownloadRing(progress, tint, TegnalColors.tertiaryLabel.resolveFrom(context))));
+            icon = SizedBox.square(
+              dimension: glyph + 1,
+              child: CustomPaint(painter: _DownloadRing(progress, tint, TegnalColors.tertiaryLabel.resolveFrom(context))),
+            );
         }
         return Semantics(
           button: true,

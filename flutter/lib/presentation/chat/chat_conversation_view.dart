@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport, ScrollDirection;
 import 'package:flutter/services.dart';
 
 import '../../core/chat/chat_markdown.dart';
@@ -57,6 +58,15 @@ class _ChatConversationViewState extends State<ChatConversationView> {
   int _count = 0;
   int _streamLength = 0;
   bool _wasSending = false;
+
+  /// The answer in progress (its streaming row, then its finished row): the page keeps to its top.
+  final _answerKey = GlobalKey();
+
+  /// The reader moved the page during the answer in progress: nothing scrolls it for them until they send again.
+  bool _handsOn = false;
+
+  /// An answer is arriving or has just ended, so its top is what the page keeps to.
+  bool _answering = false;
   bool _wasNovel = false;
   double _keyboard = 0;
 
@@ -138,18 +148,31 @@ class _ChatConversationViewState extends State<ChatConversationView> {
       _raise = chat.panelRaise;
       _setDetent(ChatPanelDetent.full);
     }
+    if (sending && !_wasSending) {
+      _answering = true;
+      _handsOn = false;
+    }
     if (messages.length != _count) {
       _count = messages.length;
-      _scrollDown();
+      // The user's own message goes to the bottom; a finished answer stays where it is being read.
+      if (messages.isNotEmpty && messages.last.role == ChatRole.user) {
+        _handsOn = false;
+        _scrollDown();
+      } else {
+        _keepAnswerTop();
+      }
     }
     final length = chat.streaming?.text.length ?? 0;
     if (length != _streamLength) {
       _streamLength = length;
-      _scrollDown(animated: false);
+      _keepAnswerTop();
     }
     if (_wasSending && !sending) {
-      // The finished answer's tools lay out after its text: follow them down.
-      Future<void>.delayed(const Duration(milliseconds: 150), _scrollDown);
+      // The finished answer's tools lay out after its text.
+      Future<void>.delayed(const Duration(milliseconds: 150), () {
+        _keepAnswerTop();
+        _answering = false;
+      });
     }
     if (novel != _wasNovel) {
       _wasNovel = novel;
@@ -166,6 +189,25 @@ class _ChatConversationViewState extends State<ChatConversationView> {
     if (detent == ChatPanelDetent.full) _focus.unfocus();
     // The bottom inset follows the panel; keep the latest rows in view above it.
     if (detent == ChatPanelDetent.peek) Future<void>.delayed(const Duration(milliseconds: 320), _scrollDown);
+  }
+
+  /// An answer is read from its top: it grows downwards until its first line reaches the top of the screen, and from then
+  /// on the page stays still while the rest arrives below. A short answer sits at the bottom, by the input. The reader's
+  /// own scroll wins (`_handsOn`).
+  void _keepAnswerTop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients || !_answering || _handsOn) return;
+      final box = _answerKey.currentContext?.findRenderObject();
+      final position = _scroll.position;
+      if (box == null || !box.attached) {
+        _scroll.jumpTo(position.maxScrollExtent);
+        return;
+      }
+      final media = MediaQuery.of(context);
+      final top = media.padding.top + rootBarHeight + 12;
+      final reveal = RenderAbstractViewport.of(box).getOffsetToReveal(box, 0).offset - top;
+      _scroll.jumpTo(reveal.clamp(position.minScrollExtent, position.maxScrollExtent));
+    });
   }
 
   void _scrollDown({bool animated = true}) {
@@ -533,8 +575,13 @@ class _ChatConversationViewState extends State<ChatConversationView> {
     final rows = <Widget>[
       if (bot != null) _intro(context, bot),
       ..._opening(context),
-      for (final message in messages) KeyedSubtree(key: ValueKey(message.id), child: _row(context, message)),
-      ?streamingRow,
+      for (final (index, message) in messages.indexed)
+        KeyedSubtree(
+          // The finished answer takes the streaming row's place, so the page keeps to the same top.
+          key: streamingRow == null && _answering && index == messages.length - 1 && message.role != ChatRole.user ? _answerKey : ValueKey(message.id),
+          child: _row(context, message),
+        ),
+      if (streamingRow != null) KeyedSubtree(key: _answerKey, child: streamingRow),
       if (fresh && !sending && start != null && bot != null) ?_guide(context, start, bot),
       ..._footer(context),
     ];
@@ -546,21 +593,27 @@ class _ChatConversationViewState extends State<ChatConversationView> {
       onTap: () => _focus.unfocus(),
       // A short conversation sits at the bottom, by the input, as `defaultScrollAnchor(.bottom)` keeps it.
       child: LayoutBuilder(
-        builder: (context, viewport) => SingleChildScrollView(
-          controller: _scroll,
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.fromLTRB(side, top, side, 12 + bottom),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: math.max(0, viewport.maxHeight - top - 12 - bottom)),
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: novel ? ChatNovelStyle.measure : 760),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (index, row) in rows.indexed) ...[if (index > 0) SizedBox(height: gap), row],
-                  ],
+        builder: (context, viewport) => NotificationListener<UserScrollNotification>(
+          onNotification: (notification) {
+            if (sending && notification.direction != ScrollDirection.idle) _handsOn = true;
+            return false;
+          },
+          child: SingleChildScrollView(
+            controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.fromLTRB(side, top, side, 12 + bottom),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: math.max(0, viewport.maxHeight - top - 12 - bottom)),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: novel ? ChatNovelStyle.measure : 760),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (index, row) in rows.indexed) ...[if (index > 0) SizedBox(height: gap), row],
+                    ],
+                  ),
                 ),
               ),
             ),

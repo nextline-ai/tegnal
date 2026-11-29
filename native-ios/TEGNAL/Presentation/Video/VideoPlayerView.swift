@@ -19,15 +19,23 @@ struct VideoPlayerOverlay: View {
     /// Fills the whole screen with the picture, when the device is not turned to do so by itself.
     @State private var immersed = false
     @State private var miniDrag: CGSize = .zero
-    /// The details sheet under the picture: raised (as the player always laid them out) or lowered to a peek of the title, giving
-    /// the video the screen. Kept while the player is open; a newly opened player starts raised.
-    @State private var detailsRaised = true
-    /// How far the sheet's header is being dragged, in points (down is positive).
-    @GestureState private var sheetDrag: CGFloat = 0
-    /// The lowered sheet: its grabber and the title's first line with the line under it.
-    @ScaledMetric(relativeTo: .title3) private var sheetPeek: CGFloat = 96
     private var playback: VideoPlayback { .shared }
     private static let spring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    /// The full player is a sheet (2026-11-30, owner): it starts right under the status bar, where a system page sheet at full
+    /// height starts (measured on comics mode's work information sheet), with its own rounded top corners and a grabber, the
+    /// screen it was opened from dimmed behind it.
+    static let sheetGap: CGFloat = 0
+    static let sheetRadius: CGFloat = 38
+    /// The band at the sheet's top that holds the grabber, above the picture: the grabber as a system sheet draws it (measured on
+    /// comics mode's work information sheet: 60 x 4 pt, 6 pt under the sheet's top edge) and a clear band under it, so a finger
+    /// on the grabber does not land on the picture. The handle reaches a little above the sheet too, so the whole band is 44 pt
+    /// to touch.
+    static let grabberBand: CGFloat = 34
+    static let grabberReach: CGFloat = 10
+    static let grabberTop: CGFloat = 6
+    static let grabberSize = CGSize(width: 60, height: 4)
+    /// How wide the left edge is where a swipe to the right goes back, as the system's back gesture does.
+    static let backEdge: CGFloat = 22
 
     var body: some View {
         // Measured inside the safe area, so the notch and the home bar are known; drawn over all of the screen.
@@ -48,7 +56,6 @@ struct VideoPlayerOverlay: View {
         .onChange(of: playback.stage) { _, stage in
             pull = 0
             if stage != .full { leaveImmersion() }
-            if stage == .hidden { detailsRaised = true }
         }
     }
 
@@ -61,19 +68,15 @@ struct VideoPlayerOverlay: View {
         let travel = max(1, size.height * 0.55)
         let progress: CGFloat = playback.stage == .mini ? 1 : min(1, max(0, pull / travel))
 
-        // Raised, the picture keeps the film shape at the top (an upright video gets more room), the details sheet under it.
-        // Lowered, the sheet is a peek at the bottom and the picture takes all the room above it.
-        let raisedVideo: CGRect = {
+        // The sheet (not when the picture has the whole screen): its top under the status bar, then the grabber's strip, then the
+        // picture in the film shape (an upright video gets more room), then the details.
+        let sheetTop: CGFloat = immersive ? 0 : safe.top + Self.sheetGap
+        let fullVideo: CGRect = {
+            if immersive { return CGRect(origin: .zero, size: size) }
             let shape: CGFloat = playback.detail?.isVertical == true ? 4 / 5 : 9 / 16
             let height = min(size.width * shape, size.height * (playback.detail?.isVertical == true ? 0.6 : 0.5))
-            return CGRect(x: 0, y: safe.top, width: size.width, height: height)
+            return CGRect(x: 0, y: sheetTop + Self.grabberBand, width: size.width, height: height)
         }()
-        let peek = sheetPeek + safe.bottom
-        let sheetRaisedTop = raisedVideo.maxY, sheetLoweredTop = max(raisedVideo.maxY, size.height - peek)
-        let sheetTop = min(sheetLoweredTop, max(sheetRaisedTop, (detailsRaised ? sheetRaisedTop : sheetLoweredTop) + sheetDrag))
-        let lowered = sheetLoweredTop > sheetRaisedTop ? (sheetTop - sheetRaisedTop) / (sheetLoweredTop - sheetRaisedTop) : 0
-        let loweredVideo = CGRect(x: 0, y: safe.top, width: size.width, height: max(raisedVideo.height, sheetLoweredTop - safe.top - 8))
-        let fullVideo: CGRect = immersive ? CGRect(origin: .zero, size: size) : Self.blend(raisedVideo, loweredVideo, lowered)
         let barWidth = min(size.width - 42, VideoMiniPlayer.maximumWidth)
         let tabsAtBottom = ReadingQueueAccessory.tabsAtBottom(horizontalSizeClass)
         let bar = CGRect(x: (size.width - barWidth) / 2,
@@ -84,10 +87,21 @@ struct VideoPlayerOverlay: View {
         let full = playback.stage == .full
 
         return ZStack(alignment: .topLeading) {
-            Color.black.opacity(Double(1 - progress)).allowsHitTesting(full)
-            if !immersive {
-                detailsSheet(item, top: sheetTop, raisedTop: sheetRaisedTop, loweredTop: sheetLoweredTop, size: size)
-                    .offset(y: sheetTop + progress * size.height * 0.4)
+            if immersive {
+                Color.black
+            } else {
+                // The screen it was opened from shows dimmed above the sheet, and more of it as the sheet is pulled down.
+                Color.black.opacity(Double(0.45 * (1 - progress))).allowsHitTesting(full)
+                UnevenRoundedRectangle(topLeadingRadius: Self.sheetRadius, topTrailingRadius: Self.sheetRadius, style: .continuous)
+                    .fill(Color.black)
+                    .frame(width: size.width, height: max(0, size.height - sheetTop))
+                    // The sheet follows the finger (the picture meanwhile glides to the bar) and fades as it arrives.
+                    .offset(y: sheetTop + progress * travel)
+                    .opacity(Double(max(0, 1 - progress * 1.2)))
+                    .allowsHitTesting(full)
+                VideoPlayerDetails(item: item)
+                    .frame(width: size.width, height: max(0, size.height - fullVideo.maxY))
+                    .offset(y: fullVideo.maxY + progress * travel)
                     .opacity(Double(max(0, 1 - progress * 2.2)))
                     .allowsHitTesting(full && progress == 0)
             }
@@ -107,8 +121,24 @@ struct VideoPlayerOverlay: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12 * progress, style: .continuous))
                 .frame(width: video.width, height: video.height)
+                // The picture (and its poster and controls) stays inside the sheet's rounded top, at rest and while the sheet is
+                // pulled: a full-width picture would otherwise stick out at the corners. The sheet's shape, placed where the sheet
+                // is, relative to the picture.
+                .mask(alignment: .topLeading) {
+                    if immersive {
+                        Rectangle()
+                    } else {
+                        UnevenRoundedRectangle(topLeadingRadius: Self.sheetRadius, topTrailingRadius: Self.sheetRadius, style: .continuous)
+                            .frame(width: size.width, height: size.height * 2)
+                            .offset(x: -video.minX, y: sheetTop + progress * travel - video.minY)
+                    }
+                }
                 .offset(x: video.minX, y: video.minY)
                 .allowsHitTesting(full)
+            if !immersive && full {
+                grabber(sheetTop: sheetTop, offset: progress * travel, size: size)
+                backEdgeStrip(sheetTop: sheetTop, size: size)
+            }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .statusBarHidden(immersive)
@@ -116,53 +146,53 @@ struct VideoPlayerOverlay: View {
         .accessibilityIdentifier("video.player")
     }
 
-    // MARK: The details sheet
+    // MARK: The sheet's grabber and the edge swipe
 
-    /// The details as a sheet with a grabber (2026-11-30, owner): its header (grabber and title) moves it between raised and
-    /// lowered, as the chat's exercise panel moves: two heights, the nearer one after a flick, no middle. The picture's own
-    /// gestures are untouched (they are on the picture), and the details scroll on their own under the header.
-    private func detailsSheet(_ item: VideoItem, top: CGFloat, raisedTop: CGFloat, loweredTop: CGFloat, size: CGSize) -> some View {
-        let drag = DragGesture(minimumDistance: 6, coordinateSpace: .global)
-            .updating($sheetDrag) { value, state, _ in state = value.translation.height }
-            .onEnded { value in
-                let from = detailsRaised ? raisedTop : loweredTop
-                let target = from + value.predictedEndTranslation.height
-                withAnimation(reduceMotion ? nil : Self.spring) { detailsRaised = abs(target - raisedTop) <= abs(target - loweredTop) }
-            }
-        return VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                Capsule().fill(Color(uiColor: .tertiaryLabel)).frame(width: 36, height: 5).frame(maxWidth: .infinity).frame(height: 18)
-                    .accessibilityElement()
-                    .accessibilityLabel(L10n.text("video.details"))
-                    .accessibilityValue(L10n.text(detailsRaised ? "video.details.raised" : "video.details.lowered"))
-                    .accessibilityHint(L10n.text("video.details.hint"))
-                    .accessibilityAdjustableAction { direction in
-                        withAnimation(reduceMotion ? nil : Self.spring) {
-                            switch direction {
-                            case .increment: detailsRaised = true
-                            case .decrement: detailsRaised = false
-                            @unknown default: break
-                            }
-                        }
-                    }
-                    .accessibilityAction { withAnimation(reduceMotion ? nil : Self.spring) { detailsRaised.toggle() } }
-                    .accessibilityIdentifier("video.details.grabber")
-                VideoDetailsHeading(item: item, compact: !detailsRaised) {
-                    withAnimation(reduceMotion ? nil : Self.spring) { detailsRaised = true }
-                }
-                .padding(.horizontal, 16).padding(.bottom, 12)
-            }
+    /// The grabber at the sheet's top edge: a drag moves the whole player with the finger and lets go small (the bar above the
+    /// tabs) or back to full, as a drag down on the picture does; a tap makes it small at once. The bar opens it again. The whole
+    /// band is the handle, across the full width and from just above the sheet down to the picture (44 pt), and nothing else of
+    /// the player sits in it, so a drag behaves the same wherever in the band it starts. Its drag is measured on the screen, not
+    /// in the moving band.
+    private func grabber(sheetTop: CGFloat, offset: CGFloat, size: CGSize) -> some View {
+        Capsule().fill(Color.white.opacity(0.38)).frame(width: Self.grabberSize.width, height: Self.grabberSize.height)
+            .padding(.top, Self.grabberReach + Self.grabberTop)
+            .frame(width: size.width, height: Self.grabberReach + Self.grabberBand, alignment: .top)
             .contentShape(Rectangle())
-            .gesture(drag)
-            VideoPlayerDetails(item: item)
-                .opacity(detailsRaised || sheetDrag != 0 ? 1 : 0)
-                .allowsHitTesting(detailsRaised)
-        }
-        .frame(width: size.width, height: max(0, size.height - top), alignment: .top)
-        // The raised surface of a sheet (lighter than the black around the picture), so its edge reads.
-        .background(Color(uiColor: .secondarySystemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("video.details")
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { value in pulled(value.translation.height, ended: false, velocity: 0, immersive: false, sideways: false) }
+                .onEnded { value in
+                    pulled(value.translation.height, ended: true, velocity: value.velocity.height, immersive: false, sideways: false)
+                })
+            .onTapGesture { minimize() }
+            .accessibilityElement()
+            .accessibilityLabel(L10n.text("Minimize Player"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { minimize() }
+            .accessibilityIdentifier("video.sheet.grabber")
+            .offset(y: sheetTop - Self.grabberReach + offset)
+    }
+
+    /// A swipe to the right from the left edge goes back to the screen the player was opened from, as the system's back gesture
+    /// does: the player follows the finger and lets go small or back to full. Only the edge listens, so the picture's sideways
+    /// scrub keeps the rest of the width.
+    private func backEdgeStrip(sheetTop: CGFloat, size: CGSize) -> some View {
+        Color.clear
+            .frame(width: Self.backEdge, height: max(0, size.height - sheetTop - Self.grabberBand))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .onChanged { value in
+                    guard value.translation.width > 0 else { return }
+                    pulled(value.translation.width, ended: false, velocity: 0, immersive: false, sideways: false)
+                }
+                .onEnded { value in
+                    pulled(max(0, value.translation.width), ended: true, velocity: max(0, value.velocity.width), immersive: false, sideways: false)
+                })
+            .offset(y: sheetTop + Self.grabberBand)
+            .accessibilityHidden(true)
+    }
+
+    private func minimize() {
+        withAnimation(reduceMotion ? nil : Self.spring) { playback.stage = .mini; pull = 0 }
     }
 
     private static func blend(_ from: CGRect, _ to: CGRect, _ amount: CGFloat) -> CGRect {
@@ -180,7 +210,7 @@ struct VideoPlayerOverlay: View {
             return
         }
         guard ended else { pull = max(0, distance); return }
-        withAnimation(Self.spring) {
+        withAnimation(reduceMotion ? nil : Self.spring) {
             if distance > 130 || velocity > 260 { playback.stage = .mini }
             pull = 0
         }
@@ -300,22 +330,18 @@ private struct VideoMiniProgress: View {
     }
 }
 
-/// The details sheet's header: the title (two lines, all of it on a tap; one line while the sheet is lowered) and the line of
-/// counts under it.
+/// The details' heading: the title (two lines, all of it on a tap) and the line of counts under it.
 struct VideoDetailsHeading: View {
     let item: VideoItem
-    var compact = false
-    /// A tap on the lowered sheet's title raises it.
-    var raise: () -> Void = {}
     @State private var expanded = false
     private var playback: VideoPlayback { .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(item.title).font(.title3.weight(.bold)).lineLimit(compact ? 1 : expanded ? nil : 2)
+            Text(item.title).font(.title3.weight(.bold)).lineLimit(expanded ? nil : 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture { if compact { raise() } else { withAnimation(.snappy) { expanded.toggle() } } }
+                .onTapGesture { withAnimation(.snappy) { expanded.toggle() } }
                 .accessibilityIdentifier("video.title")
             Text(meta(playback.detail)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         }
@@ -354,6 +380,7 @@ struct VideoPlayerDetails: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     VStack(alignment: .leading, spacing: 14) {
+                        VideoDetailsHeading(item: item)
                         if let uploader = detail?.item.uploader ?? item.uploader { uploaderRow(uploader) }
                         actions
                     }
@@ -378,7 +405,7 @@ struct VideoPlayerDetails: View {
                     }
                     upNext
                 }
-                .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 28)
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 28)
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
