@@ -4,6 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../support/l10n.dart';
+import '../video/video_models.dart';
+import '../video/video_recap.dart';
+import '../video/video_store.dart';
 import '../support/swift_json.dart';
 import 'taste_controller.dart';
 import 'taste_models.dart';
@@ -204,6 +207,7 @@ class RecapShelf extends ChangeNotifier {
   String loadedKey = '';
   final _palettes = <String, RecapPalette>{};
   RecapIndex? _index;
+  VideoRecapIndex? _videoIndex;
 
   TasteRecap? get latest => issues.where((recap) => recap.isComplete).firstOrNull ?? issues.firstOrNull;
   List<TasteRecap> get pastIssues => issues.where((recap) => recap.id != latest?.id).toList();
@@ -212,7 +216,7 @@ class RecapShelf extends ChangeNotifier {
 
   /// The full issue, including matches from the wider library.
   TasteRecap opened(TasteRecap recap, {DateTime? now}) {
-    if (recap.period != TastePeriod.month || recap.isSample) return recap;
+    if (recap.period != TastePeriod.month || recap.isSample || recap.isVideo) return recap;
     final full = _index?.recap(period: TastePeriod.month, offset: recap.offset, now: now);
     if (full == null) return recap;
     return full..issue = recap.issue;
@@ -245,8 +249,38 @@ class RecapShelf extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Video mode's issues, from its own library and history.
+  void loadVideo({required String key, DateTime? now, VideoStore? store}) {
+    if (loadedKey != key) {
+      loaded = false;
+      failed = false;
+    }
+    try {
+      final clock = now ?? DateTime.now();
+      final zone = controller.control.timeZone;
+      final index = (store ?? VideoStore.shared).recapIndex(zone);
+      final built = index.issues(period: TastePeriod.month, now: clock);
+      TasteRecap? enough(TasteRecap? recap) => recap != null && recap.saves >= 3 ? recap : null;
+      _videoIndex = index;
+      _index = null;
+      issues = built;
+      week = index.recap(period: TastePeriod.week, offset: 0, now: clock);
+      year = enough(index.recap(period: TastePeriod.year, offset: 0, now: clock)) ?? enough(index.recap(period: TastePeriod.year, offset: -1, now: clock));
+      sample = built.isEmpty ? (TasteRecapSample.sample(mode: TasteMode.booru, now: clock, timeZone: zone)?..isVideo = true) : null;
+      loaded = true;
+      loadedKey = key;
+    } on Object {
+      failed = true;
+      loaded = true;
+    }
+    notifyListeners();
+  }
+
+  /// The video a recap work stands for, to show and play it.
+  VideoItem? video(RecapWork work) => _videoIndex?.items[work.id];
+
   void _restore(TasteRecap recap) {
-    if (_palettes.containsKey(recap.id) || recap.isSample) return;
+    if (_palettes.containsKey(recap.id) || recap.isSample || recap.isVideo) return;
     final saved = controller.store(recap.mode).metadata('recap.palette.${recap.id}');
     if (saved is Map<String, Object?>) {
       try {
@@ -268,7 +302,7 @@ class RecapShelf extends ChangeNotifier {
     final palette = RecapPalette.extract(pixels);
     if (palette == null) return;
     _palettes[recap.id] = palette;
-    if (!recap.isSample && recap.isComplete) controller.store(recap.mode).setMetadata(palette.toJson(), 'recap.palette.${recap.id}');
+    if (!recap.isSample && !recap.isVideo && recap.isComplete) controller.store(recap.mode).setMetadata(palette.toJson(), 'recap.palette.${recap.id}');
     notifyListeners();
   }
 }

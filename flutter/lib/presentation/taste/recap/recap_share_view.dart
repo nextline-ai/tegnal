@@ -89,12 +89,7 @@ class _RecapShareViewState extends State<RecapShareView> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: RecapCoverLayout(
-                recap: widget.recap,
-                palette: widget.palette,
-                showsTags: _showsTags,
-                background: RecapCoverArt(palette: widget.palette, seed: widget.recap.coverSeed),
-              ),
+              child: RecapCoverLayout(recap: widget.recap, palette: widget.palette, showsTags: _showsTags, background: RecapCoverArt.of(widget.recap)),
             ),
             Positioned(
               right: 18,
@@ -259,29 +254,31 @@ class _RecapWorksViewState extends State<RecapWorksView> {
               },
             ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + bottom),
-              color: TegnalColors.secondaryBackground.resolveFrom(context).withValues(alpha: 0.92),
-              child: GestureDetector(
-                onTap: _recap.isSample ? null : _confirm,
-                child: Opacity(
-                  opacity: _recap.isSample ? 0.4 : 1,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(CupertinoIcons.folder_badge_plus, size: 20, color: tint),
-                      const SizedBox(width: 6),
-                      Text(L10n.text('Make a folder'), style: TegnalType.style(17, color: tint)),
-                    ],
+          // Videos are kept in video mode's own folders, so a video issue offers no folder.
+          if (!_recap.isVideo)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + bottom),
+                color: TegnalColors.secondaryBackground.resolveFrom(context).withValues(alpha: 0.92),
+                child: GestureDetector(
+                  onTap: _recap.isSample ? null : _confirm,
+                  child: Opacity(
+                    opacity: _recap.isSample ? 0.4 : 1,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(CupertinoIcons.folder_badge_plus, size: 20, color: tint),
+                        const SizedBox(width: 6),
+                        Text(L10n.text('Make a folder'), style: TegnalType.style(17, color: tint)),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

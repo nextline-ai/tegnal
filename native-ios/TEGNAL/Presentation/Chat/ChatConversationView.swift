@@ -25,7 +25,7 @@ struct ChatConversationView: View {
     @State private var answering = false
     /// Where the input bar starts in window space: full spans from there up to the top safe area.
     @State private var inputTop: CGFloat = 700
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
 
@@ -526,9 +526,10 @@ struct ChatConversationView: View {
 
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            TextField(L10n.text("chat.placeholder"), text: $input, axis: .vertical)
-                .lineLimit(1...5)
-                .focused($focused)
+            // A text view rather than a vertical TextField: past five lines the field scrolls, and a
+            // line broken in the middle must keep the caret in view (§ input).
+            ChatInputField(text: $input, focused: $focused, placeholder: L10n.text("chat.placeholder"), maximumLines: 5,
+                           enabled: !chat.closed && chat.state.noticeAccepted)
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color(uiColor: .separator).opacity(0.5)))
@@ -681,3 +682,99 @@ struct ChatTypingIndicator: View {
         .accessibilityLabel(L10n.text("chat.typing"))
     }
 }
+
+/// The chat's input: grows with its text up to `maximumLines`, then scrolls, always keeping the
+/// caret in view, including after a line break typed in the middle of a long message.
+struct ChatInputField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let placeholder: String
+    var maximumLines = 5
+    var enabled = true
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> ChatInputTextView {
+        let view = ChatInputTextView()
+        view.delegate = context.coordinator
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.isScrollEnabled = false
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.accessibilityIdentifier = "chat.input"
+        view.placeholder.text = placeholder
+        view.text = text
+        return view
+    }
+
+    func updateUIView(_ view: ChatInputTextView, context: Context) {
+        context.coordinator.parent = self
+        if view.text != text { view.text = text; view.refresh() }
+        view.placeholder.text = placeholder
+        view.isEditable = enabled
+        view.maximumLines = maximumLines
+        DispatchQueue.main.async {
+            if focused, !view.isFirstResponder, view.window != nil, enabled { view.becomeFirstResponder() }
+            else if !focused, view.isFirstResponder { view.resignFirstResponder() }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView view: ChatInputTextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 280
+        let line = view.font?.lineHeight ?? 22
+        let natural = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let limit = ceil(line * CGFloat(maximumLines))
+        let scrolls = natural > limit + 1
+        if view.isScrollEnabled != scrolls {
+            DispatchQueue.main.async { view.isScrollEnabled = scrolls; view.revealCaret() }
+        }
+        return CGSize(width: width, height: max(ceil(line), min(natural, limit)))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: ChatInputField
+        init(_ parent: ChatInputField) { self.parent = parent }
+        func textViewDidChange(_ view: UITextView) {
+            parent.text = view.text
+            (view as? ChatInputTextView)?.refresh()
+            view.invalidateIntrinsicContentSize()
+            // After the field settles at its new height, the caret is brought into view.
+            DispatchQueue.main.async { (view as? ChatInputTextView)?.revealCaret() }
+        }
+        func textViewDidChangeSelection(_ view: UITextView) { (view as? ChatInputTextView)?.revealCaret() }
+        func textViewDidBeginEditing(_ view: UITextView) { if !parent.focused { parent.focused = true } }
+        func textViewDidEndEditing(_ view: UITextView) { if parent.focused { parent.focused = false } }
+    }
+}
+
+final class ChatInputTextView: UITextView {
+    let placeholder = UILabel()
+    var maximumLines = 5
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        placeholder.textColor = .placeholderText
+        placeholder.font = .preferredFont(forTextStyle: .body)
+        placeholder.adjustsFontForContentSizeCategory = true
+        placeholder.isAccessibilityElement = false
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(placeholder)
+        NSLayoutConstraint.activate([placeholder.leadingAnchor.constraint(equalTo: leadingAnchor), placeholder.topAnchor.constraint(equalTo: topAnchor)])
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func refresh() {
+        placeholder.isHidden = !text.isEmpty
+        accessibilityLabel = text.isEmpty ? placeholder.text : nil
+    }
+    /// Scrolls just enough that the caret's line is fully visible.
+    func revealCaret() {
+        guard isScrollEnabled, let range = selectedTextRange else { return }
+        layoutIfNeeded()
+        let caret = caretRect(for: range.end)
+        guard !caret.isNull, !caret.isInfinite else { return }
+        scrollRectToVisible(caret.insetBy(dx: 0, dy: -2), animated: false)
+    }
+}
+

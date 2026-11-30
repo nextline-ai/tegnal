@@ -32,6 +32,15 @@ enum ReaderPreferences {
         return ContentPreferences.defaults
     }
 
+    /// Swipe Up for Work Information in Continuous Scroll is off by default. Earlier builds could
+    /// leave it on, so it is switched off once; turning it back on afterwards sticks.
+    static func applyDefaultChanges() {
+        let store = ContentPreferences.defaults
+        guard !store.bool(forKey: "reader.informationSwipeDefaultOff") else { return }
+        store.removeObject(forKey: "reader.continuousPreviewSwipe")
+        store.set(true, forKey: "reader.informationSwipeDefaultOff")
+    }
+
     static let doubleTapZoomKey = "reader.doubleTapZoom"
     static let continuousTranslationKey = "reader.continuousTranslation"
     /// On by default: a work with a version in the preferred language shows a banner in the viewer.
