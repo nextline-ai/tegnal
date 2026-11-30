@@ -754,6 +754,9 @@ final class ReaderContinuousController: UIViewController, UIScrollViewDelegate {
     /// Each spread's frame in the strip at zoom 1.
     private var frames: [CGRect] = []
     private var layoutWidth: CGFloat = 0
+    /// Space above the first page for the status bar and Dynamic Island, so nothing covers its top.
+    /// Pages chosen from outside the strip also stop just below it.
+    private var topInset: CGFloat = 0
     private var needsStripLayout = true
     private var positioned = false
     private var reported: Int
@@ -797,10 +800,19 @@ final class ReaderContinuousController: UIViewController, UIScrollViewDelegate {
         view.addSubview(scrollView)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        view.setNeedsLayout()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let width = view.bounds.width
         guard width > 0, view.bounds.height > 0, !gallery.pages.isEmpty else { return }
+        // Known only once the strip is in a window; until then nothing is placed.
+        guard let window = view.window else { return }
+        let insetChanged = window.safeAreaInsets.top != topInset
+        if insetChanged { topInset = window.safeAreaInsets.top; needsStripLayout = true }
         if width != layoutWidth {
             // A new width, such as after rotating, starts unzoomed at the same place in the work.
             let anchor = positioned ? topAnchor() : nil
@@ -813,6 +825,8 @@ final class ReaderContinuousController: UIViewController, UIScrollViewDelegate {
         if !positioned {
             positioned = true
             show(page: config.current.wrappedValue)
+        } else if insetChanged, !scrollView.isTracking, !scrollView.isDecelerating {
+            show(page: reported)
         }
     }
 
@@ -835,7 +849,7 @@ final class ReaderContinuousController: UIViewController, UIScrollViewDelegate {
     private func layoutStrip(keeping anchor: (spread: Int, fraction: CGFloat)?) {
         needsStripLayout = false
         ratios = ReaderPageShape.ratios(pages: gallery.pages, measured: measured)
-        var y: CGFloat = 0
+        var y = topInset
         frames = (0..<spreadCount).map { spread in
             let start = spread * count
             let indices = start..<min(gallery.pages.count, start + count)
@@ -853,7 +867,7 @@ final class ReaderContinuousController: UIViewController, UIScrollViewDelegate {
         }
         if let anchor, frames.indices.contains(anchor.spread) {
             let frame = frames[anchor.spread]
-            setOffset(x: scrollView.contentOffset.x, y: (frame.minY + anchor.fraction * frame.height) * zoom)
+            setOffset(x: scrollView.contentOffset.x, y: (frame.minY + anchor.fraction * frame.height) * zoom - topInset)
         }
         updateHosts()
     }
@@ -887,18 +901,19 @@ final class ReaderContinuousController: UIViewController, UIScrollViewDelegate {
         return first...max(first, last)
     }
 
+    /// The place in the strip at the safe area's top edge; above the first page while it shows whole.
     private func topAnchor() -> (spread: Int, fraction: CGFloat)? {
-        let y = visibleRect.minY
+        let y = visibleRect.minY + topInset / zoom
         guard let spread = spread(at: y) else { return nil }
         let frame = frames[spread]
-        return (spread, min(1, max(0, (y - frame.minY) / max(1, frame.height))))
+        return (spread, min(1, (y - frame.minY) / max(1, frame.height)))
     }
 
     private func show(page: Int) {
         guard !frames.isEmpty else { return }
         let spread = min(frames.count - 1, max(0, page / count))
         reported = spread * count
-        setOffset(x: scrollView.contentOffset.x, y: frames[spread].minY * zoom)
+        setOffset(x: scrollView.contentOffset.x, y: (frames[spread].minY - topInset) * zoom)
         updateHosts()
         settle()
     }
@@ -965,7 +980,8 @@ final class ReaderContinuousController: UIViewController, UIScrollViewDelegate {
     // MARK: Reporting
 
     private func reportCurrent() {
-        guard positioned, let spread = spread(at: visibleRect.minY + 1) else { return }
+        // The page at the top is the one reaching the safe area's top edge.
+        guard positioned, let spread = spread(at: visibleRect.minY + topInset / zoom + 1) else { return }
         let page = spread * count
         guard page != reported else { return }
         reported = page

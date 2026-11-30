@@ -393,8 +393,10 @@ struct ReaderTranslationJob {
         var seen: Set<Int> = []
         // A retried page, such as the one at the middle of a scrolled screen, is read first.
         let visiblePages = ((retryCurrent ? [index] : []) + visible.flatMap(pageIndices)).filter { seen.insert($0).inserted }
+        // The spread after the last one shown, in reading order, is translated ahead.
         let next = (visiblePages.max() ?? index) + 1
-        let wanted = visiblePages + (prepareNext && gallery.pages.indices.contains(next) ? [next] : [])
+        let ahead = prepareNext ? Array(next..<min(gallery.pages.count, next + count)) : []
+        let wanted = visiblePages + ahead.filter { !visiblePages.contains($0) }
         follow(wanted.map { position in
             let page = gallery.pages[position], id = gallery.id
             if retryCurrent, position == index, let area = ReaderTranslationCrop.partialArea(retryArea) {
@@ -406,17 +408,17 @@ struct ReaderTranslationJob {
                 try await images.translationCrop(page, galleryID: id, rect: ReaderTranslationCrop.fullPage)
             }) { try await images.load(page, galleryID: id) }
         }, language: gallery.language, rightToLeft: rightToLeft, retryCurrent: retryCurrent,
-           visibleCount: visiblePages.count, prepareNext: prepareNext)
+           visibleCount: visiblePages.count, prepareNext: prepareNext, aheadCount: max(1, wanted.count - visiblePages.count))
     }
 
     /// Translates these images in order, the one on screen first. `language` is the work's
     /// language tag. `continues` lets a work reuse its verified name and address glossary.
     func follow(_ jobs: [ReaderTranslationJob], language: String?, continues: Bool = true, rightToLeft: Bool = false,
-                retryCurrent: Bool = false, visibleCount: Int = 1, prepareNext: Bool = false) {
+                retryCurrent: Bool = false, visibleCount: Int = 1, prepareNext: Bool = false, aheadCount: Int = 1) {
         guard isOn else { return }
         // A hot or low-power phone translates only what is on screen.
         let ahead = prepareNext && !ReaderTranslationEffort.isLight
-        let wanted = Array(jobs.prefix(visibleCount + (ahead ? 1 : 0)))
+        let wanted = Array(jobs.prefix(visibleCount + (ahead ? aheadCount : 0)))
         let visible = wanted.prefix(visibleCount).map(\.key)
         let entering = visible.filter { !visibleKeys.contains($0) }
         visibleKeys = Set(visible)

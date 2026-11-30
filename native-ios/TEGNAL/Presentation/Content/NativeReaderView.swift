@@ -632,7 +632,7 @@ struct NativeReaderView: View {
         let page = retryCurrent ? retryPage : currentPage
         translation.follow(gallery: gallery, index: page, count: ReaderLayout.count(pagesPerSpread),
                            images: images, rightToLeft: rtl, retryCurrent: retryCurrent,
-                           visibleSpreads: scrolling ? visibleTranslationSpreads : [], prepareNext: scrolling,
+                           visibleSpreads: scrolling ? visibleTranslationSpreads : [], prepareNext: true,
                            retryArea: retryCurrent ? viewports[page] : nil)
     }
     private func resolveOpening(continuing: Bool) {
