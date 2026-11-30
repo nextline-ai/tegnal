@@ -149,9 +149,11 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   Timer? _toastTimer;
 
   /// Translation mode over every post as it comes into view, as the comics reader translates pages.
-  late final ReaderTranslationSession _translation = ReaderTranslationSession(_booru.booruDefaults)..addListener(_translationChanged);
-  Timer? _pillTimer;
-  bool _pillShown = false;
+  late final _translation = ReaderTranslationSession(_booru.booruDefaults)..addListener(_translationChanged);
+  bool _showsTranslationBar = false;
+  final _translationViewport = TranslationViewport();
+  ReaderTranslationMode get _translationMode =>
+      _translation.isOn ? ReaderTranslationMode.ai : (_translating != null ? ReaderTranslationMode.standard : ReaderTranslationMode.off);
   Timer? _autoTimer;
   late final _dismiss = ViewerDismiss(vsync: this);
   bool _loadingMore = false;
@@ -207,7 +209,6 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     _loadingTimer?.cancel();
     _toastTimer?.cancel();
     _autoTimer?.cancel();
-    _pillTimer?.cancel();
     _translation
       ..removeListener(_translationChanged)
       ..dispose();
@@ -542,7 +543,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
       case ViewerAction.menu:
         _toggleMenu();
       case ViewerAction.translate:
-        if (_translation.isOn || (!_post.isVideo && _viewerURL != null)) _translate();
+        if (_showsTranslationBar || (!_post.isVideo && _viewerURL != null)) _translate();
       case ViewerAction.zoom || ViewerAction.none:
         break;
     }
@@ -584,41 +585,53 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     setState(() {});
   }
 
-  /// Turns translation mode on or off from the quick menu, as the comics reader does.
+  /// Opens the translation bar with the usual default, or closes it and stops translating.
   void _translate() {
-    if (!ReaderPreferences.continuousTranslation && !_translation.isOn) {
-      if (ReaderPreferences.wantsUnavailableAI) _showToast(L10n.text('This device doesn’t have the on-device AI model, so the standard translation is used.'));
-      setState(() {
-        _translating = _post;
-        _menuVisible = false;
-      });
-      return;
+    final opening = !_showsTranslationBar;
+    setState(() {
+      _menuVisible = false;
+      _showsTranslationBar = opening;
+    });
+    if (opening && ReaderPreferences.wantsUnavailableAI) {
+      _showToast(L10n.text('This device doesn’t have the on-device AI model, so the standard translation is used.'));
     }
-    setState(() => _menuVisible = false);
-    _translation.toggle();
-    _followTranslation();
+    _setTranslationMode(
+      !opening
+          ? ReaderTranslationMode.off
+          : ReaderPreferences.continuousTranslation
+          ? ReaderTranslationMode.ai
+          : ReaderTranslationMode.standard,
+    );
+  }
+
+  void _setTranslationMode(ReaderTranslationMode mode) {
+    if (mode == _translationMode) return;
+    if (_translation.isOn) _translation.stop();
+    setState(() {
+      _translating = mode == ReaderTranslationMode.standard ? (_post.isVideo || _viewerURL == null ? null : _post) : null;
+    });
+    if (mode == ReaderTranslationMode.ai) {
+      _translation.toggle();
+      _followTranslation();
+    }
   }
 
   /// Translates the post on screen, then the next image.
-  void _followTranslation() {
+  void _followTranslation({bool retryCurrent = false}) {
     if (!_translation.isOn) return;
     final index = _index;
     final posts = [_post, if (index + 1 < _posts.length) _posts[index + 1]];
-    _translation.followJobs([
-      for (final (offset, post) in posts.indexed)
-        if (!post.isVideo)
-          if (post.viewerURL(original: _original, reducedData: _reducedData) case final url?)
-            (index: index + offset, key: post.id, load: () => _booru.viewerImages.load(url, _booru.server(post.serverID) ?? _booru.store.servers.first)),
-    ], continues: false);
-    _showPill();
-  }
-
-  void _showPill() {
-    _pillTimer?.cancel();
-    if (mounted) setState(() => _pillShown = true);
-    _pillTimer = Timer(const Duration(milliseconds: 2500), () {
-      if (mounted) setState(() => _pillShown = false);
-    });
+    _translation.followJobs(
+      [
+        for (final (offset, post) in posts.indexed)
+          if (!post.isVideo)
+            if (post.viewerURL(original: _original, reducedData: _reducedData) case final url?)
+              (index: index + offset, key: post.id, load: () => _booru.viewerImages.load(url, _booru.server(post.serverID) ?? _booru.store.servers.first)),
+      ],
+      continues: false,
+      retryCurrent: retryCurrent && !_post.isVideo && _viewerURL != null,
+      retryArea: retryCurrent ? _translationViewport.area(_post.id) : null,
+    );
   }
 
   void _translationChanged() {
@@ -827,29 +840,26 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                         for (final (gesture, action) in ViewerGesture.customActions(booru: true))
                           if (!_post.isVideo || gesture == ViewerGesture.hold) CustomSemanticsAction(label: action.title): () => _viewerGesture(gesture),
                       },
-                      child: BooruMediaView(
-                        key: ValueKey('${server.id}:${_post.id}:$_retry'),
-                        booru: _booru,
-                        post: _post,
-                        server: server,
-                        url: url,
-                        active: _mediaActive && _mediaStatus != 'error',
-                        notes: _notes,
-                        showNotes: _showNotes,
-                        onNote: _openNote,
-                        onStatus: (status) => _status(status, _post.id),
-                        onGesture: _gesture,
-                        onExitDrag: _exitDrag,
-                        onGoldRequired: () => _skipGoldRestricted(_post.id),
-                        onRemoved: () => _removedPost(_post.id),
-                        translation: _translation.balloons(_post.id) ?? const [],
-                        translationStyle: _translation.style,
-                        // AI translation reads a zoomed-in area again, for text too small to read on the whole image.
-                        onViewport: (area) {
-                          if (!_translation.isOn) return;
-                          final post = _post;
-                          _translation.readZoomed(key: post.id, index: _index, area: area, load: () => _booru.viewerImages.load(url, server));
-                        },
+                      child: TranslationViewportScope(
+                        viewport: _translationViewport,
+                        child: BooruMediaView(
+                          key: ValueKey('${server.id}:${_post.id}:$_retry'),
+                          booru: _booru,
+                          post: _post,
+                          server: server,
+                          url: url,
+                          active: _mediaActive && _mediaStatus != 'error',
+                          notes: _notes,
+                          showNotes: _showNotes,
+                          onNote: _openNote,
+                          onStatus: (status) => _status(status, _post.id),
+                          onGesture: _gesture,
+                          onExitDrag: _exitDrag,
+                          onGoldRequired: () => _skipGoldRestricted(_post.id),
+                          onRemoved: () => _removedPost(_post.id),
+                          translation: _translation.balloons(_post.id) ?? const [],
+                          translationStyle: _translation.style,
+                        ),
                       ),
                     ),
                   ),
@@ -908,38 +918,27 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                         return _booru.viewerImages.load(url, server);
                       },
                       preferences: _booru.booruDefaults,
-                      finished: () => setState(() => _translating = null),
                       failed: (message) {
                         setState(() => _translating = null);
                         _showToast(message);
                       },
                     ),
                   ),
-                if (_translation.isOn)
+                if (_translation.isOn && !_menuVisible && !_sheetOpen && !_post.isVideo)
                   Positioned(
                     top: media.padding.top + 8,
-                    right: 16,
-                    child: Builder(
-                      builder: (context) {
-                        final working = _translation.isWorking(_post.id);
-                        final visible = _menuVisible || working || _pillShown;
-                        return IgnorePointer(
-                          ignoring: !visible,
-                          child: AnimatedOpacity(
-                            opacity: visible ? 1 : 0,
-                            duration: const Duration(milliseconds: 250),
-                            child: ReaderTranslationToggle(
-                              showsOriginal: _translation.showsOriginal,
-                              working: working,
-                              onPressed: () {
-                                _translation.toggleOriginal();
-                                _showPill();
-                              },
-                            ),
-                          ),
-                        );
-                      },
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: ReaderTranslationRetry(working: _translation.isWorking(_post.id), retry: () => _followTranslation(retryCurrent: true)),
                     ),
+                  ),
+                if (_showsTranslationBar && !_menuVisible && !_sheetOpen)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: media.padding.bottom + 44,
+                    child: ReaderTranslationModeBar(mode: _translationMode, select: _setTranslationMode),
                   ),
                 if (_toast != null)
                   Positioned(
@@ -1057,9 +1056,9 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
       // Translation arrives with its own rebuild step.
       if (AppPlatform.hasImageTranslation)
         (
-          L10n.text(_translation.isOn ? 'Stop Translating' : 'Translate'),
-          TranslateSymbol(color: _translation.isOn ? TegnalColors.tint.resolveFrom(context) : const Color(0xFFFFFFFF)),
-          !_translation.isOn && (_post.isVideo || _viewerURL == null) ? null : _translate,
+          L10n.text(_showsTranslationBar ? 'Stop Translating' : 'Translate'),
+          TranslateSymbol(color: _showsTranslationBar ? TegnalColors.tint.resolveFrom(context) : const Color(0xFFFFFFFF)),
+          !_showsTranslationBar && (_post.isVideo || _viewerURL == null) ? null : _translate,
         ),
       (L10n.text('Exit'), const ExitSymbol(color: Color(0xFFFFFFFF)), _close),
       (

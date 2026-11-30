@@ -234,7 +234,7 @@ struct ReaderSettingsForm: View {
                     Section(L10n.text("Translation")) {
                         if !booru {
                             Toggle(isOn: $continuousTranslation) {
-                                SettingsHelpLabel("AI Translation (Beta)", help: "Keeps translation on while you turn pages, and the on-device AI reads each page with the lines before it, in the work’s own language. Where this system can’t read vertical text yet, the standard translation is used instead.")
+                                SettingsHelpLabel("AI Translation (Beta)", help: "Keeps translation on while you turn pages. Apple Intelligence translates each page on this device.")
                             }.accessibilityIdentifier("reader.settings.continuousTranslation")
                         }
                         HStack {

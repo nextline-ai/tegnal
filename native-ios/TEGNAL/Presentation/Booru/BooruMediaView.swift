@@ -513,7 +513,9 @@ struct BooruMediaView: UIViewRepresentable {
         #canvas{position:relative;flex:none}#media{display:block;width:100%;height:100%;object-fit:contain;visibility:hidden}
         #notes{position:absolute;inset:0;pointer-events:none}.note{position:absolute;box-sizing:border-box;border:0;outline:0;border-radius:6px;appearance:none;background:rgba(0,0,0,0.2);color:white;pointer-events:auto;padding:0;min-width:18px;min-height:18px;display:flex;align-items:center;justify-content:center;text-align:center}
         .note span{background:transparent;color:white;padding:0;font:12px -apple-system;text-shadow:none}
-        #translation{position:absolute;inset:0;pointer-events:none}.balloon{position:absolute;box-sizing:border-box;overflow:hidden;display:flex;align-items:center;justify-content:center;text-align:center;background:white;color:black;border-radius:3px;font-family:-apple-system;font-weight:500;line-height:1.15;word-break:break-word}
+        #translation{position:absolute;inset:0;pointer-events:none;overflow:hidden}.balloon{position:absolute;box-sizing:border-box;display:grid;place-items:center;text-align:center;color:black;font-family:-apple-system;font-weight:500;line-height:1.15;word-break:break-word}
+        .balloon span{position:relative;isolation:isolate;min-width:0;max-width:100%}
+        .balloon span::before{content:'';position:absolute;z-index:-1;inset:calc(-1 * max(4px,.35em)) calc(-1 * max(6px,.55em));border-radius:min(10px,calc(max(4px,.35em) + 2px));background:var(--label-fill,white)}
         </style></head><body><div id="canvas">\(media)<div id="translation"></div><div id="notes"></div></div>
         <script nonce="\(nonce)">
         window.tegnalDocumentID='\(identifier)';
@@ -673,16 +675,16 @@ struct BooruMediaView: UIViewRepresentable {
           e.preventDefault();e.stopPropagation();
           if(!e.repeat)send({gesture:'shortcut',key:key});
         },true);
-        // Each balloon fills its box like the comics reader's labels: sized from the original's
-        // lines, then shrunk until the translation fits.
+        // The padded backing follows the wrapped text through zoom.
         window.renderTranslation=regions=>{window.translationRegions=regions;const layer=document.getElementById('translation'),canvas=document.getElementById('canvas');layer.replaceChildren();
           const W=canvas.clientWidth,H=canvas.clientHeight;
           regions.forEach(r=>{const b=document.createElement('div');b.className='balloon';
-            const pad=3,left=Math.max(0,r.x*W/100-pad),top=Math.max(0,r.y*H/100-pad),w=Math.min(W-left,r.w*W/100+pad*2),h=Math.min(H-top,r.h*H/100+pad*2);
-            b.style.left=left+'px';b.style.top=top+'px';b.style.width=w+'px';b.style.height=h+'px';b.textContent=r.text;
-            const style=window.translationStyle;if(style){b.style.background=style.fill;b.style.color=style.text;}layer.appendChild(b);
-            let size=Math.max(8,Math.min(22,(r.vertical?w*0.6:h*0.78)/Math.max(1,r.lines)));b.style.fontSize=size+'px';
-            while(size>4&&(b.scrollHeight>b.clientHeight+1||b.scrollWidth>b.clientWidth+1)){size-=0.5;b.style.fontSize=size+'px';}});};
+            const pad=r.fitted?0:3,left=Math.max(0,r.x*W/100-pad),top=Math.max(0,r.y*H/100-pad),w=Math.min(W-left,r.w*W/100+pad*2),h=Math.min(H-top,r.h*H/100+pad*2);
+            b.style.left=left+'px';b.style.top=top+'px';b.style.width=w+'px';b.style.height=h+'px';if(r.fitted&&/[가-힣]/.test(r.text)){b.style.wordBreak='keep-all';b.style.overflowWrap='normal';}
+            const style=window.translationStyle;if(style){b.style.setProperty('--label-fill',r.fill||style.fill);b.style.color=r.color||style.text;}
+            const text=document.createElement('span');text.textContent=r.text;b.appendChild(text);layer.appendChild(b);
+            let size=r.fitted?Math.max(3,Math.min(25,h*0.77)):Math.max(8,Math.min(22,(r.vertical?w*0.6:h*0.78)/Math.max(1,r.lines)));b.style.fontSize=size+'px';
+            while(size>4&&(text.offsetHeight>h+1||text.scrollWidth>w+1)){size-=0.5;b.style.fontSize=size+'px';}});};
         window.renderNotes=(notes,visible)=>{const layer=document.getElementById('notes');layer.replaceChildren();layer.hidden=!visible;
           notes.forEach((note,index)=>{const b=document.createElement('button');b.className='note';b.setAttribute('aria-label','Note '+(index+1));
           b.style.left=note.x+'%';b.style.top=note.y+'%';b.style.width=note.w+'%';b.style.height=note.h+'%';
@@ -801,9 +803,16 @@ struct BooruMediaView: UIViewRepresentable {
             guard ready, renderedTranslation != translation || renderedStyle != translationStyle else { return }
             // Vision's boxes have their origin at the bottom left; the page's at the top left.
             let values = translation.map { region -> [String: Any] in
-                let box = region.bounds
-                return ["x": box.minX * 100, "y": (1 - box.maxY) * 100, "w": box.width * 100, "h": box.height * 100,
-                        "text": region.text, "lines": region.lines, "vertical": region.vertical]
+                let box = region.placement?.bounds ?? region.bounds
+                var value: [String: Any] = ["x": box.minX * 100, "y": (1 - box.maxY) * 100, "w": box.width * 100,
+                                            "h": box.height * 100, "text": region.text, "lines": region.lines,
+                                            "vertical": region.vertical, "fitted": region.placement != nil]
+                if let color = region.placement?.background {
+                    let red = (color >> 16) & 255, green = (color >> 8) & 255, blue = color & 255
+                    value["fill"] = "rgba(\(red),\(green),\(blue),\(translationStyle.opacity))"
+                    value["color"] = Double(red) * 0.213 + Double(green) * 0.715 + Double(blue) * 0.072 >= 135.15 ? "#000" : "#fff"
+                }
+                return value
             }
             guard let data = try? JSONSerialization.data(withJSONObject: values), let json = String(data: data, encoding: .utf8) else { return }
             renderedTranslation = translation; renderedStyle = translationStyle

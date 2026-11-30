@@ -26,14 +26,18 @@ struct ReaderPageView: View {
     var paging: ReaderAccessiblePaging?
     /// The size of the image shown, preview or full page, whenever it changes.
     var measured: (CGSize) -> Void = { _ in }
+    var sharedZoom: ((Bool?) -> Void)?
+    var sharedScale: CGFloat = 1
     @Environment(ReaderTranslationSession.self) private var translation: ReaderTranslationSession?
     @State private var loadedImage: ReaderPageImage?
     @State private var error: String?
     @State private var retry = 0
 
-    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil, measured: @escaping (CGSize) -> Void = { _ in }) {
+    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil, measured: @escaping (CGSize) -> Void = { _ in }, sharedZoom: ((Bool?) -> Void)? = nil, sharedScale: CGFloat = 1) {
         self.paging = paging
         self.measured = measured
+        self.sharedZoom = sharedZoom
+        self.sharedScale = sharedScale
         self.page = page
         self.galleryID = galleryID
         self.images = images
@@ -49,7 +53,7 @@ struct ReaderPageView: View {
             if let shown = loadedImage, shown.hash == page.hash {
                 ZoomablePageView(image: shown.image, tap: tap, gesture: gesture, viewport: viewport, contentID: page.hash,
                                  translation: translation?.balloons(for: page.hash) ?? [], translationStyle: translation?.style ?? ReaderTranslationStyle(),
-                                 paging: paging)
+                                 paging: paging, sharedZoom: sharedZoom, sharedScale: sharedScale)
                     .overlay(alignment: .bottom) {
                         if let error {
                             Button { retry += 1 } label: {
@@ -109,6 +113,8 @@ struct ZoomablePageView: UIViewRepresentable {
     var translation: [ReaderTextRegion] = []
     var translationStyle = ReaderTranslationStyle()
     var paging: ReaderAccessiblePaging?
+    var sharedZoom: ((Bool?) -> Void)?
+    var sharedScale: CGFloat = 1
     /// Observed so a change in the viewer settings reaches pages already open.
     @SwiftUI.AppStorage(ReaderPreferences.doubleTapZoomKey, store: ReaderPreferences.defaults) private var doubleTapZoom = true
     @SwiftUI.AppStorage(ViewerGesture.hold.key, store: ReaderPreferences.defaults) private var holdAction = ""
@@ -119,6 +125,13 @@ struct ZoomablePageView: UIViewRepresentable {
         view.tap = tap
         view.gesture = gesture
         view.viewport = viewport
+        view.sharedZoom = sharedZoom
+        view.sharedDisplayScale = sharedScale
+        let maximum: CGFloat = sharedZoom == nil ? 5 : 1
+        if view.maximumZoomScale != maximum {
+            view.maximumZoomScale = maximum
+            view.pinchGestureRecognizer?.isEnabled = sharedZoom == nil
+        }
         _ = (doubleTapZoom, holdAction, doubleTapAction, twoFingerAction)
         view.setGestureActions(Dictionary(uniqueKeysWithValues: ViewerGesture.allCases.map { ($0, $0.action()) }))
         view.update(image: image, contentID: contentID)
@@ -168,6 +181,10 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     private var previousSize = CGSize.zero
     private var contentID: String?
     var geometryChanged: () -> Void = {}
+    var sharedZoom: ((Bool?) -> Void)?
+    var sharedDisplayScale: CGFloat = 1 {
+        didSet { if oldValue != sharedDisplayScale { updateAccessibilityZoom() } }
+    }
     var usesExternalGestures = false
     private var lockedScrollViews: [ObjectIdentifier] = []
     private struct ParentScrollLock {
@@ -276,6 +293,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
 
     /// Zooms in or out by one step about the middle of what is shown.
     private func accessibleZoom(_ closer: Bool) {
+        if let sharedZoom { sharedZoom(closer); return }
         let scale = min(maximumZoomScale, max(minimumZoomScale, closer ? zoomScale * 1.5 : zoomScale / 1.5))
         guard abs(scale - zoomScale) > 0.001 else { return }
         setZoomScale(scale, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -296,25 +314,33 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     private var translation: [ReaderTextRegion] = []
     private var translationStyle = ReaderTranslationStyle()
     private var translationLabels: [UILabel] = []
+    private var translationBackgrounds: [UIView] = []
     private var translationLayoutSize = CGSize.zero
-    /// White labels over each balloon, children of the image so they zoom and pan with it.
+    /// Text and its padded background are children of the image so both zoom and pan with it.
     func setTranslation(_ regions: [ReaderTextRegion], style: ReaderTranslationStyle = ReaderTranslationStyle()) {
         guard regions != translation || style != translationStyle else { return }
         translation = regions; translationStyle = style
         translationLabels.forEach { $0.removeFromSuperview() }
-        translationLabels = regions.enumerated().map { index, region in
+        translationBackgrounds.forEach { $0.removeFromSuperview() }
+        translationBackgrounds = regions.map { _ in
+            let background = UIView()
+            background.isUserInteractionEnabled = false
+            imageView.addSubview(background)
+            return background
+        }
+        func makeLabel() -> UILabel {
             let label = UILabel()
-            label.text = region.text
-            label.textColor = style.textColor
-            label.backgroundColor = style.fill
             label.numberOfLines = 0
             label.textAlignment = .center
-            label.adjustsFontSizeToFitWidth = true
             label.minimumScaleFactor = 0.4
-            label.layer.cornerRadius = 3
-            label.clipsToBounds = true
-            label.accessibilityIdentifier = "reader.translation.text.\(index)"
+            label.isUserInteractionEnabled = false
             imageView.addSubview(label)
+            return label
+        }
+        translationLabels = regions.indices.map { index in
+            let label = makeLabel()
+            label.accessibilityIdentifier = "reader.translation.text.\(index)"
+            label.accessibilityLabel = regions[index].text
             return label
         }
         translationLayoutSize = .zero
@@ -324,12 +350,48 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         let size = imageView.bounds.size
         guard size.width > 0, size.height > 0, size != translationLayoutSize else { return }
         translationLayoutSize = size
-        for (index, region) in translation.enumerated() where translationLabels.indices.contains(index) {
-            let box = region.bounds
-            let frame = CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height, width: box.width * size.width, height: box.height * size.height)
-            let bounded = frame.insetBy(dx: -3, dy: -3).intersection(CGRect(origin: .zero, size: size))
-            translationLabels[index].frame = bounded
-            translationLabels[index].font = .systemFont(ofSize: ReaderTranslationLabel.fontSize(for: region, in: bounded), weight: .medium)
+        let imageBounds = CGRect(origin: .zero, size: size)
+        for (index, region) in translation.enumerated() {
+            let box = region.placement?.bounds ?? region.bounds
+            let frame = CGRect(x: box.minX * size.width, y: (1 - box.maxY) * size.height,
+                               width: box.width * size.width, height: box.height * size.height)
+            let padded = region.placement == nil ? frame.insetBy(dx: -3, dy: -3) : frame
+            let bounded = padded.intersection(imageBounds)
+            let label = translationLabels[index], background = translationBackgrounds[index]
+            label.isHidden = bounded.isEmpty
+            background.isHidden = bounded.isEmpty
+            guard !bounded.isEmpty else { continue }
+            label.frame = bounded
+            let font: UIFont
+            let text: String
+            if region.placement != nil {
+                let fitted = ReaderTranslationLabel.fitted(region.text, in: bounded.insetBy(dx: 1, dy: 1))
+                font = fitted.font
+                text = fitted.text
+            } else {
+                font = .systemFont(ofSize: ReaderTranslationLabel.fontSize(for: region, in: bounded), weight: .medium)
+                text = region.text
+            }
+            let colors = region.placement?.colors(style: translationStyle) ?? (translationStyle.fill, translationStyle.textColor)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byWordWrapping
+            label.adjustsFontSizeToFitWidth = region.placement == nil
+            label.attributedText = NSAttributedString(string: text, attributes: [
+                .font: font, .paragraphStyle: paragraph, .foregroundColor: colors.1,
+            ])
+
+            // The OCR box only constrains layout. The backing follows the wrapped text and its padding.
+            let measured = label.sizeThatFits(CGSize(width: bounded.width, height: .greatestFiniteMagnitude))
+            let textWidth = min(bounded.width, ceil(measured.width))
+            let textHeight = min(bounded.height, ceil(measured.height))
+            let textFrame = CGRect(x: bounded.midX - textWidth / 2, y: bounded.midY - textHeight / 2,
+                                   width: textWidth, height: textHeight)
+            let horizontalPadding = max(6, font.pointSize * 0.55)
+            let verticalPadding = max(4, font.pointSize * 0.35)
+            background.frame = textFrame.insetBy(dx: -horizontalPadding, dy: -verticalPadding).intersection(imageBounds)
+            background.layer.cornerRadius = min(10, verticalPadding + 2)
+            background.backgroundColor = colors.0
         }
     }
     private var singleTap: UITapGestureRecognizer?
@@ -411,7 +473,10 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         let horizontal = zoomScale > 1.01 ? bounds.width / 2 : max(0, (bounds.width - contentSize.width) / 2)
         let insets = UIEdgeInsets(top: vertical, left: horizontal, bottom: vertical, right: horizontal)
         if contentInset != insets { contentInset = insets }
-        imageView.accessibilityValue = "\(Int((zoomScale * 100).rounded()))%"
+        updateAccessibilityZoom()
+    }
+    private func updateAccessibilityZoom() {
+        imageView.accessibilityValue = "\(Int((sharedDisplayScale * zoomScale * 100).rounded()))%"
     }
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         reportViewport()
@@ -424,6 +489,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     @objc private func twoFingerTapped() { reportViewport(); gesture(.twoFingerTap) }
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
         guard gestureActions[.doubleTap, default: .zoom] == .zoom else { reportViewport(); self.gesture(.doubleTap); return }
+        if let sharedZoom { sharedZoom(nil); return }
         if zoomScale > 1.1 { setZoomScale(1, animated: true) }
         else {
             let point = gesture.location(in: imageView)
@@ -448,6 +514,9 @@ struct ReaderSpreadView: View {
     var vertical = false
     /// A page's image size once it shows, by page index.
     var measured: (Int, CGSize) -> Void = { _, _ in }
+    var sharedZoom: ((Bool?) -> Void)?
+    var sharedScale: CGFloat = 1
+    var pageFrameChanged: ((Int, CGRect) -> Void)?
     var body: some View {
         let indices = Array(start..<min(gallery.pages.count, start + ReaderLayout.count(count)))
         HStack(spacing: 2) {
@@ -456,11 +525,17 @@ struct ReaderSpreadView: View {
                 ReaderPageView(page: gallery.pages[index], galleryID: gallery.id, images: images,
                                tap: { x in
                                    tap((CGFloat(slot) + x) / CGFloat(indices.count))
-                               }, gesture: gesture, viewport: { rect, scale in viewport(index, rect, scale) }, isActive: isActive,
+                               }, gesture: gesture, viewport: { rect, scale in if sharedZoom == nil { viewport(index, rect, scale) } }, isActive: isActive,
                                paging: ReaderAccessiblePaging(label: ReaderAccessiblePaging.label(page: index + 1, total: gallery.pages.count),
                                                               turn: turn ?? { _ in }, vertical: vertical, rtl: rtl),
-                               measured: { size in measured(index, size) })
+                               measured: { size in measured(index, size) }, sharedZoom: sharedZoom, sharedScale: sharedScale)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        pageFrameChanged == nil ? .zero : proxy.frame(in: .named("reader.continuous.viewport"))
+                    } action: { frame in
+                        pageFrameChanged?(index, frame)
+                    }
+                    .onDisappear { pageFrameChanged?(index, .zero) }
             }
         }
     }
@@ -610,35 +685,71 @@ struct ReaderContinuousView: View {
     let rtl: Bool
     let viewport: (Int, CGRect, CGFloat) -> Void
     var isActive = true
+    var translationVisibility: ([Int]) -> Void = { _ in }
     @State private var position: Int?
+    @State private var zoom: CGFloat = 1
+    @GestureState private var magnification: CGFloat = 1
     /// Height over width of the pages shown so far, from their images.
     @State private var measured: [Int: CGFloat] = [:]
+
+    private var scale: CGFloat { min(5, max(1, zoom * magnification)) }
+
+    private func adjustZoom(_ closer: Bool?) {
+        if let closer { zoom = min(5, max(1, zoom * (closer ? 1.5 : 1 / 1.5))) }
+        else { zoom = zoom > 1.01 ? 1 : 2.5 }
+    }
 
     var body: some View {
         let ratios = ReaderPageShape.ratios(pages: gallery.pages, measured: measured)
         GeometryReader { geometry in
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(0..<((gallery.pages.count + count - 1) / count), id: \.self) { spread in
-                        let index = spread * count
-                        let indices = index..<min(gallery.pages.count, index + count)
-                        let ratio = indices.map { ratios[$0] }.max() ?? 1
-                        ReaderSpreadView(gallery: gallery, images: images, start: index, count: count, rtl: rtl,
-                                         tap: tap, gesture: gesture, viewport: viewport, isActive: isActive,
-                                         measured: { page, size in
-                                             guard let ratio = ReaderPageShape.ratio(size), abs((measured[page] ?? 0) - ratio) > 0.005 else { return }
-                                             measured[page] = ratio
-                                         })
-                            .frame(height: geometry.size.width / CGFloat(indices.count) * ratio)
-                            .id(index)
+            let width = geometry.size.width * scale
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) {
+                    let scroll = ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(0..<((gallery.pages.count + count - 1) / count), id: \.self) { spread in
+                                let index = spread * count
+                                let indices = index..<min(gallery.pages.count, index + count)
+                                let ratio = indices.map { ratios[$0] }.max() ?? 1
+                                ReaderSpreadView(gallery: gallery, images: images, start: index, count: count, rtl: rtl,
+                                                 tap: tap, gesture: gesture, viewport: viewport, isActive: isActive,
+                                                 measured: { page, size in
+                                                     guard let ratio = ReaderPageShape.ratio(size), abs((measured[page] ?? 0) - ratio) > 0.005 else { return }
+                                                     measured[page] = ratio
+                                                 }, sharedZoom: adjustZoom, sharedScale: scale, pageFrameChanged: { page, frame in
+                                                     let rect = ReaderTranslationCrop.visibleArea(frame: frame, imageRatio: measured[page] ?? ratios[page],
+                                                                                                  viewport: CGRect(origin: .zero, size: geometry.size))
+                                                     viewport(page, rect, rect.isEmpty ? 1 : scale)
+                                                 })
+                                    .frame(height: width / CGFloat(indices.count) * ratio)
+                                    .id(index)
+                            }
+                        }.scrollTargetLayout()
                     }
-                }.scrollTargetLayout()
+                    .scrollIndicators(.hidden)
+                    .scrollPosition(id: $position, anchor: .top)
+                    .onAppear { position = current }
+                    .onChange(of: position) { _, value in if let value, current != value { current = value } }
+                    .onChange(of: current) { _, value in if position != value { position = value } }
+                    Group {
+                        if #available(iOS 18.0, *) {
+                            scroll.onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.1) { spreads in
+                                translationVisibility(spreads.sorted())
+                            }
+                        } else { scroll }
+                    }
+                    .frame(width: width, height: geometry.size.height)
+                    .id("reader.continuous.pages")
+                }
+                .scrollIndicators(.hidden)
+                .coordinateSpace(name: "reader.continuous.viewport")
+                .simultaneousGesture(MagnifyGesture()
+                    .updating($magnification) { value, state, _ in state = value.magnification }
+                    .onEnded { value in zoom = min(5, max(1, zoom * value.magnification)) })
+                .onChange(of: zoom) { old, new in
+                    if old <= 1.01 && new > 1.01 { reader.scrollTo("reader.continuous.pages", anchor: .center) }
+                }
             }
-            .scrollIndicators(.hidden)
-            .scrollPosition(id: $position, anchor: .top)
-            .onAppear { position = current }
-            .onChange(of: position) { _, value in if let value, current != value { current = value } }
-            .onChange(of: current) { _, value in if position != value { position = value } }
         }
     }
 }

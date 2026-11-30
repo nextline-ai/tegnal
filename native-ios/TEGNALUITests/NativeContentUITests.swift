@@ -512,6 +512,12 @@ final class NativeContentUITests: XCTestCase {
         element(app, "reader.information").tap()
         workInformationPreview(app, page: 2).tap()
         element(app, "reader.menu.close").tap()
+        let page = element(app, "reader.image")
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        wait(page, "value == %@", "250%")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        wait(page, "value == %@", "100%")
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
         from.press(forDuration: 0.05, thenDragTo: to)
@@ -567,14 +573,14 @@ final class NativeContentUITests: XCTestCase {
 
     /// Translate starts AI translation by default; the switch under the page picks the standard one.
     private func startStandardTranslation(_ app: XCUIApplication) {
-        menu(app)
-        element(app, "reader.translate").tap()
-        if !element(app, "reader.original").waitForExistence(timeout: 2) {
-            let standard = app.buttons["기본 번역"]
-            XCTAssertTrue(standard.waitForExistence(timeout: 10))
-            standard.tap()
+        let standard = app.buttons["기본 번역"]
+        if !standard.exists {
+            menu(app)
+            element(app, "reader.translate").tap()
         }
-        XCTAssertTrue(element(app, "reader.original").waitForExistence(timeout: 10))
+        XCTAssertTrue(standard.waitForExistence(timeout: 10))
+        if !standard.isSelected { standard.tap() }
+        XCTAssertTrue(element(app, "reader.translation.retry").waitForExistence(timeout: 10))
     }
 
     func testTranslateStartsAITranslationWithASwitchUnderThePage() {
@@ -585,9 +591,18 @@ final class NativeContentUITests: XCTestCase {
         XCTAssertTrue(ai.waitForExistence(timeout: 10), "Translating shows the mode switch under the page")
         XCTAssertTrue(ai.isSelected, "AI translation is the default")
         XCTAssertFalse(element(app, "reader.original").exists, "AI translation stays in the reader")
-        capture(app, "AI translation with its mode switch")
+        XCTAssertFalse(app.buttons["개선된 AI"].exists)
+        let retry = element(app, "reader.translation.retry")
+        XCTAssertTrue(retry.exists)
+        XCTAssertEqual(retry.label, "다시 번역")
+        XCTAssertEqual(retry.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertLessThan(retry.frame.midY, app.frame.height * 0.2)
+        XCTAssertFalse(element(app, "reader.translation.toggle").exists)
+        XCTAssertFalse(element(app, "reader.original").exists)
+        capture(app, "AI selected in the translation bar")
         off.tap()
         XCTAssertTrue(off.waitForSelected(timeout: 5), "Off stops translating")
+        XCTAssertFalse(retry.exists)
         XCTAssertTrue(ai.exists, "The switch stays under the page after Off")
         menu(app)
         XCTAssertEqual(element(app, "reader.translate").label, "번역 끄기")
@@ -598,16 +613,36 @@ final class NativeContentUITests: XCTestCase {
         element(app, "reader.translate").tap()
         XCTAssertTrue(ai.waitForExistence(timeout: 10))
         standard.tap()
-        XCTAssertTrue(element(app, "reader.original").waitForExistence(timeout: 10), "Standard opens Apple's translation of the page")
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertEqual(retry.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertLessThan(retry.frame.midY, app.frame.height * 0.2)
+        XCTAssertFalse(element(app, "reader.original").exists)
         XCTAssertTrue(standard.isSelected)
+        // Live Text may show its privacy sheet before it can translate on this device.
+        if !off.isHittable {
+            let close = app.buttons["닫기"].firstMatch
+            if close.isHittable {
+                close.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+                if !off.isHittable {
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.89, dy: 0.517)).tap()
+                }
+            }
+        }
         capture(app, "Standard translation with the mode switch beside Live Text's buttons")
+        XCTAssertTrue(off.isHittable)
+        off.tap()
+        XCTAssertTrue(off.waitForSelected(timeout: 5))
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
     }
 
     func testOneTapTranslationOnDevice() throws {
         let app = launchReader()
         startStandardTranslation(app)
-        let progress = element(app, "reader.translation.progress")
-        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: progress)
+        let retry = element(app, "reader.translation.retry")
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: retry)
         waitForExpectations(timeout: 60)
         sleep(5)
         capture(app, "Apple Live Text image translation")
@@ -631,9 +666,8 @@ final class NativeContentUITests: XCTestCase {
         sleep(5)
         XCTAssertEqual(translatedImage.value as? String, "250%")
         capture(app, "Apple image translation enlarged")
-        XCTAssertFalse(element(app, "reader.translation.progress").exists, "The enlarged area's analysis has finished")
-        XCTAssertFalse(element(app, "reader.translation.retry").exists)
-        XCTAssertEqual(analyses(), 2, "A settled zoom analyzes the enlarged area again, for small text")
+        XCTAssertTrue(retry.isEnabled)
+        XCTAssertEqual(analyses(), 1, "Zooming does not start translation")
         XCTAssertTrue(try translateControlNearBottom(), "Zoom leaves the Translate control at the bottom of the screen")
         try VNImageRequestHandler(cgImage: try XCTUnwrap(app.screenshot().image.cgImage)).perform([request])
         let enlargedText = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
@@ -644,13 +678,16 @@ final class NativeContentUITests: XCTestCase {
         sleep(1)
         XCTAssertNotEqual(translatedImage.value as? String, "250%", "Pinch must reach the image through the system overlay")
         XCTAssertNotEqual(translatedImage.value as? String, "100%")
-        XCTAssertGreaterThanOrEqual(analyses(), 2)
+        XCTAssertEqual(analyses(), 1, "Panning and pinching do not start translation")
+        element(app, "reader.translation.retry").tap()
+        wait(element(app, "reader.translation.canvas"), "value CONTAINS %@", "2")
+        XCTAssertEqual(analyses(), 2, "The retry button analyzes the page again")
         try VNImageRequestHandler(cgImage: try XCTUnwrap(app.screenshot().image.cgImage)).perform([request])
         let controlsText = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
         XCTAssertTrue(controlsText.contains { $0.contains("번역") }, "The native translation control must stay on screen after zoom and pan")
         capture(app, "Translation controls remain in viewport after pan and pinch")
-        element(app, "reader.original").tap()
-        XCTAssertFalse(element(app, "reader.original").exists)
+        app.buttons["끄기"].tap()
+        XCTAssertFalse(retry.exists)
         XCTAssertTrue(element(app, "reader.image").exists)
     }
 
@@ -658,7 +695,8 @@ final class NativeContentUITests: XCTestCase {
         let app = launchReader(extra: ["--reader-japanese-test"])
         for attempt in 1...3 {
             startStandardTranslation(app)
-            expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element(app, "reader.translation.progress"))
+            let retry = element(app, "reader.translation.retry")
+            expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: retry)
             waitForExpectations(timeout: 60)
             sleep(5)
             capture(app, "Japanese automatic translation \(attempt)")
@@ -668,8 +706,8 @@ final class NativeContentUITests: XCTestCase {
             try VNImageRequestHandler(cgImage: try XCTUnwrap(app.screenshot().image.cgImage)).perform([request])
             let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
             XCTAssertTrue(text.contains("날씨") || text.contains("공원"), "Actual translated page content is required: \(text)")
-            XCTAssertFalse(element(app, "reader.translation.retry").exists)
-            element(app, "reader.original").tap()
+            XCTAssertTrue(retry.isEnabled)
+            app.buttons["끄기"].tap()
         }
     }
 
