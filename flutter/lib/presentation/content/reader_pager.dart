@@ -151,12 +151,34 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
   double _width = 0;
   int _reported = -1;
 
+  /// Height over width of the pages shown so far, from their images.
+  final _measured = <int, double>{};
+  List<double>? _ratios;
+  List<GalleryPage>? _ratiosPages;
+
+  List<double> get _pageRatios {
+    final pages = widget.gallery.pages;
+    if (_ratios == null || !identical(_ratiosPages, pages)) {
+      _ratiosPages = pages;
+      _ratios = ReaderPageShape.ratios(pages, measured: _measured);
+    }
+    return _ratios!;
+  }
+
+  void _pageMeasured(int index, Size size) {
+    final ratio = ReaderPageShape.ratio(size);
+    if (ratio == null || ((_measured[index] ?? 0) - ratio).abs() <= 0.005) return;
+    _measured[index] = ratio;
+    _ratios = null;
+    if (mounted) setState(() {});
+  }
+
   double _ratio(int start) {
-    final end = math.min(widget.gallery.pages.length, start + widget.count);
-    var ratio = 1.0;
-    for (var index = start; index < end; index++) {
-      final page = widget.gallery.pages[index];
-      ratio = index == start ? math.max(1, page.height) / math.max(1, page.width) : math.max(ratio, math.max(1, page.height) / math.max(1, page.width));
+    final ratios = _pageRatios;
+    final end = math.min(ratios.length, start + widget.count);
+    var ratio = ratios[start];
+    for (var index = start + 1; index < end; index++) {
+      ratio = math.max(ratio, ratios[index]);
     }
     return ratio;
   }
@@ -233,6 +255,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
               gesture: widget.gesture,
               isActive: widget.isActive,
               onZoomChanged: widget.onZoomChanged,
+              onMeasured: _pageMeasured,
             ),
           ),
         );
@@ -256,7 +279,11 @@ class ReaderSpreadView extends StatelessWidget {
     this.isActive = true,
     this.horizontal = false,
     this.move,
+    this.onMeasured,
   });
+
+  /// A page's image size once it shows, preview or full page, by page index.
+  final void Function(int index, Size size)? onMeasured;
 
   final NativeGallery gallery;
   final PageImageStore images;
@@ -303,6 +330,7 @@ class ReaderSpreadView extends StatelessWidget {
                   tap: (x) => tap((slotIndex + x) / ordered.length),
                   gesture: gesture,
                   onZoomChanged: (zoomed) => onZoomChanged(index, zoomed),
+                  onMeasured: onMeasured == null ? null : (size) => onMeasured!(index, size),
                 ),
               ),
             ),
@@ -358,7 +386,11 @@ class ReaderPageView extends StatefulWidget {
     required this.gesture,
     required this.onZoomChanged,
     this.isActive = true,
+    this.onMeasured,
   });
+
+  /// The size of the image shown, preview or full page, whenever it changes.
+  final ValueChanged<Size>? onMeasured;
 
   /// Where the page sits in the work, for the lines AI translation reads on from.
   final int index;
@@ -387,7 +419,17 @@ class _ReaderPageViewState extends State<ReaderPageView> {
     final full = widget.images.cachedImage(widget.page.hash);
     _image = full ?? widget.images.cachedImage(widget.page.hash, thumbnail: true);
     _fullResolution = full != null;
+    _reportSize();
     _load();
+  }
+
+  /// Reported after the frame: the list sizing this page rebuilds itself in response.
+  void _reportSize() {
+    final image = _image, report = widget.onMeasured;
+    if (image == null || report == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(_image, image)) report(Size(image.width.toDouble(), image.height.toDouble()));
+    });
   }
 
   @override
@@ -406,6 +448,7 @@ class _ReaderPageViewState extends State<ReaderPageView> {
         _image = image;
         _fullResolution = true;
       });
+      _reportSize();
     } on Object catch (error) {
       if (mounted) setState(() => _error = ContentError.message(error));
     }

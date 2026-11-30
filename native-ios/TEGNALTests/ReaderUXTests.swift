@@ -7,6 +7,18 @@ import FoundationModels
 #endif
 
 final class ReaderUXTests: XCTestCase {
+    func testContinuousPagesWithoutASizeTakeTheNearestKnownShapeAndTheirImageWinsOnceShown() {
+        func page(_ index: Int, _ width: Int, _ height: Int) -> GalleryPage {
+            GalleryPage(hash: "\(index)", name: "\(index).jpg", width: width, height: height, hasAVIF: false)
+        }
+        // The site sized the first two pages only, as with a work longer than its first preview page.
+        let pages = [page(0, 0, 0), page(1, 100, 150), page(2, 100, 140), page(3, 0, 0), page(4, 0, 0)]
+        XCTAssertEqual(ReaderPageShape.ratios(pages: pages, measured: [:]), [1.5, 1.5, 1.4, 1.4, 1.4])
+        XCTAssertEqual(ReaderPageShape.ratios(pages: pages, measured: [3: 2, 1: 1.25]), [1.25, 1.25, 1.4, 2, 2])
+        XCTAssertEqual(ReaderPageShape.ratios(pages: [page(0, 0, 0)], measured: [:]), [ReaderPageShape.fallback])
+        XCTAssertNil(ReaderPageShape.ratio(.zero))
+    }
+
     func testTranslationJoinsTheLinesOfOneBalloonAndKeepsNeighboursApart() {
         // Vision's origin is at the bottom left; three close lines and one balloon beside them.
         let lines = [
