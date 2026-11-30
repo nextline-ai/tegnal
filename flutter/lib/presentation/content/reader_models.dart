@@ -392,6 +392,30 @@ class ReaderOpening {
   String toString() => needsConfirmation ? 'confirmation($page)' : 'page($page)';
 }
 
+/// How tall each page is for its width in Continuous Scroll (`ReaderPageShape`). A page's own image
+/// wins once it has shown; before that the site's size; and a page the site gave no size (some sites
+/// list sizes only for the first preview page) takes the shape of the nearest page that has one, not a square.
+abstract final class ReaderPageShape {
+  /// A4 portrait, for a work where no page has a known shape yet.
+  static const fallback = 1.414;
+
+  static double? ratio(Size size) => size.width > 0 && size.height > 0 ? size.height / size.width : null;
+
+  static List<double> ratios(List<GalleryPage> pages, {Map<int, double> measured = const {}}) {
+    final known = [for (final (index, page) in pages.indexed) measured[index] ?? ratio(Size(page.width.toDouble(), page.height.toDouble()))];
+    final result = List<double>.filled(pages.length, fallback);
+    double? previous;
+    for (var index = 0; index < pages.length; index++) {
+      previous = known[index] ?? previous;
+      if (previous != null) result[index] = previous;
+    }
+    // Pages before the first known one take its shape.
+    final first = known.indexWhere((value) => value != null);
+    if (first > 0) result.fillRange(0, first, known[first]!);
+    return result;
+  }
+}
+
 /// Spread arithmetic: zero-based page indices grouped by 1–4 pages per view.
 abstract final class ReaderLayout {
   static const pagesKey = 'reader.pagesPerSpread';

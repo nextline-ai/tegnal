@@ -24,13 +24,16 @@ struct ReaderPageView: View {
     var isActive: Bool
     /// What VoiceOver calls the page and how it turns pages from it.
     var paging: ReaderAccessiblePaging?
+    /// The size of the image shown, preview or full page, whenever it changes.
+    var measured: (CGSize) -> Void = { _ in }
     @Environment(ReaderTranslationSession.self) private var translation: ReaderTranslationSession?
     @State private var loadedImage: ReaderPageImage?
     @State private var error: String?
     @State private var retry = 0
 
-    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil) {
+    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil, measured: @escaping (CGSize) -> Void = { _ in }) {
         self.paging = paging
+        self.measured = measured
         self.page = page
         self.galleryID = galleryID
         self.images = images
@@ -88,6 +91,9 @@ struct ReaderPageView: View {
                 loadedImage = .init(hash: page.hash, image: loaded, fullResolution: true)
             }
             catch { if !Task.isCancelled { self.error = ContentError.message(error) } }
+        }
+        .onChange(of: loadedImage?.hash == page.hash ? loadedImage?.image.size : nil, initial: true) { _, size in
+            if let size { measured(size) }
         }
         .onDisappear { loadedImage = nil }
     }
@@ -440,6 +446,8 @@ struct ReaderSpreadView: View {
     /// Turns pages for VoiceOver's Next Page and Previous Page; nil where scrolling moves through them.
     var turn: ((Int) -> Void)?
     var vertical = false
+    /// A page's image size once it shows, by page index.
+    var measured: (Int, CGSize) -> Void = { _, _ in }
     var body: some View {
         let indices = Array(start..<min(gallery.pages.count, start + ReaderLayout.count(count)))
         HStack(spacing: 2) {
@@ -450,7 +458,8 @@ struct ReaderSpreadView: View {
                                    tap((CGFloat(slot) + x) / CGFloat(indices.count))
                                }, gesture: gesture, viewport: { rect, scale in viewport(index, rect, scale) }, isActive: isActive,
                                paging: ReaderAccessiblePaging(label: ReaderAccessiblePaging.label(page: index + 1, total: gallery.pages.count),
-                                                              turn: turn ?? { _ in }, vertical: vertical, rtl: rtl))
+                                                              turn: turn ?? { _ in }, vertical: vertical, rtl: rtl),
+                               measured: { size in measured(index, size) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -562,6 +571,35 @@ struct ReaderPager: UIViewControllerRepresentable {
     }
 }
 
+/// How tall each page is for its width in Continuous Scroll. A page's own image wins once it has
+/// shown; before that the site's size; and a page the site gave no size (some sites list sizes only
+/// for the first preview page) takes the shape of the nearest page that has one, not a square.
+enum ReaderPageShape {
+    /// A4 portrait, for a work where no page has a known shape yet.
+    static let fallback: CGFloat = 1.414
+
+    static func ratio(_ size: CGSize) -> CGFloat? {
+        size.width > 0 && size.height > 0 ? size.height / size.width : nil
+    }
+
+    static func ratios(pages: [GalleryPage], measured: [Int: CGFloat]) -> [CGFloat] {
+        let known: [CGFloat?] = pages.indices.map { index in
+            measured[index] ?? ratio(CGSize(width: pages[index].width, height: pages[index].height))
+        }
+        var result = [CGFloat](repeating: fallback, count: pages.count)
+        var previous: CGFloat?
+        for index in pages.indices {
+            if let value = known[index] { previous = value }
+            if let previous { result[index] = previous }
+        }
+        // Pages before the first known one take its shape.
+        if let first = known.firstIndex(where: { $0 != nil }), let value = known[first] {
+            for index in 0..<first { result[index] = value }
+        }
+        return result
+    }
+}
+
 struct ReaderContinuousView: View {
     let gallery: NativeGallery
     let images: PageImageStore
@@ -573,17 +611,24 @@ struct ReaderContinuousView: View {
     let viewport: (Int, CGRect, CGFloat) -> Void
     var isActive = true
     @State private var position: Int?
+    /// Height over width of the pages shown so far, from their images.
+    @State private var measured: [Int: CGFloat] = [:]
 
     var body: some View {
+        let ratios = ReaderPageShape.ratios(pages: gallery.pages, measured: measured)
         GeometryReader { geometry in
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(0..<((gallery.pages.count + count - 1) / count), id: \.self) { spread in
                         let index = spread * count
                         let indices = index..<min(gallery.pages.count, index + count)
-                        let ratio = indices.map { CGFloat(max(1, gallery.pages[$0].height)) / CGFloat(max(1, gallery.pages[$0].width)) }.max() ?? 1
+                        let ratio = indices.map { ratios[$0] }.max() ?? 1
                         ReaderSpreadView(gallery: gallery, images: images, start: index, count: count, rtl: rtl,
-                                         tap: tap, gesture: gesture, viewport: viewport, isActive: isActive)
+                                         tap: tap, gesture: gesture, viewport: viewport, isActive: isActive,
+                                         measured: { page, size in
+                                             guard let ratio = ReaderPageShape.ratio(size), abs((measured[page] ?? 0) - ratio) > 0.005 else { return }
+                                             measured[page] = ratio
+                                         })
                             .frame(height: geometry.size.width / CGFloat(indices.count) * ratio)
                             .id(index)
                     }
