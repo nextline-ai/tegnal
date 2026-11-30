@@ -155,6 +155,8 @@ struct ReaderSettingsForm: View {
     @SwiftUI.AppStorage(ReaderPreferences.versionBannerKey, store: ReaderPreferences.defaults) private var versionBanner = true
     @SwiftUI.AppStorage(ReaderTranslationStyle.backgroundKey, store: ReaderPreferences.defaults) private var translationBackground = ReaderTranslationStyle.Background.white.rawValue
     @SwiftUI.AppStorage(ReaderTranslationStyle.opacityKey, store: ReaderPreferences.defaults) private var translationOpacity = 1.0
+    @SwiftUI.AppStorage(ReaderTranslationStyle.effectsKey, store: ReaderPreferences.defaults) private var keepsEffects = true
+    @SwiftUI.AppStorage("reader.translationLanguage", store: ReaderPreferences.defaults) private var translationLanguage = "system"
     @SwiftUI.AppStorage("reader.continuousBackSwipe", store: ReaderPreferences.defaults) private var continuousBackSwipe = false
     @SwiftUI.AppStorage("reader.continuousWorkSwipe", store: ReaderPreferences.defaults) private var continuousWorkSwipe = false
     @SwiftUI.AppStorage("reader.continuousPreviewSwipe", store: ReaderPreferences.defaults) private var continuousInformationSwipe = false
@@ -177,7 +179,12 @@ struct ReaderSettingsForm: View {
         _doubleTapZoom = SwiftUI.AppStorage(wrappedValue: true, ReaderPreferences.doubleTapZoomKey, store: preferences)
         _translationBackground = SwiftUI.AppStorage(wrappedValue: ReaderTranslationStyle.Background.white.rawValue, ReaderTranslationStyle.backgroundKey, store: preferences)
         _translationOpacity = SwiftUI.AppStorage(wrappedValue: 1.0, ReaderTranslationStyle.opacityKey, store: preferences)
+        _keepsEffects = SwiftUI.AppStorage(wrappedValue: true, ReaderTranslationStyle.effectsKey, store: preferences)
+        _translationLanguage = SwiftUI.AppStorage(wrappedValue: "system", "reader.translationLanguage", store: preferences)
     }
+
+    /// AI translation's own options apply: always in image mode, and in comics when it is the chosen method.
+    private var usesAITranslation: Bool { ReaderTranslationSession.isSupported && (booru || continuousTranslation) }
 
     var body: some View {
             Form {
@@ -230,28 +237,44 @@ struct ReaderSettingsForm: View {
                         }.disabled(original).accessibilityIdentifier("reader.settings.reducedData")
                     }
                 }
-                if ReaderTranslationSession.isSupported {
-                    Section(L10n.text("Translation")) {
-                        if !booru {
-                            Toggle(isOn: $continuousTranslation) {
-                                SettingsHelpLabel("AI Translation (Beta)", help: "Keeps translation on while you turn pages. Apple Intelligence translates each page on this device.")
-                            }.accessibilityIdentifier("reader.settings.continuousTranslation")
-                        }
+                Section(L10n.text("Translation")) {
+                    if !booru && ReaderTranslationSession.isSupported {
                         HStack {
-                            SettingsHelpLabel("AI Translation Background", help: "The color behind AI translation’s text. The text turns white on black and black on the others.")
+                            SettingsHelpLabel("Translation Method", help: "What Translate in the quick menu starts. AI Translation stays on while you turn pages: Apple Intelligence reads each page’s balloons on this device and writes the translation over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them.")
                             Spacer()
-                            Picker(L10n.text("AI Translation Background"), selection: $translationBackground) {
+                            Picker(L10n.text("Translation Method"), selection: $continuousTranslation) {
+                                Text(L10n.text("AI Translation")).tag(true)
+                                Text(L10n.text("Standard Translation")).tag(false)
+                            }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("reader.settings.continuousTranslation")
+                        }
+                    }
+                    NavigationLink { TranslationLanguageSettings(booru: booru) } label: {
+                        HStack {
+                            Text(L10n.text("Translation Language"))
+                            Spacer()
+                            Text(translationLanguage == "system" ? L10n.text("System Language") : ReaderTranslationLanguage.name(translationLanguage))
+                                .foregroundStyle(.secondary)
+                        }
+                    }.accessibilityIdentifier("reader.settings.translationLanguage")
+                    if usesAITranslation {
+                        Toggle(isOn: $keepsEffects) {
+                            SettingsHelpLabel("Leave Sound Effects Untranslated", help: "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.")
+                        }.accessibilityIdentifier("reader.settings.translationEffects")
+                        HStack {
+                            SettingsHelpLabel("Text Background", help: "The color behind AI translation’s text. The text turns white on black and black on the others.")
+                            Spacer()
+                            Picker(L10n.text("Text Background"), selection: $translationBackground) {
                                 ForEach(ReaderTranslationStyle.Background.allCases) { Text($0.title).tag($0.rawValue) }
                             }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("reader.settings.translationBackground")
                         }
                         VStack(alignment: .leading) {
                             HStack {
-                                Text(L10n.text("AI Translation Background Opacity"))
+                                Text(L10n.text("Background Opacity"))
                                 Spacer()
                                 Text(Int((translationOpacity * 100).rounded()).formatted(.percent)).foregroundStyle(.secondary).monospacedDigit()
                             }
                             Slider(value: $translationOpacity, in: ReaderTranslationStyle.opacityRange, step: 0.05)
-                                .accessibilityLabel(L10n.text("AI Translation Background Opacity"))
+                                .accessibilityLabel(L10n.text("Background Opacity"))
                                 .accessibilityIdentifier("reader.settings.translationOpacity")
                         }
                     }

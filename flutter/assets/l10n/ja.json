@@ -112,9 +112,6 @@
  "A thread in your favorites": "お気に入りに共通するもの",
  "A work saved in more than one folder stays in one of them; no work leaves the library. Tap a folder to keep the work there instead, or skip it. Folders kept with website favorites and smart folders are left as they are.": "複数のフォルダに保存された作品を1つのフォルダだけに残します。ライブラリから消える作品はありません。別のフォルダに残すにはそのフォルダをタップし、スキップもできます。ウェブサイトのお気に入りと同期するフォルダとスマートフォルダはそのままです。",
  "AI": "AI翻訳",
- "AI Translation (Beta)": "AI翻訳（ベータ）",
- "AI Translation Background": "AI翻訳の背景",
- "AI Translation Background Opacity": "AI翻訳の背景の不透明度",
  "AIR or Model Page": "AIR またはモデルページ",
  "API Access (Optional)": "APIアクセス（任意）",
  "API Key": "APIキー",
@@ -3092,5 +3089,13 @@
  "color.purple": "パープル",
  "color.pink": "ピンク",
  "color.brown": "ブラウン",
- "color.gray": "グレイ"
+ "color.gray": "グレイ",
+ "AI Translation": "AI翻訳",
+ "Background Opacity": "背景の不透明度",
+ "Leave Sound Effects Untranslated": "効果音は翻訳しない",
+ "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.": "効果音と1〜3文字の行は、吹き出しの中でもそのまま残します。手描きの効果音は誤って読み取られやすく、翻訳すると存在しない言葉が表示されるためです。",
+ "Standard Translation": "標準翻訳",
+ "Text Background": "文字の背景",
+ "Translation Method": "翻訳方法",
+ "What Translate in the quick menu starts. AI Translation stays on while you turn pages: the on-device AI reads each page’s balloons and writes the translation over them. Standard Translation shows the on-device standard translation of the page on screen. While translating, the switch under the page changes between them.": "クイックメニューの「翻訳」で始まる方法です。AI翻訳はページをめくってもオンのままで、デバイス上のAIが吹き出しを読み取り、その上に訳文を表示します。標準翻訳は表示中のページをデバイス上の標準翻訳で表示します。翻訳中はページ下のスイッチで切り替えられます。"
 }

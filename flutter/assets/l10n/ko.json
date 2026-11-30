@@ -112,9 +112,6 @@
  "A thread in your favorites": "좋아하는 작품의 공통점",
  "A work saved in more than one folder stays in one of them; no work leaves the library. Tap a folder to keep the work there instead, or skip it. Folders kept with website favorites and smart folders are left as they are.": "여러 폴더에 저장된 작품을 한 폴더에만 남겨요. 보관함에서 지워지는 작품은 없어요. 다른 폴더에 남기려면 그 폴더를 누르고, 건너뛸 수도 있어요. 웹사이트 즐겨찾기와 동기화되는 폴더와 스마트 폴더는 그대로 둬요.",
  "AI": "AI 번역",
- "AI Translation (Beta)": "AI 번역 (베타)",
- "AI Translation Background": "AI 번역 배경",
- "AI Translation Background Opacity": "AI 번역 배경 불투명도",
  "AIR or Model Page": "AIR 또는 모델 페이지",
  "API Access (Optional)": "API 접근 (선택 사항)",
  "API Key": "API 키",
@@ -3092,5 +3089,13 @@
  "color.purple": "보라",
  "color.pink": "분홍",
  "color.brown": "갈색",
- "color.gray": "회색"
+ "color.gray": "회색",
+ "AI Translation": "AI 번역",
+ "Background Opacity": "배경 불투명도",
+ "Leave Sound Effects Untranslated": "효과음은 번역하지 않기",
+ "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.": "효과음과 1~3글자짜리 줄은 말풍선 안에 있어도 그림 그대로 둡니다. 손으로 그린 효과음은 잘못 읽히는 경우가 많아, 번역하면 없는 말이 보이게 됩니다.",
+ "Standard Translation": "기본 번역",
+ "Text Background": "글자 배경",
+ "Translation Method": "번역 방식",
+ "What Translate in the quick menu starts. AI Translation stays on while you turn pages: the on-device AI reads each page’s balloons and writes the translation over them. Standard Translation shows the on-device standard translation of the page on screen. While translating, the switch under the page changes between them.": "퀵 메뉴의 번역을 누르면 시작되는 방식입니다. AI 번역은 페이지를 넘겨도 계속 켜져 있으며, 기기 안의 AI가 말풍선을 읽고 그 위에 번역을 써 줍니다. 기본 번역은 지금 보이는 페이지를 기기 안의 기본 번역으로 보여 줍니다. 번역 중에는 페이지 아래 스위치로 바꿀 수 있습니다."
 }

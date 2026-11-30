@@ -233,10 +233,7 @@
 "Open on %@" = "%@에서 열기";
 "Add Website" = "웹사이트 추가";
 "Translation" = "번역";
-"AI Translation (Beta)" = "AI 번역 (베타)";
-"Keeps translation on while you turn pages. Apple Intelligence translates each page on this device." = "페이지를 넘겨도 번역이 계속 켜져 있습니다. 이 기기에서 Apple Intelligence가 페이지별로 번역합니다.";
 "Apple Intelligence couldn’t translate this page. Tap Retry Translation to try again." = "Apple Intelligence가 이 페이지를 번역하지 못했습니다. ‘다시 번역’을 눌러 재시도하세요.";
-"Apple Intelligence translated %@ of %@ text areas. Tap Retry Translation to try again." = "전체 %2$@개 영역 중 %1$@개를 번역했습니다. ‘다시 번역’을 눌러 재시도하세요.";
 "Apple Intelligence doesn’t support this translation language." = "Apple Intelligence가 이 번역 언어를 지원하지 않습니다.";
 "Apple Intelligence declined to translate this page." = "Apple Intelligence가 이 페이지의 번역을 거부했습니다.";
 "This page has too much text for Apple Intelligence to translate at once." = "이 페이지는 텍스트가 많아 Apple Intelligence가 한 번에 번역할 수 없습니다.";
@@ -1665,9 +1662,7 @@
 "White" = "흰색";
 "Black" = "검은색";
 "Yellow" = "노란색";
-"AI Translation Background" = "AI 번역 배경";
 "The color behind AI translation’s text. The text turns white on black and black on the others." = "AI 번역 글자 뒤의 배경색입니다. 검은색 배경에서는 흰 글자로, 나머지 배경에서는 검은 글자로 표시됩니다.";
-"AI Translation Background Opacity" = "AI 번역 배경 불투명도";
 "Preferred Language Version Banner" = "선호 언어 작품 배너";
 "When a work also comes in your preferred language, a banner at the bottom of the viewer opens that version. Close it with X; it returns the next time you open the viewer. The preferred language is set in Language settings." = "작품이 선호 언어로도 있으면 뷰어 하단의 배너로 그 작품을 열 수 있습니다. X로 닫으면 다음에 뷰어를 다시 열 때 다시 나타납니다. 선호 언어는 언어 설정에서 정합니다.";
 "Preferred Language" = "선호 언어";
@@ -3420,3 +3415,12 @@
 "color.gray" = "회색";
 "Place %@" = "%@번째";
 "Time Left" = "남은 시간";
+"Translation Method" = "번역 방식";
+"AI Translation" = "AI 번역";
+"Standard Translation" = "기본 번역";
+"Leave Sound Effects Untranslated" = "효과음은 번역하지 않기";
+"Text Background" = "글자 배경";
+"Background Opacity" = "배경 불투명도";
+"What Translate in the quick menu starts. AI Translation stays on while you turn pages: Apple Intelligence reads each page’s balloons on this device and writes the translation over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them." = "퀵 메뉴의 번역을 누르면 시작되는 방식입니다. AI 번역은 페이지를 넘겨도 계속 켜져 있으며, 이 기기의 Apple Intelligence가 말풍선을 읽고 그 위에 번역을 써 줍니다. 기본 번역은 지금 보이는 페이지를 Apple 번역으로 보여 줍니다. 번역 중에는 페이지 아래 스위치로 바꿀 수 있습니다.";
+"Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there." = "효과음과 1~3글자짜리 줄은 말풍선 안에 있어도 그림 그대로 둡니다. 손으로 그린 효과음은 잘못 읽히는 경우가 많아, 번역하면 없는 말이 보이게 됩니다.";
+"AI or standard translation" = "AI 번역 또는 기본 번역";

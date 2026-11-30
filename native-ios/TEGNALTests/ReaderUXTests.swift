@@ -375,6 +375,63 @@ final class ReaderUXTests: XCTestCase {
         XCTAssertEqual(requests.count, 4)
     }
 
+    /// Scrolling or zooming to the next page must not throw away the page being translated and read it again.
+    @MainActor func testAITranslationFinishesTheNeighbouringPageInsteadOfStartingItAgain() async throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("Requires Vision OCR") }
+        let defaults = ReaderPreferences.defaults, key = "reader.translationLanguage"
+        let previous = defaults.object(forKey: key)
+        defaults.set("ko", forKey: key)
+        defer { if let previous { defaults.set(previous, forKey: key) } else { defaults.removeObject(forKey: key) } }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 160)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 160))
+            ("今日はいい天気です。" as NSString).draw(at: CGPoint(x: 25, y: 56), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 28), .foregroundColor: UIColor.black,
+            ])
+        }
+        let started = expectation(description: "The first page reaches the model")
+        let (replies, reply) = AsyncStream<Void>.makeStream()
+        defer { reply.finish() }
+        var requests = 0
+        let session = ReaderTranslationSession(model: { _, _, _ in
+            requests += 1
+            if requests == 1 {
+                started.fulfill()
+                _ = await replies.first(where: { _ in true })
+            }
+            return ReaderImprovedTranslation(entries: [(1, "오늘 날씨가 좋습니다.")], terms: [])
+        })
+        session.toggle()
+        defer { session.stop() }
+        let first = ReaderTranslationJob(index: 0, key: "page 1") { image }
+        let second = ReaderTranslationJob(index: 1, key: "page 2") { image }
+        session.follow([first], language: "ja")
+        await fulfillment(of: [started], timeout: 10)
+
+        session.follow([second], language: "ja")
+        session.follow([first, second], language: "ja", visibleCount: 2)
+        XCTAssertTrue(session.isWorking(on: first.key), "The page in progress keeps going")
+        reply.yield()
+        for _ in 0..<300 where session.balloons(for: second.key) == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNotNil(session.balloons(for: first.key))
+        XCTAssertNotNil(session.balloons(for: second.key))
+        XCTAssertEqual(requests, 2, "Each page reaches the model once")
+    }
+
+    func testTranslatedPagesStayCachedAcrossReadersUpToTheLimit() {
+        MainActor.assumeIsolated {
+            let cache = ReaderTranslationCache(limit: 2)
+            let balloon = [ReaderTextRegion(text: "안녕", bounds: CGRect(x: 0, y: 0, width: 0.5, height: 0.5))]
+            cache.store(balloon, for: "a"); cache.store(balloon, for: "b")
+            cache.store(balloon, for: "a")
+            cache.store(balloon, for: "c")
+            XCTAssertEqual(cache.value("a"), balloon, "A page stored again counts as recent")
+            XCTAssertNil(cache.value("b"))
+            cache.remove("a")
+            XCTAssertNil(cache.value("a"))
+        }
+    }
+
     @MainActor func testAITranslationKeepsPartialResultsUntilManualRetry() async throws {
         guard #available(iOS 18, *) else { throw XCTSkip("Requires Vision OCR") }
         let defaults = ReaderPreferences.defaults, key = "reader.translationLanguage"
@@ -419,8 +476,7 @@ final class ReaderUXTests: XCTestCase {
         let partial = try await waitForBalloons(on: page.key)
         XCTAssertEqual(primaryInputs.map(\.count), [3])
         XCTAssertEqual(partial.map(\.text), [primaryText])
-        XCTAssertEqual(session.message, L10n.text(
-            "Apple Intelligence translated %@ of %@ text areas. Tap Retry Translation to try again.", "1", "3"))
+        XCTAssertNil(session.message, "A partly translated page shows what it has without a notice")
         session.follow([page], language: "ja")
         XCTAssertFalse(session.isWorking(on: page.key))
         XCTAssertEqual(primaryInputs.count, 1)
@@ -2358,6 +2414,60 @@ extension ReaderUXTests {
         let sources = ["スリッ", "え？", "ポン", "さようなら", "ありがとう", "もういいよ"]
         XCTAssertEqual(result.accepted(for: sources, target: "ko"), [0: "", 1: "어?", 2: "", 4: "고마워요"])
         #endif
+    }
+
+    /// The on-device model sometimes writes a note such as [[윙크]] instead of, or beside, a line.
+    func testModelNotesAreRemovedAndANoteAloneShowsNothing() {
+        func clean(_ reply: String, _ source: String = "ねえ") -> String? { ReaderImprovedTranslation.cleaned(reply, source: source) }
+        XCTAssertEqual(clean("[[윙크]]"), "")
+        XCTAssertEqual(clean("*윙크*"), "")
+        XCTAssertEqual(clean("(웃음)"), "")
+        XCTAssertEqual(clean("SKIP"), "")
+        XCTAssertEqual(clean("[[skip]]"), "")
+        XCTAssertEqual(clean("[[윙크]] 있잖아"), "있잖아")
+        XCTAssertEqual(clean("있잖아 (웃음)"), "있잖아")
+        XCTAssertEqual(clean("【한숨】 정말이지…"), "정말이지…")
+        XCTAssertEqual(clean("그건 (비밀)이야", "それは（秘密）だよ"), "그건 이야", "Full-width brackets in the original keep only ASCII ones from the model removed")
+        XCTAssertEqual(clean("그건 （비밀）이야", "それは（秘密）だよ"), "그건 （비밀）이야", "A bracket the original uses stays")
+        XCTAssertNil(clean("[오류]"))
+        XCTAssertEqual(ReaderImprovedTranslation(entries: [(1, "[[윙크]]"), (2, "응")], terms: [])
+            .accepted(for: ["ウインク", "うん"], target: "ko"), [0: "", 1: "응"])
+    }
+
+    func testNearbyReadingsBecomeOneBalloonAndDistantOnesStayApart() {
+        let first = ReaderTextRegion(text: "今日は", bounds: CGRect(x: 0.40, y: 0.70, width: 0.05, height: 0.15), vertical: true)
+        let second = ReaderTextRegion(text: "いい天気", bounds: CGRect(x: 0.35, y: 0.70, width: 0.045, height: 0.15), vertical: true)
+        let apart = ReaderTextRegion(text: "また明日", bounds: CGRect(x: 0.10, y: 0.20, width: 0.05, height: 0.15), vertical: true)
+        let merged = ImprovedReaderOCR.mergingNearby([first, second, apart])
+        XCTAssertEqual(merged.map(\.text), ["今日はいい天気", "また明日"])
+        XCTAssertEqual(merged[0].placement?.bounds, first.bounds.union(second.bounds), "One label covers both")
+        XCTAssertNil(merged[1].placement, "A balloon on its own is left as it was")
+        let english = ImprovedReaderOCR.mergingNearby([
+            ReaderTextRegion(text: "I told you", bounds: CGRect(x: 0.1, y: 0.50, width: 0.3, height: 0.04)),
+            ReaderTextRegion(text: "already!", bounds: CGRect(x: 0.1, y: 0.45, width: 0.25, height: 0.04)),
+        ])
+        XCTAssertEqual(english.map(\.text), ["I told you already!"])
+    }
+
+    func testShortLinesInsideABalloonAreLeftAsDrawn() async throws {
+        let size = CGSize(width: 200, height: 200)
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.white.setFill(); context.fill(CGRect(origin: .zero, size: size))
+        }.cgImage)
+        let balloon = ReaderTranslationPlacement(bounds: CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2), background: 0xFFFFFF,
+                                                 erase: CGRect(x: 0.45, y: 0.45, width: 0.1, height: 0.1))
+        let short = ReaderTextRegion(text: "え？", bounds: CGRect(x: 0.45, y: 0.45, width: 0.1, height: 0.1), placement: balloon)
+        let line = ReaderTextRegion(text: "なんですって", bounds: CGRect(x: 0.1, y: 0.1, width: 0.1, height: 0.3), placement: balloon)
+        let effects = await ImprovedReaderOCR.effectsToLeaveOriginal([short, line], in: image)
+        XCTAssertEqual(effects, [0])
+    }
+
+    func testShortLetteringCountsOnlyLetters() {
+        func region(_ text: String) -> ReaderTextRegion { ReaderTextRegion(text: text, bounds: CGRect(x: 0, y: 0, width: 0.1, height: 0.1)) }
+        XCTAssertTrue(ImprovedReaderOCR.isShortLettering(region("ドン!!")))
+        XCTAssertTrue(ImprovedReaderOCR.isShortLettering(region("ザッ")))
+        XCTAssertFalse(ImprovedReaderOCR.isShortLettering(region("なんですって")))
+        XCTAssertFalse(ImprovedReaderOCR.isShortLettering(region("……")))
     }
 
     @MainActor func testImprovedOCRReadsASingleKanaInsideABalloon() async throws {

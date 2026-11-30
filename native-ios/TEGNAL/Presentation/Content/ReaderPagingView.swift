@@ -14,6 +14,14 @@ struct ReaderPageImage {
     func satisfies(_ hash: String) -> Bool { self.hash == hash && fullResolution }
 }
 
+/// A zoom the page asks of the strip it sits in, for Continuous Scroll, where the whole strip zooms.
+enum ReaderSharedZoom {
+    /// One step in or out about the middle, for VoiceOver.
+    case step(closer: Bool)
+    /// A double tap at this point in window coordinates.
+    case toggle(at: CGPoint)
+}
+
 struct ReaderPageView: View {
     let page: GalleryPage
     let galleryID: Int64
@@ -26,14 +34,14 @@ struct ReaderPageView: View {
     var paging: ReaderAccessiblePaging?
     /// The size of the image shown, preview or full page, whenever it changes.
     var measured: (CGSize) -> Void = { _ in }
-    var sharedZoom: ((Bool?) -> Void)?
+    var sharedZoom: ((ReaderSharedZoom) -> Void)?
     var sharedScale: CGFloat = 1
     @Environment(ReaderTranslationSession.self) private var translation: ReaderTranslationSession?
     @State private var loadedImage: ReaderPageImage?
     @State private var error: String?
     @State private var retry = 0
 
-    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil, measured: @escaping (CGSize) -> Void = { _ in }, sharedZoom: ((Bool?) -> Void)? = nil, sharedScale: CGFloat = 1) {
+    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil, measured: @escaping (CGSize) -> Void = { _ in }, sharedZoom: ((ReaderSharedZoom) -> Void)? = nil, sharedScale: CGFloat = 1) {
         self.paging = paging
         self.measured = measured
         self.sharedZoom = sharedZoom
@@ -113,7 +121,7 @@ struct ZoomablePageView: UIViewRepresentable {
     var translation: [ReaderTextRegion] = []
     var translationStyle = ReaderTranslationStyle()
     var paging: ReaderAccessiblePaging?
-    var sharedZoom: ((Bool?) -> Void)?
+    var sharedZoom: ((ReaderSharedZoom) -> Void)?
     var sharedScale: CGFloat = 1
     /// Observed so a change in the viewer settings reaches pages already open.
     @SwiftUI.AppStorage(ReaderPreferences.doubleTapZoomKey, store: ReaderPreferences.defaults) private var doubleTapZoom = true
@@ -131,6 +139,8 @@ struct ZoomablePageView: UIViewRepresentable {
         if view.maximumZoomScale != maximum {
             view.maximumZoomScale = maximum
             view.pinchGestureRecognizer?.isEnabled = sharedZoom == nil
+            // The strip pans and pinches; the page only takes taps and holds.
+            view.isScrollEnabled = sharedZoom == nil
         }
         _ = (doubleTapZoom, holdAction, doubleTapAction, twoFingerAction)
         view.setGestureActions(Dictionary(uniqueKeysWithValues: ViewerGesture.allCases.map { ($0, $0.action()) }))
@@ -181,9 +191,18 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     private var previousSize = CGSize.zero
     private var contentID: String?
     var geometryChanged: () -> Void = {}
-    var sharedZoom: ((Bool?) -> Void)?
+    var sharedZoom: ((ReaderSharedZoom) -> Void)?
     var sharedDisplayScale: CGFloat = 1 {
-        didSet { if oldValue != sharedDisplayScale { updateAccessibilityZoom() } }
+        didSet {
+            guard oldValue != sharedDisplayScale else { return }
+            updateAccessibilityZoom()
+            updateTextSharpness()
+        }
+    }
+    /// Translated text keeps sharp edges when the strip around the page is zoomed.
+    private func updateTextSharpness() {
+        let scale = (window?.screen.scale ?? 3) * max(1, sharedDisplayScale)
+        for label in translationLabels where label.contentScaleFactor != scale { label.contentScaleFactor = scale }
     }
     var usesExternalGestures = false
     private var lockedScrollViews: [ObjectIdentifier] = []
@@ -293,7 +312,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
 
     /// Zooms in or out by one step about the middle of what is shown.
     private func accessibleZoom(_ closer: Bool) {
-        if let sharedZoom { sharedZoom(closer); return }
+        if let sharedZoom { sharedZoom(.step(closer: closer)); return }
         let scale = min(maximumZoomScale, max(minimumZoomScale, closer ? zoomScale * 1.5 : zoomScale / 1.5))
         guard abs(scale - zoomScale) > 0.001 else { return }
         setZoomScale(scale, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -345,6 +364,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         }
         translationLayoutSize = .zero
         placeTranslation()
+        updateTextSharpness()
     }
     private func placeTranslation() {
         let size = imageView.bounds.size
@@ -489,7 +509,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     @objc private func twoFingerTapped() { reportViewport(); gesture(.twoFingerTap) }
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
         guard gestureActions[.doubleTap, default: .zoom] == .zoom else { reportViewport(); self.gesture(.doubleTap); return }
-        if let sharedZoom { sharedZoom(nil); return }
+        if let sharedZoom { sharedZoom(.toggle(at: gesture.location(in: nil))); return }
         if zoomScale > 1.1 { setZoomScale(1, animated: true) }
         else {
             let point = gesture.location(in: imageView)
@@ -514,9 +534,8 @@ struct ReaderSpreadView: View {
     var vertical = false
     /// A page's image size once it shows, by page index.
     var measured: (Int, CGSize) -> Void = { _, _ in }
-    var sharedZoom: ((Bool?) -> Void)?
+    var sharedZoom: ((ReaderSharedZoom) -> Void)?
     var sharedScale: CGFloat = 1
-    var pageFrameChanged: ((Int, CGRect) -> Void)?
     var body: some View {
         let indices = Array(start..<min(gallery.pages.count, start + ReaderLayout.count(count)))
         HStack(spacing: 2) {
@@ -530,12 +549,6 @@ struct ReaderSpreadView: View {
                                                               turn: turn ?? { _ in }, vertical: vertical, rtl: rtl),
                                measured: { size in measured(index, size) }, sharedZoom: sharedZoom, sharedScale: sharedScale)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onGeometryChange(for: CGRect.self) { proxy in
-                        pageFrameChanged == nil ? .zero : proxy.frame(in: .named("reader.continuous.viewport"))
-                    } action: { frame in
-                        pageFrameChanged?(index, frame)
-                    }
-                    .onDisappear { pageFrameChanged?(index, .zero) }
             }
         }
     }
@@ -675,6 +688,10 @@ enum ReaderPageShape {
     }
 }
 
+/// Continuous Scroll. The whole strip is one UIKit scroll view that both scrolls and zooms, the
+/// way Photos and Files zoom: a pinch grows the pages about the fingers, a double tap zooms in on
+/// the tapped point and back out to it, and the pages around stay where they are while zooming.
+/// Spreads are hosted only near the screen, so a long work stays light.
 struct ReaderContinuousView: View {
     let gallery: NativeGallery
     let images: PageImageStore
@@ -685,73 +702,393 @@ struct ReaderContinuousView: View {
     let rtl: Bool
     let viewport: (Int, CGRect, CGFloat) -> Void
     var isActive = true
+    /// The spreads at least a tenth on screen, once scrolling or zooming comes to rest.
     var translationVisibility: ([Int]) -> Void = { _ in }
-    @State private var position: Int?
-    @State private var zoom: CGFloat = 1
-    @GestureState private var magnification: CGFloat = 1
-    /// Height over width of the pages shown so far, from their images.
-    @State private var measured: [Int: CGFloat] = [:]
-
-    private var scale: CGFloat { min(5, max(1, zoom * magnification)) }
-
-    private func adjustZoom(_ closer: Bool?) {
-        if let closer { zoom = min(5, max(1, zoom * (closer ? 1.5 : 1 / 1.5))) }
-        else { zoom = zoom > 1.01 ? 1 : 2.5 }
-    }
+    /// The page at the middle of the screen once the strip rests, which Retry Translation reads.
+    var centerPage: (Int) -> Void = { _ in }
+    @Environment(ReaderTranslationSession.self) private var translation: ReaderTranslationSession?
 
     var body: some View {
-        let ratios = ReaderPageShape.ratios(pages: gallery.pages, measured: measured)
-        GeometryReader { geometry in
-            let width = geometry.size.width * scale
-            ScrollViewReader { reader in
-                ScrollView(.horizontal) {
-                    let scroll = ScrollView {
-                        LazyVStack(spacing: 4) {
-                            ForEach(0..<((gallery.pages.count + count - 1) / count), id: \.self) { spread in
-                                let index = spread * count
-                                let indices = index..<min(gallery.pages.count, index + count)
-                                let ratio = indices.map { ratios[$0] }.max() ?? 1
-                                ReaderSpreadView(gallery: gallery, images: images, start: index, count: count, rtl: rtl,
-                                                 tap: tap, gesture: gesture, viewport: viewport, isActive: isActive,
-                                                 measured: { page, size in
-                                                     guard let ratio = ReaderPageShape.ratio(size), abs((measured[page] ?? 0) - ratio) > 0.005 else { return }
-                                                     measured[page] = ratio
-                                                 }, sharedZoom: adjustZoom, sharedScale: scale, pageFrameChanged: { page, frame in
-                                                     let rect = ReaderTranslationCrop.visibleArea(frame: frame, imageRatio: measured[page] ?? ratios[page],
-                                                                                                  viewport: CGRect(origin: .zero, size: geometry.size))
-                                                     viewport(page, rect, rect.isEmpty ? 1 : scale)
-                                                 })
-                                    .frame(height: width / CGFloat(indices.count) * ratio)
-                                    .id(index)
-                            }
-                        }.scrollTargetLayout()
-                    }
-                    .scrollIndicators(.hidden)
-                    .scrollPosition(id: $position, anchor: .top)
-                    .onAppear { position = current }
-                    .onChange(of: position) { _, value in if let value, current != value { current = value } }
-                    .onChange(of: current) { _, value in if position != value { position = value } }
-                    Group {
-                        if #available(iOS 18.0, *) {
-                            scroll.onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.1) { spreads in
-                                translationVisibility(spreads.sorted())
-                            }
-                        } else { scroll }
-                    }
-                    .frame(width: width, height: geometry.size.height)
-                    .id("reader.continuous.pages")
-                }
-                .scrollIndicators(.hidden)
-                .coordinateSpace(name: "reader.continuous.viewport")
-                .simultaneousGesture(MagnifyGesture()
-                    .updating($magnification) { value, state, _ in state = value.magnification }
-                    .onEnded { value in zoom = min(5, max(1, zoom * value.magnification)) })
-                .onChange(of: zoom) { old, new in
-                    if old <= 1.01 && new > 1.01 { reader.scrollTo("reader.continuous.pages", anchor: .center) }
-                }
-            }
+        ReaderContinuousStrip(gallery: gallery, images: images, current: $current, tap: tap, gesture: gesture,
+                              count: max(1, count), rtl: rtl, viewport: viewport, isActive: isActive,
+                              translationVisibility: translationVisibility, centerPage: centerPage, translation: translation)
+    }
+}
+
+struct ReaderContinuousStrip: UIViewControllerRepresentable {
+    let gallery: NativeGallery
+    let images: PageImageStore
+    let current: Binding<Int>
+    let tap: (CGFloat) -> Void
+    let gesture: (ViewerGesture) -> Void
+    let count: Int
+    let rtl: Bool
+    let viewport: (Int, CGRect, CGFloat) -> Void
+    let isActive: Bool
+    let translationVisibility: ([Int]) -> Void
+    let centerPage: (Int) -> Void
+    let translation: ReaderTranslationSession?
+
+    func makeUIViewController(context: Context) -> ReaderContinuousController { ReaderContinuousController(self) }
+    func updateUIViewController(_ controller: ReaderContinuousController, context: Context) { controller.update(self) }
+}
+
+/// The scroll view of Continuous Scroll, named so the reader's own swipes leave it alone while zoomed.
+final class ReaderStripScrollView: UIScrollView {
+    var isZoomedIn: Bool { zoomScale > 1.01 || isZooming || isZoomBouncing }
+}
+
+final class ReaderContinuousController: UIViewController, UIScrollViewDelegate {
+    static let spacing: CGFloat = 4
+    static let maximumZoom: CGFloat = 5
+    static let doubleTapZoom: CGFloat = 2.5
+
+    private var config: ReaderContinuousStrip
+    let scrollView = ReaderStripScrollView()
+    /// Holds every spread at the strip's unzoomed width; the scroll view zooms it as one.
+    private let strip = UIView()
+    private var hosts: [Int: UIHostingController<AnyView>] = [:]
+    /// Height over width of the pages shown so far, from their images.
+    private var measured: [Int: CGFloat] = [:]
+    private var ratios: [CGFloat] = []
+    /// Each spread's frame in the strip at zoom 1.
+    private var frames: [CGRect] = []
+    private var layoutWidth: CGFloat = 0
+    private var needsStripLayout = true
+    private var positioned = false
+    private var reported: Int
+    private var reportedVisible: [Int]?
+    private var reportedViewports: Set<Int> = []
+    private var reportedCenter: Int?
+    /// The zoom the hosted pages were last told, for VoiceOver and sharp translated text.
+    private var hostedScale: CGFloat = 1
+    /// An animated double tap or VoiceOver zoom is running.
+    private var zoomAnimating = false
+
+    init(_ config: ReaderContinuousStrip) {
+        self.config = config
+        reported = config.current.wrappedValue
+        super.init(nibName: nil, bundle: nil)
+    }
+    @MainActor required dynamic init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var gallery: NativeGallery { config.gallery }
+    private var count: Int { config.count }
+    private var spreadCount: Int { (gallery.pages.count + count - 1) / count }
+    private var zoom: CGFloat { scrollView.zoomScale }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        scrollView.frame = view.bounds
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scrollView.delegate = self
+        scrollView.backgroundColor = .black
+        scrollView.minimumZoomScale = 1
+        scrollView.maximumZoomScale = Self.maximumZoom
+        scrollView.bouncesZoom = true
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.accessibilityIdentifier = "reader.continuous"
+        strip.backgroundColor = .black
+        scrollView.addSubview(strip)
+        view.addSubview(scrollView)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let width = view.bounds.width
+        guard width > 0, view.bounds.height > 0, !gallery.pages.isEmpty else { return }
+        if width != layoutWidth {
+            // A new width, such as after rotating, starts unzoomed at the same place in the work.
+            let anchor = positioned ? topAnchor() : nil
+            if zoom != 1 { scrollView.setZoomScale(1, animated: false) }
+            layoutWidth = width
+            layoutStrip(keeping: anchor)
+        } else if needsStripLayout {
+            layoutStrip(keeping: topAnchor())
+        }
+        if !positioned {
+            positioned = true
+            show(page: config.current.wrappedValue)
         }
     }
+
+    func update(_ new: ReaderContinuousStrip) {
+        let old = config
+        config = new
+        if old.isActive != new.isActive || old.rtl != new.rtl || old.translation !== new.translation
+            || old.gallery.pages.count != new.gallery.pages.count {
+            if old.gallery.pages.count != new.gallery.pages.count { needsStripLayout = true; view.setNeedsLayout() }
+            for (spread, host) in hosts { host.rootView = content(for: spread) }
+        }
+        // A page chosen outside the strip: continuing, a preview, Go to Page.
+        if positioned, new.current.wrappedValue != reported, !scrollView.isTracking, !scrollView.isDecelerating {
+            show(page: new.current.wrappedValue)
+        }
+    }
+
+    // MARK: Layout
+
+    private func layoutStrip(keeping anchor: (spread: Int, fraction: CGFloat)?) {
+        needsStripLayout = false
+        ratios = ReaderPageShape.ratios(pages: gallery.pages, measured: measured)
+        var y: CGFloat = 0
+        frames = (0..<spreadCount).map { spread in
+            let start = spread * count
+            let indices = start..<min(gallery.pages.count, start + count)
+            let ratio = indices.map { ratios[$0] }.max() ?? ReaderPageShape.fallback
+            let frame = CGRect(x: 0, y: y, width: layoutWidth, height: (layoutWidth / CGFloat(indices.count) * ratio).rounded())
+            y = frame.maxY + Self.spacing
+            return frame
+        }
+        let height = max(1, (frames.last?.maxY ?? 0))
+        strip.bounds = CGRect(x: 0, y: 0, width: layoutWidth, height: height)
+        strip.center = CGPoint(x: layoutWidth * zoom / 2, y: height * zoom / 2)
+        scrollView.contentSize = CGSize(width: layoutWidth * zoom, height: height * zoom)
+        for (spread, host) in hosts where frames.indices.contains(spread) && host.view.frame != frames[spread] {
+            host.view.frame = frames[spread]
+        }
+        if let anchor, frames.indices.contains(anchor.spread) {
+            let frame = frames[anchor.spread]
+            setOffset(x: scrollView.contentOffset.x, y: (frame.minY + anchor.fraction * frame.height) * zoom)
+        }
+        updateHosts()
+    }
+
+    private func setOffset(x: CGFloat, y: CGFloat) {
+        let size = scrollView.contentSize, bounds = scrollView.bounds.size
+        let offset = CGPoint(x: min(max(0, x), max(0, size.width - bounds.width)),
+                             y: min(max(0, y), max(0, size.height - bounds.height)))
+        if scrollView.contentOffset != offset { scrollView.contentOffset = offset }
+    }
+
+    /// The part of the strip on screen, in unzoomed strip coordinates.
+    private var visibleRect: CGRect {
+        CGRect(x: scrollView.contentOffset.x / zoom, y: scrollView.contentOffset.y / zoom,
+               width: scrollView.bounds.width / zoom, height: scrollView.bounds.height / zoom)
+    }
+
+    /// The spread at this height of the strip.
+    private func spread(at y: CGFloat) -> Int? {
+        guard !frames.isEmpty else { return nil }
+        var lower = 0, upper = frames.count - 1
+        while lower < upper {
+            let middle = (lower + upper + 1) / 2
+            if frames[middle].minY <= y { lower = middle } else { upper = middle - 1 }
+        }
+        return lower
+    }
+
+    private func spreads(from top: CGFloat, to bottom: CGFloat) -> ClosedRange<Int>? {
+        guard let first = spread(at: top), let last = spread(at: bottom) else { return nil }
+        return first...max(first, last)
+    }
+
+    private func topAnchor() -> (spread: Int, fraction: CGFloat)? {
+        let y = visibleRect.minY
+        guard let spread = spread(at: y) else { return nil }
+        let frame = frames[spread]
+        return (spread, min(1, max(0, (y - frame.minY) / max(1, frame.height))))
+    }
+
+    private func show(page: Int) {
+        guard !frames.isEmpty else { return }
+        let spread = min(frames.count - 1, max(0, page / count))
+        reported = spread * count
+        setOffset(x: scrollView.contentOffset.x, y: frames[spread].minY * zoom)
+        updateHosts()
+        settle()
+    }
+
+    // MARK: Hosted spreads
+
+    /// `ready` also makes the spreads in that part of the strip, such as where a zoom out is heading.
+    private func updateHosts(ready target: CGRect? = nil) {
+        guard !frames.isEmpty, scrollView.bounds.height > 0 else { return }
+        let visible = target.map { visibleRect.union($0) } ?? visibleRect
+        // Spreads within most of a screen are made ready; ones a screen and a half away are let go.
+        let margin = visible.height * 0.8
+        let keep = visible.height * 1.6
+        if let wanted = spreads(from: visible.minY - margin, to: visible.maxY + margin) {
+            for spread in wanted where hosts[spread] == nil { host(spread) }
+        }
+        // A zoom in flight keeps every spread it may still show.
+        guard !scrollView.isZooming, !scrollView.isZoomBouncing, !zoomAnimating else { return }
+        for (spread, host) in hosts {
+            let frame = frames.indices.contains(spread) ? frames[spread] : .null
+            guard frame.isNull || frame.maxY < visible.minY - keep || frame.minY > visible.maxY + keep else { continue }
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            hosts.removeValue(forKey: spread)
+        }
+    }
+
+    private func host(_ spread: Int) {
+        let host = UIHostingController(rootView: content(for: spread))
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .black
+        addChild(host)
+        // Made outside any running animation and drawn at once: a spread made during an animated
+        // zoom would otherwise grow from an empty frame, showing black and sliding into place.
+        UIView.performWithoutAnimation {
+            host.view.frame = frames[spread]
+            strip.addSubview(host.view)
+            host.view.layoutIfNeeded()
+        }
+        host.didMove(toParent: self)
+        hosts[spread] = host
+    }
+
+    private func content(for spread: Int) -> AnyView {
+        let spreadView = ReaderSpreadView(
+            gallery: gallery, images: config.images, start: spread * count, count: count, rtl: config.rtl,
+            tap: { [weak self] in self?.config.tap($0) },
+            gesture: { [weak self] in self?.config.gesture($0) },
+            viewport: { _, _, _ in }, isActive: config.isActive,
+            measured: { [weak self] page, size in self?.pageMeasured(page, size: size) },
+            sharedZoom: { [weak self] in self?.applyZoom($0) }, sharedScale: hostedScale)
+        if let translation = config.translation { return AnyView(spreadView.environment(translation)) }
+        return AnyView(spreadView)
+    }
+
+    private func pageMeasured(_ page: Int, size: CGSize) {
+        guard let ratio = ReaderPageShape.ratio(size), abs((measured[page] ?? 0) - ratio) > 0.005 else { return }
+        measured[page] = ratio
+        needsStripLayout = true
+        view.setNeedsLayout()
+    }
+
+    // MARK: Reporting
+
+    private func reportCurrent() {
+        guard positioned, let spread = spread(at: visibleRect.minY + 1) else { return }
+        let page = spread * count
+        guard page != reported else { return }
+        reported = page
+        config.current.wrappedValue = page
+    }
+
+    /// Once the strip rests: which spreads translation should read, and the part of each page on
+    /// screen for the standard translation and the reader's zoom state.
+    private func settle() {
+        guard positioned, !frames.isEmpty else { return }
+        let visible = visibleRect
+        var spreads: [Int] = []
+        if let range = self.spreads(from: visible.minY, to: visible.maxY) {
+            for spread in range {
+                let shared = frames[spread].intersection(visible)
+                if !shared.isNull, shared.height >= frames[spread].height * 0.1 { spreads.append(spread) }
+            }
+        }
+        // The page under the middle of the screen: in a spread, the one whose side holds it.
+        let middle = CGPoint(x: visible.midX, y: visible.midY)
+        if let spread = spread(at: middle.y) {
+            let start = spread * count
+            let indices = Array(start..<min(gallery.pages.count, start + count))
+            let slot = min(indices.count - 1, max(0, Int(middle.x / max(1, layoutWidth) * CGFloat(indices.count))))
+            let page = indices[config.rtl ? indices.count - 1 - slot : slot]
+            if page != reportedCenter {
+                reportedCenter = page
+                config.centerPage(page)
+            }
+        }
+        let starts = spreads.map { $0 * count }
+        if starts != reportedVisible {
+            reportedVisible = starts
+            config.translationVisibility(starts)
+        }
+        var shown = Set<Int>()
+        for spread in spreads {
+            let start = spread * count
+            let indices = Array(start..<min(gallery.pages.count, start + count))
+            let width = (layoutWidth - 2 * CGFloat(indices.count - 1)) / CGFloat(indices.count)
+            for page in indices {
+                let slot = config.rtl ? indices.count - 1 - (page - start) : page - start
+                let frame = CGRect(x: CGFloat(slot) * (width + 2), y: frames[spread].minY, width: width, height: frames[spread].height)
+                let area = ReaderTranslationCrop.visibleArea(frame: strip.convert(frame, to: view),
+                                                             imageRatio: ratios.indices.contains(page) ? ratios[page] : ReaderPageShape.fallback,
+                                                             viewport: view.bounds)
+                guard !area.isEmpty else { continue }
+                shown.insert(page)
+                config.viewport(page, area, zoom)
+            }
+        }
+        for page in reportedViewports.subtracting(shown) { config.viewport(page, .zero, 1) }
+        reportedViewports = shown
+    }
+
+    // MARK: Zoom
+
+    private func applyZoom(_ request: ReaderSharedZoom) {
+        let animated = !UIAccessibility.isReduceMotionEnabled
+        let screen = scrollView.bounds.size
+        switch request {
+        case .step(let closer):
+            let scale = min(Self.maximumZoom, max(1, closer ? zoom * 1.5 : zoom / 1.5))
+            guard abs(scale - zoom) > 0.001 else { return }
+            let center = CGPoint(x: visibleRect.midX, y: visibleRect.midY)
+            let size = CGSize(width: screen.width / scale, height: screen.height / scale)
+            zoomStrip(to: CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2,
+                                 width: size.width, height: size.height), animated: animated)
+            UIAccessibility.post(notification: .announcement, argument: "\(Int((scale * 100).rounded()))%")
+        case .toggle(let point):
+            // The tapped point stays under the finger, zooming in and back out.
+            let onScreen = scrollView.convert(point, from: nil)
+            let finger = CGPoint(x: onScreen.x - scrollView.contentOffset.x, y: onScreen.y - scrollView.contentOffset.y)
+            let target = strip.convert(point, from: nil)
+            let scale = zoom > 1.01 ? 1 : Self.doubleTapZoom
+            let size = CGSize(width: screen.width / scale, height: screen.height / scale)
+            zoomStrip(to: CGRect(x: target.x - finger.x / scale, y: target.y - finger.y / scale,
+                                 width: size.width, height: size.height), animated: animated)
+        }
+    }
+
+    /// Zooms to a part of the strip, with the spreads it will show already made and drawn.
+    private func zoomStrip(to rect: CGRect, animated: Bool) {
+        updateHosts(ready: rect)
+        zoomAnimating = animated
+        scrollView.zoom(to: rect, animated: animated)
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { strip }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateHosts()
+        reportCurrent()
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        // While a pinch bounces below the full width, the strip stays centered.
+        let inset = max(0, (scrollView.bounds.width - scrollView.contentSize.width) / 2)
+        if scrollView.contentInset.left != inset { scrollView.contentInset = UIEdgeInsets(top: 0, left: inset, bottom: 0, right: inset) }
+        updateHosts()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { zoomAnimating = false }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        zoomAnimating = false
+        updateHosts()
+        let rounded = (scale * 100).rounded() / 100
+        if rounded != hostedScale {
+            hostedScale = rounded
+            for (spread, host) in hosts { host.rootView = content(for: spread) }
+        }
+        settle()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) { if !decelerate { settle() } }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle() }
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        zoomAnimating = false
+        updateHosts()
+        settle()
+    }
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { settle() }
 }
 
 /// Observes a deliberate downward drag without stealing page scrolling or pinch gestures.
@@ -802,6 +1139,7 @@ final class ExitGestureView: UIView, UIGestureRecognizerDelegate {
         while let current = view {
             if current is UIControl { return false }
             if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming { return false }
+            if let strip = current as? ReaderStripScrollView, strip.isZoomedIn { return false }
             view = current.superview
         }
         return true
@@ -939,6 +1277,7 @@ final class InformationGestureView: UIView, UIGestureRecognizerDelegate {
         while let current = view {
             if current is UIControl { return false }
             if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming { return false }
+            if let strip = current as? ReaderStripScrollView, strip.isZoomedIn { return false }
             view = current.superview
         }
         return true
@@ -1025,6 +1364,7 @@ final class WorkSwipeView: UIView, UIGestureRecognizerDelegate {
         while let view = current {
             if view is UIControl { return false }
             if let page = view as? PageScrollView, page.zoomScale > 1.01 { return false }
+            if let strip = view as? ReaderStripScrollView, strip.isZoomedIn { return false }
             current = view.superview
         }
         return true

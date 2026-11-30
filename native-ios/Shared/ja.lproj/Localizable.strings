@@ -233,10 +233,7 @@
 "Open on %@" = "%@で開く";
 "Add Website" = "ウェブサイトを追加";
 "Translation" = "翻訳";
-"AI Translation (Beta)" = "AI翻訳（ベータ）";
-"Keeps translation on while you turn pages. Apple Intelligence translates each page on this device." = "ページをめくっても翻訳を続けます。Apple Intelligenceがこのデバイス上でページごとに翻訳します。";
 "Apple Intelligence couldn’t translate this page. Tap Retry Translation to try again." = "Apple Intelligenceでこのページを翻訳できませんでした。「翻訳を再実行」をタップしてください。";
-"Apple Intelligence translated %@ of %@ text areas. Tap Retry Translation to try again." = "全%2$@箇所のうち%1$@箇所を翻訳しました。「翻訳を再実行」をタップしてください。";
 "Apple Intelligence doesn’t support this translation language." = "Apple Intelligenceはこの翻訳言語に対応していません。";
 "Apple Intelligence declined to translate this page." = "Apple Intelligenceがこのページの翻訳を拒否しました。";
 "This page has too much text for Apple Intelligence to translate at once." = "このページはテキスト量が多いため、Apple Intelligenceで一度に翻訳できません。";
@@ -1665,9 +1662,7 @@
 "White" = "白";
 "Black" = "黒";
 "Yellow" = "黄色";
-"AI Translation Background" = "AI翻訳の背景";
 "The color behind AI translation’s text. The text turns white on black and black on the others." = "AI翻訳の文字の背景色です。黒の背景では白い文字、それ以外では黒い文字で表示されます。";
-"AI Translation Background Opacity" = "AI翻訳の背景の不透明度";
 "Preferred Language Version Banner" = "優先言語の作品バナー";
 "When a work also comes in your preferred language, a banner at the bottom of the viewer opens that version. Close it with X; it returns the next time you open the viewer. The preferred language is set in Language settings." = "作品が優先言語でもある場合、ビューアの下部のバナーからその作品を開けます。Xで閉じても、次にビューアを開くと再び表示されます。優先言語は言語設定で選びます。";
 "Preferred Language" = "優先言語";
@@ -3420,3 +3415,12 @@
 "color.gray" = "グレイ";
 "Place %@" = "%@番目";
 "Time Left" = "残り時間";
+"Translation Method" = "翻訳方法";
+"AI Translation" = "AI翻訳";
+"Standard Translation" = "標準翻訳";
+"Leave Sound Effects Untranslated" = "効果音は翻訳しない";
+"Text Background" = "文字の背景";
+"Background Opacity" = "背景の不透明度";
+"What Translate in the quick menu starts. AI Translation stays on while you turn pages: Apple Intelligence reads each page’s balloons on this device and writes the translation over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them." = "クイックメニューの「翻訳」で始まる方法です。AI翻訳はページをめくってもオンのままで、このデバイスのApple Intelligenceが吹き出しを読み取り、その上に訳文を表示します。標準翻訳は表示中のページをAppleの翻訳で表示します。翻訳中はページ下のスイッチで切り替えられます。";
+"Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there." = "効果音と1〜3文字の行は、吹き出しの中でもそのまま残します。手描きの効果音は誤って読み取られやすく、翻訳すると存在しない言葉が表示されるためです。";
+"AI or standard translation" = "AI翻訳または標準翻訳";

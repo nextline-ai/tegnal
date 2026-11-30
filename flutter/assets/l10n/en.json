@@ -112,9 +112,6 @@
  "A thread in your favorites": "A thread in your favorites",
  "A work saved in more than one folder stays in one of them; no work leaves the library. Tap a folder to keep the work there instead, or skip it. Folders kept with website favorites and smart folders are left as they are.": "A work saved in more than one folder stays in one of them; no work leaves the library. Tap a folder to keep the work there instead, or skip it. Folders kept with website favorites and smart folders are left as they are.",
  "AI": "AI",
- "AI Translation (Beta)": "AI Translation (Beta)",
- "AI Translation Background": "AI Translation Background",
- "AI Translation Background Opacity": "AI Translation Background Opacity",
  "AIR or Model Page": "AIR or Model Page",
  "API Access (Optional)": "API Access (Optional)",
  "API Key": "API Key",
@@ -3092,5 +3089,13 @@
  "color.purple": "Purple",
  "color.pink": "Pink",
  "color.brown": "Brown",
- "color.gray": "Gray"
+ "color.gray": "Gray",
+ "AI Translation": "AI Translation",
+ "Background Opacity": "Background Opacity",
+ "Leave Sound Effects Untranslated": "Leave Sound Effects Untranslated",
+ "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.": "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.",
+ "Standard Translation": "Standard Translation",
+ "Text Background": "Text Background",
+ "Translation Method": "Translation Method",
+ "What Translate in the quick menu starts. AI Translation stays on while you turn pages: the on-device AI reads each page’s balloons and writes the translation over them. Standard Translation shows the on-device standard translation of the page on screen. While translating, the switch under the page changes between them.": "What Translate in the quick menu starts. AI Translation stays on while you turn pages: the on-device AI reads each page’s balloons and writes the translation over them. Standard Translation shows the on-device standard translation of the page on screen. While translating, the switch under the page changes between them."
 }
