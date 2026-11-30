@@ -1,7 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
 import '../content/manga_urls.dart';
 import '../support/l10n.dart';
+import '../support/swift_json.dart';
 import 'recommendation_service.dart';
 import 'taste_models.dart';
 import 'taste_recap.dart';
@@ -145,6 +148,18 @@ class RecommendationFactor {
   String get id => kind.name + key;
 }
 
+/// A temporary lens over the feed. It never changes what the profile has learned.
+class TasteFocus {
+  const TasteFocus({required this.seed, required this.why});
+  final TasteTag seed;
+  final RecommendationWhy why;
+
+  @override
+  bool operator ==(Object other) => other is TasteFocus && other.seed.id == seed.id && other.why == why;
+  @override
+  int get hashCode => Object.hash(seed.id, why);
+}
+
 class TasteLearnedTag {
   TasteLearnedTag({required this.source, required this.name, required this.weight, this.saves = 0, this.recent = 0});
   String source;
@@ -228,6 +243,58 @@ abstract final class TasteWeights {
 
   /// Credits that name nobody in particular.
   static const anonymous = {'anonymous', 'unknown', 'unknown_artist', 'artist_request', 'original'};
+
+  // Ideas taken from X's open recommender (2026-12-01): several actions predicted per
+  // candidate, the latest actions as their own input, shown-but-ignored fatigue and an
+  // author decay down to a floor. The numbers are judgement, not fitted.
+  /// Per-author action estimates lean on the mode's average as this many works.
+  static const actionPrior = 4.0;
+
+  /// Each action's lift over the mode's average: saving, reading through (comics) or acting
+  /// on an image, and leaving a comic on its first page.
+  static const saveWeight = 1.2;
+  static const readWeight = 0.8;
+  static const bounceWeight = 1.0;
+
+  /// A comic reading counts as read through when finished or this deep.
+  static const readThrough = 0.8;
+
+  /// Current interest: the last positive actions, fading by half every three days.
+  static const sessionLength = 20;
+  static const sessionHalfLife = 3.0;
+  static const sessionWeight = 0.6;
+
+  /// Works shown on screen stay out of the feed this many days; at most this many are kept.
+  static const shownDays = 7.0;
+  static const shownLimit = 2000;
+
+  /// How long a showing of an artist's work is remembered (half-life, days).
+  static const exposureHalfLife = 14.0;
+
+  /// Fatigue: showings that cost nothing, showings forgiven per work opened, and the curve.
+  static const fatigueFree = 2.0;
+  static const fatiguePerOpen = 3.0;
+  static const fatigueScale = 4.0;
+  static const fatigueWeight = 0.5;
+
+  /// Feed order: each earlier pick by the same artist multiplies relevance by `authorDecay`,
+  /// never below `authorFloor`.
+  static const authorDecay = 0.6;
+  static const authorFloor = 0.25;
+
+  /// A discovery slot leans toward an artist the person has never met.
+  static const newAuthorBoost = 0.1;
+
+  /// How much the saved library's tag match (the recommender before 2026-12) still counts.
+  /// Lowered on purpose so current interest and per-artist actions lead.
+  static const libraryMatch = 0.5;
+
+  /// Putting a work in the reading list: interest, less than a save.
+  static const queueAdd = 0.4;
+
+  /// Reading or saving a work after putting it in the reading list: a deliberate return,
+  /// added on top of the reading or save itself, once each.
+  static const queueReturn = 0.3;
 
   /// A comic reading's worth: zero below two pages, then depth, pace and finishing.
   static double read(TasteDwell dwell) {
@@ -343,6 +410,166 @@ class TasteFacets {
   );
 }
 
+/// What the Smart feed put on screen, kept in the mode's taste database on this device
+/// (never synced). Works shown stay out of the feed for a week; artists shown often and never
+/// opened slowly tire.
+class TasteImpressions {
+  TasteImpressions({this.epoch = '', Map<String, double>? shown, Map<String, double>? exposure, this.updated = 0})
+    : shown = shown ?? {},
+      exposure = exposure ?? {};
+
+  static const key = 'impressions';
+  String epoch;
+
+  /// Work key → when it was last counted as shown.
+  Map<String, double> shown;
+
+  /// Author facet key → showings, decayed to `updated`.
+  Map<String, double> exposure;
+  double updated;
+
+  static double _fade(double seconds) => math.pow(0.5, math.max(0, seconds) / 86400 / TasteWeights.exposureHalfLife).toDouble();
+
+  /// Counts a work once per `shownDays`, and each of its authors once with it.
+  /// Returns false when nothing changed.
+  bool note(String id, {required List<String> authors, required double at}) {
+    const window = TasteWeights.shownDays * 86400;
+    final last = shown[id];
+    if (last != null && at - last < window) return false;
+    final factor = _fade(at - updated);
+    exposure = {
+      for (final MapEntry(:key, :value) in exposure.entries)
+        if (value * factor >= 0.05) key: value * factor,
+    };
+    updated = at;
+    for (final author in authors.toSet()) {
+      exposure[author] = (exposure[author] ?? 0) + 1;
+    }
+    shown[id] = at;
+    shown.removeWhere((_, value) => at - value >= window);
+    if (shown.length > TasteWeights.shownLimit) {
+      final kept = shown.entries.toList()..sort((a, b) => a.value == b.value ? a.key.compareTo(b.key) : b.value.compareTo(a.value));
+      shown = {for (final entry in kept.take(TasteWeights.shownLimit)) entry.key: entry.value};
+    }
+    return true;
+  }
+
+  Set<String> recentlyShown(double at) => {
+    for (final MapEntry(:key, :value) in shown.entries)
+      if (at - value < TasteWeights.shownDays * 86400) key,
+  };
+
+  double exposureOf(String key, double at) => (exposure[key] ?? 0) * _fade(at - updated);
+
+  /// This device's showings joined with other devices' (each device uploads only its own, so
+  /// nothing is counted twice). Showings from another analysis epoch are left out.
+  static TasteImpressions merged(TasteImpressions local, List<TasteImpressions> others, {required double at}) {
+    final own = _fade(at - local.updated);
+    final result = TasteImpressions(
+      epoch: local.epoch,
+      shown: {...local.shown},
+      exposure: {for (final MapEntry(:key, :value) in local.exposure.entries) key: value * own},
+      updated: at,
+    );
+    for (final other in others) {
+      if (other.epoch != local.epoch) continue;
+      for (final MapEntry(:key, :value) in other.shown.entries) {
+        result.shown[key] = math.max(result.shown[key] ?? 0, value);
+      }
+      final factor = _fade(at - other.updated);
+      for (final MapEntry(:key, :value) in other.exposure.entries) {
+        result.exposure[key] = (result.exposure[key] ?? 0) + value * factor;
+      }
+    }
+    const window = TasteWeights.shownDays * 86400;
+    result.shown.removeWhere((_, value) => at - value >= window);
+    if (result.shown.length > TasteWeights.shownLimit) {
+      final kept = result.shown.entries.toList()..sort((a, b) => a.value == b.value ? a.key.compareTo(b.key) : b.value.compareTo(a.value));
+      result.shown = {for (final entry in kept.take(TasteWeights.shownLimit)) entry.key: entry.value};
+    }
+    result.exposure.removeWhere((_, value) => value < 0.05);
+    return result;
+  }
+
+  TasteImpressions copy() => TasteImpressions(epoch: epoch, shown: {...shown}, exposure: {...exposure}, updated: updated);
+
+  factory TasteImpressions.fromJson(JsonObject json) => TasteImpressions(
+    epoch: json.stringOrNull('epoch') ?? '',
+    shown: {for (final MapEntry(:key, :value) in (json.objectOrNull('shown') ?? const {}).entries) key: (value as num).toDouble()},
+    exposure: {for (final MapEntry(:key, :value) in (json.objectOrNull('exposure') ?? const {}).entries) key: (value as num).toDouble()},
+    updated: json.numberOrNull('updated') ?? 0,
+  );
+
+  JsonObject toJson() => {'epoch': epoch, 'shown': shown, 'exposure': exposure, 'updated': updated};
+
+  @override
+  bool operator ==(Object other) =>
+      other is TasteImpressions && other.epoch == epoch && other.updated == updated && mapEquals(other.shown, shown) && mapEquals(other.exposure, exposure);
+
+  @override
+  int get hashCode => Object.hash(epoch, updated, shown.length, exposure.length);
+}
+
+/// One device's feed state in the cloud (`taste-feed-<device>.json`): what its Smart feeds
+/// showed and the day's picks, per mode. Other devices merge it; nobody edits another's file.
+class TasteFeedFile {
+  TasteFeedFile({this.version = 1, required this.epoch, required this.device, Map<String, TasteImpressions>? impressions, Map<String, TodayPicksStored>? picks})
+    : impressions = impressions ?? {},
+      picks = picks ?? {};
+
+  static const prefix = 'taste-feed-';
+  static String fileName(String device) => '$prefix$device.json';
+
+  /// The device a feed file belongs to, or null for any other file name.
+  static String? deviceOf(String name) {
+    if (!name.startsWith(prefix) || !name.endsWith('.json')) return null;
+    final device = name.substring(prefix.length, name.length - '.json'.length);
+    return device.isEmpty ? null : device;
+  }
+
+  int version;
+  String epoch;
+  String device;
+  Map<String, TasteImpressions> impressions;
+  Map<String, TodayPicksStored> picks;
+
+  factory TasteFeedFile.fromJson(JsonObject json) => TasteFeedFile(
+    version: (json.numberOrNull('version') ?? 1).toInt(),
+    epoch: json.stringOrNull('epoch') ?? '',
+    device: json.stringOrNull('device') ?? '',
+    impressions: {
+      for (final MapEntry(:key, :value) in (json.objectOrNull('impressions') ?? const {}).entries)
+        if (value is Map) key: TasteImpressions.fromJson(JsonObject.from(value)),
+    },
+    picks: {for (final MapEntry(:key, :value) in (json.objectOrNull('picks') ?? const {}).entries) key: ?TodayPicksStored.fromJson(value)},
+  );
+
+  JsonObject toJson() => {
+    'version': version,
+    'epoch': epoch,
+    'device': device,
+    'impressions': {for (final MapEntry(:key, :value) in impressions.entries) key: value.toJson()},
+    'picks': {for (final MapEntry(:key, :value) in picks.entries) key: value.toJson()},
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is TasteFeedFile &&
+      other.version == version &&
+      other.epoch == epoch &&
+      other.device == device &&
+      mapEquals(other.impressions, impressions) &&
+      mapEquals(other.picks, picks);
+
+  @override
+  int get hashCode => Object.hash(version, epoch, device, impressions.length, picks.length);
+}
+
+/// Decayed counts of what happened to the works of one author (or, as `baseline`, all works).
+class TasteActionCount {
+  double works = 0, saves = 0, reads = 0, bounces = 0;
+}
+
 /// What the app has learned, rebuilt from history on every refresh. Nothing here
 /// is sent anywhere, and every number traces back to events the person can delete.
 class TasteLearning {
@@ -372,12 +599,24 @@ class TasteLearning {
   double _peak = 1;
   int _libraryCount = 0;
 
+  /// What happened to each author's works (`TasteFacets` author keys) and to all works.
+  final actions = <String, TasteActionCount>{};
+  TasteActionCount baseline = TasteActionCount();
+
+  /// Tag key → current interest from the latest positive actions (0...1).
+  final session = <String, double>{};
+  final TasteImpressions _impressions;
+  final double _clock;
+
   int get discoverySlots => const [1, 3, 5][level];
 
-  TasteLearning({required RecapIndex index, required TasteControl control, DateTime? now})
+  TasteLearning({required RecapIndex index, required TasteControl control, DateTime? now, TasteImpressions? impressions})
     : _boosts = {...?control.tasteBoosts},
-      level = math.min(2, math.max(0, control.discoveryLevel ?? 1)) {
-    final clock = unixSecondsOf(now ?? DateTime.now());
+      level = math.min(2, math.max(0, control.discoveryLevel ?? 1)),
+      _clock = unixSecondsOf(now ?? DateTime.now()),
+      // Showings from before a reset of the analysis are forgotten with it.
+      _impressions = impressions != null && impressions.epoch == control.epoch ? impressions.copy() : TasteImpressions() {
+    final clock = _clock;
     double decay(double at, [double life = halfLife]) => math.pow(0.5, math.max(0, clock - at) / 86400 / life).toDouble();
     // First pass: who is known as an artist, and how common each tag is among the works met.
     final artists = <String, Set<String>>{}, works = <String, Set<String>>{};
@@ -409,8 +648,13 @@ class TasteLearning {
       }
     }
     _corpus = works.length;
-    TasteFacets facets(RecapIndexEntry entry) =>
-        TasteFacets(key: entry.key, item: entry.item, tags: entry.tags, library: index.library[entry.key], knownArtists: artists[entry.item.source] ?? const {});
+    TasteFacets facets(RecapIndexEntry entry) => TasteFacets(
+      key: entry.key,
+      item: entry.item,
+      tags: entry.tags,
+      library: index.library[entry.key],
+      knownArtists: artists[entry.item.source] ?? const {},
+    );
 
     final persons = <String, TasteLearnedPerson>{};
     final active = <String, RecapIndexEntry>{};
@@ -418,6 +662,11 @@ class TasteLearning {
     final savedCredit = <String, (double, bool)>{};
     final reads = <String, int>{}, engaged = <String>{};
     final dismissals = <String, RecapIndexEntry>{}, bounces = <String, RecapIndexEntry>{};
+    // Per work: its latest entry and whether it was read through; the latest positive actions.
+    final met = <String, RecapIndexEntry>{}, readThrough = <String>{};
+    final positives = <(RecapIndexEntry, double)>[];
+    // Reading-list adds, and the returns already counted (read, saved) per work.
+    final queuedAt = <String, double>{}, returned = <String>{};
     void credit(RecapIndexEntry entry, double amount, {required bool saved}) {
       for (final name in entry.tags) {
         final key = TasteControl.tagKey(source: entry.item.source, tag: name);
@@ -453,6 +702,12 @@ class TasteLearning {
       }
     }
 
+    void returning(RecapIndexEntry entry, String kind) {
+      final at = queuedAt[entry.key];
+      if (at == null || entry.at < at || !returned.add(kind + entry.key)) return;
+      credit(entry, TasteWeights.queueReturn * decay(entry.at), saved: false);
+    }
+
     for (final entry in index.entries) {
       final fade = decay(entry.at);
       switch (entry.kind) {
@@ -462,6 +717,9 @@ class TasteLearning {
           savedCredit[entry.key] = (amount, clock - entry.at < 30 * 86400);
           active[entry.key] = entry;
           engaged.add(entry.key);
+          met[entry.key] = entry;
+          positives.add((entry, 1.0));
+          returning(entry, 'save');
           if (clock - entry.at < 120 * 86400) {
             final names = entry.tags.take(16).toList();
             for (var offset = 0; offset < names.length; offset++) {
@@ -478,6 +736,7 @@ class TasteLearning {
           active[entry.key] = entry;
           engaged.add(entry.key);
           savedCredit[entry.key] = (amount, clock - entry.at < 30 * 86400);
+          met.putIfAbsent(entry.key, () => entry);
         case TasteEventKind.remove:
           // Unsaving takes back exactly what the save gave.
           final earlier = savedCredit.remove(entry.key);
@@ -499,8 +758,19 @@ class TasteLearning {
           } else if (entry.signal == TasteSignal.restored.name) {
             dismissed.remove(entry.key);
             dismissals.remove(entry.key);
+          } else if (entry.signal == TasteSignal.queued.name) {
+            // Interest before reading. It is already in the reading list, so it stays out of
+            // recommendations like an opened work.
+            seen.add(entry.key);
+            if (!queuedAt.containsKey(entry.key)) {
+              credit(entry, TasteWeights.queueAdd * fade, saved: false);
+              positives.add((entry, TasteWeights.queueAdd));
+              met.putIfAbsent(entry.key, () => entry);
+              queuedAt[entry.key] = entry.at;
+            }
           } else {
             seen.add(entry.key);
+            met[entry.key] = entry;
             final dwell = entry.dwell;
             if (dwell == null) break;
             if (index.mode == TasteMode.comics) {
@@ -519,13 +789,22 @@ class TasteLearning {
                   : count <= TasteWeights.rereads
                   ? TasteWeights.reread
                   : 0.0;
-              if (share > 0) credit(entry, value * share * fade, saved: false);
+              if (share > 0) {
+                credit(entry, value * share * fade, saved: false);
+                positives.add((entry, share));
+                returning(entry, 'read');
+              }
+              final total = dwell.total;
+              final depth = total != null ? dwell.pages / math.max(1, total) : dwell.pages / 24;
+              if (dwell.finished || depth >= TasteWeights.readThrough) readThrough.add(entry.key);
             } else {
               // Having viewed an image is not liking it: only what was done with it counts.
               final value = TasteWeights.image(dwell);
               if (value > 0) {
                 credit(entry, value * fade, saved: false);
                 engaged.add(entry.key);
+                readThrough.add(entry.key);
+                positives.add((entry, 1.0));
               }
             }
           }
@@ -566,6 +845,39 @@ class TasteLearning {
         final facet = TasteFacets.keyOf(source: entry.item.source, role: role, name: name);
         aversion[facet] = (aversion[facet] ?? 0) + TasteWeights.bounce * fade / names.length;
       }
+    }
+    // Several actions per author, not one affinity: of the works met, how many were saved,
+    // read through (or acted on) and left on the first page. Recency-weighted.
+    for (final key in met.keys.toList()..sort()) {
+      final entry = met[key]!;
+      final fade = decay(entry.at);
+      final saved = active.containsKey(key) ? fade : 0.0, read = readThrough.contains(key) ? fade : 0.0;
+      final bounced = bounces.containsKey(key) && !engaged.contains(key) ? fade : 0.0;
+      baseline
+        ..works += fade
+        ..saves += saved
+        ..reads += read
+        ..bounces += bounced;
+      for (final author in facets(entry).keys(entry.item.source).$1) {
+        actions.putIfAbsent(author, TasteActionCount.new)
+          ..works += fade
+          ..saves += saved
+          ..reads += read
+          ..bounces += bounced;
+      }
+    }
+    // Current interest: the latest positive actions, fading by half every few days, so
+    // one fresh save is full interest and last month's are none.
+    final current = <String, double>{};
+    for (final (entry, amount) in positives.skip(math.max(0, positives.length - TasteWeights.sessionLength))) {
+      final weight = amount * decay(entry.at, TasteWeights.sessionHalfLife);
+      for (final name in entry.tags) {
+        final key = TasteControl.tagKey(source: entry.item.source, tag: name);
+        current[key] = (current[key] ?? 0) + weight;
+      }
+    }
+    for (final MapEntry(:key, :value) in current.entries) {
+      if (math.min(1.0, value) >= 0.05) session[key] = math.min(1.0, value);
     }
     for (final MapEntry(key: tag, value: authors) in votes.entries) {
       // The strongest artist behind a tag is set aside: one artist's works say nothing
@@ -623,7 +935,139 @@ class TasteLearning {
 
   int boost(String key) => _boosts[key] ?? 0;
   bool isMuted(TasteTag tag) => boost(tag.id) < 0;
-  double seedWeight(TasteTag tag) => (tags[tag.id]?.weight ?? 0) + boost(tag.id) * 2 * _peak;
+
+  /// Current interest moves a tag up the seed order as far as a strong long-term favorite.
+  double seedWeight(TasteTag tag) => (tags[tag.id]?.weight ?? 0) + sessionInterest(tag.id) * 2 * _peak + boost(tag.id) * 2 * _peak;
+
+  /// The same model seeing other feed showings (tests and previews).
+  TasteLearning withImpressions(TasteImpressions value, {String? epoch}) =>
+      TasteLearning._copy(this, value.epoch == (epoch ?? TasteControl().epoch) ? value.copy() : TasteImpressions());
+
+  TasteLearning._copy(TasteLearning other, this._impressions)
+    : _boosts = other._boosts,
+      level = other.level,
+      _clock = other._clock,
+      people = other.people,
+      pairs = other.pairs,
+      baseline = other.baseline {
+    tags.addAll(other.tags);
+    seen.addAll(other.seen);
+    dismissed.addAll(other.dismissed);
+    aversion.addAll(other.aversion);
+    fondness.addAll(other.fondness);
+    tagAversion.addAll(other.tagAversion);
+    _personOf.addAll(other._personOf);
+    _knownArtists.addAll(other._knownArtists);
+    _frequency.addAll(other._frequency);
+    _corpus = other._corpus;
+    _peak = other._peak;
+    _libraryCount = other._libraryCount;
+    actions.addAll(other.actions);
+    session.addAll(other.session);
+  }
+
+  /// The rates of the mode as a whole: what an unknown artist is expected to get.
+  ({double save, double read, double bounce}) get baselineRates {
+    if (baseline.works <= 0) return (save: 0, read: 0, bounce: 0);
+    return (save: baseline.saves / baseline.works, read: baseline.reads / baseline.works, bounce: baseline.bounces / baseline.works);
+  }
+
+  /// Expected save, read-through and bounce rates for a work by these authors, each shrunk
+  /// toward the mode's rates (`actionPrior` works), from the author with the most evidence.
+  ({double save, double read, double bounce})? actionRates(List<String> authors) {
+    TasteActionCount? count;
+    for (final author in authors) {
+      final value = actions[author];
+      if (value != null && (count == null || value.works > count.works)) count = value;
+    }
+    if (count == null || count.works <= 0) return null;
+    final base = baselineRates;
+    const prior = TasteWeights.actionPrior;
+    final works = count.works;
+    double rate(double value, double mean) => (value + prior * mean) / (works + prior);
+    return (save: rate(count.saves, base.save), read: rate(count.reads, base.read), bounce: rate(count.bounces, base.bounce));
+  }
+
+  /// The weighted sum of each action's lift over the mode's average; 0 for an unknown artist.
+  double actionLift(List<String> authors) {
+    final rates = actionRates(authors);
+    if (rates == null) return 0;
+    final base = baselineRates;
+    return TasteWeights.saveWeight * (rates.save - base.save) +
+        TasteWeights.readWeight * (rates.read - base.read) -
+        TasteWeights.bounceWeight * (rates.bounce - base.bounce);
+  }
+
+  /// An artist shown again and again in the feed and never opened tires, up to `fatigueWeight`.
+  double fatigue(List<String> authors) {
+    var result = 0.0;
+    for (final key in authors) {
+      final excess = _impressions.exposureOf(key, _clock) - TasteWeights.fatigueFree - TasteWeights.fatiguePerOpen * (actions[key]?.works ?? 0);
+      if (excess > 0) result = math.max(result, TasteWeights.fatigueWeight * excess / (excess + TasteWeights.fatigueScale));
+    }
+    return result;
+  }
+
+  /// Whether none of these authors has been met in this mode.
+  bool isNewAuthor(List<String> authors) => authors.isNotEmpty && authors.every((key) => (actions[key]?.works ?? 0) == 0 && (fondness[key] ?? 0) <= 0);
+
+  /// Current interest in a tag; none for a tag the person turned down.
+  double sessionInterest(String key) => boost(key) < 0 ? 0 : session[key] ?? 0;
+
+  /// The tag of strongest current interest in a source, if any.
+  TasteTag? currentTag(String source) {
+    TasteLearnedTag? best;
+    var strength = 0.0;
+    for (final MapEntry(:key, :value) in session.entries) {
+      if (value < 0.3 || boost(key) < 0) continue;
+      final learned = tags[key];
+      if (learned == null || learned.source != source || _personOf[key] != null) continue;
+      if (best == null || value > strength || (value == strength && learned.id.compareTo(best.id) < 0)) {
+        best = learned;
+        strength = value;
+      }
+    }
+    return best == null ? null : TasteTag(source: best.source, name: best.name, general: best.saves);
+  }
+
+  /// The artists a person keeps saving and has not turned down: the feed's "following".
+  List<TasteLearnedPerson> followedPeople(String source) =>
+      people.where((person) => person.source == source && person.role == RecapRole.artist && boost(person.key) >= 0 && !isAverse(person)).take(6).toList();
+
+  /// Retrieval from the people a person keeps saving: the feed's "following" source.
+  List<TasteTag> followedSeeds(String source) =>
+      followedPeople(source).map((person) => TasteTag(source: person.source, name: person.query, general: person.saves)).toList();
+
+  /// The lenses Smart offers over its feed, strongest evidence first.
+  List<({TasteFocus focus, String kind})> lenses(String source, {List<TasteTag> discovery = const []}) {
+    final result = <({TasteFocus focus, String kind})>[];
+    final current = currentTag(source);
+    if (current != null) result.add((focus: TasteFocus(seed: current, why: WhyRecent(current.name)), kind: 'recent'));
+    for (final person in followedPeople(source).take(2)) {
+      result.add((
+        focus: TasteFocus(
+          seed: TasteTag(source: source, name: person.query, general: person.saves),
+          why: WhyPerson(person.name, person.role, person.saves),
+        ),
+        kind: 'person',
+      ));
+    }
+    final pair = pairSeeds(source).firstOrNull;
+    if (pair != null) {
+      final found = pairs.where((value) => '${value.$1.name} ${value.$2.name}' == pair.name).firstOrNull;
+      if (found != null) result.add((focus: TasteFocus(seed: pair, why: WhyPair(found.$1.name, found.$2.name)), kind: 'pair'));
+    }
+    final reach = [...fringe(source), ...discovery.where((tag) => tag.source == source)].firstOrNull;
+    if (reach != null) result.add((focus: TasteFocus(seed: reach, why: WhyNovel(reach.name)), kind: 'novel'));
+    return result;
+  }
+
+  /// Retrieval from tags that keep appearing together: small clusters of a person's taste.
+  List<TasteTag> pairSeeds(String source) => pairs
+      .where((pair) => pair.$1.source == source && boost(pair.$1.id) >= 0 && boost(pair.$2.id) >= 0)
+      .take(6)
+      .map((pair) => TasteTag(source: source, name: '${pair.$1.name} ${pair.$2.name}', general: pair.$3))
+      .toList();
 
   /// Tags known but rarely saved: the near edge of a person's taste.
   List<TasteTag> fringe(String source) =>
@@ -745,11 +1189,18 @@ class TasteLearning {
     double strongest(List<String> keys) => keys.fold(0.0, (value, key) => math.max(value, dislike(key)));
     final author = strongest(parts.$1), series = strongest(parts.$2), character = strongest(parts.$3);
     final spread = math.sqrt(math.max(1, names.length));
+    // Current interest, the author's action estimates and feed fatigue.
+    final current = names.fold(0.0, (total, name) {
+      final key = TasteControl.tagKey(source: source, tag: name);
+      return total + sessionInterest(key) * informativeness(key);
+    });
+    final lift = actionLift(parts.$1), tired = fatigue(parts.$1);
+    result.freshAuthor = isNewAuthor(parts.$1);
     final novelty = names.isEmpty ? 0.0 : 1 - known / names.length;
     result.novel = names.isNotEmpty && novelty >= 0.6;
     final reach = (level - 1) * 0.3 * novelty;
     result.score =
-        candidate.score +
+        TasteWeights.libraryMatch * candidate.score +
         0.6 * affinity / _peak / spread +
         (credited == null ? 0 : 0.2) +
         explicit -
@@ -757,7 +1208,10 @@ class TasteLearning {
         1.0 * author -
         0.3 * series -
         0.1 * character +
-        reach;
+        reach +
+        TasteWeights.sessionWeight * current / spread +
+        lift -
+        tired;
     if (credited != null) {
       factors.add(
         RecommendationFactor(kind: RecommendationFactorKind.person, name: credited.name, key: credited.key, strength: math.min(1, credited.weight / _peak)),
@@ -773,6 +1227,10 @@ class TasteLearning {
   RecommendationWhy _explanation(TasteRecommendation candidate, TasteLearnedPerson? credited, {required bool novel}) {
     final seed = candidate.reason;
     if (seed.name.isEmpty) return const WhyPopular();
+    // Found through an artist the person keeps saving, or a pair of tags they keep together.
+    if (credited != null && seed.id == credited.key) return WhyPerson(credited.name, credited.role, credited.saves);
+    final pair = pairs.where((pair) => pair.$1.source == seed.source && '${pair.$1.name} ${pair.$2.name}' == seed.name).firstOrNull;
+    if (pair != null) return WhyPair(pair.$1.name, pair.$2.name);
     if (credited != null && credited.saves >= 3) return WhyPerson(credited.name, credited.role, credited.saves);
     if (seed.discovery) return WhyHidden(seed.name);
     if (novel) return WhyNovel(seed.name);

@@ -101,6 +101,9 @@ class ReadingQueue extends ChangeNotifier {
   /// Works read to their last page that are still open in the reader.
   final Set<int> readThrough = {};
 
+  /// Told when a work joins, so taste analysis can count it as interest.
+  void Function(ReadingQueueItem item)? onAdd;
+
   /// Adds the work at the end. A work already waiting keeps its place.
   bool add(ReadingQueueItem item, {Future<Uint8List?>? cover}) {
     if (contains(item.id)) return false;
@@ -109,6 +112,7 @@ class ReadingQueue extends ChangeNotifier {
     _save();
     if (cover != null) unawaited(_storeCover(item.id, cover));
     notifyListeners();
+    onAdd?.call(item);
     return true;
   }
 

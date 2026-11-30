@@ -19,7 +19,10 @@ import '../core/content/cover_queue.dart';
 import '../core/downloads/download_store.dart';
 import '../core/support/mode_settings.dart';
 import '../core/taste/taste_controller.dart';
+import '../core/content/manga_urls.dart';
+import '../core/taste/taste_store.dart';
 import '../core/sync/library_drive_sync.dart';
+import '../core/sync/taste_drive_sync.dart';
 import '../core/storage/app_database.dart';
 import '../core/lab/lab_app_icon.dart';
 import '../core/lab/lab_sheet_alerts.dart';
@@ -138,7 +141,16 @@ class AppServices {
     // The launch before this one restored a backup: the same signal the file restore raises.
     if (preferences.defaults.object(LibraryDriveSync.replacedKey) != null) sync.libraryRestored();
     invitation = DiscordInvitation(preferences.defaults);
-    taste = TasteController(library: database, images: booru, content: content, booruSource: booruSource, comicSource: content.source);
+    taste = TasteController(
+      library: database,
+      images: booru,
+      content: content,
+      booruSource: booruSource,
+      comicSource: content.source,
+      // Taste analysis syncs through the same Google Drive account, after each library pass.
+      syncFolder: isTesting || !sync.isConfigured ? null : DriveTasteFolder.library(sync),
+    );
+    if (!isTesting) sync.afterSync = taste.synchronize;
   }
 
   final AppPreferences preferences;
@@ -193,7 +205,23 @@ class AppServices {
   late final TasteController taste;
 
   /// Up Next for comics.
-  late final ReadingQueue readingQueue = ReadingQueue(preferences.defaults);
+  late final ReadingQueue readingQueue = ReadingQueue(preferences.defaults)
+    // Putting a comic in Up Next is interest in it; reading or saving it later counts more.
+    ..onAdd = (added) {
+      final gallery = content.source.cachedGallery(added.id);
+      final artists = gallery?.artists ?? added.artists.split(',').map((name) => name.trim()).where((name) => name.isNotEmpty).toList();
+      final item = TasteItem(
+        source: MangaUrls.source,
+        id: added.id,
+        tags: gallery?.tags ?? const [],
+        credits: TasteItem.creditsOf(artists: artists),
+      );
+      try {
+        taste.store(TasteMode.comics).recordSignal(TasteSignal.queued, item);
+      } on Object {
+        // Taste analysis is optional; Up Next keeps the work either way.
+      }
+    };
 
   /// Comics opened in the viewer lately; the reader adds to it wherever it opens.
   late final RecentWorks recentWorks = RecentWorks.shared = RecentWorks(preferences.defaults);

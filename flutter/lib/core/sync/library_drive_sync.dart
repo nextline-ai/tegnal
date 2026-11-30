@@ -25,13 +25,14 @@ class DriveAccount {
   final String email;
 }
 
-/// One sync document in the `TEGNAL` folder.
+/// One sync document in the `TEGNAL` folder, or a folder inside it.
 class DriveFile {
-  const DriveFile({required this.id, required this.name, required this.size, required this.modified});
+  const DriveFile({required this.id, required this.name, required this.size, required this.modified, this.isFolder = false});
   final String id;
   final String name;
   final int size;
   final String modified;
+  final bool isFolder;
 }
 
 /// The account is signed out, or no longer grants Drive file access.
@@ -90,9 +91,24 @@ abstract interface class DriveBackupFiles {
   Future<void> deleteFile(String fileID);
 }
 
+/// What taste-analysis sync needs from the same account: folders inside the `TEGNAL` folder
+/// (`TasteSync` and one per analysis epoch), their `taste-*.json` files, and removal.
+/// [GoogleDriveBackend] has it; the library sync fakes do not need it.
+abstract interface class DriveTasteFiles {
+  /// The folders directly inside [parent].
+  Future<List<DriveFile>> folders(String parent);
+  Future<String> createFolder(String parent, String name);
+
+  /// The `taste-*.json` files directly inside [folder]; written with [DriveBackend.upload].
+  Future<List<DriveFile>> tasteFiles(String folder);
+
+  /// Removes a file, or a folder with everything in it.
+  Future<void> deleteFile(String fileID);
+}
+
 /// Google Sign-In (Android's Credential Manager and authorization APIs) plus the Drive
 /// REST API with the non-sensitive `drive.file` scope.
-class GoogleDriveBackend implements DriveBackend, DriveBackupFiles {
+class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFiles {
   GoogleDriveBackend({String? serverClientID, http.Client? client})
     : _serverClientID = serverClientID ?? const String.fromEnvironment('GOOGLE_WEB_CLIENT_ID'),
       _client = client ?? http.Client();
@@ -223,18 +239,41 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles {
   Future<List<DriveFile>> backupFiles(String folder) => _list(folder, (name) => name.startsWith('tegnal_') && name.endsWith('.tegnalbackup'));
 
   @override
+  Future<List<DriveFile>> folders(String parent) => _list(parent, (_) => true, folders: true);
+
+  @override
+  Future<String> createFolder(String parent, String name) async {
+    final created = await _send(
+      (headers) => _client.post(
+        Uri.parse(_api).replace(queryParameters: {'fields': 'id'}),
+        headers: {...headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'name': name,
+          'mimeType': _folderType,
+          'parents': [parent],
+        }),
+      ),
+    );
+    return jsonObject(jsonDecode(created.body)).string('id');
+  }
+
+  @override
+  Future<List<DriveFile>> tasteFiles(String folder) => _list(folder, (name) => name.startsWith('taste-') && name.endsWith('.json'));
+
+  @override
   Future<void> deleteFile(String fileID) async {
     final uri = Uri.parse('$_api/${Uri.encodeComponent(fileID)}');
     await _send((headers) => _client.delete(uri, headers: headers));
   }
 
-  Future<List<DriveFile>> _list(String folder, bool Function(String name) wanted) async {
+  /// The files (or, with [folders], the folders) directly inside [folder] whose names are [wanted].
+  Future<List<DriveFile>> _list(String folder, bool Function(String name) wanted, {bool folders = false}) async {
     final result = <DriveFile>[];
     String? page;
     do {
       final uri = Uri.parse(_api).replace(
         queryParameters: {
-          'q': '${_quoted(folder)} in parents and trashed = false',
+          'q': "${_quoted(folder)} in parents and trashed = false and mimeType ${folders ? '=' : '!='} '$_folderType'",
           'fields': 'nextPageToken,files(id,name,size,modifiedTime)',
           'pageSize': '100',
           'pageToken': ?page,
@@ -250,6 +289,7 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles {
             name: name,
             size: int.tryParse(file.stringOrNull('size') ?? '') ?? 0,
             modified: file.stringOrNull('modifiedTime') ?? '',
+            isFolder: folders,
           ),
         );
       }
@@ -375,6 +415,10 @@ class LibraryDriveSync extends ChangeNotifier {
 
   /// Runs after remote changes were written: reload synced preferences and screens.
   final void Function()? onApplied;
+
+  /// Runs after each pass while sync is on, as the native app follows every library pass with
+  /// taste-analysis sync. Set once the taste controller exists.
+  Future<void> Function()? afterSync;
   final Duration interval;
 
   late final String _device;
@@ -542,6 +586,8 @@ class LibraryDriveSync extends ChangeNotifier {
       _syncing = false;
       notifyListeners();
     }
+    final after = afterSync;
+    if (after != null && _enabled) await after();
   }
 
   Future<void> _synchronize() async {

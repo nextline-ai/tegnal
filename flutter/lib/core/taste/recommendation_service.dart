@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
 import '../booru/booru_client.dart';
 import '../booru/booru_models.dart';
 import '../booru/booru_store.dart';
@@ -25,6 +27,7 @@ class TasteRecommendation {
     this.why,
     List<RecommendationFactor>? factors,
     this.novel = false,
+    this.freshAuthor = false,
   }) : factors = factors ?? [];
 
   final TasteItem item;
@@ -36,6 +39,9 @@ class TasteRecommendation {
   RecommendationWhy? why;
   List<RecommendationFactor> factors;
   bool novel;
+
+  /// By an artist never met in this mode; discovery slots lean toward these.
+  bool freshAuthor;
   String get id => item.key;
 
   TasteRecommendation copy() => TasteRecommendation(
@@ -48,6 +54,7 @@ class TasteRecommendation {
     why: why,
     factors: [...factors],
     novel: novel,
+    freshAuthor: freshAuthor,
   );
 
   bool get reachesOut => novel || reason.discovery || why is WhyComeback;
@@ -209,6 +216,7 @@ abstract final class TodayPicks {
     required TodayPicksStored? stored,
     required String today,
     int count = 3,
+    double? now,
   }) {
     final earlier = stored == null
         ? const <String>[]
@@ -224,7 +232,28 @@ abstract final class TodayPicks {
     var pool = items.where((item) => !skipped.contains(item.id)).toList();
     if (pool.length < count * 2) pool = items.where((item) => !kept.any((other) => other.id == item.id)).toList();
     final picks = [...kept, ...TasteRecommendation.picks(ordered(pool, day: today), count: count - kept.length)];
-    return (picks: picks, stored: TodayPicksStored(day: today, ids: [for (final item in picks) item.id], earlier: earlier));
+    final chosenAt = (stored != null && stored.day == today ? stored.chosenAt : null) ?? now ?? DateTime.now().millisecondsSinceEpoch / 1000;
+    final reasons = {for (final item in picks) item.id: item.reason.name};
+    return (
+      picks: picks,
+      stored: TodayPicksStored(day: today, ids: [for (final item in picks) item.id], earlier: earlier, chosenAt: chosenAt, reasons: reasons),
+    );
+  }
+
+  /// The day's picks to follow: this device's, unless another device chose today earlier.
+  static TodayPicksStored? adopted({required TodayPicksStored? local, required List<TodayPicksStored> remote, required String today}) {
+    final candidates = [?local, ...remote].where((value) => value.day == today && value.ids.isNotEmpty).toList();
+    if (candidates.isEmpty) return local;
+    int compare(TodayPicksStored a, TodayPicksStored b) {
+      final first = a.chosenAt ?? double.infinity, second = b.chosenAt ?? double.infinity;
+      if (first != second) return first.compareTo(second);
+      return a.ids.join().compareTo(b.ids.join());
+    }
+
+    final first = candidates.reduce((a, b) => compare(b, a) < 0 ? b : a);
+    // Keep this device's memory of earlier days so they keep stepping aside.
+    if (local == null) return first;
+    return first.copyWith(earlier: ({...local.earlier, ...first.earlier}.toList()..sort()));
   }
 
   /// Relevance (the feed's order), freshness (newer numbers on the same source) and a small
@@ -262,26 +291,57 @@ abstract final class TodayPicks {
 }
 
 class TodayPicksStored {
-  const TodayPicksStored({required this.day, required this.ids, this.earlier = const []});
+  const TodayPicksStored({required this.day, required this.ids, this.earlier = const [], this.chosenAt, this.reasons});
   final String day;
   final List<String> ids;
   final List<String> earlier;
 
+  /// When the day's picks were first chosen; across devices the earliest choice wins.
+  final double? chosenAt;
+
+  /// Work key → the seed it came through, so another device can explain it the same way.
+  final Map<String, String>? reasons;
+
+  TodayPicksStored copyWith({List<String>? earlier}) =>
+      TodayPicksStored(day: day, ids: ids, earlier: earlier ?? this.earlier, chosenAt: chosenAt, reasons: reasons);
+
   static TodayPicksStored? fromJson(Object? json) {
     if (json is! Map) return null;
-    final day = json['day'], ids = json['ids'], earlier = json['earlier'];
+    final day = json['day'], ids = json['ids'], earlier = json['earlier'], chosenAt = json['chosenAt'], reasons = json['reasons'];
     if (day is! String || ids is! List) return null;
-    return TodayPicksStored(day: day, ids: ids.whereType<String>().toList(), earlier: earlier is List ? earlier.whereType<String>().toList() : const []);
+    return TodayPicksStored(
+      day: day,
+      ids: ids.whereType<String>().toList(),
+      earlier: earlier is List ? earlier.whereType<String>().toList() : const [],
+      chosenAt: chosenAt is num ? chosenAt.toDouble() : null,
+      reasons: reasons is Map
+          ? {
+              for (final MapEntry(:key, :value) in reasons.entries)
+                if (key is String && value is String) key: value,
+            }
+          : null,
+    );
   }
 
-  Map<String, Object?> toJson() => {'day': day, 'ids': ids, 'earlier': earlier};
+  Map<String, Object?> toJson() => {
+    'day': day,
+    'ids': ids,
+    'earlier': earlier,
+    if (chosenAt != null) 'chosenAt': chosenAt,
+    if (reasons != null) 'reasons': reasons,
+  };
 
   @override
   bool operator ==(Object other) =>
-      other is TodayPicksStored && other.day == day && other.ids.join('\n') == ids.join('\n') && other.earlier.join('\n') == earlier.join('\n');
+      other is TodayPicksStored &&
+      other.day == day &&
+      other.ids.join('\n') == ids.join('\n') &&
+      other.earlier.join('\n') == earlier.join('\n') &&
+      other.chosenAt == chosenAt &&
+      mapEquals(other.reasons, reasons);
 
   @override
-  int get hashCode => Object.hash(day, ids.join('\n'), earlier.join('\n'));
+  int get hashCode => Object.hash(day, ids.join('\n'), earlier.join('\n'), chosenAt);
 }
 
 abstract final class RecommendationService {
@@ -301,8 +361,11 @@ abstract final class RecommendationService {
     // Maximal marginal relevance discourages near-duplicate tag combinations.
     // Small jitter varies equally useful choices without discarding relevance.
     final rankingTags = {for (final item in unique) item.id: item.rankingTags ?? item.item.eligibleTags.toSet()};
-    // One artist should not take over a page: each recent pick by the same artist costs a little.
+    // One artist should not take over a page: each earlier pick by the same artist lowers
+    // relevance by a factor, down to a floor. Series join tags in the similarity.
     final authors = {for (final item in unique) item.id: (item.item.credits ?? const <String>[]).where((credit) => credit.startsWith('artist:')).toSet()};
+    final series = {for (final item in unique) item.id: (item.item.credits ?? const <String>[]).where((credit) => credit.startsWith('series:')).toSet()};
+    final picked = <String, int>{};
     final remaining = [...unique];
     final generator = random ?? math.Random();
     final jitter = {for (final item in unique) item.id: shuffled ? 0.9 + generator.nextDouble() * 0.2 : 1.0};
@@ -315,16 +378,20 @@ abstract final class RecommendationService {
       double utility(TasteRecommendation candidate) {
         final tags = rankingTags[candidate.id] ?? const <String>{};
         var overlap = 0.0;
-        var repeats = 0;
-        final artists = authors[candidate.id] ?? const <String>{};
+        final artists = authors[candidate.id] ?? const <String>{}, sequel = series[candidate.id] ?? const <String>{};
         for (final other in result.skip(math.max(0, result.length - 8))) {
           if (other.item.source != candidate.item.source) continue;
           final theirs = rankingTags[other.id] ?? const <String>{};
           final intersection = tags.where(theirs.contains).length;
           overlap = math.max(overlap, intersection / math.max(1, tags.length + theirs.length - intersection));
-          if (artists.isNotEmpty && artists.any((authors[other.id] ?? const <String>{}).contains)) repeats += 1;
+          if (sequel.isNotEmpty && sequel.any((series[other.id] ?? const <String>{}).contains)) overlap = math.max(overlap, 0.5);
         }
-        return 0.8 * candidate.score / maximum * (jitter[candidate.id] ?? 1) - 0.2 * overlap - 0.1 * math.min(3, repeats);
+        final repeats = artists.fold(0, (value, artist) => math.max(value, picked['${candidate.item.source}\n$artist'] ?? 0));
+        final factor = math.max(TasteWeights.authorFloor, math.pow(TasteWeights.authorDecay, repeats).toDouble());
+        final relevance = candidate.score / maximum * (jitter[candidate.id] ?? 1);
+        final decayed = relevance >= 0 ? relevance * factor : relevance / factor;
+        final reach = wantDiscovery && candidate.freshAuthor ? TasteWeights.newAuthorBoost : 0.0;
+        return 0.8 * decayed - 0.2 * overlap + reach;
       }
 
       TasteRecommendation? next;
@@ -340,6 +407,10 @@ abstract final class RecommendationService {
       result.add(next);
       final chosen = next;
       remaining.removeWhere((item) => item.id == chosen.id);
+      for (final artist in authors[chosen.id] ?? const <String>{}) {
+        final key = '${chosen.item.source}\n$artist';
+        picked[key] = (picked[key] ?? 0) + 1;
+      }
     }
     return result;
   }
@@ -400,8 +471,37 @@ abstract final class RecommendationService {
       if (settings(source).sort != RecommendationSort.recommended) return matching.take(1).toList();
       // The discovery dial decides how much of each page reaches past known favorites.
       final level = learning?.level ?? 1;
+      var familiar = rotate(matching.where((tag) => !tag.discovery).toList(), level == 2 ? 1 : (level == 0 ? 3 : 2));
+      // Several retrieval sources share the same number of requests: the tag of current
+      // interest leads, then an artist the person keeps saving (a tag pair they keep
+      // together when there is none, and both on the familiar setting), then reach.
+      if (learning != null && familiar.isNotEmpty) {
+        final offset = math.max(0, seedOffset);
+        final current = learning.currentTag(source);
+        if (current != null && !learning.isMuted(current)) {
+          familiar.removeWhere((tag) => tag.id == current.id);
+          familiar.insert(0, current);
+          final limit = level == 2 ? 1 : (level == 0 ? 3 : 2);
+          if (familiar.length > limit) familiar = familiar.sublist(0, limit);
+        }
+        if (level < 2) {
+          final followed = learning.followedSeeds(source), pairs = learning.pairSeeds(source);
+          TasteTag? pick(List<TasteTag> values) => values.isEmpty ? null : values[offset % values.length];
+          var extra = [pick(followed), pick(pairs)].nonNulls.where((seed) => !familiar.any((tag) => tag.id == seed.id)).toList();
+          if (level == 1) extra = extra.take(1).toList();
+          for (var index = 0; index < extra.length; index++) {
+            final slot = index + 1;
+            if (slot < familiar.length) {
+              familiar[slot] = extra[index];
+            } else {
+              familiar.add(extra[index]);
+            }
+          }
+          familiar = familiar.take(level == 0 ? 3 : 2).toList();
+        }
+      }
       return [
-        ...rotate(matching.where((tag) => !tag.discovery).toList(), level == 2 ? 1 : (level == 0 ? 3 : 2)),
+        ...familiar,
         ...rotate([...matching.where((tag) => tag.discovery), if (level == 2) ...?learning?.fringe(source)], level == 0 ? 0 : (level == 2 ? 2 : 1)),
       ];
     }
@@ -489,7 +589,12 @@ abstract final class RecommendationService {
             if (savedAfterLoading.contains(gallery.id) || savedWorks.contains(gallery)) continue;
             // Another language version of a work marked not interested stays away too.
             if ((gallery.versions ?? const []).any((version) => dismissed.contains('$source#${version.id}'))) continue;
-            final item = TasteItem(source: source, id: gallery.id, tags: gallery.tags, credits: TasteItem.creditsOf(artists: gallery.artists));
+            final item = TasteItem(
+              source: source,
+              id: gallery.id,
+              tags: gallery.tags,
+              credits: TasteItem.creditsOf(artists: gallery.artists),
+            );
             final eligible = item.eligibleTags.toSet();
             // The site's artist search already matched; galleries credit people apart from tags.
             final credited = seed.name.isEmpty || const ['artist:', 'series:', 'character:'].any(seed.name.startsWith);

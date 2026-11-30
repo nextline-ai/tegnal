@@ -31,25 +31,69 @@ enum SmartSpacing {
     static let heading: CGFloat = 16
 }
 
-struct SmartSteering: View {
-    let feed: TasteFeedState
+/// One way to look at the feed: everything, current interest, an artist the person keeps
+/// saving, a pair of tags they keep together, or artists they have never met.
+struct SmartLens: Identifiable {
+    var focus: TasteFocus?
+    var title: String
+    var icon: String
+    var id: String { focus.map { $0.seed.id + "\n" + $0.why.label } ?? "all" }
+}
+
+/// The lenses across the top of Smart. Choosing one narrows the feed; All returns to it.
+struct SmartLensBar: View {
+    let lenses: [SmartLens]
+    let active: TasteFocus?
+    let select: (TasteFocus?) -> Void
+    /// The feed grid's left margin, so the first chip lines up with the first card.
+    var edge: CGFloat = 20
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // A focus that is not one of the lenses ("More like this") shows first, to clear.
+                if let active, !lenses.contains(where: { $0.focus == active }) {
+                    chip(title: active.why.label, icon: "xmark", selected: true, identifier: "taste.focus.clear") { select(nil) }
+                }
+                ForEach(lenses) { lens in
+                    chip(title: lens.title, icon: lens.icon, selected: lens.focus == active, identifier: lens.focus == nil ? "taste.lens.all" : "taste.lens") {
+                        select(lens.focus == active ? nil : lens.focus)
+                    }
+                }
+            }.padding(.horizontal, edge)
+        }
+        .padding(.horizontal, -20)
+        .accessibilityElement(children: .contain).accessibilityLabel(L10n.text("Taste lenses")).accessibilityIdentifier("taste.lenses")
+    }
+    private func chip(title: String, icon: String?, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).font(.caption.weight(.bold)) }
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, 14).frame(minHeight: 36)
+            .foregroundStyle(selected ? Color.white : Color.primary)
+            .background(selected ? AnyShapeStyle(TastePresentation.accent) : AnyShapeStyle(Color.secondary.opacity(0.14)), in: Capsule())
+        }
+        .buttonStyle(.plain).accessibilityIdentifier(identifier).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The discovery dial and the way to Settings, behind the toolbar's adjust button.
+struct SmartAdjustMenu: View {
     let refresh: () -> Void
-    let focus: (TasteFocus?) -> Void
+    let openSettings: () -> Void
     @Environment(AppEnvironment.self) private var env
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        Menu {
             Picker(L10n.text("How far to reach"), selection: Binding(get: { env.taste.control.discoveryLevel ?? 1 }, set: { value in
                 env.taste.change { $0.discoveryLevel = value }; refresh()
             })) {
                 Text(L10n.text("Familiar")).tag(0); Text(L10n.text("Balanced")).tag(1); Text(L10n.text("Adventurous")).tag(2)
-            }.pickerStyle(.segmented).accessibilityIdentifier("taste.discovery")
-            if let active = feed.focus {
-                Button { focus(nil) } label: {
-                    Label(active.why.label, systemImage: "xmark").font(.subheadline.weight(.semibold)).lineLimit(1)
-                        .padding(.horizontal, 12).frame(height: 34).foregroundStyle(.white).background(TastePresentation.accent, in: Capsule())
-                }.buttonStyle(.plain).accessibilityIdentifier("taste.focus.clear")
-            }
-        }
+            }.pickerStyle(.inline).accessibilityIdentifier("taste.discovery")
+            Divider()
+            Button(action: openSettings) { Label(L10n.text("Settings"), systemImage: "gearshape") }.accessibilityIdentifier("taste.settings.open")
+        } label: { Image(systemName: "slider.horizontal.3") }
+        .accessibilityLabel(L10n.text("Settings")).accessibilityIdentifier("taste.settings")
     }
 }
 
@@ -82,7 +126,7 @@ struct SmartArtwork: View {
     }
 }
 
-/// Three equal cards, so no single choice has to carry the page.
+/// Today's three picks as one large card at a time, each saying in a sentence why it is here.
 struct SmartPicksView: View {
     let items: [TasteRecommendation]
     let open: (TasteRecommendation) -> Void
@@ -92,34 +136,58 @@ struct SmartPicksView: View {
     /// Lines the cards up with the grid below, which follows the grid settings.
     var inset: CGFloat = 0
     @Environment(AppEnvironment.self) private var env
+    @State private var page: String?
     private func saved(_ item: TasteRecommendation) -> Bool { item.post.map { env.booru.favoriteIDs.contains($0.id) } ?? bookmarks.contains(item.item.id) }
     var body: some View {
-        VStack(alignment: .leading, spacing: SmartSpacing.heading) {
-            VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(L10n.text("Today's picks")).font(.title3.bold()).lineLimit(1).accessibilityAddTraits(.isHeader)
-                Text(L10n.text("One each from your usual taste, recent interests and something new.")).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    ForEach(items) { item in
+                        Circle().fill((page ?? items.first?.id) == item.id ? Color.primary : Color.secondary.opacity(0.35)).frame(width: 6, height: 6)
+                    }
+                }.accessibilityHidden(true)
             }
-            HStack(spacing: 8) {
-                ForEach(items) { item in
-                    let mode: TasteMode = item.post == nil ? .comics : .booru
-                    // A tap gesture rather than a Button, so a hold can bookmark or carry the work.
-                    Color.clear.aspectRatio(0.74, contentMode: .fit).overlay { SmartArtwork(item: item) }
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(alignment: .topLeading) {
-                            if saved(item) { Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(.yellow).padding(6).accessibilityHidden(true) }
-                        }.contentShape(Rectangle())
-                        .onTapGesture { open(item) }
-                        .accessibilityAddTraits(.isButton).accessibilityAction { open(item) }
-                        .accessibilityIdentifier("taste.work.\(item.item.id)")
-                        .smartHold(item, queue: env.readingQueue) { toggle(item) }
-                        .accessibilityLabel(item.gallery?.title ?? item.why?.sentence ?? L10n.text("Open"))
-                        .accessibilityValue(WorkSaveResult.accessibilityValue(saved: saved(item), mode: mode))
-                        .accessibilityAction(named: WorkSaveResult.actionTitle(saved: saved(item), mode: mode)) { toggle(item) }
-                        .overlay(alignment: .topTrailing) { RecommendationMenu(item: item, feedback: feedback, compact: true) }
-                        .frame(maxWidth: 190)
-                }
-            }.padding(.horizontal, inset)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 10) {
+                    ForEach(items) { item in card(item).containerRelativeFrame(.horizontal) { width, _ in width - 2 * max(0, inset) - 40 }.id(item.id) }
+                }.scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $page)
+            .contentMargins(.horizontal, 20 + max(0, inset), for: .scrollContent)
+            .padding(.horizontal, -20)
         }
+    }
+    private func card(_ item: TasteRecommendation) -> some View {
+        let mode: TasteMode = item.post == nil ? .comics : .booru
+        // A tap gesture rather than a Button, so a hold can bookmark or carry the work.
+        return Color.clear.aspectRatio(1.45, contentMode: .fit)
+            .overlay { SmartArtwork(item: item, large: true) }
+            .overlay(alignment: .bottomLeading) {
+                if let why = item.why {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label(why.label, systemImage: why.icon).font(.subheadline.weight(.bold)).lineLimit(1)
+                        Text(why.sentence).font(.footnote).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(.white).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom))
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(alignment: .topLeading) {
+                if saved(item) { Image(systemName: "bookmark.fill").font(.callout).foregroundStyle(.yellow).padding(10).accessibilityHidden(true) }
+            }.contentShape(Rectangle())
+            .onTapGesture { open(item) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton).accessibilityAction { open(item) }
+            .accessibilityIdentifier("taste.work.\(item.item.id)")
+            .smartHold(item, queue: env.readingQueue) { toggle(item) }
+            .accessibilityLabel(item.gallery?.title ?? item.why?.sentence ?? L10n.text("Open"))
+            .accessibilityValue(WorkSaveResult.accessibilityValue(saved: saved(item), mode: mode))
+            .accessibilityAction(named: WorkSaveResult.actionTitle(saved: saved(item), mode: mode)) { toggle(item) }
+            .overlay(alignment: .topTrailing) { RecommendationMenu(item: item, feedback: feedback) }
     }
 }
 
@@ -130,6 +198,8 @@ struct SmartShelfView: View {
     let toggle: (TasteRecommendation) -> Void
     let bookmarks: Set<Int64>
     let feedback: RecommendationFeedback
+    /// The feed grid's left margin, so the first card lines up with the cards below.
+    var edge: CGFloat = 20
     var body: some View {
         VStack(alignment: .leading, spacing: SmartSpacing.heading) {
             VStack(alignment: .leading, spacing: 0) {
@@ -150,7 +220,7 @@ struct SmartShelfView: View {
                             .smartHold(item, queue: env.readingQueue) { toggle(item) }
                             .overlay(alignment: .topTrailing) { RecommendationMenu(item: item, feedback: feedback, compact: true) }
                     }
-                }.padding(.horizontal, 20)
+                }.padding(.horizontal, edge)
             }.padding(.horizontal, -20)
         }.accessibilityElement(children: .contain).accessibilityIdentifier("taste.shelf.\(shelf.plan.kind.rawValue)")
     }

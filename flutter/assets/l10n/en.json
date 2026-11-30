@@ -1126,6 +1126,7 @@
  "New Help Tab": "New Help Tab",
  "New Option": "New Option",
  "New Tag": "New Tag",
+ "New artists": "New artists",
  "New backups are copied to Google Drive, so they can come back if you lose this device. This is separate from Google Drive Sync.": "New backups are copied to Google Drive, so they can come back if you lose this device. This is separate from Google Drive Sync.",
  "New backups are copied to iCloud Drive, so they can come back if you lose this device. This is separate from iCloud Sync.": "New backups are copied to iCloud Drive, so they can come back if you lose this device. This is separate from iCloud Sync.",
  "New discovery": "New discovery",
@@ -1745,6 +1746,7 @@
  "Story": "Story",
  "Studio": "Generator",
  "Studio Regular": "Generator Regular",
+ "Taste lenses": "Taste lenses",
  "studio.empty.title": "Nothing drawn yet",
  "studio.empty.detail": "Write a prompt, choose a model and press Generate. The finished picture appears here, large.",
  "studio.placeholder": "Write what to draw as tags, e.g. 1girl, smile, cherry blossoms",
@@ -3103,6 +3105,10 @@
  "%@ videos %@": "%1$@ videos %2$@",
  "Time watching": "Time watching",
  "Counted up to where you left each video.": "Counted up to where you left each video.",
+ "Google Drive deletion pending": "Google Drive deletion pending",
+ "Google Drive sync is off. Changes cannot reach your other devices until it is enabled.": "Google Drive sync is off. Changes cannot reach your other devices until it is enabled.",
+ "Shares your taste analysis with your other devices through Google Drive. Google Drive Sync must also be on; other devices update when they next sync.": "Shares your taste analysis with your other devices through Google Drive. Google Drive Sync must also be on; other devices update when they next sync.",
+ "Sync analysis with Google Drive": "Sync analysis with Google Drive",
  "Videos watched": "Videos watched",
  "Videos": "Videos"
 }
