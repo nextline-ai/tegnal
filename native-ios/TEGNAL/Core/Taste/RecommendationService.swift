@@ -11,6 +11,8 @@ struct TasteRecommendation: Identifiable, Sendable {
     var why: RecommendationWhy? = nil
     var factors: [RecommendationFactor] = []
     var novel = false
+    /// By an artist never met in this mode; discovery slots lean toward these.
+    var freshAuthor = false
     var id: String { item.key }
 }
 struct RecommendationCursor: Sendable {
@@ -121,8 +123,11 @@ struct RecommendationService {
         // Maximal marginal relevance discourages near-duplicate tag combinations.
         // Small jitter varies equally useful choices without discarding relevance.
         let rankingTags = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, $0.rankingTags ?? Set($0.item.eligibleTags)) })
-        // One artist should not take over a page: each recent pick by the same artist costs a little.
+        // One artist should not take over a page: each earlier pick by the same artist lowers
+        // relevance by a factor, down to a floor. Series join tags in the similarity.
         let authors = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, Set(($0.item.credits ?? []).filter { $0.hasPrefix("artist:") })) })
+        let series = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, Set(($0.item.credits ?? []).filter { $0.hasPrefix("series:") })) })
+        var picked: [String: Int] = [:]
         var remaining = unique
         let jitter = Dictionary(uniqueKeysWithValues: unique.map { ($0.id, shuffled ? Double.random(in: 0.9...1.1) : 1) })
         var result: [TasteRecommendation] = []
@@ -134,20 +139,26 @@ struct RecommendationService {
             let pool = eligible.isEmpty ? remaining : eligible
             func utility(_ candidate: TasteRecommendation) -> Double {
                 let tags = rankingTags[candidate.id] ?? []
-                var overlap = 0.0, repeats = 0
-                let artists = authors[candidate.id] ?? []
+                var overlap = 0.0
+                let artists = authors[candidate.id] ?? [], sequel = series[candidate.id] ?? []
                 for other in result.suffix(8) where other.item.source == candidate.item.source {
                     let theirs = rankingTags[other.id] ?? []
                     let intersection = tags.reduce(0) { $0 + (theirs.contains($1) ? 1 : 0) }
                     overlap = max(overlap, Double(intersection) / Double(max(1, tags.count + theirs.count - intersection)))
-                    if !artists.isEmpty, !artists.isDisjoint(with: authors[other.id] ?? []) { repeats += 1 }
+                    if !sequel.isEmpty, !sequel.isDisjoint(with: series[other.id] ?? []) { overlap = max(overlap, 0.5) }
                 }
-                return 0.8 * candidate.score / maximum * jitter[candidate.id, default: 1] - 0.2 * overlap - 0.1 * Double(min(3, repeats))
+                let repeats = artists.map { picked[candidate.item.source + "\n" + $0] ?? 0 }.max() ?? 0
+                let factor = max(TasteWeights.authorFloor, pow(TasteWeights.authorDecay, Double(repeats)))
+                let relevance = candidate.score / maximum * jitter[candidate.id, default: 1]
+                let decayed = relevance >= 0 ? relevance * factor : relevance / factor
+                let reach = wantDiscovery && candidate.freshAuthor ? TasteWeights.newAuthorBoost : 0
+                return 0.8 * decayed - 0.2 * overlap + reach
             }
             // Compute each utility once; max(by:) otherwise recomputes both
             // sides (and their tag intersections) for every comparison.
             guard let next = pool.map({ (item: $0, utility: utility($0)) }).max(by: { $0.utility < $1.utility })?.item else { break }
             result.append(next); remaining.removeAll { $0.id == next.id }
+            for artist in authors[next.id] ?? [] { picked[next.item.source + "\n" + artist, default: 0] += 1 }
         }
         return result
     }
@@ -186,7 +197,29 @@ struct RecommendationService {
             if settings(for: source).sort != .recommended { return Array(matching.prefix(1)) }
             // The discovery dial decides how much of each page reaches past known favorites.
             let level = learning?.level ?? 1
-            return rotate(matching.filter { !$0.discovery }, count: level == 2 ? 1 : level == 0 ? 3 : 2)
+            var familiar = rotate(matching.filter { !$0.discovery }, count: level == 2 ? 1 : level == 0 ? 3 : 2)
+            // Several retrieval sources share the same number of requests: the tag of current
+            // interest leads, then an artist the person keeps saving (a tag pair they keep
+            // together when there is none, and both on the familiar setting), then reach.
+            if let learning, !familiar.isEmpty {
+                let offset = max(0, seedOffset)
+                if let current = learning.currentTag(source), !learning.isMuted(current) {
+                    familiar.removeAll { $0.id == current.id }
+                    familiar.insert(current, at: 0); familiar.removeLast(max(0, familiar.count - (level == 2 ? 1 : level == 0 ? 3 : 2)))
+                }
+                if level < 2 {
+                    let followed = learning.followedSeeds(source), pairs = learning.pairSeeds(source)
+                    func pick(_ values: [TasteTag]) -> TasteTag? { values.isEmpty ? nil : values[offset % values.count] }
+                    var extra = [pick(followed), pick(pairs)].compactMap { $0 }.filter { seed in !familiar.contains { $0.id == seed.id } }
+                    if level == 1 { extra = Array(extra.prefix(1)) }
+                    for (index, seed) in extra.enumerated() {
+                        let slot = index + 1
+                        if slot < familiar.count { familiar[slot] = seed } else { familiar.append(seed) }
+                    }
+                    familiar = Array(familiar.prefix(level == 0 ? 3 : 2))
+                }
+            }
+            return familiar
                 + rotate(matching.filter(\.discovery) + (level == 2 ? (learning?.fringe(source) ?? []) : []), count: level == 0 ? 0 : level == 2 ? 2 : 1)
         }
         if mode == .booru {
@@ -391,7 +424,7 @@ struct RecommendationService {
 /// A deadline must return even when a WebKit callback ignores task cancellation.
 /// The losing request is cancelled and its late result cannot mutate the feed.
 @MainActor
-private final class RecommendationDeadline<Value: Sendable> {
+final class RecommendationDeadline<Value: Sendable> {
     private var continuation: CheckedContinuation<Value, Error>?
     private var operation: Task<Void, Never>?
     private var timer: Task<Void, Never>?

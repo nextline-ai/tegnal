@@ -28,10 +28,11 @@ class TasteController extends ChangeNotifier {
     required ContentProviding comicSource,
     Set<int> Function()? hiddenComics,
     TasteSyncBackend? syncBackend,
+    TasteCloudFolder? syncFolder,
   }) : comics = library.tasteStore,
        booru = images.tasteStore,
        _hiddenComics = hiddenComics ?? (() => content.hiddenMangaGalleryIDs),
-       cloud = TasteSyncCoordinator(backend: syncBackend) {
+       cloud = TasteSyncCoordinator(backend: syncBackend, folder: syncFolder) {
     environment = TasteEnvironment(
       control: () => control,
       booru: images,
@@ -200,9 +201,90 @@ class TasteController extends ChangeNotifier {
     return _cache.recapIndex(store(mode), control, works);
   }
 
-  TasteLearning learning(TasteMode mode, {DateTime? now}) => TasteLearning(index: recapIndex(mode), control: control, now: now);
+  TasteLearning learning(TasteMode mode, {DateTime? now}) => TasteLearning(index: recapIndex(mode), control: control, now: now, impressions: impressions(mode));
 
-  /// No cloud is offered on Android yet; this keeps the native entry point.
+  /// What this device's Smart feed has shown in this mode (the part this device uploads).
+  TasteImpressions localImpressions(TasteMode mode) {
+    TasteImpressions? value;
+    try {
+      final stored = store(mode).metadata(TasteImpressions.key);
+      if (stored != null) value = TasteImpressions.fromJson(jsonObject(stored));
+    } on Object {
+      value = null;
+    }
+    if (value == null || value.epoch != control.epoch) return TasteImpressions(epoch: control.epoch);
+    return value;
+  }
+
+  /// This device's showings joined with every other device's, for learning and filtering.
+  TasteImpressions impressions(TasteMode mode, {DateTime? now}) {
+    final others = [for (final file in remoteFeeds().values) ?file.impressions[mode.name]];
+    return TasteImpressions.merged(localImpressions(mode), others, at: TasteLearning.unixSecondsOf(now ?? DateTime.now()));
+  }
+
+  void saveImpressions(TasteImpressions value, TasteMode mode) {
+    if (value.epoch != control.epoch) return;
+    try {
+      store(mode).setMetadata(value.toJson(), TasteImpressions.key);
+    } on Object {
+      // Showings are a hint; losing one costs nothing.
+    }
+  }
+
+  /// Other devices' feed files as last read from the cloud, by device.
+  Map<String, TasteFeedFile> remoteFeeds() {
+    try {
+      final stored = comics.metadata('feed-remote');
+      if (stored is! Map) return {};
+      return {
+        for (final MapEntry(:key, :value) in stored.entries)
+          if (key is String && value is Map) key: TasteFeedFile.fromJson(JsonObject.from(value)),
+      }..removeWhere((_, file) => file.epoch != control.epoch);
+    } on Object {
+      return {};
+    }
+  }
+
+  void setRemoteFeeds(Map<String, TasteFeedFile> value) {
+    try {
+      comics.setMetadata({for (final MapEntry(:key, :value) in value.entries) key: value.toJson()}, 'feed-remote');
+    } on Object {
+      // Another device's showings are a hint; the next sync reads them again.
+    }
+  }
+
+  /// Today's picks as this device stored them, and as other devices did.
+  TodayPicksStored? localPicks(TasteMode mode) {
+    try {
+      return TodayPicksStored.fromJson(store(mode).metadata('todayPicks'));
+    } on Object {
+      return null;
+    }
+  }
+
+  List<TodayPicksStored> remotePicks(TasteMode mode) => [for (final file in remoteFeeds().values) ?file.picks[mode.name]];
+
+  void savePicks(TodayPicksStored value, TasteMode mode) {
+    try {
+      store(mode).setMetadata(value.toJson(), 'todayPicks');
+    } on Object {
+      // The picks are chosen again on the next visit.
+    }
+  }
+
+  /// This device's file for the cloud.
+  TasteFeedFile feedFile({required String device}) {
+    final file = TasteFeedFile(epoch: control.epoch, device: device);
+    for (final mode in const [TasteMode.booru, TasteMode.comics]) {
+      final shown = localImpressions(mode);
+      if (shown.shown.isNotEmpty || shown.exposure.isNotEmpty) file.impressions[mode.name] = shown;
+      final picks = localPicks(mode);
+      if (picks != null) file.picks[mode.name] = picks;
+    }
+    return file;
+  }
+
+  /// One taste sync pass; the app runs it after each Google Drive library pass.
   Future<void> synchronize() async {
     bootstrap();
     await cloud.synchronize(this);
