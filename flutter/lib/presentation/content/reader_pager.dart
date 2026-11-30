@@ -185,6 +185,12 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> with Single
   bool get _pinching => _pinchSpan != null;
   double get _gap => _spacing * _scale;
 
+  /// The safe area above the first page and below the last, so the status bar or a camera cutout
+  /// never covers a page's top; scaled with the strip so every place in it zooms alike.
+  EdgeInsets _safe = EdgeInsets.zero;
+  double get _top => _safe.top * _scale;
+  double get _bottom => _safe.bottom * _scale;
+
   /// The place in the strip at zoom 1 under this point of the screen.
   Offset _unitPoint(Offset focal) => Offset((_horizontal.offset + focal.dx) / _scale, (_controller!.offset + focal.dy) / _scale);
 
@@ -198,7 +204,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> with Single
     _width = _viewport.width * next;
     _offsets = null;
     final offsets = _spreadOffsets;
-    final height = math.max(0.0, offsets.last - _gap);
+    final height = math.max(0.0, offsets.last - _gap + _bottom);
     final vertical = (anchor.dy * next - focal.dy).clamp(0.0, math.max(0.0, height - _viewport.height)).toDouble();
     final horizontal = (anchor.dx * next - focal.dx).clamp(0.0, math.max(0.0, _width - _viewport.width)).toDouble();
     // Set without a scroll notification or a bounce: the new layout and the new offsets land in
@@ -316,11 +322,12 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> with Single
   /// Where each spread starts, with one more entry past the last spread and its gap.
   List<double> get _spreadOffsets {
     if (_offsets case final offsets?) return offsets;
-    var offset = 0.0;
-    return _offsets = [0, for (var start = 0; start < widget.gallery.pages.length; start += widget.count) offset += _height(start) + _gap];
+    var offset = _top;
+    return _offsets = [offset, for (var start = 0; start < widget.gallery.pages.length; start += widget.count) offset += _height(start) + _gap];
   }
 
-  double _offset(int page) => _spreadOffsets[page ~/ widget.count];
+  /// Where the list scrolls to show this page just below the safe area.
+  double _offset(int page) => math.max(0, _spreadOffsets[page ~/ widget.count] - _top);
 
   /// The first spread at or above this offset.
   int _spreadAt(double top) {
@@ -341,7 +348,8 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> with Single
   void _scrolled() {
     final controller = _controller;
     if (!mounted || controller == null || !controller.hasClients || !controller.position.hasViewportDimension) return;
-    final start = _spreadAt(controller.offset) * widget.count;
+    // The page at the top is the one reaching the safe area's top edge.
+    final start = _spreadAt(controller.offset + _top) * widget.count;
     if (start != _reported && start < widget.gallery.pages.length) {
       _reported = start;
       widget.onPageChanged(start);
@@ -410,6 +418,11 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> with Single
           // A new width, such as after rotating, keeps the zoom and its place in the strip.
           _viewport = constraints.biggest;
         }
+        final safe = MediaQuery.paddingOf(context);
+        if (_safe.top != safe.top || _safe.bottom != safe.bottom) {
+          _safe = EdgeInsets.only(top: safe.top, bottom: safe.bottom);
+          _offsets = null;
+        }
         final width = constraints.maxWidth * _scale;
         if (_width != width) {
           _width = width;
@@ -444,6 +457,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> with Single
                 height: constraints.maxHeight,
                 child: ListView.separated(
                   controller: _controller,
+                  padding: EdgeInsets.only(top: _top, bottom: _bottom),
                   physics: physics,
                   itemCount: spreads,
                   separatorBuilder: (_, _) => SizedBox(height: _gap),
