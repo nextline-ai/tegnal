@@ -277,10 +277,14 @@ enum SettingsCatalog {
         }
         if ReaderTranslationSession.isSupported {
             if !booru {
-                add(.init(id: "reader.aiTranslation", titleKey: "AI Translation (Beta)", category: .viewer, hint: "keeps translation on while pages turn", keywords: "translate",
-                          control: .toggle(comics, ReaderPreferences.continuousTranslationKey, default: true)))
+                add(.init(id: "reader.aiTranslation", titleKey: "Translation Method", category: .viewer, hint: "AI or standard translation", keywords: "translate ai",
+                          control: .init(kind: .choice([("ai", L10n.text("AI Translation")), ("standard", L10n.text("Standard Translation"))]),
+                                         get: { _ in ReaderPreferences.continuousTranslation ? "ai" : "standard" },
+                                         set: { _, value in ReaderPreferences.continuousTranslation = value == "ai" })))
             }
-            add(.init(id: "reader.translationBackground", titleKey: "AI Translation Background", category: .viewer, keywords: "translate color",
+            add(.init(id: "reader.translationEffects", titleKey: "Leave Sound Effects Untranslated", category: .viewer, keywords: "translate effect onomatopoeia",
+                      control: .toggle(reader, ReaderTranslationStyle.effectsKey, default: true)))
+            add(.init(id: "reader.translationBackground", titleKey: "Text Background", category: .viewer, keywords: "translate color background",
                       control: .choice(reader, ReaderTranslationStyle.backgroundKey, default: ReaderTranslationStyle.Background.white.rawValue,
                                        ReaderTranslationStyle.Background.allCases.map { ($0.rawValue, $0.title) })))
         }

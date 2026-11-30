@@ -126,6 +126,7 @@ class ReaderContinuousView extends StatefulWidget {
     this.isActive = true,
     this.move,
     this.onVisibleSpreadsChanged,
+    this.onCenterPageChanged,
   });
 
   final NativeGallery gallery;
@@ -145,53 +146,136 @@ class ReaderContinuousView extends StatefulWidget {
   final ValueChanged<int>? move;
   final ValueChanged<List<int>>? onVisibleSpreadsChanged;
 
+  /// The page at the middle of the screen once the strip rests, which Retry Translation reads.
+  final ValueChanged<int>? onCenterPageChanged;
+
   @override
   State<ReaderContinuousView> createState() => _ReaderContinuousViewState();
 }
 
-class _ReaderContinuousViewState extends State<ReaderContinuousView> {
+/// The whole strip zooms as one, as on iOS: a pinch grows the pages about the fingers and pans
+/// with them, a double tap zooms in on the tapped point and back out to it, and the pages under
+/// the fingers stay put. The strip is laid out at the zoomed width, gaps included, so every place
+/// in it scales by the same factor and its scroll offsets move in the same frame as its layout.
+class _ReaderContinuousViewState extends State<ReaderContinuousView> with SingleTickerProviderStateMixin {
+  static const _maximumZoom = 5.0;
+  static const _doubleTapZoom = 2.5;
+  static const _spacing = 4.0;
+
   ScrollController? _controller;
   final _horizontal = ScrollController();
   final _touches = <int, Offset>{};
   double _scale = 1;
+  Size _viewport = Size.zero;
+
+  /// While two fingers pinch: the scale they started at, their starting span, and the place in
+  /// the strip (at zoom 1) that was between them.
   double? _pinchSpan;
   double _pinchScale = 1;
+  Offset? _pinchAnchor;
 
-  void _setScale(double value, Offset focal) {
-    final next = value.clamp(1.0, 5.0);
-    if (next == _scale || _controller?.hasClients != true || !_horizontal.hasClients) return;
+  late final AnimationController _zoomAnimation = AnimationController(vsync: this, duration: const Duration(milliseconds: 260))
+    ..addListener(_animateZoom)
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed) _zoomSettled();
+    });
+  double _zoomFrom = 1, _zoomTo = 1;
+  Offset _zoomAnchor = Offset.zero, _zoomFocal = Offset.zero;
+
+  bool get _pinching => _pinchSpan != null;
+  double get _gap => _spacing * _scale;
+
+  /// The place in the strip at zoom 1 under this point of the screen.
+  Offset _unitPoint(Offset focal) => Offset((_horizontal.offset + focal.dx) / _scale, (_controller!.offset + focal.dy) / _scale);
+
+  /// Lays the strip out at `next` and scrolls so `anchor` (at zoom 1) sits under `focal`.
+  void _applyScale(double next, Offset anchor, Offset focal) {
+    final controller = _controller;
+    if (controller == null || !controller.hasClients || !_horizontal.hasClients || _viewport.isEmpty) return;
+    next = next.clamp(1.0, _maximumZoom);
     final previous = _scale;
-    final vertical = (_controller!.offset + focal.dy) * next / previous - focal.dy;
-    final horizontal = (_horizontal.offset + focal.dx) * next / previous - focal.dx;
-    setState(() => _scale = next);
+    _scale = next;
+    _width = _viewport.width * next;
+    _offsets = null;
+    final offsets = _spreadOffsets;
+    final height = math.max(0.0, offsets.last - _gap);
+    final vertical = (anchor.dy * next - focal.dy).clamp(0.0, math.max(0.0, height - _viewport.height)).toDouble();
+    final horizontal = (anchor.dx * next - focal.dx).clamp(0.0, math.max(0.0, _width - _viewport.width)).toDouble();
+    // Set without a scroll notification or a bounce: the new layout and the new offsets land in
+    // the same frame, so nothing slides past while zooming.
+    controller.position.correctPixels(vertical);
+    _horizontal.position.correctPixels(horizontal);
+    setState(() {});
     if ((previous > 1.01) != (next > 1.01)) widget.onZoomChanged(widget.current, next > 1.01);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _scale != next || _controller?.hasClients != true || !_horizontal.hasClients) return;
-      _controller!.jumpTo(vertical.clamp(0.0, _controller!.position.maxScrollExtent));
-      _horizontal.jumpTo(horizontal.clamp(0.0, _horizontal.position.maxScrollExtent));
+  }
+
+  void _pointerDown(PointerDownEvent event) {
+    _touches[event.pointer] = event.localPosition;
+    if (_touches.length != 2 || _controller?.hasClients != true || !_horizontal.hasClients) return;
+    _zoomAnimation.stop();
+    final first = _touches.values.first, last = _touches.values.last;
+    // The list stops scrolling under a pinch; the pinch moves it instead.
+    setState(() {
+      _pinchScale = _scale;
+      _pinchSpan = math.max(1.0, (first - last).distance);
+      _pinchAnchor = _unitPoint((first + last) / 2);
     });
   }
 
-  void _pinch(PointerMoveEvent event) {
+  void _pointerMove(PointerMoveEvent event) {
     if (!_touches.containsKey(event.pointer)) return;
     _touches[event.pointer] = event.localPosition;
-    if (_touches.length != 2) return;
+    final span = _pinchSpan, anchor = _pinchAnchor;
+    if (_touches.length != 2 || span == null || anchor == null) return;
     final first = _touches.values.first, last = _touches.values.last;
-    final span = (first - last).distance;
-    if (span < 1) return;
-    _pinchSpan ??= span;
-    _setScale(_pinchScale * span / _pinchSpan!, (first + last) / 2);
+    final distance = (first - last).distance;
+    if (distance < 1) return;
+    _applyScale(_pinchScale * distance / span, anchor, (first + last) / 2);
   }
 
-  void _endTouch(PointerEvent event) {
+  void _pointerUp(PointerEvent event) {
     _touches.remove(event.pointer);
-    _pinchSpan = null;
-    _pinchScale = _scale;
+    if (_touches.length < 2 && _pinching) {
+      setState(() {
+        _pinchSpan = null;
+        _pinchAnchor = null;
+      });
+      _zoomSettled();
+    }
   }
+
+  /// A double tap on a page, at this point on the screen: the tapped point stays under the finger.
+  void _toggleZoom(Offset global) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || _controller?.hasClients != true || !_horizontal.hasClients) return;
+    final focal = box.globalToLocal(global);
+    _zoomFrom = _scale;
+    _zoomTo = _scale > 1.01 ? 1 : _doubleTapZoom;
+    _zoomFocal = focal;
+    _zoomAnchor = _unitPoint(focal);
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      _applyScale(_zoomTo, _zoomAnchor, _zoomFocal);
+      _zoomSettled();
+    } else {
+      _zoomAnimation.forward(from: 0);
+    }
+  }
+
+  void _animateZoom() {
+    final t = Curves.easeOutCubic.transform(_zoomAnimation.value);
+    _applyScale(_zoomFrom + (_zoomTo - _zoomFrom) * t, _zoomAnchor, _zoomFocal);
+  }
+
+  void _zoomSettled() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted) return;
+    _scrolled();
+    _reportVisible();
+  });
 
   double _width = 0;
   int _reported = -1;
-  List<int> _visible = const [];
+  int? _center;
+  List<int>? _visible;
   List<double>? _offsets;
 
   /// Height over width of the pages shown so far, from their images.
@@ -229,20 +313,18 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
 
   double _height(int start) => _width / math.max(1, math.min(widget.count, widget.gallery.pages.length - start)) * _ratio(start);
 
+  /// Where each spread starts, with one more entry past the last spread and its gap.
   List<double> get _spreadOffsets {
     if (_offsets case final offsets?) return offsets;
     var offset = 0.0;
-    return _offsets = [0, for (var start = 0; start < widget.gallery.pages.length; start += widget.count) offset += _height(start) + 4];
+    return _offsets = [0, for (var start = 0; start < widget.gallery.pages.length; start += widget.count) offset += _height(start) + _gap];
   }
 
   double _offset(int page) => _spreadOffsets[page ~/ widget.count];
 
-  void _scrolled() {
-    final controller = _controller;
-    if (!mounted || controller == null || !controller.hasClients || !controller.position.hasViewportDimension) return;
+  /// The first spread at or above this offset.
+  int _spreadAt(double top) {
     final offsets = _spreadOffsets;
-    final top = controller.offset;
-    final bottom = top + controller.position.viewportDimension;
     var lower = 0;
     var upper = offsets.length - 1;
     while (lower + 1 < upper) {
@@ -253,20 +335,46 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
         lower = middle;
       }
     }
-    final start = lower * widget.count;
+    return lower;
+  }
+
+  void _scrolled() {
+    final controller = _controller;
+    if (!mounted || controller == null || !controller.hasClients || !controller.position.hasViewportDimension) return;
+    final start = _spreadAt(controller.offset) * widget.count;
     if (start != _reported && start < widget.gallery.pages.length) {
       _reported = start;
       widget.onPageChanged(start);
     }
+  }
+
+  /// Which spreads translation should read: those at least a tenth on screen, once the strip rests,
+  /// so a scroll or zoom in progress does not start and stop translation.
+  void _reportVisible() {
+    final controller = _controller;
+    if (!mounted || controller == null || !controller.hasClients || !controller.position.hasViewportDimension) return;
+    final offsets = _spreadOffsets;
+    final top = controller.offset;
+    final bottom = top + controller.position.viewportDimension;
+    // The page under the middle of the screen: in a spread, the one whose side holds it.
+    final start = _spreadAt((top + bottom) / 2) * widget.count;
+    final pages = math.max(1, math.min(widget.count, widget.gallery.pages.length - start));
+    final left = _horizontal.hasClients ? _horizontal.offset : 0.0;
+    final slot = ((left + _viewport.width / 2) / math.max(1, _width) * pages).floor().clamp(0, pages - 1);
+    final center = start + (widget.rtl ? pages - 1 - slot : slot);
+    if (center != _center && center < widget.gallery.pages.length) {
+      _center = center;
+      widget.onCenterPageChanged?.call(center);
+    }
     final onVisible = widget.onVisibleSpreadsChanged;
     if (onVisible == null) return;
     final visible = <int>[];
-    for (var spread = lower; spread + 1 < offsets.length && offsets[spread] < bottom; spread++) {
-      final end = offsets[spread + 1] - 4;
+    for (var spread = _spreadAt(top); spread + 1 < offsets.length && offsets[spread] < bottom; spread++) {
+      final end = offsets[spread + 1] - _gap;
       final overlap = math.min(end, bottom) - math.max(offsets[spread], top);
       if (overlap >= (end - offsets[spread]) * 0.1) visible.add(spread * widget.count);
     }
-    if (!listEquals(_visible, visible)) {
+    if (_visible == null || !listEquals(_visible, visible)) {
       _visible = visible;
       onVisible(visible);
     }
@@ -288,6 +396,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
 
   @override
   void dispose() {
+    _zoomAnimation.dispose();
     _controller?.dispose();
     _horizontal.dispose();
     super.dispose();
@@ -297,6 +406,10 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
+        if (_viewport != constraints.biggest) {
+          // A new width, such as after rotating, keeps the zoom and its place in the strip.
+          _viewport = constraints.biggest;
+        }
         final width = constraints.maxWidth * _scale;
         if (_width != width) {
           _width = width;
@@ -305,35 +418,35 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
         if (_controller == null) {
           _reported = widget.current;
           _controller = ScrollController(initialScrollOffset: _offset(widget.current))..addListener(_scrolled);
+          WidgetsBinding.instance.addPostFrameCallback((_) => _reportVisible());
         }
         final spreads = (widget.gallery.pages.length + widget.count - 1) ~/ widget.count;
+        final physics = _pinching ? const NeverScrollableScrollPhysics() : null;
         return Listener(
           behavior: HitTestBehavior.translucent,
-          onPointerDown: (event) {
-            _touches[event.pointer] = event.localPosition;
-            if (_touches.length == 2) {
-              _pinchScale = _scale;
-              _pinchSpan = math.max(1, (_touches.values.first - _touches.values.last).distance);
-            }
-          },
-          onPointerMove: _pinch,
-          onPointerUp: _endTouch,
-          onPointerCancel: _endTouch,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            controller: _horizontal,
-            child: SizedBox(
-              width: width,
-              height: constraints.maxHeight,
-              child: NotificationListener<ScrollMetricsNotification>(
-                onNotification: (_) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) => _scrolled());
-                  return false;
-                },
+          onPointerDown: _pointerDown,
+          onPointerMove: _pointerMove,
+          onPointerUp: _pointerUp,
+          onPointerCancel: _pointerUp,
+          child: NotificationListener<ScrollEndNotification>(
+            // A jump made while building (a page chosen outside the list) ends a scroll too;
+            // its report waits for the frame, as it changes the reader's state.
+            onNotification: (_) {
+              if (!_pinching && !_zoomAnimation.isAnimating) WidgetsBinding.instance.addPostFrameCallback((_) => _reportVisible());
+              return false;
+            },
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              controller: _horizontal,
+              physics: _scale > 1.01 ? physics : const NeverScrollableScrollPhysics(),
+              child: SizedBox(
+                width: width,
+                height: constraints.maxHeight,
                 child: ListView.separated(
                   controller: _controller,
+                  physics: physics,
                   itemCount: spreads,
-                  separatorBuilder: (_, _) => const SizedBox(height: 4),
+                  separatorBuilder: (_, _) => SizedBox(height: _gap),
                   itemBuilder: (context, spread) => SizedBox(
                     height: _height(spread * widget.count),
                     child: ReaderSpreadView(
@@ -348,11 +461,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
                       isActive: widget.isActive,
                       onZoomChanged: widget.onZoomChanged,
                       onMeasured: _pageMeasured,
-                      sharedZoom: (point) {
-                        final box = context.findRenderObject() as RenderBox?;
-                        final focal = box?.globalToLocal(point) ?? Offset(constraints.maxWidth / 2, constraints.maxHeight / 2);
-                        _setScale(_scale > 1.01 ? 1 : 2.5, focal);
-                      },
+                      sharedZoom: _toggleZoom,
                     ),
                   ),
                 ),

@@ -110,6 +110,7 @@ abstract final class ReaderPreferenceReset {
     'reader.translationLanguage',
     'reader.translationBackground',
     'reader.translationOpacity',
+    'reader.translationKeepsEffects',
     'reader.versionBanner',
   ];
 
