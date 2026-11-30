@@ -107,7 +107,7 @@ struct RecapPageView: View {
         ZStack(alignment: .bottom) {
             RecapCoverLayout(recap: recap, palette: palette, timeZone: timeZone, note: recap.hasActivity ? recap.editorNote?.text : nil,
                              insets: EdgeInsets(top: safeArea.top + 44, leading: 0, bottom: max(safeArea.bottom, 12) + 30, trailing: 0)) {
-                RecapCoverArt(palette: palette, seed: recap.coverSeed)
+                RecapCoverArt(recap: recap)
                     .scaleEffect(revealed ? 1 : 1.08).animation(.easeOut(duration: 2.4), value: revealed)
             }
             if !recap.hasActivity {
@@ -230,9 +230,9 @@ struct RecapPageView: View {
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.45), lineWidth: 1))
                     }
                 }.rise(0)
-                RecapEyebrow(text: L10n.text(lead.role == .artist ? "Artist of the issue" : lead.role == .series ? "Series of the issue" : "Character of the issue"), color: palette.accent).rise(1)
+                RecapEyebrow(text: L10n.text(lead.role == .channel ? "Channel of the issue" : lead.role == .artist ? "Artist of the issue" : lead.role == .series ? "Series of the issue" : "Character of the issue"), color: palette.accent).rise(1)
                 Text(RecapText.tag(lead.name).capitalized).font(RecapType.display(46 * unit)).lineLimit(2).minimumScaleFactor(0.5).rise(2)
-                Text(L10n.text("%@ works saved %@", lead.count.formatted(), periodWord)).font(.system(size: 17 * unit, weight: .medium)).opacity(0.86).rise(3)
+                Text(lead.role == .channel ? L10n.text("%@ videos %@", lead.count.formatted(), periodWord) : L10n.text("%@ works saved %@", lead.count.formatted(), periodWord)).font(.system(size: 17 * unit, weight: .medium)).opacity(0.86).rise(3)
                 RecapButton(title: L10n.text("See more"), icon: "magnifyingglass", palette: palette) { actions.search(query(lead), source(lead)) }.padding(.top, 6).rise(4).disabled(recap.isSample)
                     .accessibilityIdentifier("recap.person.search")
             }.padding(.horizontal, 24).padding(.bottom, bottom + 6)
@@ -240,7 +240,7 @@ struct RecapPageView: View {
     }
     private func query(_ person: RecapPerson) -> String {
         let name = person.name.replacingOccurrences(of: " ", with: "_")
-        guard recap.mode == .comics else { return name }
+        guard recap.mode == .comics, !recap.isVideo else { return name }
         return person.role.rawValue + ":" + name
     }
     private func source(_ person: RecapPerson) -> String { person.works.first.flatMap(recap.work(_:))?.item.source ?? "" }
@@ -336,12 +336,12 @@ struct RecapPageView: View {
                 .opacity(0.72).scaleEffect(revealed ? 1.08 : 1).animation(.easeOut(duration: 8), value: revealed)
             LinearGradient(stops: [.init(color: palette.ink.opacity(0.55), location: 0), .init(color: palette.ink.opacity(0.15), location: 0.3), .init(color: palette.ink, location: 0.72)], startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 12 * unit) {
-                RecapEyebrow(text: L10n.text("Time with your art"), color: palette.accent).rise(0)
+                RecapEyebrow(text: L10n.text(recap.isVideo ? "Time watching" : "Time with your art"), color: palette.accent).rise(0)
                 Text(RecapText.duration(recap.seconds)).font(RecapType.display(68 * unit)).lineLimit(2).minimumScaleFactor(0.5).rise(1)
-                Text(L10n.text("Time counts only while a work is on screen and you keep moving.")).font(.system(size: 15 * unit, weight: .medium)).opacity(0.8).rise(2)
+                Text(L10n.text(recap.isVideo ? "Counted up to where you left each video." : "Time counts only while a work is on screen and you keep moving.")).font(.system(size: 15 * unit, weight: .medium)).opacity(0.8).rise(2)
                 Rectangle().fill(.white.opacity(0.28)).frame(height: 1).padding(.vertical, 8).rise(3)
                 HStack(alignment: .top, spacing: 34) {
-                    stat(recap.pages, recap.mode == .booru ? "Images viewed" : "Pages read")
+                    if recap.isVideo { stat(recap.opens, "Videos watched") } else { stat(recap.pages, recap.mode == .booru ? "Images viewed" : "Pages read") }
                     if recap.mode == .comics { stat(recap.finished, "Finished") }
                 }.rise(4)
             }.padding(.horizontal, 24).padding(.bottom, bottom + 12)
@@ -462,7 +462,7 @@ struct RecapPageView: View {
                 }
                 Spacer(minLength: 8)
                 RecapCoverLayout(recap: recap, palette: palette, timeZone: timeZone) {
-                    RecapCoverArt(palette: palette, seed: recap.coverSeed)
+                    RecapCoverArt(recap: recap)
                 }.frame(width: 136 * unit, height: 184 * unit).clipShape(RoundedRectangle(cornerRadius: 7)).frame(maxWidth: .infinity)
                     .shadow(color: .black.opacity(0.4), radius: 14, y: 8).accessibilityHidden(true).rise(5)
                 Spacer(minLength: 8)

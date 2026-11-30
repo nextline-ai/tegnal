@@ -45,6 +45,8 @@ struct VideoSmartView: View {
         let request = request
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // Recap, as the other modes' Smart tabs open it.
+                RecapEntryCard(mode: .comics, video: true).padding(.horizontal, 20).padding(.bottom, 20)
                 if picks.isEmpty { gettingStarted.padding(.horizontal, 20).padding(.bottom, 28) }
                 else { steering.padding(.bottom, 24) }
                 heading(request).padding(.horizontal, 20).padding(.bottom, 4)

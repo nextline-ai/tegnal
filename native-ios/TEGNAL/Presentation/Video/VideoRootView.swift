@@ -85,6 +85,7 @@ struct VideoRootView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.scenePhase) private var scenePhase
     @State private var router = VideoRouter.shared
+    @State private var chatOpen = false
     private var playback: VideoPlayback { .shared }
 
     private var source: any VideoProviding {
@@ -112,9 +113,15 @@ struct VideoRootView: View {
                         NavigationLink { VideoSettingsView() } label: {
                             Label { Text(L10n.text("Video Playback")) } icon: { SettingsIconTile(symbol: "play.rectangle.fill", tint: .orange) }
                         }.accessibilityIdentifier("video.settingsLink")
+                        NavigationLink { RecapHomeView(video: true) } label: {
+                            Label { Text(L10n.text("Recap")) } icon: { SettingsIconTile(symbol: "book.pages.fill", tint: .indigo) }
+                        }.accessibilityIdentifier("video.recapLink")
+                        // The chatbots open as their own space over everything, as from image mode's settings.
+                        ChatSettingsEntry(open: $chatOpen)
                     }
                     .appRootHeader("Settings")
                     .videoMiniClearance()
+                    .chatArea(isPresented: $chatOpen, source: BooruClient.shared)
                 },
                 smart: AnyView(NavigationStack(path: $router.smart) { tab("Smart") { VideoSmartView(explore: { selectedTab = .works }) } }))
             if !env.booruSafeMode {

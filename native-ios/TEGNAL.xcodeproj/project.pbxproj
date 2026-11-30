@@ -325,6 +325,7 @@
 		C20991255B4AA837E0340E87 /* TEGNAL/Core/Video/TubeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE6530FA4186F7CDDB68A71D /* TEGNAL/Core/Video/TubeClient.swift */; };
 		AD3EC34FCAF73012A768E341 /* TEGNAL/Core/Video/TubeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/TubeParser.swift */; };
 		0FC1D25B89391F792E341067 /* TEGNAL/Core/Video/VideoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF44DBD35E77C5D0F41F5CAE /* TEGNAL/Core/Video/VideoStore.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoRecap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E4F5A60718293A4B5D /* TEGNAL/Core/Video/VideoRecap.swift */; };
 		F2C3D4E5F60718293A4B5C6D /* TEGNAL/Core/Video/VideoAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D4E5F60718293A4B5C6D7E /* TEGNAL/Core/Video/VideoAccount.swift */; };
 		D0A1B2C3D4E5F60718293A4B /* TEGNAL/Core/Video/VideoDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoDownloads.swift */; };
 		F1CE9D9A86841077886C1C87 /* TEGNAL/Core/Video/VideoThumbnailCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E3B36AFEF810619E0E6206B /* TEGNAL/Core/Video/VideoThumbnailCache.swift */; };
@@ -710,6 +711,7 @@
 		CE6530FA4186F7CDDB68A71D /* TEGNAL/Core/Video/TubeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/TubeClient.swift; sourceTree = SOURCE_ROOT; };
 		05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/TubeParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/TubeParser.swift; sourceTree = SOURCE_ROOT; };
 		DF44DBD35E77C5D0F41F5CAE /* TEGNAL/Core/Video/VideoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoStore.swift; sourceTree = SOURCE_ROOT; };
+		B1C2D3E4F5A60718293A4B5D /* TEGNAL/Core/Video/VideoRecap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoRecap.swift; sourceTree = SOURCE_ROOT; };
 		A3D4E5F60718293A4B5C6D7E /* TEGNAL/Core/Video/VideoAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoAccount.swift; sourceTree = SOURCE_ROOT; };
 		E1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoDownloads.swift; sourceTree = SOURCE_ROOT; };
 		7E3B36AFEF810619E0E6206B /* TEGNAL/Core/Video/VideoThumbnailCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Video/VideoThumbnailCache.swift; sourceTree = SOURCE_ROOT; };
@@ -993,6 +995,7 @@
 				39E5039F93DCABDB22708B9F /* TEGNAL/Core/Video/VideoPlayback.swift */,
 				7E3B36AFEF810619E0E6206B /* TEGNAL/Core/Video/VideoThumbnailCache.swift */,
 				DF44DBD35E77C5D0F41F5CAE /* TEGNAL/Core/Video/VideoStore.swift */,
+				B1C2D3E4F5A60718293A4B5D /* TEGNAL/Core/Video/VideoRecap.swift */,
 				A3D4E5F60718293A4B5C6D7E /* TEGNAL/Core/Video/VideoAccount.swift */,
 				E1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoDownloads.swift */,
 				05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/TubeParser.swift */,
@@ -1530,6 +1533,7 @@
 				D417FD6A5669F708083ADDD9 /* TEGNAL/Core/Video/VideoPlayback.swift in Sources */,
 				F1CE9D9A86841077886C1C87 /* TEGNAL/Core/Video/VideoThumbnailCache.swift in Sources */,
 				0FC1D25B89391F792E341067 /* TEGNAL/Core/Video/VideoStore.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoRecap.swift in Sources */,
 				F2C3D4E5F60718293A4B5C6D /* TEGNAL/Core/Video/VideoAccount.swift in Sources */,
 				D0A1B2C3D4E5F60718293A4B /* TEGNAL/Core/Video/VideoDownloads.swift in Sources */,
 				AD3EC34FCAF73012A768E341 /* TEGNAL/Core/Video/TubeParser.swift in Sources */,

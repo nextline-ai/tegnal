@@ -6,6 +6,7 @@ import '../../../core/support/l10n.dart';
 import '../../../core/taste/recap_shelf.dart';
 import '../../../core/taste/taste_models.dart';
 import '../../../core/taste/taste_recap.dart';
+import '../../../core/video/video_store.dart';
 import '../../design/alert_dialog.dart';
 import '../../design/glass.dart';
 import '../../design/system_colors.dart';
@@ -25,9 +26,12 @@ String _grouped(int value) => '$value'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?
 /// `RecapHomeView`: the magazine rack. The latest issue up front, the current week beside
 /// it, every back issue kept, and the shape of a person's taste across them.
 class RecapHomeView extends StatefulWidget {
-  const RecapHomeView({super.key, required this.taste, required this.mode, this.opening, this.onBack});
+  const RecapHomeView({super.key, required this.taste, required this.mode, this.opening, this.onBack, this.video = false});
   final TasteContext taste;
   final TasteMode mode;
+
+  /// Opens on video mode's issues, built from its own library rather than taste analysis.
+  final bool video;
 
   /// Opens this month's issue as soon as it has loaded, for the arrival banner.
   final DateTime? opening;
@@ -38,22 +42,36 @@ class RecapHomeView extends StatefulWidget {
 }
 
 class _RecapHomeViewState extends State<RecapHomeView> {
-  late TasteMode _mode = widget.mode;
+  /// Images, comics or videos: each mode keeps its own run of issues.
+  late AppMode _kind = widget.video ? AppMode.video : (widget.mode == TasteMode.booru ? AppMode.booru : AppMode.manga);
+  TasteMode get _mode => _kind == AppMode.booru ? TasteMode.booru : TasteMode.comics;
+  bool get _video => _kind == AppMode.video;
   late RecapShelf _shelf = RecapShelf(controller: _taste.controller, mode: _mode);
   late final _artwork = RecapArtwork(_taste);
-  late final _preview = AppState(mode: _mode == TasteMode.booru ? AppMode.booru : AppMode.manga);
+  late final _preview = AppState(mode: _kind);
   bool _openedArrival = false;
   int _generation = 0;
 
   TasteContext get _taste => widget.taste;
   bool get _private => _taste.booru.safeMode;
-  String get _requestKey => '${_mode.name}:${_taste.controller.control.analysisKey(_mode)}:${_taste.booru.store.revision}';
+  String get _requestKey {
+    if (_video) {
+      final store = VideoStore.shared;
+      return 'video:${store.selectedSiteID}:${store.allSaved.length}:${store.allHistory.firstOrNull?.watchedAt ?? 0}:${store.allSaved.firstOrNull?.savedAt ?? 0}';
+    }
+    return '${_mode.name}:${_taste.controller.control.analysisKey(_mode)}:${_taste.booru.store.revision}';
+  }
+
+  /// Video mode joins the switch once a video website is connected.
+  List<AppMode> get _switchModes =>
+      VideoStore.shared.sites.isEmpty && !_video ? const [AppMode.manga, AppMode.booru] : const [AppMode.manga, AppMode.booru, AppMode.video];
 
   @override
   void initState() {
     super.initState();
     _shelf.addListener(_changed);
     _taste.controller.addListener(_reload);
+    VideoStore.shared.addListener(_reload);
     _preview.addListener(_modeChanged);
     _load();
   }
@@ -62,6 +80,7 @@ class _RecapHomeViewState extends State<RecapHomeView> {
   void dispose() {
     _shelf.removeListener(_changed);
     _taste.controller.removeListener(_reload);
+    VideoStore.shared.removeListener(_reload);
     _preview.removeListener(_modeChanged);
     super.dispose();
   }
@@ -77,12 +96,12 @@ class _RecapHomeViewState extends State<RecapHomeView> {
 
   /// The mode switch previews the other library's recap without leaving this screen.
   void _modeChanged() {
-    final mode = _preview.mode == AppMode.booru ? TasteMode.booru : TasteMode.comics;
-    if (mode == _mode) return;
+    final kind = _preview.mode;
+    if (kind == _kind) return;
     _shelf.removeListener(_changed);
     setState(() {
-      _mode = mode;
-      _shelf = RecapShelf(controller: _taste.controller, mode: mode)..addListener(_changed);
+      _kind = kind;
+      _shelf = RecapShelf(controller: _taste.controller, mode: _mode)..addListener(_changed);
     });
     _load();
   }
@@ -90,7 +109,11 @@ class _RecapHomeViewState extends State<RecapHomeView> {
   Future<void> _load() async {
     final generation = ++_generation;
     final shelf = _shelf;
-    shelf.load(key: _requestKey);
+    if (_video) {
+      shelf.loadVideo(key: _requestKey);
+    } else {
+      shelf.load(key: _requestKey);
+    }
     if (!mounted || generation != _generation) return;
     final opening = widget.opening;
     if (!_openedArrival && opening != null) {
@@ -115,7 +138,7 @@ class _RecapHomeViewState extends State<RecapHomeView> {
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top + rootBarHeight;
     final Widget body;
-    if (!_taste.controller.control.enabled) {
+    if (!_video && !_taste.controller.control.enabled) {
       body = _message(
         CupertinoIcons.pause_circle,
         L10n.text('Taste analysis is paused on your devices.'),
@@ -151,7 +174,7 @@ class _RecapHomeViewState extends State<RecapHomeView> {
                       if (!_private)
                         Align(
                           alignment: Alignment.topCenter,
-                          child: AppModeSwitch(state: _preview, modes: const [AppMode.manga, AppMode.booru], preview: true),
+                          child: AppModeSwitch(state: _preview, modes: _switchModes, preview: true),
                         ),
                     ],
                   ),
@@ -404,7 +427,7 @@ class _RecapHomeViewState extends State<RecapHomeView> {
               children: [
                 fact(_grouped(recap.saves), 'Saved'),
                 const SizedBox(width: 22),
-                fact(_grouped(recap.opens), 'Opened'),
+                fact(_grouped(recap.opens), recap.isVideo ? 'Watched' : 'Opened'),
                 if (recap.seconds >= 60) ...[const SizedBox(width: 22), fact(RecapText.duration(recap.seconds), 'Viewing time')],
               ],
             ),
@@ -590,7 +613,7 @@ class _RecapHomeViewState extends State<RecapHomeView> {
 
   static String _signature(TasteRecap recap) {
     final tag = recap.signature ?? recap.tags.firstOrNull;
-    return tag == null ? '—' : RecapText.tag(tag.name);
+    return tag == null ? recap.people.firstOrNull?.name ?? '—' : RecapText.tag(tag.name);
   }
 
   Widget _privacy() {
@@ -612,25 +635,27 @@ class _RecapHomeViewState extends State<RecapHomeView> {
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        GestureDetector(
-          onTap: () => Navigator.of(context).push(
-            CupertinoPageRoute<void>(
-              builder: (_) => TasteReportsView(taste: _taste, mode: _mode, period: TastePeriod.week),
+        if (!_video) ...[
+          const SizedBox(height: 10),
+          GestureDetector(
+            onTap: () => Navigator.of(context).push(
+              CupertinoPageRoute<void>(
+                builder: (_) => TasteReportsView(taste: _taste, mode: _mode, period: TastePeriod.week),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(CupertinoIcons.chart_bar, size: 14, color: accent),
+                const SizedBox(width: 6),
+                Text(
+                  L10n.text('Weekly statistics'),
+                  style: TegnalType.style(13, weight: FontWeight.w500, color: accent),
+                ),
+              ],
             ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(CupertinoIcons.chart_bar, size: 14, color: accent),
-              const SizedBox(width: 6),
-              Text(
-                L10n.text('Weekly statistics'),
-                style: TegnalType.style(13, weight: FontWeight.w500, color: accent),
-              ),
-            ],
-          ),
-        ),
+        ],
       ],
     );
   }
@@ -658,9 +683,12 @@ class _BackButton extends StatelessWidget {
 
 /// `RecapEntryCard`: the Smart tab's way in, the latest cover on a single quiet row.
 class RecapEntryCard extends StatefulWidget {
-  const RecapEntryCard({super.key, required this.taste, required this.mode});
+  const RecapEntryCard({super.key, required this.taste, required this.mode, this.video = false});
   final TasteContext taste;
   final TasteMode mode;
+
+  /// Video mode's Smart tab: its issues come from its own library.
+  final bool video;
 
   @override
   State<RecapEntryCard> createState() => _RecapEntryCardState();
@@ -669,20 +697,23 @@ class RecapEntryCard extends StatefulWidget {
 class _RecapEntryCardState extends State<RecapEntryCard> {
   late RecapShelf _shelf = RecapShelf(controller: widget.taste.controller, mode: widget.mode);
   int _revision = -1;
+  String _videoKey = '';
 
   @override
   void initState() {
     super.initState();
     widget.taste.controller.addListener(_load);
+    VideoStore.shared.addListener(_load);
     _load();
   }
 
   @override
   void didUpdateWidget(RecapEntryCard old) {
     super.didUpdateWidget(old);
-    if (old.mode != widget.mode) {
+    if (old.mode != widget.mode || old.video != widget.video) {
       _shelf = RecapShelf(controller: widget.taste.controller, mode: widget.mode);
       _revision = -1;
+      _videoKey = '';
       _load();
     }
   }
@@ -690,10 +721,20 @@ class _RecapEntryCardState extends State<RecapEntryCard> {
   @override
   void dispose() {
     widget.taste.controller.removeListener(_load);
+    VideoStore.shared.removeListener(_load);
     super.dispose();
   }
 
   void _load() {
+    if (widget.video) {
+      final store = VideoStore.shared;
+      final key = 'video:${store.allSaved.length}:${store.allHistory.length}';
+      if (key == _videoKey) return;
+      _videoKey = key;
+      _shelf.loadVideo(key: 'video');
+      if (mounted) setState(() {});
+      return;
+    }
     final revision = widget.taste.controller.revision;
     if (revision == _revision) return;
     _revision = revision;
@@ -711,7 +752,7 @@ class _RecapEntryCardState extends State<RecapEntryCard> {
       child: RecapPressable(
         onTap: () => Navigator.of(context).push(
           CupertinoPageRoute<void>(
-            builder: (context) => RecapHomeView(taste: widget.taste, mode: widget.mode, onBack: () => Navigator.of(context).pop()),
+            builder: (context) => RecapHomeView(taste: widget.taste, mode: widget.mode, video: widget.video, onBack: () => Navigator.of(context).pop()),
           ),
         ),
         child: Container(
@@ -727,9 +768,7 @@ class _RecapEntryCardState extends State<RecapEntryCard> {
                 height: 48,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(5),
-                  child: recap == null
-                      ? ColoredBox(color: SystemColors.indigo.resolveFrom(context).withValues(alpha: 0.14))
-                      : RecapCoverArt(palette: _shelf.palette(recap), seed: recap.coverSeed),
+                  child: recap == null ? ColoredBox(color: SystemColors.indigo.resolveFrom(context).withValues(alpha: 0.14)) : RecapCoverArt.of(recap),
                 ),
               ),
               const SizedBox(width: 12),

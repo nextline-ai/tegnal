@@ -2279,11 +2279,11 @@
 "Turn Music Off" = "Turn Music Off";
 "Keep Pulling to Return" = "Keep Pulling to Return";
 "Release to Return" = "Release to Return";
-"Pull down from the top to return to the start" = "Pull down from the top to return to the start";
-"Back to the Start" = "Back to the Start";
+"Pull down from the top to return to the start" = "Pull down from the top to return home";
+"Back to the Start" = "Back to Home";
 "Open in Viewing Mode" = "Open in Viewing Mode";
 "Turning this on takes the app straight on from its opening scene into viewing mode, without waiting for a swipe." = "Turning this on takes the app straight on from its opening scene into viewing mode, without waiting for a swipe.";
-"Swipe up from the bottom bar to return to the start" = "Swipe up from the bottom bar to return to the start";
+"Swipe up from the bottom bar to return to the start" = "Swipe up from the bottom bar to return home";
 "Other Image Viewer" = "Other Image Viewer";
 "Other Comics Viewer" = "Other Comics Viewer";
 "Import from Another Image Viewer" = "Import from Another Image Viewer";
@@ -3394,8 +3394,8 @@
 "Open the AI Lab’s ${place}" = "Open the AI Lab’s ${place}";
 "Look up ${entry} in the cheat sheet" = "Look up ${entry} in the cheat sheet";
 "Home Screen" = "Home Screen";
-"home.wayBack.viewing.button" = "To return to the start, choose Back to the Start in Settings or on the mode switch.";
-"home.wayBack.learning.button" = "To return to the start, choose Back to the Start at the top of the screen.";
+"home.wayBack.viewing.button" = "To return home, choose Back to Home in Settings or on the mode switch.";
+"home.wayBack.learning.button" = "To return home, choose Back to Home at the top of the screen.";
 "Last Page" = "Last Page";
 "Page %@ of %@" = "Page %1$@ of %2$@";
 "video.expand" = "Open Player";
@@ -3424,3 +3424,9 @@
 "What Translate in the quick menu starts. AI Translation stays on while you turn pages: Apple Intelligence reads each page’s balloons on this device and writes the translation over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them." = "What Translate in the quick menu starts. AI Translation stays on while you turn pages: Apple Intelligence reads each page’s balloons on this device and writes the translation over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them.";
 "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there." = "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.";
 "AI or standard translation" = "AI or standard translation";
+"Watched" = "Watched";
+"Channel of the issue" = "Channel of the issue";
+"%@ videos %@" = "%1$@ videos %2$@";
+"Time watching" = "Time watching";
+"Counted up to where you left each video." = "Counted up to where you left each video.";
+"Videos watched" = "Videos watched";

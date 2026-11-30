@@ -444,6 +444,25 @@ final class BooruUITests: XCTestCase {
         capture(app, "Recap saved works")
     }
 
+    func testRecapStoryTurnsPagesBySwiping() {
+        let app = launch(extra: ["--taste-recap-demo", "--recap-manual"])
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Smart")).firstMatch.tap()
+        XCTAssertTrue(element(app, "recap.entry").waitForExistence(timeout: 20))
+        element(app, "recap.entry").tap()
+        XCTAssertTrue(element(app, "recap.latest").waitForExistence(timeout: 20))
+        element(app, "recap.latest").tap()
+        let story = element(app, "recap.story")
+        XCTAssertTrue(element(app, "recap.page.cover").waitForExistence(timeout: 10))
+        story.swipeLeft()
+        XCTAssertTrue(element(app, "recap.page.numbers").waitForExistence(timeout: 5), "a swipe to the left turns to the next page")
+        XCTAssertTrue(element(app, "recap.page.cover").waitForNonExistence(timeout: 5))
+        story.swipeRight()
+        XCTAssertTrue(element(app, "recap.page.cover").waitForExistence(timeout: 5), "a swipe to the right goes back")
+        story.swipeRight()
+        XCTAssertTrue(element(app, "recap.page.cover").exists, "the first page stays put")
+        capture(app, "Recap after swiping back")
+    }
+
     func testLegacySoloExclusionFiltersActualSoleTagInComicRecommendations() {
         let app = launch(extra: ["--taste-ui-rich", "--taste-sole-exclusion-test", "-manga.showInformationBeforeReading", "YES"])
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Smart")).firstMatch.tap()
