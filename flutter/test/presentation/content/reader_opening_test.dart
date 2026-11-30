@@ -117,6 +117,14 @@ void main() {
     await second.up();
     await settle(tester);
     expect(tester.getSize(list).width, greaterThan(width));
+    // The place first between the fingers stays between them: the pinch doubled the span and its
+    // middle moved 20 points right.
+    final scrollables = tester.stateList<ScrollableState>(find.byType(Scrollable)).toList();
+    final horizontal = scrollables.firstWhere((state) => state.position.axis == Axis.horizontal).position;
+    final vertical = scrollables.firstWhere((state) => state.position.axis == Axis.vertical).position;
+    expect(tester.getSize(list).width, closeTo(width * 2, 1));
+    expect(horizontal.pixels, closeTo(center.dx - 20, 1));
+    expect(vertical.pixels, closeTo(center.dy, 1));
   });
 
   testWidgets('a page chosen in previews opens there in continuous scroll', (tester) async {

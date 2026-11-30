@@ -52,6 +52,66 @@ class TranslatedRegion {
     leaveEffectOriginal: leaveEffectOriginal,
   );
 
+  /// Lettering of one to three letters (`ImprovedReaderOCR.isShortLettering`).
+  static bool isShortLettering(String text) {
+    final letters = RegExp(r'\p{L}', unicode: true).allMatches(text).length;
+    return letters >= 1 && letters <= 3;
+  }
+
+  /// Readings close enough to touch are one balloon (`ImprovedReaderOCR.mergingNearby`): their
+  /// text is translated as one line and drawn under one label, so two labels never overlap. The
+  /// regions are in reading order.
+  static List<TranslatedRegion> mergingNearby(List<TranslatedRegion> regions) {
+    Rect box(TranslatedRegion region) => region.placement ?? Rect.fromLTWH(region.left, region.top, region.width, region.height);
+    bool touches(Rect a, Rect b) {
+      // A gap of about a third of the smaller box's short side, never more than 2% of the page.
+      final gap = math.min(0.02, 0.35 * math.min(a.shortestSide, b.shortestSide));
+      return a.inflate(gap).overlaps(b);
+    }
+
+    final groups = <List<TranslatedRegion>>[];
+    for (final region in regions) {
+      final joined = [for (final (index, group) in groups.indexed) if (group.any((member) => touches(box(member), box(region)))) index];
+      if (joined.isEmpty) {
+        groups.add([region]);
+        continue;
+      }
+      for (final index in joined.skip(1).toList().reversed) {
+        groups[joined.first].addAll(groups.removeAt(index));
+      }
+      groups[joined.first].add(region);
+    }
+    final cjk = RegExp(r'[\u3040-\u30FF\u4E00-\u9FFF]');
+    final hangul = RegExp(r'[\uAC00-\uD7A3]');
+    return [
+      for (final members in groups)
+        if (members.length == 1)
+          members.single
+        else
+          () {
+            final sources = [for (final member in members) member.source ?? member.text];
+            final separator = sources.every((text) => cjk.hasMatch(text) && !hangul.hasMatch(text)) ? '' : ' ';
+            final bounds = members.map((member) => Rect.fromLTWH(member.left, member.top, member.width, member.height)).reduce((a, b) => a.expandToInclude(b));
+            final erases = [for (final member in members) ?member.erase];
+            return TranslatedRegion(
+              // Each side joined the way its own script writes: Japanese and Chinese without spaces.
+              text: members.map((member) => member.text).join(members.every((m) => cjk.hasMatch(m.text) && !hangul.hasMatch(m.text)) ? '' : ' '),
+              source: sources.join(separator),
+              left: bounds.left,
+              top: bounds.top,
+              width: bounds.width,
+              height: bounds.height,
+              vertical: members.any((member) => member.vertical),
+              lines: members.fold(0, (sum, member) => sum + member.lines),
+              placement: members.map(box).reduce((a, b) => a.expandToInclude(b)),
+              erase: erases.isEmpty ? null : erases.reduce((a, b) => a.expandToInclude(b)),
+              background: members.map((member) => member.background).nonNulls.firstOrNull,
+              leaveEffectOriginal: members.every((member) => member.leaveEffectOriginal),
+            );
+          }(),
+    ];
+  }
+
   static List<TranslatedRegion> replacing(List<TranslatedRegion> previous, List<TranslatedRegion> regions, Rect area) {
     final cropped = [
       for (final r in regions)
@@ -202,7 +262,14 @@ abstract final class ImageTranslation {
   /// The quick translation: the page is read and translated on the device at once. [language] is
   /// the work's language tag when known, such as `japanese`: only its recognizer reads the page,
   /// and a work already in the target language is left as drawn.
-  static Future<List<TranslatedRegion>> translate(Uint8List image, String target, {String? language, bool improved = false, bool rtl = false}) async {
+  static Future<List<TranslatedRegion>> translate(
+    Uint8List image,
+    String target, {
+    String? language,
+    bool improved = false,
+    bool rtl = false,
+    bool keepEffects = true,
+  }) async {
     final folder = Directory('${(await getApplicationCacheDirectory()).path}/translation');
     await folder.create(recursive: true);
     // Each request its own file, so two pages read at once never trade images.
@@ -215,6 +282,7 @@ abstract final class ImageTranslation {
         if (language != null && language.isNotEmpty) 'language': language,
         if (improved) 'improved': true,
         if (rtl) 'rtl': true,
+        'keepEffects': keepEffects,
       });
       return [
         for (final item in (result?['regions'] as List?) ?? const [])
@@ -260,16 +328,41 @@ abstract final class ImageTranslation {
   static final _nestedReplyId = RegExp(r'^[0-9０-９]+(?:[)）：:]|[.．]\s)');
   static const _replyErrors = {'[오류]', '[error]', '[エラー]', '[실패]'};
 
-  static String? _cleanReply(String raw) {
+  /// Notes the model adds around a line instead of translating it: [[윙크]], [웃음], 【한숨】, *윙크*,
+  /// (웃음). Each kind is removed unless the original line uses that bracket itself.
+  static final _annotations = <(String, RegExp)>[
+    ('[', RegExp(r'\[\s*\[[^\]]*\]\s*\]|\[[^\]]*\]')),
+    ('［', RegExp(r'［\s*［[^］]*］\s*］|［[^］]*］')),
+    ('【', RegExp(r'【[^】]*】')),
+    ('〔', RegExp(r'〔[^〕]*〕')),
+    ('<', RegExp(r'<[^>]*>')),
+    ('*', RegExp(r'\*+[^*]+\*+')),
+    ('(', RegExp(r'\([^)]*\)')),
+    ('（', RegExp(r'（[^）]*）')),
+  ];
+  static final _skipWord = RegExp(r'''^[\s\[\]［］()（）*「」"'.。:：-]*SKIP[\s\[\]［］()（）*「」"'.。:：-]*$''', caseSensitive: false);
+  static final _letter = RegExp(r'\p{L}', unicode: true);
+
+  /// The translation itself, or "" when the model skipped the line or wrote only a note about it
+  /// (`ReaderImprovedTranslation.cleaned`); null when the reply is not a translation at all.
+  static String? cleanReply(String raw, {String source = ''}) {
     var text = raw.trim();
     final marker = _replyMetadata.firstMatch(text);
     if (marker != null) {
       text = text.substring(0, marker.start).trimRight();
       if (text.isEmpty) return null;
     }
-    text = text.replaceAll(RegExp(r'(?:\[\s*\[\s*SKIP\s*\]\s*\]|［\s*［\s*SKIP\s*］\s*］)', caseSensitive: false), '').trim();
     if (text.startsWith('**') && text.endsWith('**') && text.length >= 4) text = text.substring(2, text.length - 2).trim();
-    return _replyErrors.contains(text.toLowerCase()) || _nestedReplyId.hasMatch(text) ? null : text;
+    if (_replyErrors.contains(text.toLowerCase()) || _nestedReplyId.hasMatch(text)) return null;
+    if (_skipWord.hasMatch(text)) return '';
+    final hadLetters = _letter.hasMatch(text);
+    for (final (open, pattern) in _annotations) {
+      if (!source.contains(open)) text = text.replaceAll(pattern, ' ');
+    }
+    text = text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    // Only a note was left, such as [[윙크]]: nothing to show over the art.
+    if (hadLetters && !_letter.hasMatch(text)) return '';
+    return text;
   }
 
   static Future<({Map<int, String> balloons, List<(String, String)> terms})?> improve(
@@ -298,9 +391,9 @@ abstract final class ImageTranslation {
           balloons.remove(id);
           continue;
         }
-        final text = _cleanReply(item['text'] as String);
+        final text = cleanReply(item['text'] as String, source: lines[id]);
         if (text == null) continue;
-        if (text.isEmpty || text.toUpperCase() == '[[SKIP]]') {
+        if (text.isEmpty) {
           balloons[id] = '';
           continue;
         }
@@ -619,6 +712,10 @@ class TranslationStyle {
 
   static const backgroundKey = 'reader.translationBackground';
   static const opacityKey = 'reader.translationOpacity';
+
+  /// Sound effects stay as drawn instead of being translated (on by default).
+  static const effectsKey = 'reader.translationKeepsEffects';
+  static bool keepsEffects(Preferences preferences) => preferences.boolean(effectsKey) ?? true;
   static const minimumOpacity = 0.3;
 
   factory TranslationStyle.stored(Preferences preferences) => TranslationStyle(

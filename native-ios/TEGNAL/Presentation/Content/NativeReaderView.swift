@@ -29,6 +29,8 @@ struct NativeReaderView: View {
     /// Translation mode, kept while pages turn.
     @State private var translation = ReaderTranslationSession()
     @State private var visibleTranslationSpreads: [Int] = []
+    /// In Continuous Scroll, the page at the middle of the screen: the one Retry Translation reads.
+    @State private var centerPage: Int?
     @State private var zoomed = false
     @State private var zoomedPages: Set<Int> = []
     @State private var exiting = false
@@ -314,7 +316,7 @@ struct NativeReaderView: View {
         .onChange(of: translation.message) { _, message in if let message { toast = message; translation.message = nil } }
         .overlay(alignment: .top) {
             if translation.isOn, !menuVisible, sheet == nil, let gallery, gallery.pages.indices.contains(currentPage) {
-                ReaderTranslationRetry(working: isTranslatingCurrentPage) { followTranslation(retryCurrent: true) }
+                ReaderTranslationRetry(working: isTranslatingRetryPage) { followTranslation(retryCurrent: true) }
                     .padding(.top, 8)
             }
         }
@@ -360,7 +362,7 @@ struct NativeReaderView: View {
     @ViewBuilder private func reader(_ gallery: NativeGallery) -> some View {
         if mode == ReaderMode.continuous.rawValue {
             ReaderContinuousView(gallery: gallery, images: images, current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), rtl: rtl, viewport: viewportChanged, isActive: readerActive,
-                                 translationVisibility: { visibleTranslationSpreads = $0 })
+                                 translationVisibility: { visibleTranslationSpreads = $0 }, centerPage: { centerPage = $0 })
                 .id("\(gallery.id):continuous:\(pagesPerSpread)")
         } else {
             ReaderPager(gallery: gallery, images: images, vertical: mode == ReaderMode.vertical.rawValue, rtl: rtl,
@@ -484,7 +486,7 @@ struct NativeReaderView: View {
     private func viewportChanged(_ index: Int, rect: CGRect, scale: CGFloat) {
         if scale > 1.01 { zoomedPages.insert(index) } else { zoomedPages.remove(index) }
         zoomed = !zoomedPages.isEmpty
-        if rect.width > 0.01, rect.height > 0.01, (scale > 1.01 || mode == ReaderMode.continuous.rawValue) {
+        if rect.width > 0.01, rect.height > 0.01, scale > 1.01 {
             if viewports[index] != rect { viewports[index] = rect }
         } else { viewports.removeValue(forKey: index) }
 
@@ -606,23 +608,32 @@ struct NativeReaderView: View {
     private func translateCurrentPage() {
         translationRequest = ReaderTranslationRequest(index: currentPage, rect: viewports[currentPage] ?? CGRect(x: 0, y: 0, width: 1, height: 1))
     }
-    private var isTranslatingCurrentPage: Bool {
-        guard let gallery, gallery.pages.indices.contains(currentPage) else { return false }
-        return translation.isWorking(on: gallery.pages[currentPage].hash)
+    /// The page Retry Translation reads: in Continuous Scroll the one at the middle of the screen,
+    /// not the one whose top edge is still showing.
+    private var retryPage: Int {
+        guard mode == ReaderMode.continuous.rawValue, let centerPage, let gallery, gallery.pages.indices.contains(centerPage) else { return currentPage }
+        return centerPage
+    }
+    private var isTranslatingRetryPage: Bool {
+        guard let gallery, gallery.pages.indices.contains(retryPage) else { return false }
+        return translation.isWorking(on: gallery.pages[retryPage].hash)
     }
 
     private var continuousTranslationSchedule: [Int]? {
+        // The strip reports what is on screen only once it rests, so a scroll or zoom in progress
+        // does not start, stop and restart translation.
         guard translation.isOn, mode == ReaderMode.continuous.rawValue else { return nil }
-        return [currentPage] + visibleTranslationSpreads
+        return visibleTranslationSpreads
     }
 
     private func followTranslation(retryCurrent: Bool = false) {
         guard translation.isOn, let gallery else { return }
         let scrolling = mode == ReaderMode.continuous.rawValue
-        translation.follow(gallery: gallery, index: currentPage, count: ReaderLayout.count(pagesPerSpread),
+        let page = retryCurrent ? retryPage : currentPage
+        translation.follow(gallery: gallery, index: page, count: ReaderLayout.count(pagesPerSpread),
                            images: images, rightToLeft: rtl, retryCurrent: retryCurrent,
                            visibleSpreads: scrolling ? visibleTranslationSpreads : [], prepareNext: scrolling,
-                           retryArea: retryCurrent ? viewports[currentPage] : nil)
+                           retryArea: retryCurrent ? viewports[page] : nil)
     }
     private func resolveOpening(continuing: Bool) {
         let resolved = opening.resolved(continuing: continuing)

@@ -1,6 +1,7 @@
 // Translation mode from native-ios/TEGNAL/Presentation/Content/ReaderPageTranslation.swift: the
 // visible spread first, then the next, with replies tied to the current page.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -25,6 +26,7 @@ void main() {
   late String aiStatus;
 
   setUp(() {
+    ReaderTranslationCache.shared.clear();
     cache = Directory.systemTemp.createTempSync('reader-translation');
     calls = [];
     refines = [];
@@ -143,7 +145,7 @@ void main() {
     expect(regions.map((region) => region.text), ['유우카, 가요!', '기본 번역']);
     expect(regions.first.background, const Color(0xffffefb0));
     expect(regions.first.erase, const Rect.fromLTWH(0.1, 0.1, 0.3, 0.1));
-    expect(refines.first['lines'], ['ユウカ、行こう', '次の電車', 'スリッ', 'ポン', 'ギュッ']);
+    expect(refines.first['lines'], ['ユウカ、行こう', '次の電車'], reason: 'Effects and lines of one to three letters never reach the model');
     expect(calls.first['improved'], true);
     expect(calls.first['rtl'], true);
     expect(refines[1]['terms'], [
@@ -169,6 +171,102 @@ void main() {
     expect(session.balloons(gallery.pages[1].hash)?.single.text, 'AI 1');
     expect(session.balloons(gallery.pages[2].hash)?.single.text, 'AI 2');
     expect(session.balloons(gallery.pages[0].hash)?.single.text, 'AI 3');
+  });
+
+  test('a neighbouring page being read is finished, not dropped, and kept for the next reader', () async {
+    final gate = Completer<void>();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(translation, (call) async {
+      if (call.method == 'aiStatus') return AITranslationModel.available;
+      if (call.method == 'refine') return null;
+      calls.add(call.arguments as Map<Object?, Object?>);
+      if (calls.length == 1) await gate.future;
+      return {
+        'regions': [
+          {'text': '번역 ${calls.length}', 'source': 'line', 'left': 0.1, 'top': 0.1, 'width': 0.3, 'height': 0.1},
+        ],
+      };
+    });
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences())..toggle();
+    session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0], continuous: true);
+    for (var i = 0; i < 200 && calls.isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    session.follow(gallery, index: 1, count: 1, images: images, visibleSpreads: const [1], continuous: true);
+    gate.complete();
+    await settle(session);
+    expect(session.balloons(gallery.pages[0].hash), isNotEmpty, reason: 'The page in progress was finished');
+    expect(session.balloons(gallery.pages[1].hash), isNotEmpty);
+    final read = calls.length;
+
+    final reopened = ReaderTranslationSession(MemoryPreferences())..toggle();
+    reopened.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0], continuous: true);
+    expect(reopened.balloons(gallery.pages[0].hash), isNotEmpty, reason: 'A translated page shows at once in a new reader');
+    await settle(reopened);
+    expect(calls.length, read, reason: 'Nothing is read again');
+  });
+
+  test('notes the model adds, such as [[윙크]], are removed and a note alone shows nothing', () {
+    String? clean(String reply, [String source = 'ねえ']) => ImageTranslation.cleanReply(reply, source: source);
+    expect(clean('[[윙크]]'), '');
+    expect(clean('*윙크*'), '');
+    expect(clean('(웃음)'), '');
+    expect(clean('SKIP'), '');
+    expect(clean('[[skip]]'), '');
+    expect(clean('[[윙크]] 있잖아'), '있잖아');
+    expect(clean('있잖아 (웃음)'), '있잖아');
+    expect(clean('【한숨】 정말이지…'), '정말이지…');
+    expect(clean('그건 （비밀）이야', 'それは（秘密）だよ'), '그건 （비밀）이야', reason: 'A bracket the original uses stays');
+    expect(clean('[오류]'), isNull);
+  });
+
+  test('readings close enough to touch become one balloon; distant ones stay apart', () {
+    const first = TranslatedRegion(text: '오늘은', source: '今日は', left: 0.40, top: 0.15, width: 0.05, height: 0.15, vertical: true);
+    const second = TranslatedRegion(text: '날씨가 좋네', source: 'いい天気', left: 0.35, top: 0.15, width: 0.045, height: 0.15, vertical: true);
+    const apart = TranslatedRegion(text: '내일 봐', source: 'また明日', left: 0.10, top: 0.65, width: 0.05, height: 0.15, vertical: true);
+    final merged = TranslatedRegion.mergingNearby([first, second, apart]);
+    expect(merged.map((region) => region.source), ['今日はいい天気', 'また明日']);
+    expect(merged.first.text, '오늘은 날씨가 좋네');
+    final label = merged.first.placement!;
+    expect([label.left, label.top, label.right, label.bottom], [closeTo(0.35, 1e-9), closeTo(0.15, 1e-9), closeTo(0.45, 1e-9), closeTo(0.30, 1e-9)]);
+    expect(identical(merged.last, apart), isTrue);
+    expect(TranslatedRegion.isShortLettering('え？'), isTrue);
+    expect(TranslatedRegion.isShortLettering('なんですって'), isFalse);
+  });
+
+  test('sound effects are kept from the model and left as drawn', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(translation, (call) async {
+      if (call.method == 'aiStatus') return AITranslationModel.available;
+      final arguments = call.arguments as Map<Object?, Object?>;
+      if (call.method == 'refine') {
+        refines.add(arguments);
+        return {
+          'balloons': [
+            {'id': 1, 'text': '안녕하세요'},
+          ],
+        };
+      }
+      calls.add(arguments);
+      return {
+        'regions': [
+          {'text': '쾅', 'source': 'ドン', 'left': 0.1, 'top': 0.1, 'width': 0.1, 'height': 0.1, 'leaveEffectOriginal': true},
+          {'text': '안녕', 'source': 'こんにちは', 'left': 0.5, 'top': 0.5, 'width': 0.3, 'height': 0.1},
+        ],
+      };
+    });
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences())..toggle();
+    session.followJobs([(index: 0, key: 'page', load: () => images.data(gallery.pages[0], galleryID: gallery.id))]);
+    await settle(session);
+    expect(calls.single['keepEffects'], isTrue);
+    expect(refines.single['lines'], ['こんにちは'], reason: 'The effect never reaches the model');
+    expect(session.balloons('page')?.map((region) => region.text), ['안녕하세요']);
   });
 
   test('a viewport translation projects its text and background to page coordinates', () {

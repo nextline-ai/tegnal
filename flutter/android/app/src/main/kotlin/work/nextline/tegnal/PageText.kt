@@ -61,6 +61,9 @@ object PageText {
         "쓱", "슥", "꾹", "쿵", "쾅", "탁", "철컥", "두근", "두근두근",
     )
 
+    /** Lettering of one to three letters: outside a balloon, nearly always a hand-drawn effect. */
+    fun shortLettering(piece: Piece): Boolean = piece.text.count(Char::isLetter) in 1..3
+
     fun familiarEffect(piece: Piece): Boolean {
         val text = java.text.Normalizer.normalize(piece.text, java.text.Normalizer.Form.NFKC)
             .lowercase(java.util.Locale.ROOT).filter(Char::isLetter).map { if (it in 'ァ'..'ヶ') it - 0x60 else it }
