@@ -51,6 +51,25 @@ object PageText {
     /** Whether a piece reads in vertical columns, as Japanese and Chinese balloons often do. */
     fun columns(piece: Piece) = piece.vertical
 
+    private val effects = setOf(
+        "すり", "すりっ", "するっ", "するする", "ぎゅ", "ぎゅっ", "きゅっ", "ぎゅう",
+        "ぽ", "ぽん", "ぽんっ", "とん", "とんっ", "どき", "どきっ", "どきどき",
+        "ずばっ", "ずどっ", "ずっどっ", "すりん", "ぎゅっく", "煮っぽ",
+        "ばた", "ばたっ", "ばたばた", "どん", "どんっ", "ばっ", "ぱっ", "ざっ",
+        "しゅる", "しゅるる", "しゅるるっ", "ぺたっ", "ぱたっ",
+        "bang", "thud", "wham", "click", "clack", "swoosh", "whoosh", "rustle",
+        "쓱", "슥", "꾹", "쿵", "쾅", "탁", "철컥", "두근", "두근두근",
+    )
+
+    fun familiarEffect(piece: Piece): Boolean {
+        val text = java.text.Normalizer.normalize(piece.text, java.text.Normalizer.Form.NFKC)
+            .lowercase(java.util.Locale.ROOT).filter(Char::isLetter).map { if (it in 'ァ'..'ヶ') it - 0x60 else it }
+            .joinToString("").replace("ー", "")
+        if (text in effects || (text.endsWith("ろ") || text.endsWith("口")) && text.dropLast(1) in effects) return true
+        return piece.box.height > piece.box.width && text.length in 1..2 &&
+            text.all { it in 'ぁ'..'ゖ' } && piece.text.count(Char::isDigit) >= 2
+    }
+
     /**
      * A column of one or two characters is about square, so its box cannot tell which way it
      * reads; it joins a balloon of either kind, as the last short column of a vertical balloon.
@@ -118,7 +137,8 @@ object PageText {
      * line after line, close and overlapping along the line, are one balloon: they are translated
      * as one sentence under one label. Balloons side by side do not overlap that way and stay apart.
      */
-    fun balloons(pieces: List<Piece>): List<Piece> {
+    fun balloons(pieces: List<Piece>, tight: Boolean = false): List<Piece> {
+        val gapLimit = if (tight) 0.45 else 0.6
         val parent = IntArray(pieces.size) { it }
         fun root(i: Int): Int {
             var r = i
@@ -142,11 +162,11 @@ object PageText {
             val joins = if (vertical) {
                 val gap = maxOf(a.box.left, b.box.left) - minOf(a.box.right, b.box.right)
                 val shared = minOf(a.box.bottom, b.box.bottom) - maxOf(a.box.top, b.box.top)
-                gap <= unit * 0.6 && shared >= minOf(a.box.height, b.box.height) * 0.5
+                gap <= unit * gapLimit && shared >= minOf(a.box.height, b.box.height) * 0.5
             } else {
                 val gap = maxOf(a.box.top, b.box.top) - minOf(a.box.bottom, b.box.bottom)
                 val shared = minOf(a.box.right, b.box.right) - maxOf(a.box.left, b.box.left)
-                gap <= unit * 0.6 && shared >= minOf(a.box.width, b.box.width) * 0.5
+                gap <= unit * gapLimit && shared >= minOf(a.box.width, b.box.width) * 0.5
             }
             if (joins) parent[root(j)] = root(i)
         }
@@ -187,7 +207,10 @@ object PageText {
     }
 
     /** The recognized pieces of a page as balloons worth translating. */
-    fun layout(pieces: List<Piece>): List<Piece> = balloons(separate(pieces).filter(::lettered)).filter(::keep)
+    fun layout(pieces: List<Piece>, tight: Boolean = false, keepUncertain: Boolean = false): List<Piece> {
+        val groups = balloons(separate(pieces).filter(::lettered), tight)
+        return if (keepUncertain) groups else groups.filter(::keep)
+    }
 
     /** Whether two boxes share at least a third of the smaller one. */
     fun overlaps(a: Box, b: Box): Boolean {
@@ -196,6 +219,67 @@ object PageText {
         if (width <= 0 || height <= 0) return false
         val smaller = minOf(a.area, b.area)
         return smaller > 0 && width.toLong() * height * 3 >= smaller
+    }
+
+    /** Whole-page balloons survive incomplete cropped readings and text removed by the noise filter. */
+    fun reconcileBalloons(original: List<Piece>, refined: List<Piece>, enclosed: Set<Piece>): List<Piece> {
+        fun sharedArea(first: Box, second: Box): Long {
+            val width = (minOf(first.right, second.right) - maxOf(first.left, second.left)).coerceAtLeast(0)
+            val height = (minOf(first.bottom, second.bottom) - maxOf(first.top, second.top)).coerceAtLeast(0)
+            return width.toLong() * height
+        }
+        fun matches(first: Box, second: Box): Boolean {
+            val smaller = minOf(first.area, second.area)
+            return smaller > 0 && sharedArea(first, second) >= smaller * 0.35
+        }
+
+        val replaced = mutableSetOf<Int>()
+        val additions = mutableListOf<Piece>()
+        for (candidate in refined) {
+            val hits = original.indices.filter { matches(original[it].box, candidate.box) }
+            if (hits.any(replaced::contains) || additions.any { matches(it.box, candidate.box) }) continue
+            if (hits.isNotEmpty()) {
+                val letters = candidate.text.filter(Char::isLetter)
+                val originalLetters = hits.map { original[it].text.filter(Char::isLetter) }
+                val sameReading = originalLetters == listOf(letters)
+                val coversOriginal = hits.all { sharedArea(original[it].box, candidate.box) >= original[it].box.area * 0.78 }
+                if (hits.size > 1 && candidate !in enclosed ||
+                    !sameReading && (!coversOriginal || letters.length * 10 < originalLetters.sumOf { it.length } * 9)) continue
+                replaced.addAll(hits)
+            }
+            additions.add(candidate)
+        }
+        return original.filterIndexed { index, _ -> index !in replaced } + additions
+    }
+
+    /** A short CJK column can be classified as horizontal even inside a vertical utterance. */
+    fun joinAlignedColumns(balloons: List<Piece>, separated: (Box, Box) -> Boolean): List<Piece> {
+        fun canJoin(right: Piece, left: Piece): Boolean {
+            val a = right.box
+            val b = left.box
+            val width = minOf(a.width, b.width)
+            val gap = a.left - b.right
+            val sharedHeight = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+            return cjk(right.language) && right.language == left.language && width > 0 &&
+                maxOf(a.width, b.width) <= width * 1.8 &&
+                (right.vertical || left.vertical || a.height >= a.width * 1.6 || b.height >= b.width * 1.6) &&
+                a.height >= a.width * 0.85 && b.height >= b.width * 0.85 &&
+                gap >= -width * 0.35 && gap <= width * 0.95 &&
+                sharedHeight >= minOf(a.height, b.height) * 0.7 &&
+                kotlin.math.abs(a.top - b.top) <= width * 0.8 && !separated(b, a)
+        }
+        val groups = mutableListOf<MutableList<Piece>>()
+        for (balloon in balloons.sortedByDescending { it.box.centerX }) {
+            val group = groups.firstOrNull { canJoin(it.last(), balloon) }
+            if (group == null) groups.add(mutableListOf(balloon)) else group.add(balloon)
+        }
+        return groups.map { group ->
+            if (group.size == 1) group.first()
+            else {
+                val box = group.map { it.box }.reduce(Box::union)
+                Piece(box, group.joinToString("") { it.text }, group.first().language, group.sumOf { it.lines }, vertical = true)
+            }
+        }
     }
 
     /** How a page is read: decoded at 1/[sample] of its size, in [tiles] given in the page's own pixels. */

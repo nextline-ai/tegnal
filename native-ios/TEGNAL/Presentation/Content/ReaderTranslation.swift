@@ -12,6 +12,13 @@ struct ReaderTextRegion: Sendable, Equatable {
     var lines = 1
     /// The original ran in vertical columns, so its label sizes text by width.
     var vertical = false
+    var confidence: Float? = nil
+    var recognizedVertical: Bool? = nil
+    var placement: ReaderTranslationPlacement? = nil
+
+    func replacingText(_ text: String) -> Self {
+        Self(text: text, bounds: bounds, lines: lines, vertical: vertical, confidence: confidence, placement: placement)
+    }
 }
 
 /// The language a work is written in, as text recognition wants it. Comics carry their language,
@@ -45,14 +52,14 @@ actor ReaderTextRecognizer {
     /// The Swift request: on current systems it reads vertical Japanese and Chinese columns, which the
     /// older `VNRecognizeTextRequest` returns nothing for on every system.
     @available(iOS 18.0, *)
-    func recognize(_ image: UIImage, languages: [String]? = nil) async throws -> [ReaderTextRegion] {
+    func recognize(_ image: UIImage, languages: [String]? = nil, includesConfidence: Bool = false) async throws -> [ReaderTextRegion] {
         try Task.checkCancellation()
         guard let cgImage = image.cgImage else { throw ContentError.unsupportedFormat }
-        return try await Self.recognize(cgImage, languages: languages)
+        return try await Self.recognize(cgImage, languages: languages, includesConfidence: includesConfidence)
     }
 
     @available(iOS 18.0, *)
-    static func recognize(_ image: CGImage, languages: [String]?) async throws -> [ReaderTextRegion] {
+    static func recognize(_ image: CGImage, languages: [String]?, includesConfidence: Bool = false) async throws -> [ReaderTextRegion] {
         var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
@@ -71,7 +78,12 @@ actor ReaderTextRecognizer {
         try Task.checkCancellation()
         return observations.compactMap { observation in
             guard let candidate = observation.topCandidates(1).first, !candidate.string.isEmpty else { return nil }
-            return ReaderTextRegion(text: candidate.string, bounds: observation.boundingBox.cgRect)
+            var recognizedVertical: Bool?
+            if #available(iOS 26.0, *), includesConfidence, let direction = observation.textDirection {
+                recognizedVertical = direction == .topToBottom
+            }
+            return ReaderTextRegion(text: candidate.string, bounds: observation.boundingBox.cgRect,
+                                    confidence: includesConfidence ? candidate.confidence : nil, recognizedVertical: recognizedVertical)
         }
     }
 }
@@ -140,28 +152,32 @@ actor ReaderVerticalTextSupport {
 
 /// Zoomed translation. Small text a page-wide reading misses becomes legible once the reader zooms
 /// in, so the part on screen is read again on its own and its results replace the page-wide ones there.
-enum ReaderZoomedText {
-    /// Zoom from which reading the visible part again finds more than the page-wide reading.
-    static let minimumScale: CGFloat = 1.3
-    /// How long the viewport stays still before it is read.
-    static let settle: Duration = .milliseconds(600)
-    /// AI translation hears only of finished gestures, so it waits just long enough to skip a
-    /// viewport the reader is already moving on from.
-    static let coalesce: Duration = .milliseconds(250)
+enum ReaderTranslationCrop {
+    static let fullPage = CGRect(x: 0, y: 0, width: 1, height: 1)
 
-    /// The image area on screen, normalized with a top-left origin; nil when not zoomed in enough.
-    @MainActor static func visibleRect(of scroll: PageScrollView) -> CGRect? {
-        let image = scroll.imageView.bounds
-        guard scroll.zoomScale >= minimumScale, image.width > 0, image.height > 0 else { return nil }
-        let visible = scroll.convert(scroll.bounds, to: scroll.imageView).intersection(image)
-        guard !visible.isNull, visible.width > 1, visible.height > 1 else { return nil }
-        return CGRect(x: visible.minX / image.width, y: visible.minY / image.height,
-                      width: visible.width / image.width, height: visible.height / image.height)
+    static func visibleArea(frame: CGRect, imageRatio: CGFloat, viewport: CGRect) -> CGRect {
+        guard frame.width > 0, frame.height > 0, imageRatio > 0 else { return .zero }
+        let width = min(frame.width, frame.height / imageRatio)
+        let height = width * imageRatio
+        let image = CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height)
+        let visible = image.intersection(viewport)
+        guard !visible.isEmpty else { return .zero }
+        return CGRect(x: (visible.minX - image.minX) / width, y: (visible.minY - image.minY) / height,
+                      width: visible.width / width, height: visible.height / height)
     }
 
-    /// A viewport needs reading unless an earlier reading covered it at a similar zoom.
-    static func needsReading(_ rect: CGRect, after read: [CGRect]) -> Bool {
-        !read.contains { $0.insetBy(dx: -0.01, dy: -0.01).contains(rect) && $0.width * $0.height <= rect.width * rect.height * 1.5 }
+    static func partialArea(_ rect: CGRect?) -> CGRect? {
+        guard let area = rect?.intersection(fullPage), area.width > 0.01, area.height > 0.01,
+              area.width < 0.995 || area.height < 0.995 else { return nil }
+        return area
+    }
+
+    static func replacing(_ previous: [ReaderTextRegion], with regions: [ReaderTextRegion], in crop: CGRect) -> [ReaderTextRegion] {
+        let area = CGRect(x: crop.minX, y: 1 - crop.maxY, width: crop.width, height: crop.height)
+        return previous.filter { region in
+            let center = CGPoint(x: region.bounds.midX, y: region.bounds.midY)
+            return !area.contains(center) && !regions.contains { $0.bounds.intersects(region.bounds) }
+        } + regions
     }
 
     /// The pixels of `rect` (normalized, top-left origin).
@@ -206,14 +222,12 @@ enum ReaderZoomedText {
             return ReaderTextRegion(text: region.text,
                                     bounds: CGRect(x: rect.minX + b.minX * rect.width, y: 1 - rect.maxY + b.minY * rect.height,
                                                    width: b.width * rect.width, height: b.height * rect.height),
-                                    lines: region.lines, vertical: region.vertical)
+                                    lines: region.lines, vertical: region.vertical, confidence: region.confidence,
+                                    recognizedVertical: region.recognizedVertical, placement: region.placement?.placed(in: rect))
         }
     }
 
-    /// The closer reading wins where it found text; earlier text elsewhere stays.
-    static func merge(_ existing: [ReaderTextRegion], with found: [ReaderTextRegion]) -> [ReaderTextRegion] {
-        existing.filter { old in !found.contains { $0.bounds.intersects(old.bounds) } } + found
-    }
+
 }
 
 struct ReaderTranslationRequest: Identifiable {
@@ -226,25 +240,23 @@ struct ReaderTranslationRequest: Identifiable {
 /// Live Text interface when the user chooses the system translation language.
 struct ReaderTranslationView: View {
     let loadImage: () async throws -> UIImage
-    let finished: () -> Void
     let failed: (String) -> Void
     private let targetLanguage: String
     /// The work's language tag, when the work states it.
     private let sourceLanguage: String?
     @State private var image: UIImage?
     @State private var analyzing = true
-    @State private var needsManualAction = false
     @State private var retry = 0
     @State private var readsVerticalText = true
 
-    init(page: GalleryPage, galleryID: Int64, language: String?, images: PageImageStore, rect: CGRect, finished: @escaping () -> Void, failed: @escaping (String) -> Void) {
+    init(page: GalleryPage, galleryID: Int64, language: String?, images: PageImageStore, rect: CGRect, failed: @escaping (String) -> Void) {
         self.loadImage = { try await images.translationCrop(page, galleryID: galleryID, rect: rect) }
-        self.finished = finished; self.failed = failed
+        self.failed = failed
         self.targetLanguage = ReaderTranslationLanguage.preference(booru: false)
         self.sourceLanguage = language
     }
-    init(loadImage: @escaping () async throws -> UIImage, booru: Bool = false, finished: @escaping () -> Void, failed: @escaping (String) -> Void) {
-        self.loadImage = loadImage; self.finished = finished; self.failed = failed
+    init(loadImage: @escaping () async throws -> UIImage, booru: Bool = false, failed: @escaping (String) -> Void) {
+        self.loadImage = loadImage; self.failed = failed
         self.targetLanguage = ReaderTranslationLanguage.preference(booru: booru)
         self.sourceLanguage = nil
     }
@@ -264,35 +276,22 @@ struct ReaderTranslationView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             if let image {
                 if #available(iOS 18.0, *), usesTextSession {
                     TargetedTranslationCanvas(image: image, target: ReaderTranslationLanguage.resolved(targetLanguage), source: sourceLanguage, retry: retry,
                                               working: { analyzing = true }, ready: { analyzing = false }, failed: failed).ignoresSafeArea()
-                } else { LiveTextTranslationCanvas(image: image, retry: retry, working: {
-                    analyzing = true; needsManualAction = false
-                }, ready: { automatic in
+                } else { LiveTextTranslationCanvas(image: image, retry: retry, ready: { _ in
                     analyzing = false
-                    needsManualAction = !automatic
                 }, failed: failed).ignoresSafeArea() }
             }
-            VStack(alignment: .trailing, spacing: 10) {
-                Button(L10n.text("Original"), systemImage: "xmark") { finished() }
-                    .buttonStyle(.borderedProminent).tint(.black.opacity(0.8))
-                    .accessibilityIdentifier("reader.original")
-                if analyzing {
-                    ProgressView().tint(.white).padding(12).background(.black.opacity(0.75), in: Capsule())
-                        .accessibilityLabel(L10n.text("Preparing Apple image translation"))
-                        .accessibilityIdentifier("reader.translation.progress")
-                }
-                if needsManualAction {
-                    Button(L10n.text("Retry Translation"), systemImage: "arrow.clockwise") {
-                        analyzing = true; needsManualAction = false; retry += 1
-                    }.buttonStyle(.borderedProminent).tint(.black.opacity(0.8))
-                        .accessibilityIdentifier("reader.translation.retry")
-                }
-            }.padding(16)
+            ReaderTranslationRetry(working: image == nil || analyzing) {
+                analyzing = true
+                retry += 1
+            }
+            .padding(.top, 8)
+            .accessibilityValue(analyzing ? L10n.text("Preparing Apple image translation") : "")
         }
         .task {
             if ReaderSourceLanguage.writesVertically(sourceLanguage), targetLanguage != "system", !ProcessInfo.processInfo.isiOSAppOnMac {
@@ -308,18 +307,15 @@ struct ReaderTranslationView: View {
 }
 
 /// VisionKit's interface is attached to a stationary container. Only the image zooms and pans, and the
-/// system's Live Text and Translate buttons stay at the screen's bottom corners. Once a zoom settles,
-/// the part on screen is analyzed again on its own, so text too small for the page-wide analysis is
-/// translated; zooming back out returns to the page-wide analysis.
+/// system's Live Text and Translate buttons stay at the screen's bottom corners.
 private struct LiveTextTranslationCanvas: UIViewRepresentable {
     let image: UIImage
     let retry: Int
-    let working: () -> Void
     let ready: (Bool) -> Void
     let failed: (String) -> Void
     func makeUIView(context: Context) -> LiveTextCanvasView { LiveTextCanvasView() }
     func updateUIView(_ view: LiveTextCanvasView, context: Context) {
-        view.configure(image: image, retry: retry, working: working, ready: ready, failed: failed)
+        view.configure(image: image, retry: retry, ready: ready, failed: failed)
     }
     static func dismantleUIView(_ view: LiveTextCanvasView, coordinator: ()) { view.cancel() }
 }
@@ -332,14 +328,10 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
     private var analysisTask: Task<Void, Never>?
     private var activationTask: Task<Void, Never>?
     private var ready: (Bool) -> Void = { _ in }
-    private var working: () -> Void = {}
     private var analysisCount = 0
-    /// The page-wide analysis and the area it covers, kept for zooming back out.
-    private var pageAnalysis: (analysis: ImageAnalysis, area: CGRect)?
     /// The area the current analysis covers, normalized to the image with a top-left origin. It is
     /// the whole screen, so it reaches past the image into the black around it.
     private var analyzedRect = CGRect(x: 0, y: 0, width: 1, height: 1)
-    private var zoomTask: Task<Void, Never>?
     private var pinchStartScale: CGFloat = 1
     private var pinchAnchor = CGPoint.zero
     private var panStartOffset = CGPoint.zero
@@ -377,7 +369,6 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
         addInteraction(interaction)
         scroll.geometryChanged = { [weak self] in
             self?.updateInterfaceGeometry()
-            self?.scheduleZoomedAnalysis()
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -392,7 +383,7 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
     }
     /// VisionKit places its buttons inside the analyzed content's rectangle, offset by these insets.
     /// Measuring them from that rectangle to the screen's corners keeps the buttons fixed on screen
-    /// however the image is zoomed or moved, like the Original button above.
+    /// however the image is zoomed or moved.
     private func updateInterfaceGeometry() {
         let safe = safeAreaInsets
         let screen = bounds.inset(by: UIEdgeInsets(top: safe.top + 8, left: safe.left + 12, bottom: safe.bottom + 12, right: safe.right + 12))
@@ -420,32 +411,6 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
         let r = analyzedRect
         return CGRect(x: frame.minX + r.minX * frame.width, y: frame.minY + r.minY * frame.height,
                       width: r.width * frame.width, height: r.height * frame.height)
-    }
-    private func scheduleZoomedAnalysis() {
-        guard pageAnalysis != nil else { return }
-        zoomTask?.cancel()
-        zoomTask = Task { [weak self] in
-            do { try await Task.sleep(for: ReaderZoomedText.settle) } catch { return }
-            await self?.analyzeVisiblePart()
-        }
-    }
-    private func analyzeVisiblePart() async {
-        guard let image, let page = pageAnalysis else { return }
-        guard ReaderZoomedText.visibleRect(of: scroll) != nil, let area = screenArea() else {
-            // Zoomed back out: the page-wide analysis covers everything again.
-            guard analyzedRect != page.area else { return }
-            show(page.analysis, rect: page.area)
-            return
-        }
-        guard ReaderZoomedText.needsReading(area, after: [analyzedRect]),
-              let cgImage = image.cgImage, let screen = ReaderZoomedText.render(cgImage, area: area) else { return }
-        working()
-        do {
-            let analysis = try await ImageAnalyzer().analyze(screen, orientation: .up, configuration: .init([.text]))
-            try Task.checkCancellation()
-            guard !analysis.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { ready(true); return }
-            show(analysis, rect: area)
-        } catch { if !Task.isCancelled { ready(true) } }
     }
     private func show(_ analysis: ImageAnalysis, rect: CGRect) {
         analyzedRect = rect
@@ -512,17 +477,14 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
         return CGRect(x: frame.minX / bounds.width, y: frame.minY / bounds.height,
                       width: frame.width / bounds.width, height: frame.height / bounds.height)
     }
-    func configure(image: UIImage, retry: Int, working: @escaping () -> Void, ready: @escaping (Bool) -> Void, failed: @escaping (String) -> Void) {
+    func configure(image: UIImage, retry: Int, ready: @escaping (Bool) -> Void, failed: @escaping (String) -> Void) {
         self.ready = ready
-        self.working = working
-        if self.image === image {
-            if self.retry != retry { self.retry = retry; startTranslation() }
-            return
-        }
+        let sameImage = self.image === image
+        guard !sameImage || self.retry != retry else { return }
         cancel()
         self.image = image
         self.retry = retry
-        scroll.update(image: image)
+        if !sameImage { scroll.update(image: image) }
         analysisTask = Task { [weak self] in
             do {
                 // The page is analyzed with the black around it, so the analysis spans the screen and
@@ -531,10 +493,10 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
                 for _ in 0..<40 {
                     guard let self else { return }
                     layoutIfNeeded()
-                    if let screen = screenArea() { area = screen.union(area); break }
+                    if let screen = screenArea() { area = sameImage ? screen : screen.union(area); break }
                     try await Task.sleep(for: .milliseconds(50))
                 }
-                guard let cgImage = image.cgImage, let page = ReaderZoomedText.render(cgImage, area: area) else { throw ContentError.unsupportedFormat }
+                guard let cgImage = image.cgImage, let page = ReaderTranslationCrop.render(cgImage, area: area) else { throw ContentError.unsupportedFormat }
                 // Automatic language detection supports mixed-language pages without a fixed locale priority.
                 let analysis = try await ImageAnalyzer().analyze(page, orientation: .up, configuration: .init([.text]))
                 try Task.checkCancellation()
@@ -542,7 +504,6 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
                 guard !analysis.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     failed(L10n.text("No text to translate was found in this area.")); return
                 }
-                pageAnalysis = (analysis, area)
                 show(analysis, rect: area)
             } catch { if !Task.isCancelled { failed(ContentError.message(error)) } }
         }
@@ -564,9 +525,8 @@ final class LiveTextCanvasView: UIView, ImageAnalysisInteractionDelegate, UIGest
         }
     }
     func cancel() {
-        analysisTask?.cancel(); activationTask?.cancel(); zoomTask?.cancel()
+        analysisTask?.cancel(); activationTask?.cancel()
         interaction.analysis = nil
-        pageAnalysis = nil
         analyzedRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 }

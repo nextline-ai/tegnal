@@ -201,7 +201,7 @@
 "Removed from Artists" = "작가 탭에서 제거했습니다";
 "Reset Address" = "주소 재설정";
 "Restoring backup…" = "백업 파일 복원 중…";
-"Retry Translation" = "번역 다시 실행";
+"Retry Translation" = "다시 번역";
 "Save" = "저장";
 "Save %@ Work Numbers" = "%@개 작품 번호 저장";
 "Save Entire Catalog" = "전체 카탈로그 저장";
@@ -234,7 +234,14 @@
 "Add Website" = "웹사이트 추가";
 "Translation" = "번역";
 "AI Translation (Beta)" = "AI 번역 (베타)";
-"Keeps translation on while you turn pages, and the on-device AI reads each page with the lines before it, in the work’s own language. Where this system can’t read vertical text yet, the standard translation is used instead." = "페이지를 넘겨도 번역이 계속 켜져 있고, 기기 안의 AI가 작품의 언어로 앞 페이지 대사를 참고해 번역합니다. 이 시스템이 아직 세로쓰기를 읽지 못하면 기본 번역을 사용합니다.";
+"Keeps translation on while you turn pages. Apple Intelligence translates each page on this device." = "페이지를 넘겨도 번역이 계속 켜져 있습니다. 이 기기에서 Apple Intelligence가 페이지별로 번역합니다.";
+"Apple Intelligence couldn’t translate this page. Tap Retry Translation to try again." = "Apple Intelligence가 이 페이지를 번역하지 못했습니다. ‘다시 번역’을 눌러 재시도하세요.";
+"Apple Intelligence translated %@ of %@ text areas. Tap Retry Translation to try again." = "전체 %2$@개 영역 중 %1$@개를 번역했습니다. ‘다시 번역’을 눌러 재시도하세요.";
+"Apple Intelligence doesn’t support this translation language." = "Apple Intelligence가 이 번역 언어를 지원하지 않습니다.";
+"Apple Intelligence declined to translate this page." = "Apple Intelligence가 이 페이지의 번역을 거부했습니다.";
+"This page has too much text for Apple Intelligence to translate at once." = "이 페이지는 텍스트가 많아 Apple Intelligence가 한 번에 번역할 수 없습니다.";
+"Apple Intelligence is busy. Tap Retry Translation in a moment." = "Apple Intelligence가 사용 중입니다. 잠시 후 ‘다시 번역’을 눌러 주세요.";
+"Apple Intelligence stopped waiting for a response. Tap Retry Translation to try again." = "Apple Intelligence 응답 시간이 초과됐습니다. ‘다시 번역’을 눌러 재시도하세요.";
 "AI" = "AI 번역";
 "Standard" = "기본 번역";
 "Stop Translating" = "번역 끄기";

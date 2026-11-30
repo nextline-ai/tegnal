@@ -234,7 +234,14 @@
 "Add Website" = "Add Website";
 "Translation" = "Translation";
 "AI Translation (Beta)" = "AI Translation (Beta)";
-"Keeps translation on while you turn pages, and the on-device AI reads each page with the lines before it, in the work’s own language. Where this system can’t read vertical text yet, the standard translation is used instead." = "Keeps translation on while you turn pages, and the on-device AI reads each page with the lines before it, in the work’s own language. Where this system can’t read vertical text yet, the standard translation is used instead.";
+"Keeps translation on while you turn pages. Apple Intelligence translates each page on this device." = "Keeps translation on while you turn pages. Apple Intelligence translates each page on this device.";
+"Apple Intelligence couldn’t translate this page. Tap Retry Translation to try again." = "Apple Intelligence couldn’t translate this page. Tap Retry Translation to try again.";
+"Apple Intelligence translated %@ of %@ text areas. Tap Retry Translation to try again." = "Apple Intelligence translated %@ of %@ text areas. Tap Retry Translation to try again.";
+"Apple Intelligence doesn’t support this translation language." = "Apple Intelligence doesn’t support this translation language.";
+"Apple Intelligence declined to translate this page." = "Apple Intelligence declined to translate this page.";
+"This page has too much text for Apple Intelligence to translate at once." = "This page has too much text for Apple Intelligence to translate at once.";
+"Apple Intelligence is busy. Tap Retry Translation in a moment." = "Apple Intelligence is busy. Tap Retry Translation in a moment.";
+"Apple Intelligence stopped waiting for a response. Tap Retry Translation to try again." = "Apple Intelligence stopped waiting for a response. Tap Retry Translation to try again.";
 "AI" = "AI";
 "Standard" = "Standard";
 "Stop Translating" = "Stop Translating";

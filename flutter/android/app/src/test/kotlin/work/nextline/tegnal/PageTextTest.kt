@@ -17,6 +17,62 @@ class PageTextTest {
     private fun row(left: Int, top: Int, width: Int, text: String, height: Int = 30, language: String = "en") =
         Piece(Box(left, top, left + width, top + height), text, language, 1, listOf(Box(left, top, left + width, top + height) to text))
 
+    @Test fun balloonBackgroundDistinguishesBoldInkFromDarkPaper() {
+        val size = 500
+        val pixels = IntArray(size * size) { 0xffffff }
+        fun fill(box: Box, color: Int) {
+            for (y in box.top until box.bottom) {
+                pixels.fill(color, y * size + box.left, y * size + box.right)
+            }
+        }
+        fill(Box(101, 93, 159, 182), 0x000000)
+        fill(Box(302, 68, 430, 206), 0x000000)
+        fill(Box(352, 105, 377, 170), 0xffffff)
+        val page = ImprovedPageLayout(size, size, size, size, pixels)
+        val darkInk = Box(105, 100, 155, 175)
+        val lightInk = Box(345, 100, 385, 175)
+        assertEquals(0xffffffff.toInt(), page.place(darkInk, listOf(lightInk)).second)
+        assertEquals(0xff000000.toInt(), page.place(lightInk, listOf(darkInk)).second)
+    }
+
+    @Test fun balloonBackgroundSamplesWhitePaperAcrossAnEstimatedPanelCut() {
+        val width = 800
+        val height = 1000
+        val pixels = IntArray(width * height) { 0x808080 }
+        pixels.fill(0xffffff, width * 350, width * 450)
+        val page = ImprovedPageLayout(width, height, width, height, pixels)
+        val caption = Box(160, 385, 560, 415)
+        assertEquals(0xffffffff.toInt(), page.place(caption, emptyList()).second)
+    }
+
+    @Test fun wholePageBalloonsSurviveIncompleteCropsAndMissingShortLines() {
+        val right = Piece(Box(555, 260, 595, 420), "明日は雨", "ja", 1)
+        val left = Piece(Box(495, 280, 535, 420), "傘を持とう", "ja", 1)
+        val short = Piece(Box(150, 270, 190, 350), "はい", "ja", 1, confidence = 0.55f)
+        val extra = Piece(Box(250, 600, 290, 680), "あ。", "ja", 1)
+        val baseline = PageText.layout(listOf(right, left, short))
+        val refined = PageText.reconcileBalloons(baseline, listOf(right, left, extra), setOf(right))
+        assertEquals(listOf("明日は雨傘を持とう", "はい", "あ。"), refined.map { it.text })
+        assertEquals(right.box.union(left.box), refined.first().box)
+    }
+
+    @Test fun completeEnclosedReadingReplacesNearbyOriginalFragmentsOnce() {
+        val first = Piece(Box(220, 230, 260, 350), "よかった", "ja", 1)
+        val second = Piece(Box(280, 260, 320, 400), "間に合う", "ja", 1)
+        val enclosed = Piece(first.box.union(second.box), "間に合う、よかった", "ja", 2)
+        assertEquals(listOf(enclosed), PageText.reconcileBalloons(listOf(first, second), listOf(enclosed), setOf(enclosed)))
+        assertEquals(listOf(first, second), PageText.reconcileBalloons(listOf(first, second), listOf(enclosed), emptySet()))
+    }
+
+    @Test fun alignedShortColumnJoinsAnUtteranceOnlyWithoutADivider() {
+        val right = Piece(Box(840, 470, 886, 524), "「女性」に", "ja", 1)
+        val left = Piece(Box(785, 470, 827, 634), "慣れましょう", "ja", 1)
+        val name = Piece(Box(625, 556, 667, 690), "田中くん♥", "ja", 1)
+        val pieces = listOf(right, left, name)
+        assertEquals(listOf("「女性」に慣れましょう", "田中くん♥"), PageText.joinAlignedColumns(pieces) { _, _ -> false }.map { it.text })
+        assertEquals(pieces, PageText.joinAlignedColumns(pieces) { _, _ -> true })
+    }
+
     // A long webtoon strip, 720 × 14 400, lettered at 28 px.
     @Test fun tallStripKeepsLetterSize() {
         val plan = PageText.plan(720, 14_400)

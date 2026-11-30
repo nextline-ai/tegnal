@@ -28,8 +28,7 @@ struct NativeReaderView: View {
     @State private var showsTranslationBar = false
     /// Translation mode, kept while pages turn.
     @State private var translation = ReaderTranslationSession()
-    /// The translation pill shows for a moment after something changes, then fades away.
-    @State private var translationPillUntil = Date.distantPast
+    @State private var visibleTranslationSpreads: [Int] = []
     @State private var zoomed = false
     @State private var zoomedPages: Set<Int> = []
     @State private var exiting = false
@@ -161,10 +160,7 @@ struct NativeReaderView: View {
                                          reveal: { sheet = .information }))
         .overlay(alignment: .topTrailing) {
             if let request = translationRequest, let gallery, gallery.pages.indices.contains(request.index) {
-                ReaderTranslationView(page: gallery.pages[request.index], galleryID: galleryID, language: gallery.language, images: images, rect: request.rect, finished: {
-                    guard translationRequest?.id == request.id else { return }
-                    translationRequest = nil
-                }, failed: { message in
+                ReaderTranslationView(page: gallery.pages[request.index], galleryID: galleryID, language: gallery.language, images: images, rect: request.rect, failed: { message in
                     guard translationRequest?.id == request.id else { return }
                     toast = message; translationRequest = nil
                 })
@@ -295,32 +291,31 @@ struct NativeReaderView: View {
         }
         .onChange(of: "\(mode):\(rtl):\(pagesPerSpread)") { _, _ in
             viewports = [:]; zoomedPages = []; zoomed = false
+            followTranslation()
         }
         .onChange(of: pagesPerSpread) { _, count in currentPage = ReaderLayout.start(currentPage, count: count) }
         .onChange(of: currentPage) { _, page in
             let start = ReaderLayout.start(page, count: pagesPerSpread)
             if start != page { currentPage = start }
-            translationRequest = nil; viewports = [:]; zoomed = false; zoomedPages = []
+            translationRequest = nil
+            if mode != ReaderMode.continuous.rawValue { viewports = [:]; zoomed = false; zoomedPages = [] }
             if savesProgress && !opening.needsConfirmation { ReaderPreferences.defaults.set(page + 1, forKey: "reader_page_\(galleryID)") }
             showViewingPage()
-            followTranslation()
+            if mode != ReaderMode.continuous.rawValue { followTranslation() }
+        }
+        .task(id: continuousTranslationSchedule) {
+            guard continuousTranslationSchedule != nil else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(300))
+                try Task.checkCancellation()
+                followTranslation()
+            } catch {}
         }
         .onChange(of: translation.message) { _, message in if let message { toast = message; translation.message = nil } }
-        .background {
-            if #available(iOS 18.0, *) { ReaderTranslationHost(broker: translation.broker) }
-        }
-        .overlay(alignment: .topTrailing) {
-            if translation.isOn, let gallery, gallery.pages.indices.contains(currentPage) {
-                TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                    let hash = gallery.pages[currentPage].hash
-                    let visible = menuVisible || translation.isWorking(on: hash) || context.date < translationPillUntil
-                    ReaderTranslationToggle(showsOriginal: translation.showsOriginal, working: translation.isWorking(on: hash)) {
-                        translation.showsOriginal.toggle(); showTranslationPill()
-                    }
-                    .opacity(visible ? 1 : 0).allowsHitTesting(visible)
-                    .animation(.easeInOut(duration: 0.25), value: visible)
-                }
-                .padding(.top, 8).padding(.trailing, 16)
+        .overlay(alignment: .top) {
+            if translation.isOn, !menuVisible, sheet == nil, let gallery, gallery.pages.indices.contains(currentPage) {
+                ReaderTranslationRetry(working: isTranslatingCurrentPage) { followTranslation(retryCurrent: true) }
+                    .padding(.top, 8)
             }
         }
         .onAppear { previousIdleTimer = UIApplication.shared.isIdleTimerDisabled; UIApplication.shared.isIdleTimerDisabled = keepAwake && scenePhase == .active }
@@ -337,6 +332,7 @@ struct NativeReaderView: View {
             if viewingActive { viewing.resume(); showViewingPage() }
         }
         .onDisappear {
+            translation.stop()
             pagePrefetcher.cancel(); UIApplication.shared.isIdleTimerDisabled = previousIdleTimer; recordViewing()
             // Closed, or another work took its place: a work read to the end leaves Up Next now.
             env.readingQueue.left(galleryID)
@@ -363,7 +359,8 @@ struct NativeReaderView: View {
 
     @ViewBuilder private func reader(_ gallery: NativeGallery) -> some View {
         if mode == ReaderMode.continuous.rawValue {
-            ReaderContinuousView(gallery: gallery, images: images, current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), rtl: rtl, viewport: viewportChanged, isActive: readerActive)
+            ReaderContinuousView(gallery: gallery, images: images, current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), rtl: rtl, viewport: viewportChanged, isActive: readerActive,
+                                 translationVisibility: { visibleTranslationSpreads = $0 })
                 .id("\(gallery.id):continuous:\(pagesPerSpread)")
         } else {
             ReaderPager(gallery: gallery, images: images, vertical: mode == ReaderMode.vertical.rawValue, rtl: rtl,
@@ -487,12 +484,10 @@ struct NativeReaderView: View {
     private func viewportChanged(_ index: Int, rect: CGRect, scale: CGFloat) {
         if scale > 1.01 { zoomedPages.insert(index) } else { zoomedPages.remove(index) }
         zoomed = !zoomedPages.isEmpty
-        guard rect.width > 0.01, rect.height > 0.01 else { return }
-        if scale > 1.01 { viewports[index] = rect } else { viewports.removeValue(forKey: index) }
-        // AI translation reads a zoomed-in area again, for text too small to read on the whole page.
-        if translation.isOn, scale >= ReaderZoomedText.minimumScale, let gallery, gallery.pages.indices.contains(index) {
-            translation.readZoomed(gallery.pages[index], index: index, galleryID: galleryID, area: rect, images: images)
-        }
+        if rect.width > 0.01, rect.height > 0.01, (scale > 1.01 || mode == ReaderMode.continuous.rawValue) {
+            if viewports[index] != rect { viewports[index] = rect }
+        } else { viewports.removeValue(forKey: index) }
+
     }
 
     private func shortcut(_ command: ReaderShortcut) {
@@ -575,7 +570,8 @@ struct NativeReaderView: View {
         return gallery.suggestedVersion(for: PreferredWorkLanguage.resolved).flatMap { env.hiddenMangaGalleryIDs.contains($0.id) ? nil : $0 }
     }
     private var translationMode: ReaderTranslationMode {
-        translation.isOn ? .ai : translationRequest != nil ? .standard : .off
+        if translation.isOn { return .ai }
+        return translationRequest != nil ? .standard : .off
     }
     /// Translate in the quick menu starts the mode last chosen, AI unless the reader picked the
     /// standard translation, with the switch under the page; while that switch shows, it stops
@@ -593,7 +589,8 @@ struct NativeReaderView: View {
     /// The switch under the page; AI or standard becomes what Translate starts next time.
     private func setTranslationMode(_ mode: ReaderTranslationMode) {
         guard mode != translationMode else { return }
-        if translation.isOn { translation.stop() }
+        translation.stop()
+        translation.style = ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity)
         translationRequest = nil
         switch mode {
         case .off: break
@@ -602,34 +599,31 @@ struct NativeReaderView: View {
             translateCurrentPage()
         case .ai:
             ReaderPreferences.continuousTranslation = true
-            startAITranslation()
+            translation.toggle()
+            followTranslation()
         }
-    }
-    /// AI translation on iOS 18 and later, reading the text itself. Where this system cannot read
-    /// vertical columns, the standard translation, which can, translates the page instead.
-    private func startAITranslation() {
-        guard ReaderSourceLanguage.writesVertically(gallery?.language) else { beginAITranslation(); return }
-        Task { @MainActor in
-            guard await ReaderVerticalTextSupport.shared.isSupported() else { translateCurrentPage(); return }
-            guard translationMode == .off else { return }
-            beginAITranslation()
-        }
-    }
-    private func beginAITranslation() {
-        guard !translation.isOn else { return }
-        translation.toggle()
-        followTranslation()
-        showTranslationPill()
     }
     private func translateCurrentPage() {
         translationRequest = ReaderTranslationRequest(index: currentPage, rect: viewports[currentPage] ?? CGRect(x: 0, y: 0, width: 1, height: 1))
     }
-    private func followTranslation() {
-        guard translation.isOn, let gallery else { return }
-        translation.follow(gallery: gallery, index: currentPage, count: ReaderLayout.count(pagesPerSpread), images: images)
-        showTranslationPill()
+    private var isTranslatingCurrentPage: Bool {
+        guard let gallery, gallery.pages.indices.contains(currentPage) else { return false }
+        return translation.isWorking(on: gallery.pages[currentPage].hash)
     }
-    private func showTranslationPill() { translationPillUntil = Date().addingTimeInterval(2.5) }
+
+    private var continuousTranslationSchedule: [Int]? {
+        guard translation.isOn, mode == ReaderMode.continuous.rawValue else { return nil }
+        return [currentPage] + visibleTranslationSpreads
+    }
+
+    private func followTranslation(retryCurrent: Bool = false) {
+        guard translation.isOn, let gallery else { return }
+        let scrolling = mode == ReaderMode.continuous.rawValue
+        translation.follow(gallery: gallery, index: currentPage, count: ReaderLayout.count(pagesPerSpread),
+                           images: images, rightToLeft: rtl, retryCurrent: retryCurrent,
+                           visibleSpreads: scrolling ? visibleTranslationSpreads : [], prepareNext: scrolling,
+                           retryArea: retryCurrent ? viewports[currentPage] : nil)
+    }
     private func resolveOpening(continuing: Bool) {
         let resolved = opening.resolved(continuing: continuing)
         if let gallery {
