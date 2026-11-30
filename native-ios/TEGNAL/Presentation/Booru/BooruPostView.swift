@@ -248,7 +248,6 @@ struct BooruPostView: View {
     @State private var translation = ReaderTranslationSession()
     /// The switch under the image stays after it turns translation off, until Translate closes it.
     @State private var showsTranslationBar = false
-    @State private var translationPillUntil = Date.distantPast
     @SwiftUI.AppStorage(ReaderTranslationStyle.backgroundKey, store: ReaderPreferences.booruDefaults) private var translationBackground = ReaderTranslationStyle.Background.white.rawValue
     @SwiftUI.AppStorage(ReaderTranslationStyle.opacityKey, store: ReaderPreferences.booruDefaults) private var translationOpacity = 1.0
     @State private var viewport = BooruViewerViewport()
@@ -371,22 +370,14 @@ struct BooruPostView: View {
                 if let translationRequest {
                     ReaderTranslationView(loadImage: {
                         try await BooruThumbnailCache.shared.translationImage(post: post, server: server, rect: translationRequest.rect)
-                    }, booru: true, finished: { self.translationRequest = nil }, failed: { message in self.translationRequest = nil; toast = message })
+                    }, booru: true, failed: { message in self.translationRequest = nil; toast = message })
                         .id(translationRequest.id).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black).transition(.opacity)
                 }
             }
-            .overlay(alignment: .topTrailing) {
-                if translation.isOn {
-                    TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                        let working = translation.isWorking(on: post.id)
-                        let visible = menuVisible || working || context.date < translationPillUntil
-                        ReaderTranslationToggle(showsOriginal: translation.showsOriginal, working: working) {
-                            translation.showsOriginal.toggle(); showTranslationPill()
-                        }
-                        .opacity(visible ? 1 : 0).allowsHitTesting(visible)
-                        .animation(.easeInOut(duration: 0.25), value: visible)
-                    }
-                    .padding(.top, 8).padding(.trailing, 16)
+            .overlay(alignment: .top) {
+                if translation.isOn, !menuVisible, sheet == nil, !post.isVideo {
+                    ReaderTranslationRetry(working: translation.isWorking(on: post.id)) { followTranslation(retryCurrent: true) }
+                        .padding(.top, 8)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -399,9 +390,6 @@ struct BooruPostView: View {
             }
             .animation(.easeInOut(duration: 0.2), value: showsTranslationBar)
             .onChange(of: translation.message) { _, message in if let message { toast = message; translation.message = nil } }
-            .background {
-                if #available(iOS 18.0, *) { ReaderTranslationHost(broker: translation.broker) }
-            }
             .foregroundStyle(.white).tint(.white).preferredColorScheme(.dark)
             .typeErased()
             .overlay(alignment: .top) {
@@ -487,6 +475,7 @@ struct BooruPostView: View {
                 if active { viewing.resume() } else { viewing.pause() }
             }
             .onDisappear {
+                translation.stop()
                 UIApplication.shared.isIdleTimerDisabled = previousIdleTimer
                 pagination.isActive = false; pagination.cancelAdvance(); pagingTask?.cancel()
                 recordViewing(post)
@@ -578,7 +567,8 @@ struct BooruPostView: View {
         .storeReviewPlay()
     }
     private var translationMode: ReaderTranslationMode {
-        translation.isOn ? .ai : translationRequest != nil ? .standard : .off
+        if translation.isOn { return .ai }
+        return translationRequest != nil ? .standard : .off
     }
     /// Translate in the quick menu starts the mode last chosen, AI unless the standard translation
     /// was picked, with the switch under the image; while that switch shows, it stops translating
@@ -596,7 +586,7 @@ struct BooruPostView: View {
     /// The switch under the image; AI or standard becomes what Translate starts next time.
     private func setTranslationMode(_ mode: ReaderTranslationMode) {
         guard mode != translationMode else { return }
-        if translation.isOn { translation.stop() }
+        translation.stop()
         translationRequest = nil
         switch mode {
         case .off: break
@@ -610,20 +600,21 @@ struct BooruPostView: View {
             followTranslation()
         }
     }
-    /// Translates the post on screen, then the next image.
-    private func followTranslation() {
+    /// Translates only the post on screen.
+    private func followTranslation(retryCurrent: Bool = false) {
+        let item = post
         guard translation.isOn else { return }
-        let upcoming = posts.indices.contains(index + 1) ? [posts[index + 1]] : []
-        let jobs = ([post] + upcoming).enumerated().compactMap { offset, item -> ReaderTranslationJob? in
-            guard !item.isVideo, let server = store.servers.first(where: { $0.id == item.serverID }) ?? (item.id == post.id ? self.server : nil) else { return nil }
-            return ReaderTranslationJob(index: index + offset, key: item.id) {
-                try await BooruThumbnailCache.shared.translationImage(post: item, server: server, rect: CGRect(x: 0, y: 0, width: 1, height: 1))
-            }
+        guard !item.isVideo else {
+            translation.follow([], language: nil)
+            return
         }
-        translation.follow(jobs, language: nil, continues: false)
-        showTranslationPill()
+        let server = store.servers.first(where: { $0.id == item.serverID }) ?? self.server
+        let area = retryCurrent ? ReaderTranslationCrop.partialArea(viewport.rect) : nil
+        let job = ReaderTranslationJob(index: index, key: item.id, crop: area) {
+            try await BooruThumbnailCache.shared.translationImage(post: item, server: server, rect: area ?? ReaderTranslationCrop.fullPage)
+        }
+        translation.follow([job], language: nil, continues: false, retryCurrent: retryCurrent)
     }
-    private func showTranslationPill() { translationPillUntil = Date().addingTimeInterval(2.5) }
     private func shortcut(_ command: ReaderShortcut) {
         guard sheet == nil, !showJump else { return }
         if command == .exit {
@@ -768,12 +759,7 @@ struct BooruPostView: View {
         case .zoom(let value): if zoomed != value { zoomed = value; if value { viewing.note(.zoom) } }
         case .viewport(let rect):
             viewport.rect = rect
-            // AI translation reads a zoomed-in area again, for text too small to read on the whole image.
-            let scale = 1 / max(0.01, min(rect.width, rect.height))
-            if translation.isOn, zoomed, scale >= ReaderZoomedText.minimumScale, rect.width > 0.01, rect.height > 0.01 {
-                let post = post, server = server
-                translation.readZoomed(key: post.id, index: index, area: rect) { try await BooruThumbnailCache.shared.translationImage(post: post, server: server, rect: $0) }
-            }
+
         }
     }
     private func resolveCurrentPost() async {

@@ -10,6 +10,7 @@ import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/presentation/content/page_image_store.dart';
 import 'package:tegnal/presentation/content/reader_models.dart';
+import 'package:tegnal/presentation/content/reader_pager.dart';
 import 'package:tegnal/presentation/content/reader_view.dart';
 
 void main() {
@@ -46,7 +47,10 @@ void main() {
     await settle(tester);
   }
 
-  double offset(WidgetTester tester) => tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
+  double offset(WidgetTester tester) => tester
+      .state<ScrollableState>(find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down).first)
+      .position
+      .pixels;
 
   MemoryPreferences preferences({String mode = 'horizontal', int saved = 0}) => MemoryPreferences()
     ..set('reader.mode', mode)
@@ -79,6 +83,40 @@ void main() {
     await settle(tester);
     expect(offset(tester), greaterThan(0));
     expect(find.text('3 / 3'), findsOneWidget);
+  });
+
+  testWidgets('continuous pinch changes the width of the whole page list', (tester) async {
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1);
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: ReaderContinuousView(
+          gallery: gallery,
+          images: _Images(source),
+          current: 0,
+          onPageChanged: (_) {},
+          tap: (_) {},
+          gesture: (_) {},
+          count: 1,
+          rtl: false,
+          onZoomChanged: (_, _) {},
+        ),
+      ),
+    );
+    await settle(tester);
+    final list = find.byType(ListView);
+    final width = tester.getSize(list).width;
+    final center = tester.getCenter(list);
+    final first = await tester.startGesture(center - const Offset(40, 0), pointer: 101);
+    final second = await tester.startGesture(center + const Offset(40, 0), pointer: 102);
+    await first.moveBy(const Offset(-20, 0));
+    await tester.pump();
+    await second.moveBy(const Offset(60, 0));
+    await tester.pump();
+    await first.up();
+    await second.up();
+    await settle(tester);
+    expect(tester.getSize(list).width, greaterThan(width));
   });
 
   testWidgets('a page chosen in previews opens there in continuous scroll', (tester) async {

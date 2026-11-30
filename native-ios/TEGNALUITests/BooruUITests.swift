@@ -1836,11 +1836,10 @@ final class BooruUITests: XCTestCase {
     /// image picks the standard one.
     private func startStandardTranslation(_ app: XCUIApplication) {
         openMenu(app); element(app, "booru.translate").tap()
-        if !element(app, "reader.original").waitForExistence(timeout: 2) {
-            let standard = app.buttons["Standard"]
-            XCTAssertTrue(standard.waitForExistence(timeout: 10))
-            standard.tap()
-        }
+        let standard = app.buttons["Standard"]
+        XCTAssertTrue(standard.waitForExistence(timeout: 10))
+        if !standard.isSelected { standard.tap() }
+        XCTAssertTrue(element(app, "reader.translation.retry").waitForExistence(timeout: 10))
     }
 
     func testBooruTranslateStartsAITranslationWithASwitchUnderTheImage() {
@@ -1852,6 +1851,12 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(ai.waitForExistence(timeout: 10), "Translating shows the mode switch under the image")
         XCTAssertTrue(ai.isSelected, "AI translation is the default")
         XCTAssertFalse(element(app, "reader.original").exists, "AI translation stays in the viewer")
+        let retry = element(app, "reader.translation.retry")
+        XCTAssertTrue(retry.exists)
+        XCTAssertEqual(retry.label, "Retry Translation")
+        XCTAssertEqual(retry.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertLessThan(retry.frame.midY, app.frame.height * 0.2)
+        XCTAssertFalse(element(app, "reader.translation.toggle").exists)
         capture(app, "Booru AI translation with its mode switch")
         off.tap()
         XCTAssertTrue(ai.exists, "The switch stays under the image after Off")
@@ -1862,8 +1867,19 @@ final class BooruUITests: XCTestCase {
         openMenu(app); element(app, "booru.translate").tap()
         XCTAssertTrue(ai.waitForExistence(timeout: 10))
         standard.tap()
-        XCTAssertTrue(element(app, "reader.original").waitForExistence(timeout: 10), "Standard opens Apple's translation of the image")
-        element(app, "reader.original").tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertEqual(retry.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertLessThan(retry.frame.midY, app.frame.height * 0.2)
+        XCTAssertFalse(element(app, "reader.original").exists)
+        // Live Text may present its own sheet when translation opens.
+        if !off.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        }
+        XCTAssertTrue(off.isHittable)
+        off.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(off.isSelected)
         // Leave the next run on the default.
         XCTAssertTrue(ai.waitForExistence(timeout: 5)); ai.tap()
     }
@@ -1873,13 +1889,12 @@ final class BooruUITests: XCTestCase {
         let card = element(app, "booru.post.101")
         XCTAssertTrue(card.waitForExistence(timeout: 10)); card.tap()
         startStandardTranslation(app)
-        XCTAssertTrue(element(app, "reader.original").waitForExistence(timeout: 10))
         XCTAssertTrue(element(app, "reader.translation.canvas").waitForExistence(timeout: 30))
         let canvas = element(app, "reader.translation.canvas")
         XCTAssertGreaterThan(canvas.frame.height, app.frame.height * 0.8)
         XCTAssertGreaterThan(canvas.frame.width, app.frame.width * 0.9)
         capture(app, "Booru Apple image translation")
-        element(app, "reader.original").tap()
+        app.buttons["Off"].tap()
         XCTAssertTrue(element(app, "booru.media").waitForExistence(timeout: 5))
     }
 
@@ -2503,7 +2518,7 @@ final class BooruUITests: XCTestCase {
         }
         XCTAssertTrue(text.label.lowercased().contains("weather") || text.label.lowercased().contains("day"))
         capture(app, "Explicit English translation")
-        element(app, "reader.original").tap()
+        app.buttons["Off"].tap()
         XCTAssertTrue(element(app, "booru.media").waitForExistence(timeout: 5))
     }
 
