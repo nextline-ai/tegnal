@@ -15,10 +15,38 @@ import 'page_image_store.dart';
 /// under, and how its bytes are read (`ReaderTranslationJob`).
 typedef ReaderTranslationJob = ({int index, String key, Future<Uint8List> Function() load});
 
+/// Translated pages outlive one reader (`ReaderTranslationCache`): reopening a work, or turning
+/// AI translation off and on, shows them again without reading and translating a second time.
+class ReaderTranslationCache {
+  ReaderTranslationCache({this.limit = 240});
+  static final shared = ReaderTranslationCache();
+  final int limit;
+  final _entries = <String, List<TranslatedRegion>>{};
+
+  List<TranslatedRegion>? value(String key) => _entries[key];
+
+  void store(List<TranslatedRegion> value, String key) {
+    // A map keeps insertion order: a page stored again moves to the end as the most recent.
+    _entries
+      ..remove(key)
+      ..[key] = value;
+    while (_entries.length > limit) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  void remove(String key) => _entries.remove(key);
+  void clear() => _entries.clear();
+}
+
 /// `ReaderTranslationSession`: translation mode. Once on, every page shows its translation over
 /// the original as it comes into view and the next spread is prepared ahead.
 class ReaderTranslationSession extends ChangeNotifier {
-  ReaderTranslationSession(this.preferences);
+  ReaderTranslationSession(this.preferences, {ReaderTranslationCache? cache}) : _cache = cache ?? ReaderTranslationCache.shared;
+  final ReaderTranslationCache _cache;
+
+  /// The page being read, so a small scroll or zoom does not throw its work away.
+  ReaderTranslationJob? _inFlight;
   final _completed = <String>{};
   final _terms = <int, List<(String, String)>>{};
   bool _rtl = false;
@@ -39,6 +67,9 @@ class ReaderTranslationSession extends ChangeNotifier {
   bool _running = false;
   int _generation = 0;
   String _target = 'en';
+
+  /// Sound effects stay as drawn instead of being translated (the viewer setting, on by default).
+  bool _keepsEffects = true;
 
   /// The last failure worth telling the reader about.
   String? message;
@@ -64,8 +95,10 @@ class ReaderTranslationSession extends ChangeNotifier {
     // Loading the model takes seconds; start while the first page is read.
     unawaited(AITranslationModel.check(prepare: true));
     final target = TranslationLanguage.resolved(TranslationLanguage.preference(preferences));
-    if (_target != target) _clearResults();
+    final keepsEffects = TranslationStyle.keepsEffects(preferences);
+    if (_target != target || _keepsEffects != keepsEffects) _clearResults();
     _target = target;
+    _keepsEffects = keepsEffects;
     notifyListeners();
   }
 
@@ -74,6 +107,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     _requestedRetry = null;
     _queue = [];
     _working.clear();
+    _inFlight = null;
     _generation++;
     notifyListeners();
   }
@@ -108,6 +142,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     if (_workId != null && _workId != gallery.id) {
       _generation++;
       _working.clear();
+      _inFlight = null;
       _requestedRetry = null;
       _clearResults();
     }
@@ -120,12 +155,14 @@ class ReaderTranslationSession extends ChangeNotifier {
     final visible = [if (primary) index, ...ordered.where((start) => !primary || start != index)];
     final edge = !continuous && direction < 0 ? visible.reduce(math.min) : visible.reduce(math.max);
     final adjacent = edge + (continuous || direction > 0 ? count : -count);
-    final indexes = [
+    // A retried page, such as the one at the middle of a scrolled screen, is read first, once.
+    final indexes = <int>{
+      if (retryCurrent) index,
       for (final start in visible)
         for (var position = start; position < math.min(total, start + count); position++) position,
       if (adjacent >= 0 && adjacent < total)
         for (var position = adjacent; position < math.min(total, adjacent + (continuous ? 1 : count)); position++) position,
-    ];
+    }.toList();
     followJobs(
       [
         for (final position in indexes)
@@ -152,36 +189,52 @@ class ReaderTranslationSession extends ChangeNotifier {
     Rect? retryArea,
   }) {
     if (!_on) return;
-    if (prioritizeVisible && _working.isNotEmpty) {
-      final visible = jobs.take(visibleCount).map((job) => job.key).toSet();
-      final obsolete = !jobs.any((job) => _working.contains(job.key));
-      final visibleIsWaiting = !_working.any(visible.contains) && visible.any((key) => !_completed.contains(key));
-      if (obsolete || visibleIsWaiting) {
-        _generation++;
-        _working.clear();
-      }
-    }
+    _continues = continues;
+    _language = language;
+    _rtl = rtl;
     if (retryCurrent && jobs.isNotEmpty) {
       final page = jobs.first;
       _requestedRetry = page.key;
       _retryArea = retryArea;
       _generation++;
       _working.clear();
+      _inFlight = null;
       _completed.remove(page.key);
-      if (retryArea == null) _pages.remove(page.key);
+      if (retryArea == null) {
+        _pages.remove(page.key);
+        _cache.remove(_cacheKey(page.key));
+      }
       _terms.remove(page.index);
       message = null;
+    } else if (_inFlight case final running? when prioritizeVisible && !jobs.any((job) => job.key == running.key)) {
+      // Finishing a page next to the one on screen costs less than reading it again when the
+      // reader scrolls back, and the device keeps reading it either way. Only far work is dropped.
+      final near = jobs.any((job) => (job.index - running.index).abs() <= 2);
+      if (!near) {
+        _generation++;
+        _working.clear();
+        _inFlight = null;
+      }
     }
-    _continues = continues;
-    _language = language;
-    _rtl = rtl;
+    // Pages already translated in this or an earlier reader show at once.
+    var restored = false;
+    for (final job in jobs) {
+      if (_completed.contains(job.key) || job.key == _requestedRetry) continue;
+      final cached = _cache.value(_cacheKey(job.key));
+      if (cached == null) continue;
+      _pages[job.key] = cached;
+      _completed.add(job.key);
+      restored = true;
+    }
     _queue = [
       for (final job in jobs)
-        if (!_completed.contains(job.key)) job,
+        if (!_completed.contains(job.key) && job.key != _inFlight?.key) job,
     ];
     if (!_running) _run();
-    if (retryCurrent) notifyListeners();
+    if (retryCurrent || restored) notifyListeners();
   }
+
+  String _cacheKey(String key) => '$_target|${_language ?? ''}|${_keepsEffects ? 'e' : 'a'}|$key';
 
   Future<void> _run() async {
     _running = true;
@@ -196,12 +249,14 @@ class ReaderTranslationSession extends ChangeNotifier {
         _retryArea = null;
       }
       _working.add(job.key);
+      _inFlight = job;
       notifyListeners();
       try {
         final regions = await _translate(job, generation, area);
         if (generation == _generation) {
           _completed.add(job.key);
           _storeRegions(job.key, regions, area);
+          if (area == null) _cache.store(regions, _cacheKey(job.key));
           if (manual && regions.isEmpty) message ??= L10n.text('No text to translate was found in this area.');
         }
       } on TranslationError catch (error) {
@@ -219,6 +274,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       }
       if (generation == _generation) {
         _working.remove(job.key);
+        _inFlight = null;
         notifyListeners();
       }
     }
@@ -244,12 +300,18 @@ class ReaderTranslationSession extends ChangeNotifier {
     if (!current()) return [];
     final input = area == null ? bytes : await ImageTranslation.crop(bytes, area);
     if (!current()) return [];
-    final quick = await ImageTranslation.translate(input, target, language: language, improved: true, rtl: rtl);
-    var regions = quick;
-    if (quick.isNotEmpty && generation == _generation && _on) {
+    final quick = await ImageTranslation.translate(input, target, language: language, improved: true, rtl: rtl, keepEffects: _keepsEffects);
+    // Sound effects are left as drawn and kept from the model, which mistakes their misread
+    // letters for words.
+    // Readings close enough to touch are one balloon, so their labels never overlap.
+    var regions = [
+      for (final region in TranslatedRegion.mergingNearby(quick))
+        if (!region.leaveEffectOriginal && !(_keepsEffects && TranslatedRegion.isShortLettering(region.source ?? region.text))) region,
+    ];
+    if (regions.isNotEmpty && generation == _generation && _on) {
       if (AITranslationModel.status == AITranslationModel.available) {
-        final lines = await _refine(quick, index, target, current);
-        if (lines != null) regions = [for (final (position, region) in quick.indexed) region.withText(lines[position])];
+        final lines = await _refine(regions, index, target, current);
+        if (lines != null) regions = [for (final (position, region) in regions.indexed) region.withText(lines[position])];
       }
     }
     return _visible(regions);

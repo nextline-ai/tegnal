@@ -211,6 +211,10 @@ struct ReaderTranslationStyle: Equatable, Sendable {
     }
     static let backgroundKey = "reader.translationBackground"
     static let opacityKey = "reader.translationOpacity"
+    static let effectsKey = "reader.translationKeepsEffects"
+    static func keepsEffects(booru: Bool) -> Bool {
+        (booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults).object(forKey: effectsKey) as? Bool ?? true
+    }
     static let opacityRange: ClosedRange<Double> = 0.3...1
 
     var background: Background = .white
@@ -239,6 +243,39 @@ struct ReaderTranslationStyle: Equatable, Sendable {
     var cssText: String { background == .black ? "#fff" : "#000" }
 }
 
+/// Translated pages outlive one reader: reopening a work, or turning AI translation off and on,
+/// shows them again without running text recognition and the language model a second time.
+@MainActor final class ReaderTranslationCache {
+    static let shared = ReaderTranslationCache()
+    private let limit: Int
+    private var entries: [String: [ReaderTextRegion]] = [:]
+    private var order: [String] = []
+
+    init(limit: Int = 240) { self.limit = limit }
+
+    func value(_ key: String) -> [ReaderTextRegion]? { entries[key] }
+
+    func store(_ value: [ReaderTextRegion], for key: String) {
+        if entries.updateValue(value, forKey: key) != nil { order.removeAll { $0 == key } }
+        order.append(key)
+        while order.count > limit { entries.removeValue(forKey: order.removeFirst()) }
+    }
+
+    func remove(_ key: String) {
+        entries.removeValue(forKey: key)
+        order.removeAll { $0 == key }
+    }
+}
+
+/// How hard translation may work right now. A hot or low-power phone translates only the pages
+/// on screen and reads each page once, without the closer second readings.
+enum ReaderTranslationEffort {
+    @MainActor static var isLight: Bool {
+        let info = ProcessInfo.processInfo
+        return info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+    }
+}
+
 /// One image to translate: where it sits in the reading order, the key its balloons are kept
 /// under, and how its pixels are read.
 struct ReaderTranslationJob {
@@ -256,13 +293,17 @@ struct ReaderTranslationJob {
     private var readsRightToLeft = false
     private var workID: Int64?
     private var visibleKeys: Set<String> = []
-    private var partialCounts: [String: (translated: Int, total: Int)] = [:]
     private var failures: [String: String] = [:]
     private var requestedRetry: String?
+    /// The page the worker is on, so a small scroll or zoom does not throw its work away.
+    private var inFlight: ReaderTranslationJob?
 
     private let model: @MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?
+    private let cache: ReaderTranslationCache
 
     init(model: (@MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?)? = nil) {
+        // A test model's results stay out of the shared cache.
+        cache = model == nil ? .shared : ReaderTranslationCache()
         self.model = model ?? { sources, target, terms in
             #if canImport(FoundationModels)
             if #available(iOS 26.0, *) { return try await ReaderImprovedModelTranslator.translate(sources, target: target, terms: terms) }
@@ -279,6 +320,8 @@ struct ReaderTranslationJob {
     /// The last failure worth telling the reader about.
     var message: String?
     private var target = "en"
+    /// Sound effects stay as drawn instead of being translated (the viewer setting, on by default).
+    private var keepsEffects = true
     private var queue: [ReaderTranslationJob] = []
     /// The work's language tag: text is read in it rather than detected, and its balloons grouped by it.
     private var source: String?
@@ -301,8 +344,10 @@ struct ReaderTranslationJob {
         if isOn { stop() } else {
             isOn = true; message = nil
             let nextTarget = ReaderTranslationLanguage.resolved(ReaderTranslationLanguage.preference(booru: booru))
-            if target != nextTarget { clearResults() }
+            let nextEffects = ReaderTranslationStyle.keepsEffects(booru: booru)
+            if target != nextTarget || keepsEffects != nextEffects { clearResults() }
             target = nextTarget
+            keepsEffects = nextEffects
         }
     }
 
@@ -318,12 +363,15 @@ struct ReaderTranslationJob {
         worker?.cancel(); worker = nil
         activation = UUID()
         working.removeAll()
+        inFlight = nil
     }
 
     private func clearResults() {
         pages.removeAll(); completed.removeAll(); names.removeAll()
-        partialCounts.removeAll(); failures.removeAll()
+        failures.removeAll()
     }
+
+    private func cacheKey(_ key: String) -> String { "\(target)|\(source ?? "")|\(keepsEffects ? "e" : "a")|\(key)" }
 
     /// Translates the visible spreads and optionally the next page in continuous reading.
     func follow(gallery: NativeGallery, index: Int, count: Int, images: PageImageStore, rightToLeft: Bool = false,
@@ -342,7 +390,9 @@ struct ReaderTranslationJob {
         func pageIndices(_ spread: Int) -> Range<Int> {
             spread..<min(gallery.pages.count, spread + count)
         }
-        let visiblePages = visible.flatMap(pageIndices)
+        var seen: Set<Int> = []
+        // A retried page, such as the one at the middle of a scrolled screen, is read first.
+        let visiblePages = ((retryCurrent ? [index] : []) + visible.flatMap(pageIndices)).filter { seen.insert($0).inserted }
         let next = (visiblePages.max() ?? index) + 1
         let wanted = visiblePages + (prepareNext && gallery.pages.indices.contains(next) ? [next] : [])
         follow(wanted.map { position in
@@ -364,29 +414,39 @@ struct ReaderTranslationJob {
     func follow(_ jobs: [ReaderTranslationJob], language: String?, continues: Bool = true, rightToLeft: Bool = false,
                 retryCurrent: Bool = false, visibleCount: Int = 1, prepareNext: Bool = false) {
         guard isOn else { return }
-        let wanted = jobs.prefix(visibleCount + (prepareNext ? 1 : 0))
+        // A hot or low-power phone translates only what is on screen.
+        let ahead = prepareNext && !ReaderTranslationEffort.isLight
+        let wanted = Array(jobs.prefix(visibleCount + (ahead ? 1 : 0)))
         let visible = wanted.prefix(visibleCount).map(\.key)
         let entering = visible.filter { !visibleKeys.contains($0) }
         visibleKeys = Set(visible)
         let retry = retryCurrent ? jobs.first : nil
-        let visibleWaiting = !working.isEmpty && working.isDisjoint(with: visibleKeys)
-            && visible.contains { !completed.contains($0) }
-        if retry != nil || visibleWaiting || !working.isSubset(of: Set(wanted.map(\.key))) { cancelWorker() }
+        if source != language { source = language }
+        self.continues = continues
+        readsRightToLeft = rightToLeft || ReaderSourceLanguage.writesVertically(language)
         if let current = retry {
+            if working.contains(current.key) || inFlight != nil { cancelWorker() }
             requestedRetry = current.key
             completed.remove(current.key)
-            if current.crop == nil { pages.removeValue(forKey: current.key) }
-            partialCounts.removeValue(forKey: current.key)
+            if current.crop == nil { pages.removeValue(forKey: current.key); cache.remove(cacheKey(current.key)) }
             failures.removeValue(forKey: current.key)
             names.removeValue(forKey: current.index)
             message = nil
+        } else if let running = inFlight, !wanted.contains(where: { $0.key == running.key }) {
+            // Finishing a page next to the one on screen costs less than reading it again when
+            // the reader scrolls back. Only work far away is given up.
+            let nearest = wanted.map { abs($0.index - running.index) }.min() ?? .max
+            if nearest > 2 { cancelWorker() }
         }
-        if message == nil { message = entering.lazy.compactMap { self.failures[$0] ?? self.partialMessage(for: $0) }.first }
-        source = language
-        self.continues = continues
-        readsRightToLeft = rightToLeft || ReaderSourceLanguage.writesVertically(language)
-        queue = wanted.filter { !completed.contains($0.key) }
-        if worker == nil {
+        // Pages already translated in this or an earlier reader show at once.
+        for job in wanted where job.crop == nil && !completed.contains(job.key) && job.key != retry?.key {
+            guard let cached = cache.value(cacheKey(job.key)) else { continue }
+            pages[job.key] = cached
+            completed.insert(job.key)
+        }
+        if message == nil { message = entering.lazy.compactMap { self.failures[$0] }.first }
+        queue = wanted.filter { !completed.contains($0.key) && $0.key != inFlight?.key }
+        if worker == nil, !queue.isEmpty {
             let activation = self.activation
             worker = Task { await run(activation: activation) }
         }
@@ -399,8 +459,9 @@ struct ReaderTranslationJob {
             let manual = requestedRetry == job.key
             if manual { requestedRetry = nil }
             working.insert(job.key)
+            inFlight = job
             do {
-                let (balloons, sourceCount) = try await translate(job)
+                let balloons = try await translate(job, light: !manual && ReaderTranslationEffort.isLight)
                 try Task.checkCancellation()
                 if isOn, self.activation == activation {
                     completed.insert(job.key)
@@ -408,13 +469,10 @@ struct ReaderTranslationJob {
                         pages[job.key] = ReaderTranslationCrop.replacing(pages[job.key] ?? [], with: balloons, in: crop)
                     } else {
                         pages[job.key] = balloons
+                        cache.store(balloons, for: cacheKey(job.key))
                     }
-                    partialCounts[job.key] = balloons.count < sourceCount ? (balloons.count, sourceCount) : nil
-                    if visibleKeys.contains(job.key), message == nil {
-                        message = partialMessage(for: job.key)
-                        if manual, balloons.isEmpty {
-                            message = L10n.text("No text to translate was found in this area.")
-                        }
+                    if manual, balloons.isEmpty, visibleKeys.contains(job.key) {
+                        message = L10n.text("No text to translate was found in this area.")
                     }
                 }
             } catch is CancellationError {
@@ -426,46 +484,46 @@ struct ReaderTranslationJob {
                     if visibleKeys.contains(job.key), message == nil { message = failure }
                 }
             }
-            if self.activation == activation { working.remove(job.key) }
+            if self.activation == activation { working.remove(job.key); inFlight = nil }
         }
         if self.activation == activation { worker = nil }
     }
 
-    private func partialMessage(for key: String) -> String? {
-        guard let count = partialCounts[key] else { return nil }
-        return L10n.text("Apple Intelligence translated %@ of %@ text areas. Tap Retry Translation to try again.",
-                         String(count.translated), String(count.total))
-    }
-
-    private func translate(_ job: ReaderTranslationJob) async throws -> (balloons: [ReaderTextRegion], sourceCount: Int) {
+    /// `light` reads the page once, without closer second readings, for a hot or low-power phone.
+    private func translate(_ job: ReaderTranslationJob, light: Bool) async throws -> [ReaderTextRegion] {
         let language = source, target = target, rightToLeft = readsRightToLeft
         let image = try await job.load()
         try Task.checkCancellation()
         guard let pixels = image.cgImage else { throw ContentError.unsupportedFormat }
-        let foreign = try await Self.foreignBalloons(in: pixels, detail: job.loadDetail, language: language, target: target, rightToLeft: rightToLeft)
-        guard !foreign.isEmpty else { return ([], 0) }
-        let effects = await ImprovedReaderOCR.effectsToLeaveOriginal(foreign, in: pixels)
-        guard effects.count < foreign.count else { return ([], 0) }
-        let texts = try await translate(foreign.map(\.text), index: job.index, target: target)
-        let visible = texts.indices.filter { !texts[$0].isEmpty && !effects.contains($0) }
+        let found = try await Self.foreignBalloons(in: pixels, detail: job.loadDetail, language: language, target: target,
+                                                  rightToLeft: rightToLeft, thorough: !light)
+        guard !found.isEmpty else { return [] }
+        let foreign = ImprovedReaderOCR.mergingNearby(found)
+        // Sound effects are left as drawn and kept from the model, which mistakes their misread
+        // letters for words.
+        let effects = keepsEffects ? await ImprovedReaderOCR.effectsToLeaveOriginal(foreign, in: pixels) : []
+        let lines = foreign.indices.filter { !effects.contains($0) }.map { foreign[$0] }
+        guard !lines.isEmpty else { return [] }
+        let texts = try await translate(lines.map(\.text), index: job.index, target: target)
+        let visible = texts.indices.filter { !texts[$0].isEmpty }
         let balloons = visible.compactMap { index in
-            let region = foreign[index], text = texts[index]
+            let region = lines[index], text = texts[index]
             return region.text == text ? nil : region.replacingText(text)
         }
-        let sourceCount = visible.count
-        guard !balloons.isEmpty || sourceCount == 0 else { throw ReaderModelTranslationError.invalidResult }
-        return (job.crop.map { ReaderTranslationCrop.place(balloons, readIn: $0) } ?? balloons, sourceCount)
+        guard !balloons.isEmpty || visible.isEmpty else { throw ReaderModelTranslationError.invalidResult }
+        return job.crop.map { ReaderTranslationCrop.place(balloons, readIn: $0) } ?? balloons
     }
 
     /// The balloons of an image that are not yet in the target language.
     private nonisolated static func foreignBalloons(in pixels: CGImage, detail: (@MainActor () async throws -> UIImage)?,
-                                                   language: String?, target: String, rightToLeft: Bool) async throws -> [ReaderTextRegion] {
+                                                   language: String?, target: String, rightToLeft: Bool,
+                                                   thorough: Bool) async throws -> [ReaderTextRegion] {
         guard #available(iOS 18.0, *) else { throw ContentError.unsupportedFormat }
         let languages = ReaderSourceLanguage.recognitionLanguages(for: language)
         let sourceCode = ReaderSourceLanguage.code(for: language)
         let targetCode = Locale.Language(identifier: target).languageCode?.identifier ?? target
-        func read(languages: [String]?, sourceHint: String?) async throws -> [ReaderTextRegion] {
-            let read = try await ImprovedReaderOCR.recognize(pixels, languages: languages, loadDetail: detail)
+        func read(languages: [String]?, sourceHint: String?, thorough: Bool) async throws -> [ReaderTextRegion] {
+            let read = try await ImprovedReaderOCR.recognize(pixels, languages: languages, loadDetail: detail, thorough: thorough)
             try Task.checkCancellation()
             let detected = ReaderBalloonGrouping.language(of: read.refined.map(\.text).joined(separator: " "))
             let source = detected ?? sourceHint
@@ -479,10 +537,13 @@ struct ReaderTranslationJob {
 
         // A work's language is a hint. A translated edition can still contain original pages.
         if let languages, sourceCode != targetCode {
-            let regions = try await read(languages: languages, sourceHint: sourceCode)
+            let regions = try await read(languages: languages, sourceHint: sourceCode, thorough: thorough)
             if !regions.isEmpty { return regions }
+            // Most pages that find nothing are pictures or already in the target language: one
+            // quick page-wide reading with language detection is enough to tell.
+            return try await read(languages: nil, sourceHint: nil, thorough: false)
         }
-        return try await read(languages: nil, sourceHint: nil)
+        return try await read(languages: nil, sourceHint: nil, thorough: thorough)
     }
 
     /// Awaits the on-device model. Cancelling the page task also cancels the model request.

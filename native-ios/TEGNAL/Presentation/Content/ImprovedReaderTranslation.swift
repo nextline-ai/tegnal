@@ -38,14 +38,21 @@ enum ImprovedReaderOCR {
         let refined: [ReaderTextRegion]
     }
 
+    /// Balloons whose columns the page-wide reading already read cleanly are not read again.
+    static let maximumBalloonReads = 10
+
+    /// `thorough` adds closer readings of balloons and doubtful areas to the page-wide one. A hot
+    /// or low-power phone reads each page once.
     @available(iOS 18.0, *)
     static func recognize(_ image: CGImage, languages: [String]?,
-                          loadDetail: (@MainActor () async throws -> UIImage)? = nil) async throws -> Recognition {
+                          loadDetail: (@MainActor () async throws -> UIImage)? = nil,
+                          thorough: Bool = true) async throws -> Recognition {
         // Blank inserts don't need Vision, detail decoding, or a second recognition pass.
         if ReaderPagePixels(image, maxSide: 96)?.isUniform == true {
             return Recognition(original: [], refined: [])
         }
         let originalLines = try await ReaderTextRecognizer.recognize(image, languages: languages, includesConfidence: true)
+        guard thorough else { return Recognition(original: originalLines, refined: originalLines) }
         var lines = originalLines
         let likelyJapanese = languages?.contains("ja-JP") ?? lines.contains { region in
             region.text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) }
@@ -53,11 +60,28 @@ enum ImprovedReaderOCR {
         let interiors = likelyJapanese ? (ReaderPagePixels(image, maxSide: 840)?.balloonInteriors() ?? []) : []
         let areas = recoveryAreas(for: lines, width: image.width, height: image.height)
         guard !areas.isEmpty || !interiors.isEmpty else { return Recognition(original: originalLines, refined: lines) }
-        let detailed = try? await loadDetail?()
+        var recognized: [ReaderTextRegion] = []
+        var unread: [ReaderBalloonInterior] = []
+        for interior in interiors {
+            // Clean vertical columns from the page-wide reading give the same text a crop would.
+            if let read = interior.readCleanly(in: originalLines), let text = interior.join(read) {
+                let placement = ReaderTranslationPlacement(bounds: interior.label, background: interior.background, erase: interior.erase)
+                recognized.append(ReaderTextRegion(text: text, bounds: interior.ink, placement: placement))
+            } else if unread.count < maximumBalloonReads {
+                unread.append(interior)
+            }
+        }
+        let readsAreas = recognized.count < 2 || CGFloat(image.height) > CGFloat(image.width) * 2.15
+        guard !unread.isEmpty || (readsAreas && !areas.isEmpty) else {
+            return Recognition(original: originalLines, refined: removeCovered(lines, by: recognized) + recognized)
+        }
+        // The viewing image is decoded up to 3000 pixels; a full-resolution copy only helps when
+        // the page was larger than that.
+        let downscaled = max(image.width, image.height) >= 2900
+        let detailed = downscaled ? try? await loadDetail?() : nil
         try Task.checkCancellation()
         let original = detailed?.cgImage ?? image
-        var recognized: [ReaderTextRegion] = []
-        for interior in interiors {
+        for interior in unread {
             guard let input = interior.ocrImage(from: original) else { continue }
             let read = try? await ReaderTextRecognizer.recognize(input, languages: languages ?? ["ja-JP"], includesConfidence: true)
             try Task.checkCancellation()
@@ -73,13 +97,16 @@ enum ImprovedReaderOCR {
                 if let rescanned { lines = merge(lines, rescanned: ReaderTranslationCrop.place(rescanned, readIn: area)) }
             }
         }
-        lines.removeAll { line in
-            recognized.contains { region in
+        return Recognition(original: originalLines, refined: removeCovered(lines, by: recognized) + recognized)
+    }
+
+    private static func removeCovered(_ lines: [ReaderTextRegion], by recognized: [ReaderTextRegion]) -> [ReaderTextRegion] {
+        lines.filter { line in
+            !recognized.contains { region in
                 let overlap = (region.placement?.erase ?? region.bounds).intersection(line.bounds)
                 return !overlap.isEmpty && overlap.width * overlap.height > line.bounds.width * line.bounds.height * 0.35
             }
         }
-        return Recognition(original: originalLines, refined: lines + recognized)
     }
 
     /// The first pass runs at viewing resolution. Only suspicious areas get another pass on the original.
@@ -258,12 +285,46 @@ enum ImprovedReaderOCR {
         }
     }
 
-    /// A final safeguard for known effects the model translated despite the skip instruction.
-    /// OCR still goes to the model intact. Enclosed lettering keeps its translated result.
+    /// Sound effects stay as drawn and never reach the model: any lettering of one to three letters,
+    /// in a balloon or not, since hand-drawn effects are nearly always misread and a short reaction
+    /// says little; and known effects outside balloons. Longer lettering inside a balloon, found or
+    /// enclosed by paper, is dialogue.
     static func effectsToLeaveOriginal(_ regions: [ReaderTextRegion], in image: CGImage) async -> Set<Int> {
-        let candidates = regions.indices.filter { regions[$0].placement?.erase == nil && familiarEffect(regions[$0]) }
-        guard !candidates.isEmpty, let pixels = ReaderPagePixels(image) else { return [] }
-        return Set(candidates.filter { !pixels.hasEnclosedPaper(regions[$0].bounds) })
+        let short = Set(regions.indices.filter { isShortLettering(regions[$0]) })
+        let familiar = regions.indices.filter { !short.contains($0) && regions[$0].placement?.erase == nil && familiarEffect(regions[$0]) }
+        guard !familiar.isEmpty, let pixels = ReaderPagePixels(image) else { return short }
+        return short.union(familiar.filter { !pixels.hasEnclosedPaper(regions[$0].bounds) })
+    }
+
+    /// Readings close enough to touch are one balloon: their text is translated as one line and
+    /// drawn under one label, so two labels never overlap. The regions are in reading order.
+    static func mergingNearby(_ regions: [ReaderTextRegion]) -> [ReaderTextRegion] {
+        func box(_ region: ReaderTextRegion) -> CGRect { region.placement?.bounds ?? region.bounds }
+        func touches(_ a: CGRect, _ b: CGRect) -> Bool {
+            // A gap of about a third of the smaller box's short side, never more than 2% of the page.
+            let gap = min(0.02, 0.35 * min(min(a.width, a.height), min(b.width, b.height)))
+            return a.insetBy(dx: -gap, dy: -gap).intersects(b)
+        }
+        var groups: [[ReaderTextRegion]] = []
+        for region in regions {
+            let joined = groups.indices.filter { index in groups[index].contains { touches(box($0), box(region)) } }
+            guard let first = joined.first else { groups.append([region]); continue }
+            for index in joined.dropFirst().reversed() { groups[first] += groups.remove(at: index) }
+            groups[first].append(region)
+        }
+        return groups.map { members in
+            guard members.count > 1 else { return members[0] }
+            let cjk = members.allSatisfy { ["ja", "zh"].contains(ReaderBalloonGrouping.language(of: $0.text) ?? "") }
+            let bounds = members.dropFirst().reduce(members[0].bounds) { $0.union($1.bounds) }
+            let label = members.dropFirst().reduce(box(members[0])) { $0.union(box($1)) }
+            let erases = members.compactMap { $0.placement?.erase }
+            let background = members.lazy.compactMap { $0.placement?.background }.first
+            let placement = ReaderTranslationPlacement(bounds: label, background: background,
+                                                       erase: erases.isEmpty ? nil : erases.dropFirst().reduce(erases[0]) { $0.union($1) })
+            return ReaderTextRegion(text: members.map(\.text).joined(separator: cjk ? "" : " "), bounds: bounds,
+                                    lines: members.reduce(0) { $0 + $1.lines }, vertical: members.contains { $0.vertical },
+                                    placement: placement)
+        }
     }
 
     private static let effects: Set<String> = [
@@ -275,6 +336,10 @@ enum ImprovedReaderOCR {
         "bang", "thud", "wham", "click", "clack", "swoosh", "whoosh", "rustle",
         "쓱", "슥", "꾹", "쿵", "쾅", "탁", "철컥", "두근", "두근두근",
     ]
+
+    static func isShortLettering(_ region: ReaderTextRegion) -> Bool {
+        (1...3).contains(region.text.filter(\.isLetter).count)
+    }
 
     private static func familiarEffect(_ region: ReaderTextRegion) -> Bool {
         let letters = region.text.precomposedStringWithCompatibilityMapping.lowercased().filter(\.isLetter)
@@ -590,6 +655,26 @@ private struct ReaderBalloonInterior {
         return context.makeImage()
     }
 
+    /// The page-wide lines inside this balloon when they are confident vertical columns that stay
+    /// inside it and cover its ink; nil when the balloon needs a reading of its own.
+    func readCleanly(in lines: [ReaderTextRegion]) -> [ReaderTextRegion]? {
+        let area = ink.width * ink.height
+        guard area > 0 else { return nil }
+        var inside: [ReaderTextRegion] = []
+        for line in lines {
+            let shared = line.bounds.intersection(ink)
+            guard !shared.isNull, !shared.isEmpty else { continue }
+            let lineArea = line.bounds.width * line.bounds.height
+            // A line reaching well outside the balloon ran across neighboring columns.
+            guard shared.width * shared.height >= lineArea * 0.8 else { return nil }
+            guard line.recognizedVertical == true, (line.confidence ?? 0) >= 0.8 else { return nil }
+            inside.append(line)
+        }
+        guard !inside.isEmpty else { return nil }
+        let covered = inside.dropFirst().reduce(inside[0].bounds) { $0.union($1.bounds) }.intersection(ink)
+        return covered.width * covered.height >= area * 0.7 ? inside : nil
+    }
+
     func join(_ source: [ReaderTextRegion]) -> String? {
         let vertical = source.filter { $0.recognizedVertical == true || $0.bounds.height > $0.bounds.width * 1.25 }
         let useColumns = !vertical.isEmpty && (vertical.count * 2 >= source.count || ink.height >= ink.width)
@@ -624,8 +709,8 @@ struct ReaderImprovedTranslation: Sendable {
         var result: [Int: String] = [:]
         for index in sources.indices {
             guard let entries = byID[index + 1], entries.count == 1,
-                  let text = entries.first.flatMap({ Self.cleaned($0.text) }) else { continue }
-            if text.isEmpty || text.uppercased() == "[[SKIP]]" {
+                  let text = entries.first.flatMap({ Self.cleaned($0.text, source: sources[index]) }) else { continue }
+            if text.isEmpty {
                 result[index] = ""
                 continue
             }
@@ -653,16 +738,24 @@ struct ReaderImprovedTranslation: Sendable {
     private static let nestedID = try! NSRegularExpression(pattern: #"^[0-9０-９]+(?:[)）：:]|[.．]\s)"#)
     private static let statusMarkers: Set<String> = ["[오류]", "[error]", "[エラー]", "[실패]"]
 
-    private static func cleaned(_ raw: String) -> String? {
+    /// Notes the model adds around a line instead of translating it: [[윙크]], [웃음], 【한숨】, *윙크*,
+    /// (웃음). Each kind is removed unless the original line uses that bracket itself.
+    private static let annotations: [(open: Character, pattern: String)] = [
+        ("[", #"\[\s*\[[^\]]*\]\s*\]|\[[^\]]*\]"#), ("［", #"［\s*［[^］]*］\s*］|［[^］]*］"#),
+        ("【", "【[^】]*】"), ("〔", "〔[^〕]*〕"), ("<", "<[^>]*>"), ("*", #"\*+[^*]+\*+"#),
+        ("(", #"\([^)]*\)"#), ("（", "（[^）]*）"),
+    ]
+    private static let skipWord = try! NSRegularExpression(pattern: #"^[\s\[\]［］()（）*「」"'.。:：-]*SKIP[\s\[\]［］()（）*「」"'.。:：-]*$"#, options: .caseInsensitive)
+
+    /// The translation itself, or "" when the model skipped the line or wrote only a note about it;
+    /// nil when the reply is not a translation at all.
+    static func cleaned(_ raw: String, source: String) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let marker = metadata.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
            let range = Range(marker.range, in: text) {
             text = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
         }
-        text = text.replacingOccurrences(of: #"(?i)(?:\[\s*\[\s*SKIP\s*\]\s*\]|［\s*［\s*SKIP\s*］\s*］)"#,
-                                         with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("**"), text.hasSuffix("**"), text.count >= 4 {
             text = String(text.dropFirst(2).dropLast(2))
         }
@@ -670,6 +763,15 @@ struct ReaderImprovedTranslation: Sendable {
         if statusMarkers.contains(normalized) || nestedID.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
             return nil
         }
+        if skipWord.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { return "" }
+        let hadLetters = text.contains(where: \.isLetter)
+        for annotation in annotations where !source.contains(annotation.open) {
+            text = text.replacingOccurrences(of: annotation.pattern, with: " ", options: .regularExpression)
+        }
+        text = text.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only a note was left, such as [[윙크]]: nothing to show over the art.
+        if hadLetters, !text.contains(where: \.isLetter) { return "" }
         return text
     }
 
@@ -692,8 +794,8 @@ enum ReaderImprovedModelTranslator {
         let language = Locale(identifier: "en").localizedString(forIdentifier: target) ?? target
         let korean = locale.language.languageCode?.identifier == "ko"
         let instructions = korean
-            ? "만화 OCR의 대사·독백·자막은 이름과 말투를 살려 한국어로 번역하세요. 효과음과 잡음에는 [[SKIP]]을 쓰세요. 입력 번호마다 ‘번호. 번역문’ 한 줄만 출력하세요."
-            : "Translate comic dialogue, thoughts, and captions into natural \(language), keeping names and tone. Use [[SKIP]] for sound effects or OCR noise. Output only one ‘number. text’ line per input ID."
+            ? "만화 OCR의 대사·독백·자막은 이름과 말투를 살려 한국어로 번역하세요. 효과음, 의성어·의태어, 알아볼 수 없는 글자는 SKIP 한 단어만 쓰세요. 표정이나 동작 설명, 괄호 속 주석은 덧붙이지 마세요. 입력 번호마다 ‘번호. 번역문’ 한 줄만 출력하세요."
+            : "Translate comic dialogue, thoughts, and captions into natural \(language), keeping names and tone. For sound effects, onomatopoeia, or unreadable OCR noise write only SKIP. Never add stage directions, expressions, or notes in brackets. Output only one ‘number. text’ line per input ID."
         let glossary = terms.isEmpty ? nil : (
             (korean ? "이미 정한 이름과 호칭:" : "Established names and forms of address:") + "\n"
                 + terms.map { "\($0.source) → \($0.translation)" }.joined(separator: "\n")

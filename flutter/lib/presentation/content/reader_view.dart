@@ -182,6 +182,16 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   Timer? _translationScrollTimer;
   final _translationViewport = TranslationViewport();
   List<int> _visibleTranslationSpreads = const [];
+
+  /// In Continuous Scroll, the page at the middle of the screen: the one Retry Translation reads.
+  int? _centerPage;
+
+  /// The page Retry Translation reads: in Continuous Scroll the one at the middle of the screen,
+  /// not the one whose top edge is still showing.
+  int get _retryPage {
+    final center = _centerPage, total = _gallery?.pages.length ?? 0;
+    return _mode == ReaderMode.continuous.rawValue && center != null && center < total ? center : _current;
+  }
   bool _showsTranslationBar = false;
   ReaderTranslationMode get _translationMode =>
       _translation.isOn ? ReaderTranslationMode.ai : (_translating != null ? ReaderTranslationMode.standard : ReaderTranslationMode.off);
@@ -403,11 +413,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     _markReadIfLast();
     _saveProgress();
     _scheduleAuto();
-    if (_mode == ReaderMode.continuous.rawValue) {
-      _scheduleScrollTranslation();
-    } else {
-      _followTranslation();
-    }
+    // Continuous Scroll follows the spreads it reports once it rests.
+    if (_mode != ReaderMode.continuous.rawValue) _followTranslation();
   }
 
   /// Read to the end, a work waiting in Up Next has been read.
@@ -858,7 +865,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
                       right: 0,
                       child: Center(
                         child: ReaderTranslationRetry(
-                          working: _translation.isWorking(gallery.pages[_current].hash),
+                          working: _translation.isWorking(gallery.pages[_retryPage].hash),
                           retry: () => _followTranslation(retryCurrent: true),
                         ),
                       ),
@@ -966,16 +973,17 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     final gallery = _gallery;
     if (!_translation.isOn || gallery == null) return;
     final scrolling = _mode == ReaderMode.continuous.rawValue;
+    final page = retryCurrent ? _retryPage : _current;
     _translation.follow(
       gallery,
-      index: _current,
+      index: page,
       count: _count,
       images: widget.images,
       rtl: _rtl,
       retryCurrent: retryCurrent,
       visibleSpreads: scrolling ? _visibleTranslationSpreads : const [],
       continuous: scrolling,
-      retryArea: retryCurrent ? _translationViewport.area('${gallery.pages[_current].hash}:$_current') : null,
+      retryArea: retryCurrent ? _translationViewport.area('${gallery.pages[page].hash}:$page') : null,
     );
   }
 
@@ -1026,6 +1034,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         images: widget.images,
         current: _current,
         onPageChanged: _pageChanged,
+        onCenterPageChanged: (page) => setState(() => _centerPage = page),
         onVisibleSpreadsChanged: (spreads) {
           _visibleTranslationSpreads = spreads;
           _scheduleScrollTranslation();
@@ -1448,46 +1457,65 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
                 // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
                 _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
                 if (!widget.booru)
-                  _ToggleRow(
-                    title: L10n.text('AI Translation (Beta)'),
-                    help: 'Keeps translation on while you turn pages. Each page shows the standard translation at once, then the on-device AI’s reading of the whole page with the lines before it replaces it. Turn this off to translate one page at a time.',
-                    value: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
-                    // Off and greyed where the model cannot run; the footer says why.
-                    onChanged: AITranslationModel.checked && !AITranslationModel.usable ? null : _setAITranslation,
+                  _PickerRow<bool>(
+                    key: const ValueKey('reader.settings.continuousTranslation'),
+                    title: L10n.text('Translation Method'),
+                    help:
+                        'What Translate in the quick menu starts. AI Translation stays on while you turn pages: the on-device AI reads each page’s balloons and writes the translation over them. Standard Translation shows the on-device standard translation of the page on screen. While translating, the switch under the page changes between them.',
+                    options: [(true, L10n.text('AI Translation')), (false, L10n.text('Standard Translation'))],
+                    selected: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
+                    onSelected: _setAITranslation,
                   ),
+                SettingsLinkRow(
+                  key: const ValueKey('reader.settings.translationLanguage'),
+                  title: L10n.text('Translation Language'),
+                  onTap: () async {
+                    await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TranslationLanguagePage(preferences: _defaults)));
+                    if (mounted) setState(() {});
+                    widget.onChanged?.call();
+                  },
+                ),
+                // The standard translation is drawn over the page too, so these apply to both.
+                _ToggleRow(
+                  key: const ValueKey('reader.settings.translationEffects'),
+                  title: L10n.text('Leave Sound Effects Untranslated'),
+                  help: 'Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.',
+                  value: _bool(TranslationStyle.effectsKey, true),
+                  onChanged: (value) => _set(TranslationStyle.effectsKey, value),
+                ),
                 _PickerRow<TranslationBackground>(
-                  title: L10n.text('AI Translation Background'),
+                  title: L10n.text('Text Background'),
                   help: 'The color behind AI translation’s text. The text turns white on black and black on the others.',
                   options: [for (final background in TranslationBackground.values) (background, L10n.text(background.title))],
                   selected: TranslationStyle.stored(_defaults).background,
                   onSelected: (value) => _set(TranslationStyle.backgroundKey, value.name),
                 ),
-                FormRow(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(child: Text(L10n.text('AI Translation Background Opacity'))),
-                          Text(
-                            '${(TranslationStyle.stored(_defaults).opacity * 100).round()}%',
-                            style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      SizedBox(
-                        width: double.infinity,
-                        child: TegnalSlider(
-                          value: TranslationStyle.stored(_defaults).opacity,
-                          min: TranslationStyle.minimumOpacity,
-                          label: L10n.text('AI Translation Background Opacity'),
-                          onChanged: (value) => _set(TranslationStyle.opacityKey, (value * 20).round() / 20),
+              FormRow(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: Text(L10n.text('Background Opacity'))),
+                        Text(
+                          '${(TranslationStyle.stored(_defaults).opacity * 100).round()}%',
+                          style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: TegnalSlider(
+                        value: TranslationStyle.stored(_defaults).opacity,
+                        min: TranslationStyle.minimumOpacity,
+                        label: L10n.text('Background Opacity'),
+                        onChanged: (value) => _set(TranslationStyle.opacityKey, (value * 20).round() / 20),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
+              ),
               ],
             ),
             const SizedBox(height: 26),
@@ -1668,7 +1696,7 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
 
 /// A form row whose trailing value opens a pull-down menu (`Picker` with the menu style).
 class _PickerRow<T> extends StatelessWidget {
-  const _PickerRow({required this.title, required this.options, required this.selected, required this.onSelected, this.help});
+  const _PickerRow({super.key, required this.title, required this.options, required this.selected, required this.onSelected, this.help});
   final String title;
   final String? help;
   final List<(T, String)> options;
@@ -1753,7 +1781,7 @@ class _AIModelRow extends StatelessWidget {
 }
 
 class _ToggleRow extends StatelessWidget {
-  const _ToggleRow({required this.title, required this.value, required this.onChanged, this.help});
+  const _ToggleRow({super.key, required this.title, required this.value, required this.onChanged, this.help});
   final String title;
   final bool value;
   final ValueChanged<bool>? onChanged;

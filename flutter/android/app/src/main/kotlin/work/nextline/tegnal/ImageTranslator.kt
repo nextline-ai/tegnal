@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import com.google.android.gms.common.api.OptionalModuleApi
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
@@ -27,6 +28,7 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.TextRecognizerOptionsInterface
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
@@ -107,11 +109,13 @@ object ImageTranslator {
                     val language = call.argument<String>("language")
                     val improved = call.argument<Boolean>("improved") == true
                     val rtl = call.argument<Boolean>("rtl") == true
+                    // Sound effects stay as drawn: known effects and short lettering outside balloons.
+                    val keepEffects = call.argument<Boolean>("keepEffects") != false
                     if (path == null || target == null) {
                         result.error("invalid", "An image and a target language are required.", null)
                     } else {
                         executor.execute {
-                            val outcome = runCatching { translate(File(path), target, language, improved, rtl) }
+                            val outcome = runCatching { translate(File(path), target, language, improved, rtl, keepEffects) }
                             main.post {
                                 outcome.fold(
                                     onSuccess = { result.success(it) },
@@ -130,6 +134,23 @@ object ImageTranslator {
     }
 
     private class TranslationFailure(val code: String, message: String) : Exception(message)
+
+    /** Balloons read again on their own, at most, on one page. */
+    private const val MAXIMUM_BALLOON_READS = 10
+
+    /**
+     * Recognizers and translators load their models once and serve every page. Pages are read on
+     * one thread, so they are only touched there.
+     */
+    private val recognizers = HashMap<String, TextRecognizer>()
+    private val translators = HashMap<String, com.google.mlkit.nl.translate.Translator>()
+
+    /** A hot or power-saving phone reads each page once, without closer second readings. */
+    private fun isLight(): Boolean {
+        val power = context?.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        if (power.isPowerSaveMode) return true
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+    }
 
     /**
      * Gemini Nano through Android AICore translates a whole page at once, so speakers keep their
@@ -185,14 +206,15 @@ object ImageTranslator {
                     append("Translate into natural $language. Preserve meaning, names, forms of address, and register. ")
                 }
                 append("The input comes from comic OCR. Translate understandable dialogue, thoughts, captions, and short spoken reactions. ")
-                append("Use [[SKIP]] only for isolated sound or motion effects and meaningless OCR noise. Translate uncertain dialogue. ")
+                append("For sound effects, onomatopoeia and meaningless OCR noise write only SKIP. Translate uncertain dialogue. ")
+                append("Never add stage directions, expressions or notes in brackets, such as [[wink]]. ")
                 append("Return only a JSON object with balloons: [{id, text}], one result per numeric ID, ")
                 append("and terms: [{source, translation}], up to five names or forms of address copied exactly from both versions.\n")
                 if (terms.isNotEmpty()) append("Established terms: ${JSONArray(terms.take(24))}\n")
                 val input = JSONArray()
                 lines.forEachIndexed { index, line -> input.put(JSONObject().put("id", index + 1).put("source", line)) }
                 append("OCR items in reading order: $input\n")
-                append("Final check: use {\"id\": number, \"text\": \"[[SKIP]]\"} for sound effects or OCR noise. Do not transliterate them.")
+                append("Final check: use {\"id\": number, \"text\": \"SKIP\"} for sound effects or OCR noise. Do not transliterate them.")
             }
             return runBlocking {
                 withTimeoutOrNull(LIMIT) {
@@ -226,7 +248,7 @@ object ImageTranslator {
     }
 
     /** Reads a page and translates it with ML Kit at once: the quick translation shown first. */
-    private fun translate(file: File, target: String, languageTag: String?, improved: Boolean, rtl: Boolean): Map<String, Any?> {
+    private fun translate(file: File, target: String, languageTag: String?, improved: Boolean, rtl: Boolean, keepEffects: Boolean = true): Map<String, Any?> {
         val targetLanguage = TranslateLanguage.fromLanguageTag(target)
             ?: throw TranslationFailure("unsupportedLanguage", "This translation language is not available.")
         val known = workLanguage(languageTag)
@@ -237,11 +259,14 @@ object ImageTranslator {
         val height = bounds.outHeight.toDouble()
         val layout = if (improved) ImprovedPageLayout.load(file, bounds.outWidth, bounds.outHeight) else null
         if (layout?.isUniform() == true) throw TranslationFailure("noText", "No text was found in this image.")
-        fun read(hint: String?): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>> {
+        val light = isLight()
+        // `thorough` adds closer readings of balloons and doubtful areas to the page-wide one.
+        fun read(hint: String?, thorough: Boolean): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>> {
             val lines = readPage(file, bounds.outWidth, bounds.outHeight, hint)
             val likelyJapanese = hint == "ja" || hint == null && lines.any { it.text.any(::isKana) }
-            val focused = if (layout != null && likelyJapanese) readInteriors(file, layout.interiors()) else emptyMap()
-            val recovered = if (improved && (focused.size < 2 || height > width * 2.15))
+            val focused = if (thorough && layout != null && likelyJapanese)
+                readInteriors(file, layout.interiors().take(MAXIMUM_BALLOON_READS)) else emptyMap()
+            val recovered = if (thorough && improved && (focused.size < 2 || height > width * 2.15))
                 recover(file, bounds.outWidth, bounds.outHeight, hint, lines) else lines
             val remaining = recovered.filterNot { line ->
                 focused.values.any { PageText.overlaps(line.box, it.erase) }
@@ -253,24 +278,29 @@ object ImageTranslator {
             return layout.orderBalloons(blocks, rtl || likelyJapanese || hint == "zh") to focused
         }
         // A translated edition can still contain images in the original language.
-        val hinted = if (known != null && known != targetLanguage) read(known) else null
-        val (blocks, focused) = hinted?.takeIf { result -> result.first.any { it.language != targetLanguage } } ?: read(null)
+        val hinted = if (known != null && known != targetLanguage) read(known, !light) else null
+        // A page the work's own language finds nothing foreign on is mostly a picture or already in
+        // the target language: one quick page-wide reading tells.
+        val (blocks, focused) = hinted?.takeIf { result -> result.first.any { it.language != targetLanguage } }
+            ?: read(null, hinted == null && !light)
         if (blocks.isEmpty()) throw TranslationFailure("noText", "No text was found in this image.")
         val foreign = blocks.filter { it.language != targetLanguage }
         if (foreign.isEmpty()) throw TranslationFailure("alreadyTarget", "This image is already in the translation language.")
         val translated = HashMap<PageText.Piece, String>()
         for ((source, group) in foreign.groupBy { it.language }) {
-            val translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(targetLanguage).build())
+            val pair = "$source>$targetLanguage"
+            val translator = translators[pair] ?: Translation.getClient(
+                TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(targetLanguage).build(),
+            )
             try {
-                try {
-                    Tasks.await(translator.downloadModelIfNeeded(DownloadConditions.Builder().build()))
-                } catch (error: Exception) {
-                    throw TranslationFailure("download", error.message ?: "The translation model could not be downloaded.")
-                }
-                for (block in group) translated[block] = Tasks.await(translator.translate(block.text))
-            } finally {
+                Tasks.await(translator.downloadModelIfNeeded(DownloadConditions.Builder().build()))
+            } catch (error: Exception) {
+                translators.remove(pair)
                 translator.close()
+                throw TranslationFailure("download", error.message ?: "The translation model could not be downloaded.")
             }
+            translators[pair] = translator
+            for (block in group) translated[block] = Tasks.await(translator.translate(block.text))
         }
         return mapOf(
             "regions" to foreign.map { block ->
@@ -289,7 +319,9 @@ object ImageTranslator {
                     "lines" to block.lines,
                     "placement" to placement?.first?.let(::coordinates),
                     "erase" to focus?.erase?.let(::coordinates),
-                    "leaveEffectOriginal" to (layout != null && focus == null && PageText.familiarEffect(block) && !layout.hasEnclosedPaper(box)),
+                    // One to three letters stay as drawn even in a balloon; known effects outside one.
+                    "leaveEffectOriginal" to (keepEffects && (PageText.shortLettering(block) || layout != null && focus == null &&
+                        PageText.familiarEffect(block) && !layout.hasEnclosedPaper(box))),
                     "background" to placement?.second,
                 )
             },
@@ -477,15 +509,16 @@ object ImageTranslator {
     private fun isHangul(c: Char) = c in '\uAC00'..'\uD7A3'
 
     private fun read(image: InputImage, options: TextRecognizerOptionsInterface): Text {
-        val recognizer = TextRecognition.getClient(options)
+        val key = options.javaClass.name
+        val recognizer = recognizers.getOrPut(key) { TextRecognition.getClient(options) }
         try {
             return whenInstalled(recognizer) { Tasks.await(recognizer.process(image)) }
         } catch (error: TranslationFailure) {
             throw error
         } catch (error: Exception) {
+            // A recognizer that failed loads again next time.
+            recognizers.remove(key)?.close()
             throw TranslationFailure("recognition", error.message ?: "Text recognition is not available on this device.")
-        } finally {
-            recognizer.close()
         }
     }
 
