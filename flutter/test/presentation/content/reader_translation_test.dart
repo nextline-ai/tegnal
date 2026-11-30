@@ -1,9 +1,10 @@
 // Translation mode from native-ios/TEGNAL/Presentation/Content/ReaderPageTranslation.swift: the
-// visible spread first, then the next, each page carrying the lines of the pages before it.
+// visible spread first, then the next, with replies tied to the current page.
 
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/content/fixture_content_source.dart';
 import 'package:tegnal/core/content/gallery_content.dart';
@@ -37,7 +38,11 @@ void main() {
       if (call.method == 'aiStatus') return aiStatus;
       if (call.method == 'refine') {
         refines.add(arguments);
-        return ['AI ${refines.length}'];
+        return {
+          'balloons': [
+            {'id': 1, 'text': 'AI ${refines.length}'},
+          ],
+        };
       }
       calls.add(arguments);
       final page = calls.length;
@@ -63,7 +68,7 @@ void main() {
     }
   }
 
-  test('translation mode shows the quick translation, then the AI reading with earlier lines', () async {
+  test('translation mode sends only the current page to the AI', () async {
     final source = FixtureContentSource();
     final gallery = await source.gallery(1001);
     final images = PageImageStore(source: source, allowsPrefetch: () => false);
@@ -78,68 +83,127 @@ void main() {
     expect(calls.first['language'], gallery.language, reason: "The work's language picks the recognizer");
     expect(session.balloons(gallery.pages[0].hash)?.single.text, 'AI 1', reason: "The AI model's reading replaces the quick translation");
     expect(refines.first['lines'], ['line 1']);
-    expect(refines[1]['context'], [
-      {'source': 'line 1', 'translation': 'AI 1'},
-    ], reason: 'The next page reads on from the one before');
-
-    session.toggleOriginal();
-    expect(session.balloons(gallery.pages[0].hash), isNull, reason: 'The pill shows the original again');
-    session.toggleOriginal();
+    expect(refines[1]['lines'], ['line 2']);
+    expect(refines.every((request) => !request.containsKey('context')), isTrue);
 
     session.stop();
-    expect(session.balloons(gallery.pages[0].hash), isNull);
+    expect(session.balloons(gallery.pages[0].hash), isNull, reason: 'Off shows the original page');
   });
 
-  test('zoomed reading places, merges and skips areas already read', () {
-    TranslatedRegion region(double left, double top, {String text = 'x'}) => TranslatedRegion(text: text, left: left, top: top, width: 0.2, height: 0.1);
-    const area = Rect.fromLTWH(0.5, 0.25, 0.5, 0.5);
-    final placed = ZoomedText.place([region(0.2, 0.2), region(0.0, 0.4), region(0.8, 0.5)], area);
-    expect(placed, hasLength(2), reason: 'Text cut by the left edge of a zoomed area is read from elsewhere');
-    expect(placed.first.left, closeTo(0.6, 0.0001));
-    expect(placed.first.top, closeTo(0.35, 0.0001));
-    expect(placed.first.width, closeTo(0.1, 0.0001));
-    expect(placed.last.left + placed.last.width, closeTo(1.0, 0.0001), reason: 'The image edge itself is not a cut');
-    final merged = ZoomedText.merge([region(0.1, 0.1, text: 'A'), region(0.6, 0.6, text: 'B')], [region(0.65, 0.62, text: 'small')]);
-    expect([for (final item in merged) item.text], ['A', 'small']);
-    const zoomed = Rect.fromLTWH(0.2, 0.2, 0.4, 0.4);
-    expect(ZoomedText.needsReading(zoomed, const []), isTrue);
-    expect(ZoomedText.needsReading(const Rect.fromLTWH(0.25, 0.25, 0.35, 0.35), [zoomed]), isFalse, reason: 'Covered at a similar zoom');
-    expect(ZoomedText.needsReading(const Rect.fromLTWH(0.3, 0.3, 0.1, 0.1), [zoomed]), isTrue, reason: 'Zooming further reads again');
-    expect(ZoomedText.needsReading(const Rect.fromLTWH(0.5, 0.5, 0.4, 0.4), [zoomed]), isTrue, reason: 'Moving elsewhere reads again');
-    const size = Size(400, 800);
-    const image = Rect.fromLTWH(0, 100, 400, 600);
-    expect(ZoomedText.visibleArea(Matrix4.identity(), size, image), isNull, reason: 'Not zoomed in');
-    final twice = Matrix4.identity()..scaleByDouble(2, 2, 1, 1);
-    final visible = ZoomedText.visibleArea(twice, size, image)!;
-    expect(visible.left, closeTo(0, 0.0001));
-    expect(visible.top, closeTo(0, 0.0001));
-    expect(visible.width, closeTo(0.5, 0.0001));
-    expect(visible.height, closeTo(300 / 600, 0.0001));
+  test('AI validates each balloon and carries verified names to the next page', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(translation, (call) async {
+      if (call.method == 'aiStatus') return AITranslationModel.available;
+      final arguments = call.arguments as Map<Object?, Object?>;
+      if (call.method == 'refine') {
+        refines.add(arguments);
+        return {
+          'balloons': [
+            {'id': 1, 'text': '유우카, 가요! [[SKIP]] / 2. 다른 대사 TERM: 3'},
+            {'id': 2, 'text': '대체 번역'},
+            {'id': 2, 'text': '중복 번역'},
+            {'id': 3, 'text': '[[SKIP]]'},
+            {'id': 4, 'text': '  '},
+            {'id': 5, 'text': '[오류]'},
+          ],
+          'terms': [
+            {'source': 'ユウカ', 'translation': '유우카'},
+            {'source': '先輩', 'translation': '선배'},
+          ],
+        };
+      }
+      calls.add(arguments);
+      return {
+        'regions': [
+          {
+            'text': '유카, 가자',
+            'source': 'ユウカ、行こう',
+            'left': 0.1,
+            'top': 0.1,
+            'width': 0.3,
+            'height': 0.1,
+            'placement': [0.09, 0.09, 0.32, 0.12],
+            'erase': [0.1, 0.1, 0.3, 0.1],
+            'background': 0xffffefb0,
+          },
+          {'text': '기본 번역', 'source': '次の電車', 'left': 0.5, 'top': 0.5, 'width': 0.3, 'height': 0.1},
+          {'text': '문지르는 소리', 'source': 'スリッ', 'left': 0.2, 'top': 0.8, 'width': 0.1, 'height': 0.1},
+          {'text': '퐁', 'source': 'ポン', 'left': 0.4, 'top': 0.8, 'width': 0.1, 'height': 0.1},
+          {'text': '꾹', 'source': 'ギュッ', 'left': 0.6, 'top': 0.8, 'width': 0.1, 'height': 0.1, 'leaveEffectOriginal': true},
+        ],
+      };
+    });
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences({TranslationLanguage.key: 'ko'}))..toggle();
+    session.follow(gallery, index: 0, count: 1, images: images, rtl: true);
+    await settle(session);
+    final regions = session.balloons(gallery.pages[0].hash)!;
+    expect(regions.map((region) => region.text), ['유우카, 가요!', '기본 번역']);
+    expect(regions.first.background, const Color(0xffffefb0));
+    expect(regions.first.erase, const Rect.fromLTWH(0.1, 0.1, 0.3, 0.1));
+    expect(refines.first['lines'], ['ユウカ、行こう', '次の電車', 'スリッ', 'ポン', 'ギュッ']);
+    expect(calls.first['improved'], true);
+    expect(calls.first['rtl'], true);
+    expect(refines[1]['terms'], [
+      {'source': 'ユウカ', 'translation': '유우카'},
+    ]);
+    session.stop();
+    session.toggle();
+    session.follow(gallery, index: 0, count: 1, images: images);
+    await settle(session);
+    expect(calls, hasLength(2), reason: 'Re-selecting AI reuses finished pages');
+    session.dispose();
   });
 
-  test('a zoom before the page is translated is read once it is, and keeps its balloons', () async {
+  test('scroll translates both visible pages before prefetching in the scroll direction', () async {
     final source = FixtureContentSource();
     final gallery = await source.gallery(1001);
     final images = PageImageStore(source: source, allowsPrefetch: () => false);
     final session = ReaderTranslationSession(MemoryPreferences())..toggle();
-    final page = gallery.pages[0];
-    Future<Uint8List> load() => images.data(page, galleryID: gallery.id);
-    const area = Rect.fromLTWH(0.5, 0.5, 0.4, 0.4);
-    session.readZoomed(key: page.hash, index: 0, area: area, load: load);
-    expect(calls, isEmpty, reason: 'The page-wide reading goes first');
+    addTearDown(session.dispose);
+
+    session.follow(gallery, index: 1, count: 1, images: images, visibleSpreads: [1, 2], direction: -1);
+    await settle(session);
+    expect(session.balloons(gallery.pages[1].hash)?.single.text, 'AI 1');
+    expect(session.balloons(gallery.pages[2].hash)?.single.text, 'AI 2');
+    expect(session.balloons(gallery.pages[0].hash)?.single.text, 'AI 3');
+  });
+
+  test('a viewport translation projects its text and background to page coordinates', () {
+    const area = Rect.fromLTWH(.25, .5, .5, .25);
+    const region = TranslatedRegion(
+      text: 'dialogue', left: .25, top: .5, width: .5, height: .25,
+      placement: Rect.fromLTWH(.25, .5, .5, .25),
+    );
+    final mapped = region.inArea(area);
+    expect(mapped.placement, const Rect.fromLTWH(.375, .625, .25, .0625));
+    expect(mapped.top, .625);
+  });
+
+  test('retry rereads only the current page and replaces its cached result', () async {
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences())..toggle();
+
     session.follow(gallery, index: 0, count: 1, images: images);
     await settle(session);
-    for (var i = 0; i < 300 && session.isWorking(page.hash); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    final balloons = session.balloons(page.hash)!;
-    expect(balloons, hasLength(2), reason: 'The page-wide balloon and the one the zoom found');
-    expect(balloons.last.left, closeTo(0.54, 0.0001));
-    expect(balloons.last.top, closeTo(0.54, 0.0001));
-    final read = calls.length;
-    session.readZoomed(key: page.hash, index: 0, area: area, load: load);
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    expect(calls.length, read, reason: 'An area already read is not read again');
+    expect(calls, hasLength(2));
+    final page1 = gallery.pages[0].hash, page2 = gallery.pages[1].hash;
+    expect(session.balloons(page1)?.single.text, 'AI 1');
+    expect(session.balloons(page2)?.single.text, 'AI 2');
+
+    session.follow(gallery, index: 0, count: 1, images: images, retryCurrent: true);
+    await settle(session);
+    expect(calls, hasLength(3));
+    expect(session.balloons(page1)?.single.text, 'AI 3');
+    expect(session.balloons(page2)?.single.text, 'AI 2');
+
+    session.follow(gallery, index: 0, count: 1, images: images);
+    await settle(session);
+    expect(calls, hasLength(3));
   });
 
   test('a page without text is quiet; a real failure is reported once', () async {
@@ -153,6 +217,48 @@ void main() {
     await settle(session);
     expect(session.balloons(gallery.pages[0].hash), isEmpty);
     expect(session.message, isNotNull);
+  });
+
+  test('manual retry reports a page with no translatable text', () async {
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences())..toggle();
+    failures[1] = 'noText';
+    failures[2] = 'noText';
+    session.follow(gallery, index: gallery.pages.length - 1, count: 1, images: images);
+    await settle(session);
+    expect(session.message, isNull);
+
+    session.follow(gallery, index: gallery.pages.length - 1, count: 1, images: images, retryCurrent: true);
+    await settle(session);
+    expect(session.message, isNotNull);
+    expect(session.balloons(gallery.pages.last.hash), isEmpty);
+    expect(calls, hasLength(2));
+  });
+
+  testWidgets('translation pads the wrapped text without filling the OCR area', (tester) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: TranslatedRegionsLayer(
+          regions: [TranslatedRegion(text: 'Translated', left: 0.2, top: 0.2, width: 0.5, height: 0.6, erase: Rect.fromLTWH(0.3, 0.3, 0.4, 0.5))],
+        ),
+      ),
+    );
+
+    final text = find.text('Translated');
+    final background = find.byType(DecoratedBox);
+    expect(text, findsOneWidget);
+    expect(background, findsOneWidget);
+    expect(find.byType(ColoredBox), findsNothing);
+    final textSize = tester.getSize(text);
+    final backingSize = tester.getSize(background);
+    expect(backingSize.width, greaterThanOrEqualTo(textSize.width + 12));
+    expect(backingSize.height, greaterThanOrEqualTo(textSize.height + 8));
+    expect(backingSize.height, lessThan(100));
+    expect(tester.getCenter(background), tester.getCenter(text));
+    expect((tester.widget<DecoratedBox>(background).decoration as BoxDecoration).color, const Color(0xffffffff));
   });
 
   test('AI translation style keeps text readable and opacity in range', () {

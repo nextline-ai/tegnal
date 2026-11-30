@@ -234,7 +234,14 @@
 "Add Website" = "ウェブサイトを追加";
 "Translation" = "翻訳";
 "AI Translation (Beta)" = "AI翻訳（ベータ）";
-"Keeps translation on while you turn pages, and the on-device AI reads each page with the lines before it, in the work’s own language. Where this system can’t read vertical text yet, the standard translation is used instead." = "ページをめくっても翻訳がオンのままになり、デバイス上のAIが作品の言語で前のページのセリフを参考に翻訳します。このシステムがまだ縦書きを読めない場合は、標準の翻訳を使います。";
+"Keeps translation on while you turn pages. Apple Intelligence translates each page on this device." = "ページをめくっても翻訳を続けます。Apple Intelligenceがこのデバイス上でページごとに翻訳します。";
+"Apple Intelligence couldn’t translate this page. Tap Retry Translation to try again." = "Apple Intelligenceでこのページを翻訳できませんでした。「翻訳を再実行」をタップしてください。";
+"Apple Intelligence translated %@ of %@ text areas. Tap Retry Translation to try again." = "全%2$@箇所のうち%1$@箇所を翻訳しました。「翻訳を再実行」をタップしてください。";
+"Apple Intelligence doesn’t support this translation language." = "Apple Intelligenceはこの翻訳言語に対応していません。";
+"Apple Intelligence declined to translate this page." = "Apple Intelligenceがこのページの翻訳を拒否しました。";
+"This page has too much text for Apple Intelligence to translate at once." = "このページはテキスト量が多いため、Apple Intelligenceで一度に翻訳できません。";
+"Apple Intelligence is busy. Tap Retry Translation in a moment." = "Apple Intelligenceは処理中です。しばらくしてから「翻訳を再実行」をタップしてください。";
+"Apple Intelligence stopped waiting for a response. Tap Retry Translation to try again." = "Apple Intelligenceの応答がタイムアウトしました。「翻訳を再実行」をタップしてください。";
 "AI" = "AI翻訳";
 "Standard" = "標準翻訳";
 "Stop Translating" = "翻訳をやめる";

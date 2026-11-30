@@ -179,10 +179,14 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
 
   /// Translation mode, kept while pages turn.
   late final _translation = ReaderTranslationSession(widget.preferences)..addListener(_translationChanged);
+  Timer? _translationScrollTimer;
+  final _translationViewport = TranslationViewport();
+  List<int> _visibleTranslationSpreads = const [];
+  bool _showsTranslationBar = false;
+  ReaderTranslationMode get _translationMode =>
+      _translation.isOn ? ReaderTranslationMode.ai : (_translating != null ? ReaderTranslationMode.standard : ReaderTranslationMode.off);
 
   /// The translation pill shows for a moment after something changes, then fades away.
-  Timer? _pillTimer;
-  bool _pillShown = false;
   Timer? _autoTimer;
   late final _dismiss = ViewerDismiss(vsync: this);
   bool _exiting = false;
@@ -300,7 +304,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     _lifecycle.dispose();
     _prefetcher.cancel();
     _autoTimer?.cancel();
-    _pillTimer?.cancel();
+    _translationScrollTimer?.cancel();
     _translation
       ..removeListener(_translationChanged)
       ..dispose();
@@ -393,13 +397,17 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (start == _current) return;
     setState(() {
       _current = start;
-      _zoomedPages.clear();
+      if (_mode != ReaderMode.continuous.rawValue) _zoomedPages.clear();
     });
     _showViewingPage();
     _markReadIfLast();
     _saveProgress();
     _scheduleAuto();
-    _followTranslation();
+    if (_mode == ReaderMode.continuous.rawValue) {
+      _scheduleScrollTranslation();
+    } else {
+      _followTranslation();
+    }
   }
 
   /// Read to the end, a work waiting in Up Next has been read.
@@ -721,7 +729,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
                 children: [
                   Positioned.fill(
                     child: gallery != null && (!_opening.needsConfirmation || _resumeReady)
-                        ? ReaderTranslationScope(session: _translation, child: _reader(gallery))
+                        ? TranslationViewportScope(viewport: _translationViewport, child: ReaderTranslationScope(session: _translation, child: _reader(gallery)))
                         : _error != null
                         ? Center(
                             child: ContentFailure(message: _error!, retry: _load, content: widget.content),
@@ -837,38 +845,30 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
                         key: ValueKey(index),
                         loadImage: () => widget.images.data(gallery.pages[index], galleryID: widget.galleryID),
                         preferences: _defaults,
-                        finished: () => setState(() => _translating = null),
                         failed: (message) {
                           setState(() => _translating = null);
                           _showToast(message);
                         },
                       ),
                     ),
-                  if (_translation.isOn && gallery != null && _current < gallery.pages.length)
+                  if (_translation.isOn && !_menuVisible && !_sheetOpen && gallery != null && _current < gallery.pages.length)
                     Positioned(
                       top: media.padding.top + 8,
-                      right: 16,
-                      child: Builder(
-                        builder: (context) {
-                          final working = _translation.isWorking(gallery.pages[_current].hash);
-                          final visible = _menuVisible || working || _pillShown;
-                          return IgnorePointer(
-                            ignoring: !visible,
-                            child: AnimatedOpacity(
-                              opacity: visible ? 1 : 0,
-                              duration: const Duration(milliseconds: 250),
-                              child: ReaderTranslationToggle(
-                                showsOriginal: _translation.showsOriginal,
-                                working: working,
-                                onPressed: () {
-                                  _translation.toggleOriginal();
-                                  _showPill();
-                                },
-                              ),
-                            ),
-                          );
-                        },
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: ReaderTranslationRetry(
+                          working: _translation.isWorking(gallery.pages[_current].hash),
+                          retry: () => _followTranslation(retryCurrent: true),
+                        ),
                       ),
+                    ),
+                  if (gallery != null && _showsTranslationBar && !_menuVisible && !_sheetOpen)
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: media.padding.bottom + 44,
+                      child: ReaderTranslationModeBar(mode: _translationMode, select: _setTranslationMode),
                     ),
                   if (_toast != null)
                     Positioned(
@@ -929,35 +929,61 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     };
   }
 
-  /// Turns translation mode on or off from the quick menu.
+  /// Opens the translation bar with the usual default, or closes it and stops translating.
   void _translate() {
-    if (!ReaderPreferences.continuousTranslation && !_translation.isOn) {
-      if (ReaderPreferences.wantsUnavailableAI) _showToast(L10n.text('This device doesn’t have the on-device AI model, so the standard translation is used.'));
-      setState(() {
-        _translating = _current;
-        _menuVisible = false;
-      });
-      _scheduleAuto();
-      return;
+    final opening = !_showsTranslationBar;
+    setState(() {
+      _menuVisible = false;
+      _showsTranslationBar = opening;
+    });
+    if (opening && ReaderPreferences.wantsUnavailableAI) {
+      _showToast(L10n.text('This device doesn’t have the on-device AI model, so the standard translation is used.'));
     }
-    setState(() => _menuVisible = false);
-    _translation.toggle();
-    _followTranslation();
+    _setTranslationMode(
+      !opening
+          ? ReaderTranslationMode.off
+          : ReaderPreferences.continuousTranslation
+          ? ReaderTranslationMode.ai
+          : ReaderTranslationMode.standard,
+    );
+  }
+
+  void _setTranslationMode(ReaderTranslationMode mode) {
+    if (mode == _translationMode) return;
+    _translationScrollTimer?.cancel();
+    if (_translation.isOn) _translation.stop();
+    setState(() {
+      _translating = mode == ReaderTranslationMode.standard ? _current : null;
+    });
+    if (mode == ReaderTranslationMode.ai) {
+      _translation.toggle();
+      _followTranslation();
+    }
     _scheduleAuto();
   }
 
-  void _followTranslation() {
+  void _followTranslation({bool retryCurrent = false}) {
     final gallery = _gallery;
     if (!_translation.isOn || gallery == null) return;
-    _translation.follow(gallery, index: _current, count: _count, images: widget.images);
-    _showPill();
+    final scrolling = _mode == ReaderMode.continuous.rawValue;
+    _translation.follow(
+      gallery,
+      index: _current,
+      count: _count,
+      images: widget.images,
+      rtl: _rtl,
+      retryCurrent: retryCurrent,
+      visibleSpreads: scrolling ? _visibleTranslationSpreads : const [],
+      continuous: scrolling,
+      retryArea: retryCurrent ? _translationViewport.area('${gallery.pages[_current].hash}:$_current') : null,
+    );
   }
 
-  void _showPill() {
-    _pillTimer?.cancel();
-    if (mounted) setState(() => _pillShown = true);
-    _pillTimer = Timer(const Duration(milliseconds: 2500), () {
-      if (mounted) setState(() => _pillShown = false);
+  void _scheduleScrollTranslation() {
+    _translationScrollTimer?.cancel();
+    if (!_translation.isOn) return;
+    _translationScrollTimer = Timer(const Duration(milliseconds: 150), () {
+      if (_mode == ReaderMode.continuous.rawValue) _followTranslation();
     });
   }
 
@@ -982,7 +1008,14 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
 
   Widget _reader(NativeGallery gallery) {
     void zoomChanged(int index, bool zoomed) {
-      setState(() => zoomed ? _zoomedPages.add(index) : _zoomedPages.remove(index));
+      setState(() {
+        if (_mode == ReaderMode.continuous.rawValue) _zoomedPages.clear();
+        if (zoomed) {
+          _zoomedPages.add(index);
+        } else {
+          _zoomedPages.remove(index);
+        }
+      });
       _scheduleAuto();
     }
 
@@ -993,6 +1026,10 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         images: widget.images,
         current: _current,
         onPageChanged: _pageChanged,
+        onVisibleSpreadsChanged: (spreads) {
+          _visibleTranslationSpreads = spreads;
+          _scheduleScrollTranslation();
+        },
         tap: _tapped,
         gesture: _viewerGesture,
         count: _count,
@@ -1065,8 +1102,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       (L10n.text('Preview'), (color) => Icon(CupertinoIcons.square_grid_2x2, size: 24, color: color), hasGallery ? _openPreviews : null),
       if (AppPlatform.hasImageTranslation)
         (
-          L10n.text(_translation.isOn ? 'Stop Translating' : 'Translate'),
-          (color) => TranslateSymbol(color: _translation.isOn ? TegnalColors.tint.resolveFrom(context) : color),
+          L10n.text(_showsTranslationBar ? 'Stop Translating' : 'Translate'),
+          (color) => TranslateSymbol(color: _showsTranslationBar ? TegnalColors.tint.resolveFrom(context) : color),
           hasGallery ? _translate : null,
         ),
       (L10n.text('Work Details'), (color) => Icon(CupertinoIcons.info_circle, size: 24, color: color), hasGallery ? _openInformation : null),

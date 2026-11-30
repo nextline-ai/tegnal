@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../../core/content/content_errors.dart';
@@ -124,6 +125,7 @@ class ReaderContinuousView extends StatefulWidget {
     required this.onZoomChanged,
     this.isActive = true,
     this.move,
+    this.onVisibleSpreadsChanged,
   });
 
   final NativeGallery gallery;
@@ -141,6 +143,7 @@ class ReaderContinuousView extends StatefulWidget {
 
   /// Turns a spread forward (1) or back (-1), for TalkBack's page actions.
   final ValueChanged<int>? move;
+  final ValueChanged<List<int>>? onVisibleSpreadsChanged;
 
   @override
   State<ReaderContinuousView> createState() => _ReaderContinuousViewState();
@@ -148,8 +151,48 @@ class ReaderContinuousView extends StatefulWidget {
 
 class _ReaderContinuousViewState extends State<ReaderContinuousView> {
   ScrollController? _controller;
+  final _horizontal = ScrollController();
+  final _touches = <int, Offset>{};
+  double _scale = 1;
+  double? _pinchSpan;
+  double _pinchScale = 1;
+
+  void _setScale(double value, Offset focal) {
+    final next = value.clamp(1.0, 5.0);
+    if (next == _scale || _controller?.hasClients != true || !_horizontal.hasClients) return;
+    final previous = _scale;
+    final vertical = (_controller!.offset + focal.dy) * next / previous - focal.dy;
+    final horizontal = (_horizontal.offset + focal.dx) * next / previous - focal.dx;
+    setState(() => _scale = next);
+    if ((previous > 1.01) != (next > 1.01)) widget.onZoomChanged(widget.current, next > 1.01);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _scale != next || _controller?.hasClients != true || !_horizontal.hasClients) return;
+      _controller!.jumpTo(vertical.clamp(0.0, _controller!.position.maxScrollExtent));
+      _horizontal.jumpTo(horizontal.clamp(0.0, _horizontal.position.maxScrollExtent));
+    });
+  }
+
+  void _pinch(PointerMoveEvent event) {
+    if (!_touches.containsKey(event.pointer)) return;
+    _touches[event.pointer] = event.localPosition;
+    if (_touches.length != 2) return;
+    final first = _touches.values.first, last = _touches.values.last;
+    final span = (first - last).distance;
+    if (span < 1) return;
+    _pinchSpan ??= span;
+    _setScale(_pinchScale * span / _pinchSpan!, (first + last) / 2);
+  }
+
+  void _endTouch(PointerEvent event) {
+    _touches.remove(event.pointer);
+    _pinchSpan = null;
+    _pinchScale = _scale;
+  }
+
   double _width = 0;
   int _reported = -1;
+  List<int> _visible = const [];
+  List<double>? _offsets;
 
   /// Height over width of the pages shown so far, from their images.
   final _measured = <int, double>{};
@@ -170,6 +213,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
     if (ratio == null || ((_measured[index] ?? 0) - ratio).abs() <= 0.005) return;
     _measured[index] = ratio;
     _ratios = null;
+    _offsets = null;
     if (mounted) setState(() {});
   }
 
@@ -185,27 +229,46 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
 
   double _height(int start) => _width / math.max(1, math.min(widget.count, widget.gallery.pages.length - start)) * _ratio(start);
 
-  double _offset(int page) {
+  List<double> get _spreadOffsets {
+    if (_offsets case final offsets?) return offsets;
     var offset = 0.0;
-    for (var start = 0; start < page; start += widget.count) {
-      offset += _height(start) + 4;
-    }
-    return offset;
+    return _offsets = [0, for (var start = 0; start < widget.gallery.pages.length; start += widget.count) offset += _height(start) + 4];
   }
 
+  double _offset(int page) => _spreadOffsets[page ~/ widget.count];
+
   void _scrolled() {
-    final position = _controller!.offset;
-    var offset = 0.0;
-    var start = 0;
-    while (start < widget.gallery.pages.length) {
-      final next = offset + _height(start) + 4;
-      if (next > position + 1) break;
-      offset = next;
-      start += widget.count;
+    final controller = _controller;
+    if (!mounted || controller == null || !controller.hasClients || !controller.position.hasViewportDimension) return;
+    final offsets = _spreadOffsets;
+    final top = controller.offset;
+    final bottom = top + controller.position.viewportDimension;
+    var lower = 0;
+    var upper = offsets.length - 1;
+    while (lower + 1 < upper) {
+      final middle = (lower + upper) ~/ 2;
+      if (offsets[middle] > top + 1) {
+        upper = middle;
+      } else {
+        lower = middle;
+      }
     }
+    final start = lower * widget.count;
     if (start != _reported && start < widget.gallery.pages.length) {
       _reported = start;
       widget.onPageChanged(start);
+    }
+    final onVisible = widget.onVisibleSpreadsChanged;
+    if (onVisible == null) return;
+    final visible = <int>[];
+    for (var spread = lower; spread + 1 < offsets.length && offsets[spread] < bottom; spread++) {
+      final end = offsets[spread + 1] - 4;
+      final overlap = math.min(end, bottom) - math.max(offsets[spread], top);
+      if (overlap >= (end - offsets[spread]) * 0.1) visible.add(spread * widget.count);
+    }
+    if (!listEquals(_visible, visible)) {
+      _visible = visible;
+      onVisible(visible);
     }
   }
 
@@ -214,6 +277,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
   @override
   void didUpdateWidget(ReaderContinuousView old) {
     super.didUpdateWidget(old);
+    if (!identical(old.gallery.pages, widget.gallery.pages) || old.count != widget.count) _offsets = null;
     final controller = _controller;
     if (controller == null || widget.current == _reported) return;
     _reported = widget.current;
@@ -225,6 +289,7 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
   @override
   void dispose() {
     _controller?.dispose();
+    _horizontal.dispose();
     super.dispose();
   }
 
@@ -232,30 +297,66 @@ class _ReaderContinuousViewState extends State<ReaderContinuousView> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        _width = constraints.maxWidth;
+        final width = constraints.maxWidth * _scale;
+        if (_width != width) {
+          _width = width;
+          _offsets = null;
+        }
         if (_controller == null) {
           _reported = widget.current;
           _controller = ScrollController(initialScrollOffset: _offset(widget.current))..addListener(_scrolled);
         }
         final spreads = (widget.gallery.pages.length + widget.count - 1) ~/ widget.count;
-        return ListView.separated(
-          controller: _controller,
-          itemCount: spreads,
-          separatorBuilder: (_, _) => const SizedBox(height: 4),
-          itemBuilder: (context, spread) => SizedBox(
-            height: _height(spread * widget.count),
-            child: ReaderSpreadView(
-              gallery: widget.gallery,
-              images: widget.images,
-              start: spread * widget.count,
-              count: widget.count,
-              rtl: widget.rtl,
-              move: widget.move,
-              tap: widget.tap,
-              gesture: widget.gesture,
-              isActive: widget.isActive,
-              onZoomChanged: widget.onZoomChanged,
-              onMeasured: _pageMeasured,
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (event) {
+            _touches[event.pointer] = event.localPosition;
+            if (_touches.length == 2) {
+              _pinchScale = _scale;
+              _pinchSpan = math.max(1, (_touches.values.first - _touches.values.last).distance);
+            }
+          },
+          onPointerMove: _pinch,
+          onPointerUp: _endTouch,
+          onPointerCancel: _endTouch,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            controller: _horizontal,
+            child: SizedBox(
+              width: width,
+              height: constraints.maxHeight,
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: (_) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) => _scrolled());
+                  return false;
+                },
+                child: ListView.separated(
+                  controller: _controller,
+                  itemCount: spreads,
+                  separatorBuilder: (_, _) => const SizedBox(height: 4),
+                  itemBuilder: (context, spread) => SizedBox(
+                    height: _height(spread * widget.count),
+                    child: ReaderSpreadView(
+                      gallery: widget.gallery,
+                      images: widget.images,
+                      start: spread * widget.count,
+                      count: widget.count,
+                      rtl: widget.rtl,
+                      move: widget.move,
+                      tap: widget.tap,
+                      gesture: widget.gesture,
+                      isActive: widget.isActive,
+                      onZoomChanged: widget.onZoomChanged,
+                      onMeasured: _pageMeasured,
+                      sharedZoom: (point) {
+                        final box = context.findRenderObject() as RenderBox?;
+                        final focal = box?.globalToLocal(point) ?? Offset(constraints.maxWidth / 2, constraints.maxHeight / 2);
+                        _setScale(_scale > 1.01 ? 1 : 2.5, focal);
+                      },
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         );
@@ -280,10 +381,12 @@ class ReaderSpreadView extends StatelessWidget {
     this.horizontal = false,
     this.move,
     this.onMeasured,
+    this.sharedZoom,
   });
 
   /// A page's image size once it shows, preview or full page, by page index.
   final void Function(int index, Size size)? onMeasured;
+  final ValueChanged<Offset>? sharedZoom;
 
   final NativeGallery gallery;
   final PageImageStore images;
@@ -329,6 +432,7 @@ class ReaderSpreadView extends StatelessWidget {
                   isActive: isActive,
                   tap: (x) => tap((slotIndex + x) / ordered.length),
                   gesture: gesture,
+                  sharedZoom: sharedZoom,
                   onZoomChanged: (zoomed) => onZoomChanged(index, zoomed),
                   onMeasured: onMeasured == null ? null : (size) => onMeasured!(index, size),
                 ),
@@ -387,10 +491,12 @@ class ReaderPageView extends StatefulWidget {
     required this.onZoomChanged,
     this.isActive = true,
     this.onMeasured,
+    this.sharedZoom,
   });
 
   /// The size of the image shown, preview or full page, whenever it changes.
   final ValueChanged<Size>? onMeasured;
+  final ValueChanged<Offset>? sharedZoom;
 
   /// Where the page sits in the work, for the lines AI translation reads on from.
   final int index;
@@ -473,21 +579,12 @@ class _ReaderPageViewState extends State<ReaderPageView> {
         Positioned.fill(
           child: ZoomablePageView(
             image: image,
+            pageKey: '${widget.page.hash}:${widget.index}',
+            sharedZoom: widget.sharedZoom,
             tap: widget.tap,
             gesture: widget.gesture,
             onZoomChanged: widget.onZoomChanged,
             translation: ReaderTranslationScope.of(context)?.balloons(widget.page.hash) ?? const [],
-            // AI translation reads a zoomed-in area again, for text too small to read on the whole page.
-            onViewport: (area) {
-              final session = ReaderTranslationScope.of(context);
-              if (session == null || !session.isOn) return;
-              session.readZoomed(
-                key: widget.page.hash,
-                index: widget.index,
-                area: area,
-                load: () => widget.images.data(widget.page, galleryID: widget.galleryID),
-              );
-            },
           ),
         ),
         if (_error != null)
@@ -544,13 +641,15 @@ class ZoomablePageView extends StatefulWidget {
     required this.gesture,
     required this.onZoomChanged,
     this.translation = const [],
-    this.onViewport,
+    this.pageKey,
+    this.sharedZoom,
   });
   final ui.Image image;
+  final String? pageKey;
+  final ValueChanged<Offset>? sharedZoom;
 
   /// The part of the page on screen once a zoom or a move settles, when zoomed in far enough for
   /// a closer reading; normalized to the image with a top-left origin.
-  final ValueChanged<Rect>? onViewport;
 
   /// Translated balloons laid over the page, zooming and panning with it.
   final List<TranslatedRegion> translation;
@@ -569,9 +668,8 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
   late final AnimationController _animation = AnimationController(vsync: this, duration: const Duration(milliseconds: 280));
   Animation<Matrix4>? _zoom;
   Offset? _doubleTapPosition;
+  Offset? _doubleTapGlobal;
   bool _zoomed = false;
-  Size _size = Size.zero;
-  Timer? _viewportTimer;
 
   /// Read on every build, so a change in the viewer settings reaches pages already open.
   ViewerAction _action(ViewerGesture gesture) => gesture.action();
@@ -581,7 +679,6 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
     super.initState();
     ViewerGesture.changes.addListener(_gesturesChanged);
     _transform.addListener(_reportZoom);
-    _transform.addListener(_scheduleViewport);
     _animation.addListener(() {
       if (_zoom != null) _transform.value = _zoom!.value;
     });
@@ -591,7 +688,6 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
   void dispose() {
     ViewerGesture.changes.removeListener(_gesturesChanged);
     if (_zoomed) widget.onZoomChanged(false);
-    _viewportTimer?.cancel();
     _transform.dispose();
     _animation.dispose();
     super.dispose();
@@ -612,18 +708,6 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
     }
   }
 
-  /// Pinches, pans, their glide and double tap zooms all move the transform; the area is reported
-  /// once it has stayed still for a moment.
-  void _scheduleViewport() {
-    if (widget.onViewport == null) return;
-    _viewportTimer?.cancel();
-    _viewportTimer = Timer(ZoomedText.settle, () {
-      if (!mounted) return;
-      final area = ZoomedText.visibleArea(_transform.value, _size, _imageRect(_size));
-      if (area != null) widget.onViewport?.call(area);
-    });
-  }
-
   void _animateTo(Matrix4 target) {
     _zoom = Matrix4Tween(begin: _transform.value, end: target).animate(CurvedAnimation(parent: _animation, curve: Curves.easeOutCubic));
     _animation.forward(from: 0);
@@ -631,6 +715,7 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
 
   void _doubleTap(Size size) {
     if (_action(ViewerGesture.doubleTap) != ViewerAction.zoom) return widget.gesture(ViewerGesture.doubleTap);
+    if (widget.sharedZoom case final shared?) return shared(_doubleTapGlobal ?? Offset.zero);
     if (_scale > 1.1) return _animateTo(Matrix4.identity());
     // Zoom to a rectangle 1/2.5 of the viewport around the tapped point.
     final point = _doubleTapPosition ?? size.center(Offset.zero);
@@ -655,38 +740,49 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
-        _size = size;
         final doubleTaps = _action(ViewerGesture.doubleTap) != ViewerAction.none;
+        final page = SizedBox.fromSize(
+          size: size,
+          child: Stack(
+            children: [
+              Positioned.fromRect(
+                rect: _imageRect(size),
+                child: TranslationViewportProbe(
+                  imageKey: widget.pageKey,
+                  child: RawImage(image: widget.image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium),
+                ),
+              ),
+              if (widget.translation.isNotEmpty)
+                Positioned.fromRect(
+                  rect: _imageRect(size),
+                  child: TranslatedRegionsLayer(regions: widget.translation, style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle()),
+                ),
+            ],
+          ),
+        );
         final viewer = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (details) => widget.tap(_zoomed ? 0.5 : details.localPosition.dx / math.max(1, size.width)),
           // Without a double tap action, quick taps on the sides only turn pages, and a tap no
           // longer waits to see whether a second one follows.
-          onDoubleTapDown: doubleTaps ? (details) => _doubleTapPosition = details.localPosition : null,
+          onDoubleTapDown: doubleTaps
+              ? (details) {
+                  _doubleTapPosition = details.localPosition;
+                  _doubleTapGlobal = details.globalPosition;
+                }
+              : null,
           onDoubleTap: doubleTaps ? () => _doubleTap(size) : null,
           onLongPress: _action(ViewerGesture.hold) == ViewerAction.none ? null : () => widget.gesture(ViewerGesture.hold),
-          child: InteractiveViewer(
-            transformationController: _transform,
-            minScale: 1,
-            maxScale: 5,
-            panEnabled: _zoomed,
-            boundaryMargin: _zoomed ? EdgeInsets.symmetric(horizontal: size.width / 2, vertical: size.height / 2) : EdgeInsets.zero,
-            child: SizedBox.fromSize(
-              size: size,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: RawImage(image: widget.image, fit: BoxFit.contain, filterQuality: ui.FilterQuality.medium),
-                  ),
-                  if (widget.translation.isNotEmpty)
-                    Positioned.fromRect(
-                      rect: _imageRect(size),
-                      child: TranslatedRegionsLayer(regions: widget.translation, style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle()),
-                    ),
-                ],
-              ),
-            ),
-          ),
+          child: widget.sharedZoom != null
+              ? page
+              : InteractiveViewer(
+                  transformationController: _transform,
+                  minScale: 1,
+                  maxScale: 5,
+                  panEnabled: _zoomed,
+                  boundaryMargin: _zoomed ? EdgeInsets.symmetric(horizontal: size.width / 2, vertical: size.height / 2) : EdgeInsets.zero,
+                  child: page,
+                ),
         );
         final actions = ViewerGesture.customActions();
         return Semantics(

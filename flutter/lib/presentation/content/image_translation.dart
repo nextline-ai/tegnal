@@ -25,12 +25,70 @@ class TranslatedRegion {
     this.vertical = false,
     this.lines = 1,
     this.source,
+    this.placement,
+    this.erase,
+    this.background,
+    this.leaveEffectOriginal = false,
   });
   final String text;
+  final Rect? placement;
+  final Rect? erase;
+  final Color? background;
+  final bool leaveEffectOriginal;
 
   /// The same balloon with another translation in it.
-  TranslatedRegion withText(String text) =>
-      TranslatedRegion(text: text, left: left, top: top, width: width, height: height, vertical: vertical, lines: lines, source: source);
+  TranslatedRegion withText(String text) => TranslatedRegion(
+    text: text,
+    left: left,
+    top: top,
+    width: width,
+    height: height,
+    vertical: vertical,
+    lines: lines,
+    source: source,
+    placement: placement,
+    erase: erase,
+    background: background,
+    leaveEffectOriginal: leaveEffectOriginal,
+  );
+
+  static List<TranslatedRegion> replacing(List<TranslatedRegion> previous, List<TranslatedRegion> regions, Rect area) {
+    final cropped = [
+      for (final r in regions)
+        if (!(r.left < .01 && area.left > .001 ||
+            r.top < .01 && area.top > .001 ||
+            r.left + r.width > .99 && area.right < .999 ||
+            r.top + r.height > .99 && area.bottom < .999))
+          r.inArea(area),
+    ];
+    return [
+      for (final r in previous)
+        if (!area.contains(Offset(r.left + r.width / 2, r.top + r.height / 2)) &&
+            !cropped.any((c) => Rect.fromLTWH(c.left, c.top, c.width, c.height).overlaps(Rect.fromLTWH(r.left, r.top, r.width, r.height))))
+          r,
+      ...cropped,
+    ];
+  }
+
+  TranslatedRegion inArea(Rect area) {
+    Rect project(Rect box) =>
+        Rect.fromLTWH(area.left + box.left * area.width, area.top + box.top * area.height, box.width * area.width, box.height * area.height);
+    final rect = project(Rect.fromLTWH(left, top, width, height));
+    return TranslatedRegion(
+      text: text,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      vertical: vertical,
+      lines: lines,
+      source: source,
+      placement: placement == null ? null : project(placement!),
+      erase: erase == null ? null : project(erase!),
+      background: background,
+      leaveEffectOriginal: leaveEffectOriginal,
+    );
+  }
 
   /// The original text, remembered so the next page can read on from it.
   final String? source;
@@ -43,11 +101,89 @@ class TranslatedRegion {
   final bool vertical;
 }
 
+/// Captures the fitted original image in the viewer’s coordinates when Retry is pressed.
+class TranslationViewport {
+  final _viewport = GlobalKey();
+  final _images = <String, GlobalKey>{};
+
+  Rect? area(String imageKey) {
+    final viewport = _viewport.currentContext?.findRenderObject() as RenderBox?;
+    final image = _images[imageKey]?.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null || image == null || !viewport.hasSize || !image.hasSize) return null;
+    final imageRect = Rect.fromPoints(image.localToGlobal(Offset.zero), image.localToGlobal(image.size.bottomRight(Offset.zero)));
+    final visible = imageRect.intersect(viewport.localToGlobal(Offset.zero) & viewport.size);
+    if (visible.isEmpty || imageRect.isEmpty) return null;
+    final area = Rect.fromLTWH(
+      (visible.left - imageRect.left) / imageRect.width,
+      (visible.top - imageRect.top) / imageRect.height,
+      visible.width / imageRect.width,
+      visible.height / imageRect.height,
+    );
+    return area.width > 0.01 && area.height > 0.01 && (area.width < 0.995 || area.height < 0.995) ? area : null;
+  }
+}
+
+class TranslationViewportScope extends InheritedWidget {
+  TranslationViewportScope({super.key, required this.viewport, required Widget child})
+    : super(
+        child: SizedBox.expand(key: viewport._viewport, child: child),
+      );
+  final TranslationViewport viewport;
+
+  @override
+  bool updateShouldNotify(TranslationViewportScope oldWidget) => viewport != oldWidget.viewport;
+}
+
+class TranslationViewportProbe extends StatelessWidget {
+  const TranslationViewportProbe({super.key, required this.imageKey, required this.child});
+  final String? imageKey;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final viewport = context.dependOnInheritedWidgetOfExactType<TranslationViewportScope>()?.viewport;
+    final id = imageKey;
+    return viewport != null && id != null ? SizedBox.expand(key: viewport._images.putIfAbsent(id, GlobalKey.new), child: child) : child;
+  }
+}
+
 /// On-device image translation (ML Kit): text recognition, language identification and
 /// translation run on the phone. Translation models download from Google once per language pair.
 abstract final class ImageTranslation {
   static const _channel = MethodChannel('work.nextline.tegnal/translation');
   static var _files = 0;
+
+  static Future<Uint8List> crop(Uint8List bytes, Rect area) async {
+    final codec = await ui.instantiateImageCodec(bytes);
+    try {
+      final frame = await codec.getNextFrame();
+      final image = frame.image;
+      try {
+        final source = Rect.fromLTWH(area.left * image.width, area.top * image.height, area.width * image.width, area.height * image.height);
+        final scale = math.min(1.0, 4096 / math.max(source.width, source.height));
+        final width = math.max(1, (source.width * scale).round()), height = math.max(1, (source.height * scale).round());
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawImageRect(image, source, Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()), Paint());
+        final picture = recorder.endRecording();
+        try {
+          final cropped = await picture.toImage(width, height);
+          try {
+            final data = await cropped.toByteData(format: ui.ImageByteFormat.png);
+            if (data == null) throw StateError('Image crop could not be encoded');
+            return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+          } finally {
+            cropped.dispose();
+          }
+        } finally {
+          picture.dispose();
+        }
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      codec.dispose();
+    }
+  }
 
   /// Supported target languages with names in the app's language, sorted by name.
   static Future<List<(String, String)>> languages() async {
@@ -66,7 +202,7 @@ abstract final class ImageTranslation {
   /// The quick translation: the page is read and translated on the device at once. [language] is
   /// the work's language tag when known, such as `japanese`: only its recognizer reads the page,
   /// and a work already in the target language is left as drawn.
-  static Future<List<TranslatedRegion>> translate(Uint8List image, String target, {String? language}) async {
+  static Future<List<TranslatedRegion>> translate(Uint8List image, String target, {String? language, bool improved = false, bool rtl = false}) async {
     final folder = Directory('${(await getApplicationCacheDirectory()).path}/translation');
     await folder.create(recursive: true);
     // Each request its own file, so two pages read at once never trade images.
@@ -77,6 +213,8 @@ abstract final class ImageTranslation {
         'path': file.path,
         'target': target,
         if (language != null && language.isNotEmpty) 'language': language,
+        if (improved) 'improved': true,
+        if (rtl) 'rtl': true,
       });
       return [
         for (final item in (result?['regions'] as List?) ?? const [])
@@ -90,6 +228,10 @@ abstract final class ImageTranslation {
               vertical: item['vertical'] == true,
               lines: math.max(1, (item['lines'] as num?)?.toInt() ?? 1),
               source: item['source'] as String?,
+              placement: _placement(item['placement']),
+              erase: _placement(item['erase']),
+              leaveEffectOriginal: item['leaveEffectOriginal'] == true,
+              background: item['background'] is int ? Color((item['background'] as int) & 0xffffffff) : null,
             ),
       ];
     } on PlatformException catch (error) {
@@ -108,23 +250,78 @@ abstract final class ImageTranslation {
     }
   }
 
-  /// The on-device AI model's translation of a page's [lines], reading on from [context], the
-  /// lines of the pages before; null when the model cannot give one in time.
-  static Future<List<String>?> refine(List<String> lines, String target, {List<(String, String)> context = const []}) async {
-    if (lines.isEmpty) return null;
+  static Rect? _placement(Object? value) {
+    if (value is! List || value.length != 4 || value.any((item) => item is! num)) return null;
+    final bounds = value.cast<num>().map((item) => item.toDouble()).toList();
+    return Rect.fromLTWH(bounds[0], bounds[1], bounds[2], bounds[3]);
+  }
+
+  static final _replyMetadata = RegExp(r'(?:[/|／｜]\s*)?\bTERM\s*[:：]|[/|／｜]\s*[0-9０-９]+(?:[)）：:]|[.．](?=\s|$))', caseSensitive: false);
+  static final _nestedReplyId = RegExp(r'^[0-9０-９]+(?:[)）：:]|[.．]\s)');
+  static const _replyErrors = {'[오류]', '[error]', '[エラー]', '[실패]'};
+
+  static String? _cleanReply(String raw) {
+    var text = raw.trim();
+    final marker = _replyMetadata.firstMatch(text);
+    if (marker != null) {
+      text = text.substring(0, marker.start).trimRight();
+      if (text.isEmpty) return null;
+    }
+    text = text.replaceAll(RegExp(r'(?:\[\s*\[\s*SKIP\s*\]\s*\]|［\s*［\s*SKIP\s*］\s*］)', caseSensitive: false), '').trim();
+    if (text.startsWith('**') && text.endsWith('**') && text.length >= 4) text = text.substring(2, text.length - 2).trim();
+    return _replyErrors.contains(text.toLowerCase()) || _nestedReplyId.hasMatch(text) ? null : text;
+  }
+
+  static Future<({Map<int, String> balloons, List<(String, String)> terms})?> improve(
+    List<String> lines,
+    String target, {
+    required List<(String, String)> terms,
+  }) async {
     try {
-      final result = await _channel.invokeListMethod<Object?>('refine', {
+      final result = await _channel.invokeMapMethod<Object?, Object?>('refine', {
         'lines': lines,
         'target': target,
-        'context': [
-          for (final (source, translation) in context) {'source': source, 'translation': translation},
+        'terms': [
+          for (final (source, translation) in terms) {'source': source, 'translation': translation},
         ],
       });
-      final texts = [
-        for (final item in result ?? const [])
-          if (item is String) item,
-      ];
-      return texts.length == lines.length ? texts : null;
+      if (result == null) return null;
+      final balloons = <int, String>{};
+      final seen = <int>{};
+      final letters = RegExp(r'[^\p{L}]', unicode: true);
+      final kana = RegExp(r'[぀-ヿ]');
+      for (final item in result['balloons'] as List? ?? const []) {
+        if (item is! Map || item['id'] is! int || item['text'] is! String) continue;
+        final id = (item['id'] as int) - 1;
+        if (id < 0 || id >= lines.length) continue;
+        if (!seen.add(id)) {
+          balloons.remove(id);
+          continue;
+        }
+        final text = _cleanReply(item['text'] as String);
+        if (text == null) continue;
+        if (text.isEmpty || text.toUpperCase() == '[[SKIP]]') {
+          balloons[id] = '';
+          continue;
+        }
+        final original = lines[id].replaceAll(letters, '');
+        final translated = text.replaceAll(letters, '');
+        if (original.isNotEmpty && (translated.isEmpty || translated == original)) continue;
+        if (target.split('-').first == 'ko' && (kana.hasMatch(text) || RegExp(r'[一-龯]{2,}').allMatches(text).any((match) => lines[id].contains(match[0]!)))) {
+          continue;
+        }
+        balloons[id] = text;
+      }
+      final verified = <(String, String)>[];
+      for (final item in result['terms'] as List? ?? const []) {
+        if (item is! Map || item['source'] is! String || item['translation'] is! String) continue;
+        final source = item['source'] as String, text = item['translation'] as String;
+        if (source.length < 2 || source.length > 40 || text.isEmpty || text.length > 40) continue;
+        if (balloons.entries.any((pair) => lines[pair.key].contains(source) && pair.value.contains(text))) {
+          verified.add((source, text));
+        }
+      }
+      return (balloons: balloons, terms: verified);
     } on Object {
       return null;
     }
@@ -175,8 +372,7 @@ abstract final class AITranslationModel {
       available => null,
       downloadable => 'Gemini Nano downloads the first time you translate. Until it is ready, AI translation shows the standard translation.',
       downloading => 'The on-device AI model is downloading. Until it is ready, AI translation shows the standard translation.',
-      _ =>
-        'This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it.',
+      _ => 'This device doesn’t support Gemini Nano, the on-device AI model that AI translation needs, or hasn’t received it yet. Translate uses the standard on-device translation, and the background settings apply to it.',
     };
   }
 }
@@ -272,16 +468,48 @@ class _TranslationLanguagePageState extends State<TranslationLanguagePage> {
 }
 
 /// `ReaderTranslationView`: the page with its translated text laid over the original in white
-/// labels that zoom and pan with it, an Original button to close, and a progress pill.
+/// labels that zoom and pan with it, and a retry button.
 class ImageTranslationView extends StatefulWidget {
-  const ImageTranslationView({super.key, required this.loadImage, required this.preferences, required this.finished, required this.failed});
+  const ImageTranslationView({super.key, required this.loadImage, required this.preferences, required this.failed});
   final Future<Uint8List> Function() loadImage;
   final Preferences preferences;
-  final VoidCallback finished;
   final void Function(String message) failed;
 
   @override
   State<ImageTranslationView> createState() => _ImageTranslationViewState();
+}
+
+class ReaderTranslationRetry extends StatelessWidget {
+  const ReaderTranslationRetry({super.key, required this.working, required this.retry});
+  final bool working;
+  final VoidCallback retry;
+
+  @override
+  Widget build(BuildContext context) {
+    const white = Color(0xFFFFFFFF);
+    return CupertinoButton(
+      key: const ValueKey('reader.translation.retry'),
+      padding: EdgeInsets.zero,
+      onPressed: working ? null : retry,
+      child: DecoratedBox(
+        decoration: const ShapeDecoration(color: Color(0xBF000000), shape: StadiumBorder()),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (working) const CupertinoActivityIndicator(color: white, radius: 7) else const Icon(CupertinoIcons.arrow_clockwise, size: 14, color: white),
+              const SizedBox(width: 6),
+              Text(
+                L10n.text('Retry Translation'),
+                style: TegnalType.style(13, weight: FontWeight.w600, color: white),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ImageTranslationViewState extends State<ImageTranslationView> {
@@ -289,6 +517,7 @@ class _ImageTranslationViewState extends State<ImageTranslationView> {
   Size? _size;
   List<TranslatedRegion> _regions = [];
   bool _analyzing = true;
+  final _viewport = TranslationViewport();
 
   @override
   void initState() {
@@ -296,9 +525,9 @@ class _ImageTranslationViewState extends State<ImageTranslationView> {
     _start();
   }
 
-  Future<void> _start() async {
+  Future<void> _start({Rect? area}) async {
     try {
-      final image = await widget.loadImage();
+      final image = _image ?? await widget.loadImage();
       final buffer = await ui.ImmutableBuffer.fromUint8List(image);
       final descriptor = await ui.ImageDescriptor.encoded(buffer);
       final size = Size(descriptor.width.toDouble(), descriptor.height.toDouble());
@@ -310,10 +539,10 @@ class _ImageTranslationViewState extends State<ImageTranslationView> {
         _size = size;
       });
       final target = TranslationLanguage.resolved(TranslationLanguage.preference(widget.preferences));
-      final regions = await ImageTranslation.translate(image, target);
+      final regions = await ImageTranslation.translate(area == null ? image : await ImageTranslation.crop(image, area), target);
       if (!mounted) return;
       setState(() {
-        _regions = regions;
+        _regions = area == null ? regions : TranslatedRegion.replacing(_regions, regions, area);
         _analyzing = false;
       });
     } on TranslationError catch (error) {
@@ -326,7 +555,6 @@ class _ImageTranslationViewState extends State<ImageTranslationView> {
   @override
   Widget build(BuildContext context) {
     final image = _image, size = _size;
-    const white = Color(0xFFFFFFFF);
     final padding = MediaQuery.paddingOf(context);
     return ColoredBox(
       color: const Color(0xFF000000),
@@ -334,19 +562,27 @@ class _ImageTranslationViewState extends State<ImageTranslationView> {
         children: [
           if (image != null && size != null)
             Positioned.fill(
-              child: InteractiveViewer(
-                maxScale: 5,
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: size.width / size.height,
-                    child: LayoutBuilder(
-                      builder: (context, box) => Stack(
-                        children: [
-                          Positioned.fill(child: Image.memory(image, fit: BoxFit.fill, gaplessPlayback: true)),
-                          Positioned.fill(
-                            child: TranslatedRegionsLayer(regions: _regions, style: TranslationStyle.stored(widget.preferences)),
-                          ),
-                        ],
+              child: TranslationViewportScope(
+                viewport: _viewport,
+                child: InteractiveViewer(
+                  maxScale: 5,
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: size.width / size.height,
+                      child: LayoutBuilder(
+                        builder: (context, box) => Stack(
+                          children: [
+                            Positioned.fill(
+                              child: TranslationViewportProbe(
+                                imageKey: 'standard',
+                                child: Image.memory(image, fit: BoxFit.fill, gaplessPlayback: true),
+                              ),
+                            ),
+                            Positioned.fill(
+                              child: TranslatedRegionsLayer(regions: _regions, style: TranslationStyle.stored(widget.preferences)),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -354,45 +590,17 @@ class _ImageTranslationViewState extends State<ImageTranslationView> {
               ),
             ),
           Positioned(
-            top: padding.top + 16,
-            right: 16,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Semantics(
-                  button: true,
-                  child: GestureDetector(
-                    onTap: widget.finished,
-                    child: Container(
-                      height: 34,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: const ShapeDecoration(color: Color(0xCC000000), shape: StadiumBorder()),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(CupertinoIcons.xmark, size: 14, color: white),
-                          const SizedBox(width: 6),
-                          Text(
-                            L10n.text('Original'),
-                            style: TegnalType.style(15, weight: FontWeight.w600, color: white),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (_analyzing) ...[
-                  const SizedBox(height: 10),
-                  Semantics(
-                    label: L10n.text('Preparing image translation'),
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: const ShapeDecoration(color: Color(0xBF000000), shape: StadiumBorder()),
-                      child: const CupertinoActivityIndicator(color: white),
-                    ),
-                  ),
-                ],
-              ],
+            top: padding.top + 8,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ReaderTranslationRetry(
+                working: _analyzing,
+                retry: () {
+                  setState(() => _analyzing = true);
+                  _start(area: _viewport.area('standard'));
+                },
+              ),
             ),
           ),
         ],
@@ -447,28 +655,49 @@ class TranslatedRegionsLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-    child: LayoutBuilder(builder: (context, constraints) => Stack(children: [for (final region in regions) _label(region, constraints.biggest)])),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        return Stack(children: [for (final region in regions) _label(region, size)]);
+      },
+    ),
   );
 
   Widget _label(TranslatedRegion region, Size box) {
-    final frame = Rect.fromLTWH(region.left * box.width, region.top * box.height, region.width * box.width, region.height * box.height).inflate(3);
+    final original = Rect.fromLTWH(region.left * box.width, region.top * box.height, region.width * box.width, region.height * box.height);
+    final placement = region.placement;
+    final frame = placement == null
+        ? original.inflate(3)
+        : Rect.fromLTWH(placement.left * box.width, placement.top * box.height, placement.width * box.width, placement.height * box.height);
     final bounded = frame.intersect(Offset.zero & box);
     if (bounded.width <= 0 || bounded.height <= 0) return const SizedBox.shrink();
     final basis = (region.vertical ? bounded.width * 0.6 : bounded.height * 0.78) / region.lines;
-    final fontSize = math.max(8.0, math.min(22.0, basis));
+    final fontSize = placement != null ? math.max(3.0, math.min(25.0, bounded.height * 0.77)) : math.max(8.0, math.min(22.0, basis));
+    final background = region.background;
+    final fill = background?.withValues(alpha: style.opacity) ?? style.fill;
+    final textColor = background == null
+        ? style.text
+        : background.computeLuminance() > 0.25
+        ? const Color(0xFF000000)
+        : const Color(0xFFFFFFFF);
+    final text = placement != null && RegExp(r'[가-힣]').hasMatch(region.text)
+        ? region.text.replaceAllMapped(RegExp(r'[^\s]+'), (word) => word[0]!.runes.map(String.fromCharCode).join('\u2060'))
+        : region.text;
+    final textStyle = TegnalType.style(fontSize, weight: FontWeight.w500, color: textColor).copyWith(height: 1.1);
+    final horizontalPadding = math.max(6.0, fontSize * 0.55);
+    final verticalPadding = math.max(4.0, fontSize * 0.35);
     return Positioned.fromRect(
-      rect: bounded,
-      child: DecoratedBox(
-        decoration: BoxDecoration(color: style.fill, borderRadius: BorderRadius.circular(3)),
-        child: Center(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: SizedBox(
-              width: bounded.width,
-              child: Text(
-                region.text,
-                textAlign: TextAlign.center,
-                style: TegnalType.style(fontSize, weight: FontWeight.w500, color: style.text).copyWith(height: 1.1),
+      rect: Rect.fromLTRB(bounded.left - horizontalPadding, bounded.top - verticalPadding, bounded.right + horizontalPadding, bounded.bottom + verticalPadding),
+      child: Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: bounded.width + horizontalPadding * 2),
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(math.min(10.0, verticalPadding + 2))),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: verticalPadding),
+                child: Text(text, semanticsLabel: region.text, textAlign: TextAlign.center, style: textStyle),
               ),
             ),
           ),

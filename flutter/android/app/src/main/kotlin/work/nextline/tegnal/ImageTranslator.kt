@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -31,6 +35,8 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,14 +88,14 @@ object ImageTranslator {
                 "refine" -> {
                     val lines = call.argument<List<String>>("lines").orEmpty()
                     val target = call.argument<String>("target")
-                    // Lines of the pages before, original and translated, so a page reads on from the last.
-                    val context = call.argument<List<Map<String, String>>>("context").orEmpty()
-                        .mapNotNull { pair -> pair["source"]?.let { source -> pair["translation"]?.let { source to it } } }
+                    val terms = call.argument<List<Map<String, String>>>("terms").orEmpty()
                     if (target == null) {
                         result.error("invalid", "A target language is required.", null)
                     } else {
                         modelExecutor.execute {
-                            val outcome = runCatching { PageModel.translate(lines, target, context) }
+                            val outcome = runCatching {
+                                PageModel.improve(lines, target, terms)
+                            }
                             main.post { result.success(outcome.getOrNull()) }
                         }
                     }
@@ -99,11 +105,13 @@ object ImageTranslator {
                     val target = call.argument<String>("target")
                     // The work's language tag when known, such as "japanese": only its recognizer reads the page.
                     val language = call.argument<String>("language")
+                    val improved = call.argument<Boolean>("improved") == true
+                    val rtl = call.argument<Boolean>("rtl") == true
                     if (path == null || target == null) {
                         result.error("invalid", "An image and a target language are required.", null)
                     } else {
                         executor.execute {
-                            val outcome = runCatching { translate(File(path), target, language) }
+                            val outcome = runCatching { translate(File(path), target, language, improved, rtl) }
                             main.post {
                                 outcome.fold(
                                     onSuccess = { result.success(it) },
@@ -165,47 +173,48 @@ object ImageTranslator {
             }
         }
 
-        fun translate(lines: List<String>, target: String, context: List<Pair<String, String>>): List<String>? {
+        fun improve(
+            lines: List<String>, target: String, terms: List<Map<String, String>>,
+        ): Map<String, Any>? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || lines.isEmpty()) return null
             val language = java.util.Locale.forLanguageTag(target).getDisplayLanguage(java.util.Locale.ENGLISH)
             val prompt = buildString {
-                append("You translate the speech balloons of one comic page into natural, conversational $language. ")
-                append("Keep each speaker's tone, keep names consistent with the earlier lines, and keep sound effects short. ")
-                append("Reply with exactly one line per numbered line, in the form \"number. translation\", and nothing else.\n\n")
-                if (context.isNotEmpty()) {
-                    append("Earlier lines, already translated:\n")
-                    context.takeLast(12).forEach { (source, translation) -> append("$source → $translation\n") }
-                    append("\n")
+                if (target.substringBefore('-') == "ko") {
+                    append("원문의 뜻, 이름, 호칭, 존댓말과 반말을 유지하고 숙어와 감탄사는 앞뒤 상황에 맞춰 한국어로 옮기세요. 원문 글자를 남기지 마세요. ")
+                } else {
+                    append("Translate into natural $language. Preserve meaning, names, forms of address, and register. ")
                 }
-                append("Lines on this page:\n")
-                lines.forEachIndexed { index, line -> append("${index + 1}. ${line.replace('\n', ' ')}\n") }
+                append("The input comes from comic OCR. Translate understandable dialogue, thoughts, captions, and short spoken reactions. ")
+                append("Use [[SKIP]] only for isolated sound or motion effects and meaningless OCR noise. Translate uncertain dialogue. ")
+                append("Return only a JSON object with balloons: [{id, text}], one result per numeric ID, ")
+                append("and terms: [{source, translation}], up to five names or forms of address copied exactly from both versions.\n")
+                if (terms.isNotEmpty()) append("Established terms: ${JSONArray(terms.take(24))}\n")
+                val input = JSONArray()
+                lines.forEachIndexed { index, line -> input.put(JSONObject().put("id", index + 1).put("source", line)) }
+                append("OCR items in reading order: $input\n")
+                append("Final check: use {\"id\": number, \"text\": \"[[SKIP]]\"} for sound effects or OCR noise. Do not transliterate them.")
             }
-            return try {
-                runBlocking {
-                    withTimeoutOrNull(LIMIT) {
-                        val model = model()
-                        if (model.checkStatus() != FeatureStatus.AVAILABLE) null
-                        else parse(model.generateContent(prompt).candidates.firstOrNull()?.text.orEmpty(), lines.size)
+            return runBlocking {
+                withTimeoutOrNull(LIMIT) {
+                    val model = model()
+                    if (model.checkStatus() != FeatureStatus.AVAILABLE) return@withTimeoutOrNull null
+                    val response = model.generateContent(prompt).candidates.firstOrNull()?.text.orEmpty()
+                    val start = response.indexOf('{')
+                    val end = response.lastIndexOf('}')
+                    if (start < 0 || end <= start) return@withTimeoutOrNull null
+                    val page = JSONObject(response.substring(start, end + 1))
+                    fun objects(key: String): List<JSONObject> {
+                        val values = page.optJSONArray(key) ?: return emptyList()
+                        return (0 until values.length()).mapNotNull(values::optJSONObject)
                     }
+                    mapOf(
+                        "balloons" to objects("balloons").filter { it.opt("text") is String }.map { mapOf("id" to it.optInt("id"), "text" to it.optString("text")) },
+                        "terms" to objects("terms").take(5).map { mapOf("source" to it.optString("source"), "translation" to it.optString("translation")) },
+                    )
                 }
-            } catch (error: Throwable) {
-                null
             }
         }
 
-        /** One translation for every numbered line, or nothing when the reply misses some. */
-        fun parse(reply: String, count: Int): List<String>? {
-            val found = HashMap<Int, String>()
-            for (raw in reply.lines()) {
-                val line = raw.trim()
-                val mark = line.indexOfFirst { it == '.' || it == ')' }
-                if (mark <= 0) continue
-                val number = line.substring(0, mark).toIntOrNull() ?: continue
-                val text = line.substring(mark + 1).trim()
-                if (number in 1..count && text.isNotEmpty()) found.putIfAbsent(number, text)
-            }
-            return if (found.size == count) (1..count).map { found.getValue(it) } else null
-        }
     }
 
     /** ML Kit's language code for a work's language tag, such as "japanese", when it has one. */
@@ -217,20 +226,36 @@ object ImageTranslator {
     }
 
     /** Reads a page and translates it with ML Kit at once: the quick translation shown first. */
-    private fun translate(file: File, target: String, languageTag: String?): Map<String, Any?> {
+    private fun translate(file: File, target: String, languageTag: String?, improved: Boolean, rtl: Boolean): Map<String, Any?> {
         val targetLanguage = TranslateLanguage.fromLanguageTag(target)
             ?: throw TranslationFailure("unsupportedLanguage", "This translation language is not available.")
         val known = workLanguage(languageTag)
-        // A work already in the target language stays as drawn, without reading it.
-        if (known == targetLanguage) throw TranslationFailure("alreadyTarget", "This image is already in the translation language.")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw TranslationFailure("unsupported", "The image could not be read.")
         val width = bounds.outWidth.toDouble()
         val height = bounds.outHeight.toDouble()
-        val blocks = PageText.layout(readPage(file, bounds.outWidth, bounds.outHeight, known))
+        val layout = if (improved) ImprovedPageLayout.load(file, bounds.outWidth, bounds.outHeight) else null
+        if (layout?.isUniform() == true) throw TranslationFailure("noText", "No text was found in this image.")
+        fun read(hint: String?): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>> {
+            val lines = readPage(file, bounds.outWidth, bounds.outHeight, hint)
+            val likelyJapanese = hint == "ja" || hint == null && lines.any { it.text.any(::isKana) }
+            val focused = if (layout != null && likelyJapanese) readInteriors(file, layout.interiors()) else emptyMap()
+            val recovered = if (improved && (focused.size < 2 || height > width * 2.15))
+                recover(file, bounds.outWidth, bounds.outHeight, hint, lines) else lines
+            val remaining = recovered.filterNot { line ->
+                focused.values.any { PageText.overlaps(line.box, it.erase) }
+            }
+            if (layout == null) return PageText.layout(recovered) to emptyMap()
+            val wholePage = PageText.layout(lines, keepUncertain = true)
+            val refined = focused.keys.toList() + PageText.layout(remaining, tight = true, keepUncertain = true)
+            val blocks = PageText.reconcileBalloons(wholePage, refined, focused.keys)
+            return layout.orderBalloons(blocks, rtl || likelyJapanese || hint == "zh") to focused
+        }
+        // A translated edition can still contain images in the original language.
+        val hinted = if (known != null && known != targetLanguage) read(known) else null
+        val (blocks, focused) = hinted?.takeIf { result -> result.first.any { it.language != targetLanguage } } ?: read(null)
         if (blocks.isEmpty()) throw TranslationFailure("noText", "No text was found in this image.")
-        // Text already in the target language stays as drawn; only the rest is covered.
         val foreign = blocks.filter { it.language != targetLanguage }
         if (foreign.isEmpty()) throw TranslationFailure("alreadyTarget", "This image is already in the translation language.")
         val translated = HashMap<PageText.Piece, String>()
@@ -249,18 +274,67 @@ object ImageTranslator {
         }
         return mapOf(
             "regions" to foreign.map { block ->
+                val focus = focused[block]
+                val placement = focus?.let { it.label to it.background } ?: layout?.place(block.box, blocks.filter { it !== block }.map { it.box })
+                fun coordinates(box: PageText.Box) = listOf(box.left / width, box.top / height, box.width / width, box.height / height)
+                val box = block.box
                 mapOf(
                     "text" to translated[block],
                     "source" to block.text,
-                    "left" to block.box.left / width,
-                    "top" to block.box.top / height,
-                    "width" to block.box.width / width,
-                    "height" to block.box.height / height,
+                    "left" to box.left / width,
+                    "top" to box.top / height,
+                    "width" to box.width / width,
+                    "height" to box.height / height,
                     "vertical" to PageText.columns(block),
                     "lines" to block.lines,
+                    "placement" to placement?.first?.let(::coordinates),
+                    "erase" to focus?.erase?.let(::coordinates),
+                    "leaveEffectOriginal" to (layout != null && focus == null && PageText.familiarEffect(block) && !layout.hasEnclosedPaper(box)),
+                    "background" to placement?.second,
                 )
             },
         )
+    }
+
+    private fun readInteriors(file: File, interiors: List<ImprovedPageLayout.Interior>): Map<PageText.Piece, ImprovedPageLayout.Interior> {
+        if (interiors.isEmpty()) return emptyMap()
+        @Suppress("DEPRECATION")
+        val decoder = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BitmapRegionDecoder.newInstance(file.path)
+            else BitmapRegionDecoder.newInstance(file.path, false)
+        }.getOrNull() ?: return emptyMap()
+        return try {
+            interiors.mapNotNull { interior ->
+                val area = interior.ink
+                val crop = decoder.decodeRegion(Rect(area.left, area.top, area.right, area.bottom), BitmapFactory.Options())
+                    ?: return@mapNotNull null
+                val scale = minOf(2.0, 950.0 / maxOf(crop.width, crop.height))
+                val bitmap = Bitmap.createBitmap((crop.width * scale).toInt() + 48, (crop.height * scale).toInt() + 48, Bitmap.Config.ARGB_8888)
+                val result = try {
+                    Canvas(bitmap).apply {
+                        drawColor(Color.WHITE)
+                        drawBitmap(crop, null, RectF(24f, 24f, bitmap.width - 24f, bitmap.height - 24f), Paint(Paint.FILTER_BITMAP_FLAG))
+                    }
+                    runCatching { recognize(InputImage.fromBitmap(bitmap, 0), "ja") }.getOrDefault(emptyList())
+                } finally {
+                    crop.recycle()
+                    bitmap.recycle()
+                }
+                val columns = result.filter { PageText.columns(it) || it.box.height > it.box.width * 1.25 }
+                val useColumns = columns.isNotEmpty() && (columns.size * 2 >= result.size || area.height >= area.width)
+                val extras = result.filter { line ->
+                    line !in columns && line.text.none(Char::isDigit) && line.text.count(Char::isLetter) <= 2 && columns.none {
+                        minOf(it.box.right, line.box.right) - maxOf(it.box.left, line.box.left) > line.box.width * .2
+                    }
+                }
+                val ordered = if (useColumns) (columns + extras).sortedByDescending { it.box.centerX } else result.sortedBy { it.box.centerY }
+                val text = ordered.joinToString("") { it.text }.replace(Regex("[・•⋯….]{2,}"), "……")
+                if (text.none(Char::isLetter)) null
+                else PageText.Piece(area, text, "ja", ordered.size, vertical = useColumns) to interior
+            }.toMap()
+        } finally {
+            decoder.recycle()
+        }
     }
 
     /**
@@ -268,6 +342,45 @@ object ImageTranslator {
      * tiles at full width, each decoded alone so a long strip never sits in memory at once. The
      * pieces come back in the page's own pixels.
      */
+    private fun recover(file: File, width: Int, height: Int, known: String?, lines: List<PageText.Piece>): List<PageText.Piece> {
+        val areas = ImprovedPageLayout.recoveryAreas(width, height, lines)
+        if (areas.isEmpty()) return lines
+        @Suppress("DEPRECATION")
+        val decoder = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BitmapRegionDecoder.newInstance(file.path)
+            else BitmapRegionDecoder.newInstance(file.path, false)
+        }.getOrNull() ?: return lines
+        val merged = lines.toMutableList()
+        try {
+            for (area in areas) {
+                var sample = 1
+                while (maxOf(area.width, area.height) / sample > 4096) sample *= 2
+                val bitmap = decoder.decodeRegion(Rect(area.left, area.top, area.right, area.bottom),
+                    BitmapFactory.Options().apply { inSampleSize = sample }) ?: continue
+                try {
+                    val read = runCatching { recognize(InputImage.fromBitmap(bitmap, 0), known) }.getOrNull() ?: continue
+                    for (piece in read) {
+                        val line = piece.placed(area.left, area.top, area.width.toDouble() / bitmap.width)
+                        val box = line.box
+                        if ((area.left > 0 && box.left < area.left + 3) || (area.right < width && box.right > area.right - 3) ||
+                            (area.top > 0 && box.top < area.top + 3) || (area.bottom < height && box.bottom > area.bottom - 3)) continue
+                        val matches = merged.filter { PageText.overlaps(it.box, box) }
+                        if (matches.isEmpty()) merged.add(line)
+                        else if (matches.size == 1 && matches.all { line.text.length >= it.text.length && line.confidence >= it.confidence + 0.03f }) {
+                            merged.removeAll(matches.toSet())
+                            merged.add(line)
+                        }
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        } finally {
+            decoder.recycle()
+        }
+        return merged
+    }
+
     private fun readPage(file: File, width: Int, height: Int, known: String?): List<PageText.Piece> {
         val plan = PageText.plan(width, height)
         val region = if (plan.tiles.size > 1) {
