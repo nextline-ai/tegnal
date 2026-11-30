@@ -16,6 +16,11 @@ import 'package:tegnal/core/taste/taste_library.dart';
 import 'package:tegnal/core/taste/taste_models.dart';
 import 'package:tegnal/core/taste/taste_recap.dart';
 import 'package:tegnal/core/taste/taste_store.dart';
+import 'package:tegnal/core/video/video_models.dart';
+import 'package:tegnal/core/video/video_recap.dart';
+import 'package:tegnal/core/video/video_store.dart';
+import 'package:tegnal/presentation/taste/recap/recap_cover_art.dart';
+import 'package:tegnal/presentation/taste/recap/recap_style.dart';
 
 // Dart has no time-zone database, so these run in UTC; boundaries follow the
 // analysis zone the same way the native tests check them in a fixed zone.
@@ -453,6 +458,23 @@ void main() {
       );
     }
 
+    test('a shelf loads video issues from video mode\'s library', () {
+      final store = VideoStore()
+        ..allSaved = [
+          VideoSaved(
+            item: VideoItem(key: 'a', title: 'a', duration: 600),
+            savedAt: unixSeconds(_date(10, 3)),
+            folderID: '',
+          ),
+        ];
+      final shelf = RecapShelf(controller: controller(), mode: TasteMode.comics)..loadVideo(key: 'video', now: _now, store: store);
+      expect(shelf.latest?.isVideo, isTrue);
+      expect(shelf.video(shelf.latest!.saved.first)?.key, 'a');
+      expect(shelf.opened(shelf.latest!).isVideo, isTrue);
+      final empty = RecapShelf(controller: controller(), mode: TasteMode.comics)..loadVideo(key: 'video', now: _now, store: VideoStore());
+      expect(empty.sample?.isVideo, isTrue);
+    });
+
     test('an empty library shows the sample issue', () {
       final shelf = RecapShelf(controller: controller(), mode: TasteMode.booru)..load(key: 'a', now: _now);
       expect(shelf.loaded, isTrue);
@@ -485,6 +507,72 @@ void main() {
       expect(shelf.palette(latest).mood, 'deepSea');
       final again = RecapShelf(controller: taste, mode: TasteMode.booru)..load(key: 'b', now: _now);
       expect(again.palette(again.latest!), shelf.palette(latest), reason: 'a complete issue keeps its measured colors');
+    });
+  });
+
+  group('covers', () {
+    test('each month has one scene and each mode its own color', () {
+      TasteRecap build({TasteMode mode = TasteMode.booru}) => RecapIndex(
+        events: [
+          _event(TasteEventKind.save, 1, tags: ['a'], at: _date(1, 2)),
+        ],
+        control: _control,
+        mode: mode,
+        library: const {},
+      ).issues(now: _now).first;
+      final images = build(), comics = build(mode: TasteMode.comics), videos = build()..isVideo = true;
+      expect(images.coverSeed, comics.coverSeed);
+      expect(images.coverSeed, videos.coverSeed);
+      expect({RecapCoverArt.hueOf(images), RecapCoverArt.hueOf(comics), RecapCoverArt.hueOf(videos)}.length, 3);
+      expect(images.id, isNot(videos.id));
+      expect(RecapFormat.modeName(videos), L10n.text('Videos'));
+    });
+  });
+
+  group('video', () {
+    test('video issues count saves, watches, time and channels', () {
+      final channel = VideoPerson(kind: VideoPersonKind.channel, slug: 'studio', name: 'Studio');
+      VideoItem item(String key, {VideoPerson? by}) => VideoItem(key: key, title: key, duration: 600, uploader: by);
+      double at(int month, int day) => unixSeconds(_date(month, day));
+      final saved = [
+        VideoSaved(
+          item: item('a', by: channel),
+          savedAt: at(10, 3),
+          folderID: '',
+        ),
+        VideoSaved(
+          item: item('b', by: channel),
+          savedAt: at(10, 4),
+          folderID: '',
+        ),
+        VideoSaved(
+          item: item('old', by: channel),
+          savedAt: at(8, 10),
+          folderID: '',
+        ),
+      ];
+      final history = [
+        VideoWatch(
+          item: item('a', by: channel),
+          watchedAt: at(10, 3),
+          position: 600,
+          duration: 600,
+        ),
+        VideoWatch(item: item('c'), watchedAt: at(10, 5), position: 120, duration: 600),
+      ];
+      final videos = VideoRecapIndex(saved: saved, history: history, timeZone: _zone);
+      final issues = videos.issues(now: _now);
+      final latest = issues.first;
+      expect(latest.isVideo, isTrue);
+      expect([latest.saves, latest.opens, latest.finished], [2, 2, 1]);
+      expect(latest.seconds, 720);
+      expect(latest.people.first.name, 'Studio');
+      expect(latest.people.first.role, RecapRole.channel);
+      expect(latest.saved.map((work) => work.info.title), ['b', 'a']);
+      expect(videos.items[latest.saved.first.id]?.key, 'b');
+      expect(issues.map((recap) => recap.issue), [2, 1], reason: 'September had nothing, so it is no issue');
+      expect(RecapPage.pages(latest), contains(RecapPage.time));
+      expect(VideoRecapIndex.number(item('a')), VideoRecapIndex.number(item('a')), reason: 'a video keeps its key between launches');
     });
   });
 }

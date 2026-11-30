@@ -1,16 +1,19 @@
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/gestures.dart' show VelocityTracker;
 import 'package:flutter/services.dart';
 
 import '../../../core/support/l10n.dart';
 import '../../../core/taste/recap_shelf.dart';
 import '../../../core/taste/taste_models.dart';
 import '../../../core/taste/taste_recap.dart';
+import '../../../core/video/video_playback.dart';
 import '../../booru/booru_feed_view.dart';
 import '../../booru/booru_post_view.dart';
 import '../../design/app_sheet.dart';
 import '../../design/tegnal_theme.dart';
+import '../../video/video_kit.dart';
 import '../taste_context.dart';
 import 'recap_artwork.dart';
 import 'recap_pages.dart';
@@ -52,7 +55,7 @@ class RecapStoryView extends StatefulWidget {
   State<RecapStoryView> createState() => _RecapStoryViewState();
 }
 
-class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProviderStateMixin {
+class _RecapStoryViewState extends State<RecapStoryView> with TickerProviderStateMixin {
   late final List<RecapPage> _pages = RecapPage.pages(widget.recap);
   late final _progress = AnimationController(vsync: this);
   int _index = 0;
@@ -60,8 +63,16 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
   bool _holding = false;
   bool _covered = false;
   double _drag = 0;
+
+  /// How far the page has been slid sideways by a finger.
+  double _swipe = 0;
+
+  /// Carries a released slide back to rest while the next page comes in.
+  late final _settle = AnimationController(vsync: this, duration: const Duration(milliseconds: 420))..addListener(_settled);
+  double _settleFrom = 0;
   DateTime? _pressed;
   Offset? _pressStart;
+  VelocityTracker? _tracker;
 
   RecapPage get _page => _pages[math.min(_index, _pages.length - 1)];
 
@@ -73,7 +84,7 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
   };
 
   bool get _accessible => MediaQuery.accessibleNavigationOf(context);
-  bool get _playing => !_holding && !_covered && !_accessible && _index < _pages.length - 1 && _drag == 0;
+  bool get _playing => !_holding && !_covered && !_accessible && _index < _pages.length - 1 && _drag == 0 && _swipe == 0;
 
   @override
   void initState() {
@@ -88,6 +99,7 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
   @override
   void dispose() {
     _progress.dispose();
+    _settle.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -114,6 +126,7 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
       _forward = target > _index;
       _index = target;
     });
+    _release();
     _progress
       ..stop()
       ..reset()
@@ -138,6 +151,10 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
     final time = DateTime.now();
     _pressed = time;
     _pressStart = event.localPosition;
+    _tracker = VelocityTracker.withKind(event.kind)..addPosition(event.timeStamp, event.localPosition);
+    if (_settle.isAnimating) {
+      _settle.stop();
+    }
     Future<void>.delayed(const Duration(milliseconds: 180), () {
       if (mounted && _pressed == time) {
         setState(() => _holding = true);
@@ -146,31 +163,91 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
     });
   }
 
+  /// Sideways, the page follows the finger and the next or previous one slides in; downward,
+  /// the story pulls away and closes. The first and last pages resist being slid past. A
+  /// [Listener] sees the finger whatever it starts on, so a slide that begins on a button
+  /// still turns the page, as the native simultaneous gesture does.
   void _move(PointerMoveEvent event) {
     final start = _pressStart;
     if (start == null) return;
+    _tracker?.addPosition(event.timeStamp, event.localPosition);
     final delta = event.localPosition - start;
-    if (delta.dy > 0 && delta.dy.abs() > delta.dx.abs()) setState(() => _drag = delta.dy);
+    final dx = delta.dx, dy = delta.dy;
+    if (_swipe == 0 && _drag == 0 && delta.distance < 14) return;
+    if (_swipe == 0 && _drag == 0 && dy > 0 && dy.abs() > dx.abs()) {
+      setState(() => _drag = dy);
+      _sync();
+      return;
+    }
+    if (_drag != 0) {
+      setState(() => _drag = math.max(0, dy));
+      return;
+    }
+    final blocked = (dx > 0 && _index == 0) || (dx < 0 && _index == _pages.length - 1);
+    setState(() => _swipe = blocked ? dx * 0.25 : dx);
+    _sync();
   }
 
   void _up(PointerUpEvent event, double width) {
     final start = _pressStart, pressed = _pressed;
+    _tracker?.addPosition(event.timeStamp, event.localPosition);
+    final velocity = _tracker?.getVelocity().pixelsPerSecond ?? Offset.zero;
     _pressed = null;
     _pressStart = null;
+    _tracker = null;
     final wasHolding = _holding;
     setState(() => _holding = false);
     if (start == null || pressed == null) return _sync();
     final delta = event.localPosition - start;
+    // Where the finger would have come to rest, as `predictedEndTranslation` estimates it.
+    final predicted = delta + velocity * 0.25;
+    if (_drag != 0) {
+      if (_drag > 110 || predicted.dy > 320) return _close();
+      setState(() => _drag = 0);
+      return _sync();
+    }
+    if (_swipe != 0) {
+      final target = _swipe < -width * 0.18 || predicted.dx < -width * 0.5
+          ? _index + 1
+          : _swipe > width * 0.18 || predicted.dx > width * 0.5
+          ? _index - 1
+          : _index;
+      if (target != _index && target >= 0 && target < _pages.length) {
+        _go(target);
+      } else {
+        _release();
+      }
+      return _sync();
+    }
     final quick = DateTime.now().difference(pressed).inMilliseconds < 250;
     final moved = math.max(delta.dx.abs(), delta.dy.abs());
-    if (_drag > 110) return _close();
-    if (_drag != 0) setState(() => _drag = 0);
-    if (moved < 12) {
-      if (quick && !wasHolding) _go(event.localPosition.dx < width * 0.28 ? _index - 1 : _index + 1);
-    } else if (delta.dx.abs() > 50) {
-      _go(delta.dx < 0 ? _index + 1 : _index - 1);
-    }
+    if (moved < 12 && quick && !wasHolding) _go(event.localPosition.dx < width * 0.28 ? _index - 1 : _index + 1);
     _sync();
+  }
+
+  void _cancel() {
+    _pressed = null;
+    _pressStart = null;
+    _tracker = null;
+    setState(() {
+      _holding = false;
+      _drag = 0;
+    });
+    _release();
+    _sync();
+  }
+
+  /// Springs a slid page back to rest, or lets it travel on with the page turn.
+  void _release() {
+    if (_swipe == 0) return;
+    _settleFrom = _swipe;
+    _settle.forward(from: 0);
+  }
+
+  void _settled() {
+    final value = Curves.easeOutCubic.transform(_settle.value);
+    setState(() => _swipe = _settle.isCompleted ? 0 : _settleFrom * (1 - value));
+    if (_settle.isCompleted) _sync();
   }
 
   // MARK: Actions
@@ -186,7 +263,18 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
         builder: (context, controller) => RecapScope(
           artwork: RecapScope.of(this.context).artwork,
           private: RecapScope.of(this.context).private,
-          child: RecapWorksView(taste: widget.taste, recap: widget.recap, palette: widget.palette, open: _openWork),
+          child: RecapWorksView(
+            taste: widget.taste,
+            recap: widget.recap,
+            palette: widget.palette,
+            // Video recaps hand a tapped video back to the story, which plays it in video mode's player.
+            open: widget.recap.isVideo
+                ? (work) {
+                    Navigator.of(context).pop();
+                    _openWork(work);
+                  }
+                : _openWork,
+          ),
         ),
       ),
     ),
@@ -204,6 +292,14 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
 
   void _openWork(RecapWork work) {
     if (widget.recap.isSample) return;
+    if (widget.recap.isVideo) {
+      // Videos play in video mode's own player, under the story, so the story steps aside.
+      final video = RecapScope.of(context).artwork.video(work);
+      if (video == null) return;
+      _close();
+      Future<void>.delayed(const Duration(milliseconds: 350), () => VideoPlayback.shared.open(video));
+      return;
+    }
     final taste = widget.taste;
     if (widget.recap.mode == TasteMode.booru) {
       final post = RecapScope.of(context).artwork.post(work);
@@ -224,6 +320,21 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
 
   void _search(String query, String source) {
     if (widget.recap.isSample) return;
+    if (widget.recap.isVideo) {
+      // A channel of the issue opens its own page in video mode.
+      final name = query.replaceAll('_', ' ');
+      final artwork = RecapScope.of(context).artwork;
+      final person = widget.recap.saved.map((work) => artwork.video(work)?.uploader).where((person) => person?.name == name).firstOrNull;
+      _close();
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        if (person != null) {
+          VideoRouter.shared.openPerson(person);
+        } else {
+          VideoRouter.shared.search(name);
+        }
+      });
+      return;
+    }
     final taste = widget.taste;
     if (widget.recap.mode == TasteMode.booru) {
       final server = taste.booru.store.servers.where((server) => server.canonicalAddress == source).firstOrNull;
@@ -278,27 +389,29 @@ class _RecapStoryViewState extends State<RecapStoryView> with SingleTickerProvid
                         onPointerDown: _down,
                         onPointerMove: _move,
                         onPointerUp: (event) => _up(event, width),
-                        onPointerCancel: (_) {
-                          _pressed = null;
-                          setState(() => _holding = false);
-                          _sync();
-                        },
+                        onPointerCancel: (_) => _cancel(),
                         child: ClipRect(
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 420),
-                            switchInCurve: Curves.easeOutCubic,
-                            transitionBuilder: (child, animation) {
-                              final entering = child.key == ValueKey(_page);
-                              if (!entering || MediaQuery.disableAnimationsOf(context)) return FadeTransition(opacity: animation, child: child);
-                              return FadeTransition(
-                                opacity: animation,
-                                child: SlideTransition(
-                                  position: Tween(begin: Offset(_forward ? 1 : -1, 0), end: Offset.zero).animate(animation),
-                                  child: child,
-                                ),
-                              );
-                            },
-                            child: RecapPageView(key: ValueKey(_page), page: _page, recap: widget.recap, palette: palette, safeArea: safe, actions: _actions),
+                          child: Transform.translate(
+                            offset: Offset(_swipe, 0),
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 420),
+                              switchInCurve: Curves.easeOutCubic,
+                              transitionBuilder: (child, animation) {
+                                if (MediaQuery.disableAnimationsOf(context)) return FadeTransition(opacity: animation, child: child);
+                                // The new page comes in from the side it was asked for; the leaving page
+                                // goes out the other way (its animation runs in reverse).
+                                final entering = child.key == ValueKey(_page);
+                                final from = entering ? (_forward ? 1.0 : -1.0) : (_forward ? -1.0 : 1.0);
+                                return FadeTransition(
+                                  opacity: animation,
+                                  child: SlideTransition(
+                                    position: Tween(begin: Offset(from, 0), end: Offset.zero).animate(animation),
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: RecapPageView(key: ValueKey(_page), page: _page, recap: widget.recap, palette: palette, safeArea: safe, actions: _actions),
+                            ),
                           ),
                         ),
                       ),

@@ -577,8 +577,11 @@ class _VideoCategoriesViewState extends State<VideoCategoriesView> {
 /// Smart in video mode: more of who and what the person keeps watching, picked on this device from
 /// what they watched, and what is popular until there is something to go by.
 class VideoSmartView extends StatefulWidget {
-  const VideoSmartView({super.key, required this.explore});
+  const VideoSmartView({super.key, required this.explore, this.recap});
   final VoidCallback explore;
+
+  /// The Recap entry at the top, as the other modes' Smart tabs show it.
+  final Widget? recap;
 
   static VideoFeedRequest? request(VideoInterest interest) {
     switch (interest.kind) {
@@ -691,6 +694,10 @@ class _VideoSmartViewState extends State<VideoSmartView> {
             slivers: [
               CupertinoSliverRefreshControl(onRefresh: () => _loader.load(_request, VideoRouter.shared.source, keeps: true)),
               SliverToBoxAdapter(child: SizedBox(height: top + 16)),
+              if (widget.recap case final recap?)
+                SliverToBoxAdapter(
+                  child: Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 20), child: recap),
+                ),
               SliverToBoxAdapter(
                 child: picks.isEmpty
                     ? Padding(

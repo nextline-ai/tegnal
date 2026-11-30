@@ -3,21 +3,27 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../../core/taste/recap_shelf.dart';
+import '../../../core/taste/taste_models.dart';
+import '../../../core/taste/taste_recap.dart';
 import 'recap_style.dart';
 
 /// `RecapCoverArt`: illustrated covers drawn entirely in code, so a cover can sit on a
-/// shelf or be shared without ever showing a saved work. Each issue takes its hue from
-/// the period's measured colors, and neighboring issues always get different scenes.
+/// shelf or be shared without ever showing a saved work. The scene changes each month and
+/// is the same in every mode that month; only the color tells images, comics and videos apart.
 class RecapCoverArt extends StatelessWidget {
-  const RecapCoverArt({super.key, required this.palette, required this.seed});
+  const RecapCoverArt({super.key, required this.hue, required this.seed});
+  RecapCoverArt.of(TasteRecap recap, {super.key}) : hue = hueOf(recap), seed = recap.coverSeed;
   static const styles = 8;
-  final RecapPalette palette;
+  final double hue;
   final int seed;
+
+  /// Each mode's own color: images blue, comics coral, videos violet (`RecapCoverArt.hue`).
+  static double hueOf(TasteRecap recap) => recap.isVideo ? 0.76 : (recap.mode == TasteMode.booru ? 0.57 : 0.99);
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(
     child: CustomPaint(
-      painter: RecapCoverPainter(seed: seed, hue: palette.leadHue),
+      painter: RecapCoverPainter(seed: seed, hue: hue),
       size: Size.infinite,
     ),
   );

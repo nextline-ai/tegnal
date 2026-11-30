@@ -250,12 +250,7 @@ class _RecapPageViewState extends State<RecapPageView> {
   );
 
   Widget _cover() {
-    final art = AnimatedScale(
-      scale: _revealed ? 1 : 1.08,
-      duration: const Duration(milliseconds: 2400),
-      curve: Curves.easeOut,
-      child: RecapCoverArt(palette: palette, seed: recap.coverSeed),
-    );
+    final art = AnimatedScale(scale: _revealed ? 1 : 1.08, duration: const Duration(milliseconds: 2400), curve: Curves.easeOut, child: RecapCoverArt.of(recap));
     return Stack(
       alignment: Alignment.bottomCenter,
       children: [
@@ -549,7 +544,7 @@ class _RecapPageViewState extends State<RecapPageView> {
 
   String _query(RecapPerson person) {
     final name = person.name.replaceAll(' ', '_');
-    return recap.mode == TasteMode.comics ? '${person.role.name}:$name' : name;
+    return recap.mode == TasteMode.comics && !recap.isVideo ? '${person.role.name}:$name' : name;
   }
 
   String _source(RecapPerson person) {
@@ -565,6 +560,7 @@ class _RecapPageViewState extends State<RecapPageView> {
       RecapRole.artist => 'Artist of the issue',
       RecapRole.series => 'Series of the issue',
       RecapRole.character => 'Character of the issue',
+      RecapRole.channel => 'Channel of the issue',
     };
     return Stack(
       fit: StackFit.expand,
@@ -607,7 +603,9 @@ class _RecapPageViewState extends State<RecapPageView> {
               _Rise(
                 3,
                 Text(
-                  L10n.text('%@ works saved %@', [_grouped(lead.count), periodWord]),
+                  lead.role == RecapRole.channel
+                      ? L10n.text('%@ videos %@', [_grouped(lead.count), periodWord])
+                      : L10n.text('%@ works saved %@', [_grouped(lead.count), periodWord]),
                   style: TegnalType.style(17 * unit, weight: FontWeight.w500, color: white.withValues(alpha: 0.86)),
                 ),
               ),
@@ -870,14 +868,14 @@ class _RecapPageViewState extends State<RecapPageView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              _Rise(0, _Eyebrow(L10n.text('Time with your art'), palette.accentColor)),
+              _Rise(0, _Eyebrow(L10n.text(recap.isVideo ? 'Time watching' : 'Time with your art'), palette.accentColor)),
               SizedBox(height: 12 * unit),
               _Rise(1, Text(RecapText.duration(recap.seconds), maxLines: 2, style: RecapType.display(68 * unit, color: white))),
               SizedBox(height: 12 * unit),
               _Rise(
                 2,
                 Text(
-                  L10n.text('Time counts only while a work is on screen and you keep moving.'),
+                  L10n.text(recap.isVideo ? 'Counted up to where you left each video.' : 'Time counts only while a work is on screen and you keep moving.'),
                   style: TegnalType.style(15 * unit, weight: FontWeight.w500, color: white.withValues(alpha: 0.8)),
                 ),
               ),
@@ -893,7 +891,10 @@ class _RecapPageViewState extends State<RecapPageView> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _stat(recap.pages, recap.mode == TasteMode.booru ? 'Images viewed' : 'Pages read'),
+                    if (recap.isVideo)
+                      _stat(recap.opens, 'Videos watched')
+                    else
+                      _stat(recap.pages, recap.mode == TasteMode.booru ? 'Images viewed' : 'Pages read'),
                     if (recap.mode == TasteMode.comics) ...[const SizedBox(width: 34), _stat(recap.finished, 'Finished')],
                   ],
                 ),
@@ -1251,11 +1252,7 @@ class _RecapPageViewState extends State<RecapPageView> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(7),
-                  child: RecapCoverLayout(
-                    recap: recap,
-                    palette: palette,
-                    background: RecapCoverArt(palette: palette, seed: recap.coverSeed),
-                  ),
+                  child: RecapCoverLayout(recap: recap, palette: palette, background: RecapCoverArt.of(recap)),
                 ),
               ),
             ),

@@ -9,6 +9,10 @@ import '../../../core/booru/booru_models.dart';
 import '../../../core/storage/local_thumbnail_cache.dart';
 import '../../../core/taste/recap_shelf.dart';
 import '../../../core/taste/taste_recap.dart';
+import '../../../core/video/video_models.dart';
+import '../../../core/video/video_recap.dart';
+import '../../../core/video/video_store.dart';
+import '../../../core/video/video_thumbnail_cache.dart';
 import '../taste_context.dart';
 import 'recap_style.dart';
 
@@ -31,6 +35,20 @@ class RecapArtwork {
   bool get _fixture => taste.booru.fixture;
 
   BooruPost? post(RecapWork work) => _posts[work.id]?.$1;
+
+  final _videos = <String, VideoItem>{};
+
+  /// Video mode's saved and watched videos, so their pictures show on the recap's pages.
+  VideoItem? video(RecapWork work) {
+    if (work.item.source != VideoRecapIndex.source) return null;
+    if (_videos.isEmpty) {
+      final store = VideoStore.shared;
+      for (final item in [...store.allHistory.map((watch) => watch.item), ...store.allSaved.map((entry) => entry.item)]) {
+        _videos[VideoRecapIndex.key(item)] = item;
+      }
+    }
+    return _videos[work.id];
+  }
 
   ui.Image? cached(RecapWork work, {bool large = false}) => _cache['${work.id}${large ? '+' : ''}'] ?? _cache[work.id];
 
@@ -57,6 +75,11 @@ class RecapArtwork {
         if (url == null) return null;
         final data = await taste.booru.thumbnails.load(url, server);
         return await _decode(data, width: large ? 900 : 480);
+      }
+      final video = this.video(work);
+      if (video != null) {
+        final data = await VideoThumbnailCache.shared?.image(video);
+        return data == null ? null : await _decode(data, width: large ? 900 : 480);
       }
       final path = work.info.thumbPath;
       if (path != null) return await LocalThumbnailCache.shared.load(path);

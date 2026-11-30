@@ -96,6 +96,16 @@ class ReaderSettings {
   bool get showNotes => defaults.boolean(ReaderSettingKeys.showNotes) ?? true;
 }
 
+/// Swipe Up for Work Information in Continuous Scroll is off by default. Earlier builds could
+/// leave it on, so it is switched off once; turning it back on afterwards sticks.
+abstract final class ReaderPreferenceDefaults {
+  static void apply(Preferences defaults) {
+    if (defaults.boolean('reader.informationSwipeDefaultOff') == true) return;
+    defaults.remove(ReaderSettingKeys.continuousPreviewSwipe);
+    defaults.set('reader.informationSwipeDefaultOff', true);
+  }
+}
+
 /// "Reset Viewer Settings": removes the viewer options only, never progress or connections.
 abstract final class ReaderPreferenceReset {
   static const keys = [

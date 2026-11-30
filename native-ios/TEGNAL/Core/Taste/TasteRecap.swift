@@ -38,7 +38,7 @@ struct RecapTag: Identifiable, Sendable, Hashable {
 }
 
 struct RecapPerson: Identifiable, Sendable, Hashable {
-    enum Role: String, Sendable { case artist, series, character }
+    enum Role: String, Sendable { case artist, series, character, channel }
     var name: String
     var role: Role
     var count: Int
@@ -90,6 +90,8 @@ struct TasteRecap: Identifiable, Sendable {
     var interval: DateInterval
     var isComplete: Bool
     var isSample = false
+    /// Built from video mode's own library and history, not from taste analysis.
+    var isVideo = false
     var issue = 1
 
     var saves = 0
@@ -121,7 +123,7 @@ struct TasteRecap: Identifiable, Sendable {
     var months: [TasteRecapMonth] = []
     var persona: RecapPersona? = nil
 
-    var id: String { "\(mode.rawValue):\(period.rawValue):\(Int(interval.start.timeIntervalSince1970))" }
+    var id: String { "\(isVideo ? "video" : mode.rawValue):\(period.rawValue):\(Int(interval.start.timeIntervalSince1970))" }
     var hasActivity: Bool { saves > 0 || opens > 0 }
     var cover: RecapWork? { saved.first }
     var busiestDay: RecapDay? { days.filter { $0.touched > 0 }.max { $0.touched == $1.touched ? $0.date > $1.date : $0.touched < $1.touched } }
@@ -419,7 +421,7 @@ struct RecapIndex: Sendable {
         return Array((sorted.filter { $0.tag.rank > 1 } + sorted.filter { $0.tag.rank == 1 }).prefix(3))
     }
 
-    private static func persona(_ recap: TasteRecap, now: Date, calendar: Calendar) -> RecapPersona? {
+    static func persona(_ recap: TasteRecap, now: Date, calendar: Calendar) -> RecapPersona? {
         guard recap.saves + recap.opens >= 5 else { return nil }
         func percent(_ part: Int, _ whole: Int) -> Int { whole == 0 ? 0 : Int((Double(part) / Double(whole) * 100).rounded()) }
         let activity = recap.hours.reduce(0, +)

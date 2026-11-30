@@ -540,6 +540,7 @@ class _RootState extends State<_Root> {
     content: services.content,
     booru: services.booru,
     importLinks: () => WebsiteImportLinks(imports: _imports),
+    taste: _taste,
   );
 
   late final _downloads = DownloadsContext(

@@ -47,7 +47,7 @@ struct RecapShareView: View {
     }
     private var poster: some View {
         RecapCoverLayout(recap: recap, palette: palette, timeZone: RecapFormat.zone(env), showsTags: showsTags) {
-            RecapCoverArt(palette: palette, seed: recap.coverSeed)
+            RecapCoverArt(recap: recap)
         }.overlay(alignment: .bottomTrailing) {
             Text(verbatim: "TEGNAL").font(RecapType.display(13, weight: .heavy)).kerning(1).foregroundStyle(.white.opacity(0.9)).padding(18)
         }
@@ -63,6 +63,8 @@ struct RecapShareView: View {
 struct RecapWorksView: View {
     let recap: TasteRecap
     let palette: RecapPalette
+    /// Video recaps hand a tapped video back to the story, which plays it in video mode's player.
+    var play: ((RecapWork) -> Void)? = nil
     @Environment(AppEnvironment.self) private var env
     @Environment(RecapArtwork.self) private var artwork
     @State private var opened: TasteRecommendation?
@@ -82,9 +84,9 @@ struct RecapWorksView: View {
         .navigationTitle(RecapFormat.title(recap, timeZone: RecapFormat.zone(env))).navigationBarTitleDisplayMode(.inline)
         .accessibilityElement(children: .contain).accessibilityIdentifier("recap.works")
         .toolbar {
-            ToolbarItem(placement: .bottomBar) {
+            if !recap.isVideo { ToolbarItem(placement: .bottomBar) {
                 Button { confirming = true } label: { Label(L10n.text("Make a folder"), systemImage: "folder.badge.plus") }.disabled(recap.isSample).accessibilityIdentifier("recap.works.folder")
-            }
+            } }
         }
         .confirmationDialog(L10n.text("Make a folder"), isPresented: $confirming) {
             Button(L10n.text("Create “%@”", folderName), action: collect)
@@ -98,6 +100,7 @@ struct RecapWorksView: View {
     }
     private func open(_ work: RecapWork) {
         guard !recap.isSample else { return }
+        if let play { play(work); return }
         opened = .init(item: work.item, post: artwork.post(work), gallery: nil, reason: TasteTag(source: work.item.source, name: recap.tags.first?.name ?? ""), score: 0)
     }
     private func collect() {

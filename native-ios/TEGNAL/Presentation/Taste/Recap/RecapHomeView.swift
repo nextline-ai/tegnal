@@ -5,7 +5,10 @@ private struct RecapPresentation: Identifiable { let recap: TasteRecap; let pale
 /// The magazine rack: the latest issue up front, the current week beside it,
 /// every back issue kept, and the shape of a person's taste across them.
 struct RecapHomeView: View {
-    @State private var mode: TasteMode
+    /// Images, comics or videos: each mode keeps its own run of issues.
+    @State private var kind: AppMode
+    private var mode: TasteMode { kind == .booru ? .booru : .comics }
+    private var video: Bool { kind == .video }
     /// Opens this month's issue as soon as it has loaded, for the arrival banner.
     var opening: Date? = nil
     @Environment(AppEnvironment.self) private var env
@@ -15,18 +18,27 @@ struct RecapHomeView: View {
     @State private var reading: RecapPresentation?
     @State private var openedArrival = false
     @State private var notReady = false
-    private var requestKey: String { "\(mode.rawValue):\(env.taste.control.analysisKey(mode)):\(env.booru.revision)" }
-    init(mode: TasteMode, opening: Date? = nil) { _mode = State(initialValue: mode); self.opening = opening }
+    private var requestKey: String {
+        if video { let store = VideoStore.shared; return "video:\(store.selectedSiteID):\(store.allSaved.count):\(store.allHistory.first?.watchedAt.timeIntervalSince1970 ?? 0):\(store.allSaved.first?.savedAt.timeIntervalSince1970 ?? 0)" }
+        return "\(mode.rawValue):\(env.taste.control.analysisKey(mode)):\(env.booru.revision)"
+    }
+    init(mode: TasteMode, opening: Date? = nil) { _kind = State(initialValue: mode == .booru ? .booru : .manga); self.opening = opening }
+    init(video: Bool) { _kind = State(initialValue: video ? .video : .manga) }
+    /// Video mode joins the switch once a video website is connected.
+    private var switchModes: [AppMode] { VideoStore.shared.sites.isEmpty && !video ? [.manga, .booru] : [.manga, .booru, .video] }
+    private func load() async {
+        if video { await shelf.loadVideo(env: env, key: requestKey) } else { await shelf.load(mode: mode, env: env, key: requestKey) }
+    }
     var body: some View {
         Group {
-            if !env.taste.control.enabled {
+            if !video, !env.taste.control.enabled {
                 ContentUnavailableView {
                     Label(L10n.text("Taste analysis is paused on your devices."), systemImage: "pause.circle")
                 } actions: { Button(L10n.text("Enable Taste Analysis")) { env.taste.change { $0.enabled = true } } }
             } else if shelf.failed {
                 ContentUnavailableView {
                     Label(L10n.text("Unable to update taste analysis."), systemImage: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
-                } actions: { Button(L10n.text("Try Again")) { Task { await shelf.load(mode: mode, env: env, key: requestKey) } } }
+                } actions: { Button(L10n.text("Try Again")) { Task { await load() } } }
             } else if !shelf.loaded || artwork == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             else if let artwork { content.environment(artwork) }
         }
@@ -37,14 +49,14 @@ struct RecapHomeView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if !env.booruSafeMode {
-                    AppModeSwitch(previewMode: Binding(get: { mode == .booru ? .booru : .manga }, set: { mode = $0 == .booru ? .booru : .comics }), modes: [.manga, .booru])
+                    AppModeSwitch(previewMode: $kind, modes: switchModes)
                 }
             }
         }
         .environment(\.recapPrivate, env.booruSafeMode)
         .task { if artwork == nil { artwork = RecapArtwork(env: env) } }
         .task(id: requestKey) {
-            await shelf.load(mode: mode, env: env, key: requestKey)
+            await load()
             guard !Task.isCancelled else { return }
             if !openedArrival, let opening, let recap = shelf.recap(for: opening) { openedArrival = true; open(recap) }
             if let artwork { for recap in ([shelf.latest, shelf.year, shelf.week, shelf.sample].compactMap { $0 } + shelf.pastIssues.prefix(8)) { await shelf.measure(recap, artwork: artwork, env: env) } }
@@ -133,7 +145,7 @@ struct RecapHomeView: View {
                         }
                     }.frame(height: 54, alignment: .bottom).accessibilityHidden(true)
                     HStack(spacing: 22) {
-                        weekFact(recap.saves, "Saved"); weekFact(recap.opens, "Opened")
+                        weekFact(recap.saves, "Saved"); weekFact(recap.opens, recap.isVideo ? "Watched" : "Opened")
                         if recap.seconds >= 60 { weekFact(RecapText.duration(recap.seconds), "Viewing time") }
                         Spacer(minLength: 0)
                     }
@@ -194,7 +206,7 @@ struct RecapHomeView: View {
                                         Capsule().fill(shelf.palette(recap).swatches[0].color.opacity(0.85)).frame(width: width)
                                     }
                                 }.frame(height: 10)
-                                Text((recap.signature ?? recap.tags.first).map { RecapText.tag($0.name) } ?? "—").font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1).frame(width: 104, alignment: .trailing)
+                                Text((recap.signature ?? recap.tags.first).map { RecapText.tag($0.name) } ?? recap.people.first?.name ?? "—").font(.caption.weight(.medium)).foregroundStyle(.primary).lineLimit(1).frame(width: 104, alignment: .trailing)
                             }.frame(minHeight: 24).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
@@ -205,7 +217,9 @@ struct RecapHomeView: View {
     private var privacy: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(L10n.text("Made on this device from your own activity. Nothing is uploaded to build it."), systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
-            NavigationLink { TasteReportsView(mode: mode, period: .week) } label: { Label(L10n.text("Weekly statistics"), systemImage: "chart.bar.xaxis").font(.footnote.weight(.medium)) }
+            if !video {
+                NavigationLink { TasteReportsView(mode: mode, period: .week) } label: { Label(L10n.text("Weekly statistics"), systemImage: "chart.bar.xaxis").font(.footnote.weight(.medium)) }
+            }
         }
     }
 }
@@ -219,13 +233,14 @@ struct RecapPressStyle: ButtonStyle {
 /// The Smart tab's way in: the latest cover on a single quiet row.
 struct RecapEntryCard: View {
     let mode: TasteMode
+    var video = false
     @Environment(AppEnvironment.self) private var env
     @State private var shelf = RecapShelf()
     var body: some View {
-        NavigationLink { RecapHomeView(mode: mode) } label: {
+        NavigationLink { if video { RecapHomeView(video: true) } else { RecapHomeView(mode: mode) } } label: {
             HStack(spacing: 12) {
                 Group {
-                    if let recap = shelf.latest ?? shelf.sample { RecapCoverArt(palette: shelf.palette(recap), seed: recap.coverSeed) }
+                    if let recap = shelf.latest ?? shelf.sample { RecapCoverArt(recap: recap) }
                     else { TastePresentation.accent.opacity(0.14) }
                 }.frame(width: 36, height: 48).clipShape(RoundedRectangle(cornerRadius: 5))
                 VStack(alignment: .leading, spacing: 1) {
@@ -238,6 +253,8 @@ struct RecapEntryCard: View {
             }.padding(.horizontal, 12).padding(.vertical, 8)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14)).contentShape(RoundedRectangle(cornerRadius: 14))
         }.buttonStyle(RecapPressStyle()).accessibilityIdentifier("recap.entry")
-        .task(id: "\(mode.rawValue):\(env.taste.revision)") { await shelf.load(mode: mode, env: env, key: "\(mode.rawValue)") }
+        .task(id: video ? "video:\(VideoStore.shared.allSaved.count):\(VideoStore.shared.allHistory.count)" : "\(mode.rawValue):\(env.taste.revision)") {
+            if video { await shelf.loadVideo(env: env, key: "video") } else { await shelf.load(mode: mode, env: env, key: "\(mode.rawValue)") }
+        }
     }
 }

@@ -60,7 +60,7 @@ class RecapTag {
   int? get movement => previousRank == null ? null : previousRank! - rank;
 }
 
-enum RecapRole { artist, series, character }
+enum RecapRole { artist, series, character, channel }
 
 class RecapPerson {
   RecapPerson({required this.name, required this.role, required this.count, this.previousCount = 0, List<String>? works}) : works = works ?? [];
@@ -135,6 +135,7 @@ class TasteRecap {
     required this.interval,
     required this.isComplete,
     this.isSample = false,
+    this.isVideo = false,
     this.issue = 1,
   });
 
@@ -144,6 +145,9 @@ class TasteRecap {
   TasteInterval interval;
   bool isComplete;
   bool isSample;
+
+  /// Built from video mode's own library and history, not from taste analysis.
+  bool isVideo;
   int issue;
 
   int saves = 0;
@@ -176,7 +180,7 @@ class TasteRecap {
   List<TasteRecapMonth> months = [];
   RecapPersona? persona;
 
-  String get id => '${mode.name}:${period.name}:${interval.startSeconds.floor()}';
+  String get id => '${isVideo ? 'video' : mode.name}:${period.name}:${interval.startSeconds.floor()}';
   bool get hasActivity => saves > 0 || opens > 0;
   RecapWork? get cover => saved.firstOrNull;
   RecapDay? get busiestDay {
@@ -275,7 +279,7 @@ abstract final class RecapFormat {
   }
 
   static String signed(int value) => '${value > 0 ? '+' : ''}${_grouped(value)}';
-  static String modeName(TasteMode mode) => L10n.text(mode == TasteMode.booru ? 'Images' : 'Comics');
+  static String modeName(TasteRecap recap) => L10n.text(recap.isVideo ? 'Videos' : (recap.mode == TasteMode.booru ? 'Images' : 'Comics'));
   static String _grouped(int value) => '$value'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
 }
 
@@ -626,7 +630,7 @@ class RecapIndex {
       ...ranked.skip(3).where((tag) => tag.isNew || tag.count > tag.previousCount),
       ...ranked.skip(3),
     ].where((tag) => nextNames.add(tag.name)).take(3).toList();
-    result.persona = _persona(result, clock);
+    result.persona = persona(result, now: clock, calendar: calendar);
     return result;
   }
 
@@ -672,7 +676,7 @@ class RecapIndex {
     return [...found.where((highlight) => highlight.tag.rank > 1), ...found.where((highlight) => highlight.tag.rank == 1)].take(3).toList();
   }
 
-  RecapPersona? _persona(TasteRecap recap, DateTime now) {
+  static RecapPersona? persona(TasteRecap recap, {required DateTime now, required TasteCalendar calendar}) {
     if (recap.saves + recap.opens < 5) return null;
     int percent(int part, int whole) => whole == 0 ? 0 : (part / whole * 100).round();
     int sum(Iterable<int> values) => values.fold(0, (total, value) => total + value);

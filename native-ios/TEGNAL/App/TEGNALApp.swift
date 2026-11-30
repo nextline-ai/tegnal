@@ -152,6 +152,7 @@ struct TEGNALApp: App {
     init() {
         // The data the previous version left is copied before anything opens a database.
         UpdateBackup.launch()
+        ReaderPreferences.applyDefaultChanges()
         _stage = State(initialValue: HomeStage.shared)
         #if DEBUG
         let environment = ContentUITestSupport.enabled || ContentUITestSupport.unitTestsEnabled ? ContentUITestSupport.environment() : AppEnvironment.standard()

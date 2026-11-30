@@ -15,7 +15,16 @@ final class RecapArtwork {
             posts[server.canonicalAddress + "#" + String(post.postID)] = (post, server)
         }
     }
+    @ObservationIgnored private var videos: [String: VideoItem] = [:]
     func post(_ work: RecapWork) -> BooruPost? { posts[work.id]?.0 }
+    /// Video mode's saved and watched videos, so their pictures show on the recap's pages.
+    func video(_ work: RecapWork) -> VideoItem? {
+        if videos.isEmpty {
+            let store = VideoStore.shared
+            for item in store.allHistory.map(\.item) + store.allSaved.map(\.item) { videos[VideoRecapIndex.key(item)] = item }
+        }
+        return work.item.source == VideoRecapIndex.source ? videos[work.id] : nil
+    }
     func cached(_ work: RecapWork, large: Bool = false) -> UIImage? { cache[work.id + (large ? "+" : "")] ?? cache[work.id] }
     func image(_ work: RecapWork, large: Bool = false, generated: Bool = false) async -> UIImage? {
         let key = work.id + (large ? "+" : "")
@@ -28,6 +37,8 @@ final class RecapArtwork {
             if let url = sample ?? post.previewURL ?? post.sampleURL {
                 image = try? await BooruThumbnailCache.shared.image(url: url, server: server)
             }
+        } else if let video = video(work) {
+            image = await VideoThumbnailCache.shared.image(for: video)
         } else if let path = work.info.thumbPath { image = await LocalThumbnailCache.shared.load(forPath: path) }
         if let image { cache[key] = image }
         return image

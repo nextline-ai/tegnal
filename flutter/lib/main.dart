@@ -151,6 +151,7 @@ Future<void> main() async {
   final still = sceneOn ? HomeStill.load() : Future<void>.value();
   final services = _fixture.isEmpty ? await PerfTrace.span('launch services', _launch) : await _launchFixture();
   if (_fixture.isNotEmpty) PrivacyCover.skipLaunchSplash();
+  ReaderPreferenceDefaults.apply(services.preferences.defaults);
   HomeStage.shared = HomeStage(defaults: services.preferences.defaults, booruDefaults: services.preferences.booruDefaults, enabled: sceneOn);
   if (sceneOn) HomeStage.shared.onSceneShown = PrivacyCover.launchReady;
   // Learning mode follows the stage from here on: the place on screen and the two start switches are the stage's.
