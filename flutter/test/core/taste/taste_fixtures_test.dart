@@ -8,7 +8,9 @@ import 'package:tegnal/core/support/swift_json.dart';
 import 'package:tegnal/core/taste/recap_shelf.dart';
 import 'package:tegnal/core/taste/taste_analyzer.dart';
 import 'package:tegnal/core/taste/taste_controller.dart';
+import 'package:tegnal/core/taste/recommendation_service.dart';
 import 'package:tegnal/core/taste/taste_fixtures.dart';
+import 'package:tegnal/core/taste/taste_learning.dart';
 import 'package:tegnal/core/taste/taste_library.dart';
 import 'package:tegnal/core/taste/taste_models.dart';
 import 'package:tegnal/core/taste/taste_store.dart';
@@ -144,13 +146,61 @@ void main() {
     expect(peer.control.epoch, controller.control.epoch);
     expect(peer.store(TasteMode.booru).events().length, controller.store(TasteMode.booru).events().length);
   });
+
+  test("feed showings and today's picks travel in one file per device", () async {
+    final feeds = <String, TasteFeedFile>{};
+    final first = _controller(), second = _controller();
+    TasteController device(TasteController base, TasteControl? control) => TasteController(
+      library: base.library,
+      images: base.images,
+      content: ContentEnvironment.fixture(),
+      booruSource: BooruFixtureSource(delay: Duration.zero),
+      comicSource: FixtureContentSource(),
+      syncBackend: _MemoryBackend(feeds: feeds, control: control),
+    );
+    final phone = device(first, null);
+    phone.change((control) => control.cloudEnabled = true);
+    final clock = unixSeconds(DateTime.now());
+    phone.saveImpressions(phone.localImpressions(TasteMode.booru)..note('s#1', authors: const ['x'], at: clock), TasteMode.booru);
+    phone.savePicks(TodayPicksStored(day: TodayPicks.day(DateTime.now()), ids: const ['s#1', 's#2', 's#3'], chosenAt: clock), TasteMode.booru);
+    await phone.synchronize();
+    expect(feeds.keys.single, startsWith('taste-feed-'));
+    final backend = phone.cloud.backend! as _MemoryBackend;
+    await phone.synchronize();
+    expect(backend.feedUploads, 1, reason: 'an unchanged file is not written again');
+
+    final pad = device(second, phone.control);
+    pad.change((control) => control.cloudEnabled = true);
+    await pad.synchronize();
+    expect(feeds, hasLength(2));
+    expect(pad.remoteFeeds(), hasLength(1), reason: "only the other device's file is read in");
+    expect(pad.impressions(TasteMode.booru).recentlyShown(clock), {'s#1'});
+    expect(pad.localImpressions(TasteMode.booru).shown, isEmpty, reason: "another device's showings are never uploaded again from here");
+    expect(pad.remotePicks(TasteMode.booru).single.ids, const ['s#1', 's#2', 's#3']);
+    expect(pad.store(TasteMode.booru).events().where((event) => event.item.source == 's'), isEmpty, reason: 'feed files are never read as history');
+  });
 }
 
 class _MemoryBackend implements TasteSyncBackend {
-  _MemoryBackend({List<TasteSyncChunk> incoming = const [], this.control}) : incoming = [...incoming];
+  _MemoryBackend({List<TasteSyncChunk> incoming = const [], this.control, Map<String, TasteFeedFile>? feeds})
+    : incoming = [...incoming],
+      feeds = feeds ?? {};
   final List<TasteSyncChunk> incoming;
   final TasteControl? control;
   final uploaded = <TasteSyncChunk>[];
+
+  /// `taste-feed-<device>.json` files by name, shared by every device using this folder.
+  final Map<String, TasteFeedFile> feeds;
+  var feedUploads = 0;
+
+  @override
+  Future<List<TasteFeedFile>> downloadFeeds() async => [for (final file in feeds.values) TasteFeedFile.fromJson(jsonObject(decodeJsonValue(encodeJson(file.toJson()))))];
+
+  @override
+  Future<void> uploadFeed(TasteFeedFile file) async {
+    feedUploads += 1;
+    feeds[TasteFeedFile.fileName(file.device)] = TasteFeedFile.fromJson(jsonObject(decodeJsonValue(encodeJson(file.toJson()))));
+  }
 
   @override
   Future<(List<TasteSyncChunk>, TasteControl?)> download() async {

@@ -124,8 +124,43 @@ final class TasteController {
     }
     func learning(_ mode: TasteMode, hiddenComics: Set<Int64>, now: Date = Date()) async throws -> TasteLearning {
         let index = try await recapIndex(mode, hiddenComics: hiddenComics)
-        let control = control
-        return await Task.detached(priority: .userInitiated) { TasteLearning(index: index, control: control, now: now) }.value
+        let control = control, impressions = impressions(mode)
+        return await Task.detached(priority: .userInitiated) { TasteLearning(index: index, control: control, now: now, impressions: impressions) }.value
+    }
+    /// What this device's Smart feed has shown in this mode (the part this device uploads).
+    func localImpressions(_ mode: TasteMode) -> TasteImpressions {
+        let value = (try? store(mode).metadata(TasteImpressions.self, key: TasteImpressions.key)) ?? nil
+        guard let value, value.epoch == control.epoch else { return .init(epoch: control.epoch) }
+        return value
+    }
+    /// This device's showings joined with every other device's, for learning and filtering.
+    func impressions(_ mode: TasteMode, now: Date = Date()) -> TasteImpressions {
+        let others = remoteFeeds().values.compactMap { $0.impressions[mode.rawValue] }
+        return TasteImpressions.merged(localImpressions(mode), others, at: now.timeIntervalSince1970)
+    }
+    func saveImpressions(_ value: TasteImpressions, mode: TasteMode) {
+        guard value.epoch == control.epoch else { return }
+        try? store(mode).metadata(value, key: TasteImpressions.key)
+    }
+    /// Other devices' feed files as last read from iCloud, by device.
+    func remoteFeeds() -> [String: TasteFeedFile] {
+        let value = (try? comics.metadata([String: TasteFeedFile].self, key: "feed-remote")) ?? nil
+        return (value ?? [:]).filter { $0.value.epoch == control.epoch }
+    }
+    func setRemoteFeeds(_ value: [String: TasteFeedFile]) { try? comics.metadata(value, key: "feed-remote") }
+    /// Today's picks as this device stored them, and as other devices did.
+    func localPicks(_ mode: TasteMode) -> TodayPicks.Stored? { (try? store(mode).metadata(TodayPicks.Stored.self, key: "todayPicks")) ?? nil }
+    func remotePicks(_ mode: TasteMode) -> [TodayPicks.Stored] { remoteFeeds().values.compactMap { $0.picks[mode.rawValue] } }
+    func savePicks(_ value: TodayPicks.Stored, mode: TasteMode) { try? store(mode).metadata(value, key: "todayPicks") }
+    /// This device's file for iCloud.
+    func feedFile(device: String) -> TasteFeedFile {
+        var file = TasteFeedFile(epoch: control.epoch, device: device)
+        for mode in [TasteMode.booru, .comics] {
+            let shown = localImpressions(mode)
+            if !shown.shown.isEmpty || !shown.exposure.isEmpty { file.impressions[mode.rawValue] = shown }
+            if let picks = localPicks(mode) { file.picks[mode.rawValue] = picks }
+        }
+        return file
     }
     func synchronize(env: AppEnvironment) async {
         await bootstrap()

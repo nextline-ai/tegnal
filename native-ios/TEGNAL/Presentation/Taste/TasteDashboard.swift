@@ -17,6 +17,7 @@ struct TasteDashboard: View {
     @State private var comicPrefetchTask: Task<Void, Never>?
     @State private var prefetchAnchor: Int?
     @State private var viewportWidth: CGFloat = 390
+    @State private var showsSettings = false
     private var sources: [String] { mode == .comics ? [MangaUrls.source] : env.booru.selectedServers.map(\.canonicalAddress) }
     private var source: String { sources.first ?? "" }
     private var isActiveMode: Bool { env.mode == (mode == .booru ? .booru : .manga) }
@@ -27,25 +28,19 @@ struct TasteDashboard: View {
     }
 
     var body: some View {
-        let layout = ArtworkGridGeometry(width: viewportWidth,
-            columns: typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.gridColumns(for: mode == .booru ? .booru : .manga), width: viewportWidth),
-            minimum: ArtworkGridGeometry.artworkMinimum(width: viewportWidth), removesPadding: env.removesGridPadding(for: mode == .booru ? .booru : .manga), maximumColumns: 12)
+        let edge = gridEdge
         ScrollViewReader { scrollProxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                // Lenses first: current interest, followed artists, tag pairs and new artists
+                // narrow the feed. Today's picks follow, then the feed with shelves slotted in.
+                if !sources.isEmpty, env.taste.control.enabled, lenses.count > 1 || feed.focus != nil {
+                    SmartLensBar(lenses: lenses, active: feed.focus, select: setFocus, edge: edge).padding(.bottom, 20)
+                }
                 if !sources.isEmpty, env.taste.control.enabled, !picks.isEmpty {
-                    SmartPicksView(items: picks, open: { opened = $0 }, toggle: toggle, bookmarks: bookmarks, feedback: feedback, inset: layout.margin - 20).padding(.bottom, SmartSpacing.section)
+                    SmartPicksView(items: picks, open: { opened = $0 }, toggle: toggle, bookmarks: bookmarks, feedback: feedback, inset: edge - 20).padding(.bottom, SmartSpacing.section)
                 }
-                if mode == .booru, feed.focus == nil { StudyReviewCard(source: TasteSources.booru).padding(.horizontal, layout.margin - 20) }
-                if env.taste.control.enabled, feed.focus == nil { RecapEntryCard(mode: mode).padding(.horizontal, layout.margin - 20).padding(.bottom, SmartSpacing.section) }
-                if !sources.isEmpty, env.taste.control.enabled {
-                    SmartSteering(feed: feed, refresh: refresh, focus: setFocus).padding(.bottom, SmartSpacing.section)
-                    ForEach(feed.visibleShelves(in: env.booru)) { shelf in
-                        if !shelf.items.isEmpty {
-                            SmartShelfView(shelf: shelf, open: { openedShelf = $0 }, toggle: toggle, bookmarks: bookmarks, feedback: feedback).padding(.bottom, SmartSpacing.section)
-                        }
-                    }
-                }
+                if mode == .booru, feed.focus == nil { StudyReviewCard(source: TasteSources.booru).padding(.horizontal, edge - 20) }
                 if sources.isEmpty { BooruNoSelectionView() }
                 else if !env.taste.control.enabled { paused }
                 else {
@@ -73,8 +68,7 @@ struct TasteDashboard: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 AppToolbarActions {
-                    NavigationLink { TasteSettingsView(mode: mode, source: source, tuner: .init(feed: feed, refresh: refresh)) } label: { Image(systemName: "slider.horizontal.3") }
-                        .accessibilityLabel(L10n.text("Settings")).accessibilityIdentifier("taste.settings")
+                    SmartAdjustMenu(refresh: refresh, openSettings: { showsSettings = true })
                     // Last in every library's capsule: which websites this screen shows.
                     if mode == .booru { BooruServerMenu(compact: true) } else if isRoot { ComicSiteMenu() }
                 }
@@ -84,6 +78,7 @@ struct TasteDashboard: View {
                 ToolbarItem(placement: .principal) { AppModeSwitch() }
             }
         }
+        .navigationDestination(isPresented: $showsSettings) { TasteSettingsView(mode: mode, source: source, tuner: .init(feed: feed, refresh: refresh)) }
         .accessibilityIdentifier("taste.dashboard")
         .task(id: "\(mode):\(isActiveMode):\(scenePhase)") {
             guard mode == .comics, isActiveMode, scenePhase == .active else { return }
@@ -113,7 +108,7 @@ struct TasteDashboard: View {
         .onDisappear { cancelPrefetch() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { ensureLoaded() }
-            else { cancelPrefetch(); feed.cancelLoading() }
+            else { cancelPrefetch(); feed.cancelLoading(); feed.flushImpressions(mode: mode, env: env) }
         }
         .onChange(of: env.mode) { _, _ in
             if isActiveMode { ensureLoaded() }
@@ -137,17 +132,52 @@ struct TasteDashboard: View {
         }
     }
 
+    private var gridLayout: ArtworkGridGeometry {
+        ArtworkGridGeometry(width: viewportWidth,
+            columns: typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.gridColumns(for: mode == .booru ? .booru : .manga), width: viewportWidth),
+            minimum: ArtworkGridGeometry.artworkMinimum(width: viewportWidth), removesPadding: env.removesGridPadding(for: mode == .booru ? .booru : .manga), maximumColumns: 12)
+    }
+    /// Where the feed's first card starts, from the screen edge. The grid measures the full
+    /// width (it reaches past the page's 20 pt padding), so the margin is computed on that width;
+    /// lenses, picks, shelves and the Recap all start here.
+    private var gridEdge: CGFloat {
+        let full = viewportWidth + 40
+        return ArtworkGridGeometry(width: full,
+            columns: typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.gridColumns(for: mode == .booru ? .booru : .manga), width: full, minimum: ArtworkGridGeometry.artworkMinimum(width: full)),
+            minimum: ArtworkGridGeometry.artworkMinimum(width: full), removesPadding: env.removesGridPadding(for: mode == .booru ? .booru : .manga), maximumColumns: 12).margin
+    }
     private var gridItems: [TasteRecommendation] { feed.visibleItems(in: env.booru) }
     /// Only a personal ranking can pick. A chosen sort keeps its own order.
     private var picks: [TasteRecommendation] {
         let items = gridItems
         guard items.count >= 6, !feed.starter, feed.focus == nil, sources.allSatisfy({ env.taste.control.preferences(source: $0).sort == .recommended }) else { return [] }
-        let key = "taste.todayPicks." + mode.rawValue
-        let stored = ReaderPreferences.defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(TodayPicks.Stored.self, from: $0) }
-        let chosen = TodayPicks.choose(from: items, stored: stored, today: TodayPicks.day(Date()))
-        // Remember the day's picks once; later renders read them back unchanged.
-        if chosen.stored != stored, let data = try? JSONEncoder().encode(chosen.stored) { ReaderPreferences.defaults.set(data, forKey: key) }
-        return chosen.picks
+        // The day's picks are shared through iCloud: every device shows the same three.
+        return feed.todayPicks(from: items, mode: mode, env: env)
+    }
+    /// All, then what the model knows best for the first source shown.
+    private var lenses: [SmartLens] {
+        guard let learning = feed.learning, !feed.starter else { return [] }
+        let found = learning.lenses(source, discovery: feed.snapshot?.tags.filter(\.discovery) ?? [])
+        guard !found.isEmpty else { return [] }
+        return [SmartLens(focus: nil, title: L10n.text("All"), icon: "square.grid.2x2")] + found.map { lens in
+            switch lens.kind {
+            case "recent": SmartLens(focus: lens.focus, title: lens.focus.why.label, icon: "flame")
+            case "person": SmartLens(focus: lens.focus, title: lens.focus.why.label, icon: "paintpalette")
+            case "pair": SmartLens(focus: lens.focus, title: lens.focus.why.label, icon: "link")
+            default: SmartLens(focus: lens.focus, title: L10n.text("New artists"), icon: "safari")
+            }
+        }
+    }
+    /// Shelves and, in a month's first week, the Recap sit between rows of the feed.
+    private var inserts: [AnyView] {
+        var views: [AnyView] = []
+        let day = Calendar.current.component(.day, from: Date())
+        let edge = gridEdge
+        if feed.focus == nil, day <= 7 { views.append(AnyView(RecapEntryCard(mode: mode).padding(.horizontal, edge - 20))) }
+        for shelf in feed.visibleShelves(in: env.booru) where !shelf.items.isEmpty {
+            views.append(AnyView(SmartShelfView(shelf: shelf, open: { openedShelf = $0 }, toggle: toggle, bookmarks: bookmarks, feedback: feedback, edge: edge)))
+        }
+        return views
     }
     private var feedback: RecommendationFeedback {
         .init(why: { explaining = $0 }, more: moreLikeThis, dismiss: { item in feed.dismiss(item, mode: mode, env: env) })
@@ -215,19 +245,31 @@ struct TasteDashboard: View {
         return Group {
             if !items.isEmpty {
                 let prefetchThresholdIndex = max(0, items.count - lookahead)
-                ArtworkGrid(mode: mode == .booru ? .booru : .manga, surroundingPadding: 20, topMarginScale: 0.5) { _ in
-                    ForEach(Array(items.enumerated()).filter { !picked.contains($0.element.id) }, id: \.element.id) { index, item in
+                let shown = Array(items.enumerated()).filter { !picked.contains($0.element.id) }
+                let extras = inserts
+                // A few rows, then a shelf (or the Recap), so the feed starts on the first screen.
+                let rows = max(1, gridLayout.count * 3)
+                let chunks = stride(from: 0, to: shown.count, by: rows).map { Array(shown[$0..<min(shown.count, $0 + rows)]) }
+                ForEach(Array(chunks.enumerated()), id: \.offset) { chunkIndex, chunk in
+                ArtworkGrid(mode: mode == .booru ? .booru : .manga, surroundingPadding: 20, topMarginScale: chunkIndex == 0 ? 0.5 : 0) { _ in
+                    ForEach(chunk, id: \.element.id) { index, item in
                         TasteRecommendationCard(item: item, open: { opened = item }, toggle: { toggle(item) }, isBookmarked: bookmarks.contains(item.item.id), feedback: feedback,
                                                 server: item.post.flatMap { servers[$0.serverID] }, isFavorite: item.post.map { favorites.contains($0.id) } ?? false, control: control)
                             .id(item.id)
                             .onAppear {
                                 guard isActiveMode, scenePhase == .active else { return }
+                                feed.noteShown(item, mode: mode, env: env)
                                 if index >= prefetchThresholdIndex && feed.results.failures.isEmpty && feed.results.cursor.hasMore && !feed.loading && !feed.loadingMore {
                                     Task { await feed.loadMore(mode: mode, env: env, language: comicLanguage) }
                                 }
                                 prefetchRecommendations(around: index)
                             }
                     }
+                }
+                if chunkIndex < extras.count { extras[chunkIndex].padding(.vertical, 24) }
+                }
+                if chunks.count < extras.count {
+                    ForEach(chunks.count..<extras.count, id: \.self) { index in extras[index].padding(.vertical, 12) }
                 }
             } else if feed.loading {
                 SmartLoadingView()

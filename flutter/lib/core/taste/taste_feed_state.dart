@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../content/manga_urls.dart';
@@ -15,18 +17,6 @@ class TasteShelf {
   final TasteShelfPlan plan;
   List<TasteRecommendation> items;
   String get id => plan.id;
-}
-
-/// A temporary lens over the feed. It never changes what the profile has learned.
-class TasteFocus {
-  const TasteFocus({required this.seed, required this.why});
-  final TasteTag seed;
-  final RecommendationWhy why;
-
-  @override
-  bool operator ==(Object other) => other is TasteFocus && other.seed.id == seed.id && other.why == why;
-  @override
-  int get hashCode => Object.hash(seed.id, why);
 }
 
 /// `TasteFeedState`: owned by the app, independently of screen lifetimes. Only an explicit
@@ -73,6 +63,146 @@ class TasteFeedState extends ChangeNotifier {
       ..removeWhere(ids.contains)
       ..addAll(items.map((item) => item.id));
     if (_shown.length > 2000) _shown = _shown.sublist(_shown.length - 2000);
+  }
+
+  /// Works put on screen, persisted a moment after scrolling settles.
+  TasteImpressions? _impressions;
+  Timer? _impressionSave;
+
+  TasteImpressions _currentImpressions(TasteMode mode) {
+    final kept = _impressions;
+    return kept != null && kept.epoch == controller.control.epoch ? kept : controller.localImpressions(mode);
+  }
+
+  /// Works shown in the last week on this device or any other synced with it.
+  Set<String> _shownRecently(TasteMode mode) {
+    final now = TasteLearning.unixSecondsOf(DateTime.now());
+    final local = _currentImpressions(mode);
+    _impressions = local;
+    final others = [for (final file in controller.remoteFeeds().values) ?file.impressions[mode.name]];
+    return TasteImpressions.merged(local, others, at: now).recentlyShown(now);
+  }
+
+  /// A card reached the screen. Each work counts once a week; its artists gain a showing,
+  /// which tires an artist the person keeps scrolling past.
+  void noteShown(TasteRecommendation item, TasteMode mode, {DateTime? now}) {
+    if (!controller.control.enabled) return;
+    final value = _currentImpressions(mode);
+    final names = (item.rankingTags ?? item.item.eligibleTags.toSet()).toList()..sort();
+    final authors = (learning?.facets(item.item, names) ?? TasteFacets(key: item.id, item: item.item, tags: names)).keys(item.item.source).$1;
+    _impressions = value;
+    if (!value.note(item.id, authors: authors, at: TasteLearning.unixSecondsOf(now ?? DateTime.now()))) return;
+    _impressionSave?.cancel();
+    _impressionSave = Timer(const Duration(seconds: 2), () {
+      _impressionSave = null;
+      final pending = _impressions;
+      if (pending != null) controller.saveImpressions(pending, mode);
+    });
+  }
+
+  void flushImpressions(TasteMode mode) {
+    _impressionSave?.cancel();
+    _impressionSave = null;
+    final pending = _impressions;
+    if (pending != null) controller.saveImpressions(pending, mode);
+  }
+
+  // Today's picks, shared across devices
+
+  /// Picks another device chose today that this feed did not load, fetched by number.
+  final fetchedPicks = <String, TasteRecommendation>{};
+
+  /// Every pick chosen so far, so a refresh that replaces the feed keeps today's picks.
+  final _pickCache = <String, TasteRecommendation>{};
+  String? _pickFetchDay;
+  int _pickFetch = 0;
+  bool _pickFetching = false;
+
+  /// The day's three picks from [items]. The device that chose first today decides; a pick
+  /// missing here is fetched once (at most three requests a day) before the gap is filled.
+  List<TasteRecommendation> todayPicks(List<TasteRecommendation> items, TasteMode mode, {DateTime? now}) {
+    final clock = now ?? DateTime.now();
+    final today = TodayPicks.day(clock);
+    final local = controller.localPicks(mode);
+    final stored = TodayPicks.adopted(local: local, remote: controller.remotePicks(mode), today: today);
+    final pool = <TasteRecommendation>[...items];
+    for (final extra in [...fetchedPicks.values, ..._pickCache.values]) {
+      if (!pool.any((item) => item.id == extra.id)) pool.add(extra);
+    }
+    final wanted = stored?.day == today ? stored?.ids ?? const <String>[] : const <String>[];
+    final missing = wanted.where((id) => !pool.any((item) => item.id == id)).toList();
+    if (missing.isNotEmpty && _pickFetchDay != today) {
+      _pickFetchDay = today;
+      _fetchPicks(missing, reasons: stored?.reasons ?? const {}, mode: mode);
+    }
+    if (missing.isNotEmpty && _pickFetching) {
+      // Wait for the fetch rather than filling the slot with something else.
+      return [for (final id in wanted) ?pool.where((item) => item.id == id).firstOrNull];
+    }
+    final chosen = TodayPicks.choose(pool, stored: stored, today: today, now: TasteLearning.unixSecondsOf(clock));
+    if (chosen.stored != local) controller.savePicks(chosen.stored, mode);
+    for (final item in chosen.picks) {
+      _pickCache[item.id] = item;
+    }
+    return chosen.picks;
+  }
+
+  Future<void> _fetchPicks(List<String> ids, {required Map<String, String> reasons, required TasteMode mode}) async {
+    final token = ++_pickFetch;
+    _pickFetching = true;
+    final model = learning;
+    final found = <TasteRecommendation>[];
+    Future<T> deadline<T>(Future<T> Function() operation) => operation().timeout(const Duration(seconds: 15), onTimeout: () => throw TimeoutException('pick'));
+    for (final key in ids.take(3)) {
+      if (token != _pickFetch) return;
+      final hash = key.lastIndexOf('#');
+      final number = hash < 0 ? null : int.tryParse(key.substring(hash + 1));
+      if (number == null) continue;
+      final source = key.substring(0, hash);
+      final reason = TasteTag(source: source, name: reasons[key] ?? '');
+      try {
+        if (mode == TasteMode.comics) {
+          final gallery = await deadline(() => _env.comicSource.gallery(number));
+          final item = TasteItem(
+            source: source,
+            id: gallery.id,
+            tags: gallery.tags,
+            credits: TasteItem.creditsOf(artists: gallery.artists),
+          );
+          found.add(TasteRecommendation(item: item, gallery: gallery, reason: reason, score: 0, rankingTags: item.eligibleTags.toSet()));
+        } else {
+          final server = _env.booru.servers.where((server) => server.canonicalAddress == source).firstOrNull;
+          if (server == null) continue;
+          final batch = await deadline(() => _env.booruSource.posts(server, 'id:$number', 0));
+          final post = batch.posts.where((post) => post.postID == number).firstOrNull;
+          if (post == null || !_env.booru.isVisible(post)) continue;
+          final item = TasteItem(
+            source: source,
+            id: post.postID,
+            tags: post.tags,
+            metadata: post.metadataTags ?? const [],
+            credits: TasteItem.creditsOf(artists: post.artists, categories: post.tagCategories),
+          );
+          found.add(TasteRecommendation(item: item, post: post, reason: reason, score: 0, rankingTags: item.eligibleTags.toSet()));
+        }
+      } on Object {
+        continue;
+      }
+    }
+    if (token != _pickFetch) return;
+    for (final item in found) {
+      fetchedPicks[item.id] = model?.personalize(item) ?? item;
+    }
+    _pickFetching = false;
+    pageVersion += 1;
+    notifyListeners();
+  }
+
+  /// The New artists lens keeps only works by artists never met, when there are any.
+  static List<TasteRecommendation> narrowed(List<TasteRecommendation> items, TasteFocus? focus) {
+    if (focus?.why is! WhyNovel) return items;
+    final fresh = items.where((item) => item.freshAuthor).toList();
+    return fresh.isEmpty ? items : fresh;
   }
 
   /// Session access changes without replacing the deck, cursor or saved evidence.
@@ -176,6 +306,14 @@ class TasteFeedState extends ChangeNotifier {
     initialized = false;
     _shown = [];
     _seedOffset = -1;
+    _impressionSave?.cancel();
+    _impressionSave = null;
+    _impressions = null;
+    _pickFetch += 1;
+    _pickFetching = false;
+    _pickFetchDay = null;
+    fetchedPicks.clear();
+    _pickCache.clear();
     notifyListeners();
   }
 
@@ -253,7 +391,8 @@ class TasteFeedState extends ChangeNotifier {
       final whyOverride = wanted?.why ?? (cold ? const WhyPopular() : null);
       final explanation = StatisticalInsightService.report(snapshot: value, control: control, language: L10n.language, selectionOffset: selection);
       var batch = TasteRecommendations(cursor: preferencesChanged ? RecommendationCursor() : results.cursor.copy());
-      final viewed = model?.seen ?? const <String>{};
+      // Works opened, and works already shown on screen this week, stay out.
+      final viewed = {...?model?.seen, if (wanted == null && !cold) ..._shownRecently(mode)};
       var excluded = {...(preferencesChanged ? const <String>{} : _shown.toSet()), ...viewed};
       // Continue the deck before starting another cycle. On wrap, prefer
       // works outside the currently visible page; only a depleted deck repeats.
@@ -311,6 +450,7 @@ class TasteFeedState extends ChangeNotifier {
       starter = cold;
       lastDismissed = null;
       if (cold) batch.failures = [];
+      batch.items = narrowed(batch.items, wanted);
       if (preferencesChanged) _shown = [];
       final recommended = preferences.values.every((value) => value.sort == RecommendationSort.recommended);
       if (recommended && batch.items.length > 1 && listEquals(batch.items.map((item) => item.id).toList(), results.items.map((item) => item.id).toList())) {
@@ -421,7 +561,7 @@ class TasteFeedState extends ChangeNotifier {
           sourceAddresses: sourceAddresses,
           preferencesOverride: _activePreferences ?? _appliedPreferences,
           cursor: next,
-          excluding: {..._shown, ...results.items.map((item) => item.id), ...?learning?.seen},
+          excluding: {..._shown, ...results.items.map((item) => item.id), ...?learning?.seen, if (focus == null && !starter) ..._shownRecently(mode)},
           shuffled: true,
           seedOffset: selection,
           learning: learning,
@@ -441,7 +581,7 @@ class TasteFeedState extends ChangeNotifier {
           return;
         }
         next = batch.cursor;
-        added = batch.items;
+        added = narrowed(batch.items, focus);
         failures = batch.failures;
         if (added.isNotEmpty || !next.hasMore || failures.isNotEmpty) break;
       }

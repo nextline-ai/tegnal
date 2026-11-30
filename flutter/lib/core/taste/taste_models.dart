@@ -714,7 +714,13 @@ enum TastePeriod {
   }
 }
 
-enum TasteSignal { dismissed, restored }
+enum TasteSignal {
+  dismissed,
+  restored,
+
+  /// Put in Up Next (the reading list). Older app versions read it as a plain open.
+  queued,
+}
 
 String tasteDigest(List<int> data) => sha256.convert(data).toString();
 String tasteDigestOf(String text) => tasteDigest(utf8.encode(text));

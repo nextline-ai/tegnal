@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/booru/booru_client.dart';
 import 'package:tegnal/core/booru/booru_fixture_source.dart';
@@ -10,6 +12,7 @@ import 'package:tegnal/core/storage/app_database.dart';
 import 'package:tegnal/core/support/swift_json.dart';
 import 'package:tegnal/core/taste/recommendation_service.dart';
 import 'package:tegnal/core/taste/taste_controller.dart';
+import 'package:tegnal/core/taste/taste_feed_state.dart';
 import 'package:tegnal/core/taste/taste_learning.dart';
 import 'package:tegnal/core/taste/taste_library.dart';
 import 'package:tegnal/core/taste/taste_models.dart';
@@ -664,6 +667,319 @@ void main() {
       expect(feed.results.items.map((item) => item.id), order);
       expect(feed.lastDismissed, isNull);
       expect(controller.images.tasteStore.events().where((event) => event.signal == 'restored'), hasLength(1));
+    });
+  });
+
+  group("ideas from X's recommender (same numbers as iOS TasteLearningTests)", () {
+    TasteEvent by(String artist, TasteEvent event) => event..item.credits = ['artist:$artist'];
+    TasteRecommendation credited(int id, List<String> tags, String artist, {double score = 0.2}) => TasteRecommendation(
+      item: TasteItem(source: _source, id: id, tags: tags, credits: ['artist:$artist']),
+      reason: TasteTag(source: _source, name: tags.first),
+      score: score,
+      rankingTags: tags.toSet(),
+    );
+    String artist(String name) => TasteFacets.keyOf(source: _source, role: 'artist', name: name);
+    final now = unixSeconds(_now);
+
+    test('each author gets save, read and bounce estimates against the mode average', () {
+      final events = <TasteEvent>[
+        for (var id = 1; id <= 3; id++) ...[
+          by('mira', _event(TasteEventKind.open, id, tags: ['rain'], days: 2, dwell: const TasteDwell(seconds: 300, pages: 20, finished: true, total: 20))),
+          by('mira', _event(TasteEventKind.save, id, tags: ['rain'], days: 2)),
+        ],
+        for (var id = 4; id <= 6; id++) by('sora', _event(TasteEventKind.open, id, tags: ['rain'], days: 2, dwell: const TasteDwell(seconds: 5, pages: 1))),
+      ];
+      final model = _learning(events, mode: TasteMode.comics);
+      final mira = [artist('mira')], sora = [artist('sora')];
+      final base = model.baselineRates;
+      expect(base.save, closeTo(0.5, 0.0001));
+      expect(base.read, closeTo(0.5, 0.0001));
+      expect(base.bounce, closeTo(0.5, 0.0001));
+      final rates = model.actionRates(mira)!;
+      final fade = math.pow(0.5, 2.0 / 45.0).toDouble();
+      final expected = (3 * fade + 4 * 0.5) / (3 * fade + 4);
+      expect(rates.save, closeTo(expected, 0.0001), reason: 'three saved works, shrunk toward the average by four works');
+      expect(model.actionLift(mira), greaterThan(0.2));
+      expect(model.actionLift(sora), lessThan(-0.2));
+      expect(model.actionLift([artist('kai')]), 0, reason: 'an artist never met is expected to do as well as average');
+      final first = model.personalize(credited(10, ['rain'], 'mira')).score, second = model.personalize(credited(11, ['rain'], 'sora')).score;
+      expect(first - second, greaterThan(0.4));
+    });
+
+    test('current interest follows the latest actions', () {
+      final old = [
+        for (var id = 1; id <= 10; id++) _event(TasteEventKind.save, id, tags: ['sea'], days: 60),
+      ];
+      List<TasteEvent> recent({double days = 0.5}) => [
+        for (var id = 11; id <= 12; id++) _event(TasteEventKind.save, id, tags: ['forest'], days: days),
+      ];
+      final model = _learning([...old, ...recent()]);
+      final forest = TasteTag(source: _source, name: 'forest'), sea = TasteTag(source: _source, name: 'sea');
+      expect(model.sessionInterest(forest.id), closeTo(1, 0.0001));
+      expect(model.sessionInterest(sea.id), lessThan(0.05));
+      expect(_weight(model, 'sea'), greaterThan(_weight(model, 'forest')), reason: 'long-term taste still favors the sea');
+      expect(model.seedWeight(forest), greaterThan(model.seedWeight(sea)), reason: "but today's interest leads retrieval");
+      final older = _learning([...old, ...recent(days: 20.5)]);
+      expect(model.personalize(_candidate(20, ['forest'])).score, greaterThan(older.personalize(_candidate(20, ['forest'])).score));
+    });
+
+    test('only the last twenty positive actions make current interest', () {
+      final earlier = [
+        for (var id = 1; id <= 5; id++) _event(TasteEventKind.save, id, tags: ['sea'], days: 0.2),
+      ];
+      final later = [
+        for (var id = 6; id <= 25; id++) _event(TasteEventKind.save, id, tags: ['forest'], days: 0.1),
+      ];
+      expect(_learning([...earlier, ...later]).sessionInterest(TasteControl.tagKey(source: _source, tag: 'sea')), 0);
+    });
+
+    test('artists shown often and never opened tire', () {
+      TasteLearning model(TasteImpressions impressions) => _learning([
+        _event(TasteEventKind.save, 1, tags: ['rain']),
+      ]).withImpressions(impressions);
+      final key = artist('mira');
+      final shown = TasteImpressions(epoch: TasteControl().epoch);
+      for (var id = 0; id < 2; id++) {
+        shown.note('w$id', authors: [key], at: now);
+      }
+      final item = credited(10, ['rain'], 'mira');
+      final fresh = model(TasteImpressions()).personalize(item).score;
+      expect(model(shown).personalize(item).score, closeTo(fresh, 0.0001), reason: 'a few showings cost nothing');
+      for (var id = 2; id < 15; id++) {
+        shown.note('w$id', authors: [key], at: now);
+      }
+      expect(model(shown).fatigue([key]), closeTo(0.5 * 13 / 17, 0.0001));
+      expect(model(shown).personalize(item).score, lessThan(fresh - 0.2));
+      final other = shown.copy()..epoch = 'older';
+      expect(model(other).personalize(item).score, closeTo(fresh, 0.0001), reason: 'showings from before a reset are forgotten');
+      final opened = _learning([
+        for (var id = 1; id <= 3; id++)
+          by('mira', _event(TasteEventKind.open, 30 + id, tags: ['rain'], dwell: const TasteDwell(seconds: 200, pages: 20, total: 20))),
+      ]).withImpressions(shown);
+      expect(opened.fatigue([key]), lessThan(model(shown).fatigue([key])), reason: "opening an artist's works forgives their showings");
+    });
+
+    test('shown works count once a week and then return', () {
+      final shown = TasteImpressions();
+      final start = now;
+      expect(shown.note('a', authors: ['x'], at: start), isTrue);
+      expect(shown.note('a', authors: ['x'], at: start + 3 * 86400), isFalse);
+      expect(shown.recentlyShown(start + 3 * 86400), {'a'});
+      expect(shown.exposureOf('x', start + 14 * 86400), closeTo(0.5, 0.0001));
+      expect(shown.recentlyShown(start + 8 * 86400), isEmpty);
+      expect(shown.note('a', authors: ['x'], at: start + 8 * 86400), isTrue);
+      for (var id = 0; id < TasteWeights.shownLimit + 5; id++) {
+        shown.note('n$id', authors: [], at: start + 9 * 86400 + id);
+      }
+      expect(shown.shown, hasLength(TasteWeights.shownLimit));
+      expect(shown.shown['n0'], isNull, reason: 'the oldest showings go first');
+      expect(TasteImpressions.fromJson(jsonObject(decodeJsonValue(encodeJson(shown.toJson())))), shown, reason: 'stored as JSON in the taste database');
+    });
+
+    test('one artist fades down to a floor but never disappears', () {
+      final deck = [
+        for (var id = 1; id <= 10; id++) credited(id, ['t$id'], 'mira', score: 1),
+        for (var id = 11; id <= 20; id++) credited(id, ['t$id'], 'sora', score: 0.45),
+      ];
+      final top = RecommendationService.mix(deck, limit: 10, discoverySlots: 0).map((item) => item.item.credits?.first).toList();
+      expect(top.take(2).where((value) => value == 'artist:mira'), hasLength(2), reason: 'a strong favorite still leads');
+      expect(top.where((value) => value == 'artist:sora'), isNotEmpty);
+      expect(top.where((value) => value == 'artist:mira').length, greaterThan(5), reason: 'the floor keeps a much better match ahead');
+      final single = [
+        for (var id = 1; id <= 6; id++) credited(id, ['t$id'], 'mira', score: id.toDouble()),
+      ];
+      expect(RecommendationService.mix(single, limit: 6, discoverySlots: 0).map((item) => item.item.id), [
+        6,
+        5,
+        4,
+        3,
+        2,
+        1,
+      ], reason: 'one artist alone keeps its order');
+    });
+
+    test('discovery slots lean toward artists never met', () {
+      final model = _learning([
+        by('mira', _event(TasteEventKind.save, 1, tags: ['rain'])),
+      ]);
+      final known = model.personalize(credited(10, ['rain'], 'mira', score: 1)), unknown = model.personalize(credited(11, ['rain'], 'kai', score: 0.95));
+      expect(known.freshAuthor, isFalse);
+      expect(unknown.freshAuthor, isTrue);
+      known
+        ..score = 1
+        ..novel = true;
+      unknown
+        ..score = 0.95
+        ..novel = true;
+      expect(RecommendationService.mix([known, unknown], limit: 1, discoverySlots: 10).first.item.id, 11);
+      expect(RecommendationService.mix([known, unknown], limit: 1, discoverySlots: 0).first.item.id, 10, reason: 'outside discovery slots relevance decides');
+    });
+
+    test('followed artists and tag pairs take turns in retrieval', () async {
+      final (_, server, _) = _environment();
+      final address = server.canonicalAddress;
+      final library = {
+        for (var id = 1; id <= 4; id++) '$address#$id': const RecapWorkInfo(artists: ['mira']),
+      };
+      final events = [
+        for (var id = 1; id <= 4; id++) _event(TasteEventKind.save, id, tags: ['rain', 'umbrella'], source: address),
+      ];
+      final model = _learning(events, library: library);
+      expect(model.followedSeeds(address).map((tag) => tag.name), ['mira']);
+      final snapshot = TasteSnapshot(
+        tags: [
+          for (final name in ['rain', 'umbrella', 'lake']) TasteTag(source: address, name: name, general: 4),
+        ],
+        saves: 4,
+        opens: 0,
+        searches: 0,
+        activity: const {},
+        digest: 'x',
+      );
+      final plain = _learning(events);
+      Future<List<String>> queries(TasteLearning learning) async {
+        final (controller, _, source) = _environment();
+        await RecommendationService.load(mode: TasteMode.booru, snapshot: snapshot, env: controller.environment, learning: learning);
+        return source.queries;
+      }
+
+      final before = await queries(plain), after = await queries(model);
+      expect(after, contains('mira'), reason: 'an artist the person keeps saving is searched');
+      expect(before, isNot(contains('mira')));
+      expect(after, hasLength(before.length), reason: 'the same number of requests as before');
+      expect(after.first, before.first, reason: 'the tag of current interest leads in both');
+    });
+
+    test('a card on screen is stored once with its artist, and a reset forgets it', () async {
+      final (controller, server, _) = _environment();
+      final address = server.canonicalAddress;
+      final feed = controller.feed(TasteMode.booru, source: address);
+      final card = TasteRecommendation(
+        item: TasteItem(source: address, id: 201, tags: const ['rain'], credits: const ['artist:mira']),
+        reason: TasteTag(source: address, name: 'rain'),
+        score: 1,
+      );
+      feed
+        ..noteShown(card, TasteMode.booru)
+        ..noteShown(card, TasteMode.booru)
+        ..flushImpressions(TasteMode.booru);
+      final stored = controller.impressions(TasteMode.booru), clock = unixSeconds(DateTime.now());
+      expect(stored.recentlyShown(clock), {'$address#201'});
+      expect(
+        stored.exposureOf(TasteFacets.keyOf(source: address, role: 'artist', name: 'mira'), clock),
+        closeTo(1, 0.001),
+        reason: 'counted once a week',
+      );
+      controller.reset();
+      expect(controller.impressions(TasteMode.booru).shown, isEmpty, reason: 'a reset forgets showings');
+    });
+  
+    test('showings from other devices join without counting twice', () {
+      final start = now;
+      final phone = TasteImpressions(epoch: 'e'), pad = TasteImpressions(epoch: 'e'), stale = TasteImpressions(epoch: 'old');
+      phone.note('a', authors: ['x'], at: start);
+      pad.note('b', authors: ['x'], at: start - 14 * 86400);
+      stale.note('c', authors: ['x'], at: start);
+      final merged = TasteImpressions.merged(phone, [pad, stale], at: start);
+      expect(merged.recentlyShown(start), {'a'}, reason: 'older than a week on the other device, and another epoch, stay out');
+      expect(merged.exposureOf('x', start), closeTo(1.5, 0.0001));
+      expect(phone.exposureOf('x', start), 1, reason: "this device's own record is unchanged, so its upload never carries others' showings");
+    });
+
+    test('the device that chose first today decides the picks', () {
+      const mine = TodayPicksStored(day: '2026-12-01', ids: ['s#1', 's#2', 's#3'], earlier: ['s#9'], chosenAt: 200);
+      const theirs = TodayPicksStored(day: '2026-12-01', ids: ['s#4', 's#5', 's#6'], earlier: ['s#8'], chosenAt: 100);
+      const yesterday = TodayPicksStored(day: '2026-11-30', ids: ['s#7'], chosenAt: 50);
+      final adopted = TodayPicks.adopted(local: mine, remote: [theirs, yesterday], today: '2026-12-01');
+      expect(adopted?.ids, theirs.ids);
+      expect(adopted?.earlier, ['s#8', 's#9']);
+      expect(TodayPicks.adopted(local: mine, remote: [yesterday], today: '2026-12-01')?.ids, mine.ids);
+      final items = [for (var id = 4; id <= 12; id++) _candidate(id, ['t$id'])];
+      final keyed = TodayPicksStored(day: '2026-12-01', ids: [for (final item in items.take(3)) item.id], chosenAt: 100);
+      final chosen = TodayPicks.choose(items, stored: keyed, today: '2026-12-01', now: 500);
+      expect(chosen.picks.map((item) => item.id), keyed.ids);
+      expect(chosen.stored.chosenAt, 100, reason: 'following another device keeps its time, so it keeps winning');
+      final fresh = TodayPicks.choose(items, stored: null, today: '2026-12-01', now: 500);
+      expect(fresh.stored.chosenAt, 500);
+      expect(fresh.stored.reasons, hasLength(3));
+      expect(TodayPicksStored.fromJson(decodeJsonValue(encodeJson(fresh.stored.toJson()))), fresh.stored);
+    });
+
+    test('old stored picks still decode', () {
+      final old = TodayPicksStored.fromJson(decodeJsonValue(encodeJson({'day': '2026-11-25', 'ids': ['a'], 'earlier': <String>[]})))!;
+      expect(old.chosenAt, isNull);
+      expect(old.reasons, isNull);
+    });
+
+    test('lenses offer current interest, artists and new artists', () {
+      final library = {
+        for (var id = 1; id <= 3; id++) '$_source#$id': const RecapWorkInfo(artists: ['mira']),
+      };
+      final model = _learning([
+        for (var id = 1; id <= 3; id++) _event(TasteEventKind.save, id, tags: ['forest'], days: 0.5),
+      ], library: library);
+      final lenses = model.lenses(_source, discovery: [TasteTag(source: _source, name: 'lake', hidden: 5, sessions: {'a', 'b', 'c'})]);
+      expect(lenses.map((lens) => lens.kind), ['recent', 'person', 'novel']);
+      expect(lenses[0].focus.why, const WhyRecent('forest'));
+      expect(lenses[1].focus.seed.name, 'mira');
+      final fresh = _candidate(1, ['a'])..freshAuthor = true;
+      final known = _candidate(2, ['a']);
+      final novel = TasteFocus(seed: TasteTag(source: _source, name: 'lake'), why: const WhyNovel('lake'));
+      expect(TasteFeedState.narrowed([fresh, known], novel).map((item) => item.item.id), [1]);
+      expect(TasteFeedState.narrowed([known], novel).map((item) => item.item.id), [2], reason: 'never an empty feed');
+      expect(TasteFeedState.narrowed([fresh, known], null), hasLength(2));
+    });
+
+    test('current interest takes the first retrieval slot', () {
+      final old = [for (var id = 1; id <= 8; id++) _event(TasteEventKind.save, id, tags: ['sea'], days: 50)];
+      final model = _learning([...old, _event(TasteEventKind.save, 20, tags: ['forest'], days: 0.2)]);
+      expect(model.currentTag(_source)?.name, 'forest');
+      expect(_learning(old).currentTag(_source), isNull, reason: 'nothing lately, no current interest');
+    });
+
+    test('reading list adds count and later reads or saves count more', () {
+      final fade = math.pow(0.5, 1 / 45.0).toDouble();
+      final queued = _event(TasteEventKind.open, 1, tags: ['rain'], days: 1, signal: TasteSignal.queued);
+      final model = _learning([queued], mode: TasteMode.comics);
+      expect(_weight(model, 'rain'), closeTo(TasteWeights.queueAdd * fade, 0.0001));
+      expect(model.seen, contains(queued.item.key), reason: 'already in the reading list, so not recommended again');
+      const whole = TasteDwell(seconds: 300, pages: 20, finished: true, total: 20);
+      final read = _event(TasteEventKind.open, 1, tags: ['rain'], days: 1, dwell: whole);
+      final plainRead = _weight(_learning([read], mode: TasteMode.comics), 'rain');
+      final afterQueue = _weight(_learning([queued, read], mode: TasteMode.comics), 'rain');
+      expect(afterQueue - plainRead, closeTo((TasteWeights.queueAdd + TasteWeights.queueReturn) * fade, 0.0001));
+      final saved = _event(TasteEventKind.save, 1, tags: ['rain'], days: 1);
+      final again = _event(TasteEventKind.open, 1, tags: ['rain'], days: 1, signal: TasteSignal.queued);
+      final both = _weight(_learning([queued, read, saved, again], mode: TasteMode.comics), 'rain');
+      final noQueue = _weight(_learning([read, saved], mode: TasteMode.comics), 'rain');
+      expect(both - noQueue, closeTo((TasteWeights.queueAdd + 2 * TasteWeights.queueReturn) * fade, 0.0001));
+      final earlierRead = _event(TasteEventKind.open, 1, tags: ['rain'], days: 3, dwell: whole);
+      expect(
+        _weight(_learning([earlierRead, queued], mode: TasteMode.comics), 'rain') - _weight(_learning([earlierRead], mode: TasteMode.comics), 'rain'),
+        closeTo(TasteWeights.queueAdd * fade, 0.0001),
+        reason: 'a read before the add is no return',
+      );
+    });
+
+    test('library match counts half now', () {
+      final model = _learning([]);
+      expect(
+        model.personalize(_candidate(1, ['a'], score: 1)).score - model.personalize(_candidate(1, ['a'], score: 0)).score,
+        closeTo(TasteWeights.libraryMatch, 0.0001),
+      );
+    });
+
+    test('a feed file round-trips and only names its own device', () {
+      final file = TasteFeedFile(
+        epoch: 'e',
+        device: 'phone',
+        impressions: {'booru': TasteImpressions(epoch: 'e')..note('a', authors: ['x'], at: now)},
+        picks: {'comics': const TodayPicksStored(day: '2026-12-01', ids: ['s#1'], chosenAt: 10)},
+      );
+      expect(TasteFeedFile.fromJson(jsonObject(decodeJsonValue(encodeJson(file.toJson())))), file);
+      expect(TasteFeedFile.fileName('phone'), 'taste-feed-phone.json');
+      expect(TasteFeedFile.deviceOf('taste-feed-phone.json'), 'phone');
+      expect(TasteFeedFile.deviceOf('taste-control-phone.json'), isNull);
     });
   });
 }

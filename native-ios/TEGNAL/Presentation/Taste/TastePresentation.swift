@@ -166,30 +166,34 @@ struct TasteRecommendationCard: View {
             .onTapGesture(perform: open)
             .hoverEffect(.highlight)
             .accessibilityAddTraits(.isButton).accessibilityAction { open() }
-            .accessibilityIdentifier("taste.work.\(item.item.id)")
             .smartHold(item, queue: env.readingQueue, toggle: toggle)
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("taste.work.\(item.item.id)")
             .accessibilityValue(WorkSaveResult.accessibilityValue(saved: saved, mode: item.post == nil ? .comics : .booru))
             .accessibilityAction(named: WorkSaveResult.actionTitle(saved: saved, mode: item.post == nil ? .comics : .booru), toggle)
             .overlay(alignment: .topTrailing) { if let feedback { RecommendationMenu(item: item, feedback: feedback, compact: true) } }
     }
-    /// The one reason a card has room for. An exclusion removes it at once.
-    private var reason: String? {
+    /// The one reason a card has room for, with the kind of reason as its icon (current
+    /// interest, an artist, usual taste, something new). An exclusion removes it at once.
+    private var reason: (text: String, icon: String)? {
         guard feedback != nil, let why = item.why, control.allows(item.reason.name, source: item.reason.source, mode: item.post == nil ? .comics : .booru) else { return nil }
-        // The tag that found this work varies more than the artist behind many saves.
-        return item.reason.name.isEmpty ? why.label : RecapText.tag(item.reason.name)
+        if item.freshAuthor, item.reachesOut { return (L10n.text("New artists"), "safari") }
+        return (why.label, why.icon)
     }
     /// The reason gives way first when both tags cannot fit on a narrow card.
     private func imageTags(language: String?) -> some View {
         HStack(spacing: 4) {
-            if let reason { imageTag(reason) }
+            if let reason { imageTag(reason.text, icon: reason.icon) }
             Spacer(minLength: 0)
             if let language, !language.isEmpty { imageTag(language).layoutPriority(1) }
         }.padding(6).allowsHitTesting(false)
     }
-    private func imageTag(_ text: String) -> some View {
-        Text(text).font(.system(size: style.fontSize(captionSize, minimum: 9), weight: .semibold)).foregroundStyle(.white).lineLimit(1)
-            .padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.58), in: Capsule())
+    private func imageTag(_ text: String, icon: String? = nil) -> some View {
+        HStack(spacing: 3) {
+            if let icon { Image(systemName: icon).font(.system(size: style.fontSize(captionSize, minimum: 9) - 1, weight: .bold)) }
+            Text(text).font(.system(size: style.fontSize(captionSize, minimum: 9), weight: .semibold)).lineLimit(1)
+        }
+        .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 3).background(.black.opacity(0.58), in: Capsule())
     }
     private var saved: Bool {
         item.post == nil ? isBookmarked : isFavorite

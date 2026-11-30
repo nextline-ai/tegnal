@@ -1126,6 +1126,7 @@
  "New Help Tab": "新しいヘルプタブ",
  "New Option": "新しい選択肢",
  "New Tag": "新しいタグ",
+ "New artists": "新しい作家",
  "New backups are copied to Google Drive, so they can come back if you lose this device. This is separate from Google Drive Sync.": "新しいバックアップはGoogle ドライブにもコピーされるため、デバイスを失くしても元に戻せます。Google ドライブ同期とは別の設定です。",
  "New backups are copied to iCloud Drive, so they can come back if you lose this device. This is separate from iCloud Sync.": "新しいバックアップはiCloud Driveにもコピーされるため、デバイスを失くしても元に戻せます。iCloud同期とは別の設定です。",
  "New discovery": "新しい発見",
@@ -1745,6 +1746,7 @@
  "Story": "ストーリー",
  "Studio": "ジェネレーター",
  "Studio Regular": "ジェネレーターの常連",
+ "Taste lenses": "好みのレンズ",
  "studio.empty.title": "まだ描いた画像がありません",
  "studio.empty.detail": "プロンプトを書いてモデルを選び、「生成」を押してみましょう。描き上がった画像がここに大きく表示されます。",
  "studio.placeholder": "描きたいものをタグで書いてみましょう。例: 1girl, smile, cherry blossoms",
@@ -3103,6 +3105,10 @@
  "%@ videos %@": "%2$@見た動画 %1$@本",
  "Time watching": "視聴時間",
  "Counted up to where you left each video.": "動画ごとに止めたところまで数えます。",
+ "Google Drive deletion pending": "Google ドライブでの削除待ち",
+ "Google Drive sync is off. Changes cannot reach your other devices until it is enabled.": "Google ドライブ同期はオフです。有効にするまで変更は他のデバイスに届きません。",
+ "Shares your taste analysis with your other devices through Google Drive. Google Drive Sync must also be on; other devices update when they next sync.": "好みの分析を Google ドライブで他の端末と共有します。Google ドライブ同期もオンにする必要があり、他の端末には次の同期時に反映されます。",
+ "Sync analysis with Google Drive": "分析データを Google ドライブで同期",
  "Videos watched": "見た動画",
  "Videos": "動画"
 }

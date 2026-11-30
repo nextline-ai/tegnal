@@ -46,6 +46,8 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     /// The drop panel's frame on screen, measured while it shows.
     @ObservationIgnored var dropZone: CGRect = .null
     @ObservationIgnored private let defaults: UserDefaults
+    /// Told when a work joins, so taste analysis can count it as interest.
+    @ObservationIgnored var onAdd: ((ReadingQueueItem) -> Void)?
     @ObservationIgnored private let covers: URL
 
     init(defaults: UserDefaults, covers: URL? = nil) {
@@ -63,6 +65,7 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
         if let cover { store(cover, for: item.id) }
         arrivals += 1
         save()
+        onAdd?(item)
         return true
     }
     func remove(_ id: Int64) {

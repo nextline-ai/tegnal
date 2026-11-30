@@ -12,7 +12,6 @@ import '../../core/taste/recommendation_service.dart';
 import '../../core/taste/taste_analyzer.dart';
 import '../../core/taste/taste_feed_state.dart';
 import '../../core/taste/taste_models.dart';
-import '../../core/taste/taste_recap.dart';
 import '../booru/booru_common.dart';
 import '../booru/booru_post_view.dart';
 import '../content/content_bookmark.dart';
@@ -322,14 +321,16 @@ class TasteRecommendationCard extends StatelessWidget {
 
   bool get _saved => item.post == null ? isBookmarked : taste.booru.store.favoriteIDs.contains(item.post!.id);
 
-  /// The one reason a card has room for. An exclusion removes it at once.
-  String? get _reason {
+  /// The one reason a card has room for, with the kind of reason as its icon (current
+  /// interest, an artist, usual taste, something new). An exclusion removes it at once.
+  (String text, String icon)? get _reason {
     final why = item.why;
     if (feedback == null || why == null || !taste.controller.control.allows(item.reason.name, source: item.reason.source, mode: _mode)) return null;
-    // The tag that found this work varies more than the artist behind many saves.
-    return item.reason.name.isEmpty ? why.label : RecapText.tag(item.reason.name);
+    if (item.freshAuthor && item.reachesOut) return (L10n.text('New artists'), 'safari');
+    return (why.label, why.icon);
   }
 
+  /// The reason gives way first when both tags cannot fit on a narrow card.
   Widget _imageTags({String? language}) {
     final reason = _reason;
     return IgnorePointer(
@@ -337,7 +338,7 @@ class TasteRecommendationCard extends StatelessWidget {
         padding: const EdgeInsets.all(6),
         child: Row(
           children: [
-            if (reason != null) Flexible(child: _chip(reason)),
+            if (reason != null) Flexible(child: _chip(reason.$1, icon: reason.$2)),
             const Spacer(),
             if (language != null && language.isNotEmpty) _chip(language),
           ],
@@ -346,14 +347,25 @@ class TasteRecommendationCard extends StatelessWidget {
     );
   }
 
-  Widget _chip(String text) => Container(
+  Widget _chip(String text, {String? icon}) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
     decoration: const ShapeDecoration(color: Color(0x94000000), shape: StadiumBorder()),
-    child: Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TegnalType.style(style.fontSize(12, minimum: 9), weight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(TastePresentation.icon(icon), size: style.fontSize(12, minimum: 9) - 1, color: const Color(0xFFFFFFFF)),
+          const SizedBox(width: 3),
+        ],
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TegnalType.style(style.fontSize(12, minimum: 9), weight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
+          ),
+        ),
+      ],
     ),
   );
 
