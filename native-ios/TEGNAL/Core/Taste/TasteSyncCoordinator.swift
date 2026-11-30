@@ -92,6 +92,23 @@ final class TasteSyncCoordinator {
                 try await Task.detached(priority: .utility) { try TasteCloudFiles.remove(file) }.value
             }
             guard controller.control.cloudEnabled else { status = L10n.text("Analysis sync is off"); return }
+            // Feed showings and today's picks: read every other device's file, then write this one's.
+            var remote: [String: TasteFeedFile] = [:]
+            for file in inventory.feeds where file.lastPathComponent != "taste-feed-" + device + ".json" {
+                guard let value = try? await Task.detached(priority: .utility, operation: { try JSONDecoder().decode(TasteFeedFile.self, from: TasteCloudFiles.read(file)) }).value,
+                      value.version == 1, value.epoch == epoch, value.device != device else { continue }
+                remote[value.device] = value
+            }
+            guard await valid(librarySync, container: container, account: account), controller.control.epoch == epoch else { return }
+            if remote != controller.remoteFeeds() { controller.setRemoteFeeds(remote) }
+            if controller.control.enabled {
+                let feedData = try encoder.encode(controller.feedFile(device: device))
+                if try controller.comics.metadata(String.self, key: "feed-upload-" + account) != tasteDigest(feedData) {
+                    let feedURL = root.appendingPathComponent("taste-feed-" + device + ".json")
+                    try await Task.detached(priority: .utility) { try CloudLibraryFiles.write(feedData, to: feedURL, ubiquitous: true) }.value
+                    try controller.comics.metadata(tasteDigest(feedData), key: "feed-upload-" + account)
+                }
+            }
             var failures = 0
             var processed = 0
             for file in inventory.data where file.deletingLastPathComponent().lastPathComponent == epoch {
@@ -147,7 +164,7 @@ final class TasteSyncCoordinator {
 }
 
 enum TasteCloudFiles {
-    struct Inventory { var controls: [URL] = []; var data: [URL] = []; var pendingControl = false; var pendingData = false }
+    struct Inventory { var controls: [URL] = []; var data: [URL] = []; var feeds: [URL] = []; var pendingControl = false; var pendingData = false }
     static func inventory(_ root: URL) throws -> Inventory {
         var result = Inventory()
         guard FileManager.default.fileExists(atPath: root.path) else { return result }
@@ -155,13 +172,13 @@ enum TasteCloudFiles {
         for case let url as URL in files where url.lastPathComponent.hasPrefix("taste-") && url.pathExtension == "json" {
             let value = try url.resourceValues(forKeys: [.isRegularFileKey, .ubiquitousItemDownloadingStatusKey])
             guard value.isRegularFile == true else { continue }
-            let control = url.lastPathComponent.hasPrefix("taste-control-")
+            let control = url.lastPathComponent.hasPrefix("taste-control-"), feed = url.lastPathComponent.hasPrefix("taste-feed-")
             if let state = value.ubiquitousItemDownloadingStatus, state != .current {
                 try FileManager.default.startDownloadingUbiquitousItem(at: url)
-                if control { result.pendingControl = true } else { result.pendingData = true }
+                if control { result.pendingControl = true } else if !feed { result.pendingData = true }
                 if state == .notDownloaded { continue }
             }
-            if control { result.controls.append(url) } else { result.data.append(url) }
+            if control { result.controls.append(url) } else if feed { result.feeds.append(url) } else { result.data.append(url) }
         }
         result.data.sort { $0.lastPathComponent > $1.lastPathComponent }
         return result

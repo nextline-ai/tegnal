@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import '../content/explore_view.dart' show ComicSiteMenu;
-import 'dart:convert';
+
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
@@ -13,10 +15,11 @@ import '../../core/taste/taste_models.dart';
 import '../../core/taste/taste_recap.dart';
 import '../booru/booru_common.dart';
 import '../design/app_sheet.dart';
+import '../design/context_menu.dart';
 import '../design/grouped_form.dart';
-import '../design/ios_controls.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
+import '../library/folders_view.dart' show anchorOf;
 import '../library/library_routes.dart' show showTransientMessage;
 import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
@@ -57,6 +60,9 @@ class _TasteDashboardState extends State<TasteDashboard> {
   StreamSubscription<int>? _libraryChanges;
   TasteFeedState? _listened;
 
+  /// Showings are written a moment after scrolling settles, and at once when the app leaves.
+  late final AppLifecycleListener _lifecycle;
+
   TasteContext get _taste => widget.taste;
   TasteMode get _mode => widget.mode;
   bool get _isActiveMode => _taste.state.mode == (_mode == TasteMode.booru ? AppMode.booru : AppMode.manga);
@@ -74,6 +80,11 @@ class _TasteDashboardState extends State<TasteDashboard> {
     _taste.booru.store.addListener(_sourcesChanged);
     _taste.state.addListener(_stateChanged);
     _scroll.addListener(_onScroll);
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        if (state != AppLifecycleState.resumed) _feed.flushImpressions(_mode);
+      },
+    );
     if (_mode == TasteMode.comics) {
       _reloadBookmarks();
       _libraryChanges = _taste.controller.library.changes.listen((_) {
@@ -91,6 +102,7 @@ class _TasteDashboardState extends State<TasteDashboard> {
     _taste.state.removeListener(_stateChanged);
     _listened?.removeListener(_changed);
     _libraryChanges?.cancel();
+    _lifecycle.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -203,20 +215,36 @@ class _TasteDashboardState extends State<TasteDashboard> {
         !_sources.every((source) => control.preferences(source).sort == RecommendationSort.recommended)) {
       return const [];
     }
-    final defaults = ContentPreferences.defaults;
-    final key = 'taste.todayPicks.${_mode.name}';
-    final saved = defaults.string(key);
-    TodayPicksStored? stored;
-    try {
-      stored = saved == null ? null : TodayPicksStored.fromJson(jsonDecode(saved));
-    } on FormatException {
-      stored = null;
-    }
-    final chosen = TodayPicks.choose(items, stored: stored, today: TodayPicks.day(DateTime.now()));
-    // Remember the day's picks once; later builds read them back unchanged. Preferences hold text.
-    if (chosen.stored != stored) defaults.set(key, jsonEncode(chosen.stored.toJson()));
-    return chosen.picks;
+    // The day's picks are shared through the cloud: every device shows the same three.
+    return feed.todayPicks(items, _mode);
   }
+
+  /// All, then what the model knows best for the first source shown.
+  List<SmartLens> get _lenses {
+    final feed = _feed;
+    final learning = feed.learning;
+    if (learning == null || feed.starter) return const [];
+    final found = learning.lenses(_source, discovery: [...?feed.snapshot?.tags.where((tag) => tag.discovery)]);
+    if (found.isEmpty) return const [];
+    return [
+      SmartLens(focus: null, title: L10n.text('All'), icon: CupertinoIcons.square_grid_2x2),
+      for (final lens in found)
+        switch (lens.kind) {
+          'recent' => SmartLens(focus: lens.focus, title: lens.focus.why.label, icon: CupertinoIcons.flame),
+          'person' => SmartLens(focus: lens.focus, title: lens.focus.why.label, icon: CupertinoIcons.paintbrush),
+          'pair' => SmartLens(focus: lens.focus, title: lens.focus.why.label, icon: CupertinoIcons.link),
+          _ => SmartLens(focus: lens.focus, title: L10n.text('New artists'), icon: CupertinoIcons.compass),
+        },
+    ];
+  }
+
+  /// Shelves and, in a month's first week, the Recap sit between rows of the feed.
+  /// Lenses, picks, shelves and the Recap all start where the feed's first card does.
+  List<Widget> _inserts(TasteFeedState feed, double edge) => [
+    if (feed.focus == null && DateTime.now().day <= 7) RecapEntryCard(taste: _taste, mode: _mode),
+    for (final shelf in feed.visibleShelves())
+      if (shelf.items.isNotEmpty) SmartShelfView(taste: _taste, shelf: shelf, open: _open, toggle: _toggle, saved: _saved, feedback: _feedback, edge: edge),
+  ];
 
   void _openSettings() => Navigator.of(context).push(
     CupertinoPageRoute<void>(
@@ -245,22 +273,47 @@ class _TasteDashboardState extends State<TasteDashboard> {
       });
     }
     final width = media.size.width;
+    final accessibility = ArtworkGridGeometry.accessibilityText(MediaQuery.textScalerOf(context).scale(1));
     final geometry = ArtworkGridGeometry(
       width: width,
-      columns: ArtworkGridGeometry.columnsFor(chosen: _grid.columns, width: width),
+      columns: accessibility ? 1 : ArtworkGridGeometry.columnsFor(chosen: _grid.columns, width: width),
       minimum: ArtworkGridGeometry.artworkMinimum(width),
       removesPadding: _grid.removesPadding,
       maximumColumns: 12,
     );
+    final lenses = _lenses;
     Widget padded(Widget child, {double bottom = SmartSpacing.section}) => Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, bottom), child: child);
+    // A few rows, then a shelf (or the Recap), so the feed starts on the first screen.
+    final inserts = enabled && _sources.isNotEmpty ? _inserts(feed, geometry.margin) : const <Widget>[];
+    final rows = math.max(1, geometry.count * 3);
+    final chunks = [for (var start = 0; start < rest.length; start += rows) rest.sublist(start, math.min(rest.length, start + rows))];
+    Widget insert(int index, double vertical) => SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: vertical),
+        child: inserts[index] is SmartShelfView
+            ? inserts[index]
+            : Padding(
+                padding: EdgeInsets.symmetric(horizontal: geometry.margin),
+                child: inserts[index],
+              ),
+      ),
+    );
     final slivers = <Widget>[
       SliverToBoxAdapter(child: SizedBox(height: top + 16)),
+      // Lenses first: current interest, followed artists, tag pairs and new artists narrow the
+      // feed. Today's picks follow, then the feed with shelves slotted in.
+      if (_sources.isNotEmpty && enabled && (lenses.length > 1 || feed.focus != null))
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 20),
+            child: SmartLensBar(lenses: lenses, active: feed.focus, select: _setFocus, edge: geometry.margin),
+          ),
+        ),
       if (_sources.isNotEmpty && enabled && picks.isNotEmpty)
         SliverToBoxAdapter(
-          // The cards line up with the grid below; the heading keeps the page's 20 pt margin.
           child: Padding(
-            padding: EdgeInsets.fromLTRB(geometry.margin, 0, geometry.margin, SmartSpacing.section),
-            child: SmartPicksView(taste: _taste, items: picks, open: _open, toggle: _toggle, saved: _saved, feedback: _feedback, inset: 20 - geometry.margin),
+            padding: const EdgeInsets.only(bottom: SmartSpacing.section),
+            child: SmartPicksView(taste: _taste, items: picks, open: _open, toggle: _toggle, saved: _saved, feedback: _feedback, inset: geometry.margin - 20),
           ),
         ),
       // A reminder while tags are due again; nothing at all otherwise, so the tab stays as it is for people who do not study.
@@ -271,26 +324,6 @@ class _TasteDashboardState extends State<TasteDashboard> {
             child: StudyReviewCard(booru: _taste.booru),
           ),
         ),
-      if (enabled && feed.focus == null)
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(geometry.margin, 0, geometry.margin, SmartSpacing.section),
-            child: RecapEntryCard(taste: _taste, mode: _mode),
-          ),
-        ),
-      if (_sources.isNotEmpty && enabled) ...[
-        SliverToBoxAdapter(
-          child: padded(SmartSteering(taste: _taste, feed: feed, refresh: _refresh, focus: _setFocus)),
-        ),
-        for (final shelf in feed.visibleShelves())
-          if (shelf.items.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: SmartSpacing.section),
-                child: SmartShelfView(taste: _taste, shelf: shelf, open: _open, toggle: _toggle, saved: _saved, feedback: _feedback),
-              ),
-            ),
-      ],
       if (_sources.isEmpty)
         const SliverToBoxAdapter(child: BooruNoSelectionView())
       else if (!enabled)
@@ -316,25 +349,34 @@ class _TasteDashboardState extends State<TasteDashboard> {
           SliverToBoxAdapter(child: padded(_gettingStarted(context), bottom: SmartSpacing.heading)),
         if (rest.isNotEmpty || items.isNotEmpty || _sources.length > 1)
           SliverToBoxAdapter(child: padded(_feedHeader(context), bottom: SmartSpacing.heading - 8)),
-        if (feed.snapshot != null && rest.isNotEmpty)
-          ArtworkGridSliver(
-            itemCount: rest.length,
-            topMarginScale: 0.5,
-            preferences: _grid,
-            itemBuilder: (context, index, style) {
-              final item = rest[index];
-              return TasteRecommendationCard(
-                key: ValueKey(item.id),
-                taste: _taste,
-                item: item,
-                style: style,
-                open: () => _open(item),
-                toggle: () => _toggle(item),
-                isBookmarked: _bookmarks.contains(item.item.id),
-                feedback: _feedback,
-              );
-            },
-          ),
+        if (feed.snapshot != null && rest.isNotEmpty) ...[
+          for (final (chunkIndex, chunk) in chunks.indexed) ...[
+            ArtworkGridSliver(
+              itemCount: chunk.length,
+              topMarginScale: chunkIndex == 0 ? 0.5 : 0,
+              preferences: _grid,
+              itemBuilder: (context, index, style) {
+                final item = chunk[index];
+                // A card reaching the screen counts as a showing for the feed's memory.
+                if (_isActiveMode && _visible && (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed) {
+                  feed.noteShown(item, _mode);
+                }
+                return TasteRecommendationCard(
+                  key: ValueKey(item.id),
+                  taste: _taste,
+                  item: item,
+                  style: style,
+                  open: () => _open(item),
+                  toggle: () => _toggle(item),
+                  isBookmarked: _bookmarks.contains(item.item.id),
+                  feedback: _feedback,
+                );
+              },
+            ),
+            if (chunkIndex < inserts.length) insert(chunkIndex, 24),
+          ],
+          for (var index = chunks.length; index < inserts.length; index++) insert(index, 12),
+        ],
         SliverToBoxAdapter(child: padded(_footer(context, items), bottom: 0)),
       ],
       SliverToBoxAdapter(child: SizedBox(height: SmartSpacing.section + (widget.isRoot ? tabBarClearance(context) : media.padding.bottom))),
@@ -376,7 +418,7 @@ class _TasteDashboardState extends State<TasteDashboard> {
               onBack: widget.isRoot ? null : () => Navigator.of(context).pop(),
               trailing: ToolbarGroup(
                 children: [
-                  ToolbarIconButton(label: L10n.text('Settings'), icon: CupertinoIcons.slider_horizontal_3, onPressed: _openSettings),
+                  SmartAdjustMenu(taste: _taste, refresh: _refresh, openSettings: _openSettings),
                   // Last in every library's capsule: which websites this screen shows.
                   if (_mode == TasteMode.booru)
                     BooruServerMenuButton(store: _taste.booru.store, grouped: true)
@@ -681,8 +723,9 @@ Widget _bookmarkMark(BuildContext context) => Padding(
   child: Icon(CupertinoIcons.bookmark_fill, size: 13, color: SystemColors.yellow.resolveFrom(context)),
 );
 
-/// `SmartPicksView`: three equal cards, so no single choice has to carry the page.
-class SmartPicksView extends StatelessWidget {
+/// `SmartPicksView`: today's three picks as one large card at a time, each saying in a
+/// sentence why it is here.
+class SmartPicksView extends StatefulWidget {
   const SmartPicksView({
     super.key,
     required this.taste,
@@ -700,75 +743,228 @@ class SmartPicksView extends StatelessWidget {
   final bool Function(TasteRecommendation item) saved;
   final RecommendationFeedback feedback;
 
-  /// The heading's extra margin, since the cards line up with the grid below.
+  /// Lines the cards up with the grid below, which follows the grid settings.
   final double inset;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: EdgeInsets.symmetric(horizontal: inset.clamp(0, double.infinity)),
-        child: _ShelfHeading(
-          title: L10n.text("Today's picks"),
-          subtitle: L10n.text('One each from your usual taste, recent interests and something new.'),
-          wraps: true,
-        ),
-      ),
-      const SizedBox(height: SmartSpacing.heading),
-      Padding(
-        padding: EdgeInsets.zero,
-        child: Row(
-          children: [
-            for (final (index, item) in items.indexed) ...[
-              if (index > 0) const SizedBox(width: 8),
+  State<SmartPicksView> createState() => _SmartPicksViewState();
+}
+
+class _SmartPicksViewState extends State<SmartPicksView> {
+  String? _page;
+  ScrollController? _scroll;
+  double _stride = 0;
+
+  @override
+  void dispose() {
+    _scroll?.dispose();
+    super.dispose();
+  }
+
+  void _scrolled() {
+    final scroll = _scroll;
+    if (scroll == null || !scroll.hasClients || _stride <= 0 || widget.items.isEmpty) return;
+    final index = (scroll.offset / _stride).round().clamp(0, widget.items.length - 1);
+    final id = widget.items[index].id;
+    if (id != _page) setState(() => _page = id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = TegnalColors.label.resolveFrom(context);
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    final current = widget.items.any((item) => item.id == _page) ? _page : widget.items.firstOrNull?.id;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
               Expanded(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 190),
-                  child: Stack(
-                    children: [
-                      SmartHold(
-                        taste: taste,
-                        item: item,
-                        onTap: () => open(item),
-                        toggle: () => toggle(item),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: AspectRatio(
-                            aspectRatio: 0.74,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                SmartArtwork(taste: taste, item: item),
-                                if (saved(item)) Align(alignment: Alignment.topLeft, child: _bookmarkMark(context)),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        right: 0,
-                        top: 0,
-                        child: RecommendationMenu(item: item, feedback: feedback, compact: true),
-                      ),
-                    ],
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    L10n.text("Today's picks"),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TegnalType.style(20, weight: FontWeight.w700, color: label),
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
+              ExcludeSemantics(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (index, item) in widget.items.indexed) ...[
+                      if (index > 0) const SizedBox(width: 6),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(shape: BoxShape.circle, color: current == item.id ? label : secondary.withValues(alpha: 0.35)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ],
-          ],
+          ),
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            // Each card is the width less both margins and a peek of the next card.
+            final margin = 20.0 + math.max(0.0, widget.inset);
+            final cardWidth = math.max(1.0, constraints.maxWidth - 2 * math.max(0.0, widget.inset) - 40);
+            const spacing = 10.0;
+            final stride = cardWidth + spacing;
+            if (_stride != stride || _scroll == null) {
+              final previous = _scroll;
+              final page = widget.items.indexWhere((item) => item.id == current);
+              _stride = stride;
+              _scroll = ScrollController(initialScrollOffset: math.max(0, page).toDouble() * stride)..addListener(_scrolled);
+              if (previous != null) WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+            }
+            return SizedBox(
+              height: cardWidth / 1.45,
+              child: ListView.separated(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                physics: _PageSnapPhysics(stride: stride),
+                padding: EdgeInsets.symmetric(horizontal: margin),
+                itemCount: widget.items.length,
+                separatorBuilder: (_, _) => const SizedBox(width: spacing),
+                itemBuilder: (context, index) => SizedBox(width: cardWidth, child: _card(context, widget.items[index])),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _card(BuildContext context, TasteRecommendation item) {
+    final why = item.why;
+    const white = Color(0xFFFFFFFF);
+    return Stack(
+      children: [
+        // A hold can bookmark or carry the work.
+        SmartHold(
+          taste: widget.taste,
+          item: item,
+          onTap: () => widget.open(item),
+          toggle: () => widget.toggle(item),
+          child: Semantics(
+            button: true,
+            label: item.gallery?.title ?? why?.sentence ?? L10n.text('Open'),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  SmartArtwork(taste: widget.taste, item: item),
+                  if (why != null)
+                    Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ExcludeSemantics(
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x00000000), Color(0xB8000000)]),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(TastePresentation.icon(why.icon), size: 15, color: white),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      why.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TegnalType.style(15, weight: FontWeight.w700, color: white),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                why.sentence,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TegnalType.style(13, color: white),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (widget.saved(item))
+                    Align(
+                      alignment: Alignment.topLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Icon(CupertinoIcons.bookmark_fill, size: 16, color: SystemColors.yellow.resolveFrom(context)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          right: 0,
+          top: 0,
+          child: RecommendationMenu(item: item, feedback: widget.feedback),
+        ),
+      ],
+    );
+  }
+}
+
+/// `.scrollTargetBehavior(.viewAligned)`: a fling settles on the nearest card.
+class _PageSnapPhysics extends ScrollPhysics {
+  const _PageSnapPhysics({required this.stride, super.parent});
+  final double stride;
+
+  @override
+  _PageSnapPhysics applyTo(ScrollPhysics? ancestor) => _PageSnapPhysics(stride: stride, parent: buildParent(ancestor));
+
+  double _target(ScrollMetrics position, double velocity) {
+    final limit = toleranceFor(position).velocity;
+    var page = position.pixels / stride;
+    if (velocity < -limit) {
+      page -= 0.5;
+    } else if (velocity > limit) {
+      page += 0.5;
+    }
+    return (page.roundToDouble() * stride).clamp(position.minScrollExtent, position.maxScrollExtent);
+  }
+
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) {
+    if ((velocity <= 0 && position.pixels <= position.minScrollExtent) || (velocity >= 0 && position.pixels >= position.maxScrollExtent)) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    final target = _target(position, velocity);
+    if ((target - position.pixels).abs() < toleranceFor(position).distance) return null;
+    return ScrollSpringSimulation(spring, position.pixels, target, velocity, tolerance: toleranceFor(position));
+  }
+
+  @override
+  bool get allowImplicitScrolling => false;
 }
 
 class _ShelfHeading extends StatelessWidget {
-  const _ShelfHeading({required this.title, required this.subtitle, this.wraps = false});
+  const _ShelfHeading({required this.title, required this.subtitle});
   final String title;
   final String subtitle;
-  final bool wraps;
-
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -783,7 +979,7 @@ class _ShelfHeading extends StatelessWidget {
       ),
       Text(
         subtitle,
-        maxLines: wraps ? null : 2,
+        maxLines: 2,
         style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
       ),
     ],
@@ -800,9 +996,13 @@ class SmartShelfView extends StatelessWidget {
     required this.toggle,
     required this.saved,
     required this.feedback,
+    this.edge = 20,
   });
   final TasteContext taste;
   final TasteShelf shelf;
+
+  /// The feed grid's left margin, so the first card lines up with the cards below.
+  final double edge;
   final ValueChanged<TasteRecommendation> open;
   final ValueChanged<TasteRecommendation> toggle;
   final bool Function(TasteRecommendation item) saved;
@@ -821,7 +1021,7 @@ class SmartShelfView extends StatelessWidget {
         height: 176,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: EdgeInsets.symmetric(horizontal: edge),
           itemCount: shelf.items.length,
           separatorBuilder: (_, _) => const SizedBox(width: 8),
           itemBuilder: (context, index) {
@@ -861,57 +1061,120 @@ class SmartShelfView extends StatelessWidget {
   );
 }
 
-/// `SmartSteering`: how far the feed reaches, and the focus it is following.
-class SmartSteering extends StatelessWidget {
-  const SmartSteering({super.key, required this.taste, required this.feed, required this.refresh, required this.focus});
-  final TasteContext taste;
-  final TasteFeedState feed;
-  final VoidCallback refresh;
-  final ValueChanged<TasteFocus?> focus;
+/// `SmartLens`: one way to look at the feed: everything, current interest, an artist the
+/// person keeps saving, a pair of tags they keep together, or artists they have never met.
+class SmartLens {
+  const SmartLens({required this.focus, required this.title, required this.icon});
+  final TasteFocus? focus;
+  final String title;
+  final IconData icon;
+  String get id => focus == null ? 'all' : '${focus!.seed.id}\n${focus!.why.label}';
+}
+
+/// `SmartLensBar`: the lenses across the top of Smart. Choosing one narrows the feed; All
+/// returns to it.
+class SmartLensBar extends StatelessWidget {
+  const SmartLensBar({super.key, required this.lenses, required this.active, required this.select, this.edge = 20});
+  final List<SmartLens> lenses;
+  final TasteFocus? active;
+  final ValueChanged<TasteFocus?> select;
+
+  /// The feed grid's left margin, so the first chip lines up with the first card.
+  final double edge;
 
   @override
   Widget build(BuildContext context) {
-    final active = feed.focus;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TegnalSegmented<int>(
-          options: [(0, L10n.text('Familiar')), (1, L10n.text('Balanced')), (2, L10n.text('Adventurous'))],
-          selected: taste.controller.control.discoveryLevel ?? 1,
-          onSelected: (value) {
-            taste.controller.change((control) => control.discoveryLevel = value);
-            refresh();
-          },
+    final active = this.active;
+    return Semantics(
+      container: true,
+      label: L10n.text('Taste lenses'),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: edge),
+        child: Row(
+          children: [
+            // A focus that is not one of the lenses ("More like this") shows first, to clear.
+            if (active != null && !lenses.any((lens) => lens.focus == active)) ...[
+              _chip(context, title: active.why.label, icon: CupertinoIcons.xmark, selected: true, onTap: () => select(null)),
+              const SizedBox(width: 8),
+            ],
+            for (final (index, lens) in lenses.indexed) ...[
+              if (index > 0) const SizedBox(width: 8),
+              _chip(context, title: lens.title, icon: lens.icon, selected: lens.focus == active, onTap: () => select(lens.focus == active ? null : lens.focus)),
+            ],
+          ],
         ),
-        if (active != null) ...[
-          const SizedBox(height: 10),
-          GestureDetector(
-            onTap: () => focus(null),
-            child: Container(
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: ShapeDecoration(color: TastePresentation.accent(context), shape: const StadiumBorder()),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(CupertinoIcons.xmark, size: 14, color: Color(0xFFFFFFFF)),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      active.why.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TegnalType.style(15, weight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ],
+      ),
     );
   }
+
+  Widget _chip(BuildContext context, {required String title, required IconData icon, required bool selected, required VoidCallback onTap}) {
+    final foreground = selected ? const Color(0xFFFFFFFF) : TegnalColors.label.resolveFrom(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: title,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: ShapeDecoration(
+            color: selected ? TastePresentation.accent(context) : TegnalColors.secondaryLabel.resolveFrom(context).withValues(alpha: 0.14),
+            shape: const StadiumBorder(),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13, color: foreground),
+              const SizedBox(width: 5),
+              Text(
+                title,
+                maxLines: 1,
+                style: TegnalType.style(15, weight: FontWeight.w600, color: foreground),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `SmartAdjustMenu`: the discovery dial and the way to Settings, behind the toolbar's
+/// adjust button.
+class SmartAdjustMenu extends StatelessWidget {
+  const SmartAdjustMenu({super.key, required this.taste, required this.refresh, required this.openSettings});
+  final TasteContext taste;
+  final VoidCallback refresh;
+  final VoidCallback openSettings;
+
+  @override
+  Widget build(BuildContext context) => Builder(
+    builder: (buttonContext) => ToolbarIconButton(
+      label: L10n.text('Settings'),
+      icon: CupertinoIcons.slider_horizontal_3,
+      onPressed: () {
+        final level = taste.controller.control.discoveryLevel ?? 1;
+        void choose(int value) {
+          taste.controller.change((control) => control.discoveryLevel = value);
+          refresh();
+        }
+
+        showActionMenu(
+          buttonContext,
+          anchor: anchorOf(buttonContext),
+          actions: [
+            for (final (value, title) in [(0, L10n.text('Familiar')), (1, L10n.text('Balanced')), (2, L10n.text('Adventurous'))])
+              ContextMenuAction(title: title, checked: value == level, onSelected: () => choose(value)),
+            ContextMenuAction(title: L10n.text('Settings'), icon: CupertinoIcons.gear, startsSection: true, onSelected: openSettings),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 /// `SmartUndoBar`: Hidden, with Undo, for six seconds.

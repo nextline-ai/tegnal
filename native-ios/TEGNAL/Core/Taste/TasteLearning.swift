@@ -1,6 +1,10 @@
 import Foundation
 
-enum TasteSignal: String, Sendable { case dismissed, restored }
+enum TasteSignal: String, Sendable {
+    case dismissed, restored
+    /// Put in Up Next (the reading list). Older app versions read it as a plain open.
+    case queued
+}
 
 /// Why a work was chosen, in terms a person can check against their own activity.
 enum RecommendationWhy: Hashable, Sendable {
@@ -79,10 +83,24 @@ enum TodayPicks {
     /// Picks from the last week stay out of the following days while there is enough else.
     static let memory = 21
 
-    struct Stored: Codable, Equatable {
+    struct Stored: Codable, Equatable, Sendable {
         var day: String
         var ids: [String]
         var earlier: [String] = []
+        /// When the day's picks were first chosen; across devices the earliest choice wins.
+        var chosenAt: Double? = nil
+        /// Work key → the seed it came through, so another device can explain it the same way.
+        var reasons: [String: String]? = nil
+    }
+
+    /// The day's picks to follow: this device's, unless another device chose today earlier.
+    static func adopted(local: Stored?, remote: [Stored], today: String) -> Stored? {
+        let candidates = ([local].compactMap { $0 } + remote).filter { $0.day == today && !$0.ids.isEmpty }
+        guard let first = candidates.min(by: { ($0.chosenAt ?? .infinity, $0.ids.joined()) < ($1.chosenAt ?? .infinity, $1.ids.joined()) }) else { return local }
+        var value = first
+        // Keep this device's memory of earlier days so they keep stepping aside.
+        if let local { value.earlier = Array(Set(local.earlier).union(first.earlier)).sorted() }
+        return value
     }
 
     static func day(_ date: Date, calendar: Calendar = .current) -> String {
@@ -91,7 +109,7 @@ enum TodayPicks {
     }
 
     /// Chooses from the ranked [items] and returns what to remember for the rest of the day.
-    static func choose(from items: [TasteRecommendation], stored: Stored?, today: String, count: Int = 3) -> (picks: [TasteRecommendation], stored: Stored) {
+    static func choose(from items: [TasteRecommendation], stored: Stored?, today: String, count: Int = 3, now: Double = Date().timeIntervalSince1970) -> (picks: [TasteRecommendation], stored: Stored) {
         let earlier = stored.map { $0.day == today ? $0.earlier : Array(($0.earlier + $0.ids).suffix(memory)) } ?? []
         var kept: [TasteRecommendation] = []
         if let stored, stored.day == today {
@@ -102,7 +120,9 @@ enum TodayPicks {
         var pool = items.filter { !skipped.contains($0.id) }
         if pool.count < count * 2 { pool = items.filter { item in !kept.contains { $0.id == item.id } } }
         let picks = kept + TasteRecommendation.picks(from: ordered(pool, day: today), count: count - kept.count)
-        return (picks, Stored(day: today, ids: picks.map(\.id), earlier: earlier))
+        let chosenAt = stored.flatMap { $0.day == today ? $0.chosenAt : nil } ?? now
+        let reasons = Dictionary(uniqueKeysWithValues: picks.map { ($0.id, $0.reason.name) })
+        return (picks, Stored(day: today, ids: picks.map(\.id), earlier: earlier, chosenAt: chosenAt, reasons: reasons))
     }
 
     /// Relevance (the feed's order), freshness (newer numbers on the same source) and a small
@@ -211,6 +231,47 @@ enum TasteWeights {
     /// Credits that name nobody in particular.
     static let anonymous: Set<String> = ["anonymous", "unknown", "unknown_artist", "artist_request", "original"]
 
+    // Ideas taken from X's open recommender (2026-12-01): several actions predicted per
+    // candidate, the latest actions as their own input, shown-but-ignored fatigue and an
+    // author decay down to a floor. The numbers are judgement, not fitted.
+    /// Per-author action estimates lean on the mode's average as this many works.
+    static let actionPrior = 4.0
+    /// Each action's lift over the mode's average: saving, reading through (comics) or acting
+    /// on an image, and leaving a comic on its first page.
+    static let saveWeight = 1.2
+    static let readWeight = 0.8
+    static let bounceWeight = 1.0
+    /// A comic reading counts as read through when finished or this deep.
+    static let readThrough = 0.8
+    /// Current interest: the last positive actions, fading by half every three days.
+    static let sessionLength = 20
+    static let sessionHalfLife = 3.0
+    static let sessionWeight = 0.6
+    /// Works shown on screen stay out of the feed this many days; at most this many are kept.
+    static let shownDays = 7.0
+    static let shownLimit = 2000
+    /// How long a showing of an artist's work is remembered (half-life, days).
+    static let exposureHalfLife = 14.0
+    /// Fatigue: showings that cost nothing, showings forgiven per work opened, and the curve.
+    static let fatigueFree = 2.0
+    static let fatiguePerOpen = 3.0
+    static let fatigueScale = 4.0
+    static let fatigueWeight = 0.5
+    /// Feed order: each earlier pick by the same artist multiplies relevance by `authorDecay`,
+    /// never below `authorFloor`.
+    static let authorDecay = 0.6
+    static let authorFloor = 0.25
+    /// A discovery slot leans toward an artist the person has never met.
+    static let newAuthorBoost = 0.1
+    /// How much the saved library's tag match (the recommender before 2026-12) still counts.
+    /// Lowered on purpose so current interest and per-artist actions lead.
+    static let libraryMatch = 0.5
+    /// Putting a work in the reading list: interest, less than a save.
+    static let queueAdd = 0.4
+    /// Reading or saving a work after putting it in the reading list: a deliberate return,
+    /// added on top of the reading or save itself, once each.
+    static let queueReturn = 0.3
+
     /// A comic reading's worth: zero below two pages, then depth, pace and finishing.
     static func read(_ dwell: TasteDwell) -> Double {
         guard dwell.pages >= readPages else { return 0 }
@@ -287,6 +348,81 @@ struct TasteFacets: Sendable {
     }
 }
 
+/// What the Smart feed put on screen, kept in the mode's taste database on this device
+/// (never synced). Works shown stay out of the feed for a week; artists shown often and never
+/// opened slowly tire.
+struct TasteImpressions: Codable, Equatable, Sendable {
+    static let key = "impressions"
+    var epoch = ""
+    /// Work key → when it was last counted as shown.
+    var shown: [String: Double] = [:]
+    /// Author facet key → showings, decayed to `updated`.
+    var exposure: [String: Double] = [:]
+    var updated: Double = 0
+
+    private static func fade(_ seconds: Double) -> Double { pow(0.5, max(0, seconds) / 86400 / TasteWeights.exposureHalfLife) }
+
+    /// Counts a work once per `shownDays`, and each of its authors once with it.
+    /// Returns false when nothing changed.
+    @discardableResult
+    mutating func note(_ id: String, authors: [String], at now: Double) -> Bool {
+        let window = TasteWeights.shownDays * 86400
+        if let last = shown[id], now - last < window { return false }
+        let factor = Self.fade(now - updated)
+        exposure = exposure.compactMapValues { value in let next = value * factor; return next < 0.05 ? nil : next }
+        updated = now
+        for author in Set(authors) { exposure[author, default: 0] += 1 }
+        shown[id] = now
+        shown = shown.filter { now - $0.value < window }
+        if shown.count > TasteWeights.shownLimit {
+            let kept = shown.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(TasteWeights.shownLimit)
+            shown = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        }
+        return true
+    }
+    func recentlyShown(at now: Double) -> Set<String> {
+        Set(shown.filter { now - $0.value < TasteWeights.shownDays * 86400 }.keys)
+    }
+    func exposure(_ key: String, at now: Double) -> Double { (exposure[key] ?? 0) * Self.fade(now - updated) }
+
+    /// This device's showings joined with other devices' (each device uploads only its own, so
+    /// nothing is counted twice). Showings from another analysis epoch are left out.
+    static func merged(_ local: Self, _ others: [Self], at now: Double) -> Self {
+        var result = local
+        let own = fade(now - local.updated)
+        result.exposure = local.exposure.mapValues { $0 * own }
+        result.updated = now
+        for other in others where other.epoch == local.epoch {
+            for (key, at) in other.shown { result.shown[key] = max(result.shown[key] ?? 0, at) }
+            let factor = fade(now - other.updated)
+            for (key, value) in other.exposure { result.exposure[key, default: 0] += value * factor }
+        }
+        let window = TasteWeights.shownDays * 86400
+        result.shown = result.shown.filter { now - $0.value < window }
+        if result.shown.count > TasteWeights.shownLimit {
+            let kept = result.shown.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(TasteWeights.shownLimit)
+            result.shown = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        }
+        result.exposure = result.exposure.filter { $0.value >= 0.05 }
+        return result
+    }
+}
+
+/// One device's feed state in iCloud (`taste-feed-<device>.json`): what its Smart feeds
+/// showed and the day's picks, per mode. Other devices merge it; nobody edits another's file.
+struct TasteFeedFile: Codable, Equatable, Sendable {
+    var version = 1
+    var epoch: String
+    var device: String
+    var impressions: [String: TasteImpressions] = [:]
+    var picks: [String: TodayPicks.Stored] = [:]
+}
+
+/// Decayed counts of what happened to the works of one author (or, as `baseline`, all works).
+struct TasteActionCount: Sendable, Equatable {
+    var works = 0.0, saves = 0.0, reads = 0.0, bounces = 0.0
+}
+
 /// What the app has learned, rebuilt from history on every refresh. Nothing here
 /// is sent anywhere, and every number traces back to events the person can delete.
 struct TasteLearning: Sendable {
@@ -311,13 +447,23 @@ struct TasteLearning: Sendable {
     let level: Int
     private var peak = 1.0
     private var libraryCount = 0
+    /// What happened to each author's works (`TasteFacets` author keys) and to all works.
+    private(set) var actions: [String: TasteActionCount] = [:]
+    private(set) var baseline = TasteActionCount()
+    /// Tag key → current interest from the latest positive actions (0...1).
+    private(set) var session: [String: Double] = [:]
+    private var impressions: TasteImpressions
+    private let clock: Double
 
     var discoverySlots: Int { [1, 3, 5][level] }
 
-    init(index: RecapIndex, control: TasteControl, now: Date = Date()) {
+    init(index: RecapIndex, control: TasteControl, now: Date = Date(), impressions: TasteImpressions = .init()) {
         boosts = control.tasteBoosts ?? [:]
         level = min(2, max(0, control.discoveryLevel ?? 1))
         let clock = now.timeIntervalSince1970
+        self.clock = clock
+        // Showings from before a reset of the analysis are forgotten with it.
+        self.impressions = impressions.epoch == control.epoch ? impressions : .init()
         func decay(_ at: Double, _ halfLife: Double = Self.halfLife) -> Double { pow(0.5, max(0, clock - at) / 86400 / halfLife) }
         // First pass: who is known as an artist, and how common each tag is among the works met.
         var artists: [String: Set<String>] = [:], works: [String: Set<String>] = [:]
@@ -346,6 +492,10 @@ struct TasteLearning: Sendable {
         var savedCredit: [String: (amount: Double, recent: Bool)] = [:]
         var reads: [String: Int] = [:], engaged = Set<String>()
         var dismissals: [String: RecapIndex.Entry] = [:], bounces: [String: RecapIndex.Entry] = [:]
+        // Per work: its latest entry and whether it was read through; the latest positive actions.
+        var met: [String: RecapIndex.Entry] = [:], readThrough = Set<String>(), positives: [(entry: RecapIndex.Entry, amount: Double)] = []
+        // Reading-list adds, and the returns already counted (read, saved) per work.
+        var queuedAt: [String: Double] = [:], returned = Set<String>()
         func credit(_ entry: RecapIndex.Entry, _ amount: Double, saved: Bool) {
             for name in entry.tags {
                 let key = TasteControl.tagKey(source: entry.item.source, tag: name)
@@ -369,6 +519,10 @@ struct TasteLearning: Sendable {
             info.series.forEach { credited($0, .series) }
             info.characters.forEach { credited($0, .character) }
         }
+        func returning(_ entry: RecapIndex.Entry, _ kind: String) {
+            guard let at = queuedAt[entry.key], entry.at >= at, returned.insert(kind + entry.key).inserted else { return }
+            credit(entry, TasteWeights.queueReturn * decay(entry.at), saved: false)
+        }
         for entry in index.entries {
             let fade = decay(entry.at)
             switch entry.kind {
@@ -376,7 +530,9 @@ struct TasteLearning: Sendable {
                 let amount = (entry.context.preferenceAction ? 1 : 0.7) * fade
                 credit(entry, amount, saved: true)
                 savedCredit[entry.key] = (amount, clock - entry.at < 30 * 86400)
-                active[entry.key] = entry; engaged.insert(entry.key)
+                active[entry.key] = entry; engaged.insert(entry.key); met[entry.key] = entry
+                positives.append((entry, 1))
+                returning(entry, "save")
                 if clock - entry.at < 120 * 86400 {
                     let names = entry.tags.prefix(16)
                     for (offset, first) in names.enumerated() {
@@ -388,6 +544,7 @@ struct TasteLearning: Sendable {
                 let amount = 0.2 * max(fade, 0.25)
                 credit(entry, amount, saved: true); active[entry.key] = entry; engaged.insert(entry.key)
                 savedCredit[entry.key] = (amount, clock - entry.at < 30 * 86400)
+                if met[entry.key] == nil { met[entry.key] = entry }
             case .remove:
                 // Unsaving takes back exactly what the save gave.
                 if let earlier = savedCredit.removeValue(forKey: entry.key) {
@@ -405,8 +562,18 @@ struct TasteLearning: Sendable {
                     dismissed.insert(entry.key); dismissals[entry.key] = entry
                 } else if entry.signal == TasteSignal.restored.rawValue {
                     dismissed.remove(entry.key); dismissals[entry.key] = nil
-                } else {
+                } else if entry.signal == TasteSignal.queued.rawValue {
+                    // Interest before reading. It is already in the reading list, so it stays out of
+                    // recommendations like an opened work.
                     seen.insert(entry.key)
+                    if queuedAt[entry.key] == nil {
+                        credit(entry, TasteWeights.queueAdd * fade, saved: false)
+                        positives.append((entry, TasteWeights.queueAdd))
+                        if met[entry.key] == nil { met[entry.key] = entry }
+                    }
+                    queuedAt[entry.key] = queuedAt[entry.key] ?? entry.at
+                } else {
+                    seen.insert(entry.key); met[entry.key] = entry
                     guard let dwell = entry.dwell else { break }
                     if index.mode == .comics {
                         // Fewer than two pages was not a read. A first reading counts fully,
@@ -416,11 +583,13 @@ struct TasteLearning: Sendable {
                         let count = reads[entry.key, default: 0]; reads[entry.key] = count + 1
                         engaged.insert(entry.key)
                         let share = count == 0 ? 1 : count <= TasteWeights.rereads ? TasteWeights.reread : 0
-                        if share > 0 { credit(entry, value * share * fade, saved: false) }
+                        if share > 0 { credit(entry, value * share * fade, saved: false); positives.append((entry, share)); returning(entry, "read") }
+                        let depth = dwell.total.map { Double(dwell.pages) / Double(max(1, $0)) } ?? Double(dwell.pages) / 24
+                        if dwell.finished || depth >= TasteWeights.readThrough { readThrough.insert(entry.key) }
                     } else {
                         // Having viewed an image is not liking it: only what was done with it counts.
                         let value = TasteWeights.image(dwell)
-                        if value > 0 { credit(entry, value * fade, saved: false); engaged.insert(entry.key) }
+                        if value > 0 { credit(entry, value * fade, saved: false); engaged.insert(entry.key); readThrough.insert(entry.key); positives.append((entry, 1)) }
                     }
                 }
             default: break
@@ -448,6 +617,30 @@ struct TasteLearning: Sendable {
             for (role, name) in names { aversion[TasteFacets.key(source: entry.item.source, role: role, name: name), default: 0] += TasteWeights.bounce * fade / Double(names.count) }
         }
         self.aversion = aversion
+        // Several actions per author, not one affinity: of the works met, how many were saved,
+        // read through (or acted on) and left on the first page. Recency-weighted.
+        var actions: [String: TasteActionCount] = [:], baseline = TasteActionCount()
+        for (key, entry) in met.sorted(by: { $0.key < $1.key }) {
+            let fade = decay(entry.at)
+            let saved = active[key] != nil ? fade : 0, read = readThrough.contains(key) ? fade : 0
+            let bounced = bounces[key] != nil && !engaged.contains(key) ? fade : 0
+            baseline.works += fade; baseline.saves += saved; baseline.reads += read; baseline.bounces += bounced
+            let authors = facets(entry).keys(source: entry.item.source).authors
+            for author in authors {
+                var count = actions[author] ?? .init()
+                count.works += fade; count.saves += saved; count.reads += read; count.bounces += bounced
+                actions[author] = count
+            }
+        }
+        self.actions = actions; self.baseline = baseline
+        // Current interest: the latest positive actions, fading by half every few days, so
+        // one fresh save is full interest and last month's are none.
+        var session: [String: Double] = [:]
+        for (entry, amount) in positives.suffix(TasteWeights.sessionLength) {
+            let weight = amount * decay(entry.at, TasteWeights.sessionHalfLife)
+            for name in entry.tags { session[TasteControl.tagKey(source: entry.item.source, tag: name), default: 0] += weight }
+        }
+        self.session = session.mapValues { min(1, $0) }.filter { $0.value >= 0.05 }
         for (tag, authors) in votes {
             // The strongest artist behind a tag is set aside: one artist's works say nothing
             // about the tag itself. Each further artist adds a share.
@@ -500,7 +693,80 @@ struct TasteLearning: Sendable {
 
     func boost(_ key: String) -> Int { boosts[key] ?? 0 }
     func isMuted(_ tag: TasteTag) -> Bool { boost(tag.id) < 0 }
-    func seedWeight(_ tag: TasteTag) -> Double { (tags[tag.id]?.weight ?? 0) + Double(boost(tag.id)) * 2 * peak }
+    /// Current interest moves a tag up the seed order as far as a strong long-term favorite.
+    func seedWeight(_ tag: TasteTag) -> Double { (tags[tag.id]?.weight ?? 0) + sessionInterest(tag.id) * 2 * peak + Double(boost(tag.id)) * 2 * peak }
+    /// The tag of strongest current interest in a source, if any.
+    func currentTag(_ source: String) -> TasteTag? {
+        session.filter { $0.value >= 0.3 && boost($0.key) >= 0 }.compactMap { key, value -> (TasteLearnedTag, Double)? in
+            guard let learned = tags[key], learned.source == source, personOf[key] == nil else { return nil }
+            return (learned, value)
+        }.max { $0.1 == $1.1 ? $0.0.id > $1.0.id : $0.1 < $1.1 }.map { TasteTag(source: $0.0.source, name: $0.0.name, general: $0.0.saves) }
+    }
+
+    /// The same model seeing other feed showings (tests and previews).
+    func withImpressions(_ value: TasteImpressions, epoch: String = TasteControl().epoch) -> TasteLearning {
+        var copy = self; copy.impressions = value.epoch == epoch ? value : .init(); return copy
+    }
+    /// The rates of the mode as a whole: what an unknown artist is expected to get.
+    var baselineRates: (save: Double, read: Double, bounce: Double) {
+        guard baseline.works > 0 else { return (0, 0, 0) }
+        return (baseline.saves / baseline.works, baseline.reads / baseline.works, baseline.bounces / baseline.works)
+    }
+    /// Expected save, read-through and bounce rates for a work by these authors, each shrunk
+    /// toward the mode's rates (`actionPrior` works), from the author with the most evidence.
+    func actionRates(_ authors: [String]) -> (save: Double, read: Double, bounce: Double)? {
+        guard let count = authors.compactMap({ actions[$0] }).max(by: { $0.works < $1.works }), count.works > 0 else { return nil }
+        let base = baselineRates, prior = TasteWeights.actionPrior
+        func rate(_ value: Double, _ mean: Double) -> Double { (value + prior * mean) / (count.works + prior) }
+        return (rate(count.saves, base.save), rate(count.reads, base.read), rate(count.bounces, base.bounce))
+    }
+    /// The weighted sum of each action's lift over the mode's average; 0 for an unknown artist.
+    func actionLift(_ authors: [String]) -> Double {
+        guard let rates = actionRates(authors) else { return 0 }
+        let base = baselineRates
+        return TasteWeights.saveWeight * (rates.save - base.save) + TasteWeights.readWeight * (rates.read - base.read)
+            - TasteWeights.bounceWeight * (rates.bounce - base.bounce)
+    }
+    /// An artist shown again and again in the feed and never opened tires, up to `fatigueWeight`.
+    func fatigue(_ authors: [String]) -> Double {
+        authors.map { key -> Double in
+            let excess = impressions.exposure(key, at: clock) - TasteWeights.fatigueFree - TasteWeights.fatiguePerOpen * (actions[key]?.works ?? 0)
+            return excess > 0 ? TasteWeights.fatigueWeight * excess / (excess + TasteWeights.fatigueScale) : 0
+        }.max() ?? 0
+    }
+    /// Whether none of these authors has been met in this mode.
+    func isNewAuthor(_ authors: [String]) -> Bool { !authors.isEmpty && authors.allSatisfy { (actions[$0]?.works ?? 0) == 0 && (fondness[$0] ?? 0) <= 0 } }
+    /// Current interest in a tag; none for a tag the person turned down.
+    func sessionInterest(_ key: String) -> Double { boost(key) < 0 ? 0 : session[key] ?? 0 }
+
+    /// The artists a person keeps saving and has not turned down: the feed's "following".
+    func followedPeople(_ source: String) -> [TasteLearnedPerson] {
+        Array(people.filter { $0.source == source && $0.role == .artist && boost($0.key) >= 0 && !isAverse($0) }.prefix(6))
+    }
+    /// Retrieval from the people a person keeps saving: the feed's "following" source.
+    func followedSeeds(_ source: String) -> [TasteTag] {
+        followedPeople(source).map { TasteTag(source: $0.source, name: $0.query, general: $0.saves) }
+    }
+    /// The lenses Smart offers over its feed, strongest evidence first.
+    func lenses(_ source: String, discovery: [TasteTag]) -> [(focus: TasteFocus, kind: String)] {
+        var result: [(TasteFocus, String)] = []
+        if let current = currentTag(source) { result.append((.init(seed: current, why: .recent(current.name)), "recent")) }
+        for person in followedPeople(source).prefix(2) {
+            result.append((.init(seed: .init(source: source, name: person.query, general: person.saves), why: .person(person.name, person.role, person.saves)), "person"))
+        }
+        if let pair = pairSeeds(source).first, let found = pairs.first(where: { $0.first.name + " " + $0.second.name == pair.name }) {
+            result.append((.init(seed: pair, why: .pair(found.first.name, found.second.name)), "pair"))
+        }
+        if let reach = (fringe(source) + discovery.filter { $0.source == source }).first {
+            result.append((.init(seed: reach, why: .novel(reach.name)), "novel"))
+        }
+        return result
+    }
+    /// Retrieval from tags that keep appearing together: small clusters of a person's taste.
+    func pairSeeds(_ source: String) -> [TasteTag] {
+        pairs.filter { $0.first.source == source && boost($0.first.id) >= 0 && boost($0.second.id) >= 0 }.prefix(6)
+            .map { TasteTag(source: source, name: $0.first.name + " " + $0.second.name, general: $0.count) }
+    }
 
     /// Tags known but rarely saved: the near edge of a person's taste.
     func fringe(_ source: String) -> [TasteTag] {
@@ -581,11 +847,19 @@ struct TasteLearning: Sendable {
         let series = parts.series.map(dislike).max() ?? 0
         let character = parts.characters.map(dislike).max() ?? 0
         let spread = sqrt(Double(max(1, names.count)))
+        // Current interest, the author's action estimates and feed fatigue.
+        let current = names.reduce(0.0) { total, name in
+            let key = TasteControl.tagKey(source: source, tag: name)
+            return total + sessionInterest(key) * informativeness(key)
+        }
+        let lift = actionLift(parts.authors), tired = fatigue(parts.authors)
+        result.freshAuthor = isNewAuthor(parts.authors)
         let novelty = names.isEmpty ? 0 : 1 - Double(known) / Double(names.count)
         result.novel = !names.isEmpty && novelty >= 0.6
         let reach = (Double(level) - 1) * 0.3 * novelty
-        result.score = candidate.score + 0.6 * affinity / peak / spread + (credited == nil ? 0 : 0.2) + explicit - 0.5 * penalty / spread
+        result.score = TasteWeights.libraryMatch * candidate.score + 0.6 * affinity / peak / spread + (credited == nil ? 0 : 0.2) + explicit - 0.5 * penalty / spread
             - 1.0 * author - 0.3 * series - 0.1 * character + reach
+            + TasteWeights.sessionWeight * current / spread + lift - tired
         if let credited { factors.append(.init(kind: .person, name: credited.name, key: credited.key, strength: min(1, credited.weight / peak))) }
         result.factors = Array(factors.sorted { $0.strength == $1.strength ? $0.id < $1.id : $0.strength > $1.strength }.prefix(6))
         result.why = override ?? explanation(for: candidate, credited: credited, novel: result.novel)
@@ -595,6 +869,9 @@ struct TasteLearning: Sendable {
     private func explanation(for candidate: TasteRecommendation, credited: TasteLearnedPerson?, novel: Bool) -> RecommendationWhy {
         let seed = candidate.reason
         if seed.name.isEmpty { return .popular }
+        // Found through an artist the person keeps saving, or a pair of tags they keep together.
+        if let credited, seed.id == credited.key { return .person(credited.name, credited.role, credited.saves) }
+        if let pair = pairs.first(where: { $0.first.source == seed.source && $0.first.name + " " + $0.second.name == seed.name }) { return .pair(pair.first.name, pair.second.name) }
         if let credited, credited.saves >= 3 { return .person(credited.name, credited.role, credited.saves) }
         if seed.discovery { return .hidden(seed.name) }
         if novel { return .novel(seed.name) }

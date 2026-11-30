@@ -89,11 +89,13 @@ class _TasteSettingsViewState extends State<TasteSettingsView> {
   void initState() {
     super.initState();
     _taste.controller.addListener(_changed);
+    _taste.controller.cloud.addListener(_changed);
   }
 
   @override
   void dispose() {
     _taste.controller.removeListener(_changed);
+    _taste.controller.cloud.removeListener(_changed);
     super.dispose();
   }
 
@@ -147,6 +149,7 @@ class _TasteSettingsViewState extends State<TasteSettingsView> {
   @override
   Widget build(BuildContext context) {
     final control = _taste.controller.control;
+    final cloud = _taste.controller.cloud;
     final row = FormColors.listRow.resolveFrom(context);
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     final feed = _mode == TasteMode.booru ? _taste.controller.feed(_mode, sources: _sources) : _taste.controller.feed(_mode);
@@ -218,14 +221,28 @@ class _TasteSettingsViewState extends State<TasteSettingsView> {
         settingsSectionGap,
         section(
           children: [
-            // Analysis sync rides on the library's Google Drive sync, which is not offered yet.
-            SettingsToggleRow(title: L10n.text('Google Drive Sync'), value: false, onChanged: null),
-            FormRow(
-              child: Text(
-                L10n.text('Google Drive backup is coming soon. For now, back up manually to a local file in Library Management.'),
-                style: TegnalType.style(13, color: secondary),
+            // Analysis sync rides on the library's Google Drive sync, as on iOS it rides on iCloud Sync.
+            if (cloud.isAvailable) ...[
+              SettingsToggleRow(
+                title: L10n.text('Sync analysis with Google Drive'),
+                help: L10n.text(
+                  'Shares your taste analysis with your other devices through Google Drive. Google Drive Sync must also be on; other devices update when they next sync.',
+                ),
+                value: control.cloudEnabled,
+                onChanged: (enabled) => _taste.controller.change((control) => control.cloudEnabled = enabled),
               ),
-            ),
+              FormRow(child: Text(cloud.status, style: TegnalType.style(13, color: secondary))),
+              if (!(cloud.folder?.enabled ?? true))
+                FormRow(child: Text(L10n.text('Google Drive sync is off. Changes cannot reach your other devices until it is enabled.'))),
+            ] else ...[
+              SettingsToggleRow(title: L10n.text('Google Drive Sync'), value: false, onChanged: null),
+              FormRow(
+                child: Text(
+                  L10n.text('Google Drive backup is coming soon. For now, back up manually to a local file in Library Management.'),
+                  style: TegnalType.style(13, color: secondary),
+                ),
+              ),
+            ],
             FormRow(
               onTap: () => setState(() => _storageDetails = !_storageDetails),
               child: Row(

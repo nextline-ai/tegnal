@@ -399,6 +399,187 @@ final class TasteLearningTests: XCTestCase {
         XCTAssertFalse(feed.results.items.isEmpty)
         XCTAssertTrue(feed.results.items.allSatisfy { $0.why == .popular })
     }
+    // MARK: Ideas from X's recommender (2026-12-01)
+
+    func testEachAuthorGetsSaveReadAndBounceEstimatesAgainstTheModeAverage() throws {
+        var events: [TasteEvent] = []
+        for id in Int64(1)...3 {
+            let whole = TasteDwell(seconds: 300, pages: 20, finished: true, total: 20)
+            events.append(by("mira", event(.open, id, tags: ["rain"], days: 2, dwell: whole)))
+            events.append(by("mira", event(.save, id, tags: ["rain"], days: 2)))
+        }
+        for id in Int64(4)...6 { events.append(by("sora", event(.open, id, tags: ["rain"], days: 2, dwell: TasteDwell(seconds: 5, pages: 1)))) }
+        let model = learning(events, mode: .comics)
+        let mira = [TasteFacets.key(source: source, role: "artist", name: "mira")], sora = [TasteFacets.key(source: source, role: "artist", name: "sora")]
+        let base = model.baselineRates
+        XCTAssertEqual(base.save, 0.5, accuracy: 0.0001); XCTAssertEqual(base.read, 0.5, accuracy: 0.0001); XCTAssertEqual(base.bounce, 0.5, accuracy: 0.0001)
+        let rates = try XCTUnwrap(model.actionRates(mira))
+        let fade: Double = pow(0.5, 2.0 / 45.0)
+        let expected: Double = (3 * fade + 4 * 0.5) / (3 * fade + 4)
+        XCTAssertEqual(rates.save, expected, accuracy: 0.0001, "three saved works, shrunk toward the average by four works")
+        XCTAssertGreaterThan(model.actionLift(mira), 0.2)
+        XCTAssertLessThan(model.actionLift(sora), -0.2)
+        XCTAssertEqual(model.actionLift([TasteFacets.key(source: source, role: "artist", name: "kai")]), 0, "an artist never met is expected to do as well as average")
+        let first = model.personalize(credited(10, tags: ["rain"], artist: "mira")).score, second = model.personalize(credited(11, tags: ["rain"], artist: "sora")).score
+        XCTAssertGreaterThan(first - second, 0.4)
+    }
+    func testCurrentInterestFollowsTheLatestActions() {
+        let old = (1...10).map { event(.save, Int64($0), tags: ["sea"], days: 60) }
+        let recent = (11...12).map { event(.save, Int64($0), tags: ["forest"], days: 0.5) }
+        let model = learning(old + recent)
+        let forest = TasteTag(source: source, name: "forest"), sea = TasteTag(source: source, name: "sea")
+        XCTAssertEqual(model.sessionInterest(forest.id), 1, accuracy: 0.0001)
+        XCTAssertLessThan(model.sessionInterest(sea.id), 0.05)
+        XCTAssertGreaterThan(weight(model, "sea"), weight(model, "forest"), "long-term taste still favors the sea")
+        XCTAssertGreaterThan(model.seedWeight(forest), model.seedWeight(sea), "but today's interest leads retrieval")
+        XCTAssertGreaterThan(model.personalize(candidate(20, tags: ["forest"])).score, learning(old + recent.map { var copy = $0; copy.at -= 20 * 86400; return copy }).personalize(candidate(20, tags: ["forest"])).score)
+    }
+    func testOnlyTheLastTwentyPositiveActionsMakeCurrentInterest() {
+        let earlier = (1...5).map { event(.save, Int64($0), tags: ["sea"], days: 0.2) }
+        let later = (6...25).map { event(.save, Int64($0), tags: ["forest"], days: 0.1) }
+        XCTAssertEqual(learning(earlier + later).sessionInterest(TasteControl.tagKey(source: source, tag: "sea")), 0)
+    }
+    func testArtistsShownOftenAndNeverOpenedTire() {
+        let model = { (impressions: TasteImpressions) in self.learning([self.event(.save, 1, tags: ["rain"])]).withImpressions(impressions) }
+        let key = TasteFacets.key(source: source, role: "artist", name: "mira")
+        var shown = TasteImpressions(epoch: TasteControl().epoch)
+        for id in 0..<2 { shown.note("w\(id)", authors: [key], at: now.timeIntervalSince1970) }
+        let item = credited(10, tags: ["rain"], artist: "mira")
+        let fresh = model(.init()).personalize(item).score
+        XCTAssertEqual(model(shown).personalize(item).score, fresh, accuracy: 0.0001, "a few showings cost nothing")
+        for id in 2..<15 { shown.note("w\(id)", authors: [key], at: now.timeIntervalSince1970) }
+        XCTAssertEqual(model(shown).fatigue([key]), 0.5 * 13 / 17, accuracy: 0.0001)
+        XCTAssertLessThan(model(shown).personalize(item).score, fresh - 0.2)
+        var other = shown; other.epoch = "older"
+        XCTAssertEqual(model(other).personalize(item).score, fresh, accuracy: 0.0001, "showings from before a reset are forgotten")
+        let opened = learning((1...3).map { by("mira", event(.open, Int64(30 + $0), tags: ["rain"], dwell: .init(seconds: 200, pages: 20, total: 20))) }).withImpressions(shown)
+        XCTAssertLessThan(opened.fatigue([key]), model(shown).fatigue([key]), "opening an artist's works forgives their showings")
+    }
+    func testShownWorksCountOnceAWeekAndThenReturn() {
+        var shown = TasteImpressions()
+        let start = now.timeIntervalSince1970
+        XCTAssertTrue(shown.note("a", authors: ["x"], at: start))
+        XCTAssertFalse(shown.note("a", authors: ["x"], at: start + 3 * 86400))
+        XCTAssertEqual(shown.recentlyShown(at: start + 3 * 86400), ["a"])
+        XCTAssertEqual(shown.exposure("x", at: start + 14 * 86400), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(shown.recentlyShown(at: start + 8 * 86400), [])
+        XCTAssertTrue(shown.note("a", authors: ["x"], at: start + 8 * 86400))
+        for id in 0..<(TasteWeights.shownLimit + 5) { shown.note("n\(id)", authors: [], at: start + 9 * 86400 + Double(id)) }
+        XCTAssertEqual(shown.shown.count, TasteWeights.shownLimit)
+        XCTAssertNil(shown.shown["n0"], "the oldest showings go first")
+    }
+    func testOneArtistFadesDownToAFloorButNeverDisappears() {
+        let deck = (1...10).map { credited(Int64($0), tags: ["t\($0)"], artist: "mira", score: 1) } + (11...20).map { credited(Int64($0), tags: ["t\($0)"], artist: "sora", score: 0.45) }
+        let top = RecommendationService.mix(deck, limit: 10, discoverySlots: 0).map { $0.item.credits?.first }
+        XCTAssertEqual(top.prefix(2).filter { $0 == "artist:mira" }.count, 2, "a strong favorite still leads")
+        XCTAssertGreaterThan(top.filter { $0 == "artist:sora" }.count, 0)
+        XCTAssertGreaterThan(top.filter { $0 == "artist:mira" }.count, 5, "the floor keeps a much better match ahead")
+        let single = (1...6).map { credited(Int64($0), tags: ["t\($0)"], artist: "mira", score: Double($0)) }
+        XCTAssertEqual(RecommendationService.mix(single, limit: 6, discoverySlots: 0).map(\.item.id), [6, 5, 4, 3, 2, 1], "one artist alone keeps its order")
+    }
+    func testDiscoverySlotsLeanTowardArtistsNeverMet() {
+        let model = learning([by("mira", event(.save, 1, tags: ["rain"]))])
+        var known = model.personalize(credited(10, tags: ["rain"], artist: "mira", score: 1)), unknown = model.personalize(credited(11, tags: ["rain"], artist: "kai", score: 0.95))
+        XCTAssertFalse(known.freshAuthor); XCTAssertTrue(unknown.freshAuthor)
+        known.score = 1; unknown.score = 0.95; known.novel = true; unknown.novel = true
+        XCTAssertEqual(RecommendationService.mix([known, unknown], limit: 1, discoverySlots: 10).first?.item.id, 11)
+        XCTAssertEqual(RecommendationService.mix([known, unknown], limit: 1, discoverySlots: 0).first?.item.id, 10, "outside discovery slots relevance decides")
+    }
+    @MainActor func testFollowedArtistsAndTagPairsTakeTurnsInRetrieval() async throws {
+        let env = AppEnvironment.preview(), server = BooruServer.presets[0]
+        try env.booru.saveServer(server); try env.booru.select(server)
+        let address = server.canonicalAddress
+        let library = Dictionary(uniqueKeysWithValues: (1...4).map { (address + "#\($0)", RecapWorkInfo(artists: ["mira"])) })
+        let events = (1...4).map { id -> TasteEvent in var value = event(.save, Int64(id), tags: ["rain", "umbrella"]); value.item.source = address; return value }
+        let model = TasteLearning(index: RecapIndex(events: events, control: .init(), mode: .booru, library: library), control: .init(), now: now)
+        XCTAssertEqual(model.followedSeeds(address).map(\.name), ["mira"])
+        let snapshot = TasteSnapshot(tags: ["rain", "umbrella", "lake"].map { TasteTag(source: address, name: $0, general: 4) }, saves: 4, opens: 0, searches: 0, activity: [:], digest: "x", period: nil)
+        let plain = TasteLearning(index: RecapIndex(events: events, control: .init(), mode: .booru, library: [:]), control: .init(), now: now)
+        func queries(_ learning: TasteLearning) async throws -> [String] {
+            let source = PairTasteSource()
+            _ = try await RecommendationService.load(mode: .booru, snapshot: snapshot, report: nil, env: env, language: "all", booruSource: source, learning: learning)
+            return await source.queries
+        }
+        let before = try await queries(plain), after = try await queries(model)
+        XCTAssertTrue(after.contains("mira"), "an artist the person keeps saving is searched")
+        XCTAssertFalse(before.contains("mira"))
+        XCTAssertEqual(after.count, before.count, "the same number of requests as before")
+        XCTAssertEqual(after.first, before.first, "the tag of current interest leads in both")
+    }
+    func testShowingsFromOtherDevicesJoinWithoutCountingTwice() {
+        let start = now.timeIntervalSince1970
+        var phone = TasteImpressions(epoch: "e"), pad = TasteImpressions(epoch: "e"), stale = TasteImpressions(epoch: "old")
+        phone.note("a", authors: ["x"], at: start)
+        pad.note("b", authors: ["x"], at: start - 14 * 86400)
+        stale.note("c", authors: ["x"], at: start)
+        let merged = TasteImpressions.merged(phone, [pad, stale], at: start)
+        XCTAssertEqual(merged.recentlyShown(at: start), ["a"], "older than a week on the other device, and another epoch, stay out")
+        XCTAssertEqual(merged.exposure("x", at: start), 1.5, accuracy: 0.0001)
+        XCTAssertEqual(phone.exposure("x", at: start), 1, "this device's own record is unchanged, so its upload never carries others' showings")
+    }
+    func testTheDeviceThatChoseFirstTodayDecidesThePicks() {
+        let mine = TodayPicks.Stored(day: "2026-12-01", ids: ["s#1", "s#2", "s#3"], earlier: ["s#9"], chosenAt: 200)
+        let theirs = TodayPicks.Stored(day: "2026-12-01", ids: ["s#4", "s#5", "s#6"], earlier: ["s#8"], chosenAt: 100)
+        let yesterday = TodayPicks.Stored(day: "2026-11-30", ids: ["s#7"], chosenAt: 50)
+        let adopted = TodayPicks.adopted(local: mine, remote: [theirs, yesterday], today: "2026-12-01")
+        XCTAssertEqual(adopted?.ids, theirs.ids)
+        XCTAssertEqual(adopted?.earlier, ["s#8", "s#9"])
+        XCTAssertEqual(TodayPicks.adopted(local: mine, remote: [yesterday], today: "2026-12-01")?.ids, mine.ids)
+        let items = (4...12).map { candidate(Int64($0), tags: ["t\($0)"]) }
+        let keyed = TodayPicks.Stored(day: "2026-12-01", ids: items.prefix(3).map(\.id), chosenAt: 100)
+        let chosen = TodayPicks.choose(from: items, stored: keyed, today: "2026-12-01", now: 500)
+        XCTAssertEqual(chosen.picks.map(\.id), keyed.ids)
+        XCTAssertEqual(chosen.stored.chosenAt, 100, "following another device keeps its time, so it keeps winning")
+        let fresh = TodayPicks.choose(from: items, stored: nil, today: "2026-12-01", now: 500)
+        XCTAssertEqual(fresh.stored.chosenAt, 500)
+        XCTAssertEqual(fresh.stored.reasons?.count, 3)
+    }
+    func testOldStoredPicksStillDecode() throws {
+        let old = try JSONDecoder().decode(TodayPicks.Stored.self, from: Data(#"{"day":"2026-11-25","ids":["a"],"earlier":[]}"#.utf8))
+        XCTAssertNil(old.chosenAt); XCTAssertNil(old.reasons)
+    }
+    func testLensesOfferCurrentInterestArtistsAndNewArtists() {
+        let library = Dictionary(uniqueKeysWithValues: (1...3).map { (source + "#\($0)", RecapWorkInfo(artists: ["mira"])) })
+        let model = learning((1...3).map { event(.save, Int64($0), tags: ["forest"], days: 0.5) }, library: library)
+        let lenses = model.lenses(source, discovery: [TasteTag(source: source, name: "lake", hidden: 5, sessions: ["a", "b", "c"])])
+        XCTAssertEqual(lenses.map(\.kind), ["recent", "person", "novel"])
+        XCTAssertEqual(lenses[0].focus.why, .recent("forest"))
+        XCTAssertEqual(lenses[1].focus.seed.name, "mira")
+        var fresh = candidate(1, tags: ["a"]); fresh.freshAuthor = true
+        let known = candidate(2, tags: ["a"])
+        let novel = TasteFocus(seed: .init(source: source, name: "lake"), why: .novel("lake"))
+        XCTAssertEqual(TasteFeedState.narrowed([fresh, known], focus: novel).map(\.item.id), [1])
+        XCTAssertEqual(TasteFeedState.narrowed([known], focus: novel).map(\.item.id), [2], "never an empty feed")
+        XCTAssertEqual(TasteFeedState.narrowed([fresh, known], focus: nil).count, 2)
+    }
+    func testCurrentInterestTakesTheFirstRetrievalSlot() {
+        let old = (1...8).map { event(.save, Int64($0), tags: ["sea"], days: 50) }
+        let model = learning(old + [event(.save, 20, tags: ["forest"], days: 0.2)])
+        XCTAssertEqual(model.currentTag(source)?.name, "forest")
+        XCTAssertNil(learning(old).currentTag(source), "nothing lately, no current interest")
+    }
+    func testLibraryMatchCountsHalfNow() {
+        let model = learning([])
+        XCTAssertEqual(model.personalize(candidate(1, tags: ["a"], score: 1)).score - model.personalize(candidate(1, tags: ["a"], score: 0)).score, TasteWeights.libraryMatch, accuracy: 0.0001)
+    }
+    func testReadingListAddsCountAndLaterReadsOrSavesCountMore() {
+        let fade = pow(0.5, 1 / 45.0)
+        let queued = event(.open, 1, tags: ["rain"], days: 1, signal: .queued)
+        let model = learning([queued], mode: .comics)
+        XCTAssertEqual(weight(model, "rain"), TasteWeights.queueAdd * fade, accuracy: 0.0001)
+        XCTAssertTrue(model.seen.contains(queued.item.key), "already in the reading list, so not recommended again")
+        let whole = TasteDwell(seconds: 300, pages: 20, finished: true, total: 20)
+        let read = event(.open, 1, tags: ["rain"], days: 1, dwell: whole)
+        let plainRead = weight(learning([read], mode: .comics), "rain")
+        let afterQueue = weight(learning([queued, read], mode: .comics), "rain")
+        XCTAssertEqual(afterQueue - plainRead, (TasteWeights.queueAdd + TasteWeights.queueReturn) * fade, accuracy: 0.0001, "reading a queued work adds the return on top")
+        let saved = event(.save, 1, tags: ["rain"], days: 1)
+        let both = weight(learning([queued, read, saved, event(.open, 1, tags: ["rain"], days: 1, signal: .queued)], mode: .comics), "rain")
+        let noQueue = weight(learning([read, saved], mode: .comics), "rain")
+        XCTAssertEqual(both - noQueue, (TasteWeights.queueAdd + 2 * TasteWeights.queueReturn) * fade, accuracy: 0.0001, "one return for reading, one for saving, and a second add counts nothing")
+        let earlierRead = event(.open, 1, tags: ["rain"], days: 3, dwell: whole)
+        XCTAssertEqual(weight(learning([earlierRead, queued], mode: .comics), "rain") - weight(learning([earlierRead], mode: .comics), "rain"), TasteWeights.queueAdd * fade, accuracy: 0.0001, "a read before the add is no return")
+    }
     @MainActor func testDismissRemovesAtOnceAndUndoRestoresTheSamePlace() async throws {
         let env = AppEnvironment.preview(), server = BooruServer.presets[0]
         try env.booru.saveServer(server); try env.booru.select(server)

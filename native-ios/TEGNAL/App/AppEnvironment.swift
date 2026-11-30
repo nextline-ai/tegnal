@@ -520,6 +520,14 @@ public final class AppEnvironment: @unchecked Sendable {
     @MainActor var readingQueue: ReadingQueue {
         if let readingQueueStorage { return readingQueueStorage }
         let queue = ReadingQueue(defaults: browserPreferences)
+        // Putting a comic in Up Next is interest in it; reading or saving it later counts more.
+        queue.onAdd = { [weak self] added in
+            guard let self else { return }
+            let gallery = MangaContentSource.shared.cachedGallery(added.id)
+            let artists = gallery?.artists ?? added.artists.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let item = TasteItem(source: MangaUrls.source, id: added.id, tags: gallery?.tags ?? [], credits: TasteItem.credits(artists: artists))
+            try? self.taste.store(.comics).record(signal: .queued, item: item)
+        }
         readingQueueStorage = queue
         return queue
     }

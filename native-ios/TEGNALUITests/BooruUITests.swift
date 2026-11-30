@@ -149,6 +149,7 @@ final class BooruUITests: XCTestCase {
     }
     private func openEvidence(_ app: XCUIApplication) {
         element(app, "taste.settings").tap()
+        element(app, "taste.settings.open").tap()
         element(app, "taste.tuner").tap()
         reveal(app, "taste.evidence").tap()
     }
@@ -340,7 +341,7 @@ final class BooruUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Smart")).firstMatch.tap()
         let first = firstTasteCard(app)
         XCTAssertTrue(first.waitForExistence(timeout: 30))
-        XCTAssertTrue(element(app, "taste.discovery").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "taste.lenses").waitForExistence(timeout: 5))
         capture(app, "Smart front page")
         let id = String(first.identifier.dropFirst("taste.work.".count))
 
@@ -366,6 +367,7 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(element(app, "taste.focus.clear").waitForNonExistence(timeout: 10))
 
         element(app, "taste.settings").tap()
+        element(app, "taste.settings.open").tap()
         element(app, "taste.tuner").tap()
         XCTAssertTrue(element(app, "taste.tuner.view").waitForExistence(timeout: 5))
         capture(app, "Taste tuner")
