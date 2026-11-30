@@ -29,6 +29,16 @@ import 'package:tegnal/core/taste/taste_models.dart';
 import 'package:tegnal/presentation/content/reader_models.dart';
 
 void main() {
+  test('continuous pages without a size take the nearest known shape and their image wins once shown', () {
+    GalleryPage page(int index, int width, int height) => GalleryPage(hash: '$index', name: '$index.jpg', width: width, height: height, hasAVIF: false);
+    // The site sized the first two pages only, as with a work longer than its first preview page.
+    final pages = [page(0, 0, 0), page(1, 100, 150), page(2, 100, 140), page(3, 0, 0), page(4, 0, 0)];
+    expect(ReaderPageShape.ratios(pages), [1.5, 1.5, 1.4, 1.4, 1.4]);
+    expect(ReaderPageShape.ratios(pages, measured: {3: 2, 1: 1.25}), [1.25, 1.25, 1.4, 2, 2]);
+    expect(ReaderPageShape.ratios([page(0, 0, 0)]), [ReaderPageShape.fallback]);
+    expect(ReaderPageShape.ratio(Size.zero), isNull);
+  });
+
   test('automatic pages per view shows two pages when the viewer is wider than tall', () {
     final paged = ReaderMode.horizontal.rawValue;
     expect(ReaderLayout.automatic, 0);
