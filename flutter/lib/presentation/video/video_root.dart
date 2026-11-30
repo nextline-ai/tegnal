@@ -10,6 +10,8 @@ import '../../core/video/video_playback.dart';
 import '../../core/video/video_store.dart';
 import '../../core/video/video_thumbnail_cache.dart';
 import '../booru/booru_settings_views.dart';
+import '../chat/chat_area_views.dart';
+import '../chat/chat_views.dart';
 import '../content/reading_queue_views.dart' show ReadingQueueDropPanel, ReadingQueuePlayButton, readingQueueBarHeight;
 import '../design/app_sheet.dart';
 import '../design/glass.dart';
@@ -32,15 +34,19 @@ import 'video_player_view.dart';
 import 'video_sites_view.dart';
 import '../design/symbols.dart';
 import 'video_tags_view.dart';
+import '../taste/recap/recap_home_view.dart';
+import '../taste/taste_context.dart';
+import '../../core/taste/taste_models.dart';
 
 /// Video mode: the tabs every library has, with the player over them (`VideoRootView`).
 class VideoRootPages {
-  VideoRootPages({required this.state, required this.settings, required this.safeMode, required this.content, this.booru, this.importLinks}) {
+  VideoRootPages({required this.state, required this.settings, required this.safeMode, required this.content, this.booru, this.importLinks, this.taste}) {
     final router = VideoRouter.shared;
     router.state = state;
     router.feedBuilder = (title, request) => VideoFeedView(title: title, request: request, isActive: () => _active);
     router.showQueue = _showQueue;
-    router.connect = (context) => (WebsiteConnect.open ?? (context) => showWebsiteConnectionEditor(context, content: content, state: state, booru: booru))(context);
+    router.connect = (context) =>
+        (WebsiteConnect.open ?? (context) => showWebsiteConnectionEditor(context, content: content, state: state, booru: booru))(context);
     VideoCategoriesRoute.builder = () => const VideoCategoriesView();
     VideoPreviewer.shared.headers = _playback.source.playbackHeaders;
     VideoDownloads.shared.source = _playback.source;
@@ -76,6 +82,9 @@ class VideoRootPages {
   final ContentEnvironment content;
   final BooruStore? booru;
   final Widget Function()? importLinks;
+
+  /// What recaps read and open; video mode's recap is built from its own library.
+  final TasteContext? taste;
   late final AppLifecycleListener _lifecycle;
   bool _foreground = true;
   AppMode _mode = AppMode.manga;
@@ -132,7 +141,12 @@ class VideoRootPages {
                   bottomInset: tabBarClearance(context),
                 ),
               ),
-              Positioned(left: 0, right: 0, top: 0, child: RootHeader(title: L10n.text(title), state: state)),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: RootHeader(title: L10n.text(title), state: state),
+              ),
             ],
           ),
         );
@@ -183,6 +197,19 @@ class VideoRootPages {
             tile: SystemColors.orange,
             onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const VideoSettingsView())),
           ),
+          if (taste case final taste?)
+            SettingsLinkRow(
+              title: L10n.text('Recap'),
+              symbol: (color) => BookPagesSymbol(color: color),
+              tile: SystemColors.indigo,
+              onTap: () => Navigator.of(context).push(
+                CupertinoPageRoute<void>(
+                  builder: (context) => RecapHomeView(taste: taste, mode: TasteMode.comics, video: true, onBack: () => Navigator.of(context).pop()),
+                ),
+              ),
+            ),
+          // The chatbots open as their own space over everything, as from image mode's settings.
+          ChatSettingsRow(onTap: () => openChatArea(context, booru: settings.booru)),
         ],
       ),
     ),
@@ -190,7 +217,14 @@ class VideoRootPages {
       key: ValueKey('video.insights.${safeMode()}'),
       navigatorKey: VideoRouter.shared.smart,
       active: _isActive(AppTab.insights),
-      builder: (context) => _tab('Smart', (context) => VideoSmartView(explore: () => state.tab = AppTab.works)),
+      builder: (context) => _tab(
+        'Smart',
+        (context) => VideoSmartView(
+          explore: () => state.tab = AppTab.works,
+          // Recap, as the other modes' Smart tabs open it.
+          recap: taste == null ? null : RecapEntryCard(taste: taste!, mode: TasteMode.comics, video: true),
+        ),
+      ),
     ),
   };
 

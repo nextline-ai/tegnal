@@ -2279,11 +2279,11 @@
 "Turn Music Off" = "音楽をオフにする";
 "Keep Pulling to Return" = "さらに引くと戻ります";
 "Release to Return" = "離すと戻ります";
-"Pull down from the top to return to the start" = "上端から下にスワイプすると最初の画面に戻ります";
-"Back to the Start" = "最初の画面に戻る";
+"Pull down from the top to return to the start" = "上端から下にスワイプするとホーム画面に戻ります";
+"Back to the Start" = "ホーム画面に戻る";
 "Open in Viewing Mode" = "鑑賞モードで開く";
 "Turning this on takes the app straight on from its opening scene into viewing mode, without waiting for a swipe." = "オンにすると、アプリを開いたとき、スワイプしなくても最初の画面からそのまま鑑賞モードへ進みます。";
-"Swipe up from the bottom bar to return to the start" = "下のバーから上にスワイプすると最初の画面に戻ります";
+"Swipe up from the bottom bar to return to the start" = "下のバーから上にスワイプするとホーム画面に戻ります";
 "Other Image Viewer" = "ほかの画像ビューア";
 "Other Comics Viewer" = "ほかのマンガビューア";
 "Import from Another Image Viewer" = "ほかの画像ビューアから読み込む";
@@ -3394,8 +3394,8 @@
 "Open the AI Lab’s ${place}" = "AIラボの${place}を開く";
 "Look up ${entry} in the cheat sheet" = "チートシートで${entry}を調べる";
 "Home Screen" = "最初の画面";
-"home.wayBack.viewing.button" = "最初の画面に戻るには、設定かモード切り替えで「最初の画面に戻る」を選んでください。";
-"home.wayBack.learning.button" = "最初の画面に戻るには、画面上部の「最初の画面に戻る」を選んでください。";
+"home.wayBack.viewing.button" = "ホーム画面に戻るには、設定かモード切り替えで「ホーム画面に戻る」を選んでください。";
+"home.wayBack.learning.button" = "ホーム画面に戻るには、画面上部の「ホーム画面に戻る」を選んでください。";
 "Last Page" = "最後のページ";
 "Page %@ of %@" = "%2$@ページ中%1$@ページ";
 "video.expand" = "プレーヤーを開く";
@@ -3424,3 +3424,9 @@
 "What Translate in the quick menu starts. AI Translation stays on while you turn pages: Apple Intelligence reads each page’s balloons on this device and writes the translation over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them." = "クイックメニューの「翻訳」で始まる方法です。AI翻訳はページをめくってもオンのままで、このデバイスのApple Intelligenceが吹き出しを読み取り、その上に訳文を表示します。標準翻訳は表示中のページをAppleの翻訳で表示します。翻訳中はページ下のスイッチで切り替えられます。";
 "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there." = "効果音と1〜3文字の行は、吹き出しの中でもそのまま残します。手描きの効果音は誤って読み取られやすく、翻訳すると存在しない言葉が表示されるためです。";
 "AI or standard translation" = "AI翻訳または標準翻訳";
+"Watched" = "視聴";
+"Channel of the issue" = "今号のチャンネル";
+"%@ videos %@" = "%2$@見た動画 %1$@本";
+"Time watching" = "視聴時間";
+"Counted up to where you left each video." = "動画ごとに止めたところまで数えます。";
+"Videos watched" = "見た動画";

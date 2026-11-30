@@ -1,15 +1,19 @@
 import SwiftUI
 
 /// Illustrated covers drawn entirely in code, so a cover can sit on a shelf or be
-/// shared without ever showing a saved work. Each issue takes its hue from the
-/// period's measured colors, and neighboring issues always get different scenes.
+/// shared without ever showing a saved work. The scene changes each month and is the
+/// same in every mode that month; only the color tells images, comics and videos apart.
 struct RecapCoverArt: View {
     static let styles = 8
-    let palette: RecapPalette
+    let hue: Double
     let seed: Int
+    init(recap: TasteRecap) { hue = Self.hue(recap); seed = recap.coverSeed }
+    init(hue: Double, seed: Int) { self.hue = hue; self.seed = seed }
+    /// Each mode's own color: images blue, comics coral, videos violet.
+    static func hue(_ recap: TasteRecap) -> Double { recap.isVideo ? 0.76 : recap.mode == .booru ? 0.57 : 0.99 }
     var body: some View {
         Canvas(opaque: true) { context, size in
-            var scene = RecapCoverScene(seed: seed, hue: palette.leadHue, size: size)
+            var scene = RecapCoverScene(seed: seed, hue: hue, size: size)
             scene.draw(&context)
         }.accessibilityHidden(true)
     }

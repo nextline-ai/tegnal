@@ -219,6 +219,43 @@ void main() {
     expect(texts, contains('건너뜀'));
   });
 
+  testWidgets('a line broken in the middle of a long message keeps the caret in view', (tester) async {
+    await pumpConversation(tester);
+    await tester.pumpAndSettle();
+    final input = find.byKey(const Key('chat.input'));
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    await tester.enterText(input, List.generate(9, (line) => 'line $line').join('\n'));
+    await tester.pumpAndSettle();
+    final field = find.descendant(of: input, matching: find.byType(EditableText));
+    final editable = tester.state<EditableTextState>(field);
+    // The caret on a line in the middle, then the field scrolled so that line is its last visible one.
+    final scrollable = tester.state<ScrollableState>(find.descendant(of: field, matching: find.byType(Scrollable)));
+    editable.userUpdateTextEditingValue(
+      editable.textEditingValue.copyWith(selection: TextSelection.collapsed(offset: editable.textEditingValue.text.indexOf('line 5') - 1)),
+      SelectionChangedCause.tap,
+    );
+    await tester.pumpAndSettle();
+    scrollable.position.jumpTo(17.0 * 1);
+    await tester.pumpAndSettle();
+    for (var step = 0; step < 4; step++) {
+      final value = editable.textEditingValue;
+      final at = value.selection.start;
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: value.text.replaceRange(at, value.selection.end, '\n'),
+          selection: TextSelection.collapsed(offset: at + 1),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final render = editable.renderEditable;
+      final caret = render.getLocalRectForCaret(render.selection!.extent);
+      expect(render.size.height, lessThan(6 * render.preferredLineHeight), reason: 'The field stops growing at five lines');
+      expect(caret.top, greaterThanOrEqualTo(-0.5), reason: 'Step $step: the caret line is not above the field');
+      expect(caret.bottom, lessThanOrEqualTo(render.size.height + 0.5), reason: 'Step $step: the caret line is not below the field');
+    }
+  });
+
   testWidgets('the panel rests at peek or full, and full reaches the top inset', (tester) async {
     final (chat, thread, _) = await pumpConversation(tester);
     final panel = find.byKey(const Key('chat.exercise.panel'));

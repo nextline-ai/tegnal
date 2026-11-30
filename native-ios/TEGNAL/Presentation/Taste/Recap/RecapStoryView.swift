@@ -30,6 +30,8 @@ struct RecapStoryView: View {
     @State private var holding = false
     @State private var pressed: Date?
     @State private var dragOffset: CGFloat = 0
+    /// How far the page has been slid sideways by a finger.
+    @State private var swipe: CGFloat = 0
     @State private var opened: TasteRecommendation?
     @State private var tag: TasteTag?
     @State private var search: RecapSearch?
@@ -46,7 +48,7 @@ struct RecapStoryView: View {
         return false
         #endif
     }
-    private var playing: Bool { !manual && !holding && !covered && !voiceOver && scenePhase == .active && index < pages.count - 1 && dragOffset == 0 }
+    private var playing: Bool { !manual && !holding && !covered && !voiceOver && scenePhase == .active && index < pages.count - 1 && dragOffset == 0 && swipe == 0 }
     private func duration(_ page: RecapPage) -> TimeInterval {
         switch page { case .cover: 4.5; case .chart, .rhythm, .persona: 9; case .palette: 6; default: 7 }
     }
@@ -61,11 +63,15 @@ struct RecapStoryView: View {
                 ZStack {
                     RecapPageView(page: page, recap: recap, palette: palette, number: index + 1, total: pages.count, timeZone: RecapFormat.zone(env), safeArea: safe, actions: actions)
                         .id(page)
-                        .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity), removal: .opacity))
+                        .transition(reduceMotion ? .opacity : .asymmetric(insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+                                                                          removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)))
                 }
+                .offset(x: swipe)
                 .frame(width: size.width, height: size.height).clipped()
                 .contentShape(Rectangle())
                 .gesture(press(width: size.width))
+                // Simultaneous, so a slide that starts on a button still turns the page.
+                .simultaneousGesture(slide(width: size.width))
                 .position(x: geometry.size.width / 2, y: (geometry.size.height + safe.bottom - safe.top) / 2)
                 chrome.frame(width: size.width, height: geometry.size.height)
             }
@@ -108,7 +114,7 @@ struct RecapStoryView: View {
         .appSheet(isPresented: $sharing) { RecapShareView(recap: recap, palette: palette) }
         .appSheet(isPresented: $browsing) {
             NavigationStack {
-                RecapWorksView(recap: recap, palette: palette).environment(artwork)
+                RecapWorksView(recap: recap, palette: palette, play: recap.isVideo ? { work in browsing = false; open(work) } : nil).environment(artwork)
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(L10n.text("Done")) { browsing = false } } }
             }
         }
@@ -162,29 +168,69 @@ struct RecapStoryView: View {
                         if pressed == begin { holding = true }
                     }
                 }
-                if value.translation.height > 0, abs(value.translation.height) > abs(value.translation.width) { dragOffset = value.translation.height }
             }
             .onEnded { value in
                 let quick = value.time.timeIntervalSince(pressed ?? value.time) < 0.25
                 let moved = max(abs(value.translation.width), abs(value.translation.height))
                 pressed = nil; holding = false
-                if dragOffset > 110 || value.predictedEndTranslation.height > 320 { dismiss(); return }
-                if dragOffset != 0 { withAnimation(.spring(duration: 0.3)) { dragOffset = 0 } }
-                if moved < 12 { if quick { go(value.location.x < width * 0.28 ? index - 1 : index + 1) } }
-                else if abs(value.translation.width) > 50 { go(value.translation.width < 0 ? index + 1 : index - 1) }
+                if moved < 12, quick { go(value.location.x < width * 0.28 ? index - 1 : index + 1) }
+            }
+    }
+    /// Sideways, the page follows the finger and the next or previous one slides in; downward,
+    /// the story pulls away and closes. The first and last pages resist being slid past.
+    private func slide(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { value in
+                let dx = value.translation.width, dy = value.translation.height
+                if swipe == 0, dragOffset == 0, dy > 0, abs(dy) > abs(dx) { dragOffset = dy; return }
+                if dragOffset != 0 { dragOffset = max(0, dy); return }
+                let blocked = (dx > 0 && index == 0) || (dx < 0 && index == pages.count - 1)
+                swipe = blocked ? dx * 0.25 : dx
+            }
+            .onEnded { value in
+                pressed = nil; holding = false
+                if dragOffset != 0 {
+                    if dragOffset > 110 || value.predictedEndTranslation.height > 320 { dismiss(); return }
+                    withAnimation(.spring(duration: 0.3)) { dragOffset = 0 }
+                    return
+                }
+                guard swipe != 0 else { return }
+                let predicted = value.predictedEndTranslation.width
+                let target = swipe < -width * 0.18 || predicted < -width * 0.5 ? index + 1 : swipe > width * 0.18 || predicted > width * 0.5 ? index - 1 : index
+                if target != index, pages.indices.contains(target) { go(target) }
+                else { withAnimation(.spring(duration: 0.3)) { swipe = 0 } }
             }
     }
     private func go(_ target: Int) {
         guard pages.indices.contains(target), target != index else { return }
-        forward = target > index; elapsed = 0; started = nil
-        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.42, bounce: 0.08)) { index = target }
+        elapsed = 0; started = nil
+        let turn = { withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.42, bounce: 0.08)) { index = target; swipe = 0 } }
+        // The leaving page takes its way out from the last frame it was drawn in, so a change of
+        // direction is drawn first and the page turns on the next frame.
+        if forward == (target > index) { turn() } else { forward = target > index; DispatchQueue.main.async(execute: turn) }
     }
     private var actions: RecapActions {
-        .init(openWork: open, openTag: { tag = detail($0) }, search: { search = .init(query: $0, source: $1) },
+        .init(openWork: open, openTag: { tag = detail($0) }, search: { query, source in
+                  guard recap.isVideo else { search = .init(query: query, source: source); return }
+                  // A channel of the issue opens its own page in video mode.
+                  let person = recap.saved.compactMap { artwork.video($0)?.uploader }.first { $0.name == query.replacingOccurrences(of: "_", with: " ") }
+                  dismiss()
+                  Task { @MainActor in
+                      try? await Task.sleep(for: .milliseconds(350))
+                      if let person { VideoRouter.shared.open(person) } else { VideoRouter.shared.search(query.replacingOccurrences(of: "_", with: " ")) }
+                  }
+              },
               showSaved: { browsing = true }, share: { sharing = true }, replay: { go(0) }, close: { dismiss() })
     }
     private func open(_ work: RecapWork) {
         guard !recap.isSample else { return }
+        if recap.isVideo {
+            // Videos play in video mode's own player, under the story, so the story steps aside.
+            guard let video = artwork.video(work) else { return }
+            dismiss()
+            Task { @MainActor in try? await Task.sleep(for: .milliseconds(350)); VideoPlayback.shared.open(video) }
+            return
+        }
         opened = .init(item: work.item, post: artwork.post(work), gallery: nil, reason: TasteTag(source: work.item.source, name: recap.tags.first?.name ?? ""), score: 0)
     }
     private func detail(_ tag: RecapTag) -> TasteTag? {

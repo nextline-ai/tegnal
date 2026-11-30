@@ -350,7 +350,7 @@ final class TasteRecapTests: XCTestCase {
     // MARK: Covers
 
     @MainActor private func cover(_ seed: Int, hue: String = "sky") throws -> UIImage {
-        let renderer = ImageRenderer(content: RecapCoverArt(palette: .seeded(hue), seed: seed).frame(width: 148, height: 200))
+        let renderer = ImageRenderer(content: RecapCoverArt(hue: RecapPalette.seeded(hue).leadHue, seed: seed).frame(width: 148, height: 200))
         renderer.scale = 2
         return try XCTUnwrap(renderer.uiImage)
     }
@@ -372,6 +372,39 @@ final class TasteRecapTests: XCTestCase {
     func testConsecutiveIssuesNeverShareACoverScene() throws {
         let issues = index((1...9).map { event(.save, Int64($0), tags: ["a"], at: date($0, 2)) }).issues(now: now)
         for (first, second) in zip(issues, issues.dropFirst()) { XCTAssertNotEqual(first.coverSeed % RecapCoverArt.styles, second.coverSeed % RecapCoverArt.styles) }
+    }
+
+    func testEachMonthHasOneSceneAndEachModeItsOwnColor() throws {
+        let images = index([event(.save, 1, tags: ["a"], at: date(1, 2))]).issues(now: now)[0]
+        var comics = images; comics.mode = .comics
+        var videos = images; videos.isVideo = true
+        XCTAssertEqual(images.coverSeed, comics.coverSeed)
+        XCTAssertEqual(images.coverSeed, videos.coverSeed)
+        XCTAssertEqual(Set([RecapCoverArt.hue(images), RecapCoverArt.hue(comics), RecapCoverArt.hue(videos)]).count, 3)
+        XCTAssertNotEqual(images.id, videos.id)
+    }
+
+    // MARK: Video
+
+    func testVideoIssuesCountSavesWatchesTimeAndChannels() throws {
+        let channel = VideoPerson(kind: .channel, slug: "studio", name: "Studio")
+        func item(_ key: String, by person: VideoPerson? = channel) -> VideoItem { VideoItem(key: key, title: key, duration: 600, uploader: person) }
+        let saved = [VideoSaved(item: item("a"), savedAt: date(10, 3), folderID: ""), VideoSaved(item: item("b"), savedAt: date(10, 4), folderID: ""),
+                     VideoSaved(item: item("old"), savedAt: date(8, 10), folderID: "")]
+        let history = [VideoWatch(item: item("a"), watchedAt: date(10, 3), position: 600, duration: 600),
+                       VideoWatch(item: item("c", by: nil), watchedAt: date(10, 5), position: 120, duration: 600)]
+        let videos = VideoRecapIndex(saved: saved, history: history, timeZone: TimeZone(identifier: zone)!)
+        let issues = videos.issues(now: now)
+        let latest = try XCTUnwrap(issues.first)
+        XCTAssertTrue(latest.isVideo)
+        XCTAssertEqual([latest.saves, latest.opens, latest.finished], [2, 2, 1])
+        XCTAssertEqual(latest.seconds, 720)
+        XCTAssertEqual(latest.people.first?.name, "Studio")
+        XCTAssertEqual(latest.people.first?.role, .channel)
+        XCTAssertEqual(latest.saved.map(\.info.title), ["b", "a"])
+        XCTAssertEqual(videos.items[latest.saved[0].id]?.key, "b")
+        XCTAssertEqual(issues.map(\.issue), [2, 1]) // September had nothing, so it is no issue
+        XCTAssertTrue(RecapPage.pages(for: latest).contains(.time))
     }
 
     // MARK: Scale

@@ -36,7 +36,8 @@ class RecapCoverLayout extends StatelessWidget {
     builder: (context, constraints) {
       final width = constraints.maxWidth;
       const white = Color(0xFFFFFFFF);
-      final ink = palette.inkColor;
+      // The shade follows the cover's own color, so every mode's cover reads as one design.
+      final ink = RecapColor.hsb(RecapCoverArt.hueOf(recap), 0.7, 0.13).color;
       final persona = recap.persona;
       Widget fact(String value, String label) => Row(
         mainAxisSize: MainAxisSize.min,
@@ -98,7 +99,7 @@ class RecapCoverLayout extends StatelessWidget {
                             const Spacer(),
                             Flexible(child: Text(RecapFormat.title(recap).toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis)),
                             const Spacer(),
-                            Text(RecapFormat.modeName(recap.mode).toUpperCase()),
+                            Text(RecapFormat.modeName(recap).toUpperCase()),
                           ],
                         ),
                       ),
@@ -138,7 +139,7 @@ class RecapCoverLayout extends StatelessWidget {
                           children: [
                             fact(_grouped(recap.saves), L10n.text('Saved')),
                             SizedBox(width: width * 0.05),
-                            fact(_grouped(recap.opens), L10n.text('Opened')),
+                            fact(_grouped(recap.opens), L10n.text(recap.isVideo ? 'Watched' : 'Opened')),
                             SizedBox(width: width * 0.05),
                             fact(_grouped(recap.activeDays), L10n.text('Active days')),
                           ],
@@ -166,10 +167,6 @@ class RecapCoverView extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     label: L10n.text('Recap issue %@, %@', ['${recap.issue}', RecapFormat.title(recap)]),
     excludeSemantics: true,
-    child: RecapCoverLayout(
-      recap: recap,
-      palette: palette,
-      background: RecapCoverArt(palette: palette, seed: recap.coverSeed),
-    ),
+    child: RecapCoverLayout(recap: recap, palette: palette, background: RecapCoverArt.of(recap)),
   );
 }
