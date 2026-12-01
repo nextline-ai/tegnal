@@ -10,12 +10,14 @@ enum CensorRenderer {
     /// The mask is drawn and widened at this long side at most, then scaled to the image.
     static let maskLongSide: CGFloat = 1024
 
-    /// Where to cover, as a grayscale image the size of `imageSize` (white = cover), or nil when nothing is found.
-    /// `margin` widens every find by that share of the image's longer side.
-    static func mask(_ detections: [CensorDetection], imageSize: CGSize, shape: CensorShape, margin: Double) -> CIImage? {
-        guard !detections.isEmpty, imageSize.width >= 1, imageSize.height >= 1 else { return nil }
+    /// Where to cover, as a grayscale image the size of `imageSize` (white = cover), or nil when nothing is covered.
+    /// `margin` widens every find by that share of the image's longer side. `keep` covers everything but the
+    /// finds, and with no find the whole image.
+    static func mask(_ detections: [CensorDetection], imageSize: CGSize, shape: CensorShape, margin: Double, keep: Bool = false) -> CIImage? {
+        guard imageSize.width >= 1, imageSize.height >= 1 else { return nil }
         let full = CGRect(origin: .zero, size: imageSize)
-        if shape == .whole { return CIImage(color: .white).cropped(to: full) }
+        if detections.isEmpty { return keep ? CIImage(color: .white).cropped(to: full) : nil }
+        if shape == .whole && !keep { return CIImage(color: .white).cropped(to: full) }
         let reduce = min(1, maskLongSide / max(imageSize.width, imageSize.height))
         let width = max(1, Int((imageSize.width * reduce).rounded())), height = max(1, Int((imageSize.height * reduce).rounded()))
         guard let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -30,9 +32,13 @@ enum CensorRenderer {
         let widen = margin * Double(max(width, height))
         canvas.setFillColor(gray: 1, alpha: 1)
         for detection in detections {
-            if shape == .box {
+            if shape == .box || shape == .whole {
                 // A box grows by the margin itself, which costs nothing however wide it is.
                 canvas.fill(place(detection.box).insetBy(dx: -widen, dy: -widen))
+                continue
+            }
+            if shape == .circle {
+                canvas.fillEllipse(in: place(detection.box).insetBy(dx: -widen, dy: -widen))
                 continue
             }
             canvas.saveGState()
@@ -49,6 +55,7 @@ enum CensorRenderer {
             mask = mask.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: widen]).cropped(to: mask.extent)
         }
         let scale = CGAffineTransform(scaleX: imageSize.width / CGFloat(width), y: imageSize.height / CGFloat(height))
+        if keep { mask = mask.applyingFilter("CIColorInvert") }
         // Scaling softens the edge; the threshold makes it hard again, so no original pixel is half shown.
         return mask.transformed(by: scale).applyingFilter("CIColorThreshold", parameters: ["inputThreshold": 0.5]).cropped(to: full)
     }
@@ -60,13 +67,30 @@ enum CensorRenderer {
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    /// The image with the masked area covered by the chosen effect.
-    static func cover(_ image: CGImage, mask: CIImage, settings: CensorSettings) -> CGImage? {
-        let original = CIImage(cgImage: image)
+    /// The image with the masked area covered by the layer's effect.
+    static func cover(_ image: CGImage, mask: CIImage, layer: CensorLayer) -> CGImage? {
+        context.createCGImage(cover(CIImage(cgImage: image), mask: mask, layer: layer), from: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+
+    /// Draws the layers from the bottom up, each over what the ones below left, and returns nil when
+    /// none of them covered anything. `layers` is top first, as Settings lists them.
+    static func compose(_ image: CGImage, layers: [(layer: CensorLayer, finds: [CensorDetection])]) -> CGImage? {
+        let size = CGSize(width: image.width, height: image.height)
+        var picture = CIImage(cgImage: image)
+        var drew = false
+        for (layer, finds) in layers.reversed() where layer.enabled {
+            guard let mask = mask(finds, imageSize: size, shape: layer.effectiveShape, margin: layer.margin, keep: layer.mode == .keep) else { continue }
+            picture = cover(picture, mask: mask, layer: layer)
+            drew = true
+        }
+        return drew ? context.createCGImage(picture, from: CGRect(origin: .zero, size: size)) : nil
+    }
+
+    private static func cover(_ original: CIImage, mask: CIImage, layer: CensorLayer) -> CIImage {
         let extent = original.extent
-        let unit = Double(max(extent.width, extent.height)) * settings.strength
+        let unit = Double(max(extent.width, extent.height)) * layer.strength
         let effect: CIImage
-        switch settings.effect {
+        switch layer.effect {
         case .mosaic:
             effect = original.clampedToExtent().applyingFilter("CIPixellate", parameters: [
                 kCIInputCenterKey: CIVector(x: 0, y: 0), kCIInputScaleKey: max(4, unit),
@@ -80,8 +104,7 @@ enum CensorRenderer {
         case .black:
             effect = CIImage(color: .black).cropped(to: extent)
         }
-        let covered = effect.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: original, kCIInputMaskImageKey: mask])
-        return context.createCGImage(covered, from: extent)
+        return effect.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: original, kCIInputMaskImageKey: mask])
     }
 
     /// A tiny, blurred copy shown in place of an image: enlarged, it shows only colors.
