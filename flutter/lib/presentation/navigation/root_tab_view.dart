@@ -10,6 +10,7 @@ import '../design/tegnal_theme.dart';
 import '../../core/content/reading_queue.dart';
 import '../content/reading_queue_views.dart';
 import 'app_state.dart';
+import 'site_cooldown_notice.dart';
 
 /// Height of the floating tab bar, and its distance from the bottom edge on a phone.
 const double tabBarHeight = 62;
@@ -33,8 +34,22 @@ double rootAccessoryInset(BuildContext context) => _queueBarInset(context);
 /// The root of each library: five destinations kept alive while switching, under
 /// the iOS 26 floating tab bar with Smart in its own circle.
 class RootTabView extends StatelessWidget {
-  const RootTabView({super.key, required this.state, required this.pages, this.queue, this.readQueued, this.showQueue, this.pageInset, this.accessory, this.listenable});
+  const RootTabView({
+    super.key,
+    required this.state,
+    required this.pages,
+    this.queue,
+    this.readQueued,
+    this.showQueue,
+    this.pageInset,
+    this.accessory,
+    this.listenable,
+    this.showsSiteCooldown = false,
+  });
   final AppState state;
+
+  /// Image and video mode: a notice above the tabs while a website pauses picture downloads.
+  final bool showsSiteCooldown;
   final Map<AppTab, Widget> pages;
 
   /// A library with its own bar above the tabs (video mode's Up Next and small player) says how much
@@ -105,6 +120,13 @@ class RootTabView extends StatelessWidget {
             if (queue != null)
               Positioned.fill(
                 child: ReadingQueueCarryOverlay(queue: queue, bottom: _bottomGap(context) + tabBarHeight + 4),
+              ),
+            if (showsSiteCooldown)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: _bottomGap(context) + tabBarHeight + 8 + (pageInset == null ? 0 : inset),
+                child: const SiteCooldownNotice(),
               ),
             if (accessory case final accessory?) Positioned.fill(child: accessory(context)),
           ],

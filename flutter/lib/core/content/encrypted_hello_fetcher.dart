@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../support/network_bypass.dart' show SiteCooldown;
 import '../support/perf_trace.dart';
 import '../support/preferences.dart';
 import 'content_errors.dart';
@@ -71,6 +72,9 @@ class EncryptedHelloFetcher implements HttpFetcher {
 class FilteredNetworkFetcher implements HttpFetcher {
   FilteredNetworkFetcher({required this.primary, required this.fallback, this.preferences, this.memory = const Duration(days: 7)});
 
+  /// The app's own routed fetcher, set at launch, for Reset Website Routes and Try Again.
+  static FilteredNetworkFetcher? routed;
+
   final HttpFetcher primary;
   final HttpFetcher fallback;
 
@@ -106,6 +110,24 @@ class FilteredNetworkFetcher implements HttpFetcher {
     preferences?.set(_key, [for (final MapEntry(:key, :value) in _until.entries) '$key ${value.millisecondsSinceEpoch}']);
   }
 
+  /// Every host of a website goes back to the plain route; one still filtered finds the other again.
+  void forgetSite(String site) {
+    _load();
+    final before = _until.length;
+    final lower = site.toLowerCase();
+    _until.removeWhere((host, _) => host == lower || host.endsWith('.$lower'));
+    if (_until.length != before) _store();
+  }
+
+  /// Every website goes back to its plain route; one that still needs the other route finds it again.
+  void forgetAll() {
+    _load();
+    _until.clear();
+    preferences?.remove(_key);
+  }
+
+  void _store() => preferences?.set(_key, [for (final MapEntry(:key, :value) in _until.entries) '$key ${value.millisecondsSinceEpoch}']);
+
   void _load() {
     if (_loaded) return;
     _loaded = true;
@@ -121,23 +143,47 @@ class FilteredNetworkFetcher implements HttpFetcher {
   @override
   Future<HttpReply> send(HttpExchange request) async {
     final host = request.url.host;
+    HttpReply reply;
+    var viaFallback = true;
     if (prefersFallback(host)) {
       try {
-        return await PerfTrace.span('http ech ${request.url.host}${request.url.path}', () => fallback.send(request));
+        reply = await PerfTrace.span('http ech ${request.url.host}${request.url.path}', () => fallback.send(request));
       } catch (error) {
         // The filter may have been lifted, or the site dropped ECH: try the plain route once more.
         if (!isFiltered(error)) rethrow;
         _forget(host);
-        return primary.send(request);
+        reply = await primary.send(request);
+        viaFallback = false;
+      }
+    } else {
+      try {
+        reply = await primary.send(request);
+        viaFallback = false;
+      } catch (error) {
+        if (!isFiltered(error)) rethrow;
+        final answer = await PerfTrace.span('http ech ${request.url.host}${request.url.path}', () => fallback.send(request));
+        _remember(host);
+        return answer;
       }
     }
+    if (SiteCooldown.refusal(reply.statusCode, reply.headers) == null) return reply;
+    // Refused (too many requests, a block page). A block often holds one route only: the other is
+    // asked once, and the one that answers is kept from then on.
     try {
-      return await primary.send(request);
-    } catch (error) {
-      if (!isFiltered(error)) rethrow;
-      final reply = await PerfTrace.span('http ech ${request.url.host}${request.url.path}', () => fallback.send(request));
-      _remember(host);
-      return reply;
+      final second = await (viaFallback ? primary : fallback).send(request);
+      if (SiteCooldown.refusal(second.statusCode, second.headers) == null) {
+        reply.abort?.call();
+        if (viaFallback) {
+          _forget(host);
+        } else {
+          _remember(host);
+        }
+        return second;
+      }
+      second.abort?.call();
+    } on Object {
+      // The other route has no answer either; the refusal stands.
     }
+    return reply;
   }
 }

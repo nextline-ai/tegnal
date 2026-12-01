@@ -300,7 +300,7 @@ Future<AppServices> _launch() async {
   // cut connection, and the hidden browser page of the site is the last resort.
   // The split route comes first because it works on every Android version; ECH follows on Android 14 and later.
   final filtered = FilteredNetworkFetcher(primary: SplitHelloFetcher(), fallback: EncryptedHelloFetcher());
-  final network = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: filtered, preferences: preferences.defaults);
+  final network = FilteredNetworkFetcher.routed = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: filtered, preferences: preferences.defaults);
   unawaited(NetworkBypass.applyStored());
   ContentTransport.defaultFetcher = () => network;
   if (AppPlatform.hasWebView) {
@@ -340,7 +340,13 @@ Future<AppServices> _launch() async {
   VideoAccount.store = secrets;
   _attachVideo(booru, caches: caches, support: support);
   // Saved images keep their thumbnails in BooruPictures beside thumbs/, out of the device's backup.
-  final thumbnails = BooruImageCache.sharedThumbnails = BooruImageCache.thumbnails(caches, keptDirectory: Directory('${support.path}/BooruPictures'));
+  // Pictures asked for in bulk are paced per website and held back while one refuses.
+  final pictures = BooruClient(fetcher: SiteGuardedFetcher(ContentTransport.defaultFetcher()));
+  final thumbnails = BooruImageCache.sharedThumbnails = BooruImageCache.thumbnails(
+    caches,
+    keptDirectory: Directory('${support.path}/BooruPictures'),
+    client: pictures,
+  );
   // Each disk cache indexes its folder on another isolate from the start: scanned on the main thread at the first image,
   // a full cache on a slow tablet held up input past Android's limit (Play vitals ANR, 1.6.1).
   thumbnails.prepare().ignore();
@@ -360,7 +366,7 @@ Future<AppServices> _launch() async {
     booru: booru,
     booruSource: BooruClient.shared,
     booruThumbnails: thumbnails,
-    booruViewerImages: BooruImageCache.sharedViewer = BooruImageCache.viewer(caches)..prepare().ignore(),
+    booruViewerImages: BooruImageCache.sharedViewer = BooruImageCache.viewer(caches, client: pictures)..prepare().ignore(),
     booruDownloads: BooruMediaDownloader(),
     // Saved works open from whichever connected website still carries them.
     content: ContentEnvironment(browserPreferences: preferences.defaults, source: SiteFallbackContent.shared),

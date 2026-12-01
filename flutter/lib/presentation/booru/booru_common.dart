@@ -1,5 +1,6 @@
 import 'censor_settings_view.dart';
 import '../../core/support/load_gate.dart';
+import '../../core/support/network_bypass.dart' show SiteCooldown;
 import '../../core/censor/censor_settings.dart';
 import 'dart:async';
 import 'dart:typed_data';
@@ -162,6 +163,14 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
   void initState() {
     super.initState();
     _load();
+    SiteCooldown.shared.addListener(_cooldownChanged);
+  }
+
+  /// A website that paused this picture's download answers again: a failed cell asks once more.
+  void _cooldownChanged() {
+    final url = _url;
+    if (!_failed || url == null || !mounted) return;
+    if (SiteCooldown.shared.cooling(Uri.tryParse(url)?.host) == null) _load();
   }
 
   @override
@@ -176,6 +185,7 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
 
   @override
   void dispose() {
+    SiteCooldown.shared.removeListener(_cooldownChanged);
     // A cell scrolled away stops waiting; a download no other cell wants is dropped.
     _cancel?.cancel();
     super.dispose();
