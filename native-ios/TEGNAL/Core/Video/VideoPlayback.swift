@@ -266,6 +266,10 @@ final class VideoPlayback: NSObject {
         loading = Task { [source] in
             do {
                 var detail = try await source.detail(key: item.key)
+                // The page's tags travel with the video, so saving it from here keeps them.
+                detail.item.tags = detail.tags
+                detail.item.categories = detail.categories.map(\.name)
+                store.remember(detail)
                 if local != nil {
                     guard !Task.isCancelled, self.item?.id == item.id else { return }
                     detail.item.thumbnailURL = item.thumbnailURL ?? detail.item.thumbnailURL

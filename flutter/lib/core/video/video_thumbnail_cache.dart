@@ -131,10 +131,9 @@ class VideoThumbnailCache {
   Future<void> _refreshQueue = Future.value();
 
   /// Pages read for pictures in one run of the app, so a large library never reads the website in
-  /// bulk. Pages are read one at a time, only for cells still on screen when their turn comes, and
-  /// a picture found this way is kept, so each video needs it once. 40 left a long library blank
-  /// past its first screens.
-  static const refreshLimit = 400;
+  /// bulk; the limit follows other apps for this website. Pages are read one at a time, only for
+  /// cells still on screen when their turn comes, and a picture found this way is kept for good.
+  static const refreshLimit = 40;
 
   /// Cells that left the screen before their page was read; their turn is skipped.
   final _abandoned = <String>{};
