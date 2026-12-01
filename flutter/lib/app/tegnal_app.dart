@@ -740,6 +740,7 @@ class _RootState extends State<_Root> {
                 _mangaTabs(),
                 RootTabView(
                   state: state,
+                  showsSiteCooldown: true,
                   pages: {
                     ..._booruPages.pages(),
                     AppTab.insights: TabNavigator(
@@ -752,6 +753,7 @@ class _RootState extends State<_Root> {
                   key: ValueKey('video.${_booru.adultModesClosed}'),
                   state: state,
                   pages: _videoPages.pages(),
+                  showsSiteCooldown: true,
                   pageInset: _videoPages.pageInset,
                   listenable: _videoPages.listenable,
                   accessory: _videoPages.accessory,

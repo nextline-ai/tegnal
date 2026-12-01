@@ -10,6 +10,7 @@ import '../content/content_errors.dart';
 import '../content/content_transport.dart';
 import '../downloads/download_store.dart';
 import '../support/load_gate.dart';
+import '../support/network_bypass.dart' show SiteRefusing;
 import 'booru_browser.dart';
 import 'booru_client.dart';
 import 'booru_models.dart';
@@ -131,16 +132,18 @@ class BooruImageCache {
     BooruMediaLoader? loadData,
     Future<Uint8List?> Function(Uint8List data)? transform,
     Directory? keptDirectory,
+    BooruClient? client,
   }) => BooruImageCache(
     directory: BooruThumbnailDiskCache.defaultDirectory(caches),
     loadData: loadData,
     transform: transform,
     fileExtension: 'png',
     keptDirectory: keptDirectory,
+    client: client,
   );
 
   /// Viewer originals: `Caches/BooruViewerImages`, 512 MB on disk, a few in memory.
-  factory BooruImageCache.viewer(Directory caches, {BooruMediaLoader? loadData}) => BooruImageCache(
+  factory BooruImageCache.viewer(Directory caches, {BooruMediaLoader? loadData, BooruClient? client}) => BooruImageCache(
     directory: Directory('${caches.path}/BooruViewerImages'),
     diskCapacity: 512 * 1024 * 1024,
     memoryCapacity: 48 * 1024 * 1024,
@@ -149,6 +152,7 @@ class BooruImageCache {
     maximumBytes: 128 * 1024 * 1024,
     isViewer: true,
     loadData: loadData,
+    client: client,
   );
 
   static BooruImageCache? sharedThumbnails;
@@ -351,7 +355,8 @@ class BooruImageCache {
         }
         return response.data;
       } catch (error) {
-        if (error is BooruPostAccessError || error is LoadCancelled || !BooruWebTransport.hasSession(server)) rethrow;
+        // A paused website is not asked another way either.
+        if (error is BooruPostAccessError || error is LoadCancelled || error is SiteRefusing || !BooruWebTransport.hasSession(server)) rethrow;
         data = await BooruWebTransport.imageData(url, server);
       }
     }

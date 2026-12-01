@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/support/load_gate.dart';
+import '../../core/support/network_bypass.dart' show SiteCooldown;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
 import '../../core/video/tube_parser.dart';
@@ -417,11 +418,20 @@ class _VideoThumbnailState extends State<VideoThumbnail> {
 
   /// What this cell asked for; called off when it leaves or shows another video.
   LoadCancel? _cancel;
+  bool _loading = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    SiteCooldown.shared.addListener(_cooldownChanged);
+  }
+
+  /// A website that paused pictures answers again: a missing one is asked for once more.
+  void _cooldownChanged() {
+    final url = widget.item.thumbnailURL;
+    if (_image != null || _loading || url == null || !mounted) return;
+    if (SiteCooldown.shared.cooling(Uri.tryParse(url)?.host) == null) _load();
   }
 
   @override
@@ -432,6 +442,7 @@ class _VideoThumbnailState extends State<VideoThumbnail> {
 
   @override
   void dispose() {
+    SiteCooldown.shared.removeListener(_cooldownChanged);
     _cancel?.cancel();
     super.dispose();
   }
@@ -444,7 +455,9 @@ class _VideoThumbnailState extends State<VideoThumbnail> {
     _image = cache?.cachedItem(widget.item);
     if (_image != null || cache == null) return;
     final cancel = _cancel = LoadCancel();
+    _loading = true;
     final loaded = await cache.image(widget.item, cancel: cancel);
+    if (identical(_cancel, cancel)) _loading = false;
     if (mounted && widget.item.id == id && !cancel.isCancelled) setState(() => _image = loaded);
   }
 
