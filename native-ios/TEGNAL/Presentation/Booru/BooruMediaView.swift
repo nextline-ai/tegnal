@@ -251,7 +251,9 @@ actor BooruThumbnailCache {
             } catch { try? FileManager.default.removeItem(at: file); throw error }
         } catch {
             try Task.checkCancellation()
-            guard await BooruWebTransport.hasSession(for: server) else { throw error }
+            // A website that is paused is not asked another way: sending every waiting thumbnail
+            // through the validation browser instead jammed the main thread and froze scrolling.
+            guard !(error is SiteCooldown.Refusing), await BooruWebTransport.hasSession(for: server) else { throw error }
             let data = try await BooruWebTransport.imageData(url: url, server: server)
             guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { throw BooruError.invalidResponse }
             return (source, nil)
@@ -1138,7 +1140,7 @@ actor BooruViewerImageCache {
                 return downloaded
             } catch {
                 try Task.checkCancellation()
-                if error is BooruPostAccessError { throw error }
+                if error is BooruPostAccessError || error is SiteCooldown.Refusing { throw error }
                 guard await BooruWebTransport.hasSession(for: server) else { throw error }
                 data = try await BooruWebTransport.imageData(url: url, server: server)
             }
