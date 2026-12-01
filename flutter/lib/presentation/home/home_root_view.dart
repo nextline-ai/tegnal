@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 
 import '../../core/support/l10n.dart';
+import '../../core/video/video_playback.dart';
 import '../design/tegnal_theme.dart';
 import 'home_stage.dart';
 import 'home_stage_view.dart';
@@ -36,6 +37,11 @@ class _HomeRootState extends State<HomeRoot> {
   bool canStart(Offset position) {
     final scene = _scene.currentState;
     if (scene == null) return false;
+    // Nothing is pulled back to the scene from under a sheet, as on iOS (no presented sheet): video mode's full player
+    // keeps its grabber in the top bar's band, where a pull down must lower the player, and a sheet or page opened over
+    // the root has the screen.
+    if (VideoPlayback.shared.stage == VideoStage.full) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
     return scene.canStartPull(position, MediaQuery.sizeOf(context), MediaQuery.paddingOf(context));
   }
 
