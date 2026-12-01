@@ -2091,6 +2091,46 @@ private actor ReaderTurnSource: ContentProviding {
         XCTAssertNil(defaults.data(forKey: ReadingQueue.key))
     }
 
+    func testCoversMoveOutOfCachesAndALostOneComesBack() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let legacy = root.appendingPathComponent("Caches"), covers = root.appendingPathComponent("Support")
+        let red = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).image { context in UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 60, height: 90)) }
+        let first = ReadingQueue(defaults: defaults, covers: legacy)
+        first.add(item(1), cover: red)
+        first.add(item(2), cover: red)
+        XCTAssertNotNil(first.cover(1))
+
+        // Covers kept in the old place move to the new one.
+        let queue = ReadingQueue(defaults: defaults, covers: covers, legacyCovers: legacy)
+        XCTAssertNotNil(queue.cover(1))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+        XCTAssertEqual(try covers.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // A cover the system removed is found again: the library first, then the website, once.
+        try FileManager.default.removeItem(at: covers.appendingPathComponent("1.jpg"))
+        try FileManager.default.removeItem(at: covers.appendingPathComponent("2.jpg"))
+        var asked: [Int64] = []
+        queue.libraryCover = { $0 == 1 ? red : nil }
+        queue.websiteCover = { id in asked.append(id); return id == 2 ? red : nil }
+        let revision = queue.coverRevision
+        let looked = expectation(description: "covers looked for")
+        Task { @MainActor in
+            await queue.recoverCover(1)
+            await queue.recoverCover(2)
+            await queue.recoverCover(2)
+            await queue.recoverCover(9)
+            looked.fulfill()
+        }
+        wait(for: [looked], timeout: 5)
+        XCTAssertNotNil(queue.cover(1))
+        XCTAssertNotNil(queue.cover(2))
+        XCTAssertEqual(asked, [2], "The website is asked only when the library has none, and once")
+        XCTAssertEqual(queue.coverRevision, revision + 2)
+        XCTAssertFalse(asked.contains(9), "A work not in the list is never looked up")
+    }
+
     func testACarriedWorkJoinsOnlyWhenLetGoOverTheDropPanel() {
         let (queue, _, _) = makeQueue()
         let panel = CGRect(x: 16, y: 560, width: 370, height: 190)

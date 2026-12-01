@@ -85,6 +85,7 @@ struct RecapStoryView: View {
         .accessibilityAction(.magicTap) { go(index + 1) }
         .sensoryFeedback(.selection, trigger: index)
         .focusable().focused($focused).focusEffectDisabled()
+        .typeErased()
         .onAppear { focused = true }
         .onKeyPress(.rightArrow) { go(index + 1); return .handled }
         .onKeyPress(.leftArrow) { go(index - 1); return .handled }

@@ -49,11 +49,48 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     /// Told when a work joins, so taste analysis can count it as interest.
     @ObservationIgnored var onAdd: ((ReadingQueueItem) -> Void)?
     @ObservationIgnored private let covers: URL
+    /// Changes when a lost cover is found again, so the rows showing it redraw.
+    private(set) var coverRevision = 0
+    /// A saved work's own thumbnail, which a lost cover is taken from first.
+    @ObservationIgnored var libraryCover: (Int64) -> UIImage? = { _ in nil }
+    /// Fetches a work's cover from its website, the last way to find a lost one.
+    @ObservationIgnored var websiteCover: (Int64) async -> UIImage? = ReadingQueue.coverFromWebsite
+    /// Covers looked for this launch, so a work whose cover cannot be found is not asked for again.
+    @ObservationIgnored private var recovering = Set<Int64>()
 
-    init(defaults: UserDefaults, covers: URL? = nil) {
+    /// Covers used to live in Caches, which iOS empties when space runs low, and a list kept for
+    /// weeks lost its pictures. They now live in Application Support, kept out of iCloud backup.
+    static var defaultCovers: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ReadingQueue", isDirectory: true)
+    }
+    static var legacyCovers: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ReadingQueue", isDirectory: true)
+    }
+
+    init(defaults: UserDefaults, covers: URL? = nil, legacyCovers: URL? = nil) {
         self.defaults = defaults
-        self.covers = covers ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ReadingQueue", isDirectory: true)
+        self.covers = covers ?? Self.defaultCovers
         if let data = defaults.data(forKey: Self.key), let stored = try? JSONDecoder().decode([ReadingQueueItem].self, from: data) { items = stored }
+        Self.adopt(legacyCovers ?? (covers == nil ? Self.legacyCovers : nil), into: self.covers)
+    }
+
+    /// Moves covers kept in the old place to the new one, once; a cover already moved is kept.
+    private static func adopt(_ legacy: URL?, into covers: URL) {
+        let manager = FileManager.default
+        guard let legacy, legacy != covers, let names = try? manager.contentsOfDirectory(atPath: legacy.path), !names.isEmpty else { return }
+        prepare(covers)
+        for name in names where !manager.fileExists(atPath: covers.appendingPathComponent(name).path) {
+            try? manager.moveItem(at: legacy.appendingPathComponent(name), to: covers.appendingPathComponent(name))
+        }
+        try? manager.removeItem(at: legacy)
+    }
+
+    private static func prepare(_ covers: URL) {
+        guard !FileManager.default.fileExists(atPath: covers.path) else { return }
+        try? FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
+        var folder = covers
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
     }
 
     func contains(_ id: Int64) -> Bool { items.contains { $0.id == id } }
@@ -139,6 +176,23 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     // MARK: Covers
 
     func cover(_ id: Int64) -> UIImage? { UIImage(contentsOfFile: coverURL(id).path) }
+
+    /// Finds a cover that is missing, from the library's thumbnail or else the work's website, and
+    /// keeps it again. Asked by each row that shows no cover; once per work and launch.
+    func recoverCover(_ id: Int64) async {
+        guard contains(id), cover(id) == nil, recovering.insert(id).inserted else { return }
+        var found = libraryCover(id)
+        if found == nil { found = await websiteCover(id) }
+        guard let found, contains(id) else { return }
+        store(found, for: id)
+        coverRevision += 1
+    }
+
+    private nonisolated static func coverFromWebsite(_ id: Int64) async -> UIImage? {
+        let source = SiteFallbackContent.shared
+        guard let gallery = try? await source.preview(id), let page = gallery.pages.first else { return nil }
+        return try? await PageImageStore(source: source).load(page, galleryID: id, thumbnail: true)
+    }
     private func coverURL(_ id: Int64) -> URL { covers.appendingPathComponent("\(id).jpg") }
     private func store(_ image: UIImage, for id: Int64) {
         // Small enough for a list row, sharp enough for the bar.
@@ -147,7 +201,7 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
         let format = UIGraphicsImageRendererFormat(); format.scale = 1
         let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
         guard let data = small.jpegData(compressionQuality: 0.8) else { return }
-        try? FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
+        Self.prepare(covers)
         try? data.write(to: coverURL(id), options: .atomic)
     }
     private func save() {
@@ -540,8 +594,11 @@ struct ReadingQueueCover: View {
     let height: CGFloat
     var cornerRadius: CGFloat? = nil
     var body: some View {
+        // Read so a cover found again redraws the row.
+        let _ = env.readingQueue.coverRevision
+        let image = env.readingQueue.cover(id)
         Group {
-            if let image = env.readingQueue.cover(id) {
+            if let image {
                 // Covers are tall; a shorter frame keeps their top, where titles and faces are.
                 Image(uiImage: image).resizable().scaledToFill()
                     .frame(width: width, height: height, alignment: .top)
@@ -549,6 +606,7 @@ struct ReadingQueueCover: View {
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius ?? max(4, width / 7), style: .continuous))
+        .task(id: id) { if image == nil { await env.readingQueue.recoverCover(id) } }
     }
 }
 

@@ -532,6 +532,11 @@ public final class AppEnvironment: @unchecked Sendable {
             let item = TasteItem(source: MangaUrls.source, id: added.id, tags: gallery?.tags ?? [], credits: TasteItem.credits(artists: artists))
             try? self.taste.store(.comics).record(signal: .queued, item: item)
         }
+        // A lost cover comes back from the saved work's thumbnail when it is in the library.
+        queue.libraryCover = { [weak self] id in
+            guard let work = try? self?.database.getWork(galleryId: id), work.thumbStatus == "ready", let path = work.thumbPath else { return nil }
+            return LocalThumbnailCache.shared.image(forPath: path) ?? UIImage(contentsOfFile: path)
+        }
         readingQueueStorage = queue
         return queue
     }
