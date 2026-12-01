@@ -679,10 +679,6 @@ struct SearchScrollView<Content: View, Panel: View>: View {
 
     /// Read on every frame of a scroll, so kept out of SwiftUI's state: the content is not redrawn as it moves.
     @State private var tracker = SearchFieldTracker()
-    /// The list's visible height and its content's. A list shorter than the screen is padded out
-    /// to it, so it can still scroll the field away.
-    @State private var viewport: CGFloat = 0
-    @State private var contentHeight: CGFloat = 0
     private let space = "search.scroll"
 
     var body: some View {
@@ -698,14 +694,18 @@ struct SearchScrollView<Content: View, Panel: View>: View {
                     Color.clear.frame(height: 0).id(SearchScrollAnchor.content)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(space)).minY } action: { [tracker] in tracker.revealed = $0 }
                     VStack(spacing: 0) { content() }
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0; tuckAway(proxy) }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [tracker] in tracker.contentHeight = $0; tuckAway(proxy) }
                     // Empty space under a short list, rather than a taller frame around it: a frame
                     // would stretch whatever in the content takes the height it is offered.
-                    if showsField { Color.clear.frame(height: max(0, viewport - contentHeight)) }
+                    if showsField { SearchScrollFiller(tracker: tracker) }
                 }
             }
             .coordinateSpace(name: space)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [tracker] in
+                guard tracker.viewport != $0 else { return }
+                tracker.viewport = $0
+                tuckAway(proxy)
+            }
             .modifier(SearchFieldSettling(tracker: tracker, enabled: showsField) { show in
                 tracker.settled = true
                 withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(show ? SearchScrollAnchor.field : SearchScrollAnchor.content, anchor: .top) }
@@ -714,7 +714,6 @@ struct SearchScrollView<Content: View, Panel: View>: View {
                 if showsField { panel().padding(.top, SearchFieldPlacement.height) }
             }
             .onAppear { tuckAway(proxy) }
-            .onChange(of: viewport) { _, _ in tuckAway(proxy) }
             .onChange(of: focused.wrappedValue) { _, isFocused in
                 guard isFocused, showsField else { return }
                 tracker.settled = true
@@ -740,6 +739,18 @@ private enum SearchScrollAnchor: Hashable { case field, content }
     var revealed: CGFloat = SearchFieldPlacement.height
     /// Set once the list has been used, so the field never tucks itself away under the person's finger.
     @ObservationIgnored var settled = false
+    /// The list's visible height and its content's. A list shorter than the screen is padded out to
+    /// it, so it can still scroll the field away. Kept here, read only by the filler under the list:
+    /// a lazy list's height changes all through a scroll, and as the list view's own state it
+    /// rebuilt every card on screen each time, stalling the scroll in every mode.
+    var viewport: CGFloat = 0
+    var contentHeight: CGFloat = 0
+}
+
+/// The empty space under a list shorter than the screen.
+private struct SearchScrollFiller: View {
+    let tracker: SearchFieldTracker
+    var body: some View { Color.clear.frame(height: max(0, tracker.viewport - tracker.contentHeight)) }
 }
 
 /// The field fades as it slides under the bar, so a tucked-away field never shows through it.
