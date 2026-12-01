@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/content/reading_queue.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/presentation/content/reading_queue_views.dart';
+import 'package:tegnal/presentation/design/glass.dart';
 import 'package:tegnal/presentation/navigation/app_state.dart';
 import 'package:tegnal/presentation/navigation/root_tab_view.dart';
 
@@ -44,5 +46,79 @@ void main() {
     state.tab = AppTab.works;
     await tester.pumpAndSettle();
     expect(opacity(), 1, reason: 'It comes back on the other tabs');
+  });
+
+  Future<void> pumpTabs(WidgetTester tester, Size size, {AppTab tab = AppTab.folders}) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = AppState()..tab = tab;
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: RootTabView(state: state, pages: {for (final tab in AppTab.values) tab: const SizedBox.expand()}),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Rect smartCircle(WidgetTester tester) => tester.getRect(find.byWidgetPredicate((widget) => widget is Glass && widget.shape is CircleBorder));
+
+  testWidgets('Upright, the tabs keep their full-width bar with titles under the symbols', (tester) async {
+    await pumpTabs(tester, const Size(402, 874));
+    expect(find.byKey(const ValueKey('tabBar.compactCapsule')), findsNothing);
+    final smart = smartCircle(tester);
+    expect(smart.height, tabBarHeight);
+    expect(smart.right, 402 - 21);
+    final saved = tester.getRect(find.text('Saved'));
+    final folder = tester.getRect(find.byType(Icon).first);
+    expect(saved.top, greaterThan(folder.bottom - 1), reason: 'The title sits under its symbol');
+  });
+
+  for (final (name, size) in [('phone', const Size(874, 402)), ('tablet', const Size(1376, 1032))]) {
+    testWidgets('On its side ($name) the bar takes the iPhone landscape form', (tester) async {
+      await pumpTabs(tester, size, tab: AppTab.settings);
+      final capsule = tester.getRect(find.byKey(const ValueKey('tabBar.compactCapsule')));
+      expect(capsule.height, compactTabBarHeight);
+      expect(capsule.left, 38, reason: '38 pt in from the leading side');
+      expect(capsule.bottom, size.height - 20, reason: '20 pt above the bottom edge');
+      // Only as wide as its tabs (each one the widest title's room), not across the screen.
+      final widest = [
+        for (final title in ['Saved', 'Explore', 'Tags', 'Settings']) tester.getSize(find.text(title)).width,
+      ].reduce(math.max);
+      expect(capsule.width, closeTo(4 * (8 + 20 + 10 + widest + 13) + 8, 4));
+
+      final smart = smartCircle(tester);
+      expect(capsule.right, lessThan(smart.left));
+      expect(smart.size, const Size.square(compactTabBarHeight));
+      expect(smart.right, size.width - 38, reason: 'Smart sits alone at the trailing side');
+      expect(smart.bottom, size.height - 20);
+
+      // Each symbol sits beside its title.
+      final saved = tester.getRect(find.text('Saved'));
+      final folder = tester.getRect(find.byType(Icon).first);
+      expect(saved.left, greaterThan(folder.right));
+      expect((saved.center.dy - folder.center.dy).abs(), lessThan(1.5));
+    });
+  }
+
+  testWidgets('On its side, Up Next and the lists follow the shorter bar', (tester) async {
+    tester.view.physicalSize = const Size(874, 402);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    double? clearance;
+    double? accessory;
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: Builder(
+          builder: (context) {
+            clearance = tabBarClearance(context);
+            accessory = rootAccessoryBottom(context);
+            return const SizedBox.expand();
+          },
+        ),
+      ),
+    );
+    expect(accessory, 78, reason: 'iOS keeps Up Next 78 pt above the bottom edge sideways');
+    expect(clearance, 44 + 20 + 16);
   });
 }
