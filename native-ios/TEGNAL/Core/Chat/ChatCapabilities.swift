@@ -186,7 +186,7 @@ struct ChatCensor: Codable, Equatable, Sendable {
     }
 
     static let switches = ["on", "off", "same"]
-    static let layers = ["eyes", "body", "exposed", "all"]
+    static let layers = ["eyes", "body", "exposed", "feet", "all"]
     static let modes = ["cover", "keep", "same"]
     static let effects = ["mosaic", "blur", "black", "band", "same"]
     static let areas = ["box", "circle", "whole", "same"]
@@ -201,7 +201,7 @@ struct ChatCensor: Codable, Equatable, Sendable {
         ("buttocks", ["buttocks"]), ("hips", ["hip"]), ("legs_apart", ["legsApart", "legsApartBare", "standingSplit", "standingSplitBare"]),
         ("jack_o_pose", ["jackO", "jackOBehind"]), ("head", ["head"]),
         ("animal_heads", ["catHead", "foxHead", "rabbitHead", "bearHead", "ponyHead", "horseHead", "dragonHead", "birdHead"]),
-        ("wings", ["wings"]), ("animal_body", ["animalBody"]),
+        ("wings", ["wings"]), ("animal_body", ["animalBody"]), ("feet", ["feet"]),
     ]
     static let maximumWords = CensorSettings.maximumText
 
@@ -222,6 +222,7 @@ struct ChatCensor: Codable, Equatable, Sendable {
         case "eyes": "deepghs-eye-v1-n"
         case "body": "booru-yolo-aa22"
         case "exposed": "deepghs-censor-v1-n"
+        case "feet": "foot-anime-v3"
         default: nil
         }
     }
@@ -230,6 +231,7 @@ struct ChatCensor: Codable, Equatable, Sendable {
         case "deepghs-eye-v1-n": "eyes"
         case "booru-yolo-aa22": "body"
         case "deepghs-censor-v1-n", "deepghs-censor-v1-s": "exposed"
+        case "foot-anime-v3": "feet"
         default: modelID
         }
     }

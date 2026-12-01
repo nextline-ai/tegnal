@@ -3582,3 +3582,8 @@
 "chat.censor.needsModels" = "検閲をオンにするには検出モデルが必要です。";
 "chat.censor.download" = "モデルを入手してオンにする";
 "chat.censor.undo" = "元に戻す";
+"censor.reorder" = "並べ替え";
+"censor.reorder.footer" = "ハンドルをドラッグして並べ替えます。上にあるレイヤーが下のレイヤーの上に描かれます。";
+"censor.layers.footer.v2" = "モデルごとに独自の効果を持つレイヤーです。リストで上にあるレイヤーが下のレイヤーの上に描かれます。順番は「並べ替え」で変えられます。";
+"censor.layer.feet" = "足";
+"Feet" = "足";
