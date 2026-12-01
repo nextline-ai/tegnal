@@ -201,6 +201,7 @@ class MainActivity : FlutterActivity() {
         EncryptedHelloTransport.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // On-device image translation for the reader and the image viewer.
         ImageTranslator.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        CensorDetector.register(flutterEngine.dartExecutor.binaryMessenger)
         // Learning mode's sounds, on the media volume.
         StudySound.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // Alerts for a new cheat-sheet edition.

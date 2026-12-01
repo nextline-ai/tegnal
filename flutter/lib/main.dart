@@ -1,3 +1,5 @@
+import 'core/censor/censor_models.dart';
+import 'core/censor/censor_settings.dart';
 import 'core/addons/addon_store.dart';
 import 'core/backup/update_backup.dart';
 
@@ -265,6 +267,9 @@ Future<AppServices> _launch() async {
   ReaderPreferences.install(preferences);
   // Learning mode reads whether it opens the app, and its sounds' switch, from the image-mode preferences.
   StudyMode.shared.attach(preferences.booruDefaults);
+  // Image Mode's censor: its settings, and the detection models downloaded on this device.
+  CensorState.shared = CensorState(preferences.booruDefaults);
+  CensorModelStore.shared = CensorModelStore(files: CensorModelFiles(Directory('${(await loadingSupport).path}/CensorModels')));
   // TEGNAL's update notice compares this build, and remembers a notice put off.
   AppNotices.shared
     ..build = int.tryParse(await _build()) ?? 0

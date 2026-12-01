@@ -53,7 +53,7 @@ class _RecapHomeViewState extends State<RecapHomeView> {
   int _generation = 0;
 
   TasteContext get _taste => widget.taste;
-  bool get _private => _taste.booru.safeMode;
+  bool get _private => _taste.booru.adultModesClosed;
   String get _requestKey {
     if (_video) {
       final store = VideoStore.shared;

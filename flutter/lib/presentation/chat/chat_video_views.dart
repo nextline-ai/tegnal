@@ -30,10 +30,10 @@ abstract final class ChatVideoSupport {
 
   /// Video mode can be used now: Safe Mode off and a video website connected (the fixture counts as one).
   static bool usable(BooruContext booru) =>
-      ChatSupports.videoUsable(safeMode: booru.safeMode, videoSites: VideoStore.shared.sites.length + (ChatFixture.videoSource != null ? 1 : 0));
+      ChatSupports.videoUsable(safeMode: booru.adultModesClosed, videoSites: VideoStore.shared.sites.length + (ChatFixture.videoSource != null ? 1 : 0));
 
   /// What every chat request says the app can do now (§11.2).
-  static List<String> supports(BooruContext booru) => usable(booru) ? const [ChatSupports.videos] : const [];
+  static List<String> supports(BooruContext booru) => [if (usable(booru)) ChatSupports.videos, ChatSupports.censor];
 
   /// The reader while video mode can be used now, else null.
   static VideoProviding? sourceIfUsable(BooruContext booru) => usable(booru) ? source : null;

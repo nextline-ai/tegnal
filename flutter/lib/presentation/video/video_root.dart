@@ -125,7 +125,7 @@ class VideoRootPages {
   Widget _tab(String title, WidgetBuilder build) => ListenableBuilder(
     listenable: VideoStore.shared,
     builder: (context, _) {
-      if (safeMode()) return _SafeModeHidden(state: state, title: title);
+      if (safeMode()) return _SafeModeHidden(state: state, title: title, censor: !(booru?.safeMode() ?? true));
       if (VideoStore.shared.sites.isEmpty) {
         return ColoredBox(
           color: TegnalColors.background.resolveFrom(context),
@@ -247,9 +247,12 @@ class VideoRootPages {
 }
 
 class _SafeModeHidden extends StatelessWidget {
-  const _SafeModeHidden({required this.state, required this.title});
+  const _SafeModeHidden({required this.state, required this.title, this.censor = false});
   final AppState state;
   final String title;
+
+  /// Closed by Image Mode's censor rather than Safe Mode.
+  final bool censor;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
@@ -260,8 +263,12 @@ class _SafeModeHidden extends StatelessWidget {
           child: Center(
             child: ContentUnavailable(
               icon: CupertinoIcons.eye_slash,
-              title: L10n.text('Hidden in Safe Mode'),
-              description: L10n.text('Safe Mode shows only all-ages images. Video Mode comes back when you turn it off in Settings.'),
+              title: L10n.text(censor ? 'Hidden While Censor Is On' : 'Hidden in Safe Mode'),
+              description: L10n.text(
+                censor
+                    ? "Censor covers only Image Mode's images, so Video Mode is closed while it is on. It comes back when you turn Censor off in Image Mode's Settings."
+                    : 'Safe Mode shows only all-ages images. Video Mode comes back when you turn it off in Settings.',
+              ),
             ),
           ),
         ),

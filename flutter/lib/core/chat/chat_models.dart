@@ -6,6 +6,7 @@ import 'package:collection/collection.dart';
 
 import '../support/l10n.dart';
 import '../support/swift_json.dart' show uuidString;
+import 'chat_capabilities.dart';
 
 // AI 챗봇 (beta): the shapes the chat server sends and takes (`docs/features/chatbots.md` §2.1, §3, §4), as
 // `ChatModels.swift` has them. Everything here is plain data.
@@ -546,8 +547,7 @@ enum ChatCapability {
   images,
   videos,
   choices,
-  /// §13: changes Image Mode's censor. Known so a bot with it does not ask for an update; Android has no censor yet, so it
-  /// never says it supports the tool and the server never offers it here.
+  /// §13: changes Image Mode's censor.
   censor;
 
   static final known = {for (final value in values) value.name};
@@ -558,8 +558,11 @@ enum ChatCapability {
 /// what an older app sends.
 abstract final class ChatSupports {
   static const videos = 'videos';
+
+  /// §13: this app can change Image Mode's censor (Android since the censor's port).
+  static const censor = 'censor';
   static List<String> current({required bool safeMode, required int videoSites}) =>
-      videoUsable(safeMode: safeMode, videoSites: videoSites) ? const [videos] : const [];
+      [if (videoUsable(safeMode: safeMode, videoSites: videoSites)) videos, censor];
   static bool videoUsable({required bool safeMode, required int videoSites}) => !safeMode && videoSites > 0;
 }
 
@@ -677,7 +680,7 @@ class ChatExerciseOutcome {
 /// One tool call in an assistant message. `result` is what happened on this device (§3.1): `completed`, `skipped`, a chosen
 /// option, or null for `shown`.
 class ChatToolCall {
-  ChatToolCall({String? id, required this.name, required Object? input, this.result, this.outcome}) : id = id ?? uuidString(), input = chatJson(input);
+  ChatToolCall({String? id, required this.name, required Object? input, this.result, this.outcome, this.censor}) : id = id ?? uuidString(), input = chatJson(input);
   final String id;
   final String name;
 
@@ -687,6 +690,9 @@ class ChatToolCall {
 
   /// `exercise` on this device: how it went (shown on the finished marker). Never sent.
   ChatExerciseOutcome? outcome;
+
+  /// `censor` (§13) on this device: the settings before it, for the card's Undo. Never sent.
+  ChatCensorRecord? censor;
 
   static ChatToolCall? parse(Object? json) {
     final map = _object(json);
@@ -698,10 +704,11 @@ class ChatToolCall {
       input: map['input'],
       result: _string(map['result']),
       outcome: ChatExerciseOutcome.parse(map['outcome']),
+      censor: ChatCensorRecord.parse(map['censor']),
     );
   }
 
-  Map<String, Object?> toJson() => {'id': id, 'name': name, 'input': input, 'result': ?result, 'outcome': ?outcome?.toJson()};
+  Map<String, Object?> toJson() => {'id': id, 'name': name, 'input': input, 'result': ?result, 'outcome': ?outcome?.toJson(), 'censor': ?censor?.toJson()};
   ChatToolCall copy() => ChatToolCall.parse(toJson())!;
 }
 
@@ -870,7 +877,7 @@ class ChatWireRequest {
 
   static const maximumBytes = 64 * 1024;
   static const maximumUserText = 2000;
-  static const maximumResultText = 200;
+  static const maximumResultText = 600;
 
   Map<String, Object?> toJson() => {
     'bot': bot,

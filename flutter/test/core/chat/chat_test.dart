@@ -1249,9 +1249,9 @@ void main() {
     });
 
     test('videos are offered only while video mode is usable, read at each send', () async {
-      expect(ChatSupports.current(safeMode: false, videoSites: 1), ['videos']);
-      expect(ChatSupports.current(safeMode: true, videoSites: 2), isEmpty, reason: 'Safe Mode hides video mode');
-      expect(ChatSupports.current(safeMode: false, videoSites: 0), isEmpty, reason: 'No video website connected');
+      expect(ChatSupports.current(safeMode: false, videoSites: 1), ['videos', 'censor']);
+      expect(ChatSupports.current(safeMode: true, videoSites: 2), ['censor'], reason: 'Safe Mode (or censor) hides video mode');
+      expect(ChatSupports.current(safeMode: false, videoSites: 0), ['censor'], reason: 'No video website connected');
       final history = [ChatMessage(role: ChatRole.user, text: 'hi')];
       expect(ChatWireRequest.make(bot: 'croquis-coach', locale: 'ko', supports: ['videos'], history: history)!.toJson()['supports'], ['videos']);
       expect(ChatWireRequest.make(bot: 'croquis-coach', locale: 'ko', history: history)!.toJson().containsKey('supports'), isFalse);
@@ -1271,8 +1271,8 @@ void main() {
       store.send('b', thread: thread);
       await store.idle();
       expect(sent, [
-        ['videos'],
-        null,
+        ['videos', 'censor'],
+        ['censor'],
       ]);
     });
 
