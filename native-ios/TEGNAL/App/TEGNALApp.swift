@@ -144,7 +144,7 @@ struct TEGNALApp: App {
         let servers = env.booru.selectedServers
         // The first pages are read ahead only for someone on the way to the library.
         return LaunchRequest(active: enabled && stage.libraryWarm && scenePhase == .active && launchThermalAllowed && env.isOnboardingCompleted,
-                             query: env.isSiteVerified && !env.booruSafeMode ? env.launchMangaQuery : nil, site: env.mangaSiteAddress,
+                             query: env.isSiteVerified && !env.adultModesClosed ? env.launchMangaQuery : nil, site: env.mangaSiteAddress,
                              servers: servers, booruQuery: "")
     }
     private var splashEnabled: Bool { stage.enabled }

@@ -455,9 +455,9 @@ final class ChatTests: XCTestCase {
     }
 
     func testVideosAreOfferedOnlyWhileVideoModeIsUsable() async throws {
-        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 1), ["videos"])
-        XCTAssertEqual(ChatSupports.current(safeMode: true, videoSites: 2), [], "Safe Mode hides video mode")
-        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 0), [], "No video website connected")
+        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 1), ["videos", "censor"])
+        XCTAssertEqual(ChatSupports.current(safeMode: true, videoSites: 2), ["censor"], "Safe Mode (or censor) hides video mode")
+        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 0), ["censor"], "No video website connected")
         let history: [ChatMessage] = [.init(role: .user, text: "hi")]
         func body(_ request: ChatWireRequest?) throws -> [String: Any] {
             try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(request))) as? [String: Any])
@@ -478,9 +478,9 @@ final class ChatTests: XCTestCase {
         store.send("a", in: thread); await waitUntilIdle(store)
         usable = false
         store.send("b", in: thread); await waitUntilIdle(store)
-        XCTAssertEqual(sent.first as? [String], ["videos"])
+        XCTAssertEqual(sent.first as? [String], ["videos", "censor"])
         XCTAssertEqual(sent.count, 2)
-        XCTAssertNil(sent.last ?? nil, "Read at each send: Safe Mode turned on in between")
+        XCTAssertEqual(sent.last as? [String], ["censor"], "Read at each send: Safe Mode turned on in between")
     }
 
     func testAVideoExerciseFindsVideoModesVideosOrSaysItCannot() async throws {
@@ -1192,6 +1192,35 @@ final class ChatTests: XCTestCase {
 
     static let exerciseJSON = #"{"title":"명암 3단계 크로키","instruction":"밝은 면, 중간, 그림자만 칠해 보세요.","tags":["solo","monochrome","chiaroscuro"],"goal":{"kind":"time","value":300}}"#
     static var exerciseInput: ChatJSON { try! JSONDecoder().decode(ChatJSON.self, from: Data(exerciseJSON.utf8)) }
+
+    /// §13: a censor tool is made once as the answer is kept; its result is the settings after it, and Undo tells the model.
+    func testACensorToolIsMadeOnceAndCanBeUndone() async throws {
+        let (store, transport, _, _) = makeStore()
+        let input = #"{"censor":"same","layer":"eyes","layer_on":"same","mode":"same","effect":"black","area":"circle","strength":"same","margin":"same","words":"CENSORED","parts_on":[],"parts_off":[],"move":"same","reset":false}"#
+        transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"바꿨어요\"}\n\n", "event: tool\ndata: {\"name\":\"censor\",\"input\":\(input)}\n\n", "event: done\ndata: {}\n\n"]) }
+        var made: [ChatJSON] = []
+        store.censor = { json in
+            made.append(json)
+            return ("Censor off. Layers…", ChatCensorRecord(enabled: false, layers: CensorSettings.defaultLayers, needsModels: false))
+        }
+        let thread = store.newThread(bot: "croquis-coach")
+        store.send("눈은 검정 원으로", in: thread); await waitUntilIdle(store)
+        let answer = try XCTUnwrap(store.messages(thread).last)
+        XCTAssertEqual(made.count, 1)
+        XCTAssertEqual(answer.tools.first?.result, "Censor off. Layers…")
+        XCTAssertNotNil(answer.tools.first?.censor)
+        store.undoCensor("The person undid this change.", tool: answer.tools[0].id, in: answer.id, thread: thread)
+        let undone = try XCTUnwrap(store.messages(thread).last?.tools.first)
+        XCTAssertEqual(undone.censor?.undone, true)
+        XCTAssertEqual(undone.result, "The person undid this change.")
+        XCTAssertEqual(made.count, 1, "Undo does not make the change again")
+
+        // Without the environment's hook the result says nothing was changed.
+        store.censor = nil
+        store.send("다시", in: thread); await waitUntilIdle(store)
+        XCTAssertEqual(store.messages(thread).last?.tools.first?.result, "Not changed: this app could not read the change.")
+        XCTAssertTrue(ChatCapability.known.contains("censor"), "A bot with the censor tool does not ask for an update")
+    }
 
     private func makeStore(token: String? = "tok") -> (ChatStore, StubChatTransport, ChatMemoryCredentials, ChatDisk) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "ChatTests-" + UUID().uuidString)

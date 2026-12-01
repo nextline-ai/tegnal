@@ -161,6 +161,9 @@ final class ChatStore {
     @ObservationIgnored private let locale: () -> String
     /// §11.2: what the app can do right now, sent with every chat request (`ChatSupports`). Set by the app's environment.
     @ObservationIgnored var supports: () -> [String] = { [] }
+    /// §13: makes a `censor` tool's change on this device; its result for the model and the record for the card. Set by the
+    /// app's environment; without it the tool's result says it could not be made.
+    @ObservationIgnored var censor: ((ChatJSON) -> (result: String, record: ChatCensorRecord)?)?
 
     /// The server gave this device a token (it registers itself, without a code).
     private(set) var registered: Bool
@@ -792,8 +795,27 @@ final class ChatStore {
             answer.tools = []
             guard !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         }
+        // §13: a censor change is made once, as the answer is kept; its result is the settings after it.
+        for index in answer.tools.indices where answer.tools[index].name == ChatCapability.censor.rawValue {
+            if let made = censor?(answer.tools[index].input) {
+                answer.tools[index].result = String(made.result.prefix(ChatWireRequest.maximumResultText))
+                answer.tools[index].censor = made.record
+            } else {
+                answer.tools[index].result = "Not changed: this app could not read the change."
+            }
+        }
         var messages = messages(thread)
         messages.append(answer)
+        setMessages(messages, thread)
+    }
+
+    /// §13: the card's Undo put the settings back; the tool's result says so to the model.
+    func undoCensor(_ result: String, tool toolID: UUID, in messageID: UUID, thread: UUID) {
+        var messages = messages(thread)
+        guard let m = messages.firstIndex(where: { $0.id == messageID }), let t = messages[m].tools.firstIndex(where: { $0.id == toolID }) else { return }
+        if let through = summary(of: thread)?.through, let last = messages.firstIndex(where: { $0.id == through }), m <= last { dropSummary(thread) }
+        messages[m].tools[t].result = String(result.prefix(ChatWireRequest.maximumResultText))
+        messages[m].tools[t].censor?.undone = true
         setMessages(messages, thread)
     }
 
