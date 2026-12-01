@@ -659,7 +659,7 @@ void main() {
       }
     });
 
-    testWidgets('turning the phone with the player full hides the status bar and fades the new shape in from black (2026-12-01)', (tester) async {
+    testWidgets('turning the phone with the player full hides the status bar, and upright brings it back (2026-12-01)', (tester) async {
       final item = video('t', title: 'Turn Clip');
       VideoPlayback.shared
         ..item = item
@@ -694,16 +694,8 @@ void main() {
       expect(modes, isEmpty, reason: 'Upright, the status bar stays');
 
       turn(() => size = const Size(874, 402));
-      await tester.pump();
-      final shade = find.byKey(const ValueKey('turn'));
-      expect(shade, findsOneWidget, reason: 'The first frame at the new shape is black');
-      await tester.pump();
-      expect(modes.last, contains('immersiveSticky'), reason: 'On its side the picture has the whole screen, status bar and all');
-      await tester.pump(const Duration(milliseconds: 140));
-      final halfway = (tester.widget<ColoredBox>(find.descendant(of: shade, matching: find.byType(ColoredBox))).color.a);
-      expect(halfway, inExclusiveRange(0, 1), reason: 'Fading in');
       await tester.pumpAndSettle();
-      expect(shade, findsNothing);
+      expect(modes.last, contains('immersiveSticky'), reason: 'On its side the picture has the whole screen, status bar and all');
 
       turn(() => size = const Size(402, 874));
       await tester.pumpAndSettle();
