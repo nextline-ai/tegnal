@@ -103,7 +103,10 @@ class _SheetBodyState extends State<_SheetBody> {
           child: NotificationListener<ScrollNotification>(
             // Pulling down at the top of the content drags the sheet, as on iOS.
             onNotification: (notification) {
-              if (notification is OverscrollNotification && notification.overscroll < 0 && notification.dragDetails != null) {
+              if (notification is OverscrollNotification &&
+                  notification.metrics.axis == Axis.vertical &&
+                  notification.overscroll < 0 &&
+                  notification.dragDetails != null) {
                 setState(() => _drag = math.max(0, _drag - notification.overscroll));
               } else if (notification is ScrollEndNotification && _drag > 0) {
                 _dragEnd(DragEndDetails(primaryVelocity: notification.dragDetails?.primaryVelocity), height);
@@ -131,7 +134,12 @@ class _SheetBodyState extends State<_SheetBody> {
                             builder: (inner) => MediaQuery.removeViewInsets(
                               context: inner,
                               removeBottom: true,
-                              child: Builder(builder: (context) => widget.route.builder(context, _controller)),
+                              // The content stops at its top instead of bouncing, so a pull down there moves the sheet from anywhere on
+                              // it, as an iOS sheet does; only the bar at the top did before.
+                              child: ScrollConfiguration(
+                                behavior: const _SheetScrollBehavior(),
+                                child: Builder(builder: (context) => widget.route.builder(context, _controller)),
+                              ),
                             ),
                           ),
                         ),
@@ -158,5 +166,31 @@ class _SheetBodyState extends State<_SheetBody> {
         ),
       ),
     );
+  }
+}
+
+/// Sheet content: bounces at its bottom as everywhere, but stops at its top, where a pull down belongs to the sheet.
+class _SheetScrollBehavior extends CupertinoScrollBehavior {
+  const _SheetScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) => const _TopHeldPhysics(parent: AlwaysScrollableScrollPhysics());
+}
+
+class _TopHeldPhysics extends BouncingScrollPhysics {
+  const _TopHeldPhysics({super.parent});
+
+  @override
+  _TopHeldPhysics applyTo(ScrollPhysics? ancestor) => _TopHeldPhysics(parent: buildParent(ancestor));
+
+  @override
+  double applyBoundaryConditions(ScrollMetrics position, double value) {
+    if (position.axis == Axis.vertical && value < position.pixels && position.pixels <= position.minScrollExtent) {
+      return value - position.pixels;
+    }
+    if (position.axis == Axis.vertical && value < position.minScrollExtent && position.minScrollExtent < position.pixels) {
+      return value - position.minScrollExtent;
+    }
+    return super.applyBoundaryConditions(position, value);
   }
 }
