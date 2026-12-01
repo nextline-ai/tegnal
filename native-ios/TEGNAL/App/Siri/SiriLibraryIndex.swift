@@ -19,7 +19,7 @@ import SwiftUI
         if ContentUITestSupport.enabled || ContentUITestSupport.unitTestsEnabled { return }
         #endif
         if running != nil { again = true; return }
-        let library = SiriLibrary(database: env.database, safeMode: env.booruSafeMode), enabled = isEnabled
+        let library = SiriLibrary(database: env.database, safeMode: env.adultModesClosed), enabled = isEnabled
         running = Task(priority: .utility) {
             await SiriIndexWriter(index: CSSearchableIndex(name: "TEGNAL.library"), state: SiriIndexState.standard).sync(library: library, enabled: enabled)
             running = nil

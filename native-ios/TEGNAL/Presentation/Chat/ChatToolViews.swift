@@ -20,6 +20,8 @@ struct ChatToolView: View {
             if let images = ChatImages(tool.input) { ChatImagesStrip(images: images, chat: chat, source: source) }
         case ChatCapability.videos.rawValue:
             if let videos = ChatVideos(tool.input) { ChatVideosStrip(videos: videos, chat: chat, tint: tint) }
+        case ChatCapability.censor.rawValue:
+            if ChatCensor(tool.input) != nil { ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint) }
         case ChatCapability.choices.rawValue:
             if let choices = ChatChoices(tool.input) {
                 ChatChoicesView(choices: choices, chosen: tool.result, enabled: latest && !chat.isSending(thread) && !chat.closed, tint: tint) { option in
@@ -943,6 +945,88 @@ struct ChatImagesStrip: View {
         .appFullScreenCover(item: $selected) { post in
             if let server = store.servers.first(where: { $0.id == post.serverID }) {
                 BooruPostView(post: post, posts: posts, server: server, source: feed ?? source)
+            }
+        }
+    }
+}
+
+
+// MARK: - censor (§13)
+
+/// What a `censor` tool changed: Image Mode's censor as it is now, layer by layer, with Undo and the Censor settings. When
+/// it was asked to turn on before any model was downloaded, the card offers the download and turns it on after.
+struct ChatCensorCard: View {
+    let chat: ChatStore
+    let thread: UUID
+    let messageID: UUID
+    let tool: ChatToolCall
+    let tint: Color
+    @State private var settingsOpen = false
+    private var state: CensorState { .shared }
+    private var models: CensorModelStore { .shared }
+
+    var body: some View {
+        let settings = state.settings
+        let record = tool.censor
+        let layers = settings.layers(for: models.models.isEmpty ? CensorSettings.defaultLayers.map(\.modelID) : models.models.map(\.id))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkerboard.rectangle").foregroundStyle(tint)
+                Text(L10n.text(record?.undone == true ? "chat.censor.undone" : record == nil ? "chat.censor.title" : "chat.censor.changed"))
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 8)
+                Text(L10n.text(settings.enabled ? "settings.value.on" : "settings.value.off"))
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background((settings.enabled ? Color.green : Color.secondary).opacity(0.18), in: Capsule())
+                    .foregroundStyle(settings.enabled ? Color.green : Color.secondary)
+            }
+            ForEach(layers) { layer in
+                let listing = models.models.first { $0.id == layer.modelID }
+                HStack(spacing: 10) {
+                    Image(systemName: CensorLayerStyle.symbol(layer.modelID))
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(CensorLayerStyle.tint(layer.modelID).gradient, in: RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(CensorLayerStyle.title(layer.modelID, listing: listing)).font(.footnote.weight(.semibold))
+                        Text(CensorLayerStyle.summary(layer, classes: listing?.classes ?? [])).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if record?.needsModels == true && models.installed.isEmpty {
+                Text(L10n.text("chat.censor.needsModels")).font(.footnote).foregroundStyle(.orange)
+                Button {
+                    models.downloadAll(thenEnable: true)
+                } label: {
+                    Label(L10n.text("chat.censor.download"), systemImage: "arrow.down.circle.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).tint(tint)
+                .disabled(models.isBusy)
+                .accessibilityIdentifier("chat.censor.download")
+                if let progress = models.progressText { Text(progress).font(.caption).foregroundStyle(.secondary) }
+                if case .failed(let message) = models.phase { Text(message).font(.caption).foregroundStyle(.secondary) }
+            }
+            HStack(spacing: 8) {
+                if let record, !record.undone {
+                    Button(L10n.text("chat.censor.undo"), systemImage: "arrow.uturn.backward") {
+                        chat.undoCensor(ChatCensorTool.undo(record), tool: tool.id, in: messageID, thread: thread)
+                    }
+                    .accessibilityIdentifier("chat.censor.undo")
+                }
+                Button(L10n.text("Censor"), systemImage: "slider.horizontal.3") { settingsOpen = true }
+                    .accessibilityIdentifier("chat.censor.settings")
+            }
+            .buttonStyle(.bordered).controlSize(.small).tint(tint)
+        }
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityIdentifier("chat.censor.card")
+        .sheet(isPresented: $settingsOpen) {
+            NavigationStack {
+                CensorSettingsView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { settingsOpen = false } } }
             }
         }
     }

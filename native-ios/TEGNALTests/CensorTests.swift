@@ -2,6 +2,7 @@ import XCTest
 import CryptoKit
 import CoreImage
 import CoreML
+import UIKit
 import ImageIO
 @testable import TEGNAL
 
@@ -15,7 +16,7 @@ final class CensorTests: XCTestCase {
         let settings = CensorSettings.load(defaults)
         XCTAssertFalse(settings.enabled)
         XCTAssertEqual(settings.layers.map(\.modelID), ["deepghs-eye-v1-n", "booru-yolo-aa22", "deepghs-censor-v1-n"])
-        XCTAssertEqual(settings.layers.map(\.effect), [.black, .mosaic, .mosaic])
+        XCTAssertEqual(settings.layers.map(\.effect), [.band, .mosaic, .mosaic])
         XCTAssertEqual(settings.layers.map(\.shape), [.box, .box, .circle])
         XCTAssertTrue(settings.layers.allSatisfy { $0.enabled && $0.mode == .cover && $0.disabledParts.isEmpty })
     }
@@ -364,5 +365,142 @@ final class CensorTests: XCTestCase {
             XCTAssertGreaterThan(result.image.found, 0, sample.file)
             XCTAssertNotEqual(result.image.data, data, sample.file)
         }
+    }
+
+    // MARK: Band, repeated words, the chatbots' tool
+
+    private func solidImage(width: Int, height: Int, gray: CGFloat) throws -> CGImage { image(width: width, height: height, gray: gray) }
+    private func detection(_ box: CGRect) -> CensorDetection { CensorDetection(className: "eye", score: 0.9, box: box) }
+    /// Red channels of every pixel, top-left first, read once per image.
+    private final class Pixels { let width: Int; let bytes: [UInt8]; init(width: Int, bytes: [UInt8]) { self.width = width; self.bytes = bytes } }
+    private var pixelCache: [ObjectIdentifier: Pixels] = [:]
+    private func gray(_ image: CGImage, x: Int, y: Int) throws -> Double {
+        let key = ObjectIdentifier(image)
+        if pixelCache[key] == nil {
+            let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let raw = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            pixelCache[key] = Pixels(width: image.width, bytes: Array(UnsafeBufferPointer(start: raw, count: image.width * image.height * 4)))
+        }
+        let pixels = pixelCache[key]!
+        return Double(pixels.bytes[y * pixels.width * 4 + x * 4]) / 255
+    }
+
+    func testABandJoinsAPairOfEyesAndTurnsAlongThem() {
+        let left = CGRect(x: 100, y: 200, width: 40, height: 20), right = CGRect(x: 180, y: 220, width: 40, height: 20)
+        let bands = CensorBand.bands([left, right], widen: 0)
+        XCTAssertEqual(bands.count, 1, "Two eyes side by side are one bar")
+        let bar = bands[0]
+        XCTAssertEqual(bar.center.x, 160, accuracy: 0.01); XCTAssertEqual(bar.center.y, 220, accuracy: 0.01)
+        XCTAssertEqual(bar.angle, atan2(20, 80), accuracy: 0.001, "Turned along the eyes")
+        XCTAssertGreaterThan(bar.length, (80 * 80 + 20 * 20).squareRoot() + 40, "Reaches past both eyes")
+        XCTAssertEqual(bar.thickness, 20, accuracy: 0.01)
+        // Another face's eyes far away get their own bar; a single eye gets one too.
+        XCTAssertEqual(CensorBand.bands([left, right, CGRect(x: 600, y: 600, width: 40, height: 20)], widen: 0).count, 2)
+        XCTAssertEqual(CensorBand.bands([left], widen: 5).first?.thickness ?? 0, 30, accuracy: 0.01, "The margin widens every side")
+        // Eyes stacked steeply are not one bar.
+        XCTAssertEqual(CensorBand.bands([left, CGRect(x: 105, y: 280, width: 40, height: 20)], widen: 0).count, 2)
+    }
+
+    func testTheBandCoversTheGapBetweenTheEyesInBlack() throws {
+        let image = try solidImage(width: 400, height: 300, gray: 1)
+        var layer = CensorLayer(modelID: "deepghs-eye-v1-n", effect: .band, shape: .box, margin: 0)
+        layer.strength = 0.03
+        let eyes = [detection(CGRect(x: 100, y: 100, width: 40, height: 20)), detection(CGRect(x: 220, y: 100, width: 40, height: 20))]
+        let covered = try XCTUnwrap(CensorRenderer.compose(image, layers: [(layer, eyes)]))
+        XCTAssertLessThan(try gray(covered, x: 180, y: 110), 0.1, "Between the eyes is covered too")
+        XCTAssertLessThan(try gray(covered, x: 120, y: 110), 0.1)
+        XCTAssertGreaterThan(try gray(covered, x: 180, y: 200), 0.9, "Below the bar stays")
+    }
+
+    func testRepeatedWordsAreDrawnOnlyInsideTheCover() throws {
+        let image = try solidImage(width: 400, height: 400, gray: 0.5)
+        var layer = CensorLayer(modelID: "m", effect: .black, shape: .box, margin: 0)
+        layer.text = "CENSORED"; layer.textSize = 0.06
+        let box = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let covered = try XCTUnwrap(CensorRenderer.compose(image, layers: [(layer, [detection(box)])]))
+        var bright = 0
+        for y in stride(from: 2, to: 198, by: 3) { for x in stride(from: 2, to: 398, by: 3) where try gray(covered, x: x, y: y) > 0.8 { bright += 1 } }
+        XCTAssertGreaterThan(bright, 50, "White words over the black cover")
+        for y in stride(from: 210, to: 398, by: 7) { for x in stride(from: 2, to: 398, by: 7) {
+            XCTAssertEqual(try gray(covered, x: x, y: y), try gray(image, x: x, y: y), accuracy: 0.03, "Nothing outside the cover")
+        } }
+        XCTAssertNotEqual(layer.signature, CensorLayer(modelID: "m", effect: .black, shape: .box, margin: 0).signature, "Words change the picture")
+    }
+
+    func testLayersSavedBeforeWordsStillReadAndNewOnesKeepThem() throws {
+        let old = #"[{"modelID":"deepghs-eye-v1-n","effect":"black","shape":"box"}]"#
+        let layers = try JSONDecoder().decode([CensorLayer].self, from: Data(old.utf8))
+        XCTAssertEqual(layers.first?.effect, .black, "Black keeps its old behavior")
+        XCTAssertEqual(layers.first?.text, "")
+        var layer = CensorLayer(modelID: "x", effect: .band)
+        layer.text = String(repeating: "가", count: 60)
+        let again = try JSONDecoder().decode(CensorLayer.self, from: JSONEncoder().encode(layer))
+        XCTAssertEqual(again.effect, .band)
+        XCTAssertEqual(again.text.count, CensorSettings.maximumText)
+        XCTAssertEqual(CensorSettings.defaultLayers.first?.effect, .band, "The eye layer starts as a band")
+    }
+
+    private static func censorInput(_ fields: [String: ChatJSON]) -> ChatJSON {
+        var all: [String: ChatJSON] = ["censor": .string("same"), "layer": .string("all"), "layer_on": .string("same"), "mode": .string("same"),
+                                       "effect": .string("same"), "area": .string("same"), "strength": .string("same"), "margin": .string("same"),
+                                       "words": .string("same"), "parts_on": .array([]), "parts_off": .array([]), "move": .string("same"), "reset": .bool(false)]
+        for (key, value) in fields { all[key] = value }
+        return .object(all)
+    }
+
+    func testTheChatbotsCensorToolChangesOnlyWhatItNames() throws {
+        XCTAssertNil(ChatCensor(.object(["censor": .string("on")])), "Every field is there")
+        XCTAssertNil(ChatCensor(Self.censorInput(["effect": .string("sparkles")])))
+        XCTAssertNil(ChatCensor(Self.censorInput(["parts_off": .array([.string("elbows")])])))
+        let start = CensorSettings()
+        let same = try XCTUnwrap(ChatCensor(Self.censorInput([:]))).applied(to: start, canEnable: true)
+        XCTAssertEqual(same, start, "All same: nothing changes")
+
+        var eyes = try XCTUnwrap(ChatCensor(Self.censorInput(["censor": .string("on"), "layer": .string("eyes"), "effect": .string("mosaic"),
+                                                                "area": .string("circle"), "words": .string("SECRET"), "strength": .string("higher")])))
+        var changed = eyes.applied(to: start, canEnable: true)
+        XCTAssertTrue(changed.enabled)
+        let eye = changed.layer("deepghs-eye-v1-n")
+        XCTAssertEqual(eye.effect, .mosaic); XCTAssertEqual(eye.shape, .circle); XCTAssertEqual(eye.text, "SECRET")
+        XCTAssertEqual(eye.strength, CensorSettings.defaultStrength * 1.5, accuracy: 0.0001)
+        XCTAssertEqual(changed.layer("booru-yolo-aa22"), start.layer("booru-yolo-aa22"), "Other layers stay")
+        XCTAssertFalse(eyes.applied(to: start, canEnable: false).enabled, "No model downloaded: it stays off")
+        eyes.words = ""
+        XCTAssertEqual(eyes.applied(to: changed, canEnable: true).layer("deepghs-eye-v1-n").text, "", "Empty words remove them")
+
+        // An area on a band layer means a shape of its own: the band becomes black.
+        let area = try XCTUnwrap(ChatCensor(Self.censorInput(["layer": .string("eyes"), "area": .string("box")])))
+        XCTAssertEqual(area.applied(to: start, canEnable: true).layer("deepghs-eye-v1-n").effect, .black)
+
+        // Parts are switched on every layer; keep never covers the whole image; move and reset.
+        let parts = try XCTUnwrap(ChatCensor(Self.censorInput(["parts_off": .array([.string("chest"), .string("legs_apart")]), "layer": .string("body"),
+                                                                 "mode": .string("keep"), "area": .string("whole"), "move": .string("top")])))
+        changed = parts.applied(to: start, canEnable: true)
+        let body = changed.layer("booru-yolo-aa22")
+        XCTAssertTrue(body.disabledParts.isSuperset(of: ["chest", "legsApart", "standingSplitBare"]))
+        XCTAssertEqual(body.mode, .keep); XCTAssertEqual(body.shape, .box)
+        XCTAssertEqual(changed.layers.first?.modelID, "booru-yolo-aa22")
+        let text = ChatCensor.describe(changed, layers: CensorSettings.defaultLayers.map(\.modelID), missingModels: false)
+        XCTAssertTrue(text.hasPrefix("Censor off. Layers, top first: body on, keep, mosaic, box"), text)
+        XCTAssertTrue(text.contains("Parts off: chest, legs_apart."), text)
+        XCTAssertLessThanOrEqual(text.count, ChatWireRequest.maximumResultText)
+        let reset = try XCTUnwrap(ChatCensor(Self.censorInput(["reset": .bool(true)])))
+        XCTAssertEqual(reset.applied(to: changed, canEnable: true).layers, CensorSettings.defaultLayers)
+    }
+
+    @MainActor func testTheToolChangesTheSharedStateAndUndoPutsItBack() throws {
+        let suite = "censor-chat-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let state = CensorState(defaults: defaults)
+        let made = try XCTUnwrap(ChatCensorTool.apply(Self.censorInput(["layer": .string("exposed"), "effect": .string("blur")]), state: state))
+        XCTAssertEqual(state.settings.layer("deepghs-censor-v1-n").effect, .blur)
+        XCTAssertEqual(CensorSettings.load(defaults).layer("deepghs-censor-v1-n").effect, .blur, "Saved at once")
+        XCTAssertTrue(made.result.contains("exposed on, cover, blur, circle"), made.result)
+        let undone = ChatCensorTool.undo(made.record, state: state)
+        XCTAssertEqual(state.settings.layer("deepghs-censor-v1-n").effect, .mosaic)
+        XCTAssertTrue(undone.hasPrefix("The person undid this change."))
     }
 }

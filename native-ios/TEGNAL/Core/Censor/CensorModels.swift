@@ -208,6 +208,23 @@ final class CensorModelStore {
         }
     }
 
+    /// Every listed model not yet here, reading the list first when it has not been read; then, when asked and a model is
+    /// here, Censor turns on (the chatbots' censor card).
+    func downloadAll(thenEnable enable: Bool) {
+        guard work == nil else { return }
+        phase = .loadingList
+        work = Task {
+            defer { work = nil }
+            do {
+                if available.isEmpty { available = try await Self.fetchCatalog().models }
+                for listing in missing { try await install(listing) }
+                phase = .idle
+                if enable, !installed.isEmpty { CensorState.shared.settings.enabled = true }
+            } catch is CancellationError { phase = .idle }
+            catch { phase = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
+        }
+    }
+
     /// Listed models not yet installed, and their total size.
     var missing: [CensorModelListing] { available.filter { installedCopy(of: $0) == nil } }
 
@@ -249,7 +266,7 @@ final class CensorModelStore {
         if case .downloading(listing.id, _) = phase { work?.cancel() }
         CensorModelFiles.remove(listing.id)
         installed = CensorModelFiles.installed()
-        if installed.isEmpty { ReaderPreferences.booruDefaults.set(false, forKey: CensorSettings.enabledKey) }
+        if installed.isEmpty { CensorState.shared.settings.enabled = false }
         Task { await CensorEngine.shared.reset() }
     }
 

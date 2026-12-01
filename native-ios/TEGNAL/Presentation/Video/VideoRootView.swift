@@ -124,7 +124,7 @@ struct VideoRootView: View {
                     .chatArea(isPresented: $chatOpen, source: BooruClient.shared)
                 },
                 smart: AnyView(NavigationStack(path: $router.smart) { tab("Smart") { VideoSmartView(explore: { selectedTab = .works }) } }))
-            if !env.booruSafeMode {
+            if !env.adultModesClosed {
                 VideoQueueAccessory(hidden: selectedTab == .settings)
                 if playback.host == .videoMode { VideoPlayerOverlay() }
                 VideoNoticeOverlay()
@@ -163,17 +163,19 @@ struct VideoRootView: View {
             if phase == .active { playback.cameToFront() }
             leftIfNeeded()
         }
-        .onChange(of: env.booruSafeMode) { _, safe in if safe { playback.close() } }
+        .onChange(of: env.adultModesClosed) { _, closed in if closed { playback.close() } }
         .onChange(of: playback.stage) { _, _ in syncPreviews() }
     }
 
     /// A tab's root, under the header every library's tabs wear. Safe Mode shows only all-ages images, so it hides the videos.
     @ViewBuilder private func tab<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        if env.booruSafeMode {
+        if env.adultModesClosed {
             ContentUnavailableView {
-                Label(L10n.text("Hidden in Safe Mode"), systemImage: "eye.slash")
+                Label(L10n.text(env.booruSafeMode ? "Hidden in Safe Mode" : "Hidden While Censor Is On"), systemImage: "eye.slash")
             } description: {
-                Text(L10n.text("Safe Mode shows only all-ages images. Video Mode comes back when you turn it off in Settings."))
+                Text(L10n.text(env.booruSafeMode
+                    ? "Safe Mode shows only all-ages images. Video Mode comes back when you turn it off in Settings."
+                    : "Censor covers only Image Mode's images, so Video Mode is closed while it is on. It comes back when you turn Censor off in Image Mode's Settings."))
             }
             .appRootHeader(title)
             .accessibilityIdentifier("video.safeMode.hidden")

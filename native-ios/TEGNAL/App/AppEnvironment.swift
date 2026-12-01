@@ -301,6 +301,10 @@ public final class AppEnvironment: @unchecked Sendable {
             booruSearchRevision += 1
         }
     }
+    /// Image Mode's censor is on (`CensorState`).
+    @MainActor var censorEnabled: Bool { CensorState.shared.settings.enabled }
+    /// Comics Mode and Video Mode are closed, as Safe Mode closes them: Safe Mode is on, or Image Mode's censor is.
+    @MainActor var adultModesClosed: Bool { booruSafeMode || censorEnabled }
     private(set) var discordInvitationVisible = false
     @ObservationIgnored private var discordInvitationRecorded = false
     // Separate the corrected cadence from the earlier prematurely consumed display date.
@@ -600,11 +604,12 @@ public final class AppEnvironment: @unchecked Sendable {
         if let chatStorage { return chatStorage }
         let value = ChatStore.live(); chatStorage = value
         // §11.2: videos only while video mode itself would show (Safe Mode off, a video website connected).
-        value.supports = { [weak self] in ChatSupports.current(safeMode: self?.booruSafeMode ?? true, videoSites: VideoStore.shared.sites.count) }
+        value.supports = { [weak self] in ChatSupports.current(safeMode: self?.adultModesClosed ?? true, videoSites: VideoStore.shared.sites.count) }
+        value.censor = { input in ChatCensorTool.apply(input) }
         return value
     }
     /// §11.2: video mode can be used now, so a chat may show videos (`ChatSupports.videoUsable`).
-    @MainActor var chatVideoUsable: Bool { ChatSupports.videoUsable(safeMode: booruSafeMode, videoSites: VideoStore.shared.sites.count) }
+    @MainActor var chatVideoUsable: Bool { ChatSupports.videoUsable(safeMode: adultModesClosed, videoSites: VideoStore.shared.sites.count) }
     @ObservationIgnored private var chatStorage: ChatStore?
     @MainActor var sync: LibraryCloudSync { syncStorage ?? makeSync() }
     @ObservationIgnored private var syncStorage: LibraryCloudSync?
