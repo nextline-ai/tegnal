@@ -329,7 +329,9 @@ struct BooruPostView: View {
                                    onNote: { selectedNote = $0 }, onStatus: { [postID = post.id] status in
                                        if post.id == postID, !accessNavigation.restrictedIDs.contains(postID) { mediaStatus = status }
                                    }, onGesture: gesture, onGoldRequired: { [postID = post.id] in skipGoldRestricted(postID) },
-                                   onRemoved: { [postID = post.id] in removedPost(postID) }, doubleTapZoom: doubleTapZoom && viewerAction(.doubleTap) != .none,
+                                   onRemoved: { [postID = post.id] in removedPost(postID) },
+                                   onCensorFailed: { [postID = post.id] message in if post.id == postID { connectionFailure = message } },
+                                   doubleTapZoom: doubleTapZoom && viewerAction(.doubleTap) != .none,
                                    zoomsOnDoubleTap: viewerAction(.doubleTap) == .zoom,
                                    translation: translation.balloons(for: post.id) ?? [],
                                    translationStyle: ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity))
@@ -1006,6 +1008,11 @@ struct BooruPostView: View {
         }
         if !item.isVideo, let url = item.viewerURL(original: loadOriginal, reducedData: reducedData) {
             await BooruViewerImageCache.shared.prefetch(url: url, server: host)
+            // With Censor on, check the next still too, so it is covered when the reader gets there.
+            let censor = CensorSettings.load()
+            if censor.enabled, !item.isAnimated, !Task.isCancelled {
+                await CensorEngine.shared.prefetch(url: url, server: host, settings: censor)
+            }
         }
     }
 
