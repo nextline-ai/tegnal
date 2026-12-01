@@ -2,11 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
+import '../content/encrypted_hello_fetcher.dart' show FilteredNetworkFetcher;
 import '../content/manga_urls.dart';
+import '../content/site_account.dart' show SiteClearance;
+import 'l10n.dart';
 import 'privacy_settings.dart';
 
 /// `NetworkBypass`: the app's own way past a network that cuts connections by the website name it
@@ -289,5 +293,173 @@ class SplitHelloFetcher extends IoHttpFetcher {
     // A network with a proxy of its own is not filtered by the first packet.
     if (_port() == null || SystemProxy.current != null) throw const NetworkError(NetworkErrorCode.secureConnectionFailed);
     return super.send(request);
+  }
+}
+
+/// Thrown without asking while a website is pausing picture requests.
+class SiteRefusing implements Exception {
+  const SiteRefusing(this.host, this.until);
+  final String host;
+  final DateTime until;
+
+  String get errorDescription => L10n.text('network.cooldown.error');
+  @override
+  String toString() => errorDescription;
+}
+
+/// `SiteCooldown`: websites asked for pictures too fast, or refusing them for a while. Scrolling
+/// through a long library asks one website for hundreds of pictures; a website behind a bot shield
+/// answers that with "too many requests" or a block page, and asking on regardless only lengthens
+/// the block. Requests to a website start at most [perSecond] a second, and once it refuses, none
+/// are sent until it said to come back, or for 15 seconds, then a minute, then five; listeners are
+/// told on a refusal and again when the pause ends, so a picture that failed meanwhile is asked
+/// again.
+class SiteCooldown extends ChangeNotifier {
+  SiteCooldown({DateTime Function()? now, this.notifies = true}) : _now = now ?? DateTime.now;
+
+  static final shared = SiteCooldown();
+  static const steps = [Duration(seconds: 15), Duration(seconds: 60), Duration(seconds: 300)];
+  static const perSecond = 8;
+  static const longest = Duration(minutes: 30);
+
+  final DateTime Function() _now;
+  final bool notifies;
+  final _until = <String, DateTime>{};
+  final _strikes = <String, int>{};
+  final _nextStart = <String, DateTime>{};
+
+  /// The website a host belongs to: a refusal pauses all of its addresses.
+  static String? site(String? host) => host == null || host.isEmpty ? null : SiteClearance.domain(host);
+
+  /// Whether a website is refusing now, and until when.
+  DateTime? cooling(String? host) {
+    final site = SiteCooldown.site(host);
+    if (site == null) return null;
+    final date = _until[site];
+    if (date == null) return null;
+    if (date.isAfter(_now())) return date;
+    _until.remove(site);
+    return null;
+  }
+
+  /// Websites refusing now, for the notice.
+  List<({String site, DateTime until})> get refusing {
+    final now = _now();
+    return [
+      for (final MapEntry(:key, :value) in _until.entries)
+        if (value.isAfter(now)) (site: key, until: value),
+    ]..sort((a, b) => a.site.compareTo(b.site));
+  }
+
+  /// Waits for this request's turn to start.
+  Future<void> pace(String? host) async {
+    final site = SiteCooldown.site(host);
+    if (site == null) return;
+    final now = _now();
+    final next = _nextStart[site];
+    final start = next != null && next.isAfter(now) ? next : now;
+    _nextStart[site] = start.add(const Duration(microseconds: 1000000 ~/ perSecond));
+    final wait = start.difference(now);
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+  }
+
+  void answered(String? host) {
+    final site = SiteCooldown.site(host);
+    if (site == null) return;
+    // An answer after the pause ended starts the count again.
+    final until = _until[site];
+    if (until != null && until.isAfter(_now())) return;
+    _until.remove(site);
+    _strikes.remove(site);
+  }
+
+  /// Records a refusal; each one in a row pauses the website longer.
+  DateTime? refused(String? host, {Duration? retryAfter}) {
+    final site = SiteCooldown.site(host);
+    if (site == null) return null;
+    final strike = _strikes[site] ?? 0;
+    _strikes[site] = strike + 1;
+    var pause = steps[strike < steps.length ? strike : steps.length - 1];
+    if (retryAfter != null && retryAfter > pause) pause = retryAfter;
+    if (pause > longest) pause = longest;
+    final date = _now().add(pause);
+    final previous = _until[site];
+    final until = _until[site] = previous != null && previous.isAfter(date) ? previous : date;
+    if (notifies) {
+      notifyListeners();
+      Timer(until.difference(_now()) + const Duration(milliseconds: 500), notifyListeners);
+    }
+    return until;
+  }
+
+  /// Asked to try again now: the pause ends and the website takes its usual route again.
+  void clear(String site) {
+    _until.remove(site);
+    _strikes.remove(site);
+    _nextStart.remove(site);
+    FilteredNetworkFetcher.routed?.forgetSite(site);
+    if (notifies) notifyListeners();
+  }
+
+  /// Every pause ends; used by Reset Website Routes.
+  void clearAll() {
+    final had = _until.isNotEmpty;
+    _until.clear();
+    _strikes.clear();
+    _nextStart.clear();
+    if (notifies && had) notifyListeners();
+  }
+
+  /// A refusal, with how long the website asked to wait if it said; null for any other answer.
+  /// A 403 is a refusal only when it is a bot shield's block page: one image may be private.
+  static ({Duration? retryAfter})? refusal(int statusCode, Map<String, List<String>> headers) {
+    String? header(String name) {
+      for (final MapEntry(:key, :value) in headers.entries) {
+        if (key.toLowerCase() == name) return value.firstOrNull;
+      }
+      return null;
+    }
+
+    final seconds = double.tryParse(header('retry-after')?.trim() ?? '');
+    final retryAfter = seconds == null || seconds < 0 ? null : Duration(milliseconds: (seconds * 1000).round());
+    switch (statusCode) {
+      case 429 || 503:
+        return (retryAfter: retryAfter);
+      case 403:
+        final shield =
+            header('cf-mitigated') != null ||
+            ((header('server')?.toLowerCase().contains('cloudflare') ?? false) && (header('content-type')?.toLowerCase().contains('text/html') ?? false));
+        return shield ? (retryAfter: retryAfter) : null;
+      default:
+        return null;
+    }
+  }
+}
+
+/// Pictures asked for in bulk (thumbnails, the viewer, video pictures): paced per website and held
+/// back while a website is refusing, so scrolling fast through a long list never looks like an
+/// attack to it. The routed fetcher underneath has already asked the other route once.
+class SiteGuardedFetcher implements HttpFetcher {
+  SiteGuardedFetcher(this.inner, {this.cooldownOverride});
+  final HttpFetcher inner;
+
+  /// Tests keep their own; the app uses [SiteCooldown.shared].
+  final SiteCooldown? cooldownOverride;
+  SiteCooldown get cooldown => cooldownOverride ?? SiteCooldown.shared;
+
+  @override
+  Future<HttpReply> send(HttpExchange request) async {
+    final host = request.url.host;
+    final until = cooldown.cooling(host);
+    if (until != null) throw SiteRefusing(host, until);
+    await cooldown.pace(host);
+    final reply = await inner.send(request);
+    final refusal = SiteCooldown.refusal(reply.statusCode, reply.headers);
+    if (refusal == null) {
+      cooldown.answered(host);
+    } else {
+      cooldown.refused(host, retryAfter: refusal.retryAfter);
+    }
+    return reply;
   }
 }

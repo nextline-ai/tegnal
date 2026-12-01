@@ -291,10 +291,12 @@ class GalleryCardLayout extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // One line, so cards side by side are all one height: a two-line title made its
+                  // card taller than its neighbours and the covers in a strip no longer matched.
                   if (style.showsTitle)
                     Text(
                       title,
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TegnalType.style(
                         style.fontSize(textScale.scale(15), minimum: 10),

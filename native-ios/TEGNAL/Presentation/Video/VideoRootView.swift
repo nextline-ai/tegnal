@@ -98,6 +98,8 @@ struct VideoRootView: View {
 
     var body: some View {
         ZStack {
+            // Above the tab bar, while a website pauses picture downloads.
+            SiteCooldownNotice().padding(.bottom, 96).frame(maxHeight: .infinity, alignment: .bottom).zIndex(5)
             AppTabLayout(selection: $selectedTab, mode: .video,
                 saved: NavigationStack(path: $router.library) { tab("Saved") { VideoSavedView() } },
                 explore: NavigationStack(path: $router.explore) { tab("Explore") { VideoFeedView.exploring() } },
@@ -149,6 +151,8 @@ struct VideoRootView: View {
                     guard await store.holds(item) else { return nil }
                     return try? await source.detail(key: item.key).item.thumbnailURL
                 }
+                await VideoThumbnailCache.shared.setHolds { item in await store.holds(item) }
+                store.readPage = { item in try? await source.detail(key: item.key) }
             }
         }
         .onChange(of: router.wantsExplore) { _, wants in

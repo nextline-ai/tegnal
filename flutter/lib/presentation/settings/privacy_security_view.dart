@@ -3,11 +3,14 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../app/app_lock.dart';
+import '../../core/content/encrypted_hello_fetcher.dart' show FilteredNetworkFetcher;
 import '../../core/content/manga_urls.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/network_bypass.dart';
 import '../../core/support/privacy_settings.dart';
+import '../design/alert_dialog.dart';
 import '../design/grouped_form.dart';
+import '../design/tegnal_theme.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
 
@@ -47,6 +50,19 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
     300 => L10n.text('After 5 Minutes'),
     _ => L10n.text('After 15 Minutes'),
   };
+
+  /// Every website goes back to its usual route and any pause ends, without turning the bypass off.
+  Future<void> _resetRoutes() async {
+    FilteredNetworkFetcher.routed?.forgetAll();
+    SiteCooldown.shared.clearAll();
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('network.reset.done')),
+        actions: [CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('OK')))],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -118,9 +134,7 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
           rowColor: row,
           header: Text(L10n.text('Network')),
           footer: Text(
-            L10n.text(
-              'Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.',
-            ),
+            '${L10n.text('Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.')}\n\n${L10n.text('network.reset.footer')}',
           ),
           children: [
             SettingsToggleRow(
@@ -131,6 +145,14 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
                 unawaited(NetworkBypass.applyStored().then((_) => mounted ? setState(() {}) : null));
                 setState(() {});
               },
+            ),
+            Semantics(
+              identifier: 'privacy.resetRoutes',
+              button: true,
+              child: FormRow(
+                onTap: _resetRoutes,
+                child: Text(L10n.text('network.reset.title'), style: TextStyle(color: TegnalColors.tint.resolveFrom(context))),
+              ),
             ),
           ],
         ),

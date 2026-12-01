@@ -1,4 +1,6 @@
 import 'censor_settings_view.dart';
+import '../../core/support/load_gate.dart';
+import '../../core/support/network_bypass.dart' show SiteCooldown;
 import '../../core/censor/censor_settings.dart';
 import 'dart:async';
 import 'dart:typed_data';
@@ -149,6 +151,9 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
   bool _failed = false;
   int _generation = 0;
 
+  /// What this cell asked for; called off when it leaves or shows another image.
+  LoadCancel? _cancel;
+
   /// Decode widths of recent thumbnails, so cached ones draw at once.
   static final _decodeWidths = <String, int>{};
 
@@ -158,6 +163,14 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
   void initState() {
     super.initState();
     _load();
+    SiteCooldown.shared.addListener(_cooldownChanged);
+  }
+
+  /// A website that paused this picture's download answers again: a failed cell asks once more.
+  void _cooldownChanged() {
+    final url = _url;
+    if (!_failed || url == null || !mounted) return;
+    if (SiteCooldown.shared.cooling(Uri.tryParse(url)?.host) == null) _load();
   }
 
   @override
@@ -170,8 +183,18 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
     }
   }
 
+  @override
+  void dispose() {
+    SiteCooldown.shared.removeListener(_cooldownChanged);
+    // A cell scrolled away stops waiting; a download no other cell wants is dropped.
+    _cancel?.cancel();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     final generation = ++_generation;
+    _cancel?.cancel();
+    _cancel = null;
     _failed = false;
     final url = _url;
     if (widget.booru.fixture) return;
@@ -187,7 +210,9 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
       return;
     }
     try {
-      final data = cached ?? await widget.booru.thumbnails.load(url, widget.server);
+      final cancel = _cancel = LoadCancel();
+      // The post names the image, so a saved one keeps its thumbnail for good.
+      final data = cached ?? await widget.booru.thumbnails.load(url, widget.server, post: widget.post, cancel: cancel);
       final width = await _measure(data);
       if (width != null) {
         if (_decodeWidths.length >= 512) _decodeWidths.remove(_decodeWidths.keys.first);
@@ -199,6 +224,8 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
           _decodeWidth = width;
         });
       }
+    } on LoadCancelled {
+      // The cell left or moved on to another image.
     } on Object {
       if (mounted && generation == _generation) setState(() => _failed = true);
     }

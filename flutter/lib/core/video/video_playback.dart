@@ -354,6 +354,11 @@ class VideoPlayback extends ChangeNotifier {
       try {
         final found = await source.detail(listed.key);
         if (generation != _generation || item?.id != listed.id) return;
+        // The page's tags travel with the video, so saving it from here keeps them.
+        found.item
+          ..tags = [...found.tags]
+          ..categories = [for (final category in found.categories) category.name];
+        store.remember(found);
         if (local != null) {
           found.item.thumbnailURL = listed.thumbnailURL ?? found.item.thumbnailURL;
           item = found.item;

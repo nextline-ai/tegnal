@@ -661,8 +661,19 @@ class _Row extends StatelessWidget {
 
 /// `BrowseFilterMenu`: a tinted capsule that opens a picker as a pull-down menu.
 class BrowseFilterMenu<T> extends StatelessWidget {
-  const BrowseFilterMenu({super.key, required this.title, required this.icon, required this.options, required this.selected, required this.onSelected});
+  const BrowseFilterMenu({
+    super.key,
+    required this.title,
+    required this.icon,
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+    this.semanticLabel,
+  });
   final String title;
+
+  /// What a screen reader says instead of [title], such as "Sort: Title".
+  final String? semanticLabel;
   final IconData icon;
   final List<(T, String)> options;
   final T selected;
@@ -682,7 +693,7 @@ class BrowseFilterMenu<T> extends StatelessWidget {
     final tint = TegnalColors.tint.resolveFrom(context);
     return Semantics(
       button: true,
-      label: title,
+      label: semanticLabel ?? title,
       child: Builder(
         builder: (context) => GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -696,9 +707,12 @@ class BrowseFilterMenu<T> extends StatelessWidget {
               children: [
                 Icon(icon, size: 19, color: tint),
                 const SizedBox(width: 6),
-                Text(
-                  title,
-                  style: TegnalType.style(15, weight: FontWeight.w500, color: tint),
+                ExcludeSemantics(
+                  excluding: semanticLabel != null,
+                  child: Text(
+                    title,
+                    style: TegnalType.style(15, weight: FontWeight.w500, color: tint),
+                  ),
                 ),
               ],
             ),

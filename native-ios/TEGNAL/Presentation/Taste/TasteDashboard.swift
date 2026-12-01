@@ -57,6 +57,7 @@ struct TasteDashboard: View {
                 }
             }
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, SmartSpacing.section)
+            .typeErased()
             .frame(maxWidth: env.removesGridPadding(for: mode == .booru ? .booru : .manga) ? .infinity : 960)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
             .frame(maxWidth: .infinity)
@@ -64,6 +65,7 @@ struct TasteDashboard: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .tint(TastePresentation.accent)
         .navigationTitle(isRoot ? "" : L10n.text("Taste Analysis"))
+        .typeErased()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

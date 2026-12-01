@@ -396,7 +396,8 @@ final class NativeContentUITests: XCTestCase {
         element(app, "reader.help.next").tap()
         capture(app, "Localized guide " + language)
         element(app, "reader.help.close").tap()
-        menu(app)
+        // The guide's second step opens the quick menu and leaves it open; a tap would close it.
+        if !element(app, "reader.position").waitForExistence(timeout: 2) { menu(app) }
         capture(app, "Localized quick menu " + language)
         element(app, "reader.settings").tap()
         capture(app, "Localized reader settings " + language)
@@ -897,7 +898,8 @@ final class NativeContentUITests: XCTestCase {
         let change = element(app, "reader.toast.folder")
         XCTAssertTrue(change.waitForExistence(timeout: 3))
         change.tap()
-        let folder = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "workFolder.")).firstMatch
+        // The sheet starts with Create New Folder; the folders follow it.
+        let folder = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@", "workFolder.", "workFolder.create")).firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
         folder.tap()
         XCTAssertTrue(folder.waitForNonExistence(timeout: 5))

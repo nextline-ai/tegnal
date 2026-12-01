@@ -324,7 +324,13 @@ class _RecentWorksPageState extends State<RecentWorksPage> {
                           onLongPress: _selecting ? null : () => _workMenu(cardContext, entry),
                           child: Stack(
                             children: [
-                              RecentWorkCard(entry: entry, saved: _saved[entry.id], cover: _recents.cover(entry.id), style: style),
+                              RecentWorkCard(
+                                entry: entry,
+                                saved: _saved[entry.id],
+                                cover: _recents.cover(entry.id),
+                                style: style,
+                                recover: () => _recents.recoverCover(entry.id),
+                              ),
                               if (_selecting)
                                 Positioned(
                                   top: style.inset(10),
@@ -362,14 +368,18 @@ class _RecentWorksPageState extends State<RecentWorksPage> {
 
 /// A recently opened work drawn as a folder's work card.
 class RecentWorkCard extends StatelessWidget {
-  const RecentWorkCard({super.key, required this.entry, required this.saved, required this.cover, required this.style});
+  const RecentWorkCard({super.key, required this.entry, required this.saved, required this.cover, required this.style, this.recover});
   final RecentWork entry;
   final Work? saved;
   final Uint8List? cover;
   final ArtworkCellStyle style;
 
+  /// Asks for a missing cover again; the list redraws the card when it is back.
+  final Future<void> Function()? recover;
+
   @override
   Widget build(BuildContext context) {
+    if (saved == null && cover == null && recover != null) Future.microtask(recover!);
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     final placeholder = ColoredBox(
       color: TegnalColors.coverPlaceholder.resolveFrom(context),

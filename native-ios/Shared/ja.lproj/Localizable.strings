@@ -3603,3 +3603,10 @@
 "folder.group.openHint" = "このまとまりの作品をすべて表示します";
 "folder.group.more" = "もっと見る";
 "folder.group.moreCount" = "ほか%@作品";
+"network.cooldown.title" = "%@ が画像の読み込みを一時停止しました";
+"network.cooldown.detail" = "%@秒後に自動で再読み込みします。ゆっくりスクロールすると止まりにくくなります。";
+"network.cooldown.retry" = "再試行";
+"network.cooldown.error" = "ウェブサイトが一時的にリクエストを止めています。";
+"network.reset.title" = "ウェブサイトの経路をリセット";
+"network.reset.footer" = "ウェブサイトの画像が表示されないときは「ウェブサイトの経路をリセット」を押してください。回避をオフにせずに、すべてのウェブサイトを通常の経路に戻し、一時停止を解除します。";
+"network.reset.done" = "ウェブサイトの経路をリセットしました";

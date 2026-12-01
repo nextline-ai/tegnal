@@ -141,7 +141,7 @@ abstract final class VideoAccountImport {
       for (final item in listed.items) {
         if (store.isSaved(item)) continue;
         folder ??= store.addFolder(folderName);
-        store.save(item, folderID: folder?.id ?? '');
+        store.save(item, folderID: folder?.id ?? '', readsPage: false);
         videos++;
       }
       if (!listed.hasMore || listed.items.isEmpty) break;

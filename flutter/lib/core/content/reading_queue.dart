@@ -70,7 +70,8 @@ class ReadingQueueItem {
 /// from a menu, wait here in order. A work read to its last page stays while it is open, and leaves
 /// once the reader closes it or moves on to another work; removing it takes it away at once.
 class ReadingQueue extends ChangeNotifier {
-  ReadingQueue(this._preferences, {Directory? covers}) : _covers = covers ?? defaultCoverDirectory {
+  ReadingQueue(this._preferences, {Directory? covers, Directory? legacyCovers}) : _covers = covers ?? defaultCoverDirectory {
+    adoptCovers(legacyCovers ?? (covers == null ? legacyCoverDirectory : null), into: _covers);
     final stored = _preferences.string(key);
     if (stored != null) {
       try {
@@ -83,8 +84,35 @@ class ReadingQueue extends ChangeNotifier {
 
   static const key = 'manga.readingQueue';
 
-  /// Set at launch to the app's cache folder.
+  /// Set at launch to `ReadingQueue` in the app's support folder. Covers used to live in the cache
+  /// folder, which Android empties when space runs low, and a list kept for weeks lost its
+  /// pictures; the support folder is kept out of the device's backup (`backup_rules.xml`).
   static Directory defaultCoverDirectory = Directory('${Directory.systemTemp.path}/ReadingQueue');
+
+  /// Set at launch to where covers used to be kept, in the cache folder; they move over once.
+  static Directory? legacyCoverDirectory;
+
+  /// Moves covers kept in the old place to the new one; a cover already there is kept.
+  static void adoptCovers(Directory? legacy, {required Directory into}) {
+    if (legacy == null || legacy.path == into.path) return;
+    try {
+      if (!legacy.existsSync()) return;
+      into.createSync(recursive: true);
+      for (final entry in legacy.listSync().whereType<File>()) {
+        final target = File('${into.path}/${entry.uri.pathSegments.last}');
+        if (target.existsSync()) continue;
+        try {
+          entry.renameSync(target.path);
+        } on FileSystemException {
+          // Another volume: copied instead.
+          entry.copySync(target.path);
+        }
+      }
+      legacy.deleteSync(recursive: true);
+    } on Object {
+      // Covers are only pictures; a cover that did not move is found again.
+    }
+  }
 
   final Preferences _preferences;
   final Directory _covers;
@@ -218,6 +246,47 @@ class ReadingQueue extends ChangeNotifier {
   // MARK: Covers
 
   final _coverCache = <int, Uint8List>{};
+
+  /// Changes when a lost cover is found again; listeners redraw the rows showing it.
+  int coverRevision = 0;
+
+  /// A saved work's own thumbnail, which a lost cover is taken from first.
+  Future<Uint8List?> Function(int id) libraryCover = (_) async => null;
+
+  /// Fetches a work's cover from its website, the last way to find a lost one.
+  Future<Uint8List?> Function(int id) websiteCover = (_) async => null;
+
+  /// Covers looked for this launch, so a work whose cover cannot be found is not asked for again.
+  final _recovering = <int>{};
+
+  /// Finds a cover that is missing, from the library's thumbnail or else the work's website, and
+  /// keeps it again. Asked by each row that shows no cover; once per work and launch.
+  Future<void> recoverCover(int id) async {
+    if (!contains(id) || cover(id) != null || !_recovering.add(id)) return;
+    Uint8List? found;
+    try {
+      found = await libraryCover(id);
+    } on Object {
+      found = null;
+    }
+    if (found == null) {
+      try {
+        found = await websiteCover(id);
+      } on Object {
+        found = null;
+      }
+    }
+    if (found == null || !contains(id)) return;
+    try {
+      _covers.createSync(recursive: true);
+      _coverFile(id).writeAsBytesSync(found);
+    } on Object {
+      // Shown from memory this launch.
+    }
+    _coverCache[id] = found;
+    coverRevision++;
+    notifyListeners();
+  }
 
   File _coverFile(int id) => File('${_covers.path}/$id.jpg');
 

@@ -197,6 +197,37 @@ class RecentWorks extends ChangeNotifier {
   // MARK: Covers
 
   final _coverCache = <int, Uint8List>{};
+
+  /// Changes when a lost cover is found again; listeners redraw the cards showing it.
+  int coverRevision = 0;
+
+  /// Fetches a work's cover from its website, for a cover that went missing. Covers stay a cache:
+  /// the system may empty it, and a card that shows none asks for it again.
+  Future<Uint8List?> Function(int id) websiteCover = (_) async => null;
+
+  /// Covers looked for this launch, so a work whose cover cannot be found is not asked for again.
+  final _recovering = <int>{};
+
+  /// Finds a cover that is missing from the work's website and keeps it again; once per work and launch.
+  Future<void> recoverCover(int id) async {
+    if (!_entries.any((entry) => entry.id == id) || hasCover(id) || !_recovering.add(id)) return;
+    Uint8List? found;
+    try {
+      found = await websiteCover(id);
+    } on Object {
+      found = null;
+    }
+    if (found == null || !_entries.any((entry) => entry.id == id)) return;
+    try {
+      _covers.createSync(recursive: true);
+      _coverFile(id).writeAsBytesSync(found);
+    } on Object {
+      // Shown from memory this launch.
+    }
+    _coverCache[id] = found;
+    coverRevision++;
+    notifyListeners();
+  }
   File _coverFile(int id) => File('${_covers.path}/$id.jpg');
   bool hasCover(int id) => _coverCache.containsKey(id) || _coverFile(id).existsSync();
 

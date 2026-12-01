@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../../core/content/site_fallback_content.dart';
 import '../../core/content/site_favorites_sync.dart';
 import '../../core/content/gallery_content.dart';
+import '../../core/storage/folder_arrangement.dart';
 import '../../core/storage/folder_rules.dart';
 import '../../core/support/l10n.dart';
 import '../../domain/models.dart';
@@ -23,6 +24,7 @@ import '../works/artwork_grid.dart';
 import '../works/search_controls.dart';
 import '../works/saved_date_view.dart';
 import '../works/works_models.dart';
+import 'folder_arrangement_views.dart';
 import 'folder_name_prompt.dart';
 import 'folders_view.dart';
 import 'library_routes.dart';
@@ -34,14 +36,17 @@ import '../../core/content/reading_queue.dart';
 import 'dart:io';
 
 /// `WorksGridView`: a folder's saved works, every saved work, or a saved-works search,
-/// with the category filter, selection, quick jumps and each work's menu.
+/// with the category filter, the folder's sort and grouping, selection, quick jumps and each work's menu.
 class WorksGridView extends StatefulWidget {
-  const WorksGridView({super.key, required this.routes, this.folder, this.search});
+  const WorksGridView({super.key, required this.routes, this.folder, this.search, this.group});
   final LibraryRoutes routes;
   final Folder? folder;
 
   /// Opened from the folders' search with this text.
   final String? search;
+
+  /// One group of a grouped folder, opened from its strip.
+  final GroupPage? group;
 
   @override
   State<WorksGridView> createState() => _WorksGridViewState();
@@ -54,6 +59,7 @@ class _WorksGridViewState extends State<WorksGridView> {
   final _keys = <int, GlobalKey>{};
   StreamSubscription<int>? _changes;
   Timer? _debounce;
+  Timer? _settle;
 
   List<Work> _scopeWorks = [];
   List<Work> _works = [];
@@ -62,15 +68,46 @@ class _WorksGridViewState extends State<WorksGridView> {
   List<Folder> _folders = [];
   bool _selecting = false;
   Set<int> _selection = {};
+  FolderArrangement _arrangement = const FolderArrangement();
+
+  /// What a grouped folder shows, in order; empty when it is not grouped.
+  List<ArrangementLine> _lines = const [];
+
+  /// Counts layouts, so the grouped grid cuts its rows once per layout and column count.
+  int _layoutVersion = 0;
+  int _layoutGeneration = 0;
+  ({int version, int columns, List<WorkRow> rows})? _rowCache;
+
+  /// False until the works are first read; a skeleton stands in until then.
+  bool _loaded = false;
 
   bool get _opensSearch => widget.search != null;
+
+  /// A folder and All are arranged; search results and a group's page are not.
+  bool get _showsArrangement => !_opensSearch && widget.group == null;
+
+  /// Names this screen in the cache of what screens last showed; a search is not kept.
+  String get _screenKey => '${widget.folder?.id ?? -1}|${widget.group?.id ?? ''}|${_opensSearch ? 'search' : ''}';
+
+  /// Folders this small are laid out at once; larger ones on another isolate.
+  static const _isolateThreshold = 500;
 
   @override
   void initState() {
     super.initState();
-    _reload();
-    _changes = widget.routes.database.changes.listen((_) => _reload());
-    widget.routes.changes.addListener(_reload);
+    // Coming back into a folder shows what it showed last while it is read again.
+    if (_search.text.isEmpty) {
+      if (WorksScreenCache.entry(_screenKey) case final entry?) {
+        _scopeWorks = entry.scope;
+        _folders = entry.folders;
+        _arrangement = entry.arrangement;
+        _show(entry.layout);
+      }
+    }
+    // Read after the first frame, so the skeleton or the last contents show at once.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reload());
+    _changes = widget.routes.database.changes.listen((_) => _changed());
+    widget.routes.changes.addListener(_changed);
     _search.addListener(_searchChanged);
   }
 
@@ -78,7 +115,8 @@ class _WorksGridViewState extends State<WorksGridView> {
   void dispose() {
     _changes?.cancel();
     _debounce?.cancel();
-    widget.routes.changes.removeListener(_reload);
+    _settle?.cancel();
+    widget.routes.changes.removeListener(_changed);
     _search.dispose();
     _searchFocus.dispose();
     _scroll.dispose();
@@ -95,27 +133,79 @@ class _WorksGridViewState extends State<WorksGridView> {
     _debounce = Timer(const Duration(milliseconds: 150), _reload);
   }
 
-  void _reload() {
-    if (!mounted) return;
-    final database = widget.routes.database;
-    final query = _search.text;
-    setState(() {
-      _scopeWorks = database.listWorks(folderId: widget.folder?.id, query: query.isEmpty ? null : query);
-      _folders = database.listFolders();
-      _applyCategory();
-    });
+  /// Covers and saves arrive in bursts that each touch the library, so a change waits a moment
+  /// and one read covers the burst: a folder of thousands is not read again for every cover.
+  void _changed() {
+    if (_settle?.isActive ?? false) return;
+    _settle = Timer(const Duration(milliseconds: 400), _reload);
   }
 
-  void _applyCategory() {
-    final counts = <String, int>{};
-    for (final work in _scopeWorks) {
-      final key = GalleryCategory.key(work.type ?? '');
-      if (key.isNotEmpty) counts[key] = (counts[key] ?? 0) + 1;
-    }
-    _categories = [for (final entry in counts.entries) (key: entry.key, count: entry.value)]
-      ..sort((a, b) => a.count != b.count ? b.count.compareTo(a.count) : a.key.compareTo(b.key));
-    _works = _category.isEmpty ? _scopeWorks : _scopeWorks.where((work) => GalleryCategory.key(work.type ?? '') == _category).toList();
+  void _reload() {
+    if (!mounted) return;
+    _settle?.cancel();
+    final database = widget.routes.database;
+    final query = _search.text;
+    final folderID = widget.folder?.id;
+    // A grid never shows a work's folders, so they are not read.
+    _scopeWorks = database.listWorks(folderId: folderID, query: query.isEmpty ? null : query, withFolders: false);
+    _folders = database.listFolders();
+    if (_showsArrangement || widget.group != null) _arrangement = database.arrangement(folderID);
+    _relayout();
   }
+
+  /// Lays out what was read, off the UI isolate for a large folder; a newer layout started
+  /// meanwhile wins.
+  Future<void> _relayout() async {
+    final generation = ++_layoutGeneration;
+    final scope = _scopeWorks, category = _category, page = widget.group;
+    final arranged = _showsArrangement || page != null ? _arrangement : null;
+    final arrangement = _arrangement;
+    final layout = scope.length < _isolateThreshold
+        ? WorksLayout.make(scope: scope, category: category, arrangement: arranged, page: page)
+        : await WorksLayout.compute(scope: scope, category: category, arrangement: arranged, page: page);
+    if (!mounted || generation != _layoutGeneration) return;
+    setState(() => _show(layout));
+    if (_search.text.isEmpty && category.isEmpty) {
+      WorksScreenCache.store(_screenKey, (scope: scope, folders: _folders, arrangement: arrangement, layout: layout));
+    }
+  }
+
+  void _show(WorksLayout layout) {
+    _categories = layout.categories;
+    _works = layout.works;
+    _lines = layout.lines;
+    _layoutVersion++;
+    _loaded = true;
+  }
+
+  void _setCategory(String value) {
+    setState(() => _category = value);
+    _relayout();
+  }
+
+  void _arrange(FolderArrangement next) {
+    setState(() => _arrangement = next);
+    _relayout();
+    try {
+      widget.routes.database.setArrangement(next, widget.folder?.id);
+    } on Object catch (error) {
+      _toast('$error');
+    }
+  }
+
+  List<WorkRow> _rows(int columns) {
+    final cached = _rowCache;
+    if (cached != null && cached.version == _layoutVersion && cached.columns == columns) return cached.rows;
+    final rows = WorkRow.rows(_lines, columns);
+    _rowCache = (version: _layoutVersion, columns: columns, rows: rows);
+    return rows;
+  }
+
+  void _openGroup(WorkGroup group) => Navigator.of(context).push(
+    CupertinoPageRoute<void>(
+      builder: (_) => WorksGridView(routes: widget.routes, folder: widget.folder, group: group.page),
+    ),
+  );
 
   void _open(Work work) {
     // Opens where it still is: the website it came from comes right after the checked one.
@@ -437,13 +527,7 @@ class _WorksGridViewState extends State<WorksGridView> {
       return ContentUnavailable(
         icon: CupertinoIcons.square_stack,
         title: L10n.text('No Works in This Category'),
-        action: CupertinoButton(
-          onPressed: () => setState(() {
-            _category = '';
-            _applyCategory();
-          }),
-          child: Text(L10n.text('Show All Categories')),
-        ),
+        action: CupertinoButton(onPressed: () => _setCategory(''), child: Text(L10n.text('Show All Categories'))),
       );
     }
     return ContentUnavailable(
@@ -453,11 +537,45 @@ class _WorksGridViewState extends State<WorksGridView> {
     );
   }
 
+  /// A work's card: opens it, or while selecting chooses it; held, its menu.
+  Widget _card(Work work, ArtworkCellStyle style) {
+    final key = _keys.putIfAbsent(work.galleryId, GlobalKey.new);
+    return Builder(
+      key: key,
+      builder: (cardContext) => MergeSemantics(
+        // One element per work: its card's words, a button, chosen or not while selecting, and the
+        // hold menu's main choices as actions.
+        child: Semantics(
+          button: true,
+          selected: _selecting ? _selection.contains(work.galleryId) : null,
+          customSemanticsActions: _selecting ? null : _workActions(cardContext, work),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _open(work),
+            onLongPress: _selecting ? null : () => _workMenu(cardContext, work),
+            child: Stack(
+              children: [
+                WorkCard(work: work, style: style),
+                if (_selecting)
+                  Positioned(
+                    top: style.inset(10),
+                    right: style.inset(10),
+                    child: SelectionMark(selected: _selection.contains(work.galleryId), size: style.fontSize(22, minimum: 12)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final barBottom = media.padding.top + rootBarHeight;
-    final title = widget.folder?.displayName ?? L10n.text(_opensSearch ? 'Search Results' : 'All');
+    final title = widget.group?.title ?? widget.folder?.displayName ?? L10n.text(_opensSearch ? 'Search Results' : 'All');
+    final showsCategory = _categories.length > 1 || _category.isNotEmpty;
     final pushed = Navigator.of(context).canPop();
     return ColoredBox(
       color: TegnalColors.background.resolveFrom(context),
@@ -471,68 +589,71 @@ class _WorksGridViewState extends State<WorksGridView> {
               focusNode: _searchFocus,
               prompt: L10n.text('Search works'),
               slivers: [
-                if (_categories.length > 1 || _category.isNotEmpty)
+                if (showsCategory || _showsArrangement)
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    padding: const EdgeInsets.only(bottom: 8),
                     sliver: SliverToBoxAdapter(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: BrowseFilterMenu<String>(
-                          title: _category.isEmpty ? L10n.text('Category') : GalleryCategory.title(_category),
-                          icon: Symbols.squareStack,
-                          options: [
-                            ('', L10n.text('All Categories')),
-                            for (final item in _categories) (item.key, L10n.text('%@ (%@)', [GalleryCategory.title(item.key), '${item.count}'])),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            if (showsCategory)
+                              BrowseFilterMenu<String>(
+                                title: _category.isEmpty ? L10n.text('Category') : GalleryCategory.title(_category),
+                                icon: Symbols.squareStack,
+                                options: [
+                                  ('', L10n.text('All Categories')),
+                                  for (final item in _categories) (item.key, L10n.text('%@ (%@)', [GalleryCategory.title(item.key), '${item.count}'])),
+                                ],
+                                selected: _category,
+                                onSelected: _setCategory,
+                              ),
+                            if (showsCategory && _showsArrangement) const SizedBox(width: 8),
+                            if (_showsArrangement) FolderArrangementMenus(arrangement: _arrangement, change: _arrange),
                           ],
-                          selected: _category,
-                          onSelected: (value) => setState(() {
-                            _category = value;
-                            _applyCategory();
-                          }),
                         ),
                       ),
                     ),
                   ),
-                if (_works.isEmpty)
+                if (!_loaded)
+                  WorksSkeletonSliver(preferences: widget.routes.worksGrid)
+                else if (_works.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(padding: const EdgeInsets.only(top: 40), child: _empty()),
+                  )
+                else if (_lines.isNotEmpty)
+                  ArtworkGridSliver.lines(
+                    preferences: widget.routes.worksGrid,
+                    lineCount: (style) => _rows(style.columns).length,
+                    lineBuilder: (context, index, style) {
+                      final row = _rows(style.columns)[index];
+                      if (row.group case final group?) {
+                        return Semantics(
+                          key: ValueKey(('group', group.id)),
+                          container: true,
+                          identifier: 'works.group.${group.id}',
+                          child: WorkGroupStrip(group: group, style: style, open: () => _openGroup(group), card: _card),
+                        );
+                      }
+                      final cards = row.cards!;
+                      return Row(
+                        key: ValueKey(row.id),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var column = 0; column < style.columns; column++) ...[
+                            if (column > 0) SizedBox(width: style.spacing),
+                            Expanded(child: column < cards.length ? _card(cards[column], style) : const SizedBox.shrink()),
+                          ],
+                        ],
+                      );
+                    },
                   )
                 else
                   ArtworkGridSliver(
                     itemCount: _works.length,
                     preferences: widget.routes.worksGrid,
-                    itemBuilder: (context, index, style) {
-                      final work = _works[index];
-                      final key = _keys.putIfAbsent(work.galleryId, GlobalKey.new);
-                      return Builder(
-                        key: key,
-                        builder: (cardContext) => MergeSemantics(
-                          // One element per work: its card's words, a button, chosen or not while selecting, and the
-                          // hold menu's main choices as actions.
-                          child: Semantics(
-                            button: true,
-                            selected: _selecting ? _selection.contains(work.galleryId) : null,
-                            customSemanticsActions: _selecting ? null : _workActions(cardContext, work),
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => _open(work),
-                              onLongPress: _selecting ? null : () => _workMenu(cardContext, work),
-                              child: Stack(
-                                children: [
-                                  WorkCard(work: work, style: style),
-                                  if (_selecting)
-                                    Positioned(
-                                      top: style.inset(10),
-                                      right: style.inset(10),
-                                      child: SelectionMark(selected: _selection.contains(work.galleryId), size: style.fontSize(22, minimum: 12)),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
+                    itemBuilder: (context, index, style) => _card(_works[index], style),
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: tabBarClearance(context))),
               ],

@@ -147,12 +147,37 @@ class AuthorRunLine {
 /// `AuthorRunCard`: one artist's run, their name (which opens their works) over a strip of the
 /// works' cards.
 class AuthorRunCard extends StatelessWidget {
-  const AuthorRunCard({super.key, required this.artist, required this.count, required this.style, required this.openArtist, required this.card});
+  const AuthorRunCard({
+    super.key,
+    required this.artist,
+    required this.count,
+    required this.style,
+    required this.openArtist,
+    required this.card,
+    this.icon = CupertinoIcons.rectangle_stack_person_crop,
+    this.caption,
+    this.hint,
+    this.showsArtists = false,
+    this.cardCount,
+    this.trailing,
+  });
 
   final String artist;
   final int count;
   final ArtworkCellStyle style;
   final VoidCallback? openArtist;
+
+  /// A folder's groups use the same card for a story or a series, with their own icon and words.
+  final IconData icon;
+  final String? caption;
+  final String? hint;
+  final bool showsArtists;
+
+  /// How many of the [count] works the strip lays out; all of them when null.
+  final int? cardCount;
+
+  /// Laid out after the cards, such as a More tile, in the strip style.
+  final Widget Function(ArtworkCellStyle style)? trailing;
 
   /// The card of the run's [index]th work, laid out with the given strip style.
   final Widget Function(int index, ArtworkCellStyle style) card;
@@ -161,7 +186,8 @@ class AuthorRunCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Strip cards are the grid's cards, sized and lettered alike; the header names the artist,
     // so each card repeating it is noise.
-    final strip = style.copyWith(showsArtists: false);
+    final strip = style.copyWith(showsArtists: showsArtists);
+    final shown = cardCount ?? count;
     final gap = style.spacing;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 12),
@@ -175,7 +201,7 @@ class AuthorRunCard extends StatelessWidget {
         children: [
           Semantics(
             button: true,
-            hint: L10n.text('Shows all works by this artist'),
+            hint: hint ?? L10n.text('Shows all works by this artist'),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: openArtist,
@@ -183,7 +209,7 @@ class AuthorRunCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
                   children: [
-                    Icon(CupertinoIcons.rectangle_stack_person_crop, size: 20, color: TegnalColors.tint.resolveFrom(context)),
+                    Icon(icon, size: 20, color: TegnalColors.tint.resolveFrom(context)),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -197,7 +223,7 @@ class AuthorRunCard extends StatelessWidget {
                           ),
                           const SizedBox(height: 1),
                           Text(
-                            L10n.text('%@ works in a row', ['$count']),
+                            caption ?? L10n.text('%@ works in a row', ['$count']),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TegnalType.style(12, color: TegnalColors.secondaryLabel.resolveFrom(context)),
@@ -219,7 +245,8 @@ class AuthorRunCard extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (var index = 0; index < count; index++) ...[if (index > 0) SizedBox(width: gap), SizedBox(width: strip.width, child: card(index, strip))],
+                for (var index = 0; index < shown; index++) ...[if (index > 0) SizedBox(width: gap), SizedBox(width: strip.width, child: card(index, strip))],
+                if (trailing case final trailing?) ...[if (shown > 0) SizedBox(width: gap), SizedBox(width: strip.width, child: trailing(strip))],
               ],
             ),
           ),

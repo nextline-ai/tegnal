@@ -3603,3 +3603,10 @@
 "folder.group.openHint" = "Shows every work in this group";
 "folder.group.more" = "More";
 "folder.group.moreCount" = "%@ more";
+"network.cooldown.title" = "%@ paused picture downloads";
+"network.cooldown.detail" = "Pictures load again on their own in %@ s. Scrolling slower helps.";
+"network.cooldown.retry" = "Try Again";
+"network.cooldown.error" = "The website is pausing requests for a moment.";
+"network.reset.title" = "Reset Website Routes";
+"network.reset.footer" = "If a website stops loading pictures, Reset Website Routes sends every website back to its usual route and ends any pause, without turning the bypass off.";
+"network.reset.done" = "Website routes reset";

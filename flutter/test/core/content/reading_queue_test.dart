@@ -63,4 +63,46 @@ void main() {
     expect([for (final item in queue.items) item.id], [9]);
     expect(queue.carried, isNull);
   });
+
+  test('covers move out of the cache folder and a lost one comes back', () async {
+    final root = Directory.systemTemp.createTempSync('reading-queue-move');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final legacy = Directory('${root.path}/Caches'), kept = Directory('${root.path}/Support');
+    final red = Uint8List.fromList([9, 9, 9]);
+    final preferences = MemoryPreferences();
+    final first = ReadingQueue(preferences, covers: legacy);
+    first.add(item(1), cover: Future.value(red));
+    first.add(item(2), cover: Future.value(red));
+    await Future<void>.delayed(Duration.zero);
+    expect(first.cover(1), red);
+
+    // Covers kept in the old place move to the new one.
+    final queue = ReadingQueue(preferences, covers: kept, legacyCovers: legacy);
+    expect(queue.cover(1), red);
+    expect(legacy.existsSync(), isFalse);
+
+    // A cover the system removed is found again: the library first, then the website, once.
+    File('${kept.path}/1.jpg').deleteSync();
+    File('${kept.path}/2.jpg').deleteSync();
+    final fresh = ReadingQueue(preferences, covers: kept);
+    final asked = <int>[];
+    fresh.libraryCover = (id) async => id == 1 ? red : null;
+    fresh.websiteCover = (id) async {
+      asked.add(id);
+      return id == 2 ? red : null;
+    };
+    var notified = 0;
+    fresh.addListener(() => notified++);
+    final revision = fresh.coverRevision;
+    await fresh.recoverCover(1);
+    await fresh.recoverCover(2);
+    await fresh.recoverCover(2);
+    await fresh.recoverCover(9);
+    expect(fresh.cover(1), red);
+    expect(fresh.cover(2), red);
+    expect(File('${kept.path}/2.jpg').existsSync(), isTrue, reason: 'A found cover is kept again');
+    expect(asked, [2], reason: 'The website is asked only when the library has none, and once');
+    expect(fresh.coverRevision, revision + 2);
+    expect(notified, 2);
+  });
 }

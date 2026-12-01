@@ -1,11 +1,16 @@
 import 'dart:async';
 import 'dart:collection' show Queue;
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
 import '../downloads/download_store.dart';
+import '../support/load_gate.dart';
+import '../support/network_bypass.dart' show SiteRefusing;
 import 'booru_browser.dart';
 import 'booru_client.dart';
 import 'booru_models.dart';
@@ -88,6 +93,17 @@ class _MemoryCache {
 
 typedef BooruMediaLoader = Future<Uint8List> Function(String url, BooruServer server);
 
+/// A loader that stops when its [LoadCancel] is called off, as the app's own connection does.
+typedef BooruCancellableLoader = Future<Uint8List> Function(String url, BooruServer server, LoadCancel cancel);
+
+/// A download and how many cells wait for it; when every one has gone, it is cancelled.
+class _Flight {
+  _Flight(this.future, this.cancel);
+  final Future<Uint8List> future;
+  final LoadCancel cancel;
+  int waiters = 0;
+}
+
 /// Encoded image bytes for one purpose: grid thumbnails ([BooruImageCache.thumbnails]) or
 /// viewer originals ([BooruImageCache.viewer]). Memory serves synchronous cell reads, the
 /// bounded disk cache survives relaunches, and simultaneous consumers share one download.
@@ -102,17 +118,32 @@ class BooruImageCache {
     this.isViewer = false,
     this.prefetchWorkers = 2,
     this.loadData,
+    this.cancellableLoad,
     this.client,
     this.transform,
+    this.keptDirectory,
   }) : _disk = BooruThumbnailDiskCache(directory: directory, capacity: diskCapacity, fileExtension: fileExtension),
        _memory = _MemoryCache(memoryCapacity, memoryCount);
 
-  /// Grid previews: `Caches/BooruThumbnails`, 256 MB on disk.
-  factory BooruImageCache.thumbnails(Directory caches, {BooruMediaLoader? loadData, Future<Uint8List?> Function(Uint8List data)? transform}) =>
-      BooruImageCache(directory: BooruThumbnailDiskCache.defaultDirectory(caches), loadData: loadData, transform: transform, fileExtension: 'png');
+  /// Grid previews: `Caches/BooruThumbnails`, 256 MB on disk. Saved images keep theirs in
+  /// [keptDirectory] (`BooruPictures` in the app's container).
+  factory BooruImageCache.thumbnails(
+    Directory caches, {
+    BooruMediaLoader? loadData,
+    Future<Uint8List?> Function(Uint8List data)? transform,
+    Directory? keptDirectory,
+    BooruClient? client,
+  }) => BooruImageCache(
+    directory: BooruThumbnailDiskCache.defaultDirectory(caches),
+    loadData: loadData,
+    transform: transform,
+    fileExtension: 'png',
+    keptDirectory: keptDirectory,
+    client: client,
+  );
 
   /// Viewer originals: `Caches/BooruViewerImages`, 512 MB on disk, a few in memory.
-  factory BooruImageCache.viewer(Directory caches, {BooruMediaLoader? loadData}) => BooruImageCache(
+  factory BooruImageCache.viewer(Directory caches, {BooruMediaLoader? loadData, BooruClient? client}) => BooruImageCache(
     directory: Directory('${caches.path}/BooruViewerImages'),
     diskCapacity: 512 * 1024 * 1024,
     memoryCapacity: 48 * 1024 * 1024,
@@ -121,6 +152,7 @@ class BooruImageCache {
     maximumBytes: 128 * 1024 * 1024,
     isViewer: true,
     loadData: loadData,
+    client: client,
   );
 
   static BooruImageCache? sharedThumbnails;
@@ -129,6 +161,17 @@ class BooruImageCache {
   final BooruThumbnailDiskCache _disk;
   final _MemoryCache _memory;
   final BooruMediaLoader? loadData;
+  final BooruCancellableLoader? cancellableLoad;
+
+  /// Saved images keep their thumbnail here for good, never cleared for space, and out of the
+  /// device's backup: it can be downloaded again, it just should not have to be. Null keeps none.
+  final Directory? keptDirectory;
+
+  /// Whether an image is saved, so its thumbnail is kept. Set once the library is open.
+  bool Function(String serverID, int postID) isSaved = (_, _) => false;
+
+  /// Six downloads at once, the newest first, so the cells on screen come before ones scrolled past.
+  final gate = LoadGate(limit: 6);
 
   /// The client whose connection and profile downloads use; [BooruClient.shared] without one.
   final BooruClient? client;
@@ -140,7 +183,7 @@ class BooruImageCache {
   /// grid. Null keeps the downloaded bytes; a null result rejects them as undecodable.
   final Future<Uint8List?> Function(Uint8List data)? transform;
 
-  final _inFlight = <String, Future<Uint8List>>{};
+  final _inFlight = <String, _Flight>{};
   final _prefetchQueue = Queue<(String, String, BooruServer)>();
   final _prefetchKeys = <String>{};
   var _activePrefetches = 0;
@@ -156,45 +199,142 @@ class BooruImageCache {
   /// Downloads in progress that consumers share, for tests.
   int get inFlightCount => _inFlight.length;
 
-  Future<Uint8List> load(String url, BooruServer server) {
-    final key = cacheKey(url, server);
-    final memory = _memory[key];
-    if (memory != null) return Future.value(memory);
-    final pending = _inFlight[key];
-    if (pending != null) return pending;
-    final captured = _generation;
-    // A shared load survives cell reuse and feeds both memory and disk caches.
-    final task = () async {
-      try {
-        // The file is read off the frame, so scrolling over cached cells never waits on storage.
-        final disk = await _disk.readAsync(key);
-        if (disk != null && captured == _generation) {
-          if (_valid(disk)) {
-            _memory.put(key, disk);
-            return disk;
-          }
-          _disk.remove(key);
-        }
-        final downloaded = await _download(url, server);
-        final kept = transform == null ? downloaded : await transform!(downloaded);
-        if (kept == null || captured != _generation) throw const BooruError(BooruErrorKind.invalidResponse);
-        _memory.put(key, kept);
-        _disk.write(kept, key);
-        return kept;
-      } finally {
-        if (captured == _generation) _inFlight.remove(key);
+  /// A saved image's kept thumbnail, named by the server and the image, not its address.
+  File? keptFile(BooruPost post) => keptFileNamed(post.id);
+
+  File? keptFileNamed(String id) {
+    final directory = keptDirectory;
+    return directory == null ? null : File('${directory.path}/${keptName(id)}');
+  }
+
+  /// `sha256("<server>:<image>").img`, as iOS names them.
+  static String keptName(String id) => '${sha256.convert(utf8.encode(id))}.img';
+
+  void _keep(Uint8List data, BooruPost post) {
+    final file = keptFile(post);
+    if (file == null) return;
+    try {
+      if (file.existsSync()) return;
+      file.parent.createSync(recursive: true);
+      file.writeAsBytesSync(data, flush: true);
+    } on Object {
+      // Kept the next time it is shown.
+    }
+  }
+
+  /// Removes kept thumbnails of images no longer saved, however they left (a folder deleted, a
+  /// change from another device). [saved] holds "server:image" names, as the library writes them.
+  Future<void> pruneKept(Set<String> saved) async {
+    final directory = keptDirectory;
+    if (directory == null) return;
+    final keep = {for (final id in saved) keptName(id)};
+    try {
+      if (!await directory.exists()) return;
+      await for (final entry in directory.list()) {
+        if (entry is File && !keep.contains(entry.uri.pathSegments.last)) await entry.delete();
       }
-    }();
-    _inFlight[key] = task;
-    return task;
+    } on Object {
+      // Tidied at the next launch.
+    }
+  }
+
+  /// Lets go of a kept thumbnail when its image leaves the library.
+  void release(BooruPost post) {
+    final file = keptFile(post);
+    if (file == null) return;
+    unawaited(file.delete().then<void>((_) {}, onError: (_) {}));
+  }
+
+  /// [post] names the image, so a saved one keeps its thumbnail for good. A cell that leaves calls
+  /// [cancel] off; when every cell waiting for a download has gone, the download is cancelled.
+  Future<Uint8List> load(String url, BooruServer server, {BooruPost? post, LoadCancel? cancel}) async {
+    final key = cacheKey(url, server);
+    final kept = post != null && keptDirectory != null && isSaved(post.serverID, post.postID) ? post : null;
+    final memory = _memory[key];
+    if (memory != null) {
+      if (kept != null && !(keptFile(kept)?.existsSync() ?? true)) _keep(memory, kept);
+      return memory;
+    }
+    cancel?.check();
+    var flight = _inFlight[key];
+    if (flight == null) {
+      final captured = _generation;
+      final stop = LoadCancel();
+      // A shared load survives cell reuse and feeds both memory and disk caches.
+      final task = () async {
+        try {
+          // A saved image's own copy first, then the cache; both read off the frame.
+          final keptCopy = kept == null ? null : await _readKept(kept);
+          if (keptCopy != null && _valid(keptCopy) && captured == _generation) {
+            _memory.put(key, keptCopy);
+            return keptCopy;
+          }
+          final disk = await _disk.readAsync(key);
+          if (disk != null && captured == _generation) {
+            if (_valid(disk)) {
+              _memory.put(key, disk);
+              if (kept != null) _keep(disk, kept);
+              return disk;
+            }
+            _disk.remove(key);
+          }
+          // Viewer originals are opened one by one; grid pictures wait their turn at the gate.
+          final downloaded = isViewer ? await _download(url, server, stop) : await gate.run(() => _download(url, server, stop), cancel: stop);
+          stop.check();
+          final data = transform == null ? downloaded : await transform!(downloaded);
+          if (data == null || captured != _generation) throw const BooruError(BooruErrorKind.invalidResponse);
+          _memory.put(key, data);
+          _disk.write(data, key);
+          if (kept != null) _keep(data, kept);
+          return data;
+        } finally {
+          if (identical(_inFlight[key]?.cancel, stop)) _inFlight.remove(key);
+        }
+      }();
+      // Nobody may be waiting when it fails.
+      task.ignore();
+      flight = _inFlight[key] = _Flight(task, stop);
+    }
+    final waiting = flight;
+    waiting.waiters++;
+    try {
+      if (cancel == null) return await waiting.future;
+      return await Future.any([
+        waiting.future,
+        cancel.whenCancelled.then<Uint8List>((_) => throw const LoadCancelled()),
+      ]);
+    } finally {
+      _leave(key, waiting);
+    }
+  }
+
+  /// A cell stops waiting. The last one to go cancels a download no one still wants.
+  void _leave(String key, _Flight flight) {
+    flight.waiters--;
+    if (flight.waiters > 0) return;
+    flight.cancel.cancel();
+    if (identical(_inFlight[key], flight)) _inFlight.remove(key);
+  }
+
+  Future<Uint8List?> _readKept(BooruPost post) async {
+    final file = keptFile(post);
+    try {
+      return file != null && await file.exists() ? await file.readAsBytes() : null;
+    } on Object {
+      return null;
+    }
   }
 
   bool _valid(Uint8List data) => BooruMediaType.isImage(data);
 
-  Future<Uint8List> _download(String url, BooruServer server) async {
+  Future<Uint8List> _download(String url, BooruServer server, LoadCancel cancel) async {
+    cancel.check();
     final Uint8List data;
     final loadData = this.loadData;
-    if (loadData != null) {
+    final cancellableLoad = this.cancellableLoad;
+    if (cancellableLoad != null) {
+      data = await cancellableLoad(url, server, cancel);
+    } else if (loadData != null) {
       data = await loadData(url, server);
     } else if (BooruWebTransport.prefersBrowser(server)) {
       // The server answers direct requests with a browser check, so a direct try only adds a round trip.
@@ -205,7 +345,7 @@ class BooruImageCache {
       try {
         final request = BooruRequest(target);
         _client.session.prepare(request, server);
-        final response = await _client.send(request, publicMedia: true, limit: maximumBytes);
+        final response = await _client.send(request, publicMedia: true, limit: maximumBytes, cancel: cancel);
         if (isViewer && server.engine == BooruEngine.danbooru && response.statusCode == 451) throw BooruPostAccessError.removed;
         if (BooruWebTransport.isAvailable && BooruClient.needsBrowser(response.data, response.statusCode)) BooruWebTransport.directChallenged(server);
         if (response.statusCode < 200 || response.statusCode >= 300 || !_valid(response.data)) {
@@ -215,7 +355,8 @@ class BooruImageCache {
         }
         return response.data;
       } catch (error) {
-        if (error is BooruPostAccessError || !BooruWebTransport.hasSession(server)) rethrow;
+        // A paused website is not asked another way either.
+        if (error is BooruPostAccessError || error is LoadCancelled || error is SiteRefusing || !BooruWebTransport.hasSession(server)) rethrow;
         data = await BooruWebTransport.imageData(url, server);
       }
     }
@@ -273,6 +414,9 @@ class BooruImageCache {
 
   Future<void> clear() async {
     _generation += 1;
+    for (final flight in _inFlight.values) {
+      flight.cancel.cancel();
+    }
     _inFlight.clear();
     cancelPrefetch();
     _memory.clear();

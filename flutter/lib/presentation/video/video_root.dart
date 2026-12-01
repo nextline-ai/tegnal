@@ -53,10 +53,21 @@ class VideoRootPages {
     installVideoDownloadsAndAccount();
     // A saved or watched video whose picture address has gone stale gets a fresh one from its page.
     final store = VideoStore.shared, source = _playback.source;
-    VideoThumbnailCache.shared?.refresh = (item) async {
-      if (!store.holds(item)) return null;
+    VideoThumbnailCache.shared
+      ?..refresh = (item) async {
+        if (!store.holds(item)) return null;
+        try {
+          return (await source.detail(item.key)).item.thumbnailURL;
+        } on Object {
+          return null;
+        }
+      }
+      // A library video keeps its picture once it loads, even one that came from another device.
+      ..holds = store.holds;
+    // A video saved by hand without its tags has its own page read once, so search finds it by them.
+    store.readPage = (item) async {
       try {
-        return (await source.detail(item.key)).item.thumbnailURL;
+        return await source.detail(item.key);
       } on Object {
         return null;
       }

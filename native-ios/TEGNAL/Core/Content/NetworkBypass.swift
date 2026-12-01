@@ -64,6 +64,14 @@ enum FilteredHosts {
         }
     }
 
+    /// Every website goes back to its plain route; one that still needs the split route finds it again.
+    static func forgetAll() {
+        lock.withLock {
+            loaded = [:]
+            ContentPreferences.defaults.removeObject(forKey: key)
+        }
+    }
+
     static func forget(_ host: String?) {
         guard let host, !host.isEmpty else { return }
         lock.withLock {
@@ -82,10 +90,14 @@ final class RoutedSessions: @unchecked Sendable {
     private let delegate: URLSessionDelegate?
     private let lock = NSLock()
     private var split: URLSession?
+    /// Pictures asked for in bulk (thumbnails, the viewer): paced per website, and held back while a
+    /// website is refusing, so scrolling fast through a long list never looks like an attack to it.
+    private let guarded: Bool
 
-    init(configuration: URLSessionConfiguration, delegate: URLSessionDelegate?) {
+    init(configuration: URLSessionConfiguration, delegate: URLSessionDelegate?, guarded: Bool = false) {
         self.configuration = configuration
         self.delegate = delegate
+        self.guarded = guarded
         plain = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
@@ -118,29 +130,173 @@ final class RoutedSessions: @unchecked Sendable {
     }
 
     func download(for request: URLRequest, delegate: URLSessionTaskDelegate? = nil) async throws -> (URL, URLResponse) {
-        try await perform(request.url) { try await $0.download(for: request, delegate: delegate) }
+        try await perform(request.url, discard: { try? FileManager.default.removeItem(at: $0) }) { try await $0.download(for: request, delegate: delegate) }
     }
 
     /// Asks the route the website last answered on, and the other one when that looks filtered.
-    private func perform<T>(_ url: URL?, _ work: (URLSession) async throws -> T) async throws -> T {
+    /// A website that refuses on one route (too many requests, a block page) is asked once on the
+    /// other: a block often holds one route only, and the one that answers is kept from then on.
+    private func perform<T>(_ url: URL?, discard: (T) -> Void = { _ in }, _ work: (URLSession) async throws -> (T, URLResponse)) async throws -> (T, URLResponse) {
+        let host = url?.host
+        if guarded {
+            if let until = SiteCooldown.shared.cooling(host) { throw SiteCooldown.Refusing(host: host ?? "", until: until) }
+            try await SiteCooldown.shared.pace(host)
+        }
         let first = session(for: url)
-        do { return try await work(first) }
+        let result: (T, URLResponse)
+        do { result = try await work(first) }
         catch {
             guard !Task.isCancelled, Self.looksFiltered(error) else { throw error }
             if first !== plain {
-                FilteredHosts.forget(url?.host)
+                FilteredHosts.forget(host)
                 return try await work(plain)
             }
             guard let bypass else { throw error }
             let result = try await work(bypass)
-            FilteredHosts.remember(url?.host)
+            FilteredHosts.remember(host)
             return result
         }
+        guard let retryAfter = SiteCooldown.refusal(result.1) else {
+            if guarded { SiteCooldown.shared.answered(host) }
+            return result
+        }
+        // Refused. The other route may still be welcome.
+        if !Task.isCancelled, let other = first === plain ? bypass : plain,
+           let second = try? await work(other), SiteCooldown.refusal(second.1) == nil {
+            discard(result.0)
+            if other === plain { FilteredHosts.forget(host) } else { FilteredHosts.remember(host) }
+            if guarded { SiteCooldown.shared.answered(host) }
+            return second
+        }
+        if guarded { SiteCooldown.shared.refused(host, retryAfter: retryAfter) }
+        return result
     }
 
     func invalidate() {
         plain.invalidateAndCancel()
         lock.withLock { split }?.invalidateAndCancel()
+    }
+}
+
+/// Websites asked for pictures too fast, or refusing them for a while. Scrolling through a long
+/// library asks one website for hundreds of pictures; a website behind a bot shield answers that
+/// with "too many requests" or a block page, and asking on regardless only lengthens the block.
+/// Requests to a website start at most `perSecond` a second, and once it refuses, none are sent
+/// until it said to come back, or for 15 seconds, then a minute, then five; a picture that failed
+/// meanwhile is asked again when the pause ends (`changed` is posted then).
+final class SiteCooldown: @unchecked Sendable {
+    static let shared = SiteCooldown()
+    static let changed = Notification.Name("siteCooldownChanged")
+    static let steps: [TimeInterval] = [15, 60, 300]
+    static let perSecond: Double = 8
+
+    struct Refusing: LocalizedError {
+        let host: String
+        let until: Date
+        var errorDescription: String? { L10n.text("network.cooldown.error") }
+    }
+
+    private let lock = NSLock()
+    private var until: [String: Date] = [:]
+    private var strikes: [String: Int] = [:]
+    private var nextStart: [String: Date] = [:]
+    private let now: () -> Date
+    private let notifies: Bool
+
+    init(now: @escaping () -> Date = Date.init, notifies: Bool = true) { self.now = now; self.notifies = notifies }
+
+    private static func site(_ host: String?) -> String? {
+        guard let host, !host.isEmpty else { return nil }
+        return SiteClearance.domain(of: host)
+    }
+
+    /// Whether a website is refusing now, and until when.
+    func cooling(_ host: String?) -> Date? {
+        guard let site = Self.site(host) else { return nil }
+        return lock.withLock {
+            guard let date = until[site] else { return nil }
+            if date > now() { return date }
+            until[site] = nil
+            return nil
+        }
+    }
+
+    /// Websites refusing now, for the notice.
+    var refusing: [(site: String, until: Date)] {
+        lock.withLock { until.filter { $0.value > now() }.map { ($0.key, $0.value) }.sorted { $0.site < $1.site } }
+    }
+
+    /// Waits for this request's turn to start.
+    func pace(_ host: String?) async throws {
+        guard let site = Self.site(host) else { return }
+        let wait: TimeInterval = lock.withLock {
+            let current = now(), start = max(current, nextStart[site] ?? current)
+            nextStart[site] = start.addingTimeInterval(1 / Self.perSecond)
+            return start.timeIntervalSince(current)
+        }
+        if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+    }
+
+    func answered(_ host: String?) {
+        guard let site = Self.site(host) else { return }
+        lock.withLock {
+            // An answer after the pause ended starts the count again.
+            guard (until[site] ?? .distantPast) <= now() else { return }
+            until[site] = nil; strikes[site] = nil
+        }
+    }
+
+    /// Records a refusal; each one in a row pauses the website longer.
+    @discardableResult func refused(_ host: String?, retryAfter: TimeInterval?) -> Date? {
+        guard let site = Self.site(host) else { return nil }
+        let date: Date = lock.withLock {
+            let strike = strikes[site, default: 0]
+            strikes[site] = strike + 1
+            let pause = max(retryAfter ?? 0, Self.steps[min(strike, Self.steps.count - 1)])
+            let date = now().addingTimeInterval(min(pause, 30 * 60))
+            until[site] = max(until[site] ?? date, date)
+            return until[site]!
+        }
+        guard notifies else { return date }
+        NotificationCenter.default.post(name: Self.changed, object: site)
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow) + 0.5))
+            NotificationCenter.default.post(name: Self.changed, object: site)
+        }
+        return date
+    }
+
+    /// Asked to try again now: the pause ends and the website takes its usual route again.
+    func clear(_ site: String) {
+        lock.withLock { until[site] = nil; strikes[site] = nil; nextStart[site] = nil }
+        FilteredHosts.forget(site)
+        if notifies { NotificationCenter.default.post(name: Self.changed, object: site) }
+    }
+
+    /// Every pause ends; used by Reset Website Routes.
+    func clearAll() {
+        let sites: [String] = lock.withLock {
+            let sites = Array(until.keys)
+            until = [:]; strikes = [:]; nextStart = [:]
+            return sites
+        }
+        if notifies { for site in sites { NotificationCenter.default.post(name: Self.changed, object: site) } }
+    }
+
+    /// A refusal, with how long the website asked to wait, if it said; nil for any other answer.
+    /// A 403 is a refusal only when it is a bot shield's block page: one image may be private.
+    static func refusal(_ response: URLResponse) -> TimeInterval?? {
+        guard let http = response as? HTTPURLResponse else { return nil }
+        let header = { (name: String) in http.value(forHTTPHeaderField: name) }
+        let retryAfter: TimeInterval? = header("Retry-After").flatMap(TimeInterval.init)
+        switch http.statusCode {
+        case 429, 503: return .some(retryAfter)
+        case 403:
+            let shield = header("cf-mitigated") != nil
+                || (header("Server")?.lowercased().contains("cloudflare") == true && header("Content-Type")?.lowercased().contains("text/html") == true)
+            return shield ? .some(retryAfter) : nil
+        default: return nil
+        }
     }
 }
 

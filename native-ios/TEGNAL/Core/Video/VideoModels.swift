@@ -74,6 +74,10 @@ struct VideoItem: Codable, Hashable, Identifiable, Sendable {
     /// The connected website it was kept from (`VideoSite.id`), set when it enters the library; nil for
     /// one kept before websites were told apart, which every website's library shows.
     var origin: String?
+    /// The tags and category names its own page gives, kept with a saved video so library search
+    /// finds it by them. Nil until the page has been read.
+    var tags: [String]?
+    var categories: [String]?
     var id: String { "\(site):\(key)" }
 }
 

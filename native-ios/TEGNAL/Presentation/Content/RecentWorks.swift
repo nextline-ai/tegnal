@@ -59,14 +59,29 @@ extension RecentWork {
     private(set) var showsInSaved: Bool
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let covers: URL
+    /// Changes when a lost cover is found again, so the cards showing it redraw.
+    private(set) var coverRevision = 0
+    /// Fetches a work's cover from its website, for a cover that went missing.
+    @ObservationIgnored var websiteCover: (Int64) async -> UIImage? = ReadingQueue.coverFromWebsite
+    @ObservationIgnored private var recovering = Set<Int64>()
 
+    /// Covers are a cache here: iOS may clear them when space runs low, and a card whose cover went
+    /// fetches it again from the website.
     init(defaults: UserDefaults, covers: URL? = nil) {
         self.defaults = defaults
         limit = RecentLimit.stored(Self.limitKey, in: defaults)
         showsInSaved = defaults.bool(forKey: Self.savedFolderKey)
-        self.covers = covers ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("RecentWorks", isDirectory: true)
+        self.covers = covers ?? KeptCovers.legacyFolder("RecentWorks")
         entries = RecentWork.stored(in: defaults)
         trim()
+    }
+
+    /// Finds a cover that is missing from the work's website and keeps it again; once per work and launch.
+    func recoverCover(_ id: Int64) async {
+        guard entries.contains(where: { $0.id == id }), !hasCover(id), recovering.insert(id).inserted,
+              let found = await websiteCover(id) else { return }
+        storeCover(found, for: id)
+        if hasCover(id) { coverRevision += 1 }
     }
 
     func setShowsInSaved(_ value: Bool) {
@@ -289,6 +304,7 @@ struct RecentWorksFolderCard: View {
     @Environment(\.artworkCellStyle) private var style
     var body: some View {
         let recents = env.recentWorks
+        let _ = recents.coverRevision
         let entries = Array(recents.entries.prefix(4))
         let text = FolderBentoFrame<EmptyView>.textColor(RecentFolderStyle.color)
         FolderBentoFrame(color: RecentFolderStyle.color, title: L10n.text("Recent Works"), count: recents.entries.count) { index in
@@ -342,7 +358,7 @@ struct RecentWorksView: View {
                     } else {
                         ArtworkGrid(mode: .manga) { style in
                             ForEach(shown) { entry in
-                                RecentWorkCard(entry: entry, saved: saved[entry.id], cover: recents.cover(entry.id))
+                                RecentWorkCard(entry: entry, saved: saved[entry.id], cover: recents.cover(entry.id), revision: recents.coverRevision)
                                     .id(entry.id)
                                     .accessibilityIdentifier("recentWorks.\(entry.id)")
                                     .contentShape(Rectangle())
@@ -435,9 +451,12 @@ struct RecentWorksView: View {
 /// A recently opened work drawn as a folder's work card.
 private struct RecentWorkCard: View {
     @Environment(\.artworkCellStyle) private var style
+    @Environment(AppEnvironment.self) private var env
     let entry: RecentWork
     let saved: Work?
     let cover: UIImage?
+    /// The list's cover revision, so a cover found again redraws the card.
+    var revision = 0
     var body: some View {
         GalleryCardLayout(title: entry.item.title.isEmpty ? String(entry.id) : entry.item.title, artists: entry.item.artists,
                           language: entry.language ?? "", type: entry.type ?? "", pages: entry.item.pages ?? saved?.pageCount) {
@@ -449,6 +468,7 @@ private struct RecentWorkCard: View {
                 Image(uiImage: cover).resizable().scaledToFill()
             } else { placeholder }
         }
+        .task(id: entry.id) { if saved == nil, cover == nil { await env.recentWorks.recoverCover(entry.id) } }
     }
     private var placeholder: some View {
         Rectangle().fill(Color.secondary.opacity(0.12)).overlay {
