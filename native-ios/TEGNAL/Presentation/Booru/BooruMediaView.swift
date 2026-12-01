@@ -195,6 +195,9 @@ struct BooruThumbnail: View {
     @State private var failed = false
     @State private var retry = 0
     @SwiftUI.AppStorage("booru.fitThumbnails", store: ReaderPreferences.booruDefaults) private var fitThumbnails = false
+    /// With Censor on, every thumbnail shows only a strong blur; nothing is checked in grids.
+    @SwiftUI.AppStorage(CensorSettings.enabledKey, store: ReaderPreferences.booruDefaults) private var censored = false
+    @State private var veiled: UIImage?
 
     init(post: BooruPost, server: BooruServer) {
         self.post = post
@@ -208,7 +211,11 @@ struct BooruThumbnail: View {
         GeometryReader { geometry in
             ZStack {
                 Color(uiColor: .tertiarySystemFill)
-                if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: fitThumbnails ? .fit : .fill).frame(width: geometry.size.width, height: geometry.size.height).clipped() }
+                if censored {
+                    if let veiled { Image(uiImage: veiled).resizable().interpolation(.high).aspectRatio(contentMode: fitThumbnails ? .fit : .fill).frame(width: geometry.size.width, height: geometry.size.height).clipped() }
+                    else if failed { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) }
+                    else if image == nil { ProgressView() }
+                } else if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: fitThumbnails ? .fit : .fill).frame(width: geometry.size.width, height: geometry.size.height).clipped() }
                 else if isFixture {
                     LinearGradient(colors: [.indigo, .cyan.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing)
                     Image(systemName: "mountain.2.fill").font(.system(size: 56)).foregroundStyle(.white.opacity(0.8))
@@ -242,6 +249,10 @@ struct BooruThumbnail: View {
                 image = loaded
             }
             catch { if !Task.isCancelled { failed = true } }
+        }
+        .task(id: censored ? image.map(ObjectIdentifier.init) : nil) {
+            guard censored, let image else { veiled = nil; return }
+            veiled = await CensorVeil.shared.veil(image)
         }
     }
     private var isFixture: Bool {
@@ -365,6 +376,8 @@ struct BooruMediaView: UIViewRepresentable {
     let onGesture: (BooruMediaGesture) -> Void
     var onGoldRequired: () -> Void = {}
     var onRemoved: () -> Void = {}
+    /// Censor could not check the image; the message says why.
+    var onCensorFailed: (String) -> Void = { _ in }
     /// Off, a quick second tap is another tap: it never zooms, and taps do not wait for it.
     var doubleTapZoom = true
     /// Off, a detected double tap is reported as `.doubleTap` instead of zooming.
@@ -413,7 +426,10 @@ struct BooruMediaView: UIViewRepresentable {
         coordinator.onGoldRequired = onGoldRequired
         coordinator.onRemoved = onRemoved
         let url = post.viewerURL(original: original, reducedData: reducedData)
-        let key = post.id + ":" + (url?.absoluteString ?? "")
+        let censor = CensorSettings.load()
+        // A still is checked and covered before WebKit sees it; animation and video are blurred whole.
+        let coversStill = censor.enabled && !post.isVideo && !post.isAnimated
+        let key = post.id + ":" + (url?.absoluteString ?? "") + (censor.enabled ? ":censor:" + censor.signature : "")
         if coordinator.key != key {
             coordinator.resources.cancel()
             coordinator.key = key
@@ -422,7 +438,8 @@ struct BooruMediaView: UIViewRepresentable {
             coordinator.renderedNotes = nil; coordinator.renderedTranslation = nil
             coordinator.width = max(post.width, 1); coordinator.height = max(post.height, 1)
             var displayURL = url
-            if !post.isVideo, let url, url.scheme == "https" {
+            coordinator.resources.censor = coversStill ? censor : nil
+            if !post.isVideo, let url, url.scheme == "https" || coversStill {
                 coordinator.resources.source = url; coordinator.resources.server = server
                 displayURL = URL(string: "tegnal-image://media/" + UUID().uuidString)
             }
@@ -434,12 +451,19 @@ struct BooruMediaView: UIViewRepresentable {
             coordinator.resources.onRemoved = { [weak coordinator] in
                 coordinator?.rejectRemovedDocument(expectedDocument)
             }
+            coordinator.resources.onCensorFailed = onCensorFailed
             // A snapshot can finish after activity changes. Every new document
             // starts suspended; didFinish applies the current native policy.
-            coordinator.document = url == nil ? "" : Self.document(post: post, url: displayURL, identifier: coordinator.documentID, muted: coordinator.audio.muted, doubleTapZoom: doubleTapZoom)
+            coordinator.document = url == nil ? "" : Self.document(post: post, url: displayURL, identifier: coordinator.documentID, muted: coordinator.audio.muted, doubleTapZoom: doubleTapZoom, veiled: censor.enabled && !coversStill)
             coordinator.baseURL = server.baseURL
-            let preview = url.flatMap { BooruViewerImageCache.shared.cachedImage(url: $0, server: server) }
+            var preview = url.flatMap { BooruViewerImageCache.shared.cachedImage(url: $0, server: server) }
                 ?? (post.previewURL ?? post.sampleURL).flatMap { BooruThumbnailCache.shared.cachedImage(url: $0, server: server) }
+            if censor.enabled {
+                // The held frame never shows the original: the covered copy when ready, otherwise a strong blur.
+                let thumbnail = (post.previewURL ?? post.sampleURL).flatMap { BooruThumbnailCache.shared.cachedImage(url: $0, server: server) }
+                let covered = coversStill ? url.flatMap { CensorEngine.shared.preview(url: $0, server: server, settings: censor) }.map { UIImage(cgImage: $0) } : nil
+                preview = covered ?? (thumbnail ?? preview).flatMap(CensorVeil.shared.veilNow)
+            }
             let expected = coordinator.documentID
             coordinator.transition.replace(id: expected, preview: preview, capture: { [weak view] completion in
                 guard let view else { completion(nil); return }
@@ -487,7 +511,7 @@ struct BooruMediaView: UIViewRepresentable {
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "'", with: "&#39;")
     }
-    static func document(post: BooruPost, url: URL?, identifier: String = "", active: Bool = false, muted: Bool = true, doubleTapZoom: Bool = true) -> String {
+    static func document(post: BooruPost, url: URL?, identifier: String = "", active: Bool = false, muted: Bool = true, doubleTapZoom: Bool = true, veiled: Bool = false) -> String {
         var source = url?.absoluteString ?? ""
         #if DEBUG
         if BooruUITestSupport.enabled {
@@ -515,6 +539,7 @@ struct BooruMediaView: UIViewRepresentable {
         .note span{background:transparent;color:white;padding:0;font:12px -apple-system;text-shadow:none}
         #translation{position:absolute;inset:0;pointer-events:none;overflow:hidden}.balloon{position:absolute;box-sizing:border-box;display:grid;place-items:center;text-align:center;color:black;font-family:-apple-system;font-weight:500;line-height:1.15;word-break:break-word}
         .balloon span{position:relative;isolation:isolate;min-width:0;max-width:100%}
+        \(veiled ? "#canvas{overflow:hidden}#media{filter:blur(48px)}" : "")
         .balloon span::before{content:'';position:absolute;z-index:-1;inset:calc(-1 * max(4px,.35em)) calc(-1 * max(6px,.55em));border-radius:min(10px,calc(max(4px,.35em) + 2px));background:var(--label-fill,white)}
         </style></head><body><div id="canvas">\(media)<div id="translation"></div><div id="notes"></div></div>
         <script nonce="\(nonce)">
@@ -888,6 +913,9 @@ final class BooruImageResourceHandler: NSObject, WKURLSchemeHandler {
     var server: BooruServer?
     var onGoldRequired: (() -> Void)?
     var onRemoved: (() -> Void)?
+    /// Set, the image is checked and covered before WebKit receives it.
+    var censor: CensorSettings?
+    var onCensorFailed: ((String) -> Void)?
     private var pending: [ObjectIdentifier: Task<Void, Never>] = [:]
     func cancel() {
         for task in pending.values { task.cancel() }
@@ -900,9 +928,18 @@ final class BooruImageResourceHandler: NSObject, WKURLSchemeHandler {
         }
         let goldRequired = onGoldRequired
         let removed = onRemoved
+        let censor = censor, censorFailed = onCensorFailed
         pending[id] = Task {
             defer { pending[id] = nil }
             do {
+                if let censor {
+                    let covered = try await CensorEngine.shared.censored(url: source, server: server, settings: censor)
+                    try Task.checkCancellation()
+                    urlSchemeTask.didReceive(URLResponse(url: localURL, mimeType: covered.mime, expectedContentLength: covered.data.count, textEncodingName: nil))
+                    urlSchemeTask.didReceive(covered.data)
+                    urlSchemeTask.didFinish()
+                    return
+                }
                 let data = try await BooruViewerImageCache.shared.data(url: source, server: server)
                 try Task.checkCancellation()
                 guard let image = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
@@ -915,6 +952,7 @@ final class BooruImageResourceHandler: NSObject, WKURLSchemeHandler {
                 if !Task.isCancelled {
                     if error as? BooruPostAccessError == .goldRequired { goldRequired?() }
                     if error as? BooruPostAccessError == .removed { removed?() }
+                    if let error = error as? CensorError { censorFailed?(error.errorDescription ?? "") }
                     urlSchemeTask.didFailWithError(error)
                 }
             }
