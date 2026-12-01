@@ -9,15 +9,15 @@ import ImageIO
 final class CensorTests: XCTestCase {
     // MARK: - Settings
 
-    func testSettingsStartOffWithTheThreeDefaultLayersAndEveryPartOn() {
+    func testSettingsStartOffWithTheDefaultLayersAndEveryPartOn() {
         let suite = "censor-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = CensorSettings.load(defaults)
         XCTAssertFalse(settings.enabled)
-        XCTAssertEqual(settings.layers.map(\.modelID), ["deepghs-eye-v1-n", "booru-yolo-aa22", "deepghs-censor-v1-n"])
-        XCTAssertEqual(settings.layers.map(\.effect), [.band, .mosaic, .mosaic])
-        XCTAssertEqual(settings.layers.map(\.shape), [.box, .box, .circle])
+        XCTAssertEqual(settings.layers.map(\.modelID), ["deepghs-eye-v1-n", "booru-yolo-aa22", "deepghs-censor-v1-n", "foot-anime-v3"])
+        XCTAssertEqual(settings.layers.map(\.effect), [.band, .mosaic, .mosaic, .mosaic])
+        XCTAssertEqual(settings.layers.map(\.shape), [.box, .box, .circle, .box])
         XCTAssertTrue(settings.layers.allSatisfy { $0.enabled && $0.mode == .cover && $0.disabledParts.isEmpty })
     }
 

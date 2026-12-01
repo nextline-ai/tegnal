@@ -72,6 +72,7 @@ enum CensorLayerStyle {
         case "deepghs-eye-v1-n": L10n.text("censor.layer.eyes")
         case "booru-yolo-aa22": L10n.text("censor.layer.body")
         case "deepghs-censor-v1-n", "deepghs-censor-v1-s": L10n.text("censor.layer.exposed")
+        case "foot-anime-v3": L10n.text("censor.layer.feet")
         default: listing?.title ?? modelID
         }
     }
@@ -79,6 +80,7 @@ enum CensorLayerStyle {
         switch modelID {
         case "deepghs-eye-v1-n": "eye.fill"
         case "booru-yolo-aa22": "figure.stand"
+        case "foot-anime-v3": "shoeprints.fill"
         default: "exclamationmark.shield.fill"
         }
     }
@@ -86,6 +88,7 @@ enum CensorLayerStyle {
         switch modelID {
         case "deepghs-eye-v1-n": .indigo
         case "booru-yolo-aa22": .orange
+        case "foot-anime-v3": .teal
         default: .red
         }
     }
@@ -105,6 +108,8 @@ enum CensorLayerStyle {
 struct CensorSettingsView: View {
     @State private var model = CensorSettingsModel()
     @State private var confirmReset = false
+    /// Reordering happens in its own sheet with handles, as folders and websites are reordered elsewhere in the app.
+    @State private var reordering = false
 
     var body: some View {
         @Bindable var model = model
@@ -143,7 +148,7 @@ struct CensorSettingsView: View {
                 }
             }
             Section {
-                ForEach($model.layers, editActions: .move) { $layer in
+                ForEach($model.layers) { $layer in
                     NavigationLink {
                         CensorLayerView(model: model, modelID: layer.modelID)
                     } label: {
@@ -152,9 +157,15 @@ struct CensorSettingsView: View {
                     .accessibilityIdentifier("censor.layer." + layer.modelID)
                 }
             } header: {
-                Text(L10n.text("Layers"))
+                HStack {
+                    Text(L10n.text("Layers"))
+                    Spacer()
+                    Button(L10n.text("censor.reorder")) { reordering = true }
+                    .font(.footnote).textCase(nil)
+                    .accessibilityIdentifier("censor.reorder")
+                }
             } footer: {
-                Text(L10n.text("Each model is a layer with its own effect. A layer higher in the list is drawn over the ones below it. Touch and hold a layer, then drag it to change the order."))
+                Text(L10n.text("censor.layers.footer.v2"))
             }
             if case .failed(let message) = models.phase {
                 Section {
@@ -169,12 +180,54 @@ struct CensorSettingsView: View {
                     .accessibilityIdentifier("censor.reset")
             }
         }
+        .sheet(isPresented: $reordering) { CensorLayerOrderView(model: model) }
         .navigationTitle(L10n.text("Censor")).navigationBarTitleDisplayMode(.inline)
         .onAppear { if models.available.isEmpty { models.loadList() } }
         .confirmationDialog(L10n.text("Restore Default Layers?"), isPresented: $confirmReset, titleVisibility: .visible) {
             Button(L10n.text("Restore"), role: .destructive) { model.resetLayers() }
         } message: {
             Text(L10n.text("Every layer's order, effect, mode and parts go back to how they started. Downloaded models stay."))
+        }
+    }
+}
+
+/// The layers' order, changed by their handles and kept only on Save (`FolderOrderView`'s pattern).
+private struct CensorLayerOrderView: View {
+    let model: CensorSettingsModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var order: [String] = []
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(order, id: \.self) { id in
+                        HStack(spacing: 12) {
+                            Image(systemName: CensorLayerStyle.symbol(id))
+                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: 26, height: 26)
+                                .background(CensorLayerStyle.tint(id).gradient, in: RoundedRectangle(cornerRadius: 6))
+                            Text(CensorLayerStyle.title(id, listing: model.listing(id)))
+                        }
+                    }
+                    .onMove { order.move(fromOffsets: $0, toOffset: $1) }
+                } footer: {
+                    Text(L10n.text("censor.reorder.footer"))
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle(L10n.text("censor.reorder")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L10n.text("Save")) {
+                        let layers = model.layers
+                        model.layers = order.compactMap { id in layers.first { $0.modelID == id } }
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("censor.reorder.save")
+                }
+            }
+            .onAppear { order = model.layers.map(\.modelID) }
         }
     }
 }

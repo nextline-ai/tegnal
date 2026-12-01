@@ -3582,3 +3582,8 @@
 "chat.censor.needsModels" = "검열을 켜려면 탐지 모델을 받아야 해요.";
 "chat.censor.download" = "모델 받고 켜기";
 "chat.censor.undo" = "되돌리기";
+"censor.reorder" = "순서 바꾸기";
+"censor.reorder.footer" = "손잡이를 끌어 순서를 바꾸세요. 위에 있는 레이어가 아래 레이어 위에 그려집니다.";
+"censor.layers.footer.v2" = "모델마다 자기 효과를 가진 레이어입니다. 목록에서 위에 있는 레이어가 아래 레이어 위에 그려집니다. 순서는 '순서 바꾸기'에서 바꿉니다.";
+"censor.layer.feet" = "발";
+"Feet" = "발";
