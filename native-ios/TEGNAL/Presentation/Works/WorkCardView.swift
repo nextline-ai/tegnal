@@ -168,7 +168,9 @@ struct GalleryCardLayout<Cover: View>: View {
             }.clipShape(RoundedRectangle(cornerRadius: style.radius(12), style: .continuous))
             if style.showsTitle || style.showsArtists && !artists.isEmpty || recommendationTag != nil {
                 VStack(alignment: .leading, spacing: style.inset(2)) {
-                    if style.showsTitle { Text(title).font(.system(size: textSize(titleSize, minimum: 10), weight: .medium)).lineLimit(2).multilineTextAlignment(.leading).foregroundStyle(.primary) }
+                    // One line, so cards side by side are all one height: a two-line title made its
+                    // card taller than its neighbours and the covers in a strip no longer matched.
+                    if style.showsTitle { Text(title).font(.system(size: textSize(titleSize, minimum: 10), weight: .medium)).lineLimit(1).foregroundStyle(.primary) }
                     if let recommendationTag {
                         Label(recommendationTag, systemImage: "number").font(.system(size: textSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(style.width < 110 ? 1 : 2)
                     }

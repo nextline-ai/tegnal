@@ -453,7 +453,7 @@ public final class AppDatabase: Sendable {
             let hasWorks = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM folder_works WHERE folder_id = ?)", arguments: [id]) == true
             if folder.name == "미분류", hasWorks { throw FolderDeletionError.containsWorks }
             if let identity = try String.fetchOne(db, sql: "SELECT sync_id FROM folders WHERE id = ?", arguments: [id]) {
-                try db.execute(sql: "DELETE FROM library_order WHERE key = ?", arguments: [FolderRule.keyPrefix + identity])
+                try db.execute(sql: "DELETE FROM library_order WHERE key IN (?, ?)", arguments: [FolderRule.keyPrefix + identity, FolderArrangement.keyPrefix + identity])
             }
             if !hasWorks {
                 try db.execute(sql: "DELETE FROM folders WHERE id = ?", arguments: [id])
@@ -500,7 +500,8 @@ public final class AppDatabase: Sendable {
     }
 
     /// Reused by observations so the snapshot is fetched on the database queue.
-    static func fetchWorks(_ db: Database, folderId: Int64? = nil, query: String? = nil, artist: String? = nil) throws -> [Work] {
+    /// `withFolders` fills each work's folders, which a grid of works never shows.
+    static func fetchWorks(_ db: Database, folderId: Int64? = nil, query: String? = nil, artist: String? = nil, withFolders: Bool = true) throws -> [Work] {
         var conditions: [String] = []
         var arguments: [DatabaseValueConvertible] = []
 
@@ -533,7 +534,7 @@ public final class AppDatabase: Sendable {
 
         // Join the same filtered works instead of binding one parameter per work.
         // Large imported libraries can exceed SQLite's parameter limit.
-        if !works.isEmpty {
+        if withFolders, !works.isEmpty {
             let folderSql = """
             SELECT fw.work_id, f.* FROM folders f
             INNER JOIN folder_works fw ON fw.folder_id = f.id

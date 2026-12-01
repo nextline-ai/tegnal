@@ -160,6 +160,10 @@ struct NativeReaderView: View {
                                       progress: { _ in }, exit: closeReader))
         .background(ReaderInformationGesture(enabled: ReaderInformationReveal.isEnabled(mode: mode, continuousOptIn: continuousInformationSwipe) && readerActive && gallery != nil && !zoomed && !menuVisible && sheet == nil && !showJump,
                                          reveal: { sheet = .information }))
+        // The chain below is long: each modifier nests the type before it, and building that type
+        // overflowed the iPhone's main thread stack (the simulator's is larger, so only a device
+        // crashes). Erasing the type every couple of dozen modifiers keeps it shallow.
+        .typeErased()
         .overlay(alignment: .topTrailing) {
             if let request = translationRequest, let gallery, gallery.pages.indices.contains(request.index) {
                 ReaderTranslationView(page: gallery.pages[request.index], galleryID: galleryID, language: gallery.language, images: images, rect: request.rect, failed: { message in
@@ -209,6 +213,7 @@ struct NativeReaderView: View {
         .navigationBarBackButtonHidden(true)
         .interactiveDismissDisabled()
         .presentationBackground(.clear)
+        .typeErased()
         .overlayPreferenceValue(ReaderGuideMenuBounds.self) { bounds in
             if let step = guide.step, sheet == nil, translationRequest == nil, !showJump {
                 ReaderGuideOverlay(step: step, configuration: ReaderGuideConfiguration(booru: false, defaults: ReaderPreferences.defaults),
@@ -261,6 +266,7 @@ struct NativeReaderView: View {
         } message: {
             Text(L10n.text("Continue from page %@?", String(describing: opening.page)))
         }
+        .typeErased()
         .task(id: "\(retry):\(opening.needsConfirmation)") {
             await loadGallery()
         }
@@ -314,6 +320,7 @@ struct NativeReaderView: View {
             } catch {}
         }
         .onChange(of: translation.message) { _, message in if let message { toast = message; translation.message = nil } }
+        .typeErased()
         .overlay(alignment: .top) {
             if translation.isOn, !menuVisible, sheet == nil, let gallery, gallery.pages.indices.contains(currentPage) {
                 ReaderTranslationRetry(working: isTranslatingRetryPage) { followTranslation(retryCurrent: true) }
@@ -391,6 +398,7 @@ struct NativeReaderView: View {
             menuActions(compact: false)
         }
         .anchorPreference(key: ReaderGuideMenuBounds.self, value: .bounds) { $0 }
+        .typeErased()
     }
 
     /// The works around the open one in Up Next. A work opened from elsewhere goes before the list.
@@ -455,9 +463,11 @@ struct NativeReaderView: View {
             menuButton(L10n.text("Work Details"), icon: "info.circle", id: "information", compact: compact) { sheet = .information }
             menuButton(L10n.text("More Settings"), icon: "slider.horizontal.3", id: "settings", compact: compact) { sheet = .settings }
         }
+        .typeErased()
     }
 
-    @ViewBuilder private func menuButton(_ title: String, icon: String, id: String, compact: Bool, color: Color? = nil, action: @escaping () -> Void) -> some View {
+    /// Each button is one plain type, so the grid of six is not six nested conditional types.
+    private func menuButton(_ title: String, icon: String, id: String, compact: Bool, color: Color? = nil, action: @escaping () -> Void) -> AnyView {
         Group {
             if compact {
                 Button(action: action) {
@@ -476,6 +486,7 @@ struct NativeReaderView: View {
         }
         .disabled(gallery == nil && id != "settings")
         .accessibilityIdentifier("reader.\(id)")
+        .typeErased()
     }
 
     private var autoTaskID: String {

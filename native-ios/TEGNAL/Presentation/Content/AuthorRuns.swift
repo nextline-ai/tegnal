@@ -128,20 +128,25 @@ struct AuthorRunCard<Card: View>: View {
     let artist: String
     let count: Int
     let openArtist: () -> Void
+    /// A folder's groups use the same card for a story or a series, with their own icon and words.
+    var icon = "person.crop.rectangle.stack"
+    var caption: String? = nil
+    var hint: String? = nil
+    var showsArtists = false
     @ViewBuilder let cards: () -> Card
 
     var body: some View {
         // Strip cards are the grid's cards, sized and lettered alike; the header names the
         // artist, so each card repeating it is noise.
         var strip = style
-        strip.showsArtists = false
+        strip.showsArtists = showsArtists
         return VStack(alignment: .leading, spacing: 10) {
             Button(action: openArtist) {
                 HStack(spacing: 10) {
-                    Image(systemName: "person.crop.rectangle.stack").font(.body.weight(.semibold)).foregroundStyle(.tint)
+                    Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(artist).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                        Text(L10n.text("%@ works in a row", String(count))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(caption ?? L10n.text("%@ works in a row", String(count))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -150,7 +155,7 @@ struct AuthorRunCard<Card: View>: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 12)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(L10n.text("Shows all works by this artist"))
+            .accessibilityHint(hint ?? L10n.text("Shows all works by this artist"))
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: style.spacing) { cards() }
                     .padding(.horizontal, 12)
