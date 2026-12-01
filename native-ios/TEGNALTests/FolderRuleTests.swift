@@ -678,3 +678,133 @@ final class FolderPaletteTests: XCTestCase {
         XCTAssertEqual(images.folders().first { $0.id == "old" }?.color, FolderPalette.mint)
     }
 }
+
+@MainActor final class FolderArrangementTests: XCTestCase {
+    private func work(_ id: Int64, _ title: String, artists: String? = nil, series: String? = nil, saved: String? = nil, read: String? = nil) -> Work {
+        var work = Work(galleryId: id, title: title, artists: artists, series: series, bookmarkedAt: saved ?? String(format: "2026-11-%02dT00:00:00Z", Int(id % 28) + 1))
+        work.id = id
+        work.lastOpenedAt = read
+        return work
+    }
+
+    func testStoryTitleDropsPartsAndNotes() {
+        let story = FolderArrangement.storyTitle
+        XCTAssertEqual(story("[Circle (Artist)] Summer Days 2 [Korean]"), "Summer Days")
+        XCTAssertEqual(story("Summer Days Vol.3 | 여름날 3"), "Summer Days")
+        XCTAssertEqual(story("Summer Days"), "Summer Days")
+        XCTAssertEqual(story("夏の日 後編"), "夏の日")
+        XCTAssertEqual(story("夏の日 第三話"), "夏の日")
+        XCTAssertEqual(story("夏の日2"), "夏の日")
+        XCTAssertEqual(story("Days II"), "Days")
+        XCTAssertEqual(story("여름날 3권"), "여름날")
+        // A word that ends like a numeral stays whole.
+        XCTAssertEqual(story("Sex Ed"), "Sex Ed")
+        XCTAssertEqual(story("Relax"), "Relax")
+        XCTAssertEqual(story("天下"), "天下")
+    }
+
+    func testArtistGroupTakesItsNewestWorksPlace() {
+        // Newest save first, as the library reads them: a new work by A brings A's older works up.
+        let works = [work(5, "New", artists: "A"), work(4, "Loose", artists: "B"), work(3, "Old 1", artists: "A"),
+                     work(2, "Other", artists: "C"), work(1, "Old 2", artists: "A, D")]
+        let lines = FolderArrangement(grouping: .artist).lines(works)
+        XCTAssertEqual(lines.count, 2)
+        guard case .group(let group) = lines[0], case .loose(_, let loose) = lines[1] else { return XCTFail("\(lines)") }
+        XCTAssertEqual(group.title, "A")
+        XCTAssertEqual(group.works.map(\.galleryId), [5, 3, 1])
+        XCTAssertEqual(loose.map(\.galleryId), [4, 2])
+        XCTAssertEqual(lines.flatMap(\.works).count, works.count)
+    }
+
+    func testStoryGroupReadsFromTheFirstPart() {
+        let works = [work(9, "Summer Days 3", artists: "A"), work(8, "Summer Days 3", artists: "B"), work(7, "Summer Days", artists: "A"),
+                     work(6, "Summer Days 2", artists: "A"), work(5, "Winter", artists: "A")]
+        let lines = FolderArrangement(grouping: .story).lines(works)
+        guard case .group(let group) = lines.first else { return XCTFail("\(lines)") }
+        XCTAssertEqual(group.works.map(\.galleryId), [7, 6, 9])
+        // Another artist's work of the same name is not part of the story.
+        XCTAssertEqual(lines.dropFirst().flatMap(\.works).map(\.galleryId), [8, 5])
+    }
+
+    func testSeriesGroupSkipsOriginal() {
+        let works = [work(3, "X", series: "original"), work(2, "Y", series: "original"), work(1, "Z", series: "Some Show")]
+        let lines = FolderArrangement(grouping: .series).lines(works)
+        XCTAssertEqual(lines.count, 1)
+        guard case .loose = lines[0] else { return XCTFail("\(lines)") }
+    }
+
+    func testSorts() {
+        let works = [work(3, "Part 10", artists: "beta", read: "2026-11-20T00:00:00Z"), work(2, "Part 2", artists: "Alpha"),
+                     work(1, "Part 1", read: "2026-11-25T00:00:00Z")]
+        XCTAssertEqual(FolderArrangement.sorted(works, by: .title).map(\.galleryId), [1, 2, 3])
+        XCTAssertEqual(FolderArrangement.sorted(works, by: .artist).map(\.galleryId), [2, 3, 1])
+        XCTAssertEqual(FolderArrangement.sorted(works, by: .recentlyRead).map(\.galleryId), [1, 3, 2])
+        XCTAssertEqual(FolderArrangement.sorted(works, by: .savedOldest).map(\.galleryId), [1, 2, 3])
+    }
+
+    func testRowsCutLooseWorksAndKeepGroupsWhole() {
+        let works = (1...7).map { work(Int64(10 - $0), "W\($0)", artists: $0 <= 3 ? "A" : "B\($0)") }
+        let rows = WorkRow.rows(FolderArrangement(grouping: .artist).lines(works), columns: 2)
+        XCTAssertEqual(rows.map(\.id), [9, 6, 4])
+        XCTAssertTrue(rows[0].contains(7))
+        XCTAssertTrue(rows[2].contains(3))
+    }
+
+    func testChoiceIsKeptPerFolderAndGoesWithTheFolder() throws {
+        let env = AppEnvironment.preview()
+        let database = env.database
+        let folder = try database.createFolder(name: "Arranged \(UUID().uuidString)")
+        XCTAssertEqual(try database.arrangement(folderId: folder.id), FolderArrangement())
+        let chosen = FolderArrangement(sort: .artist, grouping: .story)
+        try database.setArrangement(chosen, folderId: folder.id)
+        XCTAssertEqual(try database.arrangement(folderId: folder.id), chosen)
+        XCTAssertEqual(try database.arrangement(folderId: nil), FolderArrangement())
+
+        let count = { try database.dbWriter.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM library_order WHERE key GLOB 'folder_view.*'") ?? 0 } }
+        let before = try count()
+        try database.setArrangement(FolderArrangement(), folderId: folder.id)
+        XCTAssertEqual(try count(), before - 1, "the default keeps no row")
+        try database.setArrangement(chosen, folderId: folder.id)
+        try database.deleteFolder(id: folder.id!)
+        XCTAssertEqual(try count(), before - 1)
+    }
+
+    func testGroupPageHoldsEveryWorkOfTheGroup() {
+        let works = (1...30).map { work(Int64(100 - $0), "Story \($0)", artists: $0 % 2 == 0 ? "A" : "B\($0)") }
+        let arrangement = FolderArrangement(grouping: .artist)
+        let layout = WorksLayout.make(scope: works, category: "", arrangement: arrangement, page: nil)
+        let groups = layout.lines.compactMap { line -> FolderArrangement.Group? in if case .group(let group) = line { group } else { nil } }
+        guard groups.count == 1, let group = groups.first else { return XCTFail("one group of A") }
+        XCTAssertEqual(group.works.count, 15)
+        let page = WorksLayout.make(scope: works, category: "", arrangement: arrangement, page: group.page)
+        XCTAssertEqual(page.works.map(\.galleryId), group.works.map(\.galleryId))
+        XCTAssertTrue(page.lines.isEmpty, "a group's page is a plain grid")
+        // Every work is shown once, in the order the viewer pages through them.
+        XCTAssertEqual(Set(layout.works.map(\.galleryId)).count, works.count)
+    }
+
+    func testNaturalKeysOrderNumbersByValue() {
+        let titles = ["Part 10", "part 2", "Part 1", "Ｐａｒｔ ３", "Part 02b"]
+        let sorted = titles.sorted { FolderArrangement.naturalKey($0) < FolderArrangement.naturalKey($1) }
+        XCTAssertEqual(sorted, ["Part 1", "part 2", "Part 02b", "Ｐａｒｔ ３", "Part 10"])
+    }
+
+    func testLargeFolderLaysOutQuickly() {
+        let works = (0..<6000).map { index in
+            work(Int64(1_000_000 + index), "이야기 \(index % 1200) \(index / 1200 + 1)", artists: index % 3 == 0 ? "작가 \(index % 7)" : "작가 \(100 + index % 900)")
+        }
+        // Twenty layouts of 6,000 works, each off the main thread in the app; well under a second each.
+        let start = Date()
+        for sort in FolderArrangement.Sort.allCases {
+            for grouping in FolderArrangement.Grouping.allCases {
+                _ = WorksLayout.make(scope: works, category: "", arrangement: FolderArrangement(sort: sort, grouping: grouping), page: nil)
+            }
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+    }
+
+    func testUnknownChoiceFromANewerVersionReadsAsDefault() throws {
+        let data = Data(#"{"sort":"someday","grouping":"artist"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(FolderArrangement.self, from: data), FolderArrangement(sort: .saved, grouping: .artist))
+    }
+}

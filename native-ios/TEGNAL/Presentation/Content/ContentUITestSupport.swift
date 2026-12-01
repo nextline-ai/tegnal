@@ -138,6 +138,37 @@ enum ContentUITestSupport {
                     title: "함께 저장 \(index + 1)", bookmarkedAt: String(format: "2026-08-15T08:00:%02dZ", 5 - index))
             }
         }
+        if ProcessInfo.processInfo.arguments.contains("--folder-arrangement-test") {
+            // A folder kept artist by artist, and a new part of an old story saved last.
+            let folder = try! env.database.createFolder(name: "작가별 보관")
+            let works: [(String, String, String)] = [
+                ("여름날 3", "작가 A", "2026-11-30T09:00:00Z"), ("다른 이야기", "작가 B", "2026-11-20T09:00:00Z"),
+                ("겨울밤 2", "작가 C", "2026-11-10T09:00:00Z"), ("겨울밤", "작가 C", "2026-11-09T09:00:00Z"),
+                ("단편", "작가 D", "2026-10-30T09:00:00Z"), ("여름날 2", "작가 A", "2026-06-02T09:00:00Z"),
+                ("여름날", "작가 A", "2026-06-01T09:00:00Z"), ("봄 소풍", "작가 A", "2026-05-01T09:00:00Z"),
+            ]
+            for (index, work) in works.enumerated() {
+                _ = try! env.database.upsertWork(galleryId: Int64(940000001 + index), folderId: folder.id, title: work.0, artists: work.1,
+                                                 language: "korean", type: "manga", bookmarkedAt: work.2)
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("--large-folder-test") {
+            // Thousands of works in one folder, as many libraries have: a few artists with long runs,
+            // many with one or two works, stories in parts, and tags as long as real ones.
+            let folder = try! env.database.createFolder(name: "대용량 폴더")
+            let tags = (0..<40).map { "tag:sample tag \($0)" }.joined(separator: ", ")
+            try! env.database.dbWriter.write { db in
+                for index in 0..<6000 {
+                    let id = Int64(950000001 + index)
+                    let artist = index % 3 == 0 ? "작가 \(index % 7)" : "작가 \(100 + index % 900)"
+                    let title = "이야기 \(index % 1200) \(index / 1200 + 1)"
+                    let saved = Date(timeIntervalSince1970: 1_790_000_000 - Double(index) * 3600)
+                    try db.execute(sql: "INSERT INTO works (gallery_id, title, artists, language, type, tags, bookmarked_at) VALUES (?, ?, ?, 'korean', 'manga', ?, ?)",
+                                   arguments: [id, title, artist, tags, ISO8601DateFormatter().string(from: saved)])
+                    try db.execute(sql: "INSERT INTO folder_works (folder_id, work_id, added_at) VALUES (?, ?, ?)", arguments: [folder.id, db.lastInsertedRowID, ISO8601DateFormatter().string(from: saved)])
+                }
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--booru-folder-style-test") {
             // A library from before server folders: one folder holding two servers' images, no style chosen.
             let servers = env.booru.servers
