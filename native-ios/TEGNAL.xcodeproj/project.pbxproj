@@ -63,6 +63,13 @@
 		7A69F1034AD9E5EA10F2FD0C /* TEGNAL/Presentation/Settings/AddonsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FAB503971B929358EDA4343 /* TEGNAL/Presentation/Settings/AddonsView.swift */; };
 		46764169D1E156A5E752E52A /* TEGNAL/Core/Addons/AddonStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42AA75947672B1C52D061946 /* TEGNAL/Core/Addons/AddonStore.swift */; };
 		A1D0C0DE5EED0000AD0A0001 /* TEGNAL/Core/Addons/AddonMarket.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D0C0DE5EED0000AD0A0002 /* TEGNAL/Core/Addons/AddonMarket.swift */; };
+		CE4500000000000000010000 /* TEGNAL/Core/Censor/CensorSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020000 /* TEGNAL/Core/Censor/CensorSettings.swift */; };
+		CE4500000000000000010001 /* TEGNAL/Core/Censor/CensorModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020001 /* TEGNAL/Core/Censor/CensorModels.swift */; };
+		CE4500000000000000010002 /* TEGNAL/Core/Censor/CensorDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020002 /* TEGNAL/Core/Censor/CensorDetector.swift */; };
+		CE4500000000000000010003 /* TEGNAL/Core/Censor/CensorRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020003 /* TEGNAL/Core/Censor/CensorRenderer.swift */; };
+		CE4500000000000000010004 /* TEGNAL/Core/Censor/CensorEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020004 /* TEGNAL/Core/Censor/CensorEngine.swift */; };
+		CE4500000000000000010005 /* TEGNAL/Presentation/Booru/CensorSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020005 /* TEGNAL/Presentation/Booru/CensorSettingsView.swift */; };
+		CE4500000000000000010006 /* TEGNALTests/CensorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020006 /* TEGNALTests/CensorTests.swift */; };
 		A84A9C6161892A3101B7B288 /* TEGNAL/Core/Addons/AddonModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E28F1DBA5B75CFBEEBDB577E /* TEGNAL/Core/Addons/AddonModels.swift */; };
 		B7AFA29D20A0CE2A37B34366 /* BooruAccountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 811E6E23CC9A56C5E88F1F61 /* BooruAccountTests.swift */; };
 		1FA66F3829D61F4313648F89 /* BooruAccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FDA338A1D16ED0DED0254B6 /* BooruAccountViews.swift */; };
@@ -441,6 +448,13 @@
 		7FAB503971B929358EDA4343 /* TEGNAL/Presentation/Settings/AddonsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Settings/AddonsView.swift; sourceTree = SOURCE_ROOT; };
 		42AA75947672B1C52D061946 /* TEGNAL/Core/Addons/AddonStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Addons/AddonStore.swift; sourceTree = SOURCE_ROOT; };
 		A1D0C0DE5EED0000AD0A0002 /* TEGNAL/Core/Addons/AddonMarket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Addons/AddonMarket.swift; sourceTree = SOURCE_ROOT; };
+		CE4500000000000000020000 /* TEGNAL/Core/Censor/CensorSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorSettings.swift; sourceTree = SOURCE_ROOT; };
+		CE4500000000000000020001 /* TEGNAL/Core/Censor/CensorModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorModels.swift; sourceTree = SOURCE_ROOT; };
+		CE4500000000000000020002 /* TEGNAL/Core/Censor/CensorDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorDetector.swift; sourceTree = SOURCE_ROOT; };
+		CE4500000000000000020003 /* TEGNAL/Core/Censor/CensorRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorRenderer.swift; sourceTree = SOURCE_ROOT; };
+		CE4500000000000000020004 /* TEGNAL/Core/Censor/CensorEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorEngine.swift; sourceTree = SOURCE_ROOT; };
+		CE4500000000000000020005 /* TEGNAL/Presentation/Booru/CensorSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Booru/CensorSettingsView.swift; sourceTree = SOURCE_ROOT; };
+		CE4500000000000000020006 /* TEGNALTests/CensorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/CensorTests.swift; sourceTree = SOURCE_ROOT; };
 		E28F1DBA5B75CFBEEBDB577E /* TEGNAL/Core/Addons/AddonModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Addons/AddonModels.swift; sourceTree = SOURCE_ROOT; };
 		811E6E23CC9A56C5E88F1F61 /* BooruAccountTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BooruAccountTests.swift; sourceTree = "<group>"; };
 		8FDA338A1D16ED0DED0254B6 /* BooruAccountViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BooruAccountViews.swift; sourceTree = "<group>"; };
@@ -1185,6 +1199,13 @@
 				7FAB503971B929358EDA4343 /* TEGNAL/Presentation/Settings/AddonsView.swift */,
 				42AA75947672B1C52D061946 /* TEGNAL/Core/Addons/AddonStore.swift */,
 				A1D0C0DE5EED0000AD0A0002 /* TEGNAL/Core/Addons/AddonMarket.swift */,
+				CE4500000000000000020000 /* TEGNAL/Core/Censor/CensorSettings.swift */,
+				CE4500000000000000020001 /* TEGNAL/Core/Censor/CensorModels.swift */,
+				CE4500000000000000020002 /* TEGNAL/Core/Censor/CensorDetector.swift */,
+				CE4500000000000000020003 /* TEGNAL/Core/Censor/CensorRenderer.swift */,
+				CE4500000000000000020004 /* TEGNAL/Core/Censor/CensorEngine.swift */,
+				CE4500000000000000020005 /* TEGNAL/Presentation/Booru/CensorSettingsView.swift */,
+				CE4500000000000000020006 /* TEGNALTests/CensorTests.swift */,
 				E28F1DBA5B75CFBEEBDB577E /* TEGNAL/Core/Addons/AddonModels.swift */,
 				E52561A4ECDB99CA3B613EA1 /* TEGNAL/Presentation/Challenge/ChallengeEditorView.swift */,
 				B77DB6A93FDC53717A941BDF /* TEGNAL/Presentation/Challenge/ChallengeLibraryView.swift */,
@@ -1582,6 +1603,12 @@
 				7A69F1034AD9E5EA10F2FD0C /* TEGNAL/Presentation/Settings/AddonsView.swift in Sources */,
 				46764169D1E156A5E752E52A /* TEGNAL/Core/Addons/AddonStore.swift in Sources */,
 				A1D0C0DE5EED0000AD0A0001 /* TEGNAL/Core/Addons/AddonMarket.swift in Sources */,
+				CE4500000000000000010000 /* TEGNAL/Core/Censor/CensorSettings.swift in Sources */,
+				CE4500000000000000010001 /* TEGNAL/Core/Censor/CensorModels.swift in Sources */,
+				CE4500000000000000010002 /* TEGNAL/Core/Censor/CensorDetector.swift in Sources */,
+				CE4500000000000000010003 /* TEGNAL/Core/Censor/CensorRenderer.swift in Sources */,
+				CE4500000000000000010004 /* TEGNAL/Core/Censor/CensorEngine.swift in Sources */,
+				CE4500000000000000010005 /* TEGNAL/Presentation/Booru/CensorSettingsView.swift in Sources */,
 				A84A9C6161892A3101B7B288 /* TEGNAL/Core/Addons/AddonModels.swift in Sources */,
 				59E0835501F6A15D0AA44868 /* TEGNAL/Core/Challenge/ChallengeModels.swift in Sources */,
 				97F275EFC03DF3E4A1834733 /* TEGNAL/Core/Challenge/ChallengeEngine.swift in Sources */,
@@ -1784,6 +1811,7 @@
 				5B9D9F458D3C69D0BCF83C2E /* TEGNALTests/VideoSiteTests.swift in Sources */,
 				114165B2494CA818DA48261D /* TEGNALTests/UpdateBackupTests.swift in Sources */,
 				FF8710300AB2E727C84EF6F4 /* TEGNALTests/ChallengeTests.swift in Sources */,
+				CE4500000000000000010006 /* TEGNALTests/CensorTests.swift in Sources */,
 				52D9B36661415362013D9117 /* TEGNALTests/ChatTests.swift in Sources */,
 				369B9987C494BA2EBCEA3857 /* TEGNALTests/StudyTests.swift in Sources */,
 				690185032F91C402D64CA0EE /* TEGNALTests/StudyPathTests.swift in Sources */,

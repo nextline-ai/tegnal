@@ -364,6 +364,7 @@ struct SettingsCategoryPage: View {
         case .library: if booru { BooruLibrarySettings() } else { ComicsLibrarySettings() }
         case .start:
             BooruSafeModeSettings()
+            if booru { CensorSettingsLink() }
             StudyModeSettings()
         case .help: SettingsHelpPage(booru: booru)
         case .viewer, .privacy, .taste, .addons, .importData: EmptyView()
