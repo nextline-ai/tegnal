@@ -107,6 +107,7 @@ struct CensorPart: Identifiable, Hashable, Sendable {
         .init(id: "belly", classNames: ["belly"], category: .body, titleKey: "Belly to Hips"),
         .init(id: "buttocks", classNames: ["butt"], category: .body, titleKey: "Buttocks"),
         .init(id: "hip", classNames: ["hip"], category: .body, titleKey: "Hip from the Side"),
+        .init(id: "feet", classNames: ["foot"], category: .body, titleKey: "Feet"),
         // Poses
         .init(id: "legsApart", classNames: ["split"], category: .pose, titleKey: "Legs Apart"),
         .init(id: "legsApartBare", classNames: ["sprd"], category: .pose, titleKey: "Legs Apart, Exposed"),
@@ -232,11 +233,12 @@ struct CensorSettings: Equatable, Sendable {
     static let overlap: Float = 0.7
 
     /// The published models' layers as they start, top first: a band across the eyes over a mosaic of body areas
-    /// over round mosaics of exposed parts.
+    /// over round mosaics of exposed parts, with feet mosaicked at the bottom.
     static let defaultLayers: [CensorLayer] = [
         CensorLayer(modelID: "deepghs-eye-v1-n", effect: .band, shape: .box, margin: 0.01),
         CensorLayer(modelID: "booru-yolo-aa22", effect: .mosaic, shape: .box, margin: 0.02),
         CensorLayer(modelID: "deepghs-censor-v1-n", effect: .mosaic, shape: .circle, margin: 0.03),
+        CensorLayer(modelID: "foot-anime-v3", effect: .mosaic, shape: .box, margin: 0.02),
     ]
 
     var enabled = false
