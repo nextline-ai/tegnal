@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/content/content_transport.dart';
 import 'package:tegnal/core/video/tube_client.dart';
 import 'package:tegnal/core/video/tube_parser.dart';
 import 'package:tegnal/core/video/video_models.dart';
@@ -99,4 +100,50 @@ void main() {
     await expectLater(client.categories(), throwsA(VideoError.blocked));
     expect(client.playbackHeaders['Origin'], 'https://www.tube.example');
   });
+
+  test('a website typed without www follows its redirect to the front page', () async {
+    TubeParser.base = 'https://tube.example';
+    final fetcher = _RedirectingFetcher();
+    final client = TubeClient(transport: TubeClient.routed(fetcher), challengeDelay: Duration.zero);
+    final html = '<html><body><ul id="videoCategory"></ul>${'<li class="pcVideoListItem" data-video-vkey="k1"></li>' * 40}</body></html>';
+    fetcher.pages['https://www.tube.example'] = html;
+    await client.feed(const VideoFeedRequest(scope: VideoHomeScope()), 1);
+    expect(fetcher.asked.map((url) => url.toString()), ['https://tube.example', 'https://www.tube.example/']);
+    expect(fetcher.headers.last['Cookie'], contains('age_verified=1'), reason: 'The redirected request keeps its headers');
+    await client.feed(const VideoFeedRequest(scope: VideoHomeScope()), 1);
+    expect(fetcher.headers.last['Cookie'], contains('rp=hop'), reason: 'A cookie set by the redirect is kept for the visit');
+    expect(fetcher.headers.last['Cookie'], contains('ss=page'));
+  });
+}
+
+/// Answers the bare host with a permanent redirect to its "www." address, as many websites do.
+class _RedirectingFetcher implements HttpFetcher {
+  final pages = <String, String>{};
+  final asked = <Uri>[];
+  final headers = <Map<String, String>>[];
+
+  @override
+  Future<HttpReply> send(HttpExchange request) async {
+    asked.add(request.url);
+    headers.add(request.headers);
+    if (!request.url.host.startsWith('www.')) {
+      return HttpReply(
+        statusCode: 301,
+        headers: {
+          'location': ['https://www.${request.url.host}${request.url.path.isEmpty ? '/' : request.url.path}'],
+          'set-cookie': ['rp=hop;path=/;HttpOnly'],
+        },
+        body: const Stream.empty(),
+      );
+    }
+    final key = '${request.url.scheme}://${request.url.host}${request.url.path == '/' ? '' : request.url.path}';
+    final page = pages[key];
+    return HttpReply(
+      statusCode: page == null ? 404 : 200,
+      headers: {
+        'set-cookie': ['ss=page; path=/; domain=tube.example; secure'],
+      },
+      body: Stream.value(utf8.encode(page ?? '')),
+    );
+  }
 }
