@@ -51,19 +51,6 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
     _ => L10n.text('After 15 Minutes'),
   };
 
-  /// Every website goes back to its usual route and any pause ends, without turning the bypass off.
-  Future<void> _resetRoutes() async {
-    FilteredNetworkFetcher.routed?.forgetAll();
-    SiteCooldown.shared.clearAll();
-    await showCupertinoDialog<void>(
-      context: context,
-      builder: (context) => TegnalAlertDialog(
-        title: Text(L10n.text('network.reset.done')),
-        actions: [CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('OK')))],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final row = FormColors.listRow.resolveFrom(context);
@@ -129,10 +116,52 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
             ],
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// `NetworkSettingsView`: the in-app block bypass, this update's headline, on a page of its own
+/// under Privacy & Security, opened by the white rhino that charges through what the network blocks.
+class NetworkSettingsView extends StatefulWidget {
+  const NetworkSettingsView({super.key});
+
+  @override
+  State<NetworkSettingsView> createState() => _NetworkSettingsViewState();
+}
+
+class _NetworkSettingsViewState extends State<NetworkSettingsView> {
+  void _set(String key, Object value) {
+    ContentPreferences.defaults.set(key, value);
+    setState(() {});
+  }
+
+  /// Every website goes back to its usual route and any pause ends, without turning the bypass off.
+  Future<void> _resetRoutes() async {
+    FilteredNetworkFetcher.routed?.forgetAll();
+    SiteCooldown.shared.clearAll();
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('network.reset.done')),
+        actions: [CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('OK')))],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = FormColors.listRow.resolveFrom(context);
+    return SettingsPage(
+      title: L10n.text('Network'),
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: ClipRRect(borderRadius: BorderRadius.all(Radius.circular(26)), child: ExcludeSemantics(child: NetworkRhinoHero())),
+        ),
         settingsSectionGap,
         FormSection(
           rowColor: row,
-          header: Text(L10n.text('Network')),
           footer: Text(
             '${L10n.text('Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.')}\n\n${L10n.text('network.reset.footer')}',
           ),
@@ -176,4 +205,81 @@ class _PrivacySecurityViewState extends State<PrivacySecurityView> {
       ],
     );
   }
+}
+
+/// `NetworkRhinoHero`: an abstract rhino head in profile, white on purple, horn first, with the
+/// pieces of a connection streaming past it.
+class NetworkRhinoHero extends StatelessWidget {
+  const NetworkRhinoHero({super.key});
+
+  static const top = Color(0xFF9A6BFF), bottom = Color(0xFF5A2AD6);
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(
+    height: 200,
+    width: double.infinity,
+    child: DecoratedBox(
+      decoration: BoxDecoration(gradient: LinearGradient(colors: [top, bottom], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+      child: CustomPaint(painter: _RhinoPainter()),
+    ),
+  );
+}
+
+class _RhinoPainter extends CustomPainter {
+  const _RhinoPainter();
+
+  /// The head facing left, in a 120-point box: snout, the great curved horn, the small one, the
+  /// brow, the ear and the neck running off the bottom; eye, nostril and inner ear cut out.
+  static Path head() {
+    final p = Path()..fillType = PathFillType.evenOdd;
+    p.moveTo(10, 82);
+    void c(double x1, double y1, double x2, double y2, double x, double y) => p.cubicTo(x1, y1, x2, y2, x, y);
+    c(6, 74, 8, 64, 18, 58);
+    c(10, 40, 14, 18, 28, 2);
+    c(30, 22, 36, 40, 44, 52);
+    c(48, 48, 51, 46, 55, 45);
+    c(55, 38, 57, 32, 62, 26);
+    c(65, 32, 67, 38, 67, 44);
+    c(75, 42, 82, 40, 88, 36);
+    c(88, 24, 93, 14, 102, 8);
+    c(105, 18, 104, 28, 100, 38);
+    c(112, 44, 120, 60, 120, 80);
+    p
+      ..lineTo(120, 140)
+      ..lineTo(64, 140)
+      ..lineTo(64, 120);
+    c(64, 108, 50, 96, 36, 96);
+    c(24, 96, 14, 92, 10, 82);
+    p
+      ..close()
+      ..addOval(const Rect.fromLTWH(67.5, 57.5, 9, 9))
+      ..addOval(const Rect.fromLTWH(15.5, 71.5, 5, 5))
+      ..moveTo(95, 32);
+    c(95, 26, 97, 20, 100, 15);
+    c(101, 22, 100, 28, 98, 34);
+    return p..close();
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Drawn in a 360 × 200 frame, centred and scaled to fit the height.
+    final scale = size.height / 200;
+    canvas
+      ..save()
+      ..clipRect(Offset.zero & size)
+      ..translate(size.width / 2 - 180 * scale, 0)
+      ..scale(scale);
+    final trail = Paint()..color = const Color(0x38FFFFFF);
+    for (final (x, y, width) in const [(56.0, 62.0, 40.0), (34.0, 86.0, 56.0), (62.0, 110.0, 26.0), (40.0, 134.0, 36.0)]) {
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, y, width, 6), const Radius.circular(3)), trail);
+    }
+    canvas
+      ..translate(112, 34)
+      ..scale(1.45)
+      ..drawPath(head(), Paint()..color = const Color(0xFFFFFFFF))
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_RhinoPainter oldDelegate) => false;
 }

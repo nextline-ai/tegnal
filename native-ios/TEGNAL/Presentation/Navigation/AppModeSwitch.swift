@@ -411,6 +411,8 @@ struct AppModeSwitch: View {
         .init(color: .black.opacity(0.32), location: 0), .init(color: .black.opacity(0.1), location: 0.16), .init(color: .clear, location: 0.32),
         .init(color: .clear, location: 0.68), .init(color: .black.opacity(0.1), location: 0.84), .init(color: .black.opacity(0.32), location: 1),
     ]
+    /// The capsule's own colour over its blur: grey at 50 %.
+    static let plateTint = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.12, alpha: 0.5) : UIColor(white: 0.88, alpha: 0.5) })
     private var expanded: Bool { motion.expanded && isActiveControl }
     private var width: CGFloat { expanded ? Self.expandedWidth : Self.width }
     private var resize: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.8) }
@@ -456,8 +458,12 @@ struct AppModeSwitch: View {
         }
         .allowsHitTesting(false)
         .frame(width: Self.width, height: 44)
-        // Plain translucent grey behind; the glass is the lens in front.
-        .background { Capsule().fill(Color.gray.opacity(0.24)).frame(width: width, height: 44).animation(resize, value: expanded) }
+        // A blurred grey at 50 % behind: the library scrolling under the bar shows through softened,
+        // and in dark mode the capsule keeps about the shade it had. The glass is the lens in front.
+        .background {
+            Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(Self.plateTint))
+                .frame(width: width, height: 44).animation(resize, value: expanded)
+        }
         // Its two ends darken a little, icons and all, so the row seems to turn away under the lens.
         .overlay { shade }
     }

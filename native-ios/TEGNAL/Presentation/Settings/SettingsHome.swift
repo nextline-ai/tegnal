@@ -63,6 +63,10 @@ struct SettingsHome<Top: View>: View {
                         if group.contains(.start), HomeStage.shared.enabled { BackToStartRow() }
                     }
                 }
+                // Between Help & About and the developer, and only for someone who has a badge.
+                if MemberBadge.shared.tier != nil {
+                    Section { MemberBadgeRow() }
+                }
                 DeveloperInfoSection()
             } else {
                 results
@@ -345,6 +349,7 @@ struct SettingsCategoryPage: View {
         case .viewer:
             ReaderSettingsForm(booru: booru).navigationTitle(category.title).navigationBarTitleDisplayMode(.inline)
         case .privacy: PrivacySecurityView()
+        case .network: NetworkSettingsView()
         case .importData: OnboardingImportsPage()
         case .taste: TasteSettingsView(mode: booru ? .booru : .comics)
         case .addons: AddonsView(mode: booru ? .images : .comics)
@@ -367,7 +372,7 @@ struct SettingsCategoryPage: View {
             if booru { CensorSettingsLink() }
             StudyModeSettings()
         case .help: SettingsHelpPage(booru: booru)
-        case .viewer, .privacy, .taste, .addons, .importData: EmptyView()
+        case .viewer, .privacy, .network, .taste, .addons, .importData: EmptyView()
         }
     }
 }

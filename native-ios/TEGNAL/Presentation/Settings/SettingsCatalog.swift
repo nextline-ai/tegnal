@@ -3,7 +3,7 @@ import SwiftUI
 /// The pages Settings is divided into, as the system Settings app divides its own. The top level
 /// lists only these, the ones that change the most first.
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
-    case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, help
+    case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, network, help
     var id: String { rawValue }
 
     var titleKey: String {
@@ -18,6 +18,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .addons: "Add-ons"
         case .start: "Start & Safe Mode"
         case .privacy: "Privacy & Security"
+        case .network: "Network"
         case .help: "Help & About"
         }
     }
@@ -35,6 +36,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .addons: "puzzlepiece.extension.fill"
         case .start: "power"
         case .privacy: "hand.raised.fill"
+        case .network: "globe"
         case .help: "questionmark"
         }
     }
@@ -52,6 +54,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .addons: .purple
         case .start: .green
         case .privacy: .blue
+        case .network: .purple
         case .help: .gray
         }
     }
@@ -62,7 +65,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         [.browsing, .viewer, .appearance, .language],
         [.library, .taste],
         [.importData],
-        [.start, .privacy],
+        [.start, .privacy, .network],
         [.help],
     ]
 }
@@ -383,10 +386,10 @@ enum SettingsCatalog {
         add(.init(id: "privacy.siri", titleKey: "siri.settings.library", category: .privacy, hint: "saved comics and folders can be found in Spotlight and Siri", keywords: "siri spotlight search apple intelligence shortcuts",
                   control: .init(kind: .toggle, get: { _ in onOff(privacy().bool(forKey: SiriLibraryIndex.key)) },
                                  set: { env, value in privacy().set(value == "on", forKey: SiriLibraryIndex.key); SiriLibraryIndex.refresh(env: env) })))
-        add(.init(id: "privacy.bypass", titleKey: "Bypass Network Filtering", category: .privacy, hint: "blocked websites connect without a separate VPN or bypass app", keywords: "network block sni vpn https unicorn",
+        add(.init(id: "network.bypass", titleKey: "Bypass Network Filtering", category: .network, hint: "blocked websites connect without a separate VPN or bypass app", keywords: "network block sni vpn https unicorn",
                   control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn) },
                                  set: { _, value in privacy().set(value == "on", forKey: NetworkBypass.key); NetworkBypass.applyStored() })))
-        add(.init(id: "privacy.dns", titleKey: "Encrypted DNS", category: .privacy, keywords: "network dns",
+        add(.init(id: "network.dns", titleKey: "Encrypted DNS", category: .network, keywords: "network dns",
                   control: .init(kind: .choice(EncryptedDNS.choices.map { ($0.rawValue, $0.title) }), get: { _ in EncryptedDNS.current.rawValue },
                                  set: { _, value in
                                      guard EncryptedDNS.choices.contains(where: { $0.rawValue == value }) else { return }
