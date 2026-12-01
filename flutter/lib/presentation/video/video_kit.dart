@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/support/load_gate.dart';
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
 import '../../core/video/tube_parser.dart';
@@ -414,6 +415,9 @@ class VideoThumbnail extends StatefulWidget {
 class _VideoThumbnailState extends State<VideoThumbnail> {
   Uint8List? _image;
 
+  /// What this cell asked for; called off when it leaves or shows another video.
+  LoadCancel? _cancel;
+
   @override
   void initState() {
     super.initState();
@@ -426,13 +430,22 @@ class _VideoThumbnailState extends State<VideoThumbnail> {
     if (old.item.id != widget.item.id) _load();
   }
 
+  @override
+  void dispose() {
+    _cancel?.cancel();
+    super.dispose();
+  }
+
   Future<void> _load() async {
+    _cancel?.cancel();
+    _cancel = null;
     final cache = VideoThumbnailCache.shared;
     final id = widget.item.id;
     _image = cache?.cachedItem(widget.item);
     if (_image != null || cache == null) return;
-    final loaded = await cache.image(widget.item);
-    if (mounted && widget.item.id == id) setState(() => _image = loaded);
+    final cancel = _cancel = LoadCancel();
+    final loaded = await cache.image(widget.item, cancel: cancel);
+    if (mounted && widget.item.id == id && !cancel.isCancelled) setState(() => _image = loaded);
   }
 
   @override
@@ -459,6 +472,7 @@ class VideoRemoteImage extends StatefulWidget {
 
 class _VideoRemoteImageState extends State<VideoRemoteImage> {
   Uint8List? _image;
+  LoadCancel? _cancel;
 
   @override
   void initState() {
@@ -472,12 +486,21 @@ class _VideoRemoteImageState extends State<VideoRemoteImage> {
     if (old.url != widget.url) _load();
   }
 
+  @override
+  void dispose() {
+    _cancel?.cancel();
+    super.dispose();
+  }
+
   Future<void> _load() async {
+    _cancel?.cancel();
+    _cancel = null;
     final url = widget.url, cache = VideoThumbnailCache.shared;
     _image = url == null ? null : cache?.cachedURL(url);
     if (url == null || cache == null || _image != null) return;
-    final loaded = await cache.imageAt(url);
-    if (mounted && widget.url == url) setState(() => _image = loaded);
+    final cancel = _cancel = LoadCancel();
+    final loaded = await cache.imageAt(url, cancel: cancel);
+    if (mounted && widget.url == url && !cancel.isCancelled) setState(() => _image = loaded);
   }
 
   @override

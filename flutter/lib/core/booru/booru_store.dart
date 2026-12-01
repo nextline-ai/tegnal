@@ -122,6 +122,10 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
   /// sets it with the thumbnail cache; the store only reports which post to warm.
   void Function(BooruPost post, BooruServer server)? warmSavedPreview;
 
+  /// Lets go of an image's kept thumbnail when it leaves the library. Images that leave another
+  /// way (a folder deleted, sync) are tidied at the next launch.
+  void Function(BooruPost post)? releaseSavedPreview;
+
   int get revision => _revision;
   set revision(int value) {
     _revision = value;
@@ -525,7 +529,11 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
       TasteStore.record(adding ? TasteEventKind.save : TasteEventKind.remove, tasteItem(post, db), db, context: context);
     });
     revision += 1;
-    if (adding) _warmSavedPreview(post);
+    if (adding) {
+      _warmSavedPreview(post);
+    } else {
+      releaseSavedPreview?.call(post);
+    }
   }
 
   void _warmSavedPreview(BooruPost post) {
@@ -1129,6 +1137,9 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
         db.execute('DELETE FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
       }
     });
+    for (final post in posts) {
+      releaseSavedPreview?.call(post);
+    }
     refresh();
   }
 

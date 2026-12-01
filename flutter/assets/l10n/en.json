@@ -3175,5 +3175,21 @@
  "chat.censor.download": "Download Models and Turn On",
  "chat.censor.needsModels": "Censor turns on once its detection models are downloaded.",
  "chat.censor.undo": "Undo",
- "settings.value.off": "Off"
+ "settings.value.off": "Off",
+ "folder.sort.saved": "Newest Saved",
+ "folder.sort.savedOldest": "Oldest Saved",
+ "folder.sort.artist": "Artist",
+ "folder.sort.title": "Title",
+ "folder.sort.recentlyRead": "Recently Read",
+ "folder.sort.label": "Sort: %@",
+ "folder.group.menu": "Group",
+ "folder.group.none": "Don't Group",
+ "folder.group.artist": "By Artist",
+ "folder.group.story": "By Story",
+ "folder.group.series": "By Series",
+ "folder.group.label": "Group: %@",
+ "folder.group.lastSaved": "saved %@",
+ "folder.group.openHint": "Shows every work in this group",
+ "folder.group.more": "More",
+ "folder.group.moreCount": "%@ more"
 }

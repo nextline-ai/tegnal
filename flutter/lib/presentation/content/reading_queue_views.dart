@@ -525,6 +525,8 @@ class ReadingQueueCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final data = queue.cover(id);
+    // A cover the system removed is looked for again; the queue tells its listeners when it is back.
+    if (data == null) Future.microtask(() => queue.recoverCover(id));
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius ?? (width / 7).clamp(4, 20)),
       child: SizedBox(

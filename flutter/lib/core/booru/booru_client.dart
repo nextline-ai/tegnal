@@ -8,6 +8,7 @@ import 'package:characters/characters.dart';
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
 import '../content/gallery_content.dart' show PageJump;
+import '../support/load_gate.dart';
 import '../support/perf_trace.dart';
 import '../study/study_models.dart';
 import '../support/swift_json.dart';
@@ -349,8 +350,18 @@ class BooruClient implements BooruProviding {
     bool publicMedia = false,
     int limit = 12000000,
     void Function(int received, int total)? progress,
+    LoadCancel? cancel,
   }) async {
+    cancel?.check();
     final (head, reply) = await open(request, server: server, publicMedia: publicMedia);
+    if (cancel != null) {
+      // A cell that left stops its download where it is.
+      if (cancel.isCancelled) {
+        reply.abort?.call();
+        throw const LoadCancelled();
+      }
+      unawaited(cancel.whenCancelled.then((_) => reply.abort?.call()));
+    }
     final total = int.tryParse(head.headers['content-length']?.firstOrNull ?? '') ?? -1;
     if (total > limit) {
       reply.abort?.call();
@@ -359,6 +370,7 @@ class BooruClient implements BooruProviding {
     final data = BytesBuilder(copy: false);
     try {
       await for (final chunk in reply.body.timeout(const Duration(seconds: 30))) {
+        cancel?.check();
         if (chunk.length > limit - data.length) throw const BooruError(BooruErrorKind.invalidResponse);
         data.add(chunk);
         progress?.call(data.length, total);
@@ -366,8 +378,10 @@ class BooruClient implements BooruProviding {
     } on TimeoutException {
       throw const NetworkError(NetworkErrorCode.timedOut);
     } on IOException catch (error) {
+      if (cancel?.isCancelled ?? false) throw const LoadCancelled();
       throw IoHttpFetcher.networkError(error);
     }
+    cancel?.check();
     return BooruResponse(url: head.url, statusCode: head.statusCode, headers: head.headers, data: data.takeBytes());
   }
 

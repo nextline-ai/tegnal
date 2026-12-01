@@ -135,6 +135,31 @@ void main() {
     expect((await size(65, artists: false)).height, greaterThan(65 / 0.72));
   });
 
+  testWidgets('card titles are one line, so cards side by side share one height', (tester) async {
+    Future<double> height(String title) async {
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 120,
+              child: GalleryCardLayout(
+                style: const ArtworkCellStyle(width: 120),
+                title: title,
+                artists: 'Example artist',
+                language: '',
+                cover: const ColoredBox(color: Color(0xFF0000FF)),
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.byType(GalleryCardLayout)).height;
+    }
+
+    expect(await height('A very long sample title that would wrap across two or three lines'), closeTo(await height('Short'), 0.5));
+  });
+
   // testFolderTilesAreSquareAtEveryWidth: Saved's folder tiles are squares in every mode, their
   // names inside the square.
   testWidgets('folder tiles are square at every width', (tester) async {
