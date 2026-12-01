@@ -11,6 +11,7 @@ import '../taste/taste_store.dart';
 import 'app_storage.dart';
 import 'folder_palette.dart';
 import 'local_thumbnail_cache.dart';
+import 'folder_arrangement.dart';
 import 'folder_rules.dart';
 import 'work_query.dart';
 import '../support/privacy_settings.dart';
@@ -407,7 +408,9 @@ class AppDatabase implements SmartFolderLibrary {
       final hasWorks = db.exists('SELECT EXISTS(SELECT 1 FROM folder_works WHERE folder_id = ?)', [id]);
       if (folder.name == '미분류' && hasWorks) throw const FolderDeletionError();
       final identity = db.value<String>('SELECT sync_id FROM folders WHERE id = ?', [id]);
-      if (identity != null) db.execute('DELETE FROM library_order WHERE key = ?', [FolderRule.keyPrefix + identity]);
+      if (identity != null) {
+        db.execute('DELETE FROM library_order WHERE key IN (?, ?)', [FolderRule.keyPrefix + identity, FolderArrangement.keyPrefix + identity]);
+      }
       if (!hasWorks) {
         db.execute('DELETE FROM folders WHERE id = ?', [id]);
         return;
@@ -444,10 +447,11 @@ class AppDatabase implements SmartFolderLibrary {
 
   // MARK: - Works
 
-  List<Work> listWorks({int? folderId, String? query, String? artist}) =>
-      dbWriter.read((db) => fetchWorks(db, folderId: folderId, query: query, artist: artist));
+  /// `withFolders` fills each work's folders, which a grid of works never shows.
+  List<Work> listWorks({int? folderId, String? query, String? artist, bool withFolders = true}) =>
+      dbWriter.read((db) => fetchWorks(db, folderId: folderId, query: query, artist: artist, withFolders: withFolders));
 
-  static List<Work> fetchWorks(SqlDatabase db, {int? folderId, String? query, String? artist}) {
+  static List<Work> fetchWorks(SqlDatabase db, {int? folderId, String? query, String? artist, bool withFolders = true}) {
     final conditions = <String>[];
     final arguments = <Object?>[];
 
@@ -472,7 +476,7 @@ class AppDatabase implements SmartFolderLibrary {
 
     // Join the same filtered works instead of binding one parameter per work.
     // Large imported libraries can exceed SQLite's parameter limit.
-    if (works.isNotEmpty) {
+    if (withFolders && works.isNotEmpty) {
       final folderSql =
           '''
         SELECT fw.work_id, f.* FROM folders f

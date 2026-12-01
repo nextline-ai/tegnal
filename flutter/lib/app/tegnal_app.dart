@@ -222,10 +222,32 @@ class AppServices {
       } on Object {
         // Taste analysis is optional; Up Next keeps the work either way.
       }
-    };
+    }
+    // A lost cover comes back from the saved work's thumbnail when it is in the library,
+    ..libraryCover = ((id) async {
+      final work = database.getWork(id);
+      final path = work?.thumbStatus == 'ready' ? work?.thumbPath : null;
+      if (path == null) return null;
+      final file = File(path);
+      return file.existsSync() ? file.readAsBytes() : null;
+    })
+    // or else from the work's website: its first page's thumbnail, as covers are filled elsewhere.
+    ..websiteCover = ((id) async {
+      if (isTesting) return null;
+      final gallery = await content.source.preview(id);
+      if (gallery.pages.isEmpty) return null;
+      return images.data(gallery.pages.first, galleryID: id, thumbnail: true);
+    });
 
   /// Comics opened in the viewer lately; the reader adds to it wherever it opens.
-  late final RecentWorks recentWorks = RecentWorks.shared = RecentWorks(preferences.defaults);
+  late final RecentWorks recentWorks = RecentWorks.shared = RecentWorks(preferences.defaults)
+    // A cover the system cleared from the cache comes back from the work's website.
+    ..websiteCover = ((id) async {
+      if (isTesting) return null;
+      final gallery = await content.source.preview(id);
+      if (gallery.pages.isEmpty) return null;
+      return images.data(gallery.pages.first, galleryID: id, thumbnail: true);
+    });
 
   /// Images opened in image mode's viewer lately.
   late final RecentImages recentImages = RecentImages.shared = RecentImages(preferences.booruDefaults);
@@ -718,6 +740,7 @@ class _RootState extends State<_Root> {
                 _mangaTabs(),
                 RootTabView(
                   state: state,
+                  showsSiteCooldown: true,
                   pages: {
                     ..._booruPages.pages(),
                     AppTab.insights: TabNavigator(
@@ -730,6 +753,7 @@ class _RootState extends State<_Root> {
                   key: ValueKey('video.${_booru.adultModesClosed}'),
                   state: state,
                   pages: _videoPages.pages(),
+                  showsSiteCooldown: true,
                   pageInset: _videoPages.pageInset,
                   listenable: _videoPages.listenable,
                   accessory: _videoPages.accessory,

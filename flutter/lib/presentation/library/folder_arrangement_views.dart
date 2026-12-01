@@ -1,0 +1,217 @@
+import 'dart:math' as math;
+
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+import '../../core/storage/folder_arrangement.dart';
+import '../../core/support/l10n.dart';
+import '../../domain/models.dart';
+import '../content/author_runs.dart';
+import '../design/tegnal_theme.dart';
+import '../settings/automatic_backups_view.dart' show AutomaticBackupText;
+import '../works/artwork_grid.dart';
+import '../works/search_controls.dart';
+
+extension FolderSortWords on FolderSort {
+  String get title => switch (this) {
+    FolderSort.saved => L10n.text('folder.sort.saved'),
+    FolderSort.savedOldest => L10n.text('folder.sort.savedOldest'),
+    FolderSort.artist => L10n.text('folder.sort.artist'),
+    FolderSort.title => L10n.text('folder.sort.title'),
+    FolderSort.recentlyRead => L10n.text('folder.sort.recentlyRead'),
+  };
+}
+
+extension FolderGroupingWords on FolderGrouping {
+  String get title => switch (this) {
+    FolderGrouping.none => L10n.text('folder.group.none'),
+    FolderGrouping.artist => L10n.text('folder.group.artist'),
+    FolderGrouping.story => L10n.text('folder.group.story'),
+    FolderGrouping.series => L10n.text('folder.group.series'),
+  };
+
+  IconData get icon => switch (this) {
+    FolderGrouping.none => CupertinoIcons.square_grid_2x2,
+    FolderGrouping.artist => CupertinoIcons.rectangle_stack_person_crop,
+    FolderGrouping.story => CupertinoIcons.book,
+    FolderGrouping.series => CupertinoIcons.rectangle_stack,
+  };
+}
+
+/// `FolderArrangementMenus`: the sort and group menus over a folder's works, beside its category.
+class FolderArrangementMenus extends StatelessWidget {
+  const FolderArrangementMenus({super.key, required this.arrangement, required this.change});
+  final FolderArrangement arrangement;
+  final ValueChanged<FolderArrangement> change;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      BrowseFilterMenu<FolderSort>(
+        key: const ValueKey('works.sort'),
+        title: arrangement.sort.title,
+        semanticLabel: L10n.text('folder.sort.label', [arrangement.sort.title]),
+        icon: CupertinoIcons.arrow_up_arrow_down,
+        options: [for (final sort in FolderSort.values) (sort, sort.title)],
+        selected: arrangement.sort,
+        onSelected: (sort) => change(arrangement.copyWith(sort: sort)),
+      ),
+      const SizedBox(width: 8),
+      BrowseFilterMenu<FolderGrouping>(
+        key: const ValueKey('works.group'),
+        title: arrangement.grouping == FolderGrouping.none ? L10n.text('folder.group.menu') : arrangement.grouping.title,
+        semanticLabel: L10n.text('folder.group.label', [arrangement.grouping.title]),
+        icon: arrangement.grouping.icon,
+        options: [for (final grouping in FolderGrouping.values) (grouping, grouping.title)],
+        selected: arrangement.grouping,
+        onSelected: (grouping) => change(arrangement.copyWith(grouping: grouping)),
+      ),
+    ],
+  );
+}
+
+/// `WorkGroupStrip`: one group as the comics feed shows an artist's run: a heading that opens the
+/// group's page over a sideways strip of its first works, ending in a More tile when there are more.
+class WorkGroupStrip extends StatelessWidget {
+  const WorkGroupStrip({super.key, required this.group, required this.style, required this.open, required this.card});
+  final WorkGroup group;
+  final ArtworkCellStyle style;
+  final VoidCallback open;
+  final Widget Function(Work work, ArtworkCellStyle style) card;
+
+  /// A strip never lays out more than this; the rest are on the group's page.
+  static const shownLimit = 20;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = math.min(group.works.length, shownLimit);
+    final more = group.works.length - shown;
+    return AuthorRunCard(
+      artist: group.title,
+      count: group.works.length,
+      cardCount: shown,
+      style: style,
+      openArtist: open,
+      icon: group.grouping.icon,
+      caption: caption(group),
+      hint: L10n.text('folder.group.openHint'),
+      showsArtists: group.grouping == FolderGrouping.series,
+      card: (index, strip) => card(group.works[index], strip),
+      trailing: more > 0 ? (strip) => _MoreTile(count: more, style: strip, open: open) : null,
+    );
+  }
+
+  static String caption(WorkGroup group, {DateTime? now}) {
+    final count = L10n.text('%@ works', [grouped(group.works.length)]);
+    final date = DateTime.tryParse(group.lastSaved);
+    if (date == null) return count;
+    return '$count · ${L10n.text('folder.group.lastSaved', [AutomaticBackupText.age(date, now: now)])}';
+  }
+
+  static String grouped(int value) => '$value'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+}
+
+class _MoreTile extends StatelessWidget {
+  const _MoreTile({required this.count, required this.style, required this.open});
+  final int count;
+  final ArtworkCellStyle style;
+  final VoidCallback open;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = TegnalColors.tint.resolveFrom(context);
+    return Semantics(
+      button: true,
+      identifier: 'works.group.more',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: open,
+        child: AspectRatio(
+          aspectRatio: 0.72,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: CupertinoColors.tertiarySystemFill.resolveFrom(context),
+              shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(math.max(8, style.radius(12)))),
+            ),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(CupertinoIcons.chevron_right_circle_fill, size: 28, color: tint),
+                  const SizedBox(height: 6),
+                  Text(
+                    L10n.text('folder.group.more'),
+                    style: TegnalType.style(15, weight: FontWeight.w600, color: tint),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    L10n.text('folder.group.moreCount', [WorkGroupStrip.grouped(count)]),
+                    style: TegnalType.style(12, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `WorksSkeleton`: grey cards in the grid's shape while a folder is read, instead of a
+/// "No Works" that is not true.
+class WorksSkeletonSliver extends StatefulWidget {
+  const WorksSkeletonSliver({super.key, required this.preferences});
+  final ArtworkGridPreferences preferences;
+
+  @override
+  State<WorksSkeletonSliver> createState() => _WorksSkeletonSliverState();
+}
+
+class _WorksSkeletonSliverState extends State<WorksSkeletonSliver> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 800))..repeat(reverse: true);
+  late final _opacity = Tween<double>(begin: 1, end: 0.55).animate(CurvedAnimation(parent: _pulse, curve: Curves.easeInOut));
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = CupertinoColors.secondarySystemFill.resolveFrom(context);
+    Widget bar(double width, double height) => Container(
+      width: width,
+      height: height,
+      decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),
+    );
+    return SliverIgnorePointer(
+      sliver: SliverFadeTransition(
+        opacity: _opacity,
+        sliver: ArtworkGridSliver(
+          itemCount: 8,
+          preferences: widget.preferences,
+          itemBuilder: (context, index, style) {
+            final cell = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ClipRSuperellipse(
+                  borderRadius: BorderRadius.circular(style.radius(12)),
+                  child: AspectRatio(aspectRatio: 0.72, child: ColoredBox(color: fill)),
+                ),
+                if (style.showsTitle) ...[SizedBox(height: style.inset(6) + 2), bar(style.width * 0.7, style.fontSize(13, minimum: 9))],
+                if (style.showsArtists) ...[SizedBox(height: style.inset(4) + 2), bar(style.width * 0.4, style.fontSize(10, minimum: 8))],
+              ],
+            );
+            // The whole skeleton reads as one "Loading".
+            return index == 0
+                ? Semantics(label: L10n.text('Loading'), identifier: 'works.loading', excludeSemantics: true, child: cell)
+                : ExcludeSemantics(child: cell);
+          },
+        ),
+      ),
+    );
+  }
+}

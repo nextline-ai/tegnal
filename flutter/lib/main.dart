@@ -286,7 +286,9 @@ Future<AppServices> _launch() async {
   final caches = await loadingCaches;
   PageImageStore.defaultDiskDirectory = Directory('${caches.path}/MangaPageCache');
   ComicsPageCache.shared?.prepare().ignore();
-  ReadingQueue.defaultCoverDirectory = Directory('${caches.path}/ReadingQueue');
+  // Up Next's covers are kept in the support folder; the ones in the cache folder move over.
+  ReadingQueue.defaultCoverDirectory = Directory('${(await loadingSupport).path}/ReadingQueue');
+  ReadingQueue.legacyCoverDirectory = Directory('${caches.path}/ReadingQueue');
   RecentWorks.defaultCoverDirectory = Directory('${caches.path}/RecentWorks');
   await preparingStorage;
   await localizing;
@@ -298,7 +300,7 @@ Future<AppServices> _launch() async {
   // cut connection, and the hidden browser page of the site is the last resort.
   // The split route comes first because it works on every Android version; ECH follows on Android 14 and later.
   final filtered = FilteredNetworkFetcher(primary: SplitHelloFetcher(), fallback: EncryptedHelloFetcher());
-  final network = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: filtered, preferences: preferences.defaults);
+  final network = FilteredNetworkFetcher.routed = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: filtered, preferences: preferences.defaults);
   unawaited(NetworkBypass.applyStored());
   ContentTransport.defaultFetcher = () => network;
   if (AppPlatform.hasWebView) {
@@ -337,21 +339,34 @@ Future<AppServices> _launch() async {
   booru.addListener(LabStore.shared.reload);
   VideoAccount.store = secrets;
   _attachVideo(booru, caches: caches, support: support);
-  final thumbnails = BooruImageCache.sharedThumbnails = BooruImageCache.thumbnails(caches);
+  // Saved images keep their thumbnails in BooruPictures beside thumbs/, out of the device's backup.
+  // Pictures asked for in bulk are paced per website and held back while one refuses.
+  final pictures = BooruClient(fetcher: SiteGuardedFetcher(ContentTransport.defaultFetcher()));
+  final thumbnails = BooruImageCache.sharedThumbnails = BooruImageCache.thumbnails(
+    caches,
+    keptDirectory: Directory('${support.path}/BooruPictures'),
+    client: pictures,
+  );
   // Each disk cache indexes its folder on another isolate from the start: scanned on the main thread at the first image,
   // a full cache on a slow tablet held up input past Android's limit (Play vitals ANR, 1.6.1).
   thumbnails.prepare().ignore();
+  // A saved image keeps its thumbnail for good; the cache asks the library which are saved.
+  thumbnails.isSaved = (server, post) => booru.favoriteIDs.contains('$server:$post');
   booru.warmSavedPreview = (post, server) {
     final url = post.previewURL ?? post.sampleURL;
-    if (url != null) thumbnails.prefetch([(url, server)]);
+    // Loading it keeps the saved image's thumbnail.
+    if (url != null) thumbnails.load(url, server, post: post).ignore();
   };
+  booru.releaseSavedPreview = thumbnails.release;
+  // Thumbnails of images that left another way (a folder deleted, another device) go at launch.
+  unawaited(Future<void>.delayed(const Duration(seconds: 3), () => thumbnails.pruneKept(booru.favoriteIDs)));
   return AppServices(
     preferences: preferences,
     database: PerfTrace.sync('launch database', () => AppDatabase.open(preferences: preferences)),
     booru: booru,
     booruSource: BooruClient.shared,
     booruThumbnails: thumbnails,
-    booruViewerImages: BooruImageCache.sharedViewer = BooruImageCache.viewer(caches)..prepare().ignore(),
+    booruViewerImages: BooruImageCache.sharedViewer = BooruImageCache.viewer(caches, client: pictures)..prepare().ignore(),
     booruDownloads: BooruMediaDownloader(),
     // Saved works open from whichever connected website still carries them.
     content: ContentEnvironment(browserPreferences: preferences.defaults, source: SiteFallbackContent.shared),

@@ -532,6 +532,11 @@ public final class AppEnvironment: @unchecked Sendable {
             let item = TasteItem(source: MangaUrls.source, id: added.id, tags: gallery?.tags ?? [], credits: TasteItem.credits(artists: artists))
             try? self.taste.store(.comics).record(signal: .queued, item: item)
         }
+        // A lost cover comes back from the saved work's thumbnail when it is in the library.
+        queue.libraryCover = { [weak self] id in
+            guard let work = try? self?.database.getWork(galleryId: id), work.thumbStatus == "ready", let path = work.thumbPath else { return nil }
+            return LocalThumbnailCache.shared.image(forPath: path) ?? UIImage(contentsOfFile: path)
+        }
         readingQueueStorage = queue
         return queue
     }
@@ -738,6 +743,12 @@ public final class AppEnvironment: @unchecked Sendable {
         }
         #endif
         AddonRuntime.shared.reload(booru)
+        // A saved image keeps its thumbnail for good; the cache asks the library which are saved.
+        let savedBooru = booru
+        Task(priority: .utility) {
+            await BooruThumbnailCache.shared.setSaved { server, post in savedBooru.favoriteIDs.contains("\(server):\(post)") }
+            BooruThumbnailCache.shared.pruneKept(saved: savedBooru.favoriteIDs)
+        }
         let discoveredSwitch = browserPreferences.object(forKey: "mode_switch.discovered") as? Bool
             ?? browserPreferences.bool(forKey: "onboarding_completed")
         self.modeSwitchHintPending = !discoveredSwitch

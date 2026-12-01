@@ -130,9 +130,16 @@ class VideoItem {
     this.added,
     this.isHD = false,
     this.origin,
+    this.tags,
+    this.categories,
   });
 
   String site;
+
+  /// The tags and category names its own page gives, kept with a saved video so library search
+  /// finds it by them. Null until the page has been read.
+  List<String>? tags;
+  List<String>? categories;
 
   /// The connected website it was kept from (`VideoSite.id`), set when it enters the library; null for
   /// one kept before websites were told apart, which every website's library shows.
@@ -173,6 +180,8 @@ class VideoItem {
     added: added,
     isHD: isHD,
     origin: origin,
+    tags: tags == null ? null : [...tags!],
+    categories: categories == null ? null : [...categories!],
   );
 
   factory VideoItem.fromJson(JsonObject json) => VideoItem(
@@ -188,6 +197,8 @@ class VideoItem {
     added: json.stringOrNull('added'),
     isHD: json.boolean('isHD'),
     origin: json.stringOrNull('origin'),
+    tags: json.stringsOrNull('tags'),
+    categories: json.stringsOrNull('categories'),
   );
 
   JsonObject toJson() => <String, Object?>{'site': site, 'key': key, 'title': title, 'duration': duration, 'isHD': isHD}
@@ -197,7 +208,9 @@ class VideoItem {
     ..putIfPresent('rating', rating)
     ..putIfPresent('uploader', uploader?.toJson())
     ..putIfPresent('added', added)
-    ..putIfPresent('origin', origin);
+    ..putIfPresent('origin', origin)
+    ..putIfPresent('tags', tags)
+    ..putIfPresent('categories', categories);
 
   @override
   bool operator ==(Object other) =>
@@ -213,7 +226,18 @@ class VideoItem {
       other.uploader == uploader &&
       other.added == added &&
       other.isHD == isHD &&
-      other.origin == origin;
+      other.origin == origin &&
+      _sameList(other.tags, tags) &&
+      _sameList(other.categories, categories);
+
+  static bool _sameList(List<String>? a, List<String>? b) {
+    if (a == null || b == null) return a == b;
+    if (a.length != b.length) return false;
+    for (var index = 0; index < a.length; index++) {
+      if (a[index] != b[index]) return false;
+    }
+    return true;
+  }
 
   @override
   int get hashCode => Object.hash(site, key, title, thumbnailURL, previewURL, duration, views, rating, uploader, added, isHD);

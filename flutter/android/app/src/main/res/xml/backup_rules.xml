@@ -10,4 +10,7 @@
     <!-- AI chatbot conversations stay on this device only. -->
     <exclude domain="file" path="Chat/" />
     <exclude domain="file" path="VideoDownloads/" />
+    <!-- Up Next's covers are found again from the library or the website. -->
+    <exclude domain="file" path="ReadingQueue/" />
+    <exclude domain="file" path="BooruPictures/" />
 </full-backup-content>

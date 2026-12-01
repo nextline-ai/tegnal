@@ -108,7 +108,7 @@ enum VideoAccount {
             if let favorites { listed = try await favorites(page) } else { listed = try await client.accountFavorites(page: page) }
             for item in listed.items where !store.isSaved(item) {
                 if folder == nil { folder = store.addFolder(folderName) }
-                store.save(item, folderID: folder?.id ?? "")
+                store.save(item, folderID: folder?.id ?? "", readsPage: false)
                 result.videos += 1
             }
             guard listed.hasMore, !listed.items.isEmpty else { break }

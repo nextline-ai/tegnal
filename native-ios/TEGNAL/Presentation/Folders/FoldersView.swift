@@ -101,6 +101,7 @@ public struct FoldersView: View {
         .transientMessage($folderMessage)
         .navigationDestination(item: $searchResults) { WorksGridView(search: $0.query).readingQueueClearance() }
         .navigationTitle("")
+        .typeErased()
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationDestination(for: Folder.self) { folder in

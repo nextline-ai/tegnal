@@ -57,6 +57,42 @@ final class VideoTests: XCTestCase {
         XCTAssertEqual(VideoStore(database: database).folders.count, 0)
     }
 
+    func testSavedVideosKeepTheirTagsForSearch() throws {
+        let database = try DatabaseQueue()
+        try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }
+        let store = VideoStore(database: database)
+        var read: [String] = []
+        store.readPage = { item in
+            await MainActor.run { read.append(item.key) }
+            var detail = VideoDetail(item: item)
+            detail.tags = ["mountain hike"]
+            detail.categories = [VideoCategory(id: "7", name: "Travel")]
+            return detail
+        }
+        store.save(item("a"))
+        store.save(item("b"), readsPage: false)
+        let done = expectation(description: "page read")
+        Task { @MainActor in
+            for _ in 0..<100 where store.saved.first(where: { $0.item.key == "a" })?.item.tags == nil { try? await Task.sleep(for: .milliseconds(10)) }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 3)
+        XCTAssertEqual(read, ["a"], "A video saved by hand has its page read once; one brought in from an account does not")
+        XCTAssertEqual(store.saved(in: nil, matching: "hike").map(\.item.key), ["a"], "Search finds a saved video by its tags")
+        XCTAssertEqual(store.saved(in: nil, matching: "travel").map(\.item.key), ["a"], "and by its categories")
+
+        // Opening a saved video keeps what its page says, and it survives a relaunch.
+        var opened = VideoDetail(item: item("b"))
+        opened.tags = ["city night"]
+        store.remember(opened)
+        let reopened = VideoStore(database: database)
+        XCTAssertEqual(reopened.saved(in: nil, matching: "city").map(\.item.key), ["b"])
+        XCTAssertEqual(reopened.saved.first { $0.item.key == "a" }?.item.categories, ["Travel"])
+        // Saved again from a list without tags, it keeps them.
+        reopened.save(item("a"), readsPage: false)
+        XCTAssertEqual(reopened.saved.first { $0.item.key == "a" }?.item.tags, ["mountain hike"])
+    }
+
     func testFoldersKeepColorsOrderAndTheUnfiledFolder() throws {
         let database = try DatabaseQueue()
         try database.write { try VideoStore.migrate($0); try VideoStore.migrateLibrary($0); try VideoStore.migrateSites($0); try VideoStore.migrateFolderSites($0) }

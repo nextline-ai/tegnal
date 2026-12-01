@@ -80,3 +80,47 @@ struct BooruThumbnailDiskCache {
         entries = [:]; bytes = 0
     }
 }
+
+/// Lets a few picture downloads run at once and starts the newest waiting one next. A list scrolled
+/// far down asks for hundreds of pictures; started all at once, they queued on the network and the
+/// website began refusing them, so the cells on screen, asked for last, waited longest or failed.
+/// A waiting download whose cell has gone (its task cancelled) leaves the line without running.
+actor LoadGate {
+    private let limit: Int
+    private var running = 0
+    private var waiting: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+
+    init(limit: Int) { self.limit = max(1, limit) }
+
+    func run<T: Sendable>(_ work: @Sendable () async throws -> T) async throws -> T {
+        try await acquire()
+        defer { release() }
+        return try await work()
+    }
+
+    /// How many are waiting, for tests.
+    var waitingCount: Int { waiting.count }
+
+    private func acquire() async throws {
+        try Task.checkCancellation()
+        if running < limit { running += 1; return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled { continuation.resume(throwing: CancellationError()) } else { waiting.append((id, continuation)) }
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+        waiting.remove(at: index).continuation.resume(throwing: CancellationError())
+    }
+
+    private func release() {
+        // The newest first: it is the one on screen now. Its slot passes straight on.
+        if let next = waiting.popLast() { next.continuation.resume() } else { running -= 1 }
+    }
+}

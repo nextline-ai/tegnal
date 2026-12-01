@@ -271,13 +271,35 @@ final class VideoStore {
     func folderID(of item: VideoItem) -> String? { allSaved.first { $0.id == item.id }?.folderID }
     func saved(in folderID: String?) -> [VideoSaved] { folderID.map { id in saved.filter { $0.folderID == id } } ?? saved }
 
-    func save(_ item: VideoItem, folderID: String = "", at date: Date = Date()) {
-        let item = stamped(item)
+    /// `readsPage`: a video saved without its tags has its own page read once, as opening it would,
+    /// so its tags are kept; videos brought in from an account in bulk are left for when they open.
+    func save(_ item: VideoItem, folderID: String = "", at date: Date = Date(), readsPage: Bool = true) {
+        var item = stamped(item)
+        // Saved again from a list, it keeps the tags it already has.
+        if item.tags == nil, let kept = allSaved.first(where: { $0.id == item.id })?.item { item.tags = kept.tags; item.categories = kept.categories }
         allSaved.removeAll { $0.id == item.id }
         allSaved.insert(VideoSaved(item: item, savedAt: date, folderID: folderID), at: 0)
         index()
         write { try $0.execute(sql: "INSERT OR REPLACE INTO video_saved VALUES (?, ?, ?, ?)", arguments: [item.id, Self.payload(item), date.timeIntervalSince1970, folderID]) }
         VideoThumbnailCache.shared.keep(item)
+        if readsPage, item.tags == nil, let readPage {
+            let saved = item
+            Task { if let detail = await readPage(saved) { self.remember(detail) } }
+        }
+    }
+
+    /// Reads a video's own page, for the tags of one just saved. Set where the website is known.
+    @ObservationIgnored var readPage: (@Sendable (VideoItem) async -> VideoDetail?)?
+
+    /// Keeps a saved video's tags and categories from its own page, so library search finds them.
+    func remember(_ detail: VideoDetail) {
+        guard let index = allSaved.firstIndex(where: { $0.id == detail.item.id }) else { return }
+        let tags = detail.tags, categories = detail.categories.map(\.name)
+        guard !(tags.isEmpty && categories.isEmpty), allSaved[index].item.tags != tags || allSaved[index].item.categories != categories else { return }
+        allSaved[index].item.tags = tags
+        allSaved[index].item.categories = categories
+        let item = allSaved[index].item
+        write { try $0.execute(sql: "UPDATE video_saved SET payload = ? WHERE id = ?", arguments: [Self.payload(item), item.id]) }
     }
 
     func unsave(_ item: VideoItem) {
@@ -354,7 +376,8 @@ final class VideoStore {
         let listed = saved(in: folderID)
         guard !words.isEmpty else { return listed }
         return listed.filter { entry in
-            let words = words, hay = (entry.item.title + " " + (entry.item.uploader?.name ?? "")).lowercased()
+            let item = entry.item
+            let words = words, hay = ([item.title, item.uploader?.name ?? ""] + (item.tags ?? []) + (item.categories ?? [])).joined(separator: " ").lowercased()
             return words.allSatisfy { hay.contains($0) }
         }
     }

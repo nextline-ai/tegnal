@@ -29,6 +29,38 @@ void main() {
 
   setUp(() => ContentPreferences.defaults = MemoryPreferences());
 
+  test('saved videos keep their tags for search', () async {
+    final database = newDatabase();
+    final store = VideoStore(database: database);
+    final read = <String>[];
+    store.readPage = (item) async {
+      read.add(item.key);
+      return VideoDetail(item: item)
+        ..tags = ['mountain hike']
+        ..categories = [VideoCategory(id: '7', name: 'Travel')];
+    };
+    store.save(item('a'));
+    store.save(item('b'), readsPage: false);
+    for (var tries = 0; tries < 100 && store.saved.firstWhere((entry) => entry.item.key == 'a').item.tags == null; tries++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(read, ['a'], reason: 'A video saved by hand has its page read once; one brought in from an account does not');
+    expect([for (final entry in store.savedMatching(null, 'hike')) entry.item.key], ['a'], reason: 'Search finds a saved video by its tags');
+    expect([for (final entry in store.savedMatching(null, 'travel')) entry.item.key], ['a'], reason: 'and by its categories');
+
+    // Opening a saved video keeps what its page says, and it survives a relaunch.
+    store.remember(VideoDetail(item: item('b'))..tags = ['city night']);
+    final reopened = VideoStore(database: database);
+    expect([for (final entry in reopened.savedMatching(null, 'city')) entry.item.key], ['b']);
+    expect(reopened.saved.firstWhere((entry) => entry.item.key == 'a').item.categories, ['Travel']);
+    // Saved again from a list without tags, it keeps them.
+    reopened.save(item('a'), readsPage: false);
+    expect(reopened.saved.firstWhere((entry) => entry.item.key == 'a').item.tags, ['mountain hike']);
+    // Kept in the synced row with the iOS field names.
+    final row = database.read((db) => db.value<List<int>>("SELECT payload FROM video_saved WHERE id = ?", [item('a').id]))!;
+    expect(decodeJsonObject(row)['categories'], ['Travel']);
+  });
+
   test('saved videos, folders and reload', () {
     final database = newDatabase();
     final store = VideoStore(database: database);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
@@ -370,14 +371,53 @@ class VideoStore extends ChangeNotifier {
   String? folderID(VideoItem item) => allSaved.where((entry) => entry.id == item.id).firstOrNull?.folderID;
   List<VideoSaved> savedIn(String? folderID) => folderID == null ? saved : saved.where((entry) => entry.folderID == folderID).toList();
 
-  void save(VideoItem item, {String folderID = '', double? at}) {
+  /// [readsPage]: a video saved without its tags has its own page read once, as opening it would,
+  /// so its tags are kept; videos brought in from an account in bulk are left for when they open.
+  void save(VideoItem item, {String folderID = '', double? at, bool readsPage = true}) {
     final date = at ?? _now();
     item = stamped(item);
+    // Saved again from a list, it keeps the tags it already has.
+    if (item.tags == null) {
+      final kept = allSaved.where((entry) => entry.id == item.id).firstOrNull?.item;
+      if (kept != null && (kept.tags != null || kept.categories != null)) {
+        item = item.copy()
+          ..tags = kept.tags
+          ..categories = kept.categories;
+      }
+    }
+    final readPage = this.readPage;
+    if (readsPage && item.tags == null && readPage != null) {
+      final saved = item;
+      unawaited(
+        readPage(saved).then((detail) {
+          if (detail != null) remember(detail);
+        }, onError: (_) {}),
+      );
+    }
     allSaved.removeWhere((entry) => entry.id == item.id);
     allSaved.insert(0, VideoSaved(item: item, savedAt: date, folderID: folderID));
     _index();
     _write((db) => db.execute('INSERT OR REPLACE INTO video_saved VALUES (?, ?, ?, ?)', [item.id, payload(item.toJson()), date, folderID]));
     keepPicture?.call(item);
+  }
+
+  /// Reads a video's own page, for the tags of one just saved. Set where the website is known.
+  Future<VideoDetail?> Function(VideoItem item)? readPage;
+
+  /// Keeps a saved video's tags and categories from its own page, so library search finds them.
+  void remember(VideoDetail detail) {
+    final index = allSaved.indexWhere((entry) => entry.id == detail.item.id);
+    if (index < 0) return;
+    final tags = [...detail.tags], categories = [for (final category in detail.categories) category.name];
+    if (tags.isEmpty && categories.isEmpty) return;
+    final entry = allSaved[index];
+    if (listEquals(entry.item.tags, tags) && listEquals(entry.item.categories, categories)) return;
+    final item = entry.item.copy()
+      ..tags = tags
+      ..categories = categories;
+    allSaved[index] = VideoSaved(item: item, savedAt: entry.savedAt, folderID: entry.folderID);
+    _index();
+    _write((db) => db.execute('UPDATE video_saved SET payload = ? WHERE id = ?', [payload(item.toJson()), item.id]));
   }
 
   void unsave(VideoItem item) {
@@ -485,13 +525,14 @@ class VideoStore extends ChangeNotifier {
     }
   }
 
-  /// Saved videos whose title or uploader holds every word of the search.
+  /// Saved videos whose title, uploader, tags or categories hold every word of the search.
   List<VideoSaved> savedMatching(String? folderID, String text) {
     final words = text.toLowerCase().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList();
     final listed = savedIn(folderID);
     if (words.isEmpty) return listed;
     return listed.where((entry) {
-      final hay = '${entry.item.title} ${entry.item.uploader?.name ?? ''}'.toLowerCase();
+      final item = entry.item;
+      final hay = [item.title, item.uploader?.name ?? '', ...?item.tags, ...?item.categories].join(' ').toLowerCase();
       return words.every(hay.contains);
     }).toList();
   }

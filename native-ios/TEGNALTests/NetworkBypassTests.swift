@@ -188,3 +188,87 @@ final class NetworkBypassTests: XCTestCase {
         XCTAssertTrue(reply.head.hasPrefix("HTTP/1.1 403"))
     }
 }
+
+final class SiteCooldownTests: XCTestCase {
+    private func response(_ status: Int, _ headers: [String: String] = [:]) -> HTTPURLResponse {
+        HTTPURLResponse(url: URL(string: "https://cdn.example.test/a.jpg")!, statusCode: status, httpVersion: nil, headerFields: headers)!
+    }
+
+    func testRefusalsAreTooManyRequestsOrABotShieldNotAPrivateImage() {
+        XCTAssertNotNil(SiteCooldown.refusal(response(429)))
+        XCTAssertEqual(SiteCooldown.refusal(response(429, ["Retry-After": "40"])), .some(40))
+        XCTAssertNotNil(SiteCooldown.refusal(response(503)))
+        XCTAssertNotNil(SiteCooldown.refusal(response(403, ["cf-mitigated": "challenge"])))
+        XCTAssertNotNil(SiteCooldown.refusal(response(403, ["Server": "cloudflare", "Content-Type": "text/html; charset=UTF-8"])))
+        XCTAssertNil(SiteCooldown.refusal(response(403, ["Content-Type": "image/jpeg"])), "One private image is not a block")
+        XCTAssertNil(SiteCooldown.refusal(response(200)))
+        XCTAssertNil(SiteCooldown.refusal(response(404)))
+    }
+
+    func testEachRefusalInARowPausesTheWholeSiteLongerUntilItAnswers() {
+        var clock = Date(timeIntervalSince1970: 1000)
+        let cooldown = SiteCooldown(now: { clock }, notifies: false)
+        XCTAssertNil(cooldown.cooling("cdn.example.test"))
+        cooldown.refused("cdn.example.test", retryAfter: nil)
+        XCTAssertEqual(cooldown.cooling("api.example.test"), clock.addingTimeInterval(15), "A refusal pauses every address of the site")
+        clock += 16
+        XCTAssertNil(cooldown.cooling("cdn.example.test"))
+        cooldown.refused("cdn.example.test", retryAfter: nil)
+        XCTAssertEqual(cooldown.cooling("cdn.example.test"), clock.addingTimeInterval(60), "The next refusal in a row waits longer")
+        clock += 61
+        cooldown.refused("cdn.example.test", retryAfter: 900)
+        XCTAssertEqual(cooldown.cooling("cdn.example.test"), clock.addingTimeInterval(900), "The website's own wait wins when longer")
+        clock += 901
+        cooldown.answered("cdn.example.test")
+        cooldown.refused("cdn.example.test", retryAfter: nil)
+        XCTAssertEqual(cooldown.cooling("cdn.example.test"), clock.addingTimeInterval(15), "An answer starts the count again")
+        cooldown.clear("example.test")
+        XCTAssertNil(cooldown.cooling("cdn.example.test"), "Try Again ends the pause")
+    }
+
+    func testRequestsToOneSiteStartAtMostEightASecond() async throws {
+        let cooldown = SiteCooldown(notifies: false)
+        let start = Date()
+        for _ in 0..<9 { try await cooldown.pace("img.example.test") }
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.95)
+        let other = Date()
+        try await cooldown.pace("other.test")
+        XCTAssertLessThan(Date().timeIntervalSince(other), 0.1, "Another website has its own pace")
+    }
+
+    func testAPausedSiteIsNotAskedAndAnsweringSitesAre() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RefusingSite.self]
+        RefusingSite.reset()
+        let sessions = RoutedSessions(configuration: config, delegate: nil, guarded: true)
+        let host = "refuses-\(UUID().uuidString.prefix(8).lowercased()).test"
+        let url = URL(string: "https://\(host)/a.jpg")!
+        let (_, first) = try await sessions.data(for: URLRequest(url: url))
+        XCTAssertEqual((first as? HTTPURLResponse)?.statusCode, 429)
+        XCTAssertNotNil(SiteCooldown.shared.cooling(host))
+        do { _ = try await sessions.data(for: URLRequest(url: url)); XCTFail("A paused website is not asked") }
+        catch { XCTAssertTrue(error is SiteCooldown.Refusing) }
+        XCTAssertEqual(RefusingSite.requests, 1)
+        SiteCooldown.shared.clear(SiteClearance.domain(of: host))
+        RefusingSite.refuse = false
+        let (_, again) = try await sessions.data(for: URLRequest(url: url))
+        XCTAssertEqual((again as? HTTPURLResponse)?.statusCode, 200)
+    }
+}
+
+/// A website that answers "too many requests" until told otherwise.
+private final class RefusingSite: URLProtocol {
+    nonisolated(unsafe) static var refuse = true
+    nonisolated(unsafe) static var requests = 0
+    static func reset() { refuse = true; requests = 0 }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.requests += 1
+        let response = HTTPURLResponse(url: request.url!, statusCode: Self.refuse ? 429 : 200, httpVersion: nil, headerFields: [:])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data([1]))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}

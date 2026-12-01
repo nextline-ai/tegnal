@@ -1249,7 +1249,8 @@ final class ReaderUXTests: XCTestCase {
         }
         let before = height(preview.display)
         let clearedTextHeight = height(nil)
-        XCTAssertGreaterThan(before - clearedTextHeight, 20, "The fixture must reproduce a substantial height change when text is cleared")
+        // Titles are one line, so clearing the text loses the artist line (about 16 pt), not a second title line.
+        XCTAssertGreaterThan(before - clearedTextHeight, 10, "The fixture must reproduce a visible height change when text is cleared")
         preview.discardDisplayContent()
         XCTAssertNil(preview.gallery)
         XCTAssertEqual(height(preview.display), before, accuracy: 0.5, "A returning row must not change height while its metadata reloads")
@@ -2091,6 +2092,46 @@ private actor ReaderTurnSource: ContentProviding {
         XCTAssertNil(defaults.data(forKey: ReadingQueue.key))
     }
 
+    func testCoversMoveOutOfCachesAndALostOneComesBack() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let legacy = root.appendingPathComponent("Caches"), covers = root.appendingPathComponent("Support")
+        let red = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).image { context in UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 60, height: 90)) }
+        let first = ReadingQueue(defaults: defaults, covers: legacy)
+        first.add(item(1), cover: red)
+        first.add(item(2), cover: red)
+        XCTAssertNotNil(first.cover(1))
+
+        // Covers kept in the old place move to the new one.
+        let queue = ReadingQueue(defaults: defaults, covers: covers, legacyCovers: legacy)
+        XCTAssertNotNil(queue.cover(1))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+        XCTAssertEqual(try covers.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // A cover the system removed is found again: the library first, then the website, once.
+        try FileManager.default.removeItem(at: covers.appendingPathComponent("1.jpg"))
+        try FileManager.default.removeItem(at: covers.appendingPathComponent("2.jpg"))
+        var asked: [Int64] = []
+        queue.libraryCover = { $0 == 1 ? red : nil }
+        queue.websiteCover = { id in asked.append(id); return id == 2 ? red : nil }
+        let revision = queue.coverRevision
+        let looked = expectation(description: "covers looked for")
+        Task { @MainActor in
+            await queue.recoverCover(1)
+            await queue.recoverCover(2)
+            await queue.recoverCover(2)
+            await queue.recoverCover(9)
+            looked.fulfill()
+        }
+        wait(for: [looked], timeout: 5)
+        XCTAssertNotNil(queue.cover(1))
+        XCTAssertNotNil(queue.cover(2))
+        XCTAssertEqual(asked, [2], "The website is asked only when the library has none, and once")
+        XCTAssertEqual(queue.coverRevision, revision + 2)
+        XCTAssertFalse(asked.contains(9), "A work not in the list is never looked up")
+    }
+
     func testACarriedWorkJoinsOnlyWhenLetGoOverTheDropPanel() {
         let (queue, _, _) = makeQueue()
         let panel = CGRect(x: 16, y: 560, width: 370, height: 190)
@@ -2209,6 +2250,29 @@ final class WeeklyHabitsTests: XCTestCase {
 }
 
 @MainActor final class RecentWorksTests: XCTestCase {
+    func testAMissingCoverComesBackFromTheWebsite() throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let covers = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let red = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).image { context in UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 60, height: 90)) }
+        let recents = RecentWorks(defaults: defaults, covers: covers)
+        recents.opened(work(5))
+        recents.opened(work(6))
+        recents.storeCover(red, for: 5)
+        var asked = 0
+        recents.websiteCover = { _ in asked += 1; return red }
+        let looked = expectation(description: "cover looked for")
+        Task { @MainActor in
+            await recents.recoverCover(6)
+            await recents.recoverCover(6)
+            await recents.recoverCover(5)
+            looked.fulfill()
+        }
+        wait(for: [looked], timeout: 5)
+        XCTAssertTrue(recents.hasCover(6))
+        XCTAssertEqual(asked, 1, "Asked once, and never for a cover that is there")
+    }
+
     private func work(_ id: Int64, title: String = "", tags: [String] = []) -> RecentWork {
         RecentWork(item: ReadingQueueItem(id: id, title: title.isEmpty ? "Work \(id)" : title, artists: "", details: "", site: nil),
                    openedAt: Date(timeIntervalSince1970: Double(id)), language: "korean", type: "manga", tags: tags)
