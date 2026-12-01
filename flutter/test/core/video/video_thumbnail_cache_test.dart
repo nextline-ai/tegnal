@@ -19,7 +19,7 @@ void main() {
   VideoThumbnailCache cache(Directory root, Future<Uint8List> Function(String url, LoadCancel cancel) load) =>
       VideoThumbnailCache(directory: Directory('${root.path}/cache'), keptDirectory: Directory('${root.path}/kept'), cancellableLoad: load);
 
-  test('the refresh limit is 400 a launch', () => expect(VideoThumbnailCache.refreshLimit, 400));
+  test('the refresh limit is 40 a launch', () => expect(VideoThumbnailCache.refreshLimit, 40));
 
   test('a picture no cell waits for is cancelled', () async {
     final root = temporaryDirectory(addTearDown);
