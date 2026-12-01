@@ -160,8 +160,14 @@ enum BooruWebTransport {
             } finally { clearTimeout(timer); }
             """, arguments: ["address": url.absoluteString], in: nil, contentWorld: .defaultClient)
         try Task.checkCancellation()
-        guard let text = result as? String, let comma = text.firstIndex(of: ","),
-              let data = Data(base64Encoded: String(text[text.index(after: comma)...])) else { throw BooruError.invalidResponse }
+        guard let text = result as? String else { throw BooruError.invalidResponse }
+        // The picture comes back as a data address several times its size; reading it on the main
+        // thread held up scrolling for every picture fetched this way.
+        let decoded = await Task.detached(priority: .userInitiated) { () -> Data? in
+            guard let comma = text.firstIndex(of: ",") else { return nil }
+            return Data(base64Encoded: String(text[text.index(after: comma)...]))
+        }.value
+        guard let data = decoded else { throw BooruError.invalidResponse }
         return data
     }
 
