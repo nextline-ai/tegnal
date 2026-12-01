@@ -27,25 +27,42 @@ import 'video_library_view.dart' show VideoRow;
 const _white = Color(0xFFFFFFFF);
 
 /// The picture of the playing video, sized to fit (or fill) whatever frame it is given.
+///
+/// It is placed as `const VideoSurface()`, and a const widget is never built again when its parent is, so it follows the
+/// player itself: it is first built before the stream is ready (the picture stayed black while the sound played), and the
+/// player swaps its controller for each video, picture size and retry.
 class VideoSurface extends StatelessWidget {
   const VideoSurface({super.key});
 
   @override
   Widget build(BuildContext context) {
     final playback = VideoPlayback.shared;
-    final controller = playback.controller;
-    return ColoredBox(
-      color: const Color(0xFF000000),
-      child: controller == null || !controller.value.isInitialized
-          ? const SizedBox.expand()
-          : ClipRect(
-              child: SizedBox.expand(
-                child: FittedBox(
-                  fit: playback.fills ? BoxFit.cover : BoxFit.contain,
-                  child: SizedBox(width: controller.value.size.width, height: controller.value.size.height, child: vp.VideoPlayer(controller)),
+    return ListenableBuilder(
+      listenable: playback,
+      builder: (context, _) {
+        final controller = playback.controller;
+        return ColoredBox(
+          color: const Color(0xFF000000),
+          child: controller == null
+              ? const SizedBox.expand()
+              : ValueListenableBuilder<vp.VideoPlayerValue>(
+                  valueListenable: controller,
+                  builder: (context, value, _) {
+                    if (!value.isInitialized) return const SizedBox.expand();
+                    // A player that has not told its picture's size yet still shows it, in the film shape, rather than at 0 x 0.
+                    final size = value.size.isEmpty ? const Size(16, 9) : value.size;
+                    return ClipRect(
+                      child: SizedBox.expand(
+                        child: FittedBox(
+                          fit: playback.fills ? BoxFit.cover : BoxFit.contain,
+                          child: SizedBox(width: size.width, height: size.height, child: vp.VideoPlayer(controller)),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
-            ),
+        );
+      },
     );
   }
 }
