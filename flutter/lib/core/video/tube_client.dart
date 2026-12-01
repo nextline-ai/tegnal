@@ -83,20 +83,36 @@ class TubeClient extends VideoProviding {
   static const detailLife = Duration(minutes: 20);
 
   /// The device's routes to the website: the same fetcher every other site's pages go through.
-  static VideoTransport _routed() {
-    final fetcher = ContentTransport.defaultFetcher();
+  static VideoTransport _routed() => routed(ContentTransport.defaultFetcher());
+
+  /// Pages over [fetcher], following redirects as `URLSession` does on iOS. The fetcher hands a
+  /// redirect back unfollowed, and a website typed without "www." (or sent on to a country's own
+  /// address) answers every page with one. Cookies set along the way come back with the final answer's.
+  static VideoTransport routed(HttpFetcher fetcher) {
     return (url, headers) async {
-      final reply = await fetcher.send(HttpExchange(method: 'GET', url: url, headers: headers, timeout: const Duration(seconds: 25)));
-      final body = <int>[];
-      await for (final chunk in reply.body) {
-        body.addAll(chunk);
-        if (body.length > 16 * 1024 * 1024) throw VideoError.unreadable;
+      final cookies = <String>[];
+      var current = url;
+      for (var redirects = 0; ; redirects++) {
+        final reply = await fetcher.send(HttpExchange(method: 'GET', url: current, headers: headers, timeout: const Duration(seconds: 25)));
+        for (final MapEntry(:key, :value) in reply.headers.entries) {
+          if (key.toLowerCase() == 'set-cookie') cookies.addAll(value);
+        }
+        final location = reply.headers.entries.where((entry) => entry.key.toLowerCase() == 'location').firstOrNull?.value.firstOrNull?.trim();
+        if (reply.statusCode >= 300 && reply.statusCode < 400 && location != null && location.isNotEmpty && redirects < 10) {
+          final target = current.resolve(location);
+          if (target.scheme == 'https' || target.scheme == 'http') {
+            reply.abort?.call();
+            current = target;
+            continue;
+          }
+        }
+        final body = <int>[];
+        await for (final chunk in reply.body) {
+          body.addAll(chunk);
+          if (body.length > 16 * 1024 * 1024) throw VideoError.unreadable;
+        }
+        return (status: reply.statusCode, cookies: cookies, body: body);
       }
-      final cookies = [
-        for (final MapEntry(:key, :value) in reply.headers.entries)
-          if (key.toLowerCase() == 'set-cookie') ...value,
-      ];
-      return (status: reply.statusCode, cookies: cookies, body: body);
     };
   }
 
