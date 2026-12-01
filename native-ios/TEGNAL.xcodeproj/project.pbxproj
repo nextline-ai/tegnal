@@ -205,6 +205,7 @@
 		8566DB33557D57EE38DE08D8 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40FFED3CB4EBC6A3BBF7143 /* OnboardingView.swift */; };
 		86FFD91157EB3007DB935A18 /* TEGNAL/Core/Taste/TasteRecapSample.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04AFFBDE81BE4EF1351C9D04 /* TEGNAL/Core/Taste/TasteRecapSample.swift */; };
 		8826DE8461CAEDE1F2881F0A /* WorkCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8549FF66B66E38E3695F64CC /* WorkCardView.swift */; };
+		F01DA77A0000000000000001 /* FolderArrangement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01DA77A0000000000000002 /* FolderArrangement.swift */; };
 		894D1911C4BCC72FE63C1B75 /* CDNRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0062A4C5A44F103420CB63 /* CDNRouting.swift */; };
 		8C1EF4C86FFC853636A02F5B /* InAppMangaBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 719A5D25F1F9894E27DC3085 /* InAppMangaBrowserView.swift */; };
 		90019AE476E229454637E2CC /* BooruStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C17FACAAF2D1F2F2E286128 /* BooruStore.swift */; };
@@ -570,6 +571,7 @@
 		850520938F1C755FFC9B688A /* CoverQueueActor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverQueueActor.swift; sourceTree = "<group>"; };
 		8548DDDD54E54F6BB6EB9624 /* TEGNAL/Presentation/Downloads/DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Downloads/DownloadsView.swift; sourceTree = SOURCE_ROOT; };
 		8549FF66B66E38E3695F64CC /* WorkCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkCardView.swift; sourceTree = "<group>"; };
+		F01DA77A0000000000000002 /* FolderArrangement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderArrangement.swift; sourceTree = "<group>"; };
 		85A3ABEC416D3CA66693D332 /* TEGNAL/Presentation/Folders/FolderRuleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Folders/FolderRuleViews.swift; sourceTree = SOURCE_ROOT; };
 		8BABC863CB3D04A08BBFF869 /* TEGNAL/Presentation/Taste/Recap/RecapStoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Taste/Recap/RecapStoryView.swift; sourceTree = SOURCE_ROOT; };
 		8E173322EA0D6EF2D26453F1 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
@@ -1103,6 +1105,7 @@
 			children = (
 				E775D9AAE076228E7E440E8C /* AddWorkSheet.swift */,
 				8549FF66B66E38E3695F64CC /* WorkCardView.swift */,
+				F01DA77A0000000000000002 /* FolderArrangement.swift */,
 				EF460FBC7BD6826A521EEE1D /* WorkDetailView.swift */,
 				561007CAECE6AECF61030D7F /* WorksGridView.swift */,
 			);
@@ -1797,6 +1800,7 @@
 				E1BD068B22E9A786A6E25819 /* MangaViewerImportService.swift in Sources */,
 				D4AA86091F7945049D14BCCB /* OtherAppImport.swift in Sources */,
 				8826DE8461CAEDE1F2881F0A /* WorkCardView.swift in Sources */,
+				F01DA77A0000000000000001 /* FolderArrangement.swift in Sources */,
 				4689FFAC40180CE1BDA56211 /* WorkDetailView.swift in Sources */,
 				C2A3F752D9BA1F762F086A08 /* WorksGridView.swift in Sources */,
 			);

@@ -9,11 +9,13 @@ public struct WorksGridView: View {
     public let folder: Folder?
     public let artist: String?
     private let opensSearch: Bool
+    /// One group of a grouped folder, opened from its strip.
+    private let groupPage: FolderArrangement.GroupPage?
 
     @State private var works: [Work] = []
     /// Everything in this folder or search, before the category narrows it.
     @State private var scopeWorks: [Work] = []
-    @State private var categories: [(key: String, count: Int)] = []
+    @State private var categories: [WorksLayout.CategoryCount] = []
     @State private var category = ""
     @State private var reloadGeneration = 0
     @State private var similarity: VisualSimilaritySeed?
@@ -33,23 +35,42 @@ public struct WorksGridView: View {
     @State private var showJumpSheet = false
     @State private var pendingJump: Int64?
     @State private var composingFolder = false
+    @State private var arrangement = FolderArrangement()
+    /// What a grouped folder shows, in order; empty when it is not grouped.
+    @State private var lines: [FolderArrangement.Line] = []
+    /// Counts layouts, so the grouped grid cuts its rows once per layout.
+    @State private var layoutVersion = 0
+    @State private var layoutGeneration = 0
+    @State private var rowCache = WorkRowCache()
+    /// False until the works are first read; a skeleton stands in until then.
+    @State private var loaded = false
+    @State private var openedGroup: FolderArrangement.GroupPage?
     @FocusState private var isSearchFocused: Bool
 
     public init(folder: Folder? = nil, artist: String? = nil) {
         self.folder = folder
         self.artist = artist
         opensSearch = false
+        groupPage = nil
     }
 
     init(search: String) {
         folder = nil
         artist = nil
         opensSearch = true
+        groupPage = nil
         _searchText = State(initialValue: search)
     }
 
+    init(folder: Folder?, group: FolderArrangement.GroupPage) {
+        self.folder = folder
+        artist = nil
+        opensSearch = false
+        groupPage = group
+    }
+
     private var isPushed: Bool {
-        folder != nil || artist != nil || opensSearch
+        folder != nil || artist != nil || opensSearch || groupPage != nil
     }
 
     public var body: some View {
@@ -59,11 +80,18 @@ public struct WorksGridView: View {
         } content: {
                     Color.clear.frame(height: 0).id("works.top")
 
-                    if categories.count > 1 || !category.isEmpty {
-                        HStack { categoryMenu; Spacer(minLength: 0) }.padding(.horizontal, 16).padding(.bottom, 8)
+                    if showsCategory || showsArrangement {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                if showsCategory { categoryMenu }
+                                if showsArrangement { FolderArrangementMenus(arrangement: arrangement, change: arrange) }
+                            }.padding(.horizontal, 16)
+                        }.padding(.bottom, 8)
                     }
 
-                    if works.isEmpty, !category.isEmpty, !scopeWorks.isEmpty {
+                    if !loaded {
+                        WorksSkeleton()
+                    } else if works.isEmpty, !category.isEmpty, !scopeWorks.isEmpty {
                         ContentUnavailableView {
                             Label(L10n.text("No Works in This Category"), systemImage: "square.stack")
                         } actions: {
@@ -76,36 +104,31 @@ public struct WorksGridView: View {
                             description: Text(searchText.isEmpty ? L10n.text("Add a work number to get started.") : L10n.text("No results for '%@'", String(describing: searchText)))
                         )
                         .padding(.top, 40)
+                    } else if !lines.isEmpty {
+                        ArtworkGrid(mode: .manga, rows: true) { style in
+                            ForEach(rowCache.rows(lines, version: layoutVersion, columns: style.columns)) { row in
+                                Group {
+                                    switch row.content {
+                                    case .cards(let cards):
+                                        WorkRows(works: cards, spacing: style.spacing) { card(for: $0, style: style) }
+                                    case .group(let group):
+                                        WorkGroupStrip(group: group, open: { openedGroup = group.page }) { card(for: $0, style: style) }
+                                            .accessibilityElement(children: .contain).accessibilityIdentifier("works.group.\(group.id)")
+                                    }
+                                }.id(row.id)
+                            }
+                        }
                     } else {
                         ArtworkGrid(mode: .manga) { style in
                             ForEach(works) { work in
-                                WorkCardView(work: work)
-                                    .id(work.galleryId)
-                                    .accessibilityIdentifier("works.card.\(work.galleryId)")
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        if selecting {
-                                            if selection.contains(work.galleryId) { selection.remove(work.galleryId) } else { selection.insert(work.galleryId) }
-                                        } else { open(work) }
-                                    }
-                                    .overlay(alignment: .topTrailing) {
-                                        if selecting { Image(systemName: selection.contains(work.galleryId) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false).accessibilityHidden(true) }
-                                    }
-                                    // The card is pressed like a button; while selecting, it says whether it is chosen.
-                                    .accessibilityAddTraits(selecting && selection.contains(work.galleryId) ? [.isButton, .isSelected] : .isButton)
-                                    .accessibilityActions { workAccessibilityActions(for: work) }
-                                    .contextMenu {
-                                        workContextMenu(for: work)
-                                    } preview: {
-                                        WorkContextPreview(work: work)
-                                    }
-
+                                card(for: work, style: style).id(work.galleryId)
                             }
                         }
                     }
         }
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: category) { applyCategory() }
+        .onChange(of: category) { Task { await relayout() } }
+        .navigationDestination(item: $openedGroup) { WorksGridView(folder: folder, group: $0).readingQueueClearance() }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isPushed)
@@ -116,19 +139,19 @@ public struct WorksGridView: View {
             set: { selectedDetailGalleryId = $0?.id }
         ), onDismiss: { loadWorks() }) { item in
             ContentEntryView(initialUrl: MangaUrls.galleryUrl(for: item.id), siblingIDs: works.map(\.galleryId), willCloseManga: { viewed in
-                MangaViewerReturn.restore(openedID: item.id, viewedID: viewed, availableIDs: works.lazy.map(\.galleryId), using: proxy)
+                MangaViewerReturn.restore(openedID: item.id, viewedID: viewed, availableIDs: works.lazy.map(\.galleryId), using: proxy, line: line(for:))
             })
                 .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
         .appSheet(item: browserSelection(information: true)) { item in
             ContentEntryView(initialUrl: item.id, siblingIDs: works.map(\.galleryId), willCloseManga: { viewed in
-                MangaViewerReturn.restore(openedID: GalleryIDParser.parse(item.id).first, viewedID: viewed, availableIDs: works.lazy.map(\.galleryId), using: proxy)
+                MangaViewerReturn.restore(openedID: GalleryIDParser.parse(item.id).first, viewedID: viewed, availableIDs: works.lazy.map(\.galleryId), using: proxy, line: line(for:))
             })
                 .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
         .appFullScreenCover(item: browserSelection(information: false)) { item in
             ContentEntryView(initialUrl: item.id, siblingIDs: works.map(\.galleryId), willCloseManga: { viewed in
-                MangaViewerReturn.restore(openedID: GalleryIDParser.parse(item.id).first, viewedID: viewed, availableIDs: works.lazy.map(\.galleryId), using: proxy)
+                MangaViewerReturn.restore(openedID: GalleryIDParser.parse(item.id).first, viewedID: viewed, availableIDs: works.lazy.map(\.galleryId), using: proxy, line: line(for:))
             })
         }
         .toolbar {
@@ -140,7 +163,7 @@ public struct WorksGridView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "chevron.backward")
                                 .font(.system(size: 14, weight: .bold))
-                            Text(artist ?? folder?.displayName ?? L10n.text(opensSearch ? "Search Results" : "All"))
+                            Text(groupPage?.title ?? artist ?? folder?.displayName ?? L10n.text(opensSearch ? "Search Results" : "All"))
                                 .font(.system(size: 15, weight: .bold))
                         }
                         .foregroundColor(.primary)
@@ -181,7 +204,7 @@ public struct WorksGridView: View {
                         Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { isSearchFocused = false; proxy.scrollTo("works.top", anchor: .top) }
                         Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") {
                             isSearchFocused = false
-                            if let id = works.last?.galleryId { proxy.scrollTo(id, anchor: .bottom) }
+                            if let id = works.last?.galleryId { proxy.scrollTo(line(for: id), anchor: .bottom) }
                         }
                         Button(L10n.text("Browse by Saved Date"), systemImage: "calendar") { isSearchFocused = false; showJumpSheet = true }
                     } label: { Image(systemName: "arrow.up.arrow.down") }
@@ -201,7 +224,7 @@ public struct WorksGridView: View {
             Text(deleteMessage(selection))
         }
         .appSheet(isPresented: $showJumpSheet, onDismiss: {
-            if let id = pendingJump { proxy.scrollTo(id, anchor: .top); pendingJump = nil }
+            if let id = pendingJump { proxy.scrollTo(line(for: id), anchor: .top); pendingJump = nil }
         }) {
             savedDateSheet
         }
@@ -252,24 +275,116 @@ public struct WorksGridView: View {
         }
     }
 
+    @ViewBuilder private func card(for work: Work, style: ArtworkCellStyle) -> some View {
+        WorkCardView(work: work)
+            .accessibilityIdentifier("works.card.\(work.galleryId)")
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if selecting {
+                    if selection.contains(work.galleryId) { selection.remove(work.galleryId) } else { selection.insert(work.galleryId) }
+                } else { open(work) }
+            }
+            .overlay(alignment: .topTrailing) {
+                if selecting { Image(systemName: selection.contains(work.galleryId) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false).accessibilityHidden(true) }
+            }
+            // The card is pressed like a button; while selecting, it says whether it is chosen.
+            .accessibilityAddTraits(selecting && selection.contains(work.galleryId) ? [.isButton, .isSelected] : .isButton)
+            .accessibilityActions { workAccessibilityActions(for: work) }
+            .contextMenu {
+                workContextMenu(for: work)
+            } preview: {
+                WorkContextPreview(work: work)
+            }
+    }
+
+    private var showsCategory: Bool { categories.count > 1 || !category.isEmpty }
+    /// A folder and All are arranged; an artist's works, search results and a group's page are not.
+    private var showsArrangement: Bool { artist == nil && !opensSearch && groupPage == nil }
+    /// Names this screen in the cache of what screens last showed; a search is not kept.
+    private var screenKey: String { "\(folder?.id ?? -1)|\(artist ?? "")|\(groupPage?.id ?? "")" }
+
+    private func arrange(_ next: FolderArrangement) {
+        arrangement = next
+        Task { await relayout() }
+        do { try env.database.setArrangement(next, folderId: folder?.id) } catch { showToast(error.localizedDescription) }
+    }
+
+    /// The row that shows a work, which a grouped grid scrolls to.
+    private func line(for galleryID: Int64) -> Int64 {
+        guard !lines.isEmpty,
+              let row = rowCache.rows(lines, version: layoutVersion, columns: rowCache.lastColumns).first(where: { $0.contains(galleryID) }) else { return galleryID }
+        return row.id
+    }
+
+    /// Lays out what was read off the main thread; a newer layout started meanwhile wins.
+    @MainActor private func relayout() async {
+        layoutGeneration += 1
+        let generation = layoutGeneration
+        let scope = scopeWorks, category = category, page = groupPage
+        let arranged = showsArrangement || page != nil ? arrangement : nil
+        let layout = await Task.detached(priority: .userInitiated) {
+            WorksLayout.make(scope: scope, category: category, arrangement: arranged, page: page)
+        }.value
+        guard generation == layoutGeneration else { return }
+        show(layout)
+        if searchText.isEmpty, category.isEmpty {
+            WorksScreenCache.store(.init(scope: scope, folders: allFolders, arrangement: arrangement, layout: layout), for: screenKey)
+        }
+    }
+
+    private func show(_ layout: WorksLayout) {
+        categories = layout.categories
+        works = layout.works
+        lines = layout.lines
+        layoutVersion += 1
+        loaded = true
+    }
+
+    /// Reads the works, then again whenever the library changes. Covers and saves arrive in bursts
+    /// that each touch the works table, so a change waits a moment and one read covers the burst:
+    /// a folder of thousands is not read again for every cover.
     @MainActor private func observeWorks() async {
         guard env.mode == .manga, scenePhase == .active else { return }
         let query = searchText
         let folderID = folder?.id
         let selectedArtist = artist
+        let cacheKey = query.isEmpty ? screenKey : nil
+        // Coming back into a folder shows what it showed last while it is read again.
+        if !loaded, let cacheKey, let entry = WorksScreenCache.entry(cacheKey) {
+            scopeWorks = entry.scope
+            allFolders = entry.folders
+            arrangement = entry.arrangement
+            show(entry.layout)
+        }
         do {
             // Cancel superseded searches before scanning a large local library.
             if !query.isEmpty { try await Task.sleep(for: .milliseconds(150)) }
-            let observation = ValueObservation.tracking { db -> WorkSnapshot in
-                let works = try AppDatabase.fetchWorks(db, folderId: folderID, query: query, artist: selectedArtist)
-                let folders = try AppDatabase.fetchFolders(db)
-                return WorkSnapshot(works: works, folders: folders)
-            }.removeDuplicates()
-            for try await snapshot in observation.values(in: env.database.dbWriter, bufferingPolicy: .bufferingNewest(1)) {
+            let writer = env.database.dbWriter
+            // Started before the first read, so a change during it is not missed.
+            let changes = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { continuation in
+                let observation = DatabaseRegionObservation(tracking: Table("works"), Table("folder_works"), Table("folders"), Table("library_order"))
+                let cancellable = observation.start(in: writer, onError: { _ in continuation.finish() }, onChange: { _ in continuation.yield() })
+                continuation.onTermination = { _ in cancellable.cancel() }
+            }
+            var pending = changes.makeAsyncIterator()
+            var previous: WorkSnapshot?
+            while true {
+                let snapshot = try await writer.read { db -> WorkSnapshot in
+                    let works = try AppDatabase.fetchWorks(db, folderId: folderID, query: query, artist: selectedArtist, withFolders: false)
+                    let folders = try AppDatabase.fetchFolders(db)
+                    let arrangement = try AppDatabase.fetchArrangement(db, folderId: folderID)
+                    return WorkSnapshot(works: works, folders: folders, arrangement: arrangement)
+                }
                 try Task.checkCancellation()
-                scopeWorks = snapshot.works
-                applyCategory()
-                if allFolders != snapshot.folders { allFolders = snapshot.folders }
+                if snapshot != previous {
+                    previous = snapshot
+                    scopeWorks = snapshot.works
+                    if showsArrangement || groupPage != nil { arrangement = snapshot.arrangement }
+                    if allFolders != snapshot.folders { allFolders = snapshot.folders }
+                    await relayout()
+                }
+                guard await pending.next() != nil else { break }
+                try await Task.sleep(for: .milliseconds(400))
             }
         } catch is CancellationError { }
         catch { showToast(error.localizedDescription) }
@@ -285,16 +400,6 @@ public struct WorksGridView: View {
             }
         }
         .accessibilityIdentifier("works.category")
-    }
-
-    private func applyCategory() {
-        var counts: [String: Int] = [:]
-        for work in scopeWorks {
-            let key = GalleryCategory.key(work.type ?? "")
-            if !key.isEmpty { counts[key, default: 0] += 1 }
-        }
-        categories = counts.map { (key: $0.key, count: $0.value) }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.key < $1.key }
-        works = category.isEmpty ? scopeWorks : scopeWorks.filter { GalleryCategory.key($0.type ?? "") == category }
     }
 
     private func browserSelection(information: Bool) -> Binding<IdentifiableString?> {
@@ -319,6 +424,7 @@ public struct WorksGridView: View {
     private struct WorkSnapshot: Equatable {
         let works: [Work]
         let folders: [Folder]
+        let arrangement: FolderArrangement
     }
 
     private struct WorksQuery: Hashable {
