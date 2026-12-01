@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/content/gallery_content.dart' show PageJump;
 import 'package:tegnal/core/content/manga_urls.dart' show ContentPreferences;
@@ -652,6 +653,61 @@ void main() {
         await tester.pumpAndSettle();
         expect(VideoPlayback.shared.stage, VideoStage.mini, reason: 'From the $end end it lowers to the bar');
       }
+      Object? error;
+      while ((error = tester.takeException()) != null) {
+        expect(error.toString(), anyOf(contains('overflowed'), contains('Multiple exceptions')));
+      }
+    });
+
+    testWidgets('turning the phone with the player full hides the status bar and fades the new shape in from black (2026-12-01)', (tester) async {
+      final item = video('t', title: 'Turn Clip');
+      VideoPlayback.shared
+        ..item = item
+        ..detail = VideoDetail(item: item)
+        ..stage = VideoStage.full;
+      addTearDown(
+        () => VideoPlayback.shared
+          ..item = null
+          ..stage = VideoStage.hidden,
+      );
+      final modes = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemChrome.setEnabledSystemUIMode') modes.add('${call.arguments}');
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      var size = const Size(402, 874);
+      late StateSetter turn;
+      await pump(
+        tester,
+        StatefulBuilder(
+          builder: (context, setState) {
+            turn = setState;
+            return MediaQuery(
+              data: MediaQuery.of(context).copyWith(size: size),
+              child: const VideoPlayerOverlay(),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(modes, isEmpty, reason: 'Upright, the status bar stays');
+
+      turn(() => size = const Size(874, 402));
+      await tester.pump();
+      final shade = find.byKey(const ValueKey('turn'));
+      expect(shade, findsOneWidget, reason: 'The first frame at the new shape is black');
+      await tester.pump();
+      expect(modes.last, contains('immersiveSticky'), reason: 'On its side the picture has the whole screen, status bar and all');
+      await tester.pump(const Duration(milliseconds: 140));
+      final halfway = (tester.widget<ColoredBox>(find.descendant(of: shade, matching: find.byType(ColoredBox))).color.a);
+      expect(halfway, inExclusiveRange(0, 1), reason: 'Fading in');
+      await tester.pumpAndSettle();
+      expect(shade, findsNothing);
+
+      turn(() => size = const Size(402, 874));
+      await tester.pumpAndSettle();
+      expect(modes.last, contains('edgeToEdge'), reason: 'Upright again, the status bar comes back');
       Object? error;
       while ((error = tester.takeException()) != null) {
         expect(error.toString(), anyOf(contains('overflowed'), contains('Multiple exceptions')));
