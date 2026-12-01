@@ -98,6 +98,10 @@ final class VideoPreviewer {
     @ObservationIgnored private var candidates: [String: VideoItem] = [:]
     @ObservationIgnored private var order: [String] = []
     @ObservationIgnored private var dwell: Task<Void, Never>?
+    /// When the list last moved. A clip starts only after the list has rested this long: one card, one clip, and none
+    /// while the person is looking through the list.
+    @ObservationIgnored private var lastMove = Date.distantPast
+    static let rest: TimeInterval = 2
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var loop: NSObjectProtocol?
     @ObservationIgnored var headers: [String: String] = [:]
@@ -128,16 +132,24 @@ final class VideoPreviewer {
         schedule()
     }
 
+    /// The list moved: the wait for a clip starts over (a clip already playing keeps playing while its card stays in the middle).
+    func moved() { lastMove = Date() }
+
     private func schedule() {
         let target = suspended || !Self.allowed ? nil : order.last
         guard target != playing else { return }
         dwell?.cancel()
         if playing != nil, target != playing { stop() }
         guard let target, let item = candidates[target] else { return }
-        // A card must rest in the middle a moment; one scrolling past never starts.
+        // A card must rest in the middle with the list still for a while; scrolling starts the wait over.
         dwell = Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, order.last == target, !suspended else { return }
+            while true {
+                let quiet = Date().timeIntervalSince(lastMove)
+                if quiet >= Self.rest { break }
+                try? await Task.sleep(for: .seconds(Self.rest - quiet))
+                if Task.isCancelled { return }
+            }
+            guard order.last == target, !suspended else { return }
             start(item)
         }
     }
@@ -283,6 +295,8 @@ struct VideoFeedCell: View {
             } action: { centered in
                 previewer.report(item, centered: centered && active)
             }
+            // Any movement of the list restarts the wait for a clip.
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { _ in previewer.moved() }
             .onDisappear { previewer.report(item, centered: false) }
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { VideoPlayback.shared.open(item) }
