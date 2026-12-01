@@ -3,6 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../../core/booru/booru_store.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/support/l10n.dart';
+import '../../core/video/video_store.dart';
 import '../../core/sync/library_drive_sync.dart';
 import '../booru/booru_settings_views.dart' show showBooruValidation;
 import '../content/gallery_detail_view.dart' show GlassIconButton;
@@ -95,7 +96,7 @@ class _OnboardingViewState extends State<OnboardingView> {
   late final bool _reopened = widget.content.isOnboardingCompleted;
 
   BooruStore get _store => widget.imports.booru.store;
-  bool get _hasConnection => widget.content.isSiteVerified || _store.servers.isNotEmpty;
+  bool get _hasConnection => widget.content.isSiteVerified || _store.servers.isNotEmpty || VideoStore.shared.sites.isNotEmpty;
 
   @override
   void dispose() {
@@ -130,7 +131,7 @@ class _OnboardingViewState extends State<OnboardingView> {
       child: CupertinoPageScaffold(
         backgroundColor: FormColors.background.resolveFrom(context),
         child: ListenableBuilder(
-          listenable: Listenable.merge([widget.content, _store, ?widget.drive]),
+          listenable: Listenable.merge([widget.content, _store, ?widget.drive, VideoStore.shared]),
           builder: (context, _) {
             final later = switch (_page) {
               _OnboardingPage.website => !_hasConnection,
@@ -338,7 +339,11 @@ class _OnboardingViewState extends State<OnboardingView> {
                   ),
                 ),
               ),
-              if (widget.content.isSiteVerified) connected(L10n.text('Comics Mode'), key: const Key('onboarding.comicsConnected')),
+              // Every connected website by its whole address, as image websites always were.
+              if (widget.content.isSiteVerified)
+                for (final (index, site) in widget.content.comicSites.indexed)
+                  connected(site, key: Key(index == 0 ? 'onboarding.comicsConnected' : 'onboarding.comics.$site')),
+              for (final site in VideoStore.shared.sites) connected(site.domain, key: Key('onboarding.video.${site.id}')),
               for (final server in _store.servers)
                 connected(
                   server.displayName,

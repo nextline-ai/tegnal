@@ -13,6 +13,10 @@ import '../../core/content/site_favorites_sync.dart';
 import '../../core/migration/other_app_file.dart';
 import '../../core/support/document_files.dart';
 import '../../core/support/l10n.dart';
+import '../../core/video/tube_client.dart';
+import '../../core/video/video_account.dart';
+import '../../core/video/video_models.dart';
+import '../../core/video/video_store.dart';
 import '../booru/booru_account_views.dart' show BooruSignInPage;
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
@@ -22,6 +26,8 @@ import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart' show InlineTitleHeader;
 import '../settings/site_account_section.dart' show SiteCookieSignInView, SiteSignInView;
 import '../settings/website_setup.dart' show showWebsiteConnectionEditor;
+import '../video/video_downloads_view.dart' show VideoSignInView;
+import '../video/video_kit.dart' show VideoRouter, VideoText;
 import 'import_views.dart';
 
 /// `ImportHub`: viewing mode's way in for an existing library, on onboarding's import page and in the
@@ -363,14 +369,16 @@ class _ConnectedSitesSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([content, imports.booru.store, ?BooruAccountSync.shared]),
+      listenable: Listenable.merge([content, imports.booru.store, ?BooruAccountSync.shared, VideoStore.shared, VideoAccount.changes]),
       builder: (context, _) {
         final comics = ComicSites.all;
         final servers = imports.booru.store.servers;
-        final names = [...comics, for (final server in servers) server.displayName];
+        final videos = VideoStore.shared.sites;
+        final names = [...comics, for (final server in servers) server.displayName, for (final site in videos) site.domain];
         final signedIn =
             comics.where((site) => SiteAccount.isSignedInAt(SiteScope.run(site, () => MangaUrls.configuredHost))).length +
-            servers.where((server) => BooruAccountSync.shared?.identity(server) != null).length;
+            servers.where((server) => BooruAccountSync.shared?.identity(server) != null).length +
+            (VideoAccount.isSignedIn && VideoStore.shared.selectedSite != null ? 1 : 0);
         if (names.isEmpty) {
           return Row(
             children: [
@@ -402,7 +410,11 @@ class _ConnectedSitesSummary extends StatelessWidget {
                         ),
                         child: SiteMonogram(
                           name: shown[index],
-                          colors: index < comics.length ? const [SystemColors.orange, SystemColors.pink] : const [SystemColors.pink, SystemColors.purple],
+                          colors: index < comics.length
+                              ? const [SystemColors.orange, SystemColors.pink]
+                              : index < comics.length + servers.length
+                              ? const [SystemColors.pink, SystemColors.purple]
+                              : const [SystemColors.red, SystemColors.orange],
                           size: 22,
                         ),
                       ),
@@ -819,10 +831,11 @@ class _WebsiteImportViewState extends State<WebsiteImportView> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.content, widget.imports.booru.store]),
+    listenable: Listenable.merge([widget.content, widget.imports.booru.store, VideoStore.shared]),
     builder: (context, _) {
       final comics = ComicSites.all;
       final servers = widget.imports.booru.store.servers;
+      final videos = VideoStore.shared.sites;
       return KeyedSubtree(
         key: const Key('websiteImport'),
         child: _ImportPage(
@@ -836,7 +849,7 @@ class _WebsiteImportViewState extends State<WebsiteImportView> {
             const SizedBox(height: 24),
             const _ImportSteps(),
             const SizedBox(height: 24),
-            if (comics.isEmpty && servers.isEmpty)
+            if (comics.isEmpty && servers.isEmpty && videos.isEmpty)
               _empty(context)
             else ...[
               if (comics.isNotEmpty) ...[
@@ -849,6 +862,11 @@ class _WebsiteImportViewState extends State<WebsiteImportView> {
               if (servers.isNotEmpty) ...[
                 _groupTitle(context, 'Image Mode'),
                 _groupCard(context, [for (final server in servers) _BooruServerImportRow(key: ValueKey('websiteImport.server.${server.id}'), server: server)]),
+                const SizedBox(height: 24),
+              ],
+              if (videos.isNotEmpty) ...[
+                _groupTitle(context, 'Video Mode'),
+                _groupCard(context, [for (final site in videos) _VideoSiteImportRow(key: ValueKey('websiteImport.video.${site.id}'), site: site)]),
                 const SizedBox(height: 24),
               ],
               _capsuleButton(
@@ -1276,4 +1294,76 @@ class _BooruServerImportRowState extends State<_BooruServerImportRow> {
       action: _rowAction(context, key: const Key('websiteImport.importFavorites'), title: 'Import Favorites', busy: _requesting, onTap: _importFavorites),
     );
   }
+}
+
+/// A connected video website: signing in on its own page, then bringing its account's favorites in.
+/// The account belongs to the website being browsed, so signing in to another one chooses it.
+class _VideoSiteImportRow extends StatefulWidget {
+  const _VideoSiteImportRow({super.key, required this.site});
+  final VideoSite site;
+
+  @override
+  State<_VideoSiteImportRow> createState() => _VideoSiteImportRowState();
+}
+
+class _VideoSiteImportRowState extends State<_VideoSiteImportRow> {
+  var _importing = false;
+  String? _message;
+  var _failed = false;
+
+  bool get _signedIn => VideoStore.shared.selectedSite?.id == widget.site.id && VideoAccount.isSignedIn;
+
+  Future<void> _signIn() async {
+    VideoStore.shared.select(widget.site);
+    await showAppSheet<void>(context, builder: (context, controller) => const VideoSignInView());
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _import() async {
+    final client = VideoRouter.shared.source;
+    if (client is! TubeClient) return;
+    setState(() {
+      _importing = true;
+      _message = null;
+      _failed = false;
+    });
+    try {
+      final result = await VideoAccountImport.run(
+        store: VideoStore.shared,
+        folderName: L10n.text('video.account.favoritesFolder'),
+        favorites: client.accountFavorites,
+        subscriptions: client.accountSubscriptions,
+      );
+      _message = L10n.text('video.account.imported', ['${result.videos}', '${result.people}']);
+    } on Object catch (error) {
+      _message = VideoText.message(error is VideoError ? error : VideoError.blocked).detail;
+      _failed = true;
+    }
+    if (mounted) setState(() => _importing = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([VideoStore.shared, VideoAccount.changes]),
+    builder: (context, _) {
+      const colors = [SystemColors.red, SystemColors.orange];
+      final name = widget.site.domain;
+      if (!_signedIn) {
+        return _WebsiteImportRow(
+          name: name,
+          colors: colors,
+          status: L10n.text('Not Signed In'),
+          action: _rowAction(context, key: const Key('websiteImport.signIn'), title: 'Sign In', onTap: _signIn),
+        );
+      }
+      return _WebsiteImportRow(
+        name: name,
+        colors: colors,
+        status: _message ?? L10n.text('Signed In'),
+        statusIcon: _failed ? CupertinoIcons.exclamationmark_circle_fill : CupertinoIcons.checkmark_circle_fill,
+        statusColor: _failed ? SystemColors.orange : SystemColors.green,
+        action: _rowAction(context, key: const Key('websiteImport.importFavorites'), title: 'Import Favorites', busy: _importing, onTap: _import),
+      );
+    },
+  );
 }
