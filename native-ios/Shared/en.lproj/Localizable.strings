@@ -3582,3 +3582,8 @@
 "chat.censor.needsModels" = "Censor turns on once its detection models are downloaded.";
 "chat.censor.download" = "Download Models and Turn On";
 "chat.censor.undo" = "Undo";
+"censor.reorder" = "Reorder";
+"censor.reorder.footer" = "Drag a layer by its handle. A layer higher in the list is drawn over the ones below it.";
+"censor.layers.footer.v2" = "Each model is a layer with its own effect. A layer higher in the list is drawn over the ones below it. Tap Reorder to change the order.";
+"censor.layer.feet" = "Feet";
+"Feet" = "Feet";
