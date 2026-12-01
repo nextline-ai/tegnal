@@ -659,7 +659,7 @@ void main() {
       }
     });
 
-    testWidgets('on a phone the screen stays upright and turning the phone turns only the picture, across the whole screen (2026-12-01)', (tester) async {
+    testWidgets('on a phone the screen stays upright and turning the phone turns only the picture, at once, across the whole screen (2026-12-01)', (tester) async {
       final item = video('t', title: 'Turn Clip');
       VideoPlayback.shared
         ..item = item
@@ -704,12 +704,8 @@ void main() {
       tilt!.success(270);
       await tester.idle();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
       final turning = find.byKey(const ValueKey('turnedPicture'));
-      expect(turning, findsOneWidget);
-      final midway = tester.getRect(turning);
-      expect(midway.width, inExclusiveRange(10, 874), reason: 'On its way');
-      await tester.pumpAndSettle();
+      expect(turning, findsOneWidget, reason: 'Turned at once, with no motion');
       // Turned a quarter about its middle, the box laid out 874 by 402 covers the upright screen.
       final box = tester.getSize(find.descendant(of: turning, matching: find.byType(VideoSurface)));
       expect(box, const Size(874, 402));
