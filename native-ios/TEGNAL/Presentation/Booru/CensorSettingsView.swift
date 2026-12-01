@@ -43,80 +43,272 @@ struct CensorSettingsLink: View {
     }
 }
 
+/// The censor settings being edited, saved on every change so the viewer and thumbnails follow at once.
+@MainActor @Observable
+final class CensorSettingsModel {
+    var settings = CensorSettings.load() { didSet { settings.save() } }
+    let models = CensorModelStore.shared
+
+    /// Layers for every model listed or installed, top first.
+    var layers: [CensorLayer] {
+        get { settings.layers(for: models.models.map(\.id)) }
+        set { settings.layers = newValue }
+    }
+    func binding(_ modelID: String) -> Binding<CensorLayer> {
+        Binding(get: { self.settings.layer(modelID) }, set: { self.settings.update($0) })
+    }
+    func listing(_ modelID: String) -> CensorModelListing? { models.models.first { $0.id == modelID } }
+    func resetLayers() { settings.layers = CensorSettings.defaultLayers }
+}
+
+/// How Settings names and draws each published model's layer.
+enum CensorLayerStyle {
+    static func title(_ modelID: String, listing: CensorModelListing?) -> String {
+        switch modelID {
+        case "deepghs-eye-v1-n": L10n.text("censor.layer.eyes")
+        case "booru-yolo-aa22": L10n.text("censor.layer.body")
+        case "deepghs-censor-v1-n", "deepghs-censor-v1-s": L10n.text("censor.layer.exposed")
+        default: listing?.title ?? modelID
+        }
+    }
+    static func symbol(_ modelID: String) -> String {
+        switch modelID {
+        case "deepghs-eye-v1-n": "eye.fill"
+        case "booru-yolo-aa22": "figure.stand"
+        default: "exclamationmark.shield.fill"
+        }
+    }
+    static func tint(_ modelID: String) -> Color {
+        switch modelID {
+        case "deepghs-eye-v1-n": .indigo
+        case "booru-yolo-aa22": .orange
+        default: .red
+        }
+    }
+    /// One line saying what the layer does, for its row.
+    static func summary(_ layer: CensorLayer, classes: [String]) -> String {
+        guard layer.enabled else { return L10n.text("settings.value.off") }
+        var parts = [layer.effect.title, layer.effectiveShape.title]
+        if layer.mode == .keep { parts.append(CensorMode.keep.title) }
+        let all = CensorPart.parts(for: Set(classes))
+        let on = all.filter { !layer.disabledParts.contains($0.id) }.count
+        if on < all.count { parts.append(L10n.text("%@ of %@ parts", String(on), String(all.count))) }
+        return parts.joined(separator: " · ")
+    }
+}
+
 struct CensorSettingsView: View {
-    @State private var models = CensorModelStore.shared
-    @State private var deleting: CensorModelListing?
-    private static let defaults = ReaderPreferences.booruDefaults
-    @SwiftUI.AppStorage(CensorSettings.enabledKey, store: Self.defaults) private var enabled = false
-    @SwiftUI.AppStorage(CensorSettings.effectKey, store: Self.defaults) private var effect = CensorEffect.mosaic.rawValue
-    @SwiftUI.AppStorage(CensorSettings.shapeKey, store: Self.defaults) private var shape = CensorSettings.defaultShape.rawValue
-    @SwiftUI.AppStorage(CensorSettings.strengthKey, store: Self.defaults) private var strength = CensorSettings.defaultStrength
-    @SwiftUI.AppStorage(CensorSettings.marginKey, store: Self.defaults) private var margin = CensorSettings.defaultMargin
-    /// Redraws the part toggles after "all on" or "all off".
-    @State private var partsRevision = 0
+    @State private var model = CensorSettingsModel()
+    @State private var confirmReset = false
 
     var body: some View {
+        @Bindable var model = model
+        let models = model.models
         List {
             Section {
-                Toggle(isOn: $enabled) {
+                Toggle(isOn: $model.settings.enabled) {
                     Label(L10n.text("Censor Images"), systemImage: "checkerboard.rectangle")
                 }
-                .disabled(models.installed.isEmpty && !enabled)
+                .disabled(models.installed.isEmpty && !model.settings.enabled)
                 .accessibilityIdentifier("censor.enabled")
             } footer: {
                 Text(L10n.text(models.installed.isEmpty
                     ? "Download a detection model below to turn this on."
                     : "The viewer checks each image on this device and covers the parts chosen below. Until an image is checked, and if it cannot be, it stays strongly blurred. Thumbnails, animations and videos are blurred whole."))
             }
-            modelSection
             Section {
-                Picker(L10n.text("Effect"), selection: $effect) {
-                    ForEach(CensorEffect.allCases) { Text($0.title).tag($0.rawValue) }
-                }.pickerStyle(.segmented).accessibilityIdentifier("censor.effect")
-                Picker(L10n.text("Area"), selection: $shape) {
-                    ForEach(CensorShape.allCases) { Text($0.title).tag($0.rawValue) }
-                }.pickerStyle(.segmented).accessibilityIdentifier("censor.shape")
-                if effect != CensorEffect.black.rawValue {
-                    shareRow(L10n.text("Strength"), value: $strength, range: CensorSettings.strengthRange, identifier: "censor.strength")
+                CensorPreview(model: model, height: 280)
+            } footer: {
+                Text(L10n.text("Shown on TEGNAL's own illustration. Touch and hold to see it uncovered."))
+            }
+            if !models.missing.isEmpty {
+                Section {
+                    let size = models.missing.reduce(0) { $0 + $1.size }
+                    Button {
+                        models.download(models.missing)
+                    } label: {
+                        Label(L10n.text("Download All Models (%@)", ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)),
+                              systemImage: "arrow.down.circle.fill")
+                    }
+                    .disabled(models.isBusy)
+                    .accessibilityIdentifier("censor.downloadAll")
+                    if let progress = models.progressText { Text(progress).font(.footnote).foregroundStyle(.secondary) }
+                } footer: {
+                    Text(L10n.text("Each layer needs its own model. Download them all at once, or one at a time on each layer's page."))
                 }
-                if shape != CensorShape.whole.rawValue {
-                    shareRow(L10n.text("Margin"), value: $margin, range: CensorSettings.marginRange, identifier: "censor.margin")
+            }
+            Section {
+                ForEach($model.layers, editActions: .move) { $layer in
+                    NavigationLink {
+                        CensorLayerView(model: model, modelID: layer.modelID)
+                    } label: {
+                        CensorLayerRow(model: model, layer: $layer)
+                    }
+                    .accessibilityIdentifier("censor.layer." + layer.modelID)
+                }
+            } header: {
+                Text(L10n.text("Layers"))
+            } footer: {
+                Text(L10n.text("Each model is a layer with its own effect. A layer higher in the list is drawn over the ones below it. Touch and hold a layer, then drag it to change the order."))
+            }
+            if case .failed(let message) = models.phase {
+                Section {
+                    Text(message).foregroundStyle(.secondary)
+                    Button(L10n.text("Try Again")) { models.loadList() }
+                }
+            } else if models.phase == .loadingList {
+                Section { ProgressView() }
+            }
+            Section {
+                Button(L10n.text("Restore Default Layers"), role: .destructive) { confirmReset = true }
+                    .accessibilityIdentifier("censor.reset")
+            }
+        }
+        .navigationTitle(L10n.text("Censor")).navigationBarTitleDisplayMode(.inline)
+        .onAppear { if models.available.isEmpty { models.loadList() } }
+        .confirmationDialog(L10n.text("Restore Default Layers?"), isPresented: $confirmReset, titleVisibility: .visible) {
+            Button(L10n.text("Restore"), role: .destructive) { model.resetLayers() }
+        } message: {
+            Text(L10n.text("Every layer's order, effect, mode and parts go back to how they started. Downloaded models stay."))
+        }
+    }
+}
+
+private struct CensorLayerRow: View {
+    let model: CensorSettingsModel
+    @Binding var layer: CensorLayer
+    var body: some View {
+        let listing = model.listing(layer.modelID)
+        let installed = listing.flatMap(model.models.installedCopy(of:)) != nil
+        HStack(spacing: 12) {
+            Image(systemName: CensorLayerStyle.symbol(layer.modelID))
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(CensorLayerStyle.tint(layer.modelID).gradient, in: RoundedRectangle(cornerRadius: 7))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(CensorLayerStyle.title(layer.modelID, listing: listing))
+                Text(installed ? CensorLayerStyle.summary(layer, classes: listing?.classes ?? [])
+                               : L10n.text("Model not downloaded"))
+                    .font(.footnote).foregroundStyle(installed ? Color.secondary : Color.orange)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if installed {
+                Toggle("", isOn: $layer.enabled).labelsHidden()
+                    .accessibilityLabel(CensorLayerStyle.title(layer.modelID, listing: listing))
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// One model's layer: what it does with its finds, how it covers, and which parts count.
+struct CensorLayerView: View {
+    let model: CensorSettingsModel
+    let modelID: String
+    @State private var finer = false
+    @State private var deleting = false
+
+    var body: some View {
+        let layer = model.binding(modelID)
+        let listing = model.listing(modelID)
+        let installed = listing.flatMap(model.models.installedCopy(of:)) != nil
+        let parts = CensorPart.parts(for: Set(listing?.classes ?? []))
+        let keep = layer.wrappedValue.mode == .keep
+        List {
+            Section {
+                CensorPreview(model: model, height: 220)
+            }
+            Section {
+                Toggle(L10n.text("Use This Layer"), isOn: layer.enabled).accessibilityIdentifier("censor.layerEnabled")
+            }
+            Section {
+                Picker(L10n.text("Mode"), selection: layer.mode) {
+                    ForEach(CensorMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("censor.mode")
+            } footer: {
+                Text(L10n.text(keep
+                    ? "Keep: only the parts chosen below stay as they are, and the effect covers everything else. When none is found, it covers the whole image."
+                    : "Cover: the effect covers the parts chosen below."))
+            }
+            Section {
+                Picker(L10n.text("Effect"), selection: layer.effect) {
+                    ForEach(CensorEffect.allCases) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).accessibilityIdentifier("censor.effect")
+                Picker(L10n.text("Area"), selection: layer.shape) {
+                    ForEach(shapes(listing: listing, keep: keep)) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).accessibilityIdentifier("censor.shape")
+                DisclosureGroup(isExpanded: $finer) {
+                    if layer.wrappedValue.effect != .black {
+                        shareRow(L10n.text("Strength"), value: layer.strength, range: CensorSettings.strengthRange, identifier: "censor.strength")
+                    }
+                    shareRow(L10n.text(keep ? "Visible Margin" : "Margin"), value: layer.margin, range: CensorSettings.marginRange, identifier: "censor.margin")
+                } label: {
+                    Text(L10n.text("Fine Tuning"))
                 }
             } header: { Text(L10n.text("Effect")) } footer: {
-                Text(L10n.text("Part Outline follows the part where the model draws one. Box covers the whole box around each find, Whole Image covers everything once anything is found. Strength is the mosaic block or blur size and Margin widens the cover, both as a share of the image's longer side."))
+                Text(L10n.text(keep
+                    ? "Strength is the mosaic block or blur size. Visible Margin widens what stays visible around each kept part. Both are shares of the image's longer side."
+                    : "Strength is the mosaic block or blur size. Margin widens the cover past each part. Both are shares of the image's longer side."))
             }
             ForEach(CensorPartCategory.allCases) { category in
-                let parts = CensorPart.parts(for: offeredClasses).filter { $0.category == category }
-                if !parts.isEmpty {
+                let group = parts.filter { $0.category == category }
+                if !group.isEmpty {
                     Section {
-                        ForEach(parts) { PartToggle(part: $0) }
+                        ForEach(group) { part in
+                            Toggle(part.title, isOn: Binding(
+                                get: { !layer.wrappedValue.disabledParts.contains(part.id) },
+                                set: { on in
+                                    if on { layer.wrappedValue.disabledParts.remove(part.id) } else { layer.wrappedValue.disabledParts.insert(part.id) }
+                                })).accessibilityIdentifier("censor.part." + part.id)
+                        }
                     } header: {
                         HStack {
-                            Text(category.title)
+                            Text(sectionTitle(category, single: Set(parts.map(\.category)).count == 1, keep: keep))
                             Spacer()
-                            Button(L10n.text(parts.allSatisfy(isOn) ? "Turn All Off" : "Turn All On")) {
-                                let value = !parts.allSatisfy(isOn)
-                                for part in parts { Self.defaults.set(value, forKey: CensorSettings.partKey(part)) }
-                                partsRevision += 1
+                            let allOn = group.allSatisfy { !layer.wrappedValue.disabledParts.contains($0.id) }
+                            Button(L10n.text(allOn ? "Turn All Off" : "Turn All On")) {
+                                for part in group {
+                                    if allOn { layer.wrappedValue.disabledParts.insert(part.id) } else { layer.wrappedValue.disabledParts.remove(part.id) }
+                                }
                             }.font(.footnote).textCase(nil)
                         }
                     } footer: {
                         if category == .act { Text(L10n.text("The model's author never described these; the names are TEGNAL's reading of what they find.")) }
                     }
-                    .id("\(category.rawValue)-\(partsRevision)")
                 }
             }
+            if let listing { modelSection(listing, installed: installed) }
         }
-        .navigationTitle(L10n.text("Censor")).navigationBarTitleDisplayMode(.inline)
-        .onAppear { if models.available.isEmpty { models.loadList() } }
-        .confirmationDialog(L10n.text("Delete the Detection Model?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible, presenting: deleting) { listing in
-            Button(L10n.text("Delete"), role: .destructive) { models.remove(listing) }
-        } message: { listing in
-            Text(L10n.text(models.installed.count > 1
+        .navigationTitle(CensorLayerStyle.title(modelID, listing: listing)).navigationBarTitleDisplayMode(.inline)
+        .onChange(of: layer.wrappedValue.mode) { _, mode in
+            if mode == .keep && layer.wrappedValue.shape == .whole { layer.wrappedValue.shape = .box }
+        }
+        .confirmationDialog(L10n.text("Delete the Detection Model?"), isPresented: $deleting, titleVisibility: .visible) {
+            Button(L10n.text("Delete"), role: .destructive) { if let listing { model.models.remove(listing) } }
+        } message: {
+            Text(L10n.text(model.models.installed.count > 1
                 ? "The other models keep checking images; parts only this model finds are no longer covered."
                 : "Censor turns off until you download a model again."))
         }
+    }
+
+    /// Part Outline only for models that draw outlines; Whole Image only when covering.
+    private func shapes(listing: CensorModelListing?, keep: Bool) -> [CensorShape] {
+        CensorShape.allCases.filter { shape in
+            switch shape {
+            case .outline: listing?.masks == true
+            case .whole: !keep
+            default: true
+            }
+        }
+    }
+
+    private func sectionTitle(_ category: CensorPartCategory, single: Bool, keep: Bool) -> String {
+        let base = L10n.text(keep ? "Parts to Keep" : "Parts to Cover")
+        return single ? base : base + " · " + category.title
     }
 
     private func shareRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, identifier: String) -> some View {
@@ -126,91 +318,87 @@ struct CensorSettingsView: View {
         }.accessibilityIdentifier(identifier)
     }
 
-    /// Classes of the models listed or installed: the parts list shows only what some model can find.
-    private var offeredClasses: Set<String> { Set(models.models.flatMap(\.classes)) }
-    private func isOn(_ part: CensorPart) -> Bool { Self.defaults.object(forKey: CensorSettings.partKey(part)) as? Bool ?? true }
-
-    @ViewBuilder private var modelSection: some View {
+    @ViewBuilder private func modelSection(_ listing: CensorModelListing, installed: Bool) -> some View {
+        let models = model.models
         Section {
-            ForEach(models.models) { listing in modelRow(listing) }
-            switch models.phase {
-            case .loadingList:
-                ProgressView()
-            case .failed(let message):
-                Text(message).foregroundStyle(.secondary)
-                Button(L10n.text("Try Again")) { models.loadList() }
-            default:
-                EmptyView()
-            }
-        } header: { Text(L10n.text("Detection Models")) } footer: {
-            Text(L10n.text("Every downloaded model checks each image, and anything one of them finds is covered. More models cover more but take longer. They run on this device; images are not sent anywhere."))
-        }
-    }
-
-    @ViewBuilder private func modelRow(_ listing: CensorModelListing) -> some View {
-        let mine = models.installedCopy(of: listing)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(listing.title)
-                    HStack(spacing: 6) {
-                        Text(L10n.text("Made by %@", listing.credit))
-                        if let source = URL(string: listing.source) { Link(L10n.text("Model Page"), destination: source) }
-                    }.font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(ByteCountFormatter.string(fromByteCount: Int64(listing.size), countStyle: .file))
-                    .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-            }
+            LabeledContent(L10n.text("Model"), value: listing.title)
+            LabeledContent(L10n.text("Size"), value: ByteCountFormatter.string(fromByteCount: Int64(listing.size), countStyle: .file))
+            if !listing.license.isEmpty { LabeledContent(L10n.text("License"), value: listing.license) }
             switch models.phase {
             case .downloading(listing.id, let done):
-                HStack {
-                    ProgressView(value: done)
-                    Button(L10n.text("Cancel")) { models.cancel() }.buttonStyle(.borderless)
-                }
+                HStack { ProgressView(value: done); Button(L10n.text("Cancel")) { models.cancel() }.buttonStyle(.borderless) }
             case .installing(listing.id):
                 ProgressView { Text(L10n.text("Preparing the model…")) }
             default:
-                HStack(spacing: 16) {
-                    if mine == nil {
-                        modelButton(L10n.text("Download Model"), symbol: "arrow.down.circle") { models.download(listing) }
-                    } else {
-                        Label(L10n.text("Installed"), systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.subheadline)
-                        if models.updateAvailable(listing) {
-                            modelButton(L10n.text("Update Model"), symbol: "arrow.triangle.2.circlepath") { models.download(listing) }
-                        }
-                        Spacer()
-                        Button(L10n.text("Delete"), role: .destructive) { deleting = mine }.buttonStyle(.borderless)
-                            .accessibilityIdentifier("censor.deleteModel." + listing.id)
+                if !installed {
+                    Button(L10n.text("Download Model"), systemImage: "arrow.down.circle") { models.download(listing) }
+                        .disabled(models.isBusy).accessibilityIdentifier("censor.downloadModel")
+                } else {
+                    if models.updateAvailable(listing) {
+                        Button(L10n.text("Update Model"), systemImage: "arrow.triangle.2.circlepath") { models.download(listing) }.disabled(models.isBusy)
                     }
+                    Button(L10n.text("Delete Model"), role: .destructive) { deleting = true }
+                        .accessibilityIdentifier("censor.deleteModel")
                 }
             }
-        }
-        .padding(.vertical, 4)
-        .accessibilityIdentifier("censor.model." + listing.id)
-    }
-
-    private func modelButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(title, systemImage: symbol, action: action)
-            .buttonStyle(.borderless)
-            .disabled(isBusy)
-    }
-    private var isBusy: Bool {
-        switch models.phase {
-        case .downloading, .installing, .loadingList: true
-        default: false
+        } header: { Text(L10n.text("Detection Model")) } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.text("Made by %@. It runs on this device; images are not sent anywhere.", listing.credit))
+                if let source = URL(string: listing.source) { Link(L10n.text("Model Page"), destination: source) }
+            }
         }
     }
 }
 
-private struct PartToggle: View {
-    let part: CensorPart
-    @SwiftUI.AppStorage private var on: Bool
-    init(part: CensorPart) {
-        self.part = part
-        _on = SwiftUI.AppStorage(wrappedValue: true, CensorSettings.partKey(part), store: ReaderPreferences.booruDefaults)
-    }
+/// TEGNAL's own all-ages illustration, covered as the current layers would cover an image. The models run on it
+/// once; changes to effects, order, modes and parts only redraw. Touch and hold to see it uncovered.
+struct CensorPreview: View {
+    let model: CensorSettingsModel
+    var height: CGFloat
+    @State private var finds: [String: [CensorDetection]]?
+    @State private var covered: UIImage?
+    @State private var showsOriginal = false
+    private static let source = UIImage(named: "StudyMascot-full-body")
+
     var body: some View {
-        Toggle(part.title, isOn: $on).accessibilityIdentifier("censor.part." + part.id)
+        let installed = model.models.installed.map { "\($0.id)-\($0.version)" }.joined(separator: ",")
+        ZStack {
+            Color.black.opacity(0.85)
+            if let image = showsOriginal ? Self.source : (covered ?? Self.source) {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .opacity(covered == nil && !showsOriginal && !model.models.installed.isEmpty ? 0.35 : 1)
+            }
+            if model.models.installed.isEmpty {
+                Label(L10n.text("Download a model to see the preview."), systemImage: "arrow.down.circle")
+                    .font(.footnote.weight(.semibold)).padding(10).background(.thinMaterial, in: Capsule())
+            } else if finds == nil {
+                ProgressView()
+            }
+        }
+        .frame(height: height).frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+        .contentShape(Rectangle())
+        .onLongPressGesture(minimumDuration: 0.2, maximumDistance: 30, perform: {}, onPressingChanged: { showsOriginal = $0 })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.text("Preview"))
+        .accessibilityIdentifier("censor.preview")
+        .task(id: installed) {
+            guard !model.models.installed.isEmpty, let image = Self.source?.cgImage else { finds = nil; covered = nil; return }
+            finds = try? await CensorEngine.shared.previewFinds(image)
+        }
+        .task(id: "\(model.settings.signature)#\(finds == nil ? 0 : 1)#\(installed)") {
+            guard let finds, let image = Self.source?.cgImage else { return }
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            let layers = model.layers.compactMap { layer -> (layer: CensorLayer, finds: [CensorDetection])? in
+                guard let found = finds[layer.modelID] else { return nil }
+                let excluded = layer.excludedClassNames
+                return (layer, found.filter { !excluded.contains($0.className) })
+            }
+            let drawn = await Task.detached(priority: .userInitiated) { CensorRenderer.compose(image, layers: layers) }.value
+            guard !Task.isCancelled else { return }
+            covered = drawn.map { UIImage(cgImage: $0) } ?? Self.source
+        }
     }
 }

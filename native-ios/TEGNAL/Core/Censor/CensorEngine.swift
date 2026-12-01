@@ -65,6 +65,14 @@ actor CensorEngine {
         return try await flight.value
     }
 
+    /// Everything every installed model finds in one image, by model id, nothing left out: for the Settings preview,
+    /// which applies each layer's parts itself as they change.
+    func previewFinds(_ image: CGImage) throws -> [String: [CensorDetection]] {
+        var finds: [String: [CensorDetection]] = [:]
+        for detector in try loadedDetectors() { finds[detector.listing.id] = try detector.detect(image) }
+        return finds
+    }
+
     /// Prepares the next image while the current one is on screen.
     func prefetch(url: URL, server: BooruServer, settings: CensorSettings) async {
         _ = try? await censored(url: url, server: server, settings: settings)
@@ -99,22 +107,27 @@ actor CensorEngine {
         return result.image
     }
 
-    /// Finds parts with every model and covers whatever any of them found. Nothing found returns the original bytes.
+    /// Runs each enabled layer's model and draws the layers from the bottom up. Nothing drawn returns the original bytes.
     /// A model that fails stops the whole check: a partial check could show a part the failed model would have found.
     static func cover(_ image: CGImage, originalData: Data, originalMime: String, detectors: [CensorDetector],
                       settings: CensorSettings) throws -> (image: CensoredImage, preview: CGImage?) {
-        let size = CGSize(width: image.width, height: image.height)
-        var detections: [CensorDetection] = []
-        for detector in detectors {
-            do { detections += try detector.detect(image, excluding: settings.excludedClassNames) }
-            catch { throw CensorError.modelFailed }
-        }
-        guard let mask = CensorRenderer.mask(detections, imageSize: size, shape: settings.shape, margin: settings.margin) else {
+        let layers = try findLayers(image, detectors: detectors, settings: settings)
+        guard let covered = CensorRenderer.compose(image, layers: layers) else {
             return (CensoredImage(data: originalData, mime: originalMime, found: 0), nil)
         }
-        guard let covered = CensorRenderer.cover(image, mask: mask, settings: settings),
-              let encoded = CensorRenderer.encode(covered, opaque: CensorRenderer.isOpaque(image)) else { throw CensorError.modelFailed }
-        return (CensoredImage(data: encoded.data, mime: encoded.mime, found: detections.count), shrink(covered, longSide: 1600))
+        guard let encoded = CensorRenderer.encode(covered, opaque: CensorRenderer.isOpaque(image)) else { throw CensorError.modelFailed }
+        return (CensoredImage(data: encoded.data, mime: encoded.mime, found: layers.reduce(0) { $0 + $1.finds.count }), shrink(covered, longSide: 1600))
+    }
+
+    /// Each enabled layer with an installed model, top first, with what its model finds. Parts the layer switched
+    /// off are left out: not covered when covering, not kept when keeping.
+    static func findLayers(_ image: CGImage, detectors: [CensorDetector], settings: CensorSettings) throws -> [(layer: CensorLayer, finds: [CensorDetection])] {
+        let byModel = Dictionary(detectors.map { ($0.listing.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return try settings.layers(for: detectors.map(\.listing.id)).compactMap { layer in
+            guard layer.enabled, let detector = byModel[layer.modelID] else { return nil }
+            do { return (layer, try detector.detect(image, excluding: layer.excludedClassNames)) }
+            catch { throw CensorError.modelFailed }
+        }
     }
 
     private static func shrink(_ image: CGImage, longSide: Int) -> CGImage? {
