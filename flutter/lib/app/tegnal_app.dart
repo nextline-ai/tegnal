@@ -1,3 +1,4 @@
+import '../core/censor/censor_settings.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -344,6 +345,13 @@ class _RootState extends State<_Root> {
     // Safe Mode keeps Saved and Explore to Safebooru; images saved from other servers stay hidden.
     services.booru.safeMode = () => _booru.safeMode;
     services.booru.applySafeMode();
+    // Turning Image Mode's censor on or off opens or closes Comics and Video Mode, as Safe Mode does.
+    var censorWas = _booru.censorEnabled;
+    CensorState.shared?.addListener(() {
+      if (_booru.censorEnabled == censorWas) return;
+      censorWas = _booru.censorEnabled;
+      state.appearanceChanged();
+    });
     // The reader adds to Recently Opened Works from the first work it opens.
     services.recentWorks;
     services.recentImages;
@@ -564,7 +572,7 @@ class _RootState extends State<_Root> {
   late final _videoPages = VideoRootPages(
     state: state,
     settings: _booruPages.settings,
-    safeMode: () => _booru.safeMode,
+    safeMode: () => _booru.adultModesClosed,
     content: services.content,
     booru: services.booru,
     importLinks: () => WebsiteImportLinks(imports: _imports),
@@ -719,7 +727,7 @@ class _RootState extends State<_Root> {
                   },
                 ),
                 RootTabView(
-                  key: ValueKey('video.${_booru.safeMode}'),
+                  key: ValueKey('video.${_booru.adultModesClosed}'),
                   state: state,
                   pages: _videoPages.pages(),
                   pageInset: _videoPages.pageInset,
@@ -771,12 +779,15 @@ class _RootState extends State<_Root> {
   );
 
   /// Safe Mode keeps Comics Mode to Safebooru's pools, so what comes from comics websites stays out of sight.
-  bool get _hidesComics => state.mode == AppMode.manga && _booru.safeMode;
+  bool get _hidesComics => state.mode == AppMode.manga && _booru.adultModesClosed;
 
   Widget _mangaTabs() {
-    final safe = _booru.safeMode;
+    // Image Mode's censor closes Comics Mode as Safe Mode does; Explore too, since the pools of the person's own servers
+    // would open uncovered there.
+    final safe = _booru.adultModesClosed;
+    final censorOnly = safe && !_booru.safeMode;
     // Each tab's navigator starts afresh when Safe Mode swaps its root screen.
-    Key key(AppTab tab) => ValueKey('manga.${tab.name}.$safe');
+    Key key(AppTab tab) => ValueKey('manga.${tab.name}.$safe.$censorOnly');
     return RootTabView(
       state: state,
       queue: safe ? null : services.readingQueue,
@@ -786,7 +797,7 @@ class _RootState extends State<_Root> {
         AppTab.folders: TabNavigator(
           key: key(AppTab.folders),
           active: state.mode == AppMode.manga && state.tab == AppTab.folders,
-          builder: (context) => safe ? SafeModeComicsPlaceholder(state: state, title: 'Saved') : FoldersView(state: state, routes: _library),
+          builder: (context) => safe ? SafeModeComicsPlaceholder(state: state, title: 'Saved', censor: censorOnly) : FoldersView(state: state, routes: _library),
         ),
         AppTab.works: TabNavigator(
           key: key(AppTab.works),
@@ -794,6 +805,7 @@ class _RootState extends State<_Root> {
           builder: (context) {
             // Safe Mode browses Safebooru's pools, as before a comics website is connected.
             final server = _booru.store.selectedServers.firstOrNull;
+            if (censorOnly) return SafeModeComicsPlaceholder(state: state, title: 'Explore', censor: true);
             if (safe && server != null) return BooruPoolsView(booru: _booru, server: server, root: state);
             return _ExploreRoot(
               state: state,
@@ -806,7 +818,7 @@ class _RootState extends State<_Root> {
           key: key(AppTab.artists),
           active: state.mode == AppMode.manga && state.tab == AppTab.artists,
           builder: (context) => safe
-              ? SafeModeComicsPlaceholder(state: state, title: 'Tags')
+              ? SafeModeComicsPlaceholder(state: state, title: 'Tags', censor: censorOnly)
               : CollectionsView(
                   state: state,
                   routes: _library,
@@ -822,7 +834,7 @@ class _RootState extends State<_Root> {
           key: key(AppTab.insights),
           active: state.mode == AppMode.manga && state.tab == AppTab.insights,
           builder: (context) =>
-              safe ? SafeModeComicsPlaceholder(state: state, title: 'Smart') : TasteDashboard(taste: _taste, mode: TasteMode.comics, isRoot: true),
+              safe ? SafeModeComicsPlaceholder(state: state, title: 'Smart', censor: censorOnly) : TasteDashboard(taste: _taste, mode: TasteMode.comics, isRoot: true),
         ),
       },
     );

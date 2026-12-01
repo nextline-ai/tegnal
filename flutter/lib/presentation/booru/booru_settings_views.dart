@@ -1,3 +1,4 @@
+import 'censor_settings_view.dart';
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -420,7 +421,14 @@ class _BooruMoreViewState extends State<BooruMoreView> {
           ],
         ),
       ],
-      SettingsCategory.start => [SafeModeSection(booru: _booru, rowColor: row), settingsSectionGap, HomeStartSettings(rowColor: row)],
+      SettingsCategory.start => [
+        SafeModeSection(booru: _booru, rowColor: row),
+        settingsSectionGap,
+        // Image Mode's censor, under Safe Mode as on iOS.
+        CensorSettingsLink(rowColor: row),
+        settingsSectionGap,
+        HomeStartSettings(rowColor: row),
+      ],
       SettingsCategory.help => [
         section(
           header: L10n.text('Help & Privacy'),
@@ -1459,9 +1467,12 @@ class _SafeModeSectionState extends State<SafeModeSection> {
 /// come from comics websites, so they stay saved but out of sight, and Explore offers
 /// Safebooru's pools instead.
 class SafeModeComicsPlaceholder extends StatelessWidget {
-  const SafeModeComicsPlaceholder({super.key, required this.state, required this.title});
+  const SafeModeComicsPlaceholder({super.key, required this.state, required this.title, this.censor = false});
   final AppState state;
   final String title;
+
+  /// Closed by Image Mode's censor rather than Safe Mode: no pools to browse instead.
+  final bool censor;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
@@ -1473,12 +1484,20 @@ class SafeModeComicsPlaceholder extends StatelessWidget {
             padding: EdgeInsets.only(top: rootContentTop(context), bottom: tabBarClearance(context)),
             child: Center(
               child: SingleChildScrollView(
-                child: ContentUnavailable(
-                  icon: CupertinoIcons.eye_slash,
-                  title: L10n.text('Hidden in Safe Mode'),
-                  message: L10n.text('Safe Mode shows only Safebooru. Your saved comics come back when you turn it off in Settings.'),
-                  action: (L10n.text('Browse Pools'), () => state.tab = AppTab.works),
-                ),
+                child: censor
+                    ? ContentUnavailable(
+                        icon: CupertinoIcons.eye_slash,
+                        title: L10n.text('Hidden While Censor Is On'),
+                        message: L10n.text(
+                          "Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings.",
+                        ),
+                      )
+                    : ContentUnavailable(
+                        icon: CupertinoIcons.eye_slash,
+                        title: L10n.text('Hidden in Safe Mode'),
+                        message: L10n.text('Safe Mode shows only Safebooru. Your saved comics come back when you turn it off in Settings.'),
+                        action: (L10n.text('Browse Pools'), () => state.tab = AppTab.works),
+                      ),
               ),
             ),
           ),

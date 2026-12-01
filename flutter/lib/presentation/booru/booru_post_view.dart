@@ -1,3 +1,5 @@
+import '../../core/censor/censor_settings.dart';
+import '../../core/censor/censor_engine.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -912,10 +914,14 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                   Positioned.fill(
                     child: ImageTranslationView(
                       key: ValueKey(post.id),
-                      loadImage: () {
+                      loadImage: () async {
                         final url = post.viewerURL(original: _original, reducedData: _reducedData)!;
                         final server = _booru.server(post.serverID) ?? _booru.store.servers.first;
-                        return _booru.viewerImages.load(url, server);
+                        final data = await _booru.viewerImages.load(url, server);
+                        // With Censor on the translation shows over the covered image, never the original.
+                        final censor = CensorState.shared;
+                        if (censor == null || !censor.enabled || post.isAnimated) return data;
+                        return CensorEngine.shared.censored(data, imageKey: '${server.id}:$url', settings: censor.settings);
                       },
                       preferences: _booru.booruDefaults,
                       failed: (message) {

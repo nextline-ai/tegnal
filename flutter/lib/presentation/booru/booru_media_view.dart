@@ -1,3 +1,6 @@
+import 'censor_settings_view.dart';
+import '../../core/censor/censor_settings.dart';
+import '../../core/censor/censor_engine.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -129,6 +132,10 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
   Matrix4Tween? _zoomTween;
   Uint8List? _image;
   Size? _imageSize;
+
+  /// Censor is on and this image is not covered yet, or could not be checked: it shows only as a strong blur.
+  bool _veiled = false;
+  String? _censorSignature;
   VideoPlayerController? _video;
   bool _videoViaBrowser = false;
   bool _webVideo = false;
@@ -160,6 +167,16 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
       if (tween != null) _transform.value = tween.evaluate(CurvedAnimation(parent: _zoomAnimation, curve: Curves.easeInOut));
     });
     _load();
+    CensorState.shared?.addListener(_censorChanged);
+  }
+
+  /// A change to the censor's switch or layers covers the image again.
+  void _censorChanged() {
+    final state = CensorState.shared;
+    final signature = state == null || !state.enabled ? null : state.settings.signature;
+    if (signature == _censorSignature || _isVideo) return;
+    if (mounted) setState(() {});
+    if (_image != null || _veiled) _load();
   }
 
   @override
@@ -176,6 +193,7 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
 
   @override
   void dispose() {
+    CensorState.shared?.removeListener(_censorChanged);
     _reset();
     _transform.dispose();
     _zoomAnimation.dispose();
@@ -194,6 +212,7 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
     _webVideo = false;
     _image = null;
     _imageSize = null;
+    _veiled = false;
     _retries = 0;
     _transform.value = Matrix4.identity();
   }
@@ -233,9 +252,35 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
       frame.image.dispose();
       codec.dispose();
       if (!mounted || widget.url != url) return;
+      final censor = CensorState.shared;
+      _censorSignature = censor == null || !censor.enabled ? null : censor.settings.signature;
+      if (censor != null && censor.enabled && !widget.post.isAnimated) {
+        // The original shows only as a strong blur until the models have checked it and covered what they found.
+        setState(() {
+          _image = data;
+          _imageSize = size;
+          _veiled = true;
+        });
+        final Uint8List covered;
+        try {
+          covered = await CensorEngine.shared.censored(data, imageKey: '${widget.server.id}:$url', settings: censor.settings);
+        } on Object {
+          // It stays blurred: the viewer offers Try Again, as for an image that did not load.
+          if (mounted && widget.url == url) _report('error');
+          return;
+        }
+        if (!mounted || widget.url != url || _censorSignature != (censor.enabled ? censor.settings.signature : null)) return;
+        setState(() {
+          _image = covered;
+          _veiled = false;
+        });
+        _report('ready');
+        return;
+      }
       setState(() {
         _image = data;
         _imageSize = size;
+        _veiled = false;
       });
       _report('ready');
     } on Object catch (error) {
@@ -571,10 +616,12 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
 
   Widget? _media(Size size) {
     if (widget.booru.fixture) return CustomPaint(painter: _FixtureArtPainter(widget.post.postID));
-    if (_video case final video? when video.value.isInitialized) return VideoPlayer(video);
+    if (_video case final video? when video.value.isInitialized) {
+      return CensorState.shared?.enabled == true ? CensorVeil.over(VideoPlayer(video)) : VideoPlayer(video);
+    }
     if (_webVideo) {
       final audio = BooruVideoAudioPreferences(widget.booru.booruDefaults);
-      return BooruWebVideo(
+      final web = BooruWebVideo(
         key: ValueKey(widget.url),
         url: widget.url,
         server: widget.server,
@@ -587,10 +634,16 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
         },
         onMuted: (muted) => audio.update(muted: muted),
       );
+      // The browser's player draws outside Flutter, where no blur reaches: with Censor on it is covered instead.
+      if (CensorState.shared?.enabled == true) return CensorVeil.cover(web);
+      return web;
     }
     final image = _image;
     if (image == null) return null;
-    return Image.memory(image, fit: BoxFit.contain, gaplessPlayback: true, filterQuality: FilterQuality.medium);
+    if (_veiled) return CensorVeil(image: image);
+    final shown = Image.memory(image, fit: BoxFit.contain, gaplessPlayback: true, filterQuality: FilterQuality.medium);
+    // Animations are not checked frame by frame: with Censor on they are blurred whole.
+    return CensorState.shared?.enabled == true && widget.post.isAnimated ? CensorVeil.over(shown) : shown;
   }
 
   /// Note boxes in the image's own coordinates, numbered, opening their text.
