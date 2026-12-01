@@ -38,6 +38,8 @@ struct AppModeSwitchTransition: Identifiable {
 /// so the chosen mode always sits at the centre with its neighbours on either side.
 private struct AppModeStrip: UIViewRepresentable {
     let icons: [String]
+    /// Each mode's own colour when it is the chosen one, in the same order as the icons.
+    let colors: [UIColor]
     let position: CGFloat
     let transition: AppModeSwitchTransition?
     let expanded: Bool
@@ -48,14 +50,12 @@ private struct AppModeStrip: UIViewRepresentable {
     func makeUIView(context: Context) -> AppModeStripView { AppModeStripView() }
     func updateUIView(_ view: AppModeStripView, context: Context) {
         view.live = live
-        view.display(icons: icons, position: position, transition: transition, expanded: expanded, animatesLens: animatesLens)
+        view.display(icons: icons, colors: colors, position: position, transition: transition, expanded: expanded, animatesLens: animatesLens)
         view.moveSides(away: sidesAway, animated: animatesLens)
     }
 }
 
 private final class AppModeStripView: UIView {
-    /// The chosen mode's colour: the yellow of a lit control, deepened where the glass is light.
-    static let chosen = UIColor { $0.userInterfaceStyle == .dark ? .systemYellow : UIColor(red: 0.72, green: 0.47, blue: 0, alpha: 1) }
     /// A lens of Liquid Glass over the plain capsule behind. Before iOS 26 it is a tinted pill.
     private let lens: UIView = {
         if #available(iOS 26, *) {
@@ -73,6 +73,7 @@ private final class AppModeStripView: UIView {
     private let plainRow = UIView(), litRow = UIView()
     private let plainMask = CAShapeLayer(), litMask = CAShapeLayer()
     private var icons: [String] = []
+    private var colors: [UIColor] = []
     private var transitionID: UUID?
     private var expanded = false
     var live: (() -> (position: CGFloat, transition: AppModeSwitchTransition?, sidesAway: Bool))?
@@ -129,26 +130,27 @@ private final class AppModeStripView: UIView {
             }
         }
     }
-    private func show(_ icons: [String]) {
-        guard icons != self.icons else { return }
+    private func show(_ icons: [String], colors: [UIColor]) {
+        guard icons != self.icons || colors != self.colors else { return }
         self.icons = icons
+        self.colors = colors
         // The same size and weight as the icons of the bar's action group (AppToolbarActions). A
         // navigation bar draws its items' symbols at the large scale, so the same is asked for here.
         let font = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium, scale: .large)
-        for (row, suffix, color) in [(plainRow, "", UIColor.label), (litRow, ".fill", Self.chosen)] {
+        for (row, suffix, lit) in [(plainRow, "", false), (litRow, ".fill", true)] {
             row.subviews.forEach { $0.removeFromSuperview() }
-            for icon in icons {
+            for (index, icon) in icons.enumerated() {
                 let view = UIImageView(image: UIImage(systemName: icon + suffix, withConfiguration: font))
                 view.contentMode = .center
-                view.tintColor = color
+                view.tintColor = lit && index < colors.count ? colors[index] : .label
                 row.addSubview(view)
             }
         }
         place()
     }
 
-    func display(icons: [String], position: CGFloat, transition: AppModeSwitchTransition?, expanded: Bool, animatesLens: Bool) {
-        show(icons)
+    func display(icons: [String], colors: [UIColor], position: CGFloat, transition: AppModeSwitchTransition?, expanded: Bool, animatesLens: Bool) {
+        show(icons, colors: colors)
         // The lens itself never moves: only the row slides under it, and it grows while held.
         if expanded != self.expanded { resize(expanded, animated: animatesLens && window != nil) }
         slide(to: position, transition: transition)
@@ -384,6 +386,7 @@ extension EnvironmentValues {
 struct AppModeSwitch: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayedAppMode) private var displayedAppMode
     /// A tutorial can preview the switch without changing the active library.
@@ -406,13 +409,25 @@ struct AppModeSwitch: View {
     /// Three places wide at rest: the chosen mode with one neighbour on each side. Five while
     /// dragged, so every mode is in sight wherever the row stands.
     static let width: CGFloat = 136, expandedWidth: CGFloat = 224
-    /// The shade over the capsule's two ends: darkest at the tips, gone a third of the way in.
-    static let endShade: [Gradient.Stop] = [
-        .init(color: .black.opacity(0.32), location: 0), .init(color: .black.opacity(0.1), location: 0.16), .init(color: .clear, location: 0.32),
-        .init(color: .clear, location: 0.68), .init(color: .black.opacity(0.1), location: 0.84), .init(color: .black.opacity(0.32), location: 1),
-    ]
-    /// The capsule's own colour over its blur: grey at 50 %.
-    static let plateTint = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.12, alpha: 0.5) : UIColor(white: 0.88, alpha: 0.5) })
+    /// The shade over the capsule's two ends: strongest at the tips, gone a third of the way in.
+    /// Black in dark mode; white in light mode, where the ends fade into the light bar.
+    static func endShade(_ tone: Color) -> [Gradient.Stop] { [
+        .init(color: tone.opacity(0.32), location: 0), .init(color: tone.opacity(0.1), location: 0.16), .init(color: .clear, location: 0.32),
+        .init(color: .clear, location: 0.68), .init(color: tone.opacity(0.1), location: 0.84), .init(color: tone.opacity(0.32), location: 1),
+    ] }
+    /// How much of the blur shows: about half, so the works behind stay readable through the capsule.
+    static let blurStrength = 0.5
+    /// The capsule's own colour over its blur. In dark mode it is a little stronger, making up for
+    /// the darkening the lighter blur no longer gives, so the capsule looks as it did.
+    static let plateTint = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.12, alpha: 0.62) : UIColor(white: 0.88, alpha: 0.4) })
+    /// Each mode's colour when chosen, from the same system colours as the folders.
+    static func chosenColor(_ mode: AppMode) -> UIColor {
+        switch mode {
+        case .manga: .systemBlue
+        case .booru: .systemYellow
+        case .video: .systemOrange
+        }
+    }
     private var expanded: Bool { motion.expanded && isActiveControl }
     private var width: CGFloat { expanded ? Self.expandedWidth : Self.width }
     private var resize: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.8) }
@@ -432,14 +447,14 @@ struct AppModeSwitch: View {
     }
 
     private var shade: some View {
-        LinearGradient(stops: Self.endShade, startPoint: .leading, endPoint: .trailing).clipShape(Capsule())
+        LinearGradient(stops: Self.endShade(colorScheme == .dark ? .black : .white), startPoint: .leading, endPoint: .trailing).clipShape(Capsule())
             .frame(width: width, height: 44).animation(resize, value: expanded)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 
     /// The capsule as drawn: the row under its mask, on the grey, under the end shade.
     private var plate: some View {
-        AppModeStrip(icons: modes.map(\.icon), position: motion.position(for: current), transition: motion.transition,
+        AppModeStrip(icons: modes.map(\.icon), colors: modes.map(Self.chosenColor), position: motion.position(for: current), transition: motion.transition,
                      expanded: expanded, animatesLens: !reduceMotion,
                      // Every bar follows, shown or not: the bar being left must not bring its items
                      // back in its last frame, and the bar coming in must start with its own away.
@@ -458,10 +473,10 @@ struct AppModeSwitch: View {
         }
         .allowsHitTesting(false)
         .frame(width: Self.width, height: 44)
-        // A blurred grey at 50 % behind: the library scrolling under the bar shows through softened,
-        // and in dark mode the capsule keeps about the shade it had. The glass is the lens in front.
+        // A lightly blurred, see-through grey behind: the library scrolling under the bar stays
+        // readable, and in dark mode the capsule keeps the shade it had. The glass is the lens in front.
         .background {
-            Capsule().fill(.ultraThinMaterial).overlay(Capsule().fill(Self.plateTint))
+            Capsule().fill(.ultraThinMaterial).opacity(Self.blurStrength).overlay(Capsule().fill(Self.plateTint))
                 .frame(width: width, height: 44).animation(resize, value: expanded)
         }
         // Its two ends darken a little, icons and all, so the row seems to turn away under the lens.

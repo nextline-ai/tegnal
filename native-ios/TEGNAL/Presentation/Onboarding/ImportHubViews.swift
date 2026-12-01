@@ -193,16 +193,18 @@ private struct ConnectedSitesSummary: View {
     var body: some View {
         let _ = env.comicSitesRevision
         let comics = ComicSites.all
-        let names = comics + booru.servers.map(\.displayName)
+        let videos = VideoStore.shared.sites
+        let names = comics + booru.servers.map(\.displayName) + videos.map(\.domain)
         let signedIn = comics.filter { site in SiteAccount.isSignedIn(host: SiteScope.$site.withValue(site) { MangaUrls.configuredHost }) }.count
             + booru.servers.filter { env.booruAccounts.identity($0) != nil }.count
+            + (VideoAccount.isSignedIn && VideoStore.shared.selectedSite != nil ? 1 : 0)
         if names.isEmpty {
             Label(L10n.text("Connect a website, then sign in to it here."), systemImage: "link").font(.caption).foregroundStyle(.secondary)
         } else {
             HStack(spacing: 8) {
                 HStack(spacing: -8) {
                     ForEach(Array(names.prefix(4).enumerated()), id: \.offset) { index, name in
-                        SiteMonogram(name: name, colors: index < comics.count ? [.orange, .pink] : [.pink, .purple], size: 26)
+                        SiteMonogram(name: name, colors: index < comics.count ? [.orange, .pink] : index < comics.count + booru.servers.count ? [.pink, .purple] : [.red, .orange], size: 26)
                             .overlay(Circle().strokeBorder(Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 2))
                     }
                 }
@@ -394,13 +396,14 @@ struct WebsiteImportView: View {
         let _ = env.comicSitesRevision
         let comics = ComicSites.all
         let servers = booru.servers
+        let videos = VideoStore.shared.sites
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 ImportPageHeader(symbol: "person.crop.circle.badge.checkmark", colors: [.orange, .pink],
                                  title: "Import from a Website",
                                  detail: "Sign in to a website you use, and the favorites of your account come into the app as folders.")
                 steps
-                if comics.isEmpty && servers.isEmpty {
+                if comics.isEmpty && servers.isEmpty && videos.isEmpty {
                     empty
                 } else {
                     if !comics.isEmpty {
@@ -416,6 +419,14 @@ struct WebsiteImportView: View {
                             ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
                                 if index > 0 { Divider().padding(.leading, 68) }
                                 BooruServerImportRow(server: server)
+                            }
+                        }
+                    }
+                    if !videos.isEmpty {
+                        group("Video Mode") {
+                            ForEach(Array(videos.enumerated()), id: \.element.id) { index, site in
+                                if index > 0 { Divider().padding(.leading, 68) }
+                                VideoSiteImportRow(site: site)
                             }
                         }
                     }
@@ -670,5 +681,54 @@ private struct BooruServerImportRow: View {
         }) { BooruSignInView(server: server) }
         .task(id: server.id) { await sync.discover(server) }
         .accessibilityIdentifier("websiteImport.server.\(server.id)")
+    }
+}
+
+/// A connected video website: signing in on its own page, then bringing its account's favorites in.
+/// The account belongs to the website being browsed, so signing in to another one chooses it.
+private struct VideoSiteImportRow: View {
+    let site: VideoSite
+    @State private var signingIn = false
+    @State private var signedIn = false
+    @State private var importing = false
+    @State private var message: String?
+    @State private var failed = false
+    private var store: VideoStore { .shared }
+    private var isChosen: Bool { store.selectedSite?.id == site.id }
+
+    var body: some View {
+        Group {
+            if !signedIn {
+                WebsiteImportRow(name: site.domain, colors: [.red, .orange], status: L10n.text("Not Signed In")) {
+                    RowActionButton(title: "Sign In") { store.select(site); signingIn = true }
+                        .accessibilityIdentifier("websiteImport.signIn")
+                }
+            } else {
+                WebsiteImportRow(name: site.domain, colors: [.red, .orange], status: message ?? L10n.text("Signed In"),
+                                 statusSymbol: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill",
+                                 statusColor: failed ? .orange : .green) {
+                    RowActionButton(title: "Import Favorites", busy: importing) {
+                        importing = true; message = nil; failed = false
+                        Task {
+                            do {
+                                let result = try await VideoAccountImport.run(folderName: L10n.text("video.account.favoritesFolder"))
+                                message = L10n.text("video.account.imported", String(result.videos), String(result.people))
+                            } catch {
+                                message = VideoText.message(error as? VideoError ?? .blocked).detail; failed = true
+                            }
+                            importing = false
+                        }
+                    }
+                    .accessibilityIdentifier("websiteImport.importFavorites")
+                }
+            }
+        }
+        .appSheet(isPresented: $signingIn) { VideoSignInView { } }
+        .onAppear { signedIn = isChosen && VideoAccount.isSignedIn }
+        .onReceive(NotificationCenter.default.publisher(for: VideoAccount.didChange).receive(on: RunLoop.main)) { _ in
+            signedIn = isChosen && VideoAccount.isSignedIn
+        }
+        .onChange(of: store.selectedSiteID) { signedIn = isChosen && VideoAccount.isSignedIn }
+        .accessibilityIdentifier("websiteImport.video.\(site.id)")
     }
 }
