@@ -23,6 +23,7 @@ enum SettingsCategory {
   addons('Add-ons', SystemColors.purple),
   start('Start & Safe Mode', SystemColors.green),
   privacy('Privacy & Security', SystemColors.blue),
+  network('Network', SystemColors.purple),
   help('Help & About', SystemColors.gray);
 
   const SettingsCategory(this.titleKey, this.tint);
@@ -43,6 +44,7 @@ enum SettingsCategory {
     SettingsCategory.addons => PuzzlePieceSymbol(size: size, color: CupertinoColors.white),
     SettingsCategory.start => Icon(CupertinoIcons.power, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.privacy => Icon(CupertinoIcons.hand_raised_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.network => Icon(CupertinoIcons.globe, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.help => Icon(CupertinoIcons.question, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
   };
 
@@ -52,7 +54,7 @@ enum SettingsCategory {
     [browsing, viewer, appearance, language],
     [library, taste],
     [importData],
-    [start, privacy],
+    [start, privacy, network],
     [help],
   ];
 }
@@ -131,7 +133,7 @@ class SettingsItem {
 abstract final class SettingsCatalog {
   static List<SettingsItem> items({required bool booru}) {
     const b = SettingsCategory.browsing, v = SettingsCategory.viewer, a = SettingsCategory.appearance, l = SettingsCategory.language;
-    const lib = SettingsCategory.library, s = SettingsCategory.start, p = SettingsCategory.privacy, h = SettingsCategory.help;
+    const lib = SettingsCategory.library, s = SettingsCategory.start, p = SettingsCategory.privacy, n = SettingsCategory.network, h = SettingsCategory.help;
     return [
       // Explore & Search
       if (AppPlatform.hasWebView) const SettingsItem('browse.embeddedBrowser', 'Use Embedded Browser', b),
@@ -212,8 +214,8 @@ abstract final class SettingsCatalog {
       // Privacy & Security
       const SettingsItem('privacy.incognito', 'Incognito Mode', p, keywords: 'private history'),
       const SettingsItem('privacy.capture', 'Hide During Screen Recording', p, keywords: 'screenshot mirror'),
-      const SettingsItem('privacy.bypass', 'Bypass Network Filtering', p, keywords: 'network block sni vpn https unicorn'),
-      const SettingsItem('privacy.dns', 'Encrypted DNS', p, keywords: 'network dns'),
+      const SettingsItem('network.bypass', 'Bypass Network Filtering', n, keywords: 'network block sni vpn https unicorn'),
+      const SettingsItem('network.dns', 'Encrypted DNS', n, keywords: 'network dns'),
       // Help & About
       const SettingsItem('help.onboarding', 'Replay Onboarding', h, keywords: 'tutorial'),
       const SettingsItem('help.privacyPolicy', 'Privacy Policy', h),
