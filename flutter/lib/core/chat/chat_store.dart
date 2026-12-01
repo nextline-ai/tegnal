@@ -347,6 +347,10 @@ class ChatStore extends ChangeNotifier {
   /// §11.2: what the app can do right now, sent with every chat request ([ChatSupports]). Set by the chatbot area.
   List<String> Function() supports = () => const [];
 
+  /// §13: makes a `censor` tool's change on this device; its result for the model and the record for the card. Set by the
+  /// chat area; without it the tool's result says it could not be made.
+  ({String result, ChatCensorRecord record})? Function(Object? input)? censor;
+
   static ChatStore? _shared;
 
   /// The app's store, made the first time the chatbots open: the real server and secure storage, or the debug fixture
@@ -800,7 +804,12 @@ class ChatStore extends ChangeNotifier {
     _changed();
   }
 
-  void _setResult(String result, {ChatExerciseOutcome? outcome, required String tool, required String message, required String thread}) {
+  /// §13: the card's Undo put the settings back; the tool's result says so to the model.
+  void undoCensor(String result, {required String tool, required String message, required String thread}) {
+    _setResult(result, tool: tool, message: message, thread: thread, undone: true);
+  }
+
+  void _setResult(String result, {ChatExerciseOutcome? outcome, bool undone = false, required String tool, required String message, required String thread}) {
     final messages = [...this.messages(thread)];
     final m = messages.indexWhere((value) => value.id == message);
     if (m < 0) return;
@@ -814,6 +823,7 @@ class ChatStore extends ChangeNotifier {
     }
     copy.tools[t].result = result.characters.take(ChatWireRequest.maximumResultText).toString();
     if (outcome != null) copy.tools[t].outcome = outcome;
+    if (undone) copy.tools[t].censor?.undone = true;
     messages[m] = copy;
     _setMessages(messages, thread);
   }
@@ -1134,6 +1144,13 @@ class ChatStore extends ChangeNotifier {
       } else if (!cancelled || answer.text.trim().isNotEmpty) {
         // What arrived before Stop stays, without its tools.
         if (cancelled) answer.tools = [];
+        // §13: a censor change is made once, as the answer is kept; its result is the settings after it.
+        for (final tool in answer.tools) {
+          if (tool.name != ChatCapability.censor.name) continue;
+          final made = censor?.call(tool.input);
+          tool.result = (made?.result ?? 'Not changed: this app could not read the change.').characters.take(ChatWireRequest.maximumResultText).toString();
+          tool.censor = made?.record;
+        }
         _setMessages([...messages(thread), answer], thread);
       }
     }

@@ -33,7 +33,7 @@ Future<void> openRecapStory(
     reverseTransitionDuration: const Duration(milliseconds: 300),
     pageBuilder: (context, animation, secondary) => RecapScope(
       artwork: artwork,
-      private: taste.booru.safeMode,
+      private: taste.booru.adultModesClosed,
       child: RecapStoryView(taste: taste, recap: recap, palette: palette),
     ),
     transitionsBuilder: (context, animation, secondary, child) => SlideTransition(

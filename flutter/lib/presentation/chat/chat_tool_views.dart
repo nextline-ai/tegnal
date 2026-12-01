@@ -1,3 +1,8 @@
+import '../design/system_colors.dart';
+import '../settings/settings_rows.dart';
+import '../booru/censor_settings_view.dart';
+import '../../core/censor/censor_settings.dart';
+import '../../core/censor/censor_models.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -65,6 +70,9 @@ class ChatToolView extends StatelessWidget {
         final videos = ChatVideos.parse(tool.input);
         if (videos == null) return const SizedBox.shrink();
         return ChatVideosStrip(videos: videos, chat: chat, booru: booru, tint: tint);
+      case 'censor':
+        if (ChatCensor.parse(tool.input) == null) return const SizedBox.shrink();
+        return ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint);
       case 'choices':
         final choices = ChatChoices.parse(tool.input);
         if (choices == null) return const SizedBox.shrink();
@@ -1462,4 +1470,154 @@ class _ChatImagesStripState extends State<ChatImagesStrip> {
       ],
     );
   }
+}
+
+
+// MARK: - censor (§13)
+
+/// What a `censor` tool changed (`ChatCensorCard`): Image Mode's censor as it is now, layer by layer, with Undo and the Censor
+/// settings. When it was asked to turn on before any model was downloaded, the card offers the download and turns it on after.
+class ChatCensorCard extends StatelessWidget {
+  const ChatCensorCard({super.key, required this.chat, required this.thread, required this.messageID, required this.tool, required this.tint});
+  final ChatStore chat;
+  final String thread;
+  final String messageID;
+  final ChatToolCall tool;
+  final Color tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = CensorState.shared, store = CensorModelStore.shared;
+    if (state == null || store == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: Listenable.merge([state, store]),
+      builder: (context, _) {
+        final record = tool.censor;
+        final settings = state.settings;
+        final layers = settings.layersFor(store.models.isEmpty ? [for (final layer in CensorSettings.defaultLayers) layer.modelID] : [for (final listing in store.models) listing.id]);
+        final label = TegnalColors.label.resolveFrom(context), secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+        final on = settings.enabled;
+        final green = SystemColors.green.resolveFrom(context);
+        return Container(
+          key: const Key('chat.censor.card'),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: TegnalColors.secondaryBackground.resolveFrom(context), borderRadius: BorderRadius.circular(14)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(CupertinoIcons.square_grid_2x2_fill, size: 17, color: tint),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      L10n.text(record?.undone == true ? 'chat.censor.undone' : record == null ? 'chat.censor.title' : 'chat.censor.changed'),
+                      style: TegnalType.style(15, weight: FontWeight.w600, color: label),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: ShapeDecoration(color: (on ? green : secondary).withValues(alpha: 0.18), shape: const StadiumBorder()),
+                    child: Text(L10n.text(on ? 'settings.value.on' : 'settings.value.off'), style: TegnalType.style(13, weight: FontWeight.w600, color: on ? green : secondary)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              for (final layer in layers)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      SettingsIconTile(icon: CensorLayerStyle.symbol(layer.modelID), tint: CensorLayerStyle.tint(layer.modelID).resolveFrom(context), size: 24),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              CensorLayerStyle.title(layer.modelID, store.models.where((listing) => listing.id == layer.modelID).firstOrNull),
+                              style: TegnalType.style(13, weight: FontWeight.w600, color: label),
+                            ),
+                            Text(
+                              CensorLayerStyle.summary(layer, store.models.where((listing) => listing.id == layer.modelID).firstOrNull?.classes ?? const []),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TegnalType.style(12, color: secondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (record?.needsModels == true && store.installed.isEmpty) ...[
+                Text(L10n.text('chat.censor.needsModels'), style: TegnalType.style(13, color: SystemColors.orange.resolveFrom(context))),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: CupertinoButton.filled(
+                    key: const Key('chat.censor.download'),
+                    color: tint,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    onPressed: store.isBusy ? null : () => store.download(const [], thenEnable: true),
+                    child: Text(L10n.text('chat.censor.download'), style: TegnalType.style(15, weight: FontWeight.w600, color: const Color(0xFFFFFFFF))),
+                  ),
+                ),
+                if (store.progressText((id) => CensorLayerStyle.title(id, null)) case final progress?)
+                  Padding(padding: const EdgeInsets.only(top: 4), child: Text(progress, style: TegnalType.style(12, color: secondary))),
+                if (store.failure case final failure?) Padding(padding: const EdgeInsets.only(top: 4), child: Text(failure, style: TegnalType.style(12, color: secondary))),
+                const SizedBox(height: 8),
+              ],
+              Row(
+                children: [
+                  if (record != null && !record.undone) ...[
+                    _CardButton(
+                      key: const Key('chat.censor.undo'),
+                      title: L10n.text('chat.censor.undo'),
+                      icon: CupertinoIcons.arrow_uturn_left,
+                      tint: tint,
+                      onPressed: () => chat.undoCensor(ChatCensorTool.undo(record), tool: tool.id, message: messageID, thread: thread),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  _CardButton(
+                    key: const Key('chat.censor.settings'),
+                    title: L10n.text('Censor'),
+                    icon: CupertinoIcons.slider_horizontal_3,
+                    tint: tint,
+                    onPressed: () => showAppSheet<void>(context, builder: (context, controller) => const CensorSettingsView(sheet: true)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CardButton extends StatelessWidget {
+  const _CardButton({super.key, required this.title, required this.icon, required this.tint, required this.onPressed});
+  final String title;
+  final IconData icon;
+  final Color tint;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => CupertinoButton(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    minimumSize: const Size(0, 30),
+    color: tint.withValues(alpha: 0.15),
+    borderRadius: BorderRadius.circular(15),
+    onPressed: onPressed,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: tint),
+        const SizedBox(width: 5),
+        Text(title, style: TegnalType.style(13, weight: FontWeight.w600, color: tint)),
+      ],
+    ),
+  );
 }
