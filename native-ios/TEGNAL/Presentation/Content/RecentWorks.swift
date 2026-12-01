@@ -65,12 +65,13 @@ extension RecentWork {
     @ObservationIgnored var websiteCover: (Int64) async -> UIImage? = ReadingQueue.coverFromWebsite
     @ObservationIgnored private var recovering = Set<Int64>()
 
-    init(defaults: UserDefaults, covers: URL? = nil, legacyCovers: URL? = nil) {
+    /// Covers are a cache here: iOS may clear them when space runs low, and a card whose cover went
+    /// fetches it again from the website.
+    init(defaults: UserDefaults, covers: URL? = nil) {
         self.defaults = defaults
         limit = RecentLimit.stored(Self.limitKey, in: defaults)
         showsInSaved = defaults.bool(forKey: Self.savedFolderKey)
-        self.covers = covers ?? KeptCovers.folder("RecentWorks")
-        KeptCovers.adopt(legacyCovers ?? (covers == nil ? KeptCovers.legacyFolder("RecentWorks") : nil), into: self.covers)
+        self.covers = covers ?? KeptCovers.legacyFolder("RecentWorks")
         entries = RecentWork.stored(in: defaults)
         trim()
     }
@@ -145,7 +146,7 @@ extension RecentWork {
         let format = UIGraphicsImageRendererFormat(); format.scale = 1
         let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
         guard let data = small.jpegData(compressionQuality: 0.8) else { return }
-        KeptCovers.prepare(covers)
+        try? FileManager.default.createDirectory(at: covers, withIntermediateDirectories: true)
         try? data.write(to: coverURL(id), options: .atomic)
     }
     private func coverURL(_ id: Int64) -> URL { covers.appendingPathComponent("\(id).jpg") }

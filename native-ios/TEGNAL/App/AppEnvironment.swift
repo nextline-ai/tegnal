@@ -743,6 +743,12 @@ public final class AppEnvironment: @unchecked Sendable {
         }
         #endif
         AddonRuntime.shared.reload(booru)
+        // A saved image keeps its thumbnail for good; the cache asks the library which are saved.
+        let savedBooru = booru
+        Task(priority: .utility) {
+            await BooruThumbnailCache.shared.setSaved { server, post in savedBooru.favoriteIDs.contains("\(server):\(post)") }
+            BooruThumbnailCache.shared.pruneKept(saved: savedBooru.favoriteIDs)
+        }
         let discoveredSwitch = browserPreferences.object(forKey: "mode_switch.discovered") as? Bool
             ?? browserPreferences.bool(forKey: "onboarding_completed")
         self.modeSwitchHintPending = !discoveredSwitch

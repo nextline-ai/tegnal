@@ -149,6 +149,7 @@ struct VideoRootView: View {
                     guard await store.holds(item) else { return nil }
                     return try? await source.detail(key: item.key).item.thumbnailURL
                 }
+                await VideoThumbnailCache.shared.setHolds { item in await store.holds(item) }
             }
         }
         .onChange(of: router.wantsExplore) { _, wants in
