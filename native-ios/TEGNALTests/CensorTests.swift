@@ -8,27 +8,47 @@ import ImageIO
 final class CensorTests: XCTestCase {
     // MARK: - Settings
 
-    func testSettingsDefaultOffWithEveryPartOnAndClampRanges() {
+    func testSettingsStartOffWithTheThreeDefaultLayersAndEveryPartOn() {
         let suite = "censor-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        var settings = CensorSettings.load(defaults)
+        let settings = CensorSettings.load(defaults)
         XCTAssertFalse(settings.enabled)
-        XCTAssertEqual(settings.effect, .mosaic)
-        XCTAssertEqual(settings.shape, .box)
-        XCTAssertEqual(settings.disabledParts, [], "every part is on by default")
-        XCTAssertEqual(settings.excludedClassNames, [])
+        XCTAssertEqual(settings.layers.map(\.modelID), ["deepghs-eye-v1-n", "booru-yolo-aa22", "deepghs-censor-v1-n"])
+        XCTAssertEqual(settings.layers.map(\.effect), [.black, .mosaic, .mosaic])
+        XCTAssertEqual(settings.layers.map(\.shape), [.box, .box, .circle])
+        XCTAssertTrue(settings.layers.allSatisfy { $0.enabled && $0.mode == .cover && $0.disabledParts.isEmpty })
+    }
 
-        defaults.set(1.0, forKey: CensorSettings.strengthKey)
-        defaults.set(-3.0, forKey: CensorSettings.marginKey)
-        let nipples = try! XCTUnwrap(CensorPart.catalog.first { $0.id == "nipples" })
-        let face = try! XCTUnwrap(CensorPart.catalog.first { $0.id == "femaleFace" })
-        defaults.set(false, forKey: CensorSettings.partKey(nipples))
-        defaults.set(false, forKey: CensorSettings.partKey(face))
-        settings = CensorSettings.load(defaults)
-        XCTAssertEqual(settings.strength, CensorSettings.strengthRange.upperBound)
-        XCTAssertEqual(settings.margin, 0)
-        XCTAssertEqual(settings.excludedClassNames, ["nipples", "nipple", "nipple_f", "female face"])
+    func testLayersSaveAndClampWhatTheyRead() throws {
+        let suite = "censor-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var settings = CensorSettings()
+        var body = settings.layer("booru-yolo-aa22")
+        body.mode = .keep; body.effect = .blur; body.disabledParts = ["head"]
+        settings.update(body)
+        settings.layers.reverse()
+        settings.enabled = true
+        settings.save(defaults)
+        let read = CensorSettings.load(defaults)
+        XCTAssertEqual(read, settings)
+        XCTAssertEqual(read.layer("booru-yolo-aa22").excludedClassNames, ["head"])
+        // Out-of-range values and missing keys from another build are brought back into range.
+        defaults.set(Data(#"[{"modelID":"x","strength":9,"margin":-1}]"#.utf8), forKey: CensorSettings.layersKey)
+        let odd = CensorSettings.load(defaults).layers[0]
+        XCTAssertEqual(odd.strength, CensorSettings.strengthRange.upperBound)
+        XCTAssertEqual(odd.margin, 0)
+        XCTAssertTrue(odd.enabled)
+    }
+
+    func testModelsWithoutASavedLayerTakeTheirDefaultPlace() {
+        var settings = CensorSettings()
+        settings.layers = [CensorLayer(modelID: "deepghs-censor-v1-n"), CensorLayer(modelID: "deepghs-eye-v1-n")]
+        // The user put exposed parts above eyes; the body layer slots in by its default rank, a new model goes last.
+        XCTAssertEqual(settings.layers(for: ["deepghs-eye-v1-n", "booru-yolo-aa22", "deepghs-censor-v1-n", "someone-new"]).map(\.modelID),
+                       ["booru-yolo-aa22", "deepghs-censor-v1-n", "deepghs-eye-v1-n", "someone-new"])
+        XCTAssertEqual(settings.layers(for: ["deepghs-eye-v1-n"]).map(\.modelID), ["deepghs-eye-v1-n"])
     }
 
     func testCatalogNamesEveryClassOfTheOfferedModelsOnce() {
@@ -46,22 +66,23 @@ final class CensorTests: XCTestCase {
     }
 
     func testSignatureFollowsEveryChoiceThatChangesThePicture() {
-        let base = CensorSettings()
-        var other = base; other.effect = .blur
-        XCTAssertNotEqual(base.signature, other.signature)
-        other = base; other.shape = .outline
-        XCTAssertNotEqual(base.signature, other.signature)
-        other = base; other.margin = 0.2
-        XCTAssertNotEqual(base.signature, other.signature)
-        other = base; other.disabledParts = ["anus"]
-        XCTAssertNotEqual(base.signature, other.signature)
+        let base = CensorLayer(modelID: "m")
+        for change in [{ (l: inout CensorLayer) in l.effect = .blur }, { $0.shape = .circle }, { $0.margin = 0.2 },
+                       { $0.disabledParts = ["anus"] }, { $0.mode = .keep }, { $0.enabled = false }] {
+            var other = base; change(&other)
+            XCTAssertNotEqual(base.signature, other.signature)
+        }
         // A black bar has no strength.
         var black = base; black.effect = .black
         var blackStronger = black; blackStronger.strength = 0.1
         XCTAssertEqual(black.signature, blackStronger.signature)
-        // Turning Censor on is not part of the picture.
-        other = base; other.enabled = true
-        XCTAssertEqual(base.signature, other.signature)
+        // Order is part of the picture; turning Censor on is not.
+        var settings = CensorSettings(), other = settings
+        other.layers.reverse()
+        XCTAssertNotEqual(settings.signature, other.signature)
+        other = settings; other.enabled = true
+        XCTAssertEqual(settings.signature, other.signature)
+        settings.enabled = true
     }
 
     // MARK: - Letterbox and decoding
@@ -165,8 +186,8 @@ final class CensorTests: XCTestCase {
         let original = image(width: 400, height: 200, gray: 1)
         let found = [CensorDetection(className: "penis", score: 0.9, box: CGRect(x: 40, y: 20, width: 100, height: 60))]
         let mask = try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 400, height: 200), shape: .box, margin: 0))
-        var settings = CensorSettings(); settings.effect = .black
-        let covered = try XCTUnwrap(CensorRenderer.cover(original, mask: mask, settings: settings))
+        let layer = CensorLayer(modelID: "m", effect: .black)
+        let covered = try XCTUnwrap(CensorRenderer.cover(original, mask: mask, layer: layer))
         XCTAssertEqual(covered.width, 400); XCTAssertEqual(covered.height, 200)
         XCTAssertEqual(red(covered, x: 90, y: 50), 0, "inside the box")
         XCTAssertEqual(red(covered, x: 300, y: 150), 255, "far outside")
@@ -176,9 +197,9 @@ final class CensorTests: XCTestCase {
     func testMarginWidensTheCover() throws {
         let original = image(width: 400, height: 400, gray: 1)
         let found = [CensorDetection(className: "anus", score: 0.9, box: CGRect(x: 100, y: 100, width: 100, height: 100))]
-        var settings = CensorSettings(); settings.effect = .black
-        let tight = try XCTUnwrap(CensorRenderer.cover(original, mask: try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 400, height: 400), shape: .box, margin: 0)), settings: settings))
-        let wide = try XCTUnwrap(CensorRenderer.cover(original, mask: try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 400, height: 400), shape: .box, margin: 0.03)), settings: settings))
+        let layer = CensorLayer(modelID: "m", effect: .black)
+        let tight = try XCTUnwrap(CensorRenderer.cover(original, mask: try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 400, height: 400), shape: .box, margin: 0)), layer: layer))
+        let wide = try XCTUnwrap(CensorRenderer.cover(original, mask: try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 400, height: 400), shape: .box, margin: 0.03)), layer: layer))
         XCTAssertEqual(red(tight, x: 205, y: 150), 255)
         XCTAssertEqual(red(wide, x: 205, y: 150), 0)
     }
@@ -186,9 +207,9 @@ final class CensorTests: XCTestCase {
     func testWholeImageCoversEverythingOnceAnythingIsFound() throws {
         let original = image(width: 300, height: 200, gray: 1)
         let found = [CensorDetection(className: "head", score: 0.5, box: CGRect(x: 10, y: 10, width: 20, height: 20))]
-        var settings = CensorSettings(); settings.effect = .black; settings.shape = .whole
+        let layer = CensorLayer(modelID: "m", effect: .black, shape: .whole)
         let mask = try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 300, height: 200), shape: .whole, margin: 0))
-        let covered = try XCTUnwrap(CensorRenderer.cover(original, mask: mask, settings: settings))
+        let covered = try XCTUnwrap(CensorRenderer.cover(original, mask: mask, layer: layer))
         XCTAssertEqual(red(covered, x: 290, y: 190), 0)
         XCTAssertEqual(red(covered, x: 150, y: 100), 0)
     }
@@ -199,13 +220,51 @@ final class CensorTests: XCTestCase {
         var outline = [UInt8](repeating: 0, count: 16); outline[0] = 255
         let found = [CensorDetection(className: "anus", score: 0.9, box: CGRect(x: 0, y: 0, width: 400, height: 400),
                                      mask: outline, maskSize: 4, maskRect: CGRect(x: 0, y: 0, width: 400, height: 400))]
-        var settings = CensorSettings(); settings.effect = .black
+        let layer = CensorLayer(modelID: "m", effect: .black)
         let mask = try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 400, height: 400), shape: .outline, margin: 0))
-        let covered = try XCTUnwrap(CensorRenderer.cover(original, mask: mask, settings: settings))
+        let covered = try XCTUnwrap(CensorRenderer.cover(original, mask: mask, layer: layer))
         XCTAssertEqual(red(covered, x: 40, y: 40), 0, "the outlined cell")
         XCTAssertEqual(red(covered, x: 300, y: 300), 255, "inside the box but outside the outline")
         let boxed = try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 400, height: 400), shape: .box, margin: 0))
-        XCTAssertEqual(red(try XCTUnwrap(CensorRenderer.cover(original, mask: boxed, settings: settings)), x: 300, y: 300), 0, "Box ignores the outline")
+        XCTAssertEqual(red(try XCTUnwrap(CensorRenderer.cover(original, mask: boxed, layer: layer)), x: 300, y: 300), 0, "Box ignores the outline")
+    }
+
+    func testCircleCoversTheBoxCentreButNotItsCorners() throws {
+        let original = image(width: 400, height: 400, gray: 1)
+        let found = [CensorDetection(className: "pussy", score: 0.9, box: CGRect(x: 100, y: 100, width: 200, height: 200))]
+        let layer = CensorLayer(modelID: "m", effect: .black, shape: .circle, margin: 0)
+        let mask = try XCTUnwrap(CensorRenderer.mask(found, imageSize: CGSize(width: 400, height: 400), shape: .circle, margin: 0))
+        let covered = try XCTUnwrap(CensorRenderer.cover(original, mask: mask, layer: layer))
+        XCTAssertEqual(red(covered, x: 200, y: 200), 0, "centre")
+        XCTAssertEqual(red(covered, x: 110, y: 110), 255, "corner of the box, outside the oval")
+    }
+
+    func testKeepCoversEverythingButTheFindsAndAllOfItWithNone() throws {
+        let original = image(width: 400, height: 400, gray: 1)
+        let eyes = [CensorDetection(className: "eye", score: 0.9, box: CGRect(x: 100, y: 100, width: 50, height: 50))]
+        var layer = CensorLayer(modelID: "m", effect: .black, margin: 0); layer.mode = .keep
+        let kept = try XCTUnwrap(CensorRenderer.compose(original, layers: [(layer, eyes)]))
+        XCTAssertEqual(red(kept, x: 125, y: 125), 255, "the kept eye")
+        XCTAssertEqual(red(kept, x: 300, y: 300), 0, "everything else")
+        let none = try XCTUnwrap(CensorRenderer.compose(original, layers: [(layer, [])]))
+        XCTAssertEqual(red(none, x: 125, y: 125), 0, "nothing found: all covered")
+        // Whole Image means nothing when keeping; the layer keeps boxes.
+        layer.shape = .whole
+        XCTAssertEqual(layer.effectiveShape, .box)
+    }
+
+    func testHigherLayersAreDrawnOverLowerOnesAndOffLayersAreSkipped() throws {
+        let original = image(width: 400, height: 400, gray: 0.5)
+        let spot = [CensorDetection(className: "x", score: 0.9, box: CGRect(x: 100, y: 100, width: 100, height: 100))]
+        let top = CensorLayer(modelID: "top", effect: .black, margin: 0)
+        var bottom = CensorLayer(modelID: "bottom", effect: .mosaic, margin: 0); bottom.mode = .keep
+        // Bottom keeps the spot and mosaics the rest; top then blacks out the spot.
+        let drawn = try XCTUnwrap(CensorRenderer.compose(original, layers: [(top, spot), (bottom, spot)]))
+        XCTAssertEqual(red(drawn, x: 150, y: 150), 0)
+        var off = top; off.enabled = false
+        let onlyBottom = try XCTUnwrap(CensorRenderer.compose(original, layers: [(off, spot), (bottom, spot)]))
+        XCTAssertNotEqual(red(onlyBottom, x: 150, y: 150), 0)
+        XCTAssertNil(CensorRenderer.compose(original, layers: [(top, [])]), "nothing drawn")
     }
 
     func testNothingFoundGivesNoMask() {
@@ -246,7 +305,7 @@ final class CensorTests: XCTestCase {
         let path = "/Users/juhyungpark/Programming/tegnal/docs/censor/model/dist/v1/models/censor.json"
         try XCTSkipUnless(FileManager.default.fileExists(atPath: path), "The built list is not on this machine.")
         let catalog = try CensorCatalog.open(Data(contentsOf: URL(filePath: path)), key: AddonMarket.live.publicKey)
-        XCTAssertEqual(catalog.models.map(\.id), ["booru-yolo-aa22", "booru-yolo-pp15", "deepghs-censor-v1-s"])
+        XCTAssertEqual(catalog.models.map(\.id), CensorSettings.defaultLayers.map(\.modelID))
         XCTAssertTrue(catalog.models.allSatisfy { $0.files.count == 3 && $0.valid })
         // Every class of the published models has a named part.
         let named = Set(CensorPart.catalog.flatMap(\.classNames))

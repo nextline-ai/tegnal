@@ -36,6 +36,8 @@ struct CensorModelListing: Codable, Hashable, Identifiable, Sendable {
     let files: [CensorModelFile]
     /// This model's own score threshold; the app's recall-first default when absent.
     var threshold: Float? = nil
+    /// The model draws part outlines (segmentation), so Part Outline can follow them.
+    var masks: Bool? = nil
 
     var size: Int { files.reduce(0) { $0 + $1.size } }
     var valid: Bool {
@@ -189,24 +191,55 @@ final class CensorModelStore {
         }
     }
 
-    func download(_ listing: CensorModelListing) {
-        guard work == nil else { return }
-        let listing = available.first { $0.id == listing.id } ?? listing
-        phase = .downloading(listing.id, 0)
+    func download(_ listing: CensorModelListing) { download([listing]) }
+
+    /// Downloads these models one after another; a failure stops the rest.
+    func download(_ listings: [CensorModelListing]) {
+        guard work == nil, !listings.isEmpty else { return }
+        let listings = listings.map { listing in available.first { $0.id == listing.id } ?? listing }
+        phase = .downloading(listings[0].id, 0)
         work = Task {
             defer { work = nil }
-            let package = FileManager.default.temporaryDirectory.appending(path: "censor-\(UUID().uuidString).mlpackage", directoryHint: .isDirectory)
-            defer { try? FileManager.default.removeItem(at: package) }
             do {
-                try await Self.fetch(listing, into: package) { done in self.phase = .downloading(listing.id, done) }
-                phase = .installing(listing.id)
-                try await CensorModelFiles.install(package: package, listing: listing)
-                await CensorEngine.shared.reset()
-                installed = CensorModelFiles.installed()
+                for listing in listings { try await install(listing) }
                 phase = .idle
             } catch is CancellationError { phase = .idle }
             catch { phase = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
         }
+    }
+
+    /// Listed models not yet installed, and their total size.
+    var missing: [CensorModelListing] { available.filter { installedCopy(of: $0) == nil } }
+
+    var isBusy: Bool {
+        switch phase {
+        case .downloading, .installing, .loadingList: true
+        default: false
+        }
+    }
+
+    /// What is downloading right now, for rows that do not show the model itself.
+    var progressText: String? {
+        switch phase {
+        case .downloading(let id, let done):
+            let name = models.first { $0.id == id }.map { CensorLayerStyle.title($0.id, listing: $0) } ?? id
+            return L10n.text("Downloading %@… %@", name, done.formatted(.percent.precision(.fractionLength(0))))
+        case .installing(let id):
+            let name = models.first { $0.id == id }.map { CensorLayerStyle.title($0.id, listing: $0) } ?? id
+            return L10n.text("Preparing %@…", name)
+        default: return nil
+        }
+    }
+
+    private func install(_ listing: CensorModelListing) async throws {
+        phase = .downloading(listing.id, 0)
+        let package = FileManager.default.temporaryDirectory.appending(path: "censor-\(UUID().uuidString).mlpackage", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: package) }
+        try await Self.fetch(listing, into: package) { done in self.phase = .downloading(listing.id, done) }
+        phase = .installing(listing.id)
+        try await CensorModelFiles.install(package: package, listing: listing)
+        await CensorEngine.shared.reset()
+        installed = CensorModelFiles.installed()
     }
 
     func cancel() { work?.cancel() }
@@ -280,7 +313,7 @@ final class CensorModelStore {
         guard let path = UserDefaults.standard.string(forKey: "censorDebugModels"), !path.isEmpty else { return nil }
         struct Draft: Decodable {
             let id: String, version: Int, title: String, credit: String, source: String, license: String
-            let inputSize: Int, classes: [String], threshold: Float?
+            let inputSize: Int, classes: [String], threshold: Float?, masks: Bool?
         }
         let base = URL(filePath: path, directoryHint: .isDirectory)
         let order = (try? String(contentsOf: base.appending(path: "order.txt"), encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
@@ -298,7 +331,7 @@ final class CensorModelStore {
                 files.append(.init(name: name, path: url.path, size: values.fileSize ?? 0, sha256: digest))
             }
             return CensorModelListing(id: draft.id, version: draft.version, title: draft.title, credit: draft.credit, source: draft.source,
-                                      license: draft.license, inputSize: draft.inputSize, classes: draft.classes, files: files, threshold: draft.threshold)
+                                      license: draft.license, inputSize: draft.inputSize, classes: draft.classes, files: files, threshold: draft.threshold, masks: draft.masks)
         }
     }
     #endif
