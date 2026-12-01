@@ -182,6 +182,25 @@ class MemberBadgeCard extends StatelessWidget {
 }
 
 /// The badge as a Settings row, in the developer's section: the medallion, the tier and since when.
+/// Settings' top level: the member badge in a section of its own between Help & About and the
+/// developer, shown only to someone who has one.
+class MemberBadgeSection extends StatelessWidget {
+  const MemberBadgeSection({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    if (MemberBadge.shared.since == null || MemberBadge.shared.tier == null) return const SizedBox.shrink();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FormSection(rowColor: FormColors.listRow.resolveFrom(context), children: const [MemberBadgeRow()]),
+        const SizedBox(height: 28),
+      ],
+    );
+  }
+}
+
 class MemberBadgeRow extends StatelessWidget {
   const MemberBadgeRow({super.key, this.separatorInset = 56});
   final double separatorInset;

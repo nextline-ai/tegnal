@@ -46,6 +46,7 @@ import '../../core/content/recent_works.dart';
 import '../settings/recent_works_page.dart';
 import '../../core/support/app_platform.dart';
 import '../settings/privacy_security_view.dart';
+import '../lab/member_badge_view.dart' show MemberBadgeSection;
 import '../study/study_home_view.dart';
 import '../home/home_settings.dart';
 
@@ -180,6 +181,8 @@ class _BooruMoreViewState extends State<BooruMoreView> {
         _push((_) => AddonsView(booru: _booru.store, mode: AddonMode.images));
       case SettingsCategory.privacy:
         _push((_) => const PrivacySecurityView());
+      case SettingsCategory.network:
+        _push((_) => const NetworkSettingsView());
       default:
         _push((_) => BooruMoreView(dependencies: _deps, category: category, video: widget.video));
     }
@@ -217,7 +220,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                       open: _open,
                       addonsCount: AddonRuntime.shared.effects.enabledCount(AddonMode.images),
                       leading: [if (_deps.invitation != null) _deps.invitation!(context)],
-                      bottom: const [DeveloperSection()],
+                      bottom: const [MemberBadgeSection(), DeveloperSection()],
                       // The servers and the places they lead come first, as an account does in the system Settings app.
                       top: widget.video != null ? widget.video!(context) : [
                         SettingsLinkRow(
@@ -453,7 +456,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
           ],
         ),
       ],
-      SettingsCategory.viewer || SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.importData => const [],
+      SettingsCategory.viewer || SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData => const [],
     };
     return SettingsPage(title: category.title, children: children);
   }

@@ -31,6 +31,11 @@ void main() {
       reason: 'Add-ons sits with the website',
     );
     expect(SettingsCategory.groups.first.first, SettingsCategory.browsing, reason: 'what changes the most comes first');
+    final group = SettingsCategory.groups.firstWhere((group) => group.contains(SettingsCategory.privacy));
+    expect(group.indexOf(SettingsCategory.network), group.indexOf(SettingsCategory.privacy) + 1, reason: 'Network sits right under Privacy & Security');
+    final items = SettingsCatalog.items(booru: false);
+    expect(items.firstWhere((item) => item.id == 'network.bypass').category, SettingsCategory.network);
+    expect(items.firstWhere((item) => item.id == 'network.dns').category, SettingsCategory.network);
   });
 
   test('search matches titles, pages and keywords in the app language', () {

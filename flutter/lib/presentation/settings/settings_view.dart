@@ -28,7 +28,6 @@ import 'addons_view.dart';
 import 'comics_cache_settings_view.dart';
 import '../lab/creator_view.dart';
 import '../lab/member_badge_view.dart';
-import '../../core/lab/member_since.dart';
 import 'settings_home.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
@@ -152,6 +151,8 @@ class _SettingsViewState extends State<SettingsView> {
         _deps.openImportData?.call(context);
       case SettingsCategory.privacy:
         navigator.push(CupertinoPageRoute<void>(builder: (_) => const PrivacySecurityView()));
+      case SettingsCategory.network:
+        navigator.push(CupertinoPageRoute<void>(builder: (_) => const NetworkSettingsView()));
       default:
         navigator.push(
           CupertinoPageRoute<void>(
@@ -190,7 +191,7 @@ class _SettingsViewState extends State<SettingsView> {
                       open: _open,
                       addonsCount: AddonRuntime.shared.effects.enabledCount(AddonMode.comics),
                       leading: [if (_deps.invitation != null) _deps.invitation!(context)],
-                      bottom: const [DeveloperSection()],
+                      bottom: const [MemberBadgeSection(), DeveloperSection()],
                       top: [
                         // The website comes first, as an account does in the system Settings app.
                         if (_content.comicSites.isEmpty)
@@ -505,7 +506,7 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
       ],
-      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.importData => const [],
+      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData => const [],
     };
     if (category == SettingsCategory.viewer) {
       return ReaderSettingsView(preferences: ReaderPreferences.defaults, page: true);
@@ -862,8 +863,6 @@ class DeveloperSection extends StatelessWidget {
             ),
           ),
         ),
-        // Since when this person has used TEGNAL (the member badge), beside who makes it.
-        if (MemberBadge.shared.since != null) MemberBadgeRow(separatorInset: settingsIconInset),
         // "누가 만들었나요?": the page the courses show, about NextLine.
         FormRow(
           key: const Key('settings.creator'),

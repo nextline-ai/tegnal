@@ -712,10 +712,18 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
                 return Stack(
                   alignment: Alignment.center,
                   children: [
-                    // Plain translucent grey behind (system grey at 24 %); the glass is the lens in front.
-                    DecoratedBox(
-                      decoration: const ShapeDecoration(color: Color(0x3D8E8E93), shape: StadiumBorder()),
-                      child: SizedBox(width: capsule, height: 44),
+                    // A blurred grey at 50 % behind: the library scrolling under the bar shows through
+                    // softened, and in dark mode the capsule keeps about the shade it had. The glass
+                    // is the lens in front.
+                    ClipPath(
+                      clipper: const ShapeBorderClipper(shape: StadiumBorder()),
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(color: dark ? const Color(0x801F1F1F) : const Color(0x80E0E0E0)),
+                          child: SizedBox(width: capsule, height: 44),
+                        ),
+                      ),
                     ),
                     // The lens never moves: only the row slides under it, and it grows while held.
                     // It lies on the grey capsule, so it does not blur the screen behind: its colour
