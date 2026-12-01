@@ -36,7 +36,7 @@ actor VideoThumbnailCache {
             config.httpCookieStorage = nil
             config.timeoutIntervalForRequest = 20
             config.httpMaximumConnectionsPerHost = 6
-            let sessions = RoutedSessions(configuration: config, delegate: nil)
+            let sessions = RoutedSessions(configuration: config, delegate: nil, guarded: true)
             self.load = { url in
                 var request = URLRequest(url: url)
                 request.setValue(TubeParser.playbackHeaders["Referer"], forHTTPHeaderField: "Referer")

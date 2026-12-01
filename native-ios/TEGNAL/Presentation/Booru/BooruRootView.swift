@@ -56,6 +56,8 @@ struct BooruRootView: View {
             },
             settings: NavigationStack { BooruMoreView(source: source).appRootHeader("Settings") })
         .environment(\.isDisplayedAppModeActive, env.mode == .booru)
+        // Above the tab bar, while a website pauses picture downloads.
+        .overlay(alignment: .bottom) { SiteCooldownNotice().padding(.bottom, 96) }
         .onChange(of: store.servers.count) { old, new in
             if env.mode == .booru && old == 0 && new > 0 && (selectedTab == .folders || selectedTab == .works) { selectedTab = .works }
         }
