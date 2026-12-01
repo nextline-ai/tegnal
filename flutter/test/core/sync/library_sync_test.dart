@@ -7,6 +7,7 @@ import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/content/reading_queue.dart';
 import 'package:tegnal/core/content/recent_works.dart';
 import 'package:tegnal/core/storage/app_database.dart';
+import 'package:tegnal/core/storage/folder_arrangement.dart';
 import 'package:tegnal/core/storage/folder_palette.dart';
 import 'package:tegnal/core/storage/folder_rules.dart';
 import 'package:tegnal/core/study/study_store.dart';
@@ -149,6 +150,28 @@ void main() {
     exchange(a, b, la, lb);
     expect(b.manga.rule(identity), isNull);
     expect(b.booru.rule(scenery), isNull);
+  });
+
+  test("a folder's sort and grouping follow it to the other device, and leave with it", () {
+    final a = adapter(), b = adapter();
+    final la = LibrarySyncLedger(), lb = LibrarySyncLedger();
+    final folder = a.manga.createFolder(name: 'Series');
+    final identity = a.manga.identityOfFolder(folder.id!);
+    const chosen = FolderArrangement(sort: FolderSort.title, grouping: FolderGrouping.story);
+    a.manga.setArrangement(chosen, folder.id);
+    a.manga.setArrangement(const FolderArrangement(grouping: FolderGrouping.artist), null);
+    exchange(a, b, la, lb);
+    expect(b.manga.arrangement(b.manga.folderIDForIdentity(identity)), chosen);
+    expect(b.manga.arrangement(null), const FolderArrangement(grouping: FolderGrouping.artist));
+
+    b.manga.setArrangement(const FolderArrangement(), null);
+    exchange(a, b, la, lb);
+    expect(a.manga.arrangement(null), const FolderArrangement(), reason: 'back to the default removes the row on both');
+
+    a.manga.deleteFolder(folder.id!);
+    exchange(a, b, la, lb);
+    final left = b.manga.dbWriter.read((db) => db.value<int>("SELECT COUNT(*) FROM library_order WHERE key GLOB 'folder_view.*'"));
+    expect(left, 0);
   });
 
   test('edits to different smart folders merge instead of overwriting each other', () {

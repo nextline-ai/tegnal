@@ -121,4 +121,30 @@ void main() {
     store.enterSafeMode();
     expect(store.servers.where((server) => server.isSafebooru).length, 1, reason: 'An existing Safebooru is reused');
   });
+
+  test('a missing cover comes back from the website once a launch', () async {
+    final red = Uint8List.fromList([7, 7, 7]);
+    final recents = RecentWorks(MemoryPreferences(), covers: covers);
+    recents.opened(work(5), cover: Future.value(red));
+    recents.opened(work(6));
+    await Future<void>.delayed(Duration.zero);
+    expect(recents.hasCover(5), isTrue);
+    var asked = 0;
+    recents.websiteCover = (id) async {
+      asked++;
+      return red;
+    };
+    var notified = 0;
+    recents.addListener(() => notified++);
+    await recents.recoverCover(6);
+    await recents.recoverCover(6);
+    await recents.recoverCover(5);
+    await recents.recoverCover(9);
+    expect(recents.hasCover(6), isTrue);
+    expect(recents.cover(6), red);
+    expect(asked, 1, reason: 'Asked once, and never for a cover that is there or a work not in the list');
+    expect(recents.coverRevision, 1);
+    expect(notified, 1, reason: 'The card showing it redraws');
+    expect(File('${covers.path}/6.jpg').existsSync(), isTrue, reason: 'Covers stay in the cache folder');
+  });
 }
