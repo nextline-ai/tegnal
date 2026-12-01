@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -310,7 +311,8 @@ class SiteRefusing implements Exception {
 /// `SiteCooldown`: websites asked for pictures too fast, or refusing them for a while. Scrolling
 /// through a long library asks one website for hundreds of pictures; a website behind a bot shield
 /// answers that with "too many requests" or a block page, and asking on regardless only lengthens
-/// the block. Requests to a website start at most [perSecond] a second, and once it refuses, none
+/// the block. Requests to a website start at most [perSecond] a second on average, with a burst of
+/// [burst] at once so a screen of thumbnails comes in together, and once it refuses, none
 /// are sent until it said to come back, or for 15 seconds, then a minute, then five; listeners are
 /// told on a refusal and again when the pause ends, so a picture that failed meanwhile is asked
 /// again.
@@ -319,14 +321,19 @@ class SiteCooldown extends ChangeNotifier {
 
   static final shared = SiteCooldown();
   static const steps = [Duration(seconds: 15), Duration(seconds: 60), Duration(seconds: 300)];
-  static const perSecond = 8;
+  /// A screen of thumbnails is two or three dozen pictures: they start together, and scrolling on
+  /// keeps a steady 16 a second. Eight a second without a burst made a fast scroll stall for
+  /// seconds at a time, each new screen waiting behind the one before.
+  static const perSecond = 16.0;
+  static const burst = 32.0;
   static const longest = Duration(minutes: 30);
 
   final DateTime Function() _now;
   final bool notifies;
   final _until = <String, DateTime>{};
   final _strikes = <String, int>{};
-  final _nextStart = <String, DateTime>{};
+  /// Each website's starts in hand (a token bucket), and when it was last filled.
+  final _tokens = <String, ({double count, DateTime at})>{};
 
   /// The website a host belongs to: a refusal pauses all of its addresses.
   static String? site(String? host) => host == null || host.isEmpty ? null : SiteClearance.domain(host);
@@ -356,11 +363,11 @@ class SiteCooldown extends ChangeNotifier {
     final site = SiteCooldown.site(host);
     if (site == null) return;
     final now = _now();
-    final next = _nextStart[site];
-    final start = next != null && next.isAfter(now) ? next : now;
-    _nextStart[site] = start.add(const Duration(microseconds: 1000000 ~/ perSecond));
-    final wait = start.difference(now);
-    if (wait > Duration.zero) await Future<void>.delayed(wait);
+    final bucket = _tokens[site];
+    final held = bucket == null ? burst : math.min(burst, bucket.count + now.difference(bucket.at).inMicroseconds / 1e6 * perSecond);
+    _tokens[site] = (count: held - 1, at: now);
+    if (held >= 1) return;
+    await Future<void>.delayed(Duration(microseconds: ((1 - held) / perSecond * 1e6).round()));
   }
 
   void answered(String? host) {
@@ -396,7 +403,7 @@ class SiteCooldown extends ChangeNotifier {
   void clear(String site) {
     _until.remove(site);
     _strikes.remove(site);
-    _nextStart.remove(site);
+    _tokens.remove(site);
     FilteredNetworkFetcher.routed?.forgetSite(site);
     if (notifies) notifyListeners();
   }
@@ -406,7 +413,7 @@ class SiteCooldown extends ChangeNotifier {
     final had = _until.isNotEmpty;
     _until.clear();
     _strikes.clear();
-    _nextStart.clear();
+    _tokens.clear();
     if (notifies && had) notifyListeners();
   }
 

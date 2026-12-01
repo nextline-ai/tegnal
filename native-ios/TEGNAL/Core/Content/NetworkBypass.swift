@@ -181,14 +181,19 @@ final class RoutedSessions: @unchecked Sendable {
 /// Websites asked for pictures too fast, or refusing them for a while. Scrolling through a long
 /// library asks one website for hundreds of pictures; a website behind a bot shield answers that
 /// with "too many requests" or a block page, and asking on regardless only lengthens the block.
-/// Requests to a website start at most `perSecond` a second, and once it refuses, none are sent
+/// Requests to a website start at most `perSecond` a second on average, with a burst of `burst` at
+/// once so a screen of thumbnails comes in together, and once it refuses, none are sent
 /// until it said to come back, or for 15 seconds, then a minute, then five; a picture that failed
 /// meanwhile is asked again when the pause ends (`changed` is posted then).
 final class SiteCooldown: @unchecked Sendable {
     static let shared = SiteCooldown()
     static let changed = Notification.Name("siteCooldownChanged")
     static let steps: [TimeInterval] = [15, 60, 300]
-    static let perSecond: Double = 8
+    /// A screen of thumbnails is two or three dozen pictures: they start together, and scrolling on
+    /// keeps a steady 16 a second. Eight a second without a burst made a fast scroll stall for
+    /// seconds at a time, each new screen waiting behind the one before.
+    static let perSecond: Double = 16
+    static let burst: Double = 32
 
     struct Refusing: LocalizedError {
         let host: String
@@ -199,7 +204,8 @@ final class SiteCooldown: @unchecked Sendable {
     private let lock = NSLock()
     private var until: [String: Date] = [:]
     private var strikes: [String: Int] = [:]
-    private var nextStart: [String: Date] = [:]
+    /// Each website's starts in hand (a token bucket), and when it was last filled.
+    private var tokens: [String: (count: Double, at: Date)] = [:]
     private let now: () -> Date
     private let notifies: Bool
 
@@ -226,15 +232,21 @@ final class SiteCooldown: @unchecked Sendable {
         lock.withLock { until.filter { $0.value > now() }.map { ($0.key, $0.value) }.sorted { $0.site < $1.site } }
     }
 
-    /// Waits for this request's turn to start.
+    /// Waits for this request's turn to start. A request cancelled while it waits (its cell scrolled
+    /// away) hands its turn back, so the pictures on screen never queue behind ones no longer wanted.
     func pace(_ host: String?) async throws {
         guard let site = Self.site(host) else { return }
         let wait: TimeInterval = lock.withLock {
-            let current = now(), start = max(current, nextStart[site] ?? current)
-            nextStart[site] = start.addingTimeInterval(1 / Self.perSecond)
-            return start.timeIntervalSince(current)
+            let current = now()
+            let held = tokens[site].map { min(Self.burst, $0.count + current.timeIntervalSince($0.at) * Self.perSecond) } ?? Self.burst
+            tokens[site] = (held - 1, current)
+            return held >= 1 ? 0 : (1 - held) / Self.perSecond
         }
-        if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+        guard wait > 0 else { return }
+        do { try await Task.sleep(for: .seconds(wait)) } catch {
+            lock.withLock { if let bucket = tokens[site] { tokens[site] = (min(Self.burst, bucket.count + 1), bucket.at) } }
+            throw error
+        }
     }
 
     func answered(_ host: String?) {
@@ -268,7 +280,7 @@ final class SiteCooldown: @unchecked Sendable {
 
     /// Asked to try again now: the pause ends and the website takes its usual route again.
     func clear(_ site: String) {
-        lock.withLock { until[site] = nil; strikes[site] = nil; nextStart[site] = nil }
+        lock.withLock { until[site] = nil; strikes[site] = nil; tokens[site] = nil }
         FilteredHosts.forget(site)
         if notifies { NotificationCenter.default.post(name: Self.changed, object: site) }
     }
@@ -277,7 +289,7 @@ final class SiteCooldown: @unchecked Sendable {
     func clearAll() {
         let sites: [String] = lock.withLock {
             let sites = Array(until.keys)
-            until = [:]; strikes = [:]; nextStart = [:]
+            until = [:]; strikes = [:]; tokens = [:]
             return sites
         }
         if notifies { for site in sites { NotificationCenter.default.post(name: Self.changed, object: site) } }

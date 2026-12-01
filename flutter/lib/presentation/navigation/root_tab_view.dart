@@ -301,6 +301,21 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
         final left = dragX == null ? slot * math.max(0, active) : (dragX - slot / 2).clamp(0.0, constraints.maxWidth - slot);
         // On its side the selection sits a little inside its tab, as on iOS.
         final inset = compact ? 2.0 : 0.0;
+        final tabs = Row(
+          children: [
+            for (final (index, item) in items.indexed)
+              Expanded(
+                child: _TabButton(
+                  title: item.title,
+                  selected: state.tab == item.tab,
+                  color: index == active ? tint : label,
+                  compact: compact,
+                  onTap: () => state.tab = item.tab,
+                  icon: Icon(item.icon, size: compact ? _TabButton.compactIconSize : 27, color: index == active ? tint : label),
+                ),
+              ),
+          ],
+        );
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onHorizontalDragStart: (details) => _slide(details.localPosition.dx, slot, items.length),
@@ -329,21 +344,9 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
                     ),
                   ),
                 ),
-              Row(
-                children: [
-                  for (final (index, item) in items.indexed)
-                    Expanded(
-                      child: _TabButton(
-                        title: item.title,
-                        selected: state.tab == item.tab,
-                        color: index == active ? tint : label,
-                        compact: compact,
-                        onTap: () => state.tab = item.tab,
-                        icon: Icon(item.icon, size: compact ? _TabButton.compactIconSize : 27, color: index == active ? tint : label),
-                      ),
-                    ),
-                ],
-              ),
+              // On its side the row fills the capsule's height, so each symbol and title sit on its middle
+              // line; unpositioned, the row kept only its own height at the top of the stack.
+              if (compact) Positioned.fill(child: tabs) else tabs,
             ],
           ),
         );
