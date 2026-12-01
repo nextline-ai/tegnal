@@ -89,6 +89,7 @@ enum VideoStyle {
 struct VideoThumbnail: View {
     let item: VideoItem
     @State private var image: UIImage?
+    @State private var retry = 0
 
     var body: some View {
         Color(uiColor: .secondarySystemFill)
@@ -100,10 +101,14 @@ struct VideoThumbnail: View {
                 }
             }
             .clipped()
-            .task(id: item.id) {
+            .task(id: "\(item.id):\(retry)") {
                 if let cached = VideoThumbnailCache.shared.cached(item) { image = cached; return }
                 let loaded = await VideoThumbnailCache.shared.image(for: item)
                 withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+            }
+            // A website that paused pictures answers again: a missing one is asked for once more.
+            .onReceive(NotificationCenter.default.publisher(for: SiteCooldown.changed)) { _ in
+                if image == nil, let host = item.thumbnailURL?.host, SiteCooldown.shared.cooling(host) == nil { retry += 1 }
             }
             .accessibilityHidden(true)
     }

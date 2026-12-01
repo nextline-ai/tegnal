@@ -41,7 +41,7 @@ actor BooruThumbnailCache {
     private let session: RoutedSessions = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
-        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true))
+        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), guarded: true)
     }()
     func clear() {
         generation = UUID(); inFlight.values.forEach { $0.task.cancel() }; inFlight = [:]
@@ -294,6 +294,10 @@ struct BooruThumbnail: View {
                 else { ProgressView() }
             }
         }.allowsHitTesting(false).onReceive(NotificationCenter.default.publisher(for: .booruClientValidated)) { if $0.object as? String == server.id { retry += 1 } }
+        // A website that paused this picture's download answers again: a failed cell asks once more.
+        .onReceive(NotificationCenter.default.publisher(for: SiteCooldown.changed)) { _ in
+            if failed, let host = (post.previewURL ?? post.sampleURL)?.host, SiteCooldown.shared.cooling(host) == nil { retry += 1 }
+        }
         .task(id: "\(post.id):\(post.previewURL?.absoluteString ?? post.sampleURL?.absoluteString ?? ""):\(retry)") {
             if image == nil { failed = false }
             #if DEBUG
@@ -1053,7 +1057,7 @@ actor BooruViewerImageCache {
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = 25
         config.timeoutIntervalForResource = 60
-        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true))
+        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), guarded: true)
     }()
     init(directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("BooruViewerImages"),
          capacity: Int = 512 * 1024 * 1024, loadData: (@Sendable (URL, BooruServer) async throws -> Data)? = nil) {
