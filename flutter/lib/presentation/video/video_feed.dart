@@ -200,7 +200,12 @@ class VideoPreviewer extends ChangeNotifier {
       await next.initialize();
       await next.setVolume(0);
       await next.setLooping(true);
-      if (controller != next || _target != item.id) return;
+      if (controller != next || _target != item.id) {
+        // Stopped or replaced while it was starting (the full player opened, the list moved): it is let go here, or
+        // it stayed loaded, holding a hardware decoder and the network, beside the video being watched.
+        if (controller != next) unawaited(next.dispose());
+        return;
+      }
       await next.play();
       // The picture gives way to the clip only once the clip has a frame to show.
       playing = item.id;

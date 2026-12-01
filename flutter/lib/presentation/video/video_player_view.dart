@@ -103,9 +103,9 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
   /// 0 is the full player, 1 the bar; a pull moves between them under the finger.
   late final _shape = AnimationController(vsync: this, duration: const Duration(milliseconds: 380), value: 1);
 
-  // On a phone the screen stays upright while the full player is open, and turning the phone turns only the picture: it
-  // swings from its place in the sheet to the whole screen, as the rest of the player stays where it is. Turning the whole
-  // screen squeezed every element of the sheet into the new shape and snapped at the end.
+  // On a phone the screen stays upright while the full player is open, and turning the phone turns only the picture, at
+  // once and without motion: from its place in the sheet straight to the whole screen. Turning the whole screen squeezed
+  // every element of the sheet into the new shape, and an animated turn read as a stutter.
   static const _deviceTurn = EventChannel('work.nextline.tegnal/deviceTurn');
 
   /// 0 the picture in the sheet, 1 the picture turned across the whole screen.
@@ -157,7 +157,7 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
         _settle(0);
       } else {
         if (_immersed) _leaveImmersion();
-        if (_pictureTurned) _turnPicture(false, animated: false);
+        if (_pictureTurned) _turnPicture(false);
         _settle(1);
       }
     }
@@ -190,7 +190,6 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
   }
 
   void _tilted(dynamic degrees) {
-
     if (!mounted || _playback.stage != VideoStage.full || _playback.detail?.isVertical == true) return;
     switch (degrees) {
       case 0:
@@ -203,23 +202,17 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     }
   }
 
-  /// Turns the picture across the whole screen (hiding the system bars) or back into the sheet.
-  void _turnPicture(bool on, {double? angle, bool animated = true}) {
-    final still = !animated || MediaQuery.disableAnimationsOf(context);
-    if (angle != null && angle != _angleTo) {
-      final current = _angleFrom + (_angleTo - _angleFrom) * Curves.easeInOutCubic.transform(_spin.value);
-      _angleFrom = _pictureTurned ? current : angle;
+  /// Turns the picture across the whole screen (hiding the system bars) or back into the sheet, at once.
+  void _turnPicture(bool on, {double? angle}) {
+    if (angle != null) {
+      _angleFrom = angle;
       _angleTo = angle;
-      still || !_pictureTurned ? _spin.value = 1 : _spin.forward(from: 0);
+      _spin.value = 1;
     }
     if (on != _pictureTurned) {
       _pictureTurned = on;
       SystemChrome.setEnabledSystemUIMode(on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
-      if (still) {
-        _turn.value = on ? 1 : 0;
-      } else {
-        _turn.animateTo(on ? 1 : 0, curve: Curves.linear);
-      }
+      _turn.value = on ? 1 : 0;
     }
     setState(() {});
   }

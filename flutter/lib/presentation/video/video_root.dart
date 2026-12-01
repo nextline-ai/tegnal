@@ -121,7 +121,10 @@ class VideoRootPages {
     _syncPreviews();
   }
 
-  void _syncPreviews() => VideoPreviewer.shared.suspended = !_active || !_foreground || _playback.stage == VideoStage.full;
+  // Lists stop previewing while a video plays, in the full player or the small one, so the clips never take the network
+  // or a decoder from it.
+  void _syncPreviews() => VideoPreviewer.shared.suspended =
+      !_active || !_foreground || _playback.stage == VideoStage.full || (_playback.stage == VideoStage.mini && _playback.isPlaying);
 
   void _showQueue() {
     final context = VideoRouter.shared.explore.currentContext ?? VideoRouter.shared.library.currentContext;
