@@ -98,6 +98,9 @@ void main() {
       final folder = tester.getRect(find.byType(Icon).first);
       expect(saved.left, greaterThan(folder.right));
       expect((saved.center.dy - folder.center.dy).abs(), lessThan(1.5));
+      // Both on the capsule's middle line, not at its top.
+      expect((saved.center.dy - capsule.center.dy).abs(), lessThan(1.5));
+      expect((folder.center.dy - capsule.center.dy).abs(), lessThan(1.5));
     });
   }
 
