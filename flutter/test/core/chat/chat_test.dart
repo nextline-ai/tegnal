@@ -1245,6 +1245,7 @@ void main() {
       expect(ChatVideos.parse({'query': '', 'caption': 'c'}), isNull);
       expect(ChatVideos.parse({'caption': 'c'}), isNull);
       expect(ChatCapability.known, contains('videos'), reason: 'A bot with videos does not ask for an update');
+      expect(ChatCapability.known, contains('censor'), reason: 'A bot with the censor tool does not ask for an update either');
     });
 
     test('videos are offered only while video mode is usable, read at each send', () async {

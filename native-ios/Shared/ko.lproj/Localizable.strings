@@ -3562,3 +3562,23 @@
 "Download a model to see the preview." = "모델을 받으면 미리보기가 보입니다.";
 "Downloading %@… %@" = "%@ 받는 중… %@";
 "Preparing %@…" = "%@ 준비 중…";
+
+/* Censor: band, repeated words, closed modes, chatbot tool (2026-12-01) */
+"censor.effect.black" = "검정색";
+"censor.effect.band" = "띠";
+"Repeated Words" = "반복 글자";
+"censor.text.placeholder" = "없음";
+"Word Size" = "글자 크기";
+"Band: finds side by side, such as a pair of eyes, are covered by one long black bar along them." = "띠: 두 눈처럼 나란히 있는 부위를 그 방향을 따라 기다란 검정 막대 하나로 가립니다.";
+"Repeated Words: shown again and again over the covered area. Leave empty for none." = "반복 글자: 가린 곳 위에 글자를 이어서 반복해 보여 줍니다. 비워 두면 넣지 않습니다.";
+"Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode." = "이 기기에서 이미지의 노출 부위를 가립니다. 켜져 있는 동안에는 세이프 모드처럼 만화 모드와 동영상 모드가 닫힙니다.";
+"Hidden While Censor Is On" = "검열 중에는 숨겨짐";
+"Censor covers only Image Mode's images, so Video Mode is closed while it is on. It comes back when you turn Censor off in Image Mode's Settings." = "검열은 이미지 모드의 그림만 가리므로, 켜져 있는 동안에는 동영상 모드가 닫힙니다. 이미지 모드 설정에서 검열을 끄면 다시 열립니다.";
+"Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings." = "검열은 이미지 모드의 그림만 가리므로, 켜져 있는 동안에는 만화 모드가 닫힙니다. 이미지 모드 설정에서 검열을 끄면 저장한 만화가 다시 보입니다.";
+"Censor is on, so the comics library is closed." = "검열이 켜져 있어 만화 보관함을 열 수 없어요.";
+"chat.censor.title" = "검열 설정";
+"chat.censor.changed" = "검열 설정을 바꿨어요";
+"chat.censor.undone" = "바꾼 설정을 되돌렸어요";
+"chat.censor.needsModels" = "검열을 켜려면 탐지 모델을 받아야 해요.";
+"chat.censor.download" = "모델 받고 켜기";
+"chat.censor.undo" = "되돌리기";
