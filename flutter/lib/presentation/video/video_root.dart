@@ -64,6 +64,14 @@ class VideoRootPages {
       }
       // A library video keeps its picture once it loads, even one that came from another device.
       ..holds = store.holds;
+    // A video saved by hand without its tags has its own page read once, so search finds it by them.
+    store.readPage = (item) async {
+      try {
+        return await source.detail(item.key);
+      } on Object {
+        return null;
+      }
+    };
     state.addListener(_stateChanged);
     _playback.addListener(_syncPreviews);
     _lifecycle = AppLifecycleListener(
