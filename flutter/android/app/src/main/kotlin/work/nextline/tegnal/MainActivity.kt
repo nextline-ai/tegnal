@@ -28,6 +28,7 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -38,6 +39,12 @@ class MainActivity : FlutterActivity() {
     private val privacyCover by lazy(LazyThreadSafetyMode.NONE) { PrivacyCover(this) }
     private var uiDisplayed = false
     private var resumed = false
+
+    // Flutter draws into a TextureView, part of the window, rather than a SurfaceView of its own. When the
+    // phone turns, Android waits for the window's first frame at the new shape and rotates that; a
+    // SurfaceView's frame is not waited for, so the old picture turned off-centre at its old size and the
+    // new layout snapped in at the end.
+    override fun getRenderMode(): RenderMode = RenderMode.texture
 
     /// iOS's active state: in front and receiving input. The app switcher, a picker or another
     /// window on top takes it away while the activity may stay resumed behind a live preview.
@@ -67,10 +74,6 @@ class MainActivity : FlutterActivity() {
         // WindowCompat.enableEdgeToEdge did, and Play Console listed them.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
-        // Turning the phone cross-fades between the two shapes instead of spinning a snapshot of the old
-        // one, which then snapped to the new layout (the system honours it when the window has the whole
-        // screen, as a full-screen video does).
-        window.attributes = window.attributes.also { it.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE }
         // Opened from a cheat-sheet alert: the Dart side takes it and opens the lab on the sheet.
         LabSheetAlerts.take(intent)
         preferHighestRefreshRate()

@@ -99,12 +99,10 @@ class VideoPlayerOverlay extends StatefulWidget {
   State<VideoPlayerOverlay> createState() => _VideoPlayerOverlayState();
 }
 
-class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProviderStateMixin {
+class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTickerProviderStateMixin {
   /// 0 is the full player, 1 the bar; a pull moves between them under the finger.
   late final _shape = AnimationController(vsync: this, duration: const Duration(milliseconds: 380), value: 1);
 
-  /// Turning the phone: the full player fades in from black at its new shape instead of snapping to it.
-  late final _turn = AnimationController(vsync: this, duration: const Duration(milliseconds: 280), value: 1);
   bool _immersed = false;
 
   /// Whether the full player last had the screen on its side, and whether it hid the system bars for it.
@@ -128,7 +126,6 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     _playback.removeListener(_changed);
     if (_barsHiddenForSideways) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _shape.dispose();
-    _turn.dispose();
     super.dispose();
   }
 
@@ -202,7 +199,7 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
   static Rect _blend(Rect a, Rect b, double t) => Rect.lerp(a, b, t)!;
 
   /// The phone was turned while the player was full. On its side the picture has the whole screen, so the status bar
-  /// goes away as it does with the Full Screen button; turned back upright it returns. The new shape fades in from black.
+  /// goes away as it does with the Full Screen button; turned back upright it returns.
   void _turned(bool sideways, {required bool full}) {
     final was = _wasSideways;
     _wasSideways = sideways;
@@ -214,9 +211,6 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
         SystemChrome.setEnabledSystemUIMode(hide ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
       }
     }
-    if (full && !MediaQuery.disableAnimationsOf(context)) _turn.forward(from: 0);
-    // Built again so the frame drawn black for the turn gives way to the fade.
-    setState(() {});
   }
 
   @override
@@ -230,8 +224,6 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     final sideways = size.width > size.height && size.height < 500;
     final full = _playback.stage == VideoStage.full;
     final immersive = full && (_immersed || sideways);
-    // The first frame at the new shape is drawn black already; the fade starts right after it.
-    final turning = _wasSideways != null && sideways != _wasSideways && full && !MediaQuery.disableAnimationsOf(context);
     if (sideways != _wasSideways) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _turned(sideways, full: full);
@@ -265,7 +257,7 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
         immersive ? _toggleImmersion(sideways) : _playback.minimize();
       },
       child: AnimatedBuilder(
-        animation: Listenable.merge([_shape, _turn]),
+        animation: _shape,
         builder: (context, _) {
           final progress = _shape.value;
           final video = _blend(fullVideo, miniVideo, progress);
@@ -380,14 +372,6 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
                 _grabber(sheetTop: sheetTop, lift: lift, width: size.width, travel: travel),
                 _backEdgeStrip(sheetTop: sheetTop, height: size.height, travel: travel),
               ],
-              // Turning the phone: the new shape fades in from black rather than snapping into place.
-              if (full && (turning || _turn.value < 1))
-                Positioned.fill(
-                  key: const ValueKey('turn'),
-                  child: IgnorePointer(
-                    child: ColoredBox(color: Color.fromRGBO(0, 0, 0, turning ? 1 : 1 - Curves.easeOut.transform(_turn.value))),
-                  ),
-                ),
             ],
           );
         },
