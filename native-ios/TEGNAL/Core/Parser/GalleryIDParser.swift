@@ -2,7 +2,9 @@ import Foundation
 
 /// Test hosts and previews must never rewrite an installed app’s connection.
 enum ContentPreferences {
-    static var isIsolated: Bool {
+    /// Worked out once: the launch arguments and test host never change while the app runs, and
+    /// every card on screen asks (through the connected websites) as it is drawn.
+    static let isIsolated: Bool = {
         #if DEBUG
         let info = ProcessInfo.processInfo
         return info.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
@@ -12,7 +14,7 @@ enum ContentPreferences {
         #else
         return false
         #endif
-    }
+    }()
     private static let isolated = UserDefaults(suiteName: "work.nextline.tegnal.content-tests")!
     static var defaults: UserDefaults { isIsolated ? isolated : .standard }
 }

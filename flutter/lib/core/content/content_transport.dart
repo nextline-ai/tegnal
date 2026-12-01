@@ -400,7 +400,30 @@ class IoHttpFetcher implements HttpFetcher {
       final headers = <String, List<String>>{};
       response.headers.forEach((name, values) => headers[name] = values);
       final stream = PerfTrace.enabled ? _traced(response, request, watch!) : response;
-      return HttpReply(statusCode: response.statusCode, headers: headers, body: stream, abort: () => response.listen(null).cancel());
+      // Aborting ends the answer whether or not its body is being read. Listening to the body a
+      // second time to cancel it threw "Stream has already been listened to" when a picture's cell
+      // left mid-download, so the body is passed through and its one subscription kept.
+      StreamSubscription<List<int>>? reading;
+      final passed = StreamController<List<int>>(sync: true);
+      passed
+        ..onListen = () {
+          reading = stream.listen(passed.add, onError: passed.addError, onDone: passed.close);
+        }
+        ..onPause = (() => reading?.pause())
+        ..onResume = (() => reading?.resume())
+        ..onCancel = (() => reading?.cancel());
+      void abort() {
+        final current = reading;
+        if (current == null) {
+          if (!passed.hasListener) unawaited(stream.listen(null).cancel());
+        } else {
+          reading = null;
+          unawaited(current.cancel());
+        }
+        if (!passed.isClosed) unawaited(passed.close());
+      }
+
+      return HttpReply(statusCode: response.statusCode, headers: headers, body: passed.stream, abort: abort);
     } on TimeoutException {
       throw const NetworkError(NetworkErrorCode.timedOut);
     } on IOException catch (error) {
