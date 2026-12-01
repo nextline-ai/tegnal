@@ -131,7 +131,7 @@ private final class AppModeStripView: UIView {
         }
     }
     private func show(_ icons: [String], colors: [UIColor]) {
-        guard icons != self.icons || colors != self.colors else { return }
+        guard icons != self.icons || !colors.elementsEqual(self.colors, by: ===) else { return }
         self.icons = icons
         self.colors = colors
         // The same size and weight as the icons of the bar's action group (AppToolbarActions). A
@@ -421,13 +421,9 @@ struct AppModeSwitch: View {
     /// the darkening the lighter blur no longer gives, so the capsule looks as it did.
     static let plateTint = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.12, alpha: 0.62) : UIColor(white: 0.88, alpha: 0.4) })
     /// Each mode's colour when chosen, from the same system colours as the folders.
-    static func chosenColor(_ mode: AppMode) -> UIColor {
-        switch mode {
-        case .manga: .systemBlue
-        case .booru: .systemYellow
-        case .video: .systemOrange
-        }
-    }
+    /// Made once, so the strip sees the same colours on every update and never redraws its icons for them.
+    private static let chosenColors: [AppMode: UIColor] = [.manga: .systemBlue, .booru: .systemYellow, .video: .systemOrange]
+    static func chosenColor(_ mode: AppMode) -> UIColor { chosenColors[mode] ?? .label }
     private var expanded: Bool { motion.expanded && isActiveControl }
     private var width: CGFloat { expanded ? Self.expandedWidth : Self.width }
     private var resize: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.8) }

@@ -226,11 +226,14 @@ final class SiteCooldownTests: XCTestCase {
         XCTAssertNil(cooldown.cooling("cdn.example.test"), "Try Again ends the pause")
     }
 
-    func testRequestsToOneSiteStartAtMostEightASecond() async throws {
+    func testRequestsToOneSiteStartTogetherThenAtSixteenASecond() async throws {
         let cooldown = SiteCooldown(notifies: false)
+        let burst = Date()
+        for _ in 0..<Int(SiteCooldown.burst) { try await cooldown.pace("img.example.test") }
+        XCTAssertLessThan(Date().timeIntervalSince(burst), 0.1, "A screen of thumbnails starts at once")
         let start = Date()
-        for _ in 0..<9 { try await cooldown.pace("img.example.test") }
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.95)
+        for _ in 0..<8 { try await cooldown.pace("img.example.test") }
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 0.4, "Then sixteen a second")
         let other = Date()
         try await cooldown.pace("other.test")
         XCTAssertLessThan(Date().timeIntervalSince(other), 0.1, "Another website has its own pace")

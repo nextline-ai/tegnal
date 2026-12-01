@@ -8,6 +8,8 @@ public struct OnboardingView: View {
     @State private var tutorialMode: AppMode = .booru
     @State private var addingServer = false
     @State private var validating: BooruServer?
+    /// A comics website's host whose bot check is open.
+    @State private var verifyingHost: String?
     private var hasConnection: Bool { env.isSiteVerified || !env.booru.servers.isEmpty || !VideoStore.shared.sites.isEmpty }
     private let importsOnly: Bool
     public init(importsOnly: Bool = false) {
@@ -56,6 +58,9 @@ public struct OnboardingView: View {
                 }
             }
             .appSheet(item: $validating) { BooruValidationView(server: $0) }
+            .appSheet(isPresented: Binding(get: { verifyingHost != nil }, set: { if !$0 { verifyingHost = nil } })) {
+                if let verifyingHost { SiteVerificationView(host: verifyingHost) }
+            }
             .appSheet(isPresented: $addingServer) { WebsiteConnectionEditor(server: nil) }
         }.environment(env.booru)
     }
@@ -73,13 +78,25 @@ public struct OnboardingView: View {
                 // Every connected website by its whole address, as image websites always were.
                 if env.isSiteVerified {
                     ForEach(Array(env.comicSites.enumerated()), id: \.element) { index, site in
-                        Label(site, systemImage: "checkmark.circle.fill")
-                            .font(.subheadline).accessibilityIdentifier(index == 0 ? "onboarding.comicsConnected" : "onboarding.comics.\(site)")
+                        HStack {
+                            Label(site, systemImage: "checkmark.circle.fill").font(.subheadline)
+                                .accessibilityIdentifier(index == 0 ? "onboarding.comicsConnected" : "onboarding.comics.\(site)")
+                            Spacer()
+                            Button { verifyingHost = SiteScope.$site.withValue(site) { MangaUrls.configuredHost } } label: {
+                                Image(systemName: "checkmark.shield").frame(width: 36, height: 36)
+                            }
+                            .accessibilityLabel(L10n.text("Validate Client") + " " + site)
+                        }
                     }
                 }
+                // A video website answers its own visitor check as it reads pages, so its shield only says it was recognized.
                 ForEach(VideoStore.shared.sites) { site in
-                    Label(site.domain, systemImage: "checkmark.circle.fill")
-                        .font(.subheadline).accessibilityIdentifier("onboarding.videoConnected")
+                    HStack {
+                        Label(site.domain, systemImage: "checkmark.circle.fill").font(.subheadline)
+                        Spacer()
+                        Image(systemName: "checkmark.shield").foregroundStyle(.tint).frame(width: 36, height: 36).accessibilityHidden(true)
+                    }
+                    .accessibilityElement(children: .combine).accessibilityIdentifier("onboarding.videoConnected")
                 }
                 ForEach(env.booru.servers) { server in
                     HStack {

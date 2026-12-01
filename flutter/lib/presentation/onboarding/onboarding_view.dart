@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/booru/booru_store.dart';
+import '../../core/content/manga_urls.dart' show MangaUrls, SiteScope;
 import '../../core/content/content_environment.dart';
 import '../../core/support/l10n.dart';
 import '../../core/video/video_store.dart';
@@ -8,6 +9,7 @@ import '../../core/sync/library_drive_sync.dart';
 import '../booru/booru_settings_views.dart' show showBooruValidation;
 import '../content/gallery_detail_view.dart' show GlassIconButton;
 import '../design/alert_dialog.dart';
+import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
@@ -17,6 +19,7 @@ import '../navigation/app_header.dart' show AppModeSwitch;
 import '../navigation/app_state.dart';
 import '../settings/drive_invitation.dart';
 import '../settings/settings_view.dart' show PrivacyPolicyPage;
+import '../settings/site_account_section.dart' show SiteVerificationView;
 import '../settings/website_setup.dart';
 
 /// `OnboardingView`: the first run's three steps, as on iOS: connect a website, import data from
@@ -342,8 +345,30 @@ class _OnboardingViewState extends State<OnboardingView> {
               // Every connected website by its whole address, as image websites always were.
               if (widget.content.isSiteVerified)
                 for (final (index, site) in widget.content.comicSites.indexed)
-                  connected(site, key: Key(index == 0 ? 'onboarding.comicsConnected' : 'onboarding.comics.$site')),
-              for (final site in VideoStore.shared.sites) connected(site.domain, key: Key('onboarding.video.${site.id}')),
+                  connected(
+                    site,
+                    key: Key(index == 0 ? 'onboarding.comicsConnected' : 'onboarding.comics.$site'),
+                    trailing: Semantics(
+                      button: true,
+                      label: '${L10n.text('Validate Client')} $site',
+                      excludeSemantics: true,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => showAppSheet<void>(
+                          context,
+                          builder: (context, controller) => SiteVerificationView(host: SiteScope.run(site, () => MangaUrls.configuredHost)),
+                        ),
+                        child: SizedBox.square(dimension: 36, child: Icon(CupertinoIcons.checkmark_shield, size: 20, color: tint)),
+                      ),
+                    ),
+                  ),
+              // A video website answers its own visitor check as it reads pages, so its shield only says it was recognized.
+              for (final site in VideoStore.shared.sites)
+                connected(
+                  site.domain,
+                  key: Key('onboarding.video.${site.id}'),
+                  trailing: ExcludeSemantics(child: SizedBox.square(dimension: 36, child: Icon(CupertinoIcons.checkmark_shield, size: 20, color: tint))),
+                ),
               for (final server in _store.servers)
                 connected(
                   server.displayName,

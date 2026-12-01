@@ -64,13 +64,18 @@ void main() {
     expect(cooldown.refusing, isEmpty);
   });
 
-  test('requests to one site start at most eight a second', () async {
+  test('requests to one site start together, then at sixteen a second', () async {
     final cooldown = SiteCooldown(notifies: false);
-    final watch = Stopwatch()..start();
-    for (var index = 0; index < 9; index++) {
+    final burst = Stopwatch()..start();
+    for (var index = 0; index < SiteCooldown.burst; index++) {
       await cooldown.pace('img.example.test');
     }
-    expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(950));
+    expect(burst.elapsedMilliseconds, lessThan(100), reason: 'A screen of thumbnails starts at once');
+    final watch = Stopwatch()..start();
+    for (var index = 0; index < 8; index++) {
+      await cooldown.pace('img.example.test');
+    }
+    expect(watch.elapsedMilliseconds, greaterThanOrEqualTo(400), reason: 'Then sixteen a second');
     final other = Stopwatch()..start();
     await cooldown.pace('other.test');
     expect(other.elapsedMilliseconds, lessThan(100), reason: 'Another website has its own pace');
