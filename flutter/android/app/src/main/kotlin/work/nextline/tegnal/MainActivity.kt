@@ -67,6 +67,10 @@ class MainActivity : FlutterActivity() {
         // WindowCompat.enableEdgeToEdge did, and Play Console listed them.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
+        // Turning the phone cross-fades between the two shapes instead of spinning a snapshot of the old
+        // one, which then snapped to the new layout (the system honours it when the window has the whole
+        // screen, as a full-screen video does).
+        window.attributes = window.attributes.also { it.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE }
         // Opened from a cheat-sheet alert: the Dart side takes it and opens the lab on the sheet.
         LabSheetAlerts.take(intent)
         preferHighestRefreshRate()
