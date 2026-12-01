@@ -99,9 +99,24 @@ class VideoPlayerOverlay extends StatefulWidget {
   State<VideoPlayerOverlay> createState() => _VideoPlayerOverlayState();
 }
 
-class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTickerProviderStateMixin {
+class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProviderStateMixin {
   /// 0 is the full player, 1 the bar; a pull moves between them under the finger.
   late final _shape = AnimationController(vsync: this, duration: const Duration(milliseconds: 380), value: 1);
+
+  // On a phone the screen stays upright while the full player is open, and turning the phone turns only the picture: it
+  // swings from its place in the sheet to the whole screen, as the rest of the player stays where it is. Turning the whole
+  // screen squeezed every element of the sheet into the new shape and snapped at the end.
+  static const _deviceTurn = EventChannel('work.nextline.tegnal/deviceTurn');
+
+  /// 0 the picture in the sheet, 1 the picture turned across the whole screen.
+  late final _turn = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+
+  /// The picture's angle when turned, and the one it swings from when the phone goes over to its other side.
+  late final _spin = AnimationController(vsync: this, duration: const Duration(milliseconds: 420), value: 1);
+  double _angleFrom = math.pi / 2, _angleTo = math.pi / 2;
+  bool _pictureTurned = false;
+  bool _heldUpright = false;
+  StreamSubscription<dynamic>? _tilt;
 
   bool _immersed = false;
 
@@ -124,8 +139,12 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
   @override
   void dispose() {
     _playback.removeListener(_changed);
-    if (_barsHiddenForSideways) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (_barsHiddenForSideways || _pictureTurned) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (_heldUpright) SystemChrome.setPreferredOrientations(const []);
+    _tilt?.cancel();
     _shape.dispose();
+    _turn.dispose();
+    _spin.dispose();
     super.dispose();
   }
 
@@ -138,6 +157,7 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
         _settle(0);
       } else {
         if (_immersed) _leaveImmersion();
+        if (_pictureTurned) _turnPicture(false, animated: false);
         _settle(1);
       }
     }
@@ -159,7 +179,57 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
     _settle(1);
   }
 
+  /// Holds the screen upright while a phone's full player is open, and listens to which way the phone is held; lets go
+  /// when the player is put away. A screen already on its side (or a tablet) turns as a whole, as before.
+  void _holdUpright(bool hold) {
+    if (hold == _heldUpright) return;
+    _heldUpright = hold;
+    SystemChrome.setPreferredOrientations(hold ? const [DeviceOrientation.portraitUp] : const []);
+    _tilt?.cancel();
+    _tilt = hold ? _deviceTurn.receiveBroadcastStream().listen(_tilted, onError: (Object _) {}) : null;
+  }
+
+  void _tilted(dynamic degrees) {
+
+    if (!mounted || _playback.stage != VideoStage.full || _playback.detail?.isVertical == true) return;
+    switch (degrees) {
+      case 0:
+        if (_pictureTurned) _turnPicture(false);
+      // The phone's left side up: the picture turns the other way round, so it stands upright to the eye.
+      case 90:
+        _turnPicture(true, angle: -math.pi / 2);
+      case 270:
+        _turnPicture(true, angle: math.pi / 2);
+    }
+  }
+
+  /// Turns the picture across the whole screen (hiding the system bars) or back into the sheet.
+  void _turnPicture(bool on, {double? angle, bool animated = true}) {
+    final still = !animated || MediaQuery.disableAnimationsOf(context);
+    if (angle != null && angle != _angleTo) {
+      final current = _angleFrom + (_angleTo - _angleFrom) * Curves.easeInOutCubic.transform(_spin.value);
+      _angleFrom = _pictureTurned ? current : angle;
+      _angleTo = angle;
+      still || !_pictureTurned ? _spin.value = 1 : _spin.forward(from: 0);
+    }
+    if (on != _pictureTurned) {
+      _pictureTurned = on;
+      SystemChrome.setEnabledSystemUIMode(on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+      if (still) {
+        _turn.value = on ? 1 : 0;
+      } else {
+        _turn.animateTo(on ? 1 : 0, curve: Curves.linear);
+      }
+    }
+    setState(() {});
+  }
+
   void _toggleImmersion(bool sideways) {
+    // On a phone held upright a wide video turns on its own, as turning the phone would; the screen stays as it is.
+    if (_heldUpright && _playback.detail?.isVertical != true) {
+      _turnPicture(!_pictureTurned);
+      return;
+    }
     // A phone turns the screen for a wide video, as turning the device would; an upright video just fills the screen.
     if (_playback.detail?.isVertical != true || sideways) {
       final entering = !_immersed && !sideways;
@@ -229,6 +299,14 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
         if (mounted) _turned(sideways, full: full);
       });
     }
+    // A phone (not a tablet) whose full player opens upright keeps the screen upright and turns only the picture.
+    final phone = size.shortestSide < 600;
+    final holdUpright = full && phone && (size.width <= size.height || _heldUpright);
+    if (holdUpright != _heldUpright) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _holdUpright(full && phone && (MediaQuery.sizeOf(context).width <= MediaQuery.sizeOf(context).height || _heldUpright));
+      });
+    }
     if (!full && _barsHiddenForSideways) {
       _barsHiddenForSideways = false;
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -254,13 +332,17 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
       canPop: !full,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !full) return;
+        if (_pictureTurned) return _turnPicture(false);
         immersive ? _toggleImmersion(sideways) : _playback.minimize();
       },
       child: AnimatedBuilder(
-        animation: _shape,
+        animation: Listenable.merge([_shape, _turn, _spin]),
         builder: (context, _) {
           final progress = _shape.value;
           final video = _blend(fullVideo, miniVideo, progress);
+          // How far the picture has turned across the screen, and to which side.
+          final turn = full ? Curves.easeInOutCubic.transform(_turn.value) : 0.0;
+          final angle = _angleFrom + (_angleTo - _angleFrom) * Curves.easeInOutCubic.transform(_spin.value);
           // The sheet follows the finger (the picture meanwhile glides to the bar).
           final lift = progress * travel;
           // Every child is keyed: they come and go as the shape changes, and the grabber or edge under a moving finger must stay
@@ -335,46 +417,112 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with SingleTick
                     child: IgnorePointer(ignoring: _playback.stage != VideoStage.mini, child: _miniBar(item, miniVideo.width)),
                   ),
                 ),
-              Positioned.fromRect(
-                key: const ValueKey('picture'),
-                rect: video,
-                child: IgnorePointer(
-                  ignoring: !full,
-                  // The picture (and its poster and controls) stays inside the sheet's rounded top, at rest and while the sheet is
-                  // pulled: a full-width picture would otherwise stick out at the corners.
-                  child: ClipPath(
-                    clipper: _PictureClip(
-                      corner: 12 * progress,
-                      sheet: immersive ? null : Rect.fromLTWH(-video.left, sheetTop + lift - video.top, size.width, size.height * 2),
-                    ),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        const VideoSurface(),
-                        if (_playback.phase == VideoPhaseKind.loading) ...[VideoThumbnail(item: item), const ColoredBox(color: Color(0x59000000))],
-                        if (full)
-                          Opacity(
-                            opacity: (1 - progress * 5).clamp(0.02, 1.0),
-                            child: VideoControls(
-                              immersive: immersive,
-                              insets: immersive ? safe : EdgeInsets.zero,
-                              toggleImmersive: () => _toggleImmersion(sideways),
-                              onPull: (distance, {required ended, velocity = 0}) =>
-                                  _pulled(distance, ended: ended, velocity: velocity, immersive: immersive, sideways: sideways, travel: travel),
-                            ),
-                          ),
-                      ],
+              if (turn > 0)
+                // The rest of the player darkens as the picture swings out over it.
+                Positioned.fill(
+                  key: const ValueKey('turnShade'),
+                  child: IgnorePointer(child: ColoredBox(color: Color.fromRGBO(0, 0, 0, turn))),
+                ),
+              if (turn > 0)
+                _turnedPicture(item, from: video, screen: size, turn: turn, angle: angle, safe: media.viewPadding)
+              else
+                Positioned.fromRect(
+                  key: const ValueKey('picture'),
+                  rect: video,
+                  child: IgnorePointer(
+                    ignoring: !full,
+                    // The picture (and its poster and controls) stays inside the sheet's rounded top, at rest and while the sheet is
+                    // pulled: a full-width picture would otherwise stick out at the corners.
+                    child: ClipPath(
+                      clipper: _PictureClip(
+                        corner: 12 * progress,
+                        sheet: immersive ? null : Rect.fromLTWH(-video.left, sheetTop + lift - video.top, size.width, size.height * 2),
+                      ),
+                      child: _picture(
+                        item,
+                        controls: full,
+                        controlsOpacity: (1 - progress * 5).clamp(0.02, 1.0),
+                        immersive: immersive,
+                        insets: immersive ? safe : EdgeInsets.zero,
+                        toggle: () => _toggleImmersion(sideways),
+                        onPull: (distance, {required ended, velocity = 0}) =>
+                            _pulled(distance, ended: ended, velocity: velocity, immersive: immersive, sideways: sideways, travel: travel),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              if (!immersive && full) ...[
+              if (!immersive && full && turn == 0) ...[
                 _grabber(sheetTop: sheetTop, lift: lift, width: size.width, travel: travel),
                 _backEdgeStrip(sheetTop: sheetTop, height: size.height, travel: travel),
               ],
             ],
           );
         },
+      ),
+    );
+  }
+
+  /// The picture with its poster while loading and, over it, the controls.
+  Widget _picture(
+    VideoItem item, {
+    required bool controls,
+    double controlsOpacity = 1,
+    required bool immersive,
+    required EdgeInsets insets,
+    required VoidCallback toggle,
+    required VideoPull onPull,
+  }) => Stack(
+    fit: StackFit.expand,
+    children: [
+      const VideoSurface(),
+      if (_playback.phase == VideoPhaseKind.loading) ...[VideoThumbnail(item: item), const ColoredBox(color: Color(0x59000000))],
+      if (controls)
+        Opacity(
+          opacity: controlsOpacity,
+          child: VideoControls(immersive: immersive, insets: insets, toggleImmersive: toggle, onPull: onPull),
+        ),
+    ],
+  );
+
+  /// The picture on its way across the screen, or there: its box grows from its place in the sheet to the screen's length
+  /// by its width as it turns about its own middle, which moves to the screen's. Laid out in the turned box, so the
+  /// controls inside see a wide screen; touches and drags reach them turned with it.
+  Widget _turnedPicture(VideoItem item, {required Rect from, required Size screen, required double turn, required double angle, required EdgeInsets safe}) {
+    final width = from.width + (screen.height - from.width) * turn;
+    final height = from.height + (screen.width - from.height) * turn;
+    final center = Offset.lerp(from.center, screen.center(Offset.zero), turn)!;
+    final settled = _pictureTurned && _turn.value == 1;
+    // The camera and the system's gesture strip are at the phone's ends, now the picture's sides.
+    final side = math.max(safe.top, safe.bottom);
+    return Positioned(
+      key: const ValueKey('turnedPicture'),
+      left: center.dx - width / 2,
+      top: center.dy - height / 2,
+      width: width,
+      height: height,
+      child: Transform.rotate(
+        angle: angle * turn,
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            size: Size(width, height),
+            padding: EdgeInsets.symmetric(horizontal: side),
+            viewPadding: EdgeInsets.symmetric(horizontal: side),
+          ),
+          child: IgnorePointer(
+            ignoring: !settled,
+            child: _picture(
+              item,
+              controls: settled,
+              immersive: true,
+              insets: EdgeInsets.symmetric(horizontal: side),
+              toggle: () => _turnPicture(false),
+              onPull: (distance, {required ended, velocity = 0}) {
+                // A pull down on the turned picture brings it back into the sheet.
+                if (ended && distance > 70) _turnPicture(false);
+              },
+            ),
+          ),
+        ),
       ),
     );
   }

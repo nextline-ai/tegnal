@@ -659,7 +659,7 @@ void main() {
       }
     });
 
-    testWidgets('turning the phone with the player full hides the status bar, and upright brings it back (2026-12-01)', (tester) async {
+    testWidgets('on a phone the screen stays upright and turning the phone turns only the picture, across the whole screen (2026-12-01)', (tester) async {
       final item = video('t', title: 'Turn Clip');
       VideoPlayback.shared
         ..item = item
@@ -670,36 +670,61 @@ void main() {
           ..item = null
           ..stage = VideoStage.hidden,
       );
-      final modes = <String>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'SystemChrome.setEnabledSystemUIMode') modes.add('${call.arguments}');
+      final calls = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method.startsWith('SystemChrome.')) calls.add('${call.method} ${call.arguments}');
         return null;
       });
-      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
-      var size = const Size(402, 874);
-      late StateSetter turn;
-      await pump(
-        tester,
-        StatefulBuilder(
-          builder: (context, setState) {
-            turn = setState;
-            return MediaQuery(
-              data: MediaQuery.of(context).copyWith(size: size),
-              child: const VideoPlayerOverlay(),
-            );
+      MockStreamHandlerEventSink? tilt;
+      const channel = EventChannel('work.nextline.tegnal/deviceTurn');
+      messenger.setMockStreamHandler(
+        channel,
+        MockStreamHandler.inline(
+          onListen: (_, sink) {
+            tilt = sink;
           },
         ),
       );
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        messenger.setMockStreamHandler(channel, null);
+      });
+      await pump(
+        tester,
+        MediaQuery(
+          data: const MediaQueryData(size: Size(402, 874)),
+          child: const VideoPlayerOverlay(),
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(modes, isEmpty, reason: 'Upright, the status bar stays');
+      expect(calls.where((c) => c.contains('setPreferredOrientations')).last, contains('portraitUp'), reason: 'The screen is held upright');
+      expect(tilt, isNotNull, reason: 'It listens to which way the phone is held');
 
-      turn(() => size = const Size(874, 402));
+      tilt!.success(270);
+      await tester.idle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      final turning = find.byKey(const ValueKey('turnedPicture'));
+      expect(turning, findsOneWidget);
+      final midway = tester.getRect(turning);
+      expect(midway.width, inExclusiveRange(10, 874), reason: 'On its way');
       await tester.pumpAndSettle();
-      expect(modes.last, contains('immersiveSticky'), reason: 'On its side the picture has the whole screen, status bar and all');
+      // Turned a quarter about its middle, the box laid out 874 by 402 covers the upright screen.
+      final box = tester.getSize(find.descendant(of: turning, matching: find.byType(VideoSurface)));
+      expect(box, const Size(874, 402));
+      expect(calls.last, contains('immersiveSticky'), reason: 'The status bar goes away');
+      expect(find.byType(VideoControls), findsOneWidget, reason: 'The controls come back once it is there');
 
-      turn(() => size = const Size(402, 874));
+      tilt!.success(0);
+      await tester.idle();
       await tester.pumpAndSettle();
-      expect(modes.last, contains('edgeToEdge'), reason: 'Upright again, the status bar comes back');
+      expect(turning, findsNothing, reason: 'Upright again, the picture is back in the sheet');
+      expect(calls.last, contains('edgeToEdge'));
+
+      VideoPlayback.shared.stage = VideoStage.mini;
+      await tester.pumpAndSettle();
+      expect(calls.where((c) => c.contains('setPreferredOrientations')).last, contains('[]'), reason: 'Put away, the screen turns freely again');
       Object? error;
       while ((error = tester.takeException()) != null) {
         expect(error.toString(), anyOf(contains('overflowed'), contains('Multiple exceptions')));
