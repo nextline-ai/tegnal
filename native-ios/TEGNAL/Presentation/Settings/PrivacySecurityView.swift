@@ -3,10 +3,6 @@ import SwiftUI
 struct PrivacySecurityView: View {
     @SwiftUI.AppStorage(PrivacySettings.incognitoKey, store: ContentPreferences.defaults) private var incognito = false
     @SwiftUI.AppStorage(PrivacySettings.captureProtectionKey, store: ContentPreferences.defaults) private var captureProtection = false
-    @SwiftUI.AppStorage(PrivacySettings.encryptedDNSKey, store: ContentPreferences.defaults) private var encryptedDNS = EncryptedDNS.automatic.rawValue
-
-    @SwiftUI.AppStorage(NetworkBypass.key, store: ContentPreferences.defaults) private var bypass = true
-    @State private var routesReset = false
 
     var body: some View {
         Form {
@@ -31,6 +27,27 @@ struct PrivacySecurityView: View {
                     Text(L10n.text("App Lock"))
                 }
             }
+        }
+        .navigationTitle(L10n.text("Privacy & Security"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: captureProtection) { _, _ in ScreenCaptureGuard.shared.update() }
+    }
+}
+
+/// Network: the in-app block bypass, this update's headline, on a page of its own under Privacy &
+/// Security, opened by the white rhino that charges through what the network blocks.
+struct NetworkSettingsView: View {
+    @SwiftUI.AppStorage(PrivacySettings.encryptedDNSKey, store: ContentPreferences.defaults) private var encryptedDNS = EncryptedDNS.automatic.rawValue
+    @SwiftUI.AppStorage(NetworkBypass.key, store: ContentPreferences.defaults) private var bypass = true
+    @State private var routesReset = false
+
+    var body: some View {
+        Form {
+            Section {
+                NetworkRhinoHero()
+                    .listRowInsets(EdgeInsets())
+                    .accessibilityHidden(true)
+            }
             Section {
                 Toggle(L10n.text("Bypass Network Filtering"), isOn: $bypass)
                     .accessibilityIdentifier("privacy.networkBypass")
@@ -40,8 +57,6 @@ struct PrivacySecurityView: View {
                     routesReset = true
                 }
                 .accessibilityIdentifier("privacy.resetRoutes")
-            } header: {
-                Text(L10n.text("Network"))
             } footer: {
                 Text(L10n.text("Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.") + "\n\n" + L10n.text("network.reset.footer"))
             }
@@ -54,12 +69,82 @@ struct PrivacySecurityView: View {
             }
         }
         .alert(L10n.text("network.reset.done"), isPresented: $routesReset) { Button(L10n.text("OK")) {} }
-        .navigationTitle(L10n.text("Privacy & Security"))
+        .navigationTitle(L10n.text("Network"))
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: bypass) { _, _ in NetworkBypass.applyStored() }
         .onChange(of: encryptedDNS) { _, _ in EncryptedDNS.applyStored(changed: true) }
-        .onChange(of: captureProtection) { _, _ in ScreenCaptureGuard.shared.update() }
+        .accessibilityIdentifier("settings.page.network")
     }
+}
+
+/// The Network page's banner: an abstract rhino head in profile, white on purple, horn first, with
+/// the pieces of a connection streaming past it.
+struct NetworkRhinoHero: View {
+    static let top = Color(red: 0.604, green: 0.42, blue: 1)
+    static let bottom = Color(red: 0.353, green: 0.165, blue: 0.84)
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Self.top, Self.bottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+            NetworkRhinoArt(part: .trail).fill(.white.opacity(0.22))
+            NetworkRhinoArt(part: .head).fill(.white, style: FillStyle(eoFill: true))
+        }
+        .frame(height: 200)
+        .clipped()
+    }
+}
+
+/// The art drawn in a 360 × 200 frame, centred and scaled to fit the height.
+struct NetworkRhinoArt: Shape {
+    enum Part { case head, trail }
+    let part: Part
+
+    func path(in rect: CGRect) -> Path {
+        let scale = rect.height / 200
+        let origin = CGPoint(x: rect.midX - 180 * scale, y: rect.minY)
+        var path = Path()
+        switch part {
+        case .trail:
+            for (x, y, width) in [(56.0, 62.0, 40.0), (34, 86, 56), (62, 110, 26), (40, 134, 36)] {
+                path.addRoundedRect(in: CGRect(x: x, y: y, width: width, height: 6), cornerSize: CGSize(width: 3, height: 3))
+            }
+        case .head:
+            path = Self.head.applying(CGAffineTransform(a: 1.45, b: 0, c: 0, d: 1.45, tx: 112, ty: 34))
+        }
+        return path.applying(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: origin.x, ty: origin.y))
+    }
+
+    /// The head facing left, in a 120-point box: snout, the great curved horn, the small one, the
+    /// brow, the ear and the neck running off the bottom; eye, nostril and inner ear cut out.
+    static let head: Path = {
+        var p = Path()
+        func c(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat, _ x: CGFloat, _ y: CGFloat) {
+            p.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2))
+        }
+        p.move(to: CGPoint(x: 10, y: 82))
+        c(6, 74, 8, 64, 18, 58)
+        c(10, 40, 14, 18, 28, 2)
+        c(30, 22, 36, 40, 44, 52)
+        c(48, 48, 51, 46, 55, 45)
+        c(55, 38, 57, 32, 62, 26)
+        c(65, 32, 67, 38, 67, 44)
+        c(75, 42, 82, 40, 88, 36)
+        c(88, 24, 93, 14, 102, 8)
+        c(105, 18, 104, 28, 100, 38)
+        c(112, 44, 120, 60, 120, 80)
+        p.addLine(to: CGPoint(x: 120, y: 140))
+        p.addLine(to: CGPoint(x: 64, y: 140))
+        p.addLine(to: CGPoint(x: 64, y: 120))
+        c(64, 108, 50, 96, 36, 96)
+        c(24, 96, 14, 92, 10, 82)
+        p.closeSubpath()
+        p.addEllipse(in: CGRect(x: 67.5, y: 57.5, width: 9, height: 9))
+        p.addEllipse(in: CGRect(x: 15.5, y: 71.5, width: 5, height: 5))
+        p.move(to: CGPoint(x: 95, y: 32))
+        c(95, 26, 97, 20, 100, 15)
+        c(101, 22, 100, 28, 98, 34)
+        p.closeSubpath()
+        return p
+    }()
 }
 
 /// Shown while a website is pausing picture downloads because they came too fast: what is going on,
