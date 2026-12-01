@@ -524,6 +524,7 @@ private struct GalleryFeedView: View {
         }
         .pageJumpPrompt(isPresented: $choosingPage, jump: loader.pageJump, suggested: loader.lastLoadedPage + 1) { jump(to: $0) }
         .onChange(of: isSearchFocused) { _, focused in if focused { reloadSearches() } }
+        .typeErased()
         .onChange(of: query.language) { _, language in
             if browsesArtist { ArtistBrowsing.language = language }
             else if browsesTag && query.text == initialText { TagBrowsing.language = language }

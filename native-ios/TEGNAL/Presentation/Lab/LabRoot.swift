@@ -250,6 +250,7 @@ struct LabDeckView: View {
                                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
                                 .padding(.horizontal, 18).padding(.top, 13)
                                 .frame(maxWidth: .infinity, minHeight: Self.lockedHeight, maxHeight: Self.lockedHeight, alignment: .topLeading)
+                                .typeErased()
                                 .background { LabCardBackground(state: .locked, radius: 18, step: offset) }
                                 .labCardShadow(.black.opacity(offset == 0 ? 0 : 0.4), radius: 8, y: -6)
                                 .accessibilityElement(children: .combine)

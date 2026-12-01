@@ -297,6 +297,7 @@ struct VideoPlayerOverlay: View {
         .frame(width: bar.width, height: bar.height)
         .modifier(ReadingQueueBarBackground())
         .contentShape(Capsule())
+        .typeErased()
         .onTapGesture { withAnimation(Self.spring) { playback.stage = .full } }
         .offset(x: bar.minX + miniDrag.width, y: bar.minY + max(0, miniDrag.height))
         .opacity(Double(1 - min(1, abs(miniDrag.width) / 220)))
