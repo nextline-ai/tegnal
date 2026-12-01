@@ -85,6 +85,8 @@ dependencies {
     // Google Play's own rating prompt (`StoreReview` in Dart), shown at a quiet moment.
     implementation("com.google.android.play:review:2.0.2")
     implementation("com.google.mlkit:translate:17.0.3")
+    // Image Mode's censor: downloaded detection models (ONNX) run on the device with Microsoft's own runtime.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     // Gemini Nano through Android AICore, on the devices that have it: a whole page translated on
     // the device with the lines before it as context. Older devices keep ML Kit Translate.
     implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")

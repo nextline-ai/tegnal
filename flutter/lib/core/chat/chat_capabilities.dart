@@ -1,8 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:characters/characters.dart';
 import 'package:collection/collection.dart';
 
 import '../challenge/challenge_engine.dart';
 import '../challenge/challenge_models.dart';
+import '../censor/censor_models.dart';
+import '../censor/censor_settings.dart';
 import '../support/l10n.dart';
 import 'chat_models.dart';
 
@@ -231,5 +235,236 @@ abstract final class ChatExerciseText {
         ? L10n.text('chat.count.of', ['${outcome.count}', '${outcome.goal}'])
         : '';
     return plain(detail.isEmpty ? L10n.text('chat.result.completed') : L10n.text('chat.result.completedWith', [detail]));
+  }
+}
+
+// MARK: - censor (§13)
+
+/// `censor` (§13): changes Image Mode's censor on this device. Every field is always there; `same` (and, for the lists, an
+/// empty list) leaves a setting as it is, so a small model only names what changes. The layer fields act on `layer`.
+class ChatCensor {
+  const ChatCensor({
+    required this.censor,
+    required this.layer,
+    required this.layerOn,
+    required this.mode,
+    required this.effect,
+    required this.area,
+    required this.strength,
+    required this.margin,
+    required this.words,
+    required this.partsOn,
+    required this.partsOff,
+    required this.move,
+    required this.reset,
+  });
+
+  final String censor, layer, layerOn, mode, effect, area, strength, margin, words, move;
+  final List<String> partsOn, partsOff;
+  final bool reset;
+
+  static const switches = ['on', 'off', 'same'];
+  static const layers = ['eyes', 'body', 'exposed', 'feet', 'all'];
+  static const modes = ['cover', 'keep', 'same'];
+  static const effects = ['mosaic', 'blur', 'black', 'band', 'same'];
+  static const areas = ['box', 'circle', 'whole', 'same'];
+  static const strengths = ['lower', 'higher', 'same'];
+  static const margins = ['smaller', 'larger', 'same'];
+  static const moves = ['top', 'bottom', 'same'];
+
+  /// The words the tool uses for parts, and the Settings parts each one switches.
+  static const parts = <(String, List<String>)>[
+    ('eyes', ['eyes']), ('nipples', ['nipples']), ('vulva', ['vulva']), ('penis', ['penis']),
+    ('bare_breasts', ['bareBreasts']), ('side_breasts', ['bareSideBreast']), ('bare_crotch', ['bareCrotch']),
+    ('bare_buttocks', ['bareButtocks']), ('chest', ['chest']), ('shoulders', ['shoulder']), ('belly', ['belly']),
+    ('buttocks', ['buttocks']), ('hips', ['hip']), ('legs_apart', ['legsApart', 'legsApartBare', 'standingSplit', 'standingSplitBare']),
+    ('jack_o_pose', ['jackO', 'jackOBehind']), ('head', ['head']),
+    ('animal_heads', ['catHead', 'foxHead', 'rabbitHead', 'bearHead', 'ponyHead', 'horseHead', 'dragonHead', 'birdHead']),
+    ('wings', ['wings']), ('animal_body', ['animalBody']), ('feet', ['feet']),
+  ];
+
+  static List<String> _ids(List<String> names) => [for (final name in names) ...?parts.firstWhereOrNull((part) => part.$1 == name)?.$2];
+
+  /// Null unless every field is there with a value the server would send.
+  static ChatCensor? parse(Object? input) {
+    final map = input is Map ? input : null;
+    if (map == null) return null;
+    String? pick(String key, List<String> allowed) => map[key] is String && allowed.contains(map[key]) ? map[key] as String : null;
+    List<String>? list(String key) {
+      final value = map[key];
+      if (value is! List || !value.every((item) => item is String && parts.any((part) => part.$1 == item))) return null;
+      return value.cast<String>();
+    }
+
+    final censor = pick('censor', switches), layer = pick('layer', layers), layerOn = pick('layer_on', switches);
+    final mode = pick('mode', modes), effect = pick('effect', effects), area = pick('area', areas);
+    final strength = pick('strength', strengths), margin = pick('margin', margins), move = pick('move', moves);
+    final words = map['words'], reset = map['reset'], partsOn = list('parts_on'), partsOff = list('parts_off');
+    if (censor == null || layer == null || layerOn == null || mode == null || effect == null || area == null) return null;
+    if (strength == null || margin == null || move == null || words is! String || words.characters.length > 200) return null;
+    if (reset is! bool || partsOn == null || partsOff == null) return null;
+    return ChatCensor(
+      censor: censor,
+      layer: layer,
+      layerOn: layerOn,
+      mode: mode,
+      effect: effect,
+      area: area,
+      strength: strength,
+      margin: margin,
+      words: words,
+      partsOn: partsOn,
+      partsOff: partsOff,
+      move: move,
+      reset: reset,
+    );
+  }
+
+  /// The published layer each tool word names.
+  static String? modelID(String layer) => switch (layer) {
+    'eyes' => 'deepghs-eye-v1-n',
+    'body' => 'booru-yolo-aa22',
+    'exposed' => 'deepghs-censor-v1-n',
+    'feet' => 'foot-anime-v3',
+    _ => null,
+  };
+
+  static String layerName(String modelID) => switch (modelID) {
+    'deepghs-eye-v1-n' => 'eyes',
+    'booru-yolo-aa22' => 'body',
+    'deepghs-censor-v1-n' || 'deepghs-censor-v1-s' => 'exposed',
+    'foot-anime-v3' => 'feet',
+    _ => modelID,
+  };
+
+  /// These settings with the change made. `canEnable`: a model is downloaded (without one, Censor stays off).
+  CensorSettings applied(CensorSettings start, {required bool canEnable}) {
+    var settings = start;
+    if (reset) settings = settings.copyWith(layers: CensorSettings.defaultLayers);
+    if (censor == 'on') settings = settings.copyWith(enabled: canEnable);
+    if (censor == 'off') settings = settings.copyWith(enabled: false);
+    final targets = layer == 'all' ? [for (final one in settings.layers) one.modelID] : [?modelID(layer)];
+    for (final id in targets) {
+      var one = settings.layer(id);
+      if (layerOn != 'same') one = one.copyWith(enabled: layerOn == 'on');
+      if (mode != 'same') one = one.copyWith(mode: CensorMode.named(mode));
+      if (effect != 'same') one = one.copyWith(effect: CensorEffect.named(effect));
+      if (area != 'same') {
+        one = one.copyWith(shape: CensorShape.named(area));
+        // Choosing an area means a shape of its own: the band would ignore it.
+        if (effect == 'same' && one.effect == CensorEffect.band) one = one.copyWith(effect: CensorEffect.black);
+      }
+      final range = CensorSettings.strengthRange, marginRange = CensorSettings.marginRange;
+      if (strength == 'higher') one = one.copyWith(strength: math.min(range.max, one.strength * 1.5));
+      if (strength == 'lower') one = one.copyWith(strength: math.max(range.min, one.strength / 1.5));
+      if (margin == 'larger') one = one.copyWith(margin: math.min(marginRange.max, one.margin + 0.02));
+      if (margin == 'smaller') one = one.copyWith(margin: math.max(marginRange.min, one.margin - 0.02));
+      if (words != 'same') one = one.copyWith(text: words.split(RegExp(r'[\r\n]+')).join(' ').characters.take(CensorSettings.maximumText).toString());
+      if (one.mode == CensorMode.keep && one.shape == CensorShape.whole) one = one.copyWith(shape: CensorShape.box);
+      settings = settings.update(one);
+    }
+    final on = _ids(partsOn).toSet();
+    final off = _ids(partsOff).toSet().difference(on);
+    if (on.isNotEmpty || off.isNotEmpty) {
+      for (final one in [...settings.layers]) {
+        settings = settings.update(one.copyWith(disabledParts: one.disabledParts.difference(on).union(off)));
+      }
+    }
+    final movedID = move == 'same' || layer == 'all' ? null : modelID(layer);
+    if (movedID case final id?) {
+      final order = [...settings.layers];
+      final index = order.indexWhere((one) => one.modelID == id);
+      if (index >= 0) {
+        final moving = order.removeAt(index);
+        move == 'top' ? order.insert(0, moving) : order.add(moving);
+        settings = settings.copyWith(layers: order);
+      }
+    }
+    return settings;
+  }
+
+  /// The settings as the model reads them back in the tool's result: on or off, then each layer, top first.
+  static String describe(CensorSettings settings, {required List<String> layers, required bool missingModels}) {
+    var text = 'Censor ${settings.enabled ? 'on' : 'off'}.';
+    if (missingModels) text += ' Models not downloaded, so it cannot be on yet; the card offers the download.';
+    final shown = settings.layersFor(layers.isEmpty ? [for (final one in CensorSettings.defaultLayers) one.modelID] : layers);
+    text += ' Layers, top first: ${[
+      for (final one in shown)
+        [
+          '${layerName(one.modelID)} ${one.enabled ? 'on' : 'off'}',
+          one.mode.name,
+          one.effect.name,
+          if (one.effect != CensorEffect.band) one.effectiveShape.name,
+          if (one.effect.hasStrength) 'strength ${(one.strength * 100).round()}%',
+          'margin ${(one.margin * 100).round()}%',
+          if (one.overlayText.isNotEmpty) 'words "${one.overlayText}"',
+        ].join(', '),
+    ].join('; ')}.';
+    final off = [
+      for (final part in parts)
+        if (part.$2.every((id) => shown.every((one) => one.disabledParts.contains(id)))) part.$1,
+    ];
+    if (off.isNotEmpty) text += ' Parts off: ${off.join(', ')}.';
+    return text;
+  }
+}
+
+/// What a `censor` tool did on this device, kept with the tool so its card can show it and undo it.
+class ChatCensorRecord {
+  ChatCensorRecord({required this.enabled, required this.layers, required this.needsModels, this.undone = false});
+
+  /// The settings before the change.
+  final bool enabled;
+  final List<CensorLayer> layers;
+
+  /// Censor was asked to turn on but no model is downloaded: the card offers the download.
+  final bool needsModels;
+
+  /// The person undid the change from the card.
+  bool undone;
+
+  CensorSettings get settings => CensorSettings(enabled: enabled, layers: layers);
+
+  static ChatCensorRecord? parse(Object? json) {
+    if (json is! Map || json['enabled'] is! bool || json['layers'] is! List) return null;
+    return ChatCensorRecord(
+      enabled: json['enabled'] as bool,
+      layers: [for (final item in json['layers'] as List) ?CensorLayer.fromJson(item)],
+      needsModels: json['needsModels'] == true,
+      undone: json['undone'] == true,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'enabled': enabled,
+    'layers': [for (final layer in layers) layer.toJson()],
+    'needsModels': needsModels,
+    'undone': undone,
+  };
+}
+
+/// Applies a `censor` tool to this device's settings (`CensorState`).
+abstract final class ChatCensorTool {
+  /// The tool's result for the model and the record for its card; null when the input does not read or there is no censor.
+  static ({String result, ChatCensorRecord record})? apply(Object? input, {CensorState? state, CensorModelStore? models}) {
+    final change = ChatCensor.parse(input);
+    final censorState = state ?? CensorState.shared, store = models ?? CensorModelStore.shared;
+    if (change == null || censorState == null) return null;
+    final before = censorState.settings;
+    final canEnable = store != null && store.installed.isNotEmpty;
+    censorState.settings = change.applied(before, canEnable: canEnable);
+    final needsModels = change.censor == 'on' && !canEnable;
+    return (
+      result: ChatCensor.describe(censorState.settings, layers: [for (final listing in store?.models ?? const <CensorModelListing>[]) listing.id], missingModels: needsModels),
+      record: ChatCensorRecord(enabled: before.enabled, layers: before.layers, needsModels: needsModels),
+    );
+  }
+
+  /// The card's Undo: the settings before, and a result that tells the model so.
+  static String undo(ChatCensorRecord record, {CensorState? state, CensorModelStore? models}) {
+    final censorState = state ?? CensorState.shared!;
+    censorState.settings = record.settings;
+    final store = models ?? CensorModelStore.shared;
+    return 'The person undid this change. ${ChatCensor.describe(censorState.settings, layers: [for (final listing in store?.models ?? const <CensorModelListing>[]) listing.id], missingModels: false)}';
   }
 }
