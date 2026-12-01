@@ -8,7 +8,7 @@ public struct OnboardingView: View {
     @State private var tutorialMode: AppMode = .booru
     @State private var addingServer = false
     @State private var validating: BooruServer?
-    private var hasConnection: Bool { env.isSiteVerified || !env.booru.servers.isEmpty }
+    private var hasConnection: Bool { env.isSiteVerified || !env.booru.servers.isEmpty || !VideoStore.shared.sites.isEmpty }
     private let importsOnly: Bool
     public init(importsOnly: Bool = false) {
         self.importsOnly = importsOnly
@@ -70,9 +70,16 @@ public struct OnboardingView: View {
                     Label(L10n.text("Enter Website Address"), systemImage: "plus.circle")
                         .frame(maxWidth: .infinity).padding(.vertical, 6)
                 }.buttonStyle(.borderedProminent).accessibilityIdentifier("onboarding.addServer")
+                // Every connected website by its whole address, as image websites always were.
                 if env.isSiteVerified {
-                    Label(L10n.text("Comics Mode"), systemImage: "checkmark.circle.fill")
-                        .font(.subheadline).accessibilityIdentifier("onboarding.comicsConnected")
+                    ForEach(Array(env.comicSites.enumerated()), id: \.element) { index, site in
+                        Label(site, systemImage: "checkmark.circle.fill")
+                            .font(.subheadline).accessibilityIdentifier(index == 0 ? "onboarding.comicsConnected" : "onboarding.comics.\(site)")
+                    }
+                }
+                ForEach(VideoStore.shared.sites) { site in
+                    Label(site.domain, systemImage: "checkmark.circle.fill")
+                        .font(.subheadline).accessibilityIdentifier("onboarding.videoConnected")
                 }
                 ForEach(env.booru.servers) { server in
                     HStack {

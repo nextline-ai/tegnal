@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import '../../core/support/l10n.dart';
 import '../design/glass.dart';
 import '../design/symbols.dart';
+import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../home/home_stage.dart';
 import 'app_state.dart';
@@ -661,6 +662,13 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
     AppMode.video => 'Video Mode',
   });
 
+  /// Each mode's colour when chosen, from the same system colours as the folders.
+  static CupertinoDynamicColor _chosenColor(AppMode mode) => switch (mode) {
+    AppMode.manga => SystemColors.blue,
+    AppMode.booru => SystemColors.yellow,
+    AppMode.video => SystemColors.orange,
+  };
+
   static (IconData, IconData) _icons(AppMode mode) => switch (mode) {
     AppMode.manga => (Symbols.book, Symbols.bookFill),
     AppMode.booru => (Symbols.photo, Symbols.photoFill),
@@ -712,15 +720,15 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
                 return Stack(
                   alignment: Alignment.center,
                   children: [
-                    // A blurred grey at 50 % behind: the library scrolling under the bar shows through
-                    // softened, and in dark mode the capsule keeps about the shade it had. The glass
+                    // A lightly blurred, see-through grey behind: the library scrolling under the bar
+                    // stays readable, and in dark mode the capsule keeps the shade it had. The glass
                     // is the lens in front.
                     ClipPath(
                       clipper: const ShapeBorderClipper(shape: StadiumBorder()),
                       child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                        filter: ui.ImageFilter.blur(sigmaX: 5, sigmaY: 5),
                         child: DecoratedBox(
-                          decoration: BoxDecoration(color: dark ? const Color(0x801F1F1F) : const Color(0x80E0E0E0)),
+                          decoration: BoxDecoration(color: dark ? const Color(0x801F1F1F) : const Color(0x66E0E0E0)),
                           child: SizedBox(width: capsule, height: 44),
                         ),
                       ),
@@ -737,18 +745,20 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
                         open: open,
                         capsule: capsule,
                         label: TegnalColors.label.resolveFrom(context),
-                        chosen: dark ? const Color(0xFFFFD60A) : const Color(0xFFB87800),
+                        chosen: [for (final mode in _modes) _chosenColor(mode).resolveFrom(context)],
                       ),
                     ),
-                    // The capsule's two ends darken a little, icons and all, so the row seems to
-                    // turn away under the lens.
+                    // The capsule's two ends shade a little, icons and all, so the row seems to turn
+                    // away under the lens: black in dark mode, white in light mode.
                     IgnorePointer(
                       child: DecoratedBox(
-                        decoration: const ShapeDecoration(
-                          shape: StadiumBorder(),
+                        decoration: ShapeDecoration(
+                          shape: const StadiumBorder(),
                           gradient: LinearGradient(
-                            colors: [Color(0x52000000), Color(0x1A000000), Color(0x00000000), Color(0x00000000), Color(0x1A000000), Color(0x52000000)],
-                            stops: [0, 0.16, 0.32, 0.68, 0.84, 1],
+                            colors: dark
+                                ? const [Color(0x52000000), Color(0x1A000000), Color(0x00000000), Color(0x00000000), Color(0x1A000000), Color(0x52000000)]
+                                : const [Color(0x52FFFFFF), Color(0x1AFFFFFF), Color(0x00FFFFFF), Color(0x00FFFFFF), Color(0x1AFFFFFF), Color(0x52FFFFFF)],
+                            stops: const [0, 0.16, 0.32, 0.68, 0.84, 1],
                           ),
                         ),
                         child: SizedBox(width: capsule, height: 44),
@@ -766,7 +776,7 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
 }
 
 /// The switch's moving icons: two identical rows that move as one under the lens. The outlined
-/// row shows everywhere but under the lens, the filled yellow row only under it, so an icon
+/// row shows everywhere but under the lens, the filled row in each mode's colour only under it, so an icon
 /// changes colour as it crosses the lens edge.
 class _ModeStripPainter extends CustomPainter {
   _ModeStripPainter({
@@ -779,7 +789,9 @@ class _ModeStripPainter extends CustomPainter {
   });
   final List<(IconData, IconData)> icons;
   final double position, open, capsule;
-  final Color label, chosen;
+  final Color label;
+  /// Each mode's colour when chosen, in the same order as the icons.
+  final List<Color> chosen;
 
   /// The same size as the icons of the bar's action group ([ToolbarIconButton]).
   static const iconSize = 22.0;
@@ -792,9 +804,10 @@ class _ModeStripPainter extends CustomPainter {
     return RRect.fromRectAndRadius(Rect.fromCenter(center: size.center(Offset.zero), width: lens.width, height: lens.height), Radius.circular(lens.height / 2));
   }
 
-  void _row(Canvas canvas, Size size, {required bool filled, required Color color}) {
+  void _row(Canvas canvas, Size size, {required bool filled, required List<Color> colors}) {
     for (final (index, (outline, fill)) in icons.indexed) {
       final icon = filled ? fill : outline;
+      final color = colors[index < colors.length ? index : colors.length - 1];
       final painter = TextPainter(
         textDirection: TextDirection.ltr,
         text: TextSpan(
@@ -818,11 +831,11 @@ class _ModeStripPainter extends CustomPainter {
       ..fillType = PathFillType.evenOdd
       ..addRect(bounds)
       ..addRRect(lens));
-    _row(canvas, size, filled: false, color: label);
+    _row(canvas, size, filled: false, colors: [label]);
     canvas.restore();
     canvas.save();
     canvas.clipRRect(lens);
-    _row(canvas, size, filled: true, color: chosen);
+    _row(canvas, size, filled: true, colors: chosen);
     canvas.restore();
     // Icons fade out over the last 10 pt towards each end of the capsule rather than being cut off.
     final fade = capsule - 4, left = (size.width - fade) / 2;
@@ -848,7 +861,7 @@ class _ModeStripPainter extends CustomPainter {
       old.open != open ||
       old.capsule != capsule ||
       old.label != label ||
-      old.chosen != chosen ||
+      !listEquals(old.chosen, chosen) ||
       !listEquals(old.icons, icons);
 }
 
