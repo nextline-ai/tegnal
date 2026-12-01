@@ -388,7 +388,7 @@ enum ChatUserName {
 
 /// The capabilities this app has code for (§4, §11). A bot that needs any other asks for an update.
 enum ChatCapability: String, CaseIterable, Sendable {
-    case exercise, images, videos, choices
+    case exercise, images, videos, choices, censor
     static let known = Set(allCases.map(\.rawValue))
 }
 
@@ -397,7 +397,9 @@ enum ChatCapability: String, CaseIterable, Sendable {
 /// what an older app sends.
 enum ChatSupports {
     static let videos = "videos"
-    static func current(safeMode: Bool, videoSites: Int) -> [String] { videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : [] }
+    /// §13: this app can change Image Mode's censor (every iOS build since the tool).
+    static let censor = "censor"
+    static func current(safeMode: Bool, videoSites: Int) -> [String] { (videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : []) + [censor] }
     static func videoUsable(safeMode: Bool, videoSites: Int) -> Bool { !safeMode && videoSites > 0 }
 }
 
@@ -462,6 +464,8 @@ struct ChatToolCall: Codable, Equatable, Identifiable, Sendable {
     var result: String?
     /// `exercise` on this device: how it went (shown on the finished card). Never sent.
     var outcome: ChatExerciseOutcome?
+    /// `censor` (§13) on this device: the settings before it, for the card's Undo. Never sent.
+    var censor: ChatCensorRecord?
 }
 
 /// A finished exercise: done or skipped, and the time spent or the drawings counted.
@@ -538,7 +542,7 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
 
     static let maximumBytes = 64 * 1024
     static let maximumUserText = 2000
-    static let maximumResultText = 200
+    static let maximumResultText = 600
 
     /// The stored history as the server takes it. Oldest messages are dropped until the body fits, always starting on a
     /// user message with text (the server does the same with its own window); the start's opening message (§7.2) stays

@@ -3,14 +3,19 @@ import Foundation
 /// How a found part is covered.
 enum CensorEffect: String, CaseIterable, Identifiable, Codable, Sendable {
     case mosaic, blur, black
+    /// One long black bar over finds that sit side by side, such as a pair of eyes, turned along them. Its own area.
+    case band
     var id: String { rawValue }
     var title: String {
         switch self {
         case .mosaic: L10n.text("Mosaic")
         case .blur: L10n.text("Blur")
-        case .black: L10n.text("Black Bar")
+        case .black: L10n.text("censor.effect.black")
+        case .band: L10n.text("censor.effect.band")
         }
     }
+    /// Mosaic and blur have a strength; black and the band do not.
+    var hasStrength: Bool { self == .mosaic || self == .blur }
 }
 
 /// The area covered around each find.
@@ -159,6 +164,10 @@ struct CensorLayer: Codable, Equatable, Identifiable, Sendable {
     /// Parts switched off. Covering: not covered. Keeping: not kept. Everything else, including
     /// classes no part names, counts.
     var disabledParts: Set<String> = []
+    /// Words repeated in rows over the covered area (along each bar with the band); empty for none.
+    var text = ""
+    /// The words' height, as a share of the image's longer side. The band fits them to its bar instead.
+    var textSize = CensorSettings.defaultTextSize
     var id: String { modelID }
 
     init(modelID: String, effect: CensorEffect = .mosaic, shape: CensorShape = .box, margin: Double = CensorSettings.defaultMargin) {
@@ -169,11 +178,15 @@ struct CensorLayer: Codable, Equatable, Identifiable, Sendable {
     var excludedClassNames: Set<String> {
         Set(CensorPart.catalog.filter { disabledParts.contains($0.id) }.flatMap(\.classNames))
     }
-    /// Whole Image has no meaning when keeping parts; such a layer keeps boxes.
+    /// Whole Image has no meaning when keeping parts; such a layer keeps boxes. The band draws its own bars.
     var effectiveShape: CensorShape { mode == .keep && shape == .whole ? .box : shape }
+    /// The repeated words, trimmed and kept to one line.
+    var overlayText: String {
+        String(text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces).prefix(CensorSettings.maximumText))
+    }
 
     // Missing keys keep their defaults, so layers saved by an older build still read.
-    enum CodingKeys: String, CodingKey { case modelID, enabled, mode, effect, shape, strength, margin, disabledParts }
+    enum CodingKeys: String, CodingKey { case modelID, enabled, mode, effect, shape, strength, margin, disabledParts, text, textSize }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(modelID: try values.decode(String.self, forKey: .modelID))
@@ -186,13 +199,18 @@ struct CensorLayer: Codable, Equatable, Identifiable, Sendable {
         margin = min(max((try? values.decode(Double.self, forKey: .margin)) ?? CensorSettings.defaultMargin,
                          CensorSettings.marginRange.lowerBound), CensorSettings.marginRange.upperBound)
         disabledParts = (try? values.decode(Set<String>.self, forKey: .disabledParts)) ?? []
+        text = String(((try? values.decode(String.self, forKey: .text)) ?? "").prefix(CensorSettings.maximumText))
+        textSize = min(max((try? values.decode(Double.self, forKey: .textSize)) ?? CensorSettings.defaultTextSize,
+                           CensorSettings.textSizeRange.lowerBound), CensorSettings.textSizeRange.upperBound)
     }
 
     /// Changes whenever this layer would draw differently.
     var signature: String {
         guard enabled else { return "\(modelID):off" }
-        let strength = effect == .black ? 0 : (strength * 1000).rounded()
-        return "\(modelID):\(mode.rawValue):\(effect.rawValue):\(effectiveShape.rawValue):\(strength):\((margin * 1000).rounded()):\(disabledParts.sorted().joined(separator: ","))"
+        let strength = effect.hasStrength ? (strength * 1000).rounded() : 0
+        let shape = effect == .band ? "band" : effectiveShape.rawValue
+        let words = overlayText.isEmpty ? "" : ":\(Data(overlayText.utf8).base64EncodedString()):\(effect == .band ? 0 : (textSize * 1000).rounded())"
+        return "\(modelID):\(mode.rawValue):\(effect.rawValue):\(shape):\(strength):\((margin * 1000).rounded()):\(disabledParts.sorted().joined(separator: ","))\(words)"
     }
 }
 
@@ -203,6 +221,9 @@ struct CensorSettings: Equatable, Sendable {
 
     static let strengthRange = 0.01...0.12, defaultStrength = 0.03
     static let marginRange = 0.0...0.25, defaultMargin = 0.03
+    static let textSizeRange = 0.015...0.1, defaultTextSize = 0.035
+    /// The longest repeated words a layer keeps.
+    static let maximumText = 40
     /// A part counts as found from this score up, unless a model's listing sets its own. Far below the
     /// 0.5–0.8 model authors suggest for inpainting: here a missed part shows what should be covered,
     /// while a false find only covers a little more.
@@ -210,10 +231,10 @@ struct CensorSettings: Equatable, Sendable {
     /// Overlapping finds of the same part above this overlap are one find.
     static let overlap: Float = 0.7
 
-    /// The published models' layers as they start, top first: an eye bar over a mosaic of body areas
+    /// The published models' layers as they start, top first: a band across the eyes over a mosaic of body areas
     /// over round mosaics of exposed parts.
     static let defaultLayers: [CensorLayer] = [
-        CensorLayer(modelID: "deepghs-eye-v1-n", effect: .black, shape: .box, margin: 0.01),
+        CensorLayer(modelID: "deepghs-eye-v1-n", effect: .band, shape: .box, margin: 0.01),
         CensorLayer(modelID: "booru-yolo-aa22", effect: .mosaic, shape: .box, margin: 0.02),
         CensorLayer(modelID: "deepghs-censor-v1-n", effect: .mosaic, shape: .circle, margin: 0.03),
     ]
@@ -261,4 +282,22 @@ struct CensorSettings: Equatable, Sendable {
 
     /// Changes whenever the covered picture would change, so cached results are not reused across it.
     var signature: String { layers.map(\.signature).joined(separator: "|") }
+}
+
+
+/// The censor settings everyone on this device reads and changes: Settings, the AI chatbots' censor tool, and the
+/// environment that closes Comics and Video Mode while censor is on. Saved on every change.
+@MainActor @Observable
+final class CensorState {
+    static let shared = CensorState()
+    var settings: CensorSettings { didSet { if settings != oldValue { settings.save(defaults) } } }
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = ReaderPreferences.booruDefaults) {
+        self.defaults = defaults
+        settings = CensorSettings.load(defaults)
+    }
+
+    /// Reads again what another part of the app wrote straight to the preferences.
+    func reload() { settings = CensorSettings.load(defaults) }
 }

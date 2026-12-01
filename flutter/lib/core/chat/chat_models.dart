@@ -545,7 +545,10 @@ enum ChatCapability {
   exercise,
   images,
   videos,
-  choices;
+  choices,
+  /// §13: changes Image Mode's censor. Known so a bot with it does not ask for an update; Android has no censor yet, so it
+  /// never says it supports the tool and the server never offers it here.
+  censor;
 
   static final known = {for (final value in values) value.name};
 }

@@ -27,7 +27,7 @@ final class CensorVeil: @unchecked Sendable {
 
 /// The row in Image Mode's Start & Safe Mode page.
 struct CensorSettingsLink: View {
-    @SwiftUI.AppStorage(CensorSettings.enabledKey, store: ReaderPreferences.booruDefaults) private var enabled = false
+    private var enabled: Bool { CensorState.shared.settings.enabled }
     var body: some View {
         Section {
             NavigationLink { CensorSettingsView() } label: {
@@ -38,7 +38,7 @@ struct CensorSettingsLink: View {
                 }
             }.accessibilityIdentifier("censor.settingsLink")
         } footer: {
-            Text(L10n.text("Covers explicit parts of images on this device."))
+            Text(L10n.text("Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode."))
         }
     }
 }
@@ -46,7 +46,11 @@ struct CensorSettingsLink: View {
 /// The censor settings being edited, saved on every change so the viewer and thumbnails follow at once.
 @MainActor @Observable
 final class CensorSettingsModel {
-    var settings = CensorSettings.load() { didSet { settings.save() } }
+    let state = CensorState.shared
+    var settings: CensorSettings {
+        get { state.settings }
+        set { state.settings = newValue }
+    }
     let models = CensorModelStore.shared
 
     /// Layers for every model listed or installed, top first.
@@ -88,8 +92,9 @@ enum CensorLayerStyle {
     /// One line saying what the layer does, for its row.
     static func summary(_ layer: CensorLayer, classes: [String]) -> String {
         guard layer.enabled else { return L10n.text("settings.value.off") }
-        var parts = [layer.effect.title, layer.effectiveShape.title]
+        var parts = layer.effect == .band ? [layer.effect.title] : [layer.effect.title, layer.effectiveShape.title]
         if layer.mode == .keep { parts.append(CensorMode.keep.title) }
+        if !layer.overlayText.isEmpty { parts.append("“" + layer.overlayText + "”") }
         let all = CensorPart.parts(for: Set(classes))
         let on = all.filter { !layer.disabledParts.contains($0.id) }.count
         if on < all.count { parts.append(L10n.text("%@ of %@ parts", String(on), String(all.count))) }
@@ -237,21 +242,40 @@ struct CensorLayerView: View {
                 Picker(L10n.text("Effect"), selection: layer.effect) {
                     ForEach(CensorEffect.allCases) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented).accessibilityIdentifier("censor.effect")
-                Picker(L10n.text("Area"), selection: layer.shape) {
-                    ForEach(shapes(listing: listing, keep: keep)) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).accessibilityIdentifier("censor.shape")
+                if layer.wrappedValue.effect != .band {
+                    Picker(L10n.text("Area"), selection: layer.shape) {
+                        ForEach(shapes(listing: listing, keep: keep)) { Text($0.title).tag($0) }
+                    }.pickerStyle(.segmented).accessibilityIdentifier("censor.shape")
+                }
+                LabeledContent(L10n.text("Repeated Words")) {
+                    TextField(L10n.text("censor.text.placeholder"), text: Binding(
+                        get: { layer.wrappedValue.text },
+                        set: { layer.wrappedValue.text = String($0.prefix(CensorSettings.maximumText)) }))
+                        .multilineTextAlignment(.trailing)
+                        .submitLabel(.done)
+                        .accessibilityIdentifier("censor.text")
+                }
                 DisclosureGroup(isExpanded: $finer) {
-                    if layer.wrappedValue.effect != .black {
+                    if layer.wrappedValue.effect.hasStrength {
                         shareRow(L10n.text("Strength"), value: layer.strength, range: CensorSettings.strengthRange, identifier: "censor.strength")
                     }
                     shareRow(L10n.text(keep ? "Visible Margin" : "Margin"), value: layer.margin, range: CensorSettings.marginRange, identifier: "censor.margin")
+                    if !layer.wrappedValue.overlayText.isEmpty && layer.wrappedValue.effect != .band {
+                        shareRow(L10n.text("Word Size"), value: layer.textSize, range: CensorSettings.textSizeRange, identifier: "censor.textSize")
+                    }
                 } label: {
                     Text(L10n.text("Fine Tuning"))
                 }
             } header: { Text(L10n.text("Effect")) } footer: {
-                Text(L10n.text(keep
-                    ? "Strength is the mosaic block or blur size. Visible Margin widens what stays visible around each kept part. Both are shares of the image's longer side."
-                    : "Strength is the mosaic block or blur size. Margin widens the cover past each part. Both are shares of the image's longer side."))
+                VStack(alignment: .leading, spacing: 4) {
+                    if layer.wrappedValue.effect == .band {
+                        Text(L10n.text("Band: finds side by side, such as a pair of eyes, are covered by one long black bar along them."))
+                    }
+                    Text(L10n.text("Repeated Words: shown again and again over the covered area. Leave empty for none."))
+                    Text(L10n.text(keep
+                        ? "Strength is the mosaic block or blur size. Visible Margin widens what stays visible around each kept part. Both are shares of the image's longer side."
+                        : "Strength is the mosaic block or blur size. Margin widens the cover past each part. Both are shares of the image's longer side."))
+                }
             }
             ForEach(CensorPartCategory.allCases) { category in
                 let group = parts.filter { $0.category == category }

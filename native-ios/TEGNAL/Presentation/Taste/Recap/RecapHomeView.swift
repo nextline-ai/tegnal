@@ -48,12 +48,12 @@ struct RecapHomeView: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("taste.monthly")
         .toolbar {
             ToolbarItem(placement: .principal) {
-                if !env.booruSafeMode {
+                if !env.adultModesClosed {
                     AppModeSwitch(previewMode: $kind, modes: switchModes)
                 }
             }
         }
-        .environment(\.recapPrivate, env.booruSafeMode)
+        .environment(\.recapPrivate, env.adultModesClosed)
         .task { if artwork == nil { artwork = RecapArtwork(env: env) } }
         .task(id: requestKey) {
             await load()
@@ -62,7 +62,7 @@ struct RecapHomeView: View {
             if let artwork { for recap in ([shelf.latest, shelf.year, shelf.week, shelf.sample].compactMap { $0 } + shelf.pastIssues.prefix(8)) { await shelf.measure(recap, artwork: artwork, env: env) } }
         }
         .appFullScreenCover(item: $reading) { item in
-            RecapStoryView(recap: item.recap, palette: shelf.palette(item.recap)).environment(artwork ?? RecapArtwork(env: env)).environment(\.recapPrivate, env.booruSafeMode)
+            RecapStoryView(recap: item.recap, palette: shelf.palette(item.recap)).environment(artwork ?? RecapArtwork(env: env)).environment(\.recapPrivate, env.adultModesClosed)
         }
     }
     private func open(_ recap: TasteRecap) { reading = .init(recap: shelf.opened(recap), palette: shelf.palette(recap)) }
