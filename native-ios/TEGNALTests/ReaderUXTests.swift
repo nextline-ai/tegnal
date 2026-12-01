@@ -1249,7 +1249,8 @@ final class ReaderUXTests: XCTestCase {
         }
         let before = height(preview.display)
         let clearedTextHeight = height(nil)
-        XCTAssertGreaterThan(before - clearedTextHeight, 20, "The fixture must reproduce a substantial height change when text is cleared")
+        // Titles are one line, so clearing the text loses the artist line (about 16 pt), not a second title line.
+        XCTAssertGreaterThan(before - clearedTextHeight, 10, "The fixture must reproduce a visible height change when text is cleared")
         preview.discardDisplayContent()
         XCTAssertNil(preview.gallery)
         XCTAssertEqual(height(preview.display), before, accuracy: 0.5, "A returning row must not change height while its metadata reloads")
