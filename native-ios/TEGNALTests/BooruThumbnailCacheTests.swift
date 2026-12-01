@@ -215,6 +215,93 @@ final class BooruThumbnailCacheTests: XCTestCase {
     }
 }
 
+final class ThumbnailLoadingTests: XCTestCase {
+    private func directory() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true) }
+    @MainActor private func preview() -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { context in UIColor.systemRed.setFill(); context.fill(CGRect(x: 0, y: 0, width: 40, height: 40)) }.pngData()!
+    }
+
+    func testGateRunsAFewAtOnceNewestFirstAndDropsCancelledWaiters() async throws {
+        let gate = LoadGate(limit: 2)
+        let log = OrderLog()
+        let blockers = (0..<2).map { index in Task { try await gate.run { try await Task.sleep(for: .milliseconds(150)); await log.add("b\(index)") } } }
+        try await Task.sleep(for: .milliseconds(20))
+        let old = Task { try await gate.run { await log.add("old") } }
+        try await Task.sleep(for: .milliseconds(10))
+        let gone = Task { try await gate.run { await log.add("gone") } }
+        try await Task.sleep(for: .milliseconds(10))
+        let new = Task { try await gate.run { await log.add("new") } }
+        try await Task.sleep(for: .milliseconds(10))
+        let waiting = await gate.waitingCount
+        XCTAssertEqual(waiting, 3, "Two run; the rest wait")
+        gone.cancel()
+        for blocker in blockers { try await blocker.value }
+        try await old.value; try await new.value
+        do { try await gone.value; XCTFail("A cancelled waiter never runs") } catch {}
+        let order = await log.items
+        XCTAssertFalse(order.contains("gone"))
+        XCTAssertLessThan(order.firstIndex(of: "new")!, order.firstIndex(of: "old")!, "The newest waiting runs first")
+    }
+
+    @MainActor func testADownloadNoCellWaitsForIsCancelled() async throws {
+        let root = directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let loader = SlowLoader(data: preview())
+        let cache = BooruThumbnailCache(directory: root, keptDirectory: root.appendingPathComponent("kept"), loadData: { url, _ in try await loader.load(url) })
+        let server = BooruServer.presets[0]
+        let cell = Task { try await cache.image(url: URL(string: "https://example.test/left.png")!, server: server) }
+        for _ in 0..<100 where await loader.started == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        cell.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+        let finished = await loader.finished, cancelled = await loader.cancelled
+        XCTAssertEqual(finished, 0)
+        XCTAssertEqual(cancelled, 1, "A cell scrolled past stops its download")
+    }
+
+    @MainActor func testASavedImageKeepsItsThumbnailWhenTheCacheIsCleared() async throws {
+        let root = directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let kept = root.appendingPathComponent("kept")
+        let loader = SlowLoader(data: preview(), delay: .milliseconds(5))
+        let cache = BooruThumbnailCache(directory: root.appendingPathComponent("cache"), keptDirectory: kept, loadData: { url, _ in try await loader.load(url) })
+        let server = BooruServer.presets[0]
+        let saved = BooruPost(serverID: server.id, postID: 7, width: 40, height: 40, tags: [], artists: [], rating: "g", score: 0, fileExtension: "png")
+        let other = BooruPost(serverID: server.id, postID: 8, width: 40, height: 40, tags: [], artists: [], rating: "g", score: 0, fileExtension: "png")
+        await cache.setSaved { _, post in post == 7 }
+        let first = try await cache.image(url: URL(string: "https://example.test/7.png")!, server: server, post: saved)
+        _ = try await cache.image(url: URL(string: "https://example.test/8.png")!, server: server, post: other)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: kept.path).count, 1, "Only the saved image is kept")
+
+        await cache.clear()
+        await loader.goOffline()
+        let back = try await cache.image(url: URL(string: "https://example.test/7.png")!, server: server, post: saved)
+        XCTAssertEqual(back.size, first.size, "A saved image shows with the cache emptied and no network")
+
+        cache.pruneKept(saved: ["\(server.id):8"])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: kept.path).isEmpty, "An image no longer saved lets its thumbnail go")
+    }
+}
+
+private actor OrderLog {
+    var items: [String] = []
+    func add(_ item: String) { items.append(item) }
+}
+
+private actor SlowLoader {
+    let data: Data
+    let delay: Duration
+    var started = 0, finished = 0, cancelled = 0
+    var offline = false
+    init(data: Data, delay: Duration = .seconds(2)) { self.data = data; self.delay = delay }
+    func goOffline() { offline = true }
+    func load(_ url: URL) async throws -> Data {
+        guard !offline else { throw URLError(.notConnectedToInternet) }
+        started += 1
+        do { try await Task.sleep(for: delay) } catch { cancelled += 1; throw error }
+        finished += 1
+        return data
+    }
+}
+
 final class PageImageDecodeQueueTests: XCTestCase {
     @MainActor func testDecodeQueueLimitsIndependentRequests() async throws {
         let queue = PageImageDecodeQueue(limit: 2), probe = BlockingImageDecodeProbe()

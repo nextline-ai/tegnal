@@ -2250,21 +2250,15 @@ final class WeeklyHabitsTests: XCTestCase {
 }
 
 @MainActor final class RecentWorksTests: XCTestCase {
-    func testCoversMoveOutOfCachesAndAMissingOneComesBackFromTheWebsite() throws {
+    func testAMissingCoverComesBackFromTheWebsite() throws {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
-        let legacy = root.appendingPathComponent("Caches"), covers = root.appendingPathComponent("Support")
+        let covers = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         let red = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 90)).image { context in UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 60, height: 90)) }
-        let first = RecentWorks(defaults: defaults, covers: legacy)
-        first.opened(work(5))
-        first.opened(work(6))
-        first.storeCover(red, for: 5)
-        XCTAssertTrue(first.hasCover(5))
-
-        let recents = RecentWorks(defaults: defaults, covers: covers, legacyCovers: legacy)
-        XCTAssertTrue(recents.hasCover(5), "Covers kept in Caches move over")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+        let recents = RecentWorks(defaults: defaults, covers: covers)
+        recents.opened(work(5))
+        recents.opened(work(6))
+        recents.storeCover(red, for: 5)
         var asked = 0
         recents.websiteCover = { _ in asked += 1; return red }
         let looked = expectation(description: "cover looked for")

@@ -183,13 +183,14 @@ struct ReadingQueueItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// Where the small covers of Up Next and Recent Works are kept. They used to live in Caches, which
-/// iOS empties when space runs low, so a list kept for weeks lost its pictures; they now live in
-/// Application Support, kept out of iCloud backup, and the ones in Caches move over once.
+/// Where Up Next keeps its small covers. They used to live in Caches, which iOS empties when space
+/// runs low, so a list kept for weeks lost its pictures; they now live in Application Support, kept
+/// out of iCloud backup, and the ones in Caches move over once. Recent Works stays a cache.
 enum KeptCovers {
     static func folder(_ name: String) -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(name, isDirectory: true)
     }
+    /// The Caches folder of the same name.
     static func legacyFolder(_ name: String) -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(name, isDirectory: true)
     }

@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import ImageIO
+import CryptoKit
 import UniformTypeIdentifiers
 
 /// NSCache synchronizes lookup/insert/removal internally. Configuration stays
@@ -20,7 +21,17 @@ actor BooruThumbnailCache {
     static let shared = BooruThumbnailCache()
     private let cache = BooruThumbnailMemoryCache()
     private var disk: BooruThumbnailDiskCache
-    private var inFlight: [String: Task<UIImage, Error>] = [:]
+    /// A download and the cells waiting for it; when every one has gone, it is cancelled.
+    private struct Flight { let task: Task<UIImage, Error>; var waiters: Set<UUID> }
+    private var inFlight: [String: Flight] = [:]
+    /// Six downloads at once, the newest first, so the cells on screen come before ones scrolled past.
+    private let gate = LoadGate(limit: 6)
+    /// Saved images keep their thumbnail here for good, never cleared for space. Out of iCloud backup:
+    /// it can be downloaded again, it just should not have to be.
+    private nonisolated let keptDirectory: URL
+    /// Whether an image is saved, so its thumbnail is kept. Set once the library is open.
+    private var isSaved: @Sendable (String, Int64) -> Bool = { _, _ in false }
+    func setSaved(_ isSaved: @escaping @Sendable (String, Int64) -> Bool) { self.isSaved = isSaved }
     private var prefetchQueue: [(key: String, url: URL, server: BooruServer)] = []
     private var prefetchKeys = Set<String>()
     private var prefetchWorkers: [UUID: Task<Void, Never>] = [:]
@@ -33,13 +44,49 @@ actor BooruThumbnailCache {
         return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true))
     }()
     func clear() {
-        generation = UUID(); inFlight.values.forEach { $0.cancel() }; inFlight = [:]
+        generation = UUID(); inFlight.values.forEach { $0.task.cancel() }; inFlight = [:]
         cancelPrefetch()
         cache.removeAllObjects(); disk.clear()
     }
     init(directory: URL = BooruThumbnailDiskCache.defaultDirectory, diskCapacity: Int = 256 * 1024 * 1024,
-         loadData: (@Sendable (URL, BooruServer) async throws -> Data)? = nil) {
+         keptDirectory: URL? = nil, loadData: (@Sendable (URL, BooruServer) async throws -> Data)? = nil) {
         disk = .init(directory: directory, capacity: diskCapacity); self.loadData = loadData
+        self.keptDirectory = keptDirectory ?? AppStorage.sharedContainerURL.appendingPathComponent("BooruPictures", isDirectory: true)
+    }
+
+    /// A saved image's kept thumbnail, named by the server and the image, not its address.
+    private nonisolated func keptFile(_ post: BooruPost) -> URL {
+        keptDirectory.appendingPathComponent(SHA256.hash(data: Data("\(post.serverID):\(post.postID)".utf8)).map { String(format: "%02x", $0) }.joined() + ".img")
+    }
+
+    private func keep(_ data: Data, for post: BooruPost) {
+        let file = keptFile(post)
+        guard !FileManager.default.fileExists(atPath: file.path) else { return }
+        if !FileManager.default.fileExists(atPath: keptDirectory.path) {
+            try? FileManager.default.createDirectory(at: keptDirectory, withIntermediateDirectories: true)
+            var folder = keptDirectory
+            var values = URLResourceValues(); values.isExcludedFromBackup = true
+            try? folder.setResourceValues(values)
+        }
+        try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// Removes kept thumbnails of images no longer saved, however they left (a folder deleted, a
+    /// change from another device). `saved` holds "server:image" names, as the library writes them.
+    nonisolated func pruneKept(saved: Set<String>) {
+        let directory = keptDirectory
+        Task.detached(priority: .utility) {
+            let keep = Set(saved.map { SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined() + ".img" })
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [] where !keep.contains(name) {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
+        }
+    }
+
+    /// Lets go of a kept thumbnail when its image leaves the library.
+    nonisolated func release(_ post: BooruPost) {
+        let file = keptFile(post)
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) }
     }
     nonisolated func cachedImage(url: URL, server: BooruServer) -> UIImage? {
         cache.object(forKey: Self.key(url, server) as NSString)
@@ -101,32 +148,56 @@ actor BooruThumbnailCache {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { throw BooruError.invalidResponse }
         return try ReaderTranslationImage.decode(source: source, rect: rect)
     }
-    func image(url: URL, server: BooruServer) async throws -> UIImage {
+    /// `post` names the image, so a saved one keeps its thumbnail for good.
+    func image(url: URL, server: BooruServer, post: BooruPost? = nil) async throws -> UIImage {
         let key = cacheKey(url, server)
-        if let image = cache.object(forKey: key as NSString) { return image }
-        if let pending = inFlight[key] { return try await pending.value }
-        if let data = disk.read(key) {
+        let kept = post.flatMap { isSaved($0.serverID, $0.postID) ? $0 : nil }
+        if let image = cache.object(forKey: key as NSString) {
+            if let kept, !FileManager.default.fileExists(atPath: keptFile(kept).path), let data = disk.read(key) { keep(data, for: kept) }
+            return image
+        }
+        for (data, fromKept) in [(kept.flatMap { try? Data(contentsOf: keptFile($0)) }, true), (disk.read(key), false)] {
+            guard let data else { continue }
             if let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
                let image = Self.thumbnail(source) {
                 cache.setObject(image, forKey: key as NSString, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count)
+                if !fromKept, let kept { keep(data, for: kept) }
                 return image
             }
-            disk.remove(key)
+            if !fromKept { disk.remove(key) }
         }
-        let captured = generation
-        // A shared load survives cell reuse and feeds both memory and disk caches.
-        let task = Task<UIImage, Error> {
-            let (source, file) = try await imageSource(url, server: server)
-            defer { if let file { try? FileManager.default.removeItem(at: file) } }
-            try Task.checkCancellation()
-            guard captured == generation, let image = Self.thumbnail(source), let cgImage = image.cgImage else { throw BooruError.invalidResponse }
-            cache.setObject(image, forKey: key as NSString, cost: cgImage.bytesPerRow * cgImage.height)
-            if let data = Self.encoded(image, cgImage) { disk.write(data, key: key) }
-            return image
+        if inFlight[key] == nil {
+            let captured = generation, gate = gate
+            // A shared load survives cell reuse and feeds both memory and disk caches.
+            let task = Task<UIImage, Error> {
+                let (source, file) = try await gate.run { try await self.imageSource(url, server: server) }
+                defer { if let file { try? FileManager.default.removeItem(at: file) } }
+                try Task.checkCancellation()
+                guard captured == generation, let image = Self.thumbnail(source), let cgImage = image.cgImage else { throw BooruError.invalidResponse }
+                cache.setObject(image, forKey: key as NSString, cost: cgImage.bytesPerRow * cgImage.height)
+                if let data = Self.encoded(image, cgImage) {
+                    disk.write(data, key: key)
+                    if let kept { keep(data, for: kept) }
+                }
+                return image
+            }
+            inFlight[key] = Flight(task: task, waiters: [])
         }
-        inFlight[key] = task
-        defer { if captured == generation { inFlight[key] = nil } }
-        return try await task.value
+        let waiter = UUID()
+        inFlight[key]?.waiters.insert(waiter)
+        guard let task = inFlight[key]?.task else { throw CancellationError() }
+        return try await withTaskCancellationHandler {
+            defer { leave(key, waiter) }
+            return try await task.value
+        } onCancel: {
+            Task { await self.leave(key, waiter) }
+        }
+    }
+
+    /// A cell stops waiting. The last one to go cancels a download no one still wants.
+    private func leave(_ key: String, _ waiter: UUID) {
+        guard var flight = inFlight[key], flight.waiters.remove(waiter) != nil else { return }
+        if flight.waiters.isEmpty { inFlight[key] = nil; flight.task.cancel() } else { inFlight[key] = flight }
     }
 
     /// Pixels kept on the shorter side, and the most kept on the longer one.
@@ -244,7 +315,7 @@ struct BooruThumbnail: View {
                 return
             }
             do {
-                let loaded = try await BooruThumbnailCache.shared.image(url: url, server: server)
+                let loaded = try await BooruThumbnailCache.shared.image(url: url, server: server, post: post)
                 try Task.checkCancellation()
                 image = loaded
             }

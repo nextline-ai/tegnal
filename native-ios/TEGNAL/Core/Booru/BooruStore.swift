@@ -348,7 +348,7 @@ final class BooruStore: @unchecked Sendable {
             return adding
         }
         revision += 1
-        if adding { warmSavedPreview(post) }
+        if adding { warmSavedPreview(post) } else { BooruThumbnailCache.shared.release(post) }
     }
 
     func favorites(serverIDs: [String], folderID: String? = nil) -> [BooruPost] {
@@ -509,10 +509,12 @@ final class BooruStore: @unchecked Sendable {
     }
 
     private func warmSavedPreview(_ post: BooruPost) {
-        guard prefetchSavedPreviews, let server = servers.first(where: { $0.id == post.serverID }), let url = post.previewURL ?? post.sampleURL else { return }
-        let store = VisualFingerprintStore(database: database)
+        guard let server = servers.first(where: { $0.id == post.serverID }), let url = post.previewURL ?? post.sampleURL else { return }
+        let store = VisualFingerprintStore(database: database), fingerprints = prefetchSavedPreviews
         Task(priority: .utility) {
-            guard let image = try? await BooruThumbnailCache.shared.image(url: url, server: server), let data = image.jpegData(compressionQuality: 0.9) else { return }
+            // Loading it keeps the saved image's thumbnail for good.
+            guard let image = try? await BooruThumbnailCache.shared.image(url: url, server: server, post: post), fingerprints,
+                  let data = image.jpegData(compressionQuality: 0.9) else { return }
             _ = try? await store.save(data: data, scope: server.id, id: post.postID)
         }
     }
