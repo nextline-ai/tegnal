@@ -149,6 +149,16 @@ class VideoPreviewer extends ChangeNotifier {
     schedule();
   }
 
+  /// How long the list must rest before the clip of the card in the middle starts: one card, one clip, and none while
+  /// the person is looking through the list.
+  static const rest = Duration(seconds: 2);
+
+  /// The list moved: the wait for a clip is dropped at once and starts over once the list rests.
+  void moved() {
+    _dwell?.cancel();
+    schedule();
+  }
+
   void unregister(VideoItem item) {
     if (_cells.remove(item.id) != null && (_target == item.id || playing == item.id)) schedule();
   }
@@ -177,15 +187,16 @@ class VideoPreviewer extends ChangeNotifier {
         }
       }
     }
-    if (target == _target) return;
-    _target = target;
+    if (target != _target) {
+      _target = target;
+      if (controller != null && playing != target) _release();
+    }
     _dwell?.cancel();
-    if (playing != null && playing != target) stop();
     final item = target == null ? null : _cells[target]?.$2;
-    if (item == null) return;
-    // A card must rest in the middle a moment; one scrolling past never starts.
-    _dwell = Timer(const Duration(milliseconds: 450), () {
-      if (_target == item.id && !_suspended) unawaited(_start(item));
+    if (item == null || playing == item.id) return;
+    // A card must rest in the middle with the list still for a while; every movement starts the wait over.
+    _dwell = Timer(rest, () {
+      if (_target == item.id && !_suspended && playing != item.id) unawaited(_start(item));
     });
   }
 
@@ -221,6 +232,11 @@ class VideoPreviewer extends ChangeNotifier {
   void stop() {
     _dwell?.cancel();
     _target = null;
+    _release();
+  }
+
+  /// Lets the one clip go; only one ever plays.
+  void _release() {
     final old = controller;
     controller = null;
     if (playing != null) {
@@ -808,7 +824,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
     _load();
   }
 
-  void _onScroll() => VideoPreviewer.shared.schedule();
+  void _onScroll() => VideoPreviewer.shared.moved();
 
   String get _trimmed => _search.text.trim();
 
@@ -1085,7 +1101,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
         children: [
           NotificationListener<ScrollNotification>(
             onNotification: (_) {
-              VideoPreviewer.shared.schedule();
+              VideoPreviewer.shared.moved();
               return false;
             },
             child: SearchScrollView(
