@@ -436,8 +436,8 @@ private struct GalleryFeedView: View {
                         categoryMenu
                     }
                 }.id("content.top")
-                if loader.firstPage > 1 && !picksNoSite {
-                    ExplorePageHeader(page: loader.firstPage, identifier: "content.page", previous: { jump(to: loader.firstPage - 1) }, first: { jump(to: 1) })
+                if (loader.firstPage > 1 || loader.startsMidPage) && !picksNoSite {
+                    ExplorePageHeader(page: loader.firstPage, identifier: "content.page", previous: { jump(to: loader.previousPage) }, first: { jump(to: 1) })
                 }
                 if picksNoSite {
                     ComicNoSiteSelectionView().padding(.top, 40)
@@ -449,6 +449,7 @@ private struct GalleryFeedView: View {
                     // Read once for the grid: each lazy cell reading the loader would observe it again.
                     let previews = loader.previews
                     let lines = feedLines(visibleEntries, previews: previews, columns: style.columns)
+                    let _ = (lineAnchors.columns = style.columns)
                     ForEach(lines) { line in
                         Group {
                             switch line.row {
@@ -468,6 +469,10 @@ private struct GalleryFeedView: View {
                             }
                         }
                         .id(line.id.id)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("gallery.feedViewport")) } action: { [lineAnchors] in
+                            lineAnchors.frames[line.id.id] = $0
+                        }
+                        .onDisappear { [lineAnchors] in lineAnchors.frames[line.id.id] = nil }
                         .onAppear {
                             let indices = line.row.positions.map { visibleEntries[$0].offset }
                             if let first = indices.min() {
@@ -523,6 +528,7 @@ private struct GalleryFeedView: View {
             do { try env.database.clearSearchHistory(); reloadSearches() } catch { toast = error.localizedDescription }
         }
         .pageJumpPrompt(isPresented: $choosingPage, jump: loader.pageJump, suggested: loader.lastLoadedPage + 1) { jump(to: $0) }
+        .onChange(of: loader.items.count) { trim(keeping: scrollProxy) }
         .onChange(of: isSearchFocused) { _, focused in if focused { reloadSearches() } }
         .typeErased()
         .onChange(of: query.language) { _, language in
@@ -566,7 +572,8 @@ private struct GalleryFeedView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 AppToolbarActions {
-                    ExploreJumpMenu(jump: picksNoSite || env.listsSeveralComicSites ? .unavailable : loader.pageJump, firstPage: loader.firstPage, identifier: "content.jump",
+                    ExploreJumpMenu(jump: picksNoSite || env.listsSeveralComicSites ? .unavailable : loader.pageJump,
+                                    firstPage: loader.startsMidPage ? max(2, loader.firstPage) : loader.firstPage, identifier: "content.jump",
                                     top: { isSearchFocused = false; scrollProxy.scrollTo("content.top", anchor: .top) },
                                     choosePage: { isSearchFocused = false; choosingPage = true }, first: { jump(to: 1) })
                     ComicSiteMenu()
@@ -670,6 +677,32 @@ private struct GalleryFeedView: View {
     private func jump(to page: Int) {
         guard !picksNoSite, !env.listsSeveralComicSites, let page = loader.pageJump.page(page) else { return }
         loader.load(effectiveQuery, reset: true, site: env.mangaSiteAddress, startPage: page)
+    }
+
+    /// A list grown past what it keeps lets go of its first works. It cuts where every line after
+    /// stays as it is and puts the line at the top of the screen back where it was, so nothing moves.
+    private func trim(keeping scrollProxy: ScrollViewProxy) {
+        guard loader.canTrim, !picksNoSite, lineAnchors.columns > 0,
+              let anchor = lineAnchors.frames.filter({ $0.value.maxY > 0 }).min(by: { $0.value.minY < $1.value.minY }) else { return }
+        let entries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
+        // Half of what the list keeps stays above the screen, to scroll back through.
+        guard let kept = entries.firstIndex(where: { $0.element.id == anchor.key }),
+              kept - GalleryFeedLoader.keptAbove >= GalleryFeedLoader.pageSize else { return }
+        let previews = loader.previews
+        let artists = entries.map { previews[$0.element]?.display?.artistNames }
+        let columns = lineAnchors.columns
+        let groups = !browsesArtist
+        let rows = AuthorRuns.rows(count: entries.count, runs: groups ? AuthorRuns.runs(artists: artists, columns: columns) : [], columns: columns)
+        guard let cut = AuthorRuns.cut(rows: rows, artists: artists, columns: columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove),
+              cut <= kept else { return }
+        // Where the line sits on screen, as the point of it that lines up with the same point of the screen.
+        let room = paginationViewport.height - anchor.value.height
+        let point = UnitPoint(x: 0.5, y: room > 1 ? anchor.value.minY / room : 0)
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            loader.trimLeading(entries[cut].offset)
+            scrollProxy.scrollTo(anchor.key, anchor: point)
+        }
     }
 
     private struct FeedLine: Identifiable {
@@ -952,6 +985,9 @@ struct ThumbnailTaps: ViewModifier {
 /// Written while the feed lays out its lines, read when the reader closes; never drawn from.
 private final class FeedLineAnchors {
     var ids: [Int64: Int64] = [:]
+    /// Where each line on screen is, by the work that names it, and the columns they were laid in.
+    var frames: [Int64: CGRect] = [:]
+    var columns = 0
 }
 
 private final class GalleryPaginationViewport {
@@ -1871,6 +1907,16 @@ final class GalleryFeedLoader {
     static let pageSize = 24
     /// The page the list starts on: 1, or the page a jump went to.
     private(set) var firstPage = 1
+    /// Whether works of `firstPage` before the first one shown were let go of (see `trimLeading`).
+    private(set) var startsMidPage = false
+    /// A long list keeps this many works at most. Every work kept costs each update of the list,
+    /// so a list scrolled through tens of thousands of works stalled the scroll; beyond this the
+    /// works at the top are let go of a stretch at a time, and the list starts on a later page.
+    static var keptWorks = 480
+    /// The works a trim leaves above the screen, to scroll back through.
+    static var keptAbove: Int { keptWorks / 2 }
+    /// Where each loaded page starts in `items`, and its offset in the website's list.
+    @ObservationIgnored private var pageStarts: [(index: Int, offset: Int)] = []
     /// Whether the list can go straight to a page, and how far.
     private(set) var pageJump: PageJump = .unavailable
     /// The last page shown so far.
@@ -1973,7 +2019,7 @@ final class GalleryFeedLoader {
             previousCoverIndex = nil
             retainedCoverIDs.removeAll()
             items = []; nextOffset = 0; hasMore = false; previews.removeAll(); didLoad = false
-            if startPage == nil { firstPage = 1 }
+            if startPage == nil { firstPage = 1; startsMidPage = false }
         }
         if let startPage {
             // A jump replaces what the list shows with the page it went to.
@@ -1983,6 +2029,7 @@ final class GalleryFeedLoader {
                 items = []; previews.removeAll(); hasMore = false
             }
             firstPage = max(1, startPage)
+            startsMidPage = false
             nextOffset = PageJump.offset(page: firstPage, pageSize: Self.pageSize)
         }
         currentQuery = query
@@ -2033,6 +2080,8 @@ final class GalleryFeedLoader {
                         if let images = self.images(for: item) { self.previews[item] = GalleryFeedPreview(id: item.id, source: self.source(for: item), images: images) }
                     }
                 }
+                if reset { self.pageStarts = [(0, offset)]; self.startsMidPage = false }
+                else { self.pageStarts.append((self.items.count, offset)) }
                 self.items = updated
                 self.didLoad = true
                 if reset { self.pageJump = jump }
@@ -2048,6 +2097,35 @@ final class GalleryFeedLoader {
         }
         task = request
         return request
+    }
+
+    /// Whether the list has grown past what it keeps and can start on a later page instead: only
+    /// a list of one website whose pages can be gone to, so the works let go of stay reachable.
+    var canTrim: Bool { combinedSites == nil && pageJump.isAvailable && !loading && items.count > Self.keptWorks }
+
+    /// The page "Previous Page" goes to: the start of the first page, when part of it was let go of.
+    var previousPage: Int { startsMidPage ? firstPage : firstPage - 1 }
+
+    /// Lets go of the first `count` works. The list then starts on the page of the first work left.
+    func trimLeading(_ count: Int) {
+        guard count > 0, count < items.count, let page = pageStarts.lastIndex(where: { $0.index <= count }) else { return }
+        let removed = items[..<count]
+        var kept = previews
+        for item in removed {
+            prefetchTasks[item]?.task.cancel()
+            kept.removeValue(forKey: item)?.cancel()
+        }
+        let start = pageStarts[page]
+        startsMidPage = start.index < count
+        firstPage = PageJump.page(offset: start.offset, pageSize: Self.pageSize)
+        pageStarts = [(0, start.offset)] + pageStarts[(page + 1)...].map { ($0.index - count, $0.offset) }
+        let dropped = Set(removed)
+        retainedCoverIDs.subtract(dropped)
+        prefetchWindow.removeAll { dropped.contains($0) }
+        prefetchQueue.removeAll { dropped.contains($0) }
+        previousCoverIndex = previousCoverIndex.map { max(0, $0 - count) }
+        previews = kept
+        items.removeFirst(count)
     }
 
     @discardableResult func retry(_ query: GalleryQuery) -> Task<Void, Never> { load(query, reset: lastReset, combinedSites: combinedSites) }

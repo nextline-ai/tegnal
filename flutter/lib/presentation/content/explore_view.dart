@@ -173,7 +173,15 @@ class _ExploreViewState extends State<ExploreView> {
       setState(() {});
     });
     _search.addListener(_textChanged);
-    _loader.addListener(() => setState(() {}));
+    _loader.addListener(() {
+      setState(() {});
+      if (_loader.items.length != _trimmedAt) {
+        _trimmedAt = _loader.items.length;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _trim();
+        });
+      }
+    });
     widget.content.addListener(_contentChanged);
     _reloadBookmarks();
     // Saved marks follow the works table, as the native view observes it.
@@ -184,6 +192,34 @@ class _ExploreViewState extends State<ExploreView> {
   }
 
   StreamSubscription<int>? _libraryChanges;
+
+  /// The list's length when a trim was last considered, and the columns its lines were laid in.
+  int _trimmedAt = 0;
+  int _columns = 0;
+  final _linesInPlace = LinesInPlace();
+
+  /// A list grown past what it keeps lets go of its first works, where every line after stays as
+  /// it is. Lines are found by their keys, so the ones on screen stay where they are.
+  void _trim() {
+    if (!_loader.canTrim || _picksNoSite || _columns == 0) return;
+    final appeared = _loader.appearedIndex;
+    if (appeared == null) return;
+    final hidden = _hidden;
+    final entries = <int>[
+      for (var index = 0; index < _loader.items.length; index++)
+        if (!hidden.contains(_loader.items[index].id)) index,
+    ];
+    // Half of what the list keeps stays above the line that came into view last.
+    final kept = entries.indexWhere((index) => index >= appeared);
+    if (kept < 0 || kept - GalleryFeedLoader.keptAbove < _loader.pageSize) return;
+    final artists = [for (final index in entries) _loader.previews[_loader.items[index]]?.display?.artistNames];
+    final groups = !_browsesArtist;
+    final lines = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: _columns) : const [], _columns);
+    final cut = AuthorRuns.cut(lines, artists, columns: _columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove);
+    if (cut == null || cut > kept) return;
+    _linesInPlace.hold();
+    _loader.trimLeading(entries[cut]);
+  }
 
   /// What the list shows: the checked website, the picked ones together, or none.
   String get _feedSite =>
@@ -358,6 +394,14 @@ class _ExploreViewState extends State<ExploreView> {
       columns,
       () => AuthorRuns.lines(entries.length, _browsesArtist ? const [] : AuthorRuns.runs(artists, columns: columns), columns),
     );
+    final lineIndicesByColumns = <int, Map<Key, int>>{};
+    Map<Key, int> lineIndices(int columns) => lineIndicesByColumns.putIfAbsent(columns, () {
+      final all = lines(columns);
+      return {
+        for (var index = 0; index < all.length; index++)
+          all[index].run == null ? ValueKey(entries[all[index].first]) : ValueKey(('run', entries[all[index].first])): index,
+      };
+    });
     Map<FeedItem, int>? itemIndices;
     int itemIndex(FeedItem item) => (itemIndices ??= {for (var index = 0; index < _loader.items.length; index++) _loader.items[index]: index})[item] ?? 0;
     final title = _query.text.isEmpty ? L10n.text('Explore') : L10n.text('Search Results');
@@ -381,13 +425,6 @@ class _ExploreViewState extends State<ExploreView> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                 sliver: SliverToBoxAdapter(child: _filters()),
               ),
-              if (_loader.firstPage > 1 && !_picksNoSite)
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  sliver: SliverToBoxAdapter(
-                    child: ExplorePageHeader(page: _loader.firstPage, previous: () => _jump(_loader.firstPage - 1), first: () => _jump(1)),
-                  ),
-                ),
               const SliverToBoxAdapter(child: SizedBox(height: 8)),
               ArtworkGridSliver.lines(
                 topMarginScale: 0.5,
@@ -398,7 +435,16 @@ class _ExploreViewState extends State<ExploreView> {
                   showsArtists: widget.content.showsMangaArtists,
                   showsCategories: widget.content.showsMangaCategories,
                 ),
-                lineCount: (style) => lines(style.columns).length,
+                // Part of the grid, so it coming with a trim leaves the lines on screen where they are.
+                leading: (_loader.firstPage > 1 || _loader.startsMidPage) && !_picksNoSite
+                    ? ExplorePageHeader(page: _loader.firstPage, previous: () => _jump(_loader.previousPage), first: () => _jump(1))
+                    : null,
+                findLine: (key, style) => lineIndices(style.columns)[key],
+                anchor: _linesInPlace,
+                lineCount: (style) {
+                  _columns = style.columns;
+                  return lines(style.columns).length;
+                },
                 lineBuilder: (context, index, style) {
                   final line = lines(style.columns)[index];
                   final run = line.run;
@@ -455,7 +501,7 @@ class _ExploreViewState extends State<ExploreView> {
                 children: [
                   ExploreJumpMenu(
                     jump: _pageJump,
-                    firstPage: _loader.firstPage,
+                    firstPage: _loader.startsMidPage ? math.max(2, _loader.firstPage) : _loader.firstPage,
                     top: () {
                       _searchFocus.unfocus();
                       SearchScrollView.scrollToContent(_scroll);

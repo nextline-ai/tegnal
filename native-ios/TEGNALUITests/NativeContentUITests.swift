@@ -187,6 +187,41 @@ final class NativeContentUITests: XCTestCase {
         capture(app, "One artist's works in one row")
     }
 
+    /// A list scrolled through thousands of works stalled every scroll. It now lets go of the works
+    /// far above, without moving what is on screen, and starts on a later page.
+    func testALongListLetsGoOfItsFirstWorksWithoutMovingTheScreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--native-content-ui-test", "--native-content-long-feed", "--endless-feed", "--slow-feed-pages",
+                               "--feed-keeps-works", "48", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(element(app, "content.gallery.900000001").waitForExistence(timeout: 15))
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'content.gallery.'"))
+        func onScreen() -> [String: CGRect] {
+            let screen = app.windows.firstMatch.frame
+            var frames: [String: CGRect] = [:]
+            for card in cards.allElementsBoundByIndex where card.exists && screen.intersects(card.frame) { frames[card.identifier] = card.frame }
+            return frames
+        }
+        var moved: [String] = []
+        for _ in 0..<14 {
+            app.swipeUp(velocity: .fast)
+            Thread.sleep(forTimeInterval: 1.2)
+            let before = onScreen()
+            // A page asked for during the swipe arrives now, under a still screen.
+            Thread.sleep(forTimeInterval: 2.5)
+            let after = onScreen()
+            for (id, frame) in before { if let now = after[id], abs(now.minY - frame.minY) > 1 { moved.append("\(id) \(frame.minY) → \(now.minY)") } }
+        }
+        XCTAssertTrue(moved.isEmpty, moved.joined(separator: "\n"))
+        element(app, "content.jump").tap()
+        app.buttons["Jump to Top"].tap()
+        let page = element(app, "content.page")
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(page.label, "Page 1")
+        XCTAssertFalse(element(app, "content.gallery.900000001").exists)
+        capture(app, "A long list starts on a later page")
+    }
+
     func testCategoryMenuNarrowsTheFeedAndCardsShowTheirCategory() {
         let app = XCUIApplication()
         app.launchArguments = ["--native-content-ui-test", "--native-content-long-feed", "--show-categories", "-AppleLanguages", "(en)"]

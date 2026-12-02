@@ -110,6 +110,34 @@ void main() {
     expect(AuthorRuns.runs(artists, columns: 4), isEmpty);
   });
 
+  // testALongListIsCutOnlyWhereTheLinesAfterStayAsTheyAre.
+  test('a long list lets go of its first works only where every line after stays as it is', () {
+    final plain = List<List<String>?>.filled(10, null);
+    final rows = AuthorRuns.lines(10, const [], 3);
+    expect(AuthorRuns.cut(rows, plain, columns: 3, groups: true, atLeast: 2), 3, reason: "cut at a row's start, never inside one");
+    // Works 1, 2 and 4 make a run that comes after the row [0, 3]: cutting at the run's first work would
+    // leave work 3 behind, and cutting at 3 would break the run, so the cut waits for the row after.
+    final artists = <List<String>?>[
+      ['X'],
+      ['A'],
+      ['A'],
+      ['Y'],
+      ['A'],
+      ['Z'],
+      ['W'],
+      ['V'],
+    ];
+    final laid = AuthorRuns.lines(8, AuthorRuns.runs(artists, columns: 2), 2);
+    expect(laid, [
+      const AuthorRunLine.works([0, 3]),
+      AuthorRunLine.run(const AuthorRun('A', [1, 2, 4])),
+      const AuthorRunLine.works([5, 6]),
+      const AuthorRunLine.works([7]),
+    ]);
+    expect(AuthorRuns.cut(laid, artists, columns: 2, groups: true, atLeast: 1), 5);
+    expect(AuthorRuns.cut(laid, artists, columns: 2, groups: true, atLeast: 6), 7);
+  });
+
   test('details load ahead for the rows near the viewport, two at a time', () async {
     final source = _CountingFeed();
     final loader = GalleryFeedLoader(

@@ -106,6 +106,22 @@ abstract final class AuthorRuns {
     lines.addAll(waiting.map(AuthorRunLine.run));
     return lines;
   }
+
+  /// `AuthorRuns.cut`: where a long list can drop the works before it without moving a single
+  /// line after it: the first position of a line at or after [atLeast] from which the rest lays
+  /// out exactly as it does now. Null when no such line is found among the next few.
+  static int? cut(List<AuthorRunLine> lines, List<List<String>?> artists, {required int columns, required bool groups, required int atLeast}) {
+    var tries = 0;
+    for (var index = 0; index < lines.length; index++) {
+      final start = lines[index].first;
+      if (start < atLeast) continue;
+      final rest = artists.sublist(start);
+      final laid = AuthorRuns.lines(rest.length, groups ? runs(rest, columns: columns) : const [], columns);
+      if (listEquals(laid, [for (final line in lines.skip(index)) line.shifted(-start)])) return start;
+      if (++tries == 8) return null;
+    }
+    return null;
+  }
 }
 
 /// One artist's works close together, as positions in the list.
@@ -135,6 +151,13 @@ class AuthorRunLine {
 
   /// The first position the line shows, which names it in the list.
   int get first => positions.first;
+
+  AuthorRunLine shifted(int amount) {
+    final run = this.run;
+    return run == null
+        ? AuthorRunLine.works([for (final position in positions) position + amount])
+        : AuthorRunLine.run(AuthorRun(run.artist, [for (final member in run.members) member + amount]));
+  }
 
   @override
   bool operator ==(Object other) => other is AuthorRunLine && other.run == run && listEquals(other.positions, positions);

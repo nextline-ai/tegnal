@@ -140,6 +140,21 @@ class GalleryFeedLoader extends ChangeNotifier {
   int get firstPage => _firstPage;
   int _firstPage = 1;
 
+  /// Whether works of [firstPage] before the first one shown were let go of (see [trimLeading]).
+  bool get startsMidPage => _startsMidPage;
+  bool _startsMidPage = false;
+
+  /// A long list keeps this many works at most. Every work kept costs each layout of the list, so
+  /// a list scrolled through tens of thousands of works stalled the scroll; beyond this the works
+  /// at the top are let go of a stretch at a time, and the list starts on a later page.
+  static int keptWorks = 480;
+
+  /// The works a trim leaves above the screen, to scroll back through.
+  static int get keptAbove => keptWorks ~/ 2;
+
+  /// Where each loaded page starts in [items], and its offset in the website's list.
+  List<(int, int)> _pageStarts = [];
+
   /// Whether the list can go straight to a page, and how far.
   PageJump get pageJump => _pageJump;
   PageJump _pageJump = const PageJump.unavailable();
@@ -203,7 +218,10 @@ class GalleryFeedLoader extends ChangeNotifier {
       _nextOffset = 0;
       hasMore = false;
       didLoad = false;
-      if (startPage == null) _firstPage = 1;
+      if (startPage == null) {
+        _firstPage = 1;
+        _startsMidPage = false;
+      }
     }
     if (startPage != null) {
       // A jump replaces what the list shows with the page it went to.
@@ -218,6 +236,7 @@ class GalleryFeedLoader extends ChangeNotifier {
         hasMore = false;
       }
       _firstPage = math.max(1, startPage);
+      _startsMidPage = false;
       _nextOffset = PageJump.offset(page: _firstPage, pageSize: pageSize);
     }
     _currentQuery = query;
@@ -253,6 +272,12 @@ class GalleryFeedLoader extends ChangeNotifier {
         }
         for (final item in incoming) {
           previews[item] = _watchArtists(GalleryFeedPreview(id: item.id, source: sourceFor(item), images: imagesFor(item)));
+        }
+        if (resetting) {
+          _pageStarts = [(0, offset)];
+          _startsMidPage = false;
+        } else {
+          _pageStarts.add((items.length, offset));
         }
         items = updated;
         didLoad = true;
@@ -295,6 +320,43 @@ class GalleryFeedLoader extends ChangeNotifier {
     _disposed = true;
     super.dispose();
   }
+
+  /// Whether the list has grown past what it keeps and can start on a later page instead: only a
+  /// list of one website whose pages can be gone to, so the works let go of stay reachable.
+  bool get canTrim => combinedSites == null && _pageJump.isAvailable && !loading && items.length > keptWorks;
+
+  /// The page "Previous Page" goes to: the start of the first page, when part of it was let go of.
+  int get previousPage => _startsMidPage ? _firstPage : _firstPage - 1;
+
+  /// Lets go of the first [count] works. The list then starts on the page of the first work left.
+  void trimLeading(int count) {
+    if (count <= 0 || count >= items.length) return;
+    final page = _pageStarts.lastIndexWhere((start) => start.$1 <= count);
+    if (page < 0) return;
+    final removed = items.sublist(0, count).toSet();
+    for (final item in removed) {
+      previews.remove(item)?.cancel();
+    }
+    final (index, offset) = _pageStarts[page];
+    _startsMidPage = index < count;
+    _firstPage = PageJump.pageAt(offset: offset, pageSize: pageSize);
+    _pageStarts = [(0, offset), for (final (start, at) in _pageStarts.skip(page + 1)) (start - count, at)];
+    _retained = _retained.difference(removed);
+    _prefetchWindow = [
+      for (final item in _prefetchWindow)
+        if (!removed.contains(item)) item,
+    ];
+    _prefetchQueue = [
+      for (final item in _prefetchQueue)
+        if (!removed.contains(item)) item,
+    ];
+    if (_previousCoverIndex case final index?) _previousCoverIndex = math.max(0, index - count);
+    items = items.sublist(count);
+    notifyListeners();
+  }
+
+  /// The first work of the line that last came into view, as an index of [items].
+  int? get appearedIndex => _previousCoverIndex;
 
   Future<void> retry(GalleryQuery query) => load(query, reset: _lastReset, combinedSites: combinedSites);
 
