@@ -524,17 +524,32 @@ struct ReaderTranslationJob {
         let languages = ReaderSourceLanguage.recognitionLanguages(for: language)
         let sourceCode = ReaderSourceLanguage.code(for: language)
         let targetCode = Locale.Language(identifier: target).languageCode?.identifier ?? target
+        func foreign(_ ordered: [ReaderTextRegion], sourceHint: String?) -> [ReaderTextRegion] {
+            ordered.filter { region in
+                region.text.contains(where: \.isLetter)
+                    && (ReaderBalloonGrouping.language(of: region.text) ?? sourceHint) != targetCode
+            }
+        }
+        /// Japanese lettering goes to the comic text models when they are downloaded.
+        var comicRead = false
+        func readComic() async throws -> [ReaderTextRegion] {
+            comicRead = true
+            let blocks = try await ComicTextReader.shared.read(pixels)
+            try Task.checkCancellation()
+            let ordered = ImprovedReaderOCR.balloons(blocks, language: "ja", sourceHint: "ja", rightToLeft: true, image: pixels, grouped: true)
+            return foreign(ordered, sourceHint: "ja")
+        }
         func read(languages: [String]?, sourceHint: String?, thorough: Bool) async throws -> [ReaderTextRegion] {
+            if ComicTextReader.usable(forLanguage: sourceHint), targetCode != "ja" { return try await readComic() }
             let read = try await ImprovedReaderOCR.recognize(pixels, languages: languages, loadDetail: detail, thorough: thorough)
             try Task.checkCancellation()
             let detected = ReaderBalloonGrouping.language(of: read.refined.map(\.text).joined(separator: " "))
             let source = detected ?? sourceHint
+            // A work of unknown language whose page turned out Japanese is read again by the models.
+            if sourceHint == nil, !comicRead, ComicTextReader.usable(forLanguage: source), targetCode != "ja" { return try await readComic() }
             let ordered = ImprovedReaderOCR.balloons(read.refined, original: read.original, language: source, sourceHint: sourceHint,
                 rightToLeft: rightToLeft || ["ja", "zh"].contains(source ?? ""), image: pixels)
-            return ordered.filter { region in
-                region.text.contains(where: \.isLetter)
-                    && (ReaderBalloonGrouping.language(of: region.text) ?? sourceHint) != targetCode
-            }
+            return foreign(ordered, sourceHint: sourceHint)
         }
 
         // A work's language is a hint. A translated edition can still contain original pages.

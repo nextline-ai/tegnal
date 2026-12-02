@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/content/comic_text_models.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import '../design/grouped_form.dart';
@@ -276,6 +277,8 @@ abstract final class ImageTranslation {
     await folder.create(recursive: true);
     // Each request its own file, so two pages read at once never trade images.
     final file = File('${folder.path}/page-${DateTime.now().microsecondsSinceEpoch}-${_files++}');
+    // Japanese lettering is read by the comic text models when they are downloaded and on.
+    final comicText = ComicTextModelStore.shared?.usable;
     await file.writeAsBytes(image, flush: true);
     try {
       final result = await _channel
@@ -286,6 +289,7 @@ abstract final class ImageTranslation {
             if (improved) 'improved': true,
             if (rtl) 'rtl': true,
             'keepEffects': keepEffects,
+            if (comicText != null) ...{'comicText': comicText.folder, 'comicTextVersion': comicText.version},
           })
           // A model download or recognizer that never answers shows an error, not endless loading.
           .timeout(translateLimit, onTimeout: () => throw PlatformException(code: 'timeout'));

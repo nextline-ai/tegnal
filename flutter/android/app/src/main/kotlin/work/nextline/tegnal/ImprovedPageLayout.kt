@@ -113,8 +113,9 @@ internal class ImprovedPageLayout(
         }
     }
 
-    fun orderBalloons(balloons: List<PageText.Piece>, rtl: Boolean): List<PageText.Piece> {
-        val groups = PageText.joinAlignedColumns(balloons, ::hasColumnDivider).groupBy { panel(it.box) }
+    /** [join]: short columns side by side become one balloon; off for blocks read whole already (`ComicTextReader`). */
+    fun orderBalloons(balloons: List<PageText.Piece>, rtl: Boolean, join: Boolean = true): List<PageText.Piece> {
+        val groups = (if (join) PageText.joinAlignedColumns(balloons, ::hasColumnDivider) else balloons).groupBy { panel(it.box) }
         return groups.keys.sortedWith(compareBy<PageText.Box> { it.top }.thenBy { if (rtl) -it.right else it.left })
             .flatMap { panel ->
                 val pending = groups[panel].orEmpty().sortedBy { it.box.centerY }

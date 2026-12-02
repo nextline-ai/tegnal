@@ -94,4 +94,6 @@ dependencies {
     implementation("androidx.core:core:1.17.0")
     // JVM unit tests of the page-text geometry (`PageText`); never part of the app.
     testImplementation("junit:junit:4.13.2")
+    // The same runtime for the desktop, so a JVM test runs the comic text models on sample pages (`ComicTextReaderTest`).
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
 }

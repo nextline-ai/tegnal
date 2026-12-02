@@ -3616,3 +3616,15 @@
 "Also saves %@ bookmarked searches." = "Also saves %@ bookmarked searches.";
 "Add %@ Now" = "Add %@ Now";
 "Website Notice" = "Website Notice";
+
+/* Comic text recognition */
+"Comic Text Recognition" = "Comic Text Recognition";
+"Not Downloaded" = "Not Downloaded";
+"Read Comics with the Comic Models" = "Read Comics with the Comic Models";
+"Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, Apple’s text recognition reads them as before. Other languages always use Apple’s." = "Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, Apple’s text recognition reads them as before. Other languages always use Apple’s.";
+"Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere." = "Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere.";
+"Delete the Comic Text Models?" = "Delete the Comic Text Models?";
+"Japanese pages are read with Apple’s text recognition until you download them again." = "Japanese pages are read with Apple’s text recognition until you download them again.";
+"Download the comic text models in Translation settings first." = "Download the comic text models in Translation settings first.";
+"This image could not be read for translation." = "This image could not be read for translation.";
+"The comic text models could not read this image." = "The comic text models could not read this image.";
