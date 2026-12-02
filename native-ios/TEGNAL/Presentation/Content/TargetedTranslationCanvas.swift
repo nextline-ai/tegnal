@@ -57,9 +57,7 @@ struct TargetedTranslationCanvas: View {
             } else {
                 input = image
             }
-            let lines = try await ReaderTextRecognizer.shared.recognize(input, languages: ReaderSourceLanguage.recognitionLanguages(for: source))
-            try Task.checkCancellation()
-            let found = ReaderBalloonGrouping.balloons(lines, language: ReaderSourceLanguage.code(for: source))
+            let found = try await regions(in: input)
             guard !found.isEmpty else { failed(L10n.text("No text was found in this image.")); return }
             let batch = ReaderTranslationBatch(sources: found.map(\.text))
             let recognizer = NLLanguageRecognizer()
@@ -78,6 +76,28 @@ struct TargetedTranslationCanvas: View {
                 configuration?.invalidate()
             }
         } catch { if !Task.isCancelled { failed(error.localizedDescription) } }
+    }
+
+    /// Japanese lettering is read by the comic text models when they are downloaded; the rest, and
+    /// every page without them, by Vision.
+    private func regions(in input: UIImage) async throws -> [ReaderTextRegion] {
+        let known = ReaderSourceLanguage.code(for: source)
+        let targetCode = Locale.Language(identifier: target).languageCode?.identifier
+        func comic() async throws -> [ReaderTextRegion]? {
+            guard targetCode != "ja", let pixels = input.cgImage else { return nil }
+            let blocks = try await ComicTextReader.shared.read(pixels)
+            try Task.checkCancellation()
+            return ComicTextReader.ordered(blocks)
+        }
+        if ComicTextReader.usable(forLanguage: known), let found = try await comic() { return found }
+        let lines = try await ReaderTextRecognizer.shared.recognize(input, languages: ReaderSourceLanguage.recognitionLanguages(for: source))
+        try Task.checkCancellation()
+        let found = ReaderBalloonGrouping.balloons(lines, language: known)
+        if known == nil, ComicTextReader.usable(forLanguage: ReaderBalloonGrouping.language(of: found.map(\.text).joined(separator: " "))),
+           let read = try await comic(), !read.isEmpty {
+            return read
+        }
+        return found
     }
 
     private func show(_ regions: [ReaderTextRegion], in crop: CGRect?) {

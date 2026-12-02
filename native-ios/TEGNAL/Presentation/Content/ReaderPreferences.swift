@@ -166,6 +166,8 @@ struct ReaderSettingsForm: View {
     @SwiftUI.AppStorage(ReaderTranslationStyle.opacityKey, store: ReaderPreferences.defaults) private var translationOpacity = 1.0
     @SwiftUI.AppStorage(ReaderTranslationStyle.effectsKey, store: ReaderPreferences.defaults) private var keepsEffects = true
     @SwiftUI.AppStorage("reader.translationLanguage", store: ReaderPreferences.defaults) private var translationLanguage = "system"
+    @SwiftUI.AppStorage(ComicTextPreferences.enabledKey) private var comicTextEnabled = true
+    @State private var comicTextModels = ComicTextModelStore.shared
     @SwiftUI.AppStorage("reader.continuousBackSwipe", store: ReaderPreferences.defaults) private var continuousBackSwipe = false
     @SwiftUI.AppStorage("reader.continuousWorkSwipe", store: ReaderPreferences.defaults) private var continuousWorkSwipe = false
     @SwiftUI.AppStorage("reader.continuousPreviewSwipe", store: ReaderPreferences.defaults) private var continuousInformationSwipe = false
@@ -265,6 +267,14 @@ struct ReaderSettingsForm: View {
                                 .foregroundStyle(.secondary)
                         }
                     }.accessibilityIdentifier("reader.settings.translationLanguage")
+                    NavigationLink { ComicTextSettingsView() } label: {
+                        HStack {
+                            Text(L10n.text("Comic Text Recognition"))
+                            Spacer()
+                            Text(ComicTextSettingsView.status(installed: comicTextModels.installed != nil, enabled: comicTextEnabled))
+                                .foregroundStyle(.secondary)
+                        }
+                    }.accessibilityIdentifier("reader.settings.comicText")
                     if usesAITranslation {
                         Toggle(isOn: $keepsEffects) {
                             SettingsHelpLabel("Leave Sound Effects Untranslated", help: "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.")

@@ -112,11 +112,13 @@ object ImageTranslator {
                     val rtl = call.argument<Boolean>("rtl") == true
                     // Sound effects stay as drawn: known effects and short lettering outside balloons.
                     val keepEffects = call.argument<Boolean>("keepEffects") != false
+                    // The comic text models' folder when they are downloaded and turned on (`ComicTextModelStore`).
+                    val comicText = call.argument<String>("comicText")?.let { File(it) to (call.argument<Int>("comicTextVersion") ?: 0) }
                     if (path == null || target == null) {
                         result.error("invalid", "An image and a target language are required.", null)
                     } else {
                         executor.execute {
-                            val outcome = runCatching { translate(File(path), target, language, improved, rtl, keepEffects) }
+                            val outcome = runCatching { translate(File(path), target, language, improved, rtl, keepEffects, comicText) }
                             main.post {
                                 outcome.fold(
                                     onSuccess = { result.success(it) },
@@ -127,6 +129,13 @@ object ImageTranslator {
                                 )
                             }
                         }
+                    }
+                }
+                // The comic text models were replaced or deleted: their sessions go, after any page being read.
+                "comicTextForget" -> {
+                    executor.execute {
+                        ComicTextReader.forget()
+                        main.post { result.success(null) }
                     }
                 }
                 else -> result.notImplemented()
@@ -249,7 +258,10 @@ object ImageTranslator {
     }
 
     /** Reads a page and translates it with ML Kit at once: the quick translation shown first. */
-    private fun translate(file: File, target: String, languageTag: String?, improved: Boolean, rtl: Boolean, keepEffects: Boolean = true): Map<String, Any?> {
+    private fun translate(
+        file: File, target: String, languageTag: String?, improved: Boolean, rtl: Boolean, keepEffects: Boolean = true,
+        comicText: Pair<File, Int>? = null,
+    ): Map<String, Any?> {
         val targetLanguage = TranslateLanguage.fromLanguageTag(target)
             ?: throw TranslationFailure("unsupportedLanguage", "This translation language is not available.")
         val known = workLanguage(languageTag)
@@ -261,10 +273,24 @@ object ImageTranslator {
         val layout = if (improved) ImprovedPageLayout.load(file, bounds.outWidth, bounds.outHeight) else null
         if (layout?.isUniform() == true) throw TranslationFailure("noText", "No text was found in this image.")
         val light = isLight()
+        // Japanese lettering goes to the comic text models when they are downloaded; they read only Japanese.
+        val comicUsable = comicText != null && targetLanguage != TranslateLanguage.JAPANESE
+        var comicRead = false
+        fun readComic(): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>>? {
+            comicRead = true
+            // A model that cannot run leaves the page to ML Kit, as before the models were downloaded.
+            val pieces = runCatching { readComicPage(file, bounds.outWidth, bounds.outHeight, comicText!!) }.getOrNull() ?: return null
+            // The blocks are whole balloons already: they are only ordered, never joined.
+            val ordered = layout?.orderBalloons(pieces, rtl = true, join = false) ?: ComicTextDecoding.ordered(pieces)
+            return ordered to emptyMap()
+        }
         // `thorough` adds closer readings of balloons and doubtful areas to the page-wide one.
         fun read(hint: String?, thorough: Boolean): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>> {
+            if (comicUsable && hint == TranslateLanguage.JAPANESE) readComic()?.let { return it }
             val lines = readPage(file, bounds.outWidth, bounds.outHeight, hint)
             val likelyJapanese = hint == "ja" || hint == null && lines.any { it.text.any(::isKana) }
+            // A work of unknown language whose page turned out Japanese is read again by the models.
+            if (comicUsable && hint == null && !comicRead && likelyJapanese) readComic()?.let { return it }
             val focused = if (thorough && layout != null && likelyJapanese)
                 readInteriors(file, layout.interiors().take(MAXIMUM_BALLOON_READS)) else emptyMap()
             val recovered = if (thorough && improved && (focused.size < 2 || height > width * 2.15))
@@ -333,6 +359,29 @@ object ImageTranslator {
                 )
             },
         )
+    }
+
+    /**
+     * The page read by the comic text models, in its own pixels. The page is decoded at most 4096
+     * pixels on a side and 8 million pixels in all: the detector sees it at 640 × 640, and a balloon
+     * keeps enough pixels for the recognizer's 224 × 224.
+     */
+    private fun readComicPage(file: File, width: Int, height: Int, comicText: Pair<File, Int>): List<PageText.Piece> {
+        val models = ComicTextReader.models(comicText.first, comicText.second)
+        var sample = 1
+        while (maxOf(width, height) / sample > 4096 || width.toLong() * height / (sample.toLong() * sample) > 8_000_000) sample *= 2
+        val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }) ?: throw TranslationFailure("unsupported", "The image could not be read.")
+        val decodedWidth = bitmap.width
+        val decodedHeight = bitmap.height
+        val pixels = try {
+            IntArray(decodedWidth * decodedHeight).also { bitmap.getPixels(it, 0, decodedWidth, 0, 0, decodedWidth, decodedHeight) }
+        } finally {
+            bitmap.recycle()
+        }
+        return ComicTextReader.read(pixels, decodedWidth, decodedHeight, models, scale = width.toDouble() / decodedWidth)
     }
 
     private fun readInteriors(file: File, interiors: List<ImprovedPageLayout.Interior>): Map<PageText.Piece, ImprovedPageLayout.Interior> {

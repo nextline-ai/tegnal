@@ -232,8 +232,11 @@ enum ImprovedReaderOCR {
         }
     }
 
+    /// `grouped`: the lines are already whole blocks of lettering (the comic text models read them
+    /// so), and are only ordered and placed.
     static func balloons(_ lines: [ReaderTextRegion], original originalLines: [ReaderTextRegion] = [],
-                         language: String?, sourceHint: String? = nil, rightToLeft: Bool, image: CGImage) -> [ReaderTextRegion] {
+                         language: String?, sourceHint: String? = nil, rightToLeft: Bool, image: CGImage,
+                         grouped: Bool = false) -> [ReaderTextRegion] {
         let pixels = ReaderPagePixels(image)
         // The full-page read can preserve lettering an isolated crop splits or misses.
         let wholePage = ReaderBalloonGrouping.balloons(originalLines.map { line in
@@ -242,11 +245,12 @@ enum ImprovedReaderOCR {
             return result
         }, language: sourceHint)
         let fitted = lines.filter { $0.placement != nil }
-        let refined = fitted + ReaderBalloonGrouping.balloons(lines.filter { $0.placement == nil }, language: language, tight: true)
-        let reconciled = reconcile(original: wholePage, refined: refined)
+        let loose = lines.filter { $0.placement == nil }
+        let refined = fitted + (grouped ? loose : ReaderBalloonGrouping.balloons(loose, language: language, tight: true))
+        let reconciled = grouped ? refined : reconcile(original: wholePage, refined: refined)
         guard !reconciled.isEmpty else { return [] }
 
-        let balloons = ["ja", "zh"].contains(language ?? "") ? joinAlignedColumns(reconciled) { left, right in
+        let balloons = !grouped && ["ja", "zh"].contains(language ?? "") ? joinAlignedColumns(reconciled) { left, right in
             pixels?.hasColumnDivider(left, right) ?? false
         } : reconciled
         let panels = pixels?.panels() ?? [CGRect(x: 0, y: 0, width: 1, height: 1)]
