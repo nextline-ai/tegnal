@@ -476,8 +476,10 @@ struct BooruFeedView: View {
         Group {
             if header == nil {
                 // The shared search field above the list, as in every library; a pool lists without one.
-                SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search tags"), identifier: "booru.search", showsField: pool == nil, startsHidden: false, submit: { submit(searchText) }) {
+                SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search tags"), identifier: "booru.search", showsField: pool == nil, topID: "booru.top", submit: { submit(searchText) }) {
                     searchPanel
+                } controls: {
+                    if pool == nil { filters.padding(.horizontal, 16).padding(.top, 8) }
                 } content: {
                     feedContent
                 }
@@ -547,7 +549,8 @@ struct BooruFeedView: View {
                             }
                         }
                     }
-                    if pool == nil { filters.id("booru.top") }
+                    // Under a challenge's introduction the sort stays in the list; elsewhere it sits under the search field.
+                    if pool == nil && header != nil { filters.id("booru.top") }
                     if loader.firstPage > 1 && pool == nil {
                         ExplorePageHeader(page: loader.firstPage, identifier: "booru.page", previous: { jump(to: loader.firstPage - 1) }, first: { jump(to: 1) })
                     }

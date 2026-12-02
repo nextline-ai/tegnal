@@ -281,7 +281,7 @@ class _BooruFavoritesViewState extends State<BooruFavoritesView> {
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => _searchFocus.unfocus(),
-              child: SearchScrollView(
+              child: TuckedSearchScrollView(
                 controller: _scroll,
                 top: top,
                 text: _search,
@@ -517,7 +517,9 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
       context,
       months: SavedMonth.group([for (final item in shown) (id: item.id, month: month(item.date))]),
       runs: SavedRun.group(shown),
-      broughtIn: [for (final server in {for (final post in _posts) post.serverID}) ?setUp[server]],
+      broughtIn: [
+        for (final server in {for (final post in _posts) post.serverID}) ?setUp[server],
+      ],
       identifier: 'booru',
       images: true,
     );
@@ -579,7 +581,11 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
         ),
         actions: [
           if (synced) ...[
-            CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Delete Here and on Website'))),
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(L10n.text('Delete Here and on Website')),
+            ),
             CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('Delete in App Only'))),
           ] else
             CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Delete'))),

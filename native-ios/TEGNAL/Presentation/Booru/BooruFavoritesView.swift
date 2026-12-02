@@ -27,7 +27,7 @@ struct BooruFavoritesView: View {
     @State private var searchResults: BooruFavoritesSearch?
     private var showsServerNames: Bool { store.selectedServerIDs.count > 1 }
     var body: some View {
-        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search Favorites"), identifier: "booru.savedSearch", submit: {
+        TuckedSearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search Favorites"), identifier: "booru.savedSearch", submit: {
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !query.isEmpty { searchResults = BooruFavoritesSearch(query: query) }
         }) {
@@ -186,7 +186,7 @@ struct BooruFolderContentsView: View {
     }
     var body: some View {
         ScrollViewReader { proxy in
-        SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(recents ? "Search tags" : "Search Favorites"), identifier: "booru.favoritesSearch") {
+        SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(recents ? "Search tags" : "Search Favorites"), identifier: "booru.favoritesSearch", topID: "booru.favorites.top") {
             EmptyView()
         } content: {
                 Group {
@@ -224,7 +224,7 @@ struct BooruFolderContentsView: View {
                     Button(role: .destructive) { confirmingDelete = true } label: { Image(systemName: "trash") }.disabled(selection.isEmpty).accessibilityLabel(L10n.text("Delete")).accessibilityIdentifier("booru.deleteSelected")
                 } else {
                     Menu {
-                        Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { if let first = posts.first { proxy.scrollTo(first.id, anchor: .top) } }
+                        Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { proxy.scrollTo("booru.favorites.top", anchor: .top) }
                         Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { if let last = posts.last { proxy.scrollTo(last.id, anchor: .bottom) } }
                         if !recents { Button(L10n.text("Browse by Saved Date"), systemImage: "calendar") { showJump = true } }
                     } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(posts.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
