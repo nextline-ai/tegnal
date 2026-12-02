@@ -3204,5 +3204,14 @@
  "Bookmarks": "ブックマーク",
  "Also saves %@ bookmarked searches.": "ブックマークした検索 %@ 件も保存済みの検索に追加します。",
  "Add %@ Now": "%@ をすぐ追加",
- "Website Notice": "サイトのお知らせ"
+ "Website Notice": "サイトのお知らせ",
+ "Comic Text Recognition": "漫画の文字認識",
+ "Read Comics with the Comic Models": "漫画用モデルで読む",
+ "Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, the standard text recognition reads them as before. Other languages always use the standard one.": "日本語のページを漫画の文字向けに作られたモデルで読みます。縦書きの吹き出し、ふりがな、装飾された書体も読めます。オフにすると、これまでどおり標準の文字認識で読みます。ほかの言語は常に標準の文字認識を使います。",
+ "Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere.": "吹き出しやト書きを一つずつ見つけ、その文字をまとめて読みます。日本語のみ対応です。モデルはこのデバイス上で動き、ページはどこにも送信されません。",
+ "Delete the Comic Text Models?": "漫画の文字認識モデルを削除しますか？",
+ "Japanese pages are read with the standard text recognition until you download them again.": "もう一度ダウンロードするまで、日本語のページは標準の文字認識で読みます。",
+ "The model server could not be reached. Check your connection and try again.": "モデルのサーバーに接続できません。接続を確認して、もう一度お試しください。",
+ "The list of models could not be confirmed as TEGNAL’s, so it is not shown. Try again later.": "モデルの一覧がTEGNALのものか確認できないため、表示しません。後でもう一度お試しください。",
+ "The downloaded model did not match the official copy, so it was not installed.": "ダウンロードしたモデルが公式のファイルと一致しないため、インストールしませんでした。"
 }

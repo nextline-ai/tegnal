@@ -294,7 +294,9 @@ struct ReaderTranslationView: View {
             .accessibilityValue(analyzing ? L10n.text("Preparing Apple image translation") : "")
         }
         .task {
-            if ReaderSourceLanguage.writesVertically(sourceLanguage), targetLanguage != "system", !ProcessInfo.processInfo.isiOSAppOnMac {
+            // The comic text models read vertical Japanese on every system.
+            if ReaderSourceLanguage.writesVertically(sourceLanguage), targetLanguage != "system", !ProcessInfo.processInfo.isiOSAppOnMac,
+               !ComicTextReader.usable(forLanguage: ReaderSourceLanguage.code(for: sourceLanguage)) {
                 readsVerticalText = await ReaderVerticalTextSupport.shared.isSupported()
             }
             guard usesTextSession || ImageAnalyzer.isSupported else { failed(L10n.text("This device does not support Apple image analysis.")); return }
