@@ -738,17 +738,14 @@ struct ReaderImprovedTranslation: Sendable {
     private static let nestedID = try! NSRegularExpression(pattern: #"^[0-9０-９]+(?:[)）：:]|[.．]\s)"#)
     private static let statusMarkers: Set<String> = ["[오류]", "[error]", "[エラー]", "[실패]"]
 
-    /// Notes the model adds around a line instead of translating it: [[윙크]], [웃음], 【한숨】, *윙크*,
-    /// (웃음). Each kind is removed unless the original line uses that bracket itself.
-    private static let annotations: [(open: Character, pattern: String)] = [
-        ("[", #"\[\s*\[[^\]]*\]\s*\]|\[[^\]]*\]"#), ("［", #"［\s*［[^］]*］\s*］|［[^］]*］"#),
-        ("【", "【[^】]*】"), ("〔", "〔[^〕]*〕"), ("<", "<[^>]*>"), ("*", #"\*+[^*]+\*+"#),
-        ("(", #"\([^)]*\)"#), ("（", "（[^）]*）"),
-    ]
+    /// A SKIP the model wrote beside a translation, such as "고마워요 [[SKIP]]". Brackets and other
+    /// symbols are otherwise left as the model wrote them (user's rule, 2026-12-02): removing
+    /// bracketed text deleted inner thoughts written in （…）.
+    private static let skipToken = try! NSRegularExpression(pattern: #"[\[［(（*]*\s*\bSKIP\b\s*[\]］)）*]*"#)
     private static let skipWord = try! NSRegularExpression(pattern: #"^[\s\[\]［］()（）*「」"'.。:：-]*SKIP[\s\[\]［］()（）*「」"'.。:：-]*$"#, options: .caseInsensitive)
 
-    /// The translation itself, or "" when the model skipped the line or wrote only a note about it;
-    /// nil when the reply is not a translation at all.
+    /// The translation itself, or "" when the model skipped the line; nil when the reply is not a
+    /// translation at all.
     static func cleaned(_ raw: String, source: String) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let marker = metadata.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
@@ -764,14 +761,9 @@ struct ReaderImprovedTranslation: Sendable {
             return nil
         }
         if skipWord.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { return "" }
-        let hadLetters = text.contains(where: \.isLetter)
-        for annotation in annotations where !source.contains(annotation.open) {
-            text = text.replacingOccurrences(of: annotation.pattern, with: " ", options: .regularExpression)
-        }
+        text = skipToken.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
         text = text.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        // Only a note was left, such as [[윙크]]: nothing to show over the art.
-        if hadLetters, !text.contains(where: \.isLetter) { return "" }
         return text
     }
 
@@ -794,8 +786,8 @@ enum ReaderImprovedModelTranslator {
         let language = Locale(identifier: "en").localizedString(forIdentifier: target) ?? target
         let korean = locale.language.languageCode?.identifier == "ko"
         let instructions = korean
-            ? "만화 OCR의 대사·독백·자막은 이름과 말투를 살려 한국어로 번역하세요. 효과음, 의성어·의태어, 알아볼 수 없는 글자는 SKIP 한 단어만 쓰세요. 표정이나 동작 설명, 괄호 속 주석은 덧붙이지 마세요. 입력 번호마다 ‘번호. 번역문’ 한 줄만 출력하세요."
-            : "Translate comic dialogue, thoughts, and captions into natural \(language), keeping names and tone. For sound effects, onomatopoeia, or unreadable OCR noise write only SKIP. Never add stage directions, expressions, or notes in brackets. Output only one ‘number. text’ line per input ID."
+            ? "만화 OCR의 대사·독백·자막은 이름과 말투를 살려 한국어로 번역하세요. 효과음, 의성어·의태어, 알아볼 수 없는 글자는 SKIP 한 단어만 쓰세요. 원문의 괄호와 기호는 그대로 두고 그 안의 글도 번역하세요. 입력 번호마다 ‘번호. 번역문’ 한 줄만 출력하세요."
+            : "Translate comic dialogue, thoughts, and captions into natural \(language), keeping names and tone. For sound effects, onomatopoeia, or unreadable OCR noise write only SKIP. Keep the original's brackets and symbols, and translate the text inside them too. Output only one ‘number. text’ line per input ID."
         let glossary = terms.isEmpty ? nil : (
             (korean ? "이미 정한 이름과 호칭:" : "Established names and forms of address:") + "\n"
                 + terms.map { "\($0.source) → \($0.translation)" }.joined(separator: "\n")

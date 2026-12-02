@@ -79,13 +79,18 @@ class ReaderTranslationSession extends ChangeNotifier {
 
   bool get isOn => _on;
 
+  /// Whether the on-device AI model rewrites each page's translation; off, the session shows the
+  /// standard (ML Kit) translation alone, and it still follows the pages as they turn.
+  bool get usesAI => _on && _ai;
+  bool _ai = true;
+
   List<TranslatedRegion>? balloons(String hash) => _on ? _pages[hash] : null;
   bool isWorking(String hash) => _on && _working.contains(hash);
 
   /// Whether pages are still being translated.
   bool get isWorkingAny => _running;
 
-  void toggle() {
+  void toggle({bool ai = true}) {
     if (_on) {
       stop();
       return;
@@ -93,12 +98,13 @@ class ReaderTranslationSession extends ChangeNotifier {
     _on = true;
     message = null;
     // Loading the model takes seconds; start while the first page is read.
-    unawaited(AITranslationModel.check(prepare: true));
+    if (ai) unawaited(AITranslationModel.check(prepare: true));
     final target = TranslationLanguage.resolved(TranslationLanguage.preference(preferences));
     final keepsEffects = TranslationStyle.keepsEffects(preferences);
-    if (_target != target || _keepsEffects != keepsEffects) _clearResults();
+    if (_target != target || _keepsEffects != keepsEffects || _ai != ai) _clearResults();
     _target = target;
     _keepsEffects = keepsEffects;
+    _ai = ai;
     notifyListeners();
   }
 
@@ -234,7 +240,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     if (retryCurrent || restored) notifyListeners();
   }
 
-  String _cacheKey(String key) => '$_target|${_language ?? ''}|${_keepsEffects ? 'e' : 'a'}|$key';
+  String _cacheKey(String key) => '${_ai ? 'ai' : 'standard'}|$_target|${_language ?? ''}|${_keepsEffects ? 'e' : 'a'}|$key';
 
   Future<void> _run() async {
     _running = true;
@@ -309,7 +315,7 @@ class ReaderTranslationSession extends ChangeNotifier {
         if (!region.leaveEffectOriginal && !(_keepsEffects && TranslatedRegion.isShortLettering(region.source ?? region.text))) region,
     ];
     if (regions.isNotEmpty && generation == _generation && _on) {
-      if (AITranslationModel.status == AITranslationModel.available) {
+      if (_ai && AITranslationModel.status == AITranslationModel.available) {
         final lines = await _refine(regions, index, target, current);
         if (lines != null) regions = [for (final (position, region) in regions.indexed) region.withText(lines[position])];
       }
@@ -351,6 +357,12 @@ enum ReaderTranslationMode {
   final String title;
 }
 
+extension ReaderTranslationModes on ReaderTranslationMode {
+  /// The modes this device offers: AI only where the on-device AI model is (`ReaderTranslationMode.available`).
+  static List<ReaderTranslationMode> get available =>
+      AITranslationModel.usable ? ReaderTranslationMode.values : const [ReaderTranslationMode.standard, ReaderTranslationMode.off];
+}
+
 class ReaderTranslationModeBar extends StatelessWidget {
   const ReaderTranslationModeBar({super.key, required this.mode, required this.select});
   final ReaderTranslationMode mode;
@@ -363,7 +375,7 @@ class ReaderTranslationModeBar extends StatelessWidget {
       child: CupertinoSlidingSegmentedControl<ReaderTranslationMode>(
         groupValue: mode,
         children: {
-          for (final option in ReaderTranslationMode.values)
+          for (final option in ReaderTranslationModes.available)
             option: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: Text(L10n.text(option.title), maxLines: 1, style: const TextStyle(fontSize: 12)),

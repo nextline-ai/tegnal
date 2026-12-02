@@ -1944,6 +1944,7 @@
  "The tags that defined your year": "今年をつくったタグ",
  "The task was canceled.": "処理をキャンセルしました。",
  "The translation model could not be downloaded. Check your connection and try again.": "翻訳モデルをダウンロードできませんでした。接続を確認してもう一度お試しください。",
+ "Translation took too long. Check your connection and try again.": "翻訳に時間がかかりすぎています。接続を確認してもう一度お試しください。",
  "The values of the cookies named “ipb_member_id”, “ipb_pass_hash” and, for members-only websites, “igneous”. They’re kept only in this device’s keychain and sent only to the connected website.": "“ipb_member_id”、“ipb_pass_hash”という名前のCookieの値と、メンバー限定のウェブサイトでは“igneous”の値です。このデバイスのキーチェーンにのみ保管され、接続したウェブサイトにのみ送信されます。",
  "The website didn't accept the saved account details. Check the username and API key in the server's settings.": "ウェブサイトが保存したアカウント情報を受け付けませんでした。サーバー設定でユーザー名とAPIキーを確認してください。",
  "The website didn't accept the saved account details. In the server's settings, enter the numeric User ID and the API key shown together in your account options on the website.": "ウェブサイトが保存したアカウント情報を受け付けませんでした。サーバー設定に、ウェブサイトのアカウントオプションでAPIキーと一緒に表示される数字のユーザーIDとAPIキーを入力してください。",

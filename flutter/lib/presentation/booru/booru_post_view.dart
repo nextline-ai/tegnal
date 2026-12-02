@@ -134,8 +134,6 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   String? _connectionFailure;
   String? _connectionFailurePost;
 
-  /// The post being translated, shown over the viewer until Original closes it.
-  BooruPost? _translating;
   bool _sheetOpen = false;
   bool _zoomed = false;
   bool _exiting = false;
@@ -154,8 +152,9 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   late final _translation = ReaderTranslationSession(_booru.booruDefaults)..addListener(_translationChanged);
   bool _showsTranslationBar = false;
   final _translationViewport = TranslationViewport();
+  /// Both AI and standard translation stay on while posts change; standard skips the AI model's rewrite.
   ReaderTranslationMode get _translationMode =>
-      _translation.isOn ? ReaderTranslationMode.ai : (_translating != null ? ReaderTranslationMode.standard : ReaderTranslationMode.off);
+      !_translation.isOn ? ReaderTranslationMode.off : (_translation.usesAI ? ReaderTranslationMode.ai : ReaderTranslationMode.standard);
   Timer? _autoTimer;
   late final _dismiss = ViewerDismiss(vsync: this);
   bool _loadingMore = false;
@@ -588,12 +587,17 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   }
 
   /// Opens the translation bar with the usual default, or closes it and stops translating.
-  void _translate() {
+  Future<void> _translate() async {
     final opening = !_showsTranslationBar;
     setState(() {
       _menuVisible = false;
       _showsTranslationBar = opening;
     });
+    // Ask the device about the AI model first, so AI is never picked or offered where it is missing.
+    if (opening && !AITranslationModel.checked) {
+      await AITranslationModel.check();
+      if (!mounted || !_showsTranslationBar) return;
+    }
     if (opening && ReaderPreferences.wantsUnavailableAI) {
       _showToast(L10n.text('This device doesn’t have the on-device AI model, so the standard translation is used.'));
     }
@@ -609,13 +613,13 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   void _setTranslationMode(ReaderTranslationMode mode) {
     if (mode == _translationMode) return;
     if (_translation.isOn) _translation.stop();
-    setState(() {
-      _translating = mode == ReaderTranslationMode.standard ? (_post.isVideo || _viewerURL == null ? null : _post) : null;
-    });
-    if (mode == ReaderTranslationMode.ai) {
-      _translation.toggle();
+    if (mode != ReaderTranslationMode.off) {
+      // The mode picked becomes what Translate starts next time, as on iOS.
+      ReaderPreferences.defaults.set(ReaderPreferences.continuousTranslationKey, mode == ReaderTranslationMode.ai);
+      _translation.toggle(ai: mode == ReaderTranslationMode.ai);
       _followTranslation();
     }
+    setState(() {});
   }
 
   /// Translates the post on screen, then the next image.
@@ -628,7 +632,18 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
         for (final (offset, post) in posts.indexed)
           if (!post.isVideo)
             if (post.viewerURL(original: _original, reducedData: _reducedData) case final url?)
-              (index: index + offset, key: post.id, load: () => _booru.viewerImages.load(url, _booru.server(post.serverID) ?? _booru.store.servers.first)),
+              (
+                index: index + offset,
+                key: post.id,
+                load: () async {
+                  final server = _booru.server(post.serverID) ?? _booru.store.servers.first;
+                  final data = await _booru.viewerImages.load(url, server);
+                  // With Censor on, translation reads the covered image, never the original.
+                  final censor = CensorState.shared;
+                  if (censor == null || !censor.enabled || post.isAnimated) return data;
+                  return CensorEngine.shared.censored(data, imageKey: '${server.id}:$url', settings: censor.settings);
+                },
+              ),
       ],
       continues: false,
       retryCurrent: retryCurrent && !_post.isVideo && _viewerURL != null,
@@ -910,26 +925,6 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                     ),
                   ),
                 ),
-                if (_translating case final post?)
-                  Positioned.fill(
-                    child: ImageTranslationView(
-                      key: ValueKey(post.id),
-                      loadImage: () async {
-                        final url = post.viewerURL(original: _original, reducedData: _reducedData)!;
-                        final server = _booru.server(post.serverID) ?? _booru.store.servers.first;
-                        final data = await _booru.viewerImages.load(url, server);
-                        // With Censor on the translation shows over the covered image, never the original.
-                        final censor = CensorState.shared;
-                        if (censor == null || !censor.enabled || post.isAnimated) return data;
-                        return CensorEngine.shared.censored(data, imageKey: '${server.id}:$url', settings: censor.settings);
-                      },
-                      preferences: _booru.booruDefaults,
-                      failed: (message) {
-                        setState(() => _translating = null);
-                        _showToast(message);
-                      },
-                    ),
-                  ),
                 if (_translation.isOn && !_menuVisible && !_sheetOpen && !_post.isVideo)
                   Positioned(
                     top: media.padding.top + 8,
