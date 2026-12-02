@@ -93,8 +93,12 @@ final class MangaBackendTests: XCTestCase {
         XCTAssertEqual(batch.ids, [2003, 2002, 2001])
         let search = try await source.list(GalleryQuery(text: "parody:sample -other:extra"), offset: 0, count: 24)
         XCTAssertEqual(search.ids, [2003, 2001])
-        let lacking = try await source.list(GalleryQuery(text: "cosplayer:someone type:western"), offset: 0, count: 24)
-        XCTAssertEqual(lacking.ids, [2004, 2003, 2002, 2001], "A field or category this site lacks is left out, not an error")
+        let lacking = try await source.list(GalleryQuery().applyingDefaults(tags: "cosplayer:someone type:western", excluded: ""), offset: 0, count: 24)
+        XCTAssertEqual(lacking.ids, [2004, 2003, 2002, 2001], "A default field or category this site lacks is left out, not an error")
+        do {
+            _ = try await source.list(GalleryQuery(text: "cosplayer:someone").applyingDefaults(tags: "", excluded: "mixed:group"), offset: 0, count: 24)
+            XCTFail("A field the person typed is reported, not quietly dropped")
+        } catch ContentError.invalidQuery {}
     }
 
     func testEachKindOfSiteGetsTermsInItsOwnWords() {
@@ -106,6 +110,11 @@ final class MangaBackendTests: XCTestCase {
         XCTAssertEqual(SiteTerms.adapt("type:private", for: .keyed), "")
         XCTAssertEqual(SiteTerms.adapt("Parody:Sample other:x tag:x", for: .indexed), "series:Sample tag:x", "Same term twice is sent once")
         XCTAssertEqual(SiteTerms.adapt("artist:", for: .indexed), "artist:", "An empty value stays for the search to report")
+        XCTAssertEqual(SiteTerms.adapt("cosplayer:a parody:b type:western -reclass:c", for: .indexed, typed: ["cosplayer:a", "parody:b", "type:western"]),
+                       "cosplayer:a series:b type:western", "Typed terms are only put in the site's words")
+        let query = GalleryQuery(text: "cosplayer:a").applyingDefaults(tags: "cosplayer:b", excluded: "reclass:c")
+        XCTAssertEqual(query.adapted(to: .indexed).text, "cosplayer:a")
+        XCTAssertEqual(GalleryQuery(text: "cosplayer:a").adapted(to: .indexed).text, "cosplayer:a", "Text without defaults is all typed")
     }
 
     func testExcessiveSearchTermsReportTheLimitWithoutDroppingFilters() async throws {
