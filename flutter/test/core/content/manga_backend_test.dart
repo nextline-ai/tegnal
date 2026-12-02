@@ -169,12 +169,10 @@ void main() {
     final feed = const GalleryQuery().applyingDefaults(tags: '', excluded: 'mixed:group cosplayer:someone reclass:private');
     expect((await source.list(feed, offset: 0, count: 24)).ids, [2003, 2002, 2001]);
     expect((await source.list(const GalleryQuery(text: 'parody:sample -other:extra'), offset: 0, count: 24)).ids, [2003, 2001]);
-    expect((await source.list(const GalleryQuery(text: 'cosplayer:someone type:western'), offset: 0, count: 24)).ids, [
-      2004,
-      2003,
-      2002,
-      2001,
-    ], reason: 'A field or category this site lacks is left out, not an error');
+    final lacking = const GalleryQuery().applyingDefaults(tags: 'cosplayer:someone type:western', excluded: '');
+    expect((await source.list(lacking, offset: 0, count: 24)).ids, [2004, 2003, 2002, 2001], reason: 'A default field or category this site lacks is left out');
+    final typed = const GalleryQuery(text: 'cosplayer:someone').applyingDefaults(tags: '', excluded: 'mixed:group');
+    await expectLater(source.list(typed, offset: 0, count: 24), throwsA(ContentError.invalidQuery), reason: 'A typed field is reported, not dropped');
   });
 
   test('each kind of site gets terms in its own words', () {
@@ -188,6 +186,14 @@ void main() {
     expect(SiteTerms.adapt('type:private', MangaBackend.keyed), '');
     expect(SiteTerms.adapt('Parody:Sample other:x tag:x', MangaBackend.indexed), 'series:Sample tag:x', reason: 'Same term twice is sent once');
     expect(SiteTerms.adapt('artist:', MangaBackend.indexed), 'artist:', reason: 'An empty value stays for the search to report');
+    expect(
+      SiteTerms.adapt('cosplayer:a parody:b type:western -reclass:c', MangaBackend.indexed, typed: {'cosplayer:a', 'parody:b', 'type:western'}),
+      'cosplayer:a series:b type:western',
+      reason: 'Typed terms are only put in the site’s words',
+    );
+    final query = const GalleryQuery(text: 'cosplayer:a').applyingDefaults(tags: 'cosplayer:b', excluded: 'reclass:c');
+    expect(query.adaptedTo(MangaBackend.indexed).text, 'cosplayer:a');
+    expect(const GalleryQuery(text: 'cosplayer:a').adaptedTo(MangaBackend.indexed).text, 'cosplayer:a', reason: 'Text without defaults is all typed');
   });
 
   test('excessive search terms report the limit without dropping filters', () async {

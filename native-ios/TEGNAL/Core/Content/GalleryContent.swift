@@ -259,9 +259,12 @@ struct GalleryQuery: Hashable, Sendable {
     var text = ""
     var sort = GallerySort.latest
     var allowsLanguageExceptions = false
+    /// What the person typed, once default and excluded tags join the text; nil while the text is all theirs.
+    var typed: String? = nil
 
     func applyingDefaults(tags: String, excluded: String) -> Self {
         var result = self
+        result.typed = typed ?? text
         let explicit = text.split(whereSeparator: \.isWhitespace).map(String.init)
         let includes = tags.split(whereSeparator: \.isWhitespace).map(String.init)
         let excludes = excluded.split(whereSeparator: \.isWhitespace).map { "-" + $0.drop(while: { $0 == "-" }) }
@@ -286,7 +289,7 @@ extension GalleryQuery {
     /// The search in the connected kind of website's own words (see `SiteTerms`).
     func adapted(to backend: MangaUrls.Backend) -> Self {
         var result = self
-        result.text = SiteTerms.adapt(text, for: backend)
+        result.text = SiteTerms.adapt(text, for: backend, typed: Set((typed ?? text).split(whereSeparator: \.isWhitespace).map(String.init)))
         return result
     }
 }
@@ -294,8 +297,9 @@ extension GalleryQuery {
 /// Each kind of comics website names tag fields and categories in its own words, while default and
 /// excluded tags are kept for every website. A term is put in the connected kind's words, and one
 /// it has no field or category for is left out, so a tag kept from one website never stops another
-/// from loading. The app writes tags as series and plain tags; the catalog kinds turn those into
-/// their parody and other on the way out.
+/// from loading. What the person typed is only put in the website's words: a field it lacks stays,
+/// so the search says what to fix instead of quietly showing more. The app writes tags as series
+/// and plain tags; the catalog kinds turn those into their parody and other on the way out.
 enum SiteTerms {
     private static let shared: Set<String> = ["artist", "group", "series", "character", "tag", "type", "female", "male", "language"]
     /// Fields only the catalog kinds (keyed and document) sort by.
@@ -325,17 +329,18 @@ enum SiteTerms {
         return name
     }
 
-    static func adapt(_ text: String, for backend: MangaUrls.Backend) -> String {
+    static func adapt(_ text: String, for backend: MangaUrls.Backend, typed: Set<String> = []) -> String {
         let terms = text.split(whereSeparator: \.isWhitespace).compactMap { token -> String? in
             let token = String(token)
+            let isTyped = typed.contains(token)
             let excluded = token.hasPrefix("-")
             let body = excluded ? token.dropFirst() : token[...]
             guard let colon = body.firstIndex(of: ":") else { return token }
             let value = body[body.index(after: colon)...]
             // An empty value is the search's own mistake to report.
             guard !value.isEmpty else { return token }
-            guard let name = field(String(body[..<colon]), for: backend) else { return nil }
-            if name == "type", !categories(backend).contains(GalleryCategory.key(String(value))) { return nil }
+            guard let name = field(String(body[..<colon]), for: backend) else { return isTyped ? token : nil }
+            if name == "type", !isTyped, !categories(backend).contains(GalleryCategory.key(String(value))) { return nil }
             return (excluded ? "-" : "") + name + ":" + value
         }
         var seen = Set<String>()
