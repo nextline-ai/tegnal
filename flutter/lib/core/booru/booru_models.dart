@@ -16,6 +16,14 @@ enum BooruEngine {
       values.firstWhere((engine) => engine.name == value, orElse: () => throw SwiftJsonError('Unknown engine "$value"'));
 
   String get title => this == oldGelbooru ? 'Old Gelbooru (v0.1.11)' : '${name[0].toUpperCase()}${name.substring(1)}';
+
+  /// The short name the connection sheet's type list uses.
+  String get shortTitle => switch (this) {
+    danbooru => 'Dan',
+    gelbooru => 'Gel',
+    oldGelbooru => 'old Gel',
+    moebooru => 'Moe',
+  };
   bool get usesGelbooruPages => this == gelbooru || this == oldGelbooru;
 
   /// The engine a home page was made with: its signature, or the page links each engine

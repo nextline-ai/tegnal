@@ -52,6 +52,7 @@ class SettingsDependencies {
     this.openDownloads,
     this.openOnboarding,
     this.openLibraryManagement,
+    this.maintenanceLinks,
     this.resetSettings,
     this.siteAccount,
     this.sync,
@@ -94,6 +95,9 @@ class SettingsDependencies {
   /// "Replay Onboarding" under Help & Privacy.
   final void Function(BuildContext context)? openOnboarding;
   final void Function(BuildContext context)? openLibraryManagement;
+
+  /// `LibraryMaintenanceLinks`: Organize Saved Works on the Library & Storage page.
+  final Widget Function(BuildContext context)? maintenanceLinks;
   final VoidCallback? resetSettings;
 
   /// A connected website's account section, shown in that website's own settings.
@@ -450,6 +454,7 @@ class _SettingsViewState extends State<SettingsView> {
             ),
           ],
         ),
+        if (_deps.maintenanceLinks != null) ...[settingsSectionGap, _deps.maintenanceLinks!(context)],
         if (_deps.sync != null) ...[settingsSectionGap, _deps.sync!(context)],
         settingsSectionGap,
         section(

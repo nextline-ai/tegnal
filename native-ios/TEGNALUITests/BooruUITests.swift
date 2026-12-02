@@ -11,14 +11,16 @@ final class BooruUITests: XCTestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
-    /// The mode Automatic found, as the Mode picker names it ("Automatic · Comics Mode").
+    /// The mode the address was recognized as, as the Mode picker shows it ("Comics Mode" → "Comics").
     private func waitForDetectedMode(_ app: XCUIApplication, _ mode: String, timeout: TimeInterval = 5) -> Bool {
-        let picker = element(app, "booru.serverEngine")
+        let picker = element(app, "website.mode")
+        let names = ["Comics Mode": ["Comics", "만화", "漫画"], "Image Mode": ["Images", "이미지", "画像"], "Video Mode": ["Videos", "동영상", "動画"]]
+        let wanted = mode.isEmpty ? names.values.flatMap { $0 } : names[mode] ?? [mode]
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             if picker.exists {
                 let text = picker.label + " " + ((picker.value as? String) ?? "")
-                if text.contains("·"), mode.isEmpty || text.contains(mode) { return true }
+                if wanted.contains(where: text.contains) { return true }
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         } while Date() < deadline
@@ -1316,7 +1318,8 @@ final class BooruUITests: XCTestCase {
         element(app, "booru.serversLink").tap()
         element(app, "booru.addServer").tap()
         element(app, "booru.serverURL").tap(); element(app, "booru.serverURL").typeText("https://example.com")
-        element(app, "booru.serverEngine").tap(); app.buttons["Image Mode · Danbooru"].tap()
+        element(app, "website.mode").tap(); app.buttons["Images"].tap()
+        element(app, "booru.serverEngine").tap(); app.buttons["Dan"].tap()
         reveal(app, "booru.serverOptions").tap()
         element(app, "booru.serverName").tap(); element(app, "booru.serverName").typeText("My Booru")
         element(app, "booru.serverSave").tap()
@@ -1692,8 +1695,9 @@ final class BooruUITests: XCTestCase {
         let app = launch(extra: ["--booru-import-test", "--booru-import-badge-test"])
         XCTAssertTrue(element(app, "booru.post.201").waitForExistence(timeout: 10))
         app.tabBars.buttons["Settings"].tap()
-        app.settingsRow("booru.libraryManagement").tap()
-        reveal(app, "booru.importLink").tap()
+        app.openSettingsPage("importData")
+        reveal(app, "onboarding.appImport").tap()
+        reveal(app, "otherAppFile.choose").tap()
         reveal(app, "booru.import.confirm").tap()
         XCTAssertTrue(element(app, "booru.import.result").waitForExistence(timeout: 10))
         app.tabBars.buttons["Explore"].tap()
@@ -1751,8 +1755,9 @@ final class BooruUITests: XCTestCase {
         let app = launch(extra: ["--booru-import-test"])
         XCTAssertTrue(element(app, "booru.post.101").waitForExistence(timeout: 10))
         app.tabBars.buttons["Settings"].tap()
-        app.settingsRow("booru.libraryManagement").tap()
-        reveal(app, "booru.importLink").tap()
+        app.openSettingsPage("importData")
+        reveal(app, "onboarding.appImport").tap()
+        reveal(app, "otherAppFile.choose").tap()
         XCTAssertTrue(app.staticTexts["Backup Contents"].waitForExistence(timeout: 5))
         capture(app, "Anime Boxes import preview")
         for _ in 0..<3 where !element(app, "booru.import.confirm").isHittable { app.swipeUp() }
@@ -2098,7 +2103,7 @@ final class BooruUITests: XCTestCase {
         let address = element(app, "booru.serverURL")
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         address.tap(); address.typeText("https://sample.booru.org")
-        XCTAssertTrue(app.staticTexts["Old Gelbooru (v0.1.11)"].exists)
+        XCTAssertTrue(app.staticTexts["old Gel"].exists, "Image types go by short names")
         element(app, "booru.serverSave").tap()
         XCTAssertTrue(app.staticTexts["sample.booru.org"].waitForExistence(timeout: 5))
         element(app, "onboarding.continue").tap()
@@ -2112,9 +2117,9 @@ final class BooruUITests: XCTestCase {
         let address = element(app, "booru.serverURL")
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         address.tap(); address.typeText("https://comics.example/")
-        element(app, "booru.serverEngine").tap(); app.buttons["만화 모드"].tap()
-        XCTAssertTrue(app.staticTexts["만화 모드"].exists)
-        XCTAssertTrue(element(app, "booru.serverEngine").exists)
+        element(app, "website.mode").tap(); app.buttons["만화"].tap()
+        XCTAssertTrue(app.staticTexts["만화"].exists)
+        XCTAssertTrue(element(app, "website.type").exists, "Comics websites list their kinds")
         capture(app, "Comics address in initial connection")
         element(app, "booru.serverSave").tap()
         XCTAssertTrue(element(app, "onboarding.comicsConnected").waitForExistence(timeout: 5))
@@ -2279,9 +2284,13 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         XCTAssertFalse(element(app, "website.connectionHelp").exists)
         address.tap(); address.typeText("unknown.example")
-        XCTAssertTrue(waitForDetectedMode(app, "Comics Mode"), "A website that is no supported image engine opens in Comics Mode")
+        // A website of no known kind is not assumed to be anything: its mode is picked by hand.
+        XCTAssertTrue(element(app, "website.unrecognized").waitForExistence(timeout: 15))
         let help = element(app, "website.connectionHelp")
         XCTAssertFalse(help.exists)
+        XCTAssertFalse(element(app, "booru.serverSave").isEnabled)
+        element(app, "website.mode").tap(); app.buttons["Comics"].tap()
+        XCTAssertTrue(element(app, "website.type").waitForExistence(timeout: 5))
         XCTAssertTrue(element(app, "booru.serverSave").isEnabled)
         app.buttons["Cancel"].tap()
 
@@ -2290,8 +2299,8 @@ final class BooruUITests: XCTestCase {
         address.tap(); address.typeText("retry.example")
         XCTAssertTrue(help.waitForExistence(timeout: 5))
         XCTAssertTrue(help.label.contains("VPN or HTTPS bypass"))
-        XCTAssertTrue(waitForDetectedMode(app, "Comics Mode"), "A home page that couldn't load may still open through the comics connection")
-        XCTAssertTrue(element(app, "booru.serverSave").isEnabled)
+        // Nothing is assumed about a website that never answered; Try Again looks once more.
+        XCTAssertFalse(element(app, "booru.serverSave").isEnabled)
         capture(app, "First connection network guidance")
         reveal(app, "website.retryDetection").tap()
         XCTAssertTrue(waitForDetectedMode(app, "Comics Mode"))
@@ -2312,8 +2321,8 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(element(app, "website.detecting").waitForExistence(timeout: 5))
         address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "delayed.example".count) + "sample.booru.org")
         XCTAssertTrue(waitForDetectedMode(app, "Image Mode"))
-        let mode = element(app, "booru.serverEngine")
-        let stale = expectation(for: NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", "Comics Mode", "Comics Mode"), evaluatedWith: mode)
+        let mode = element(app, "website.mode")
+        let stale = expectation(for: NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", "Comics", "Comics"), evaluatedWith: mode)
         stale.isInverted = true
         waitForExpectations(timeout: 2.5)
         XCTAssertTrue(waitForDetectedMode(app, "Image Mode"))

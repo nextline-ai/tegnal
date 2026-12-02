@@ -753,60 +753,6 @@ class _Toggle extends StatelessWidget {
   );
 }
 
-/// `MangaLibraryToolsView`'s import section in the comics library's settings: one way in, which
-/// takes every kind of file from another comics viewer and works out what it is.
-class ComicsImportSection extends StatelessWidget {
-  const ComicsImportSection({super.key, required this.imports});
-  final ImportContext imports;
-
-  @override
-  Widget build(BuildContext context) => FormSection(
-    prominentHeader: true,
-    rowColor: FormColors.listRow.resolveFrom(context),
-    header: Text(L10n.text('Import Data')),
-    footer: Text(
-      L10n.text(
-        "Bookmark backups, work catalogs, database exports, app data exports, download folders, manga reader backups, link lists and browser bookmarks. The file's kind is recognized automatically.",
-      ),
-    ),
-    children: [
-      SettingsLinkRow(
-        title: L10n.text('Import from Another Comics Viewer'),
-        icon: CupertinoIcons.square_arrow_down_on_square,
-        onTap: () => Navigator.of(context).push(
-          CupertinoPageRoute<void>(
-            builder: (_) => OtherAppImportView(database: imports.database, startCoverQueue: imports.startCoverQueue, libraryChanged: imports.libraryChanged),
-          ),
-        ),
-      ),
-    ],
-  );
-}
-
-/// `BooruBackupView`'s import section in the image library's settings: the rows before it (the
-/// challenge backup) and one way in for every other image viewer's files.
-class ImageImportSection extends StatelessWidget {
-  const ImageImportSection({super.key, required this.booru, this.leading});
-  final BooruContext booru;
-
-  /// Rows that share the section, above the import row.
-  final List<Widget> Function(BuildContext context)? leading;
-
-  @override
-  Widget build(BuildContext context) => FormSection(
-    prominentHeader: true,
-    rowColor: FormColors.listRow.resolveFrom(context),
-    children: [
-      ...?leading?.call(context),
-      SettingsLinkRow(
-        title: L10n.text('Import from Another Image Viewer'),
-        icon: CupertinoIcons.square_arrow_down_on_square,
-        onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => AnimeBoxesImportView(booru: booru))),
-      ),
-    ],
-  );
-}
-
 /// `OnboardingView(importsOnly:)`: another app's file, or a website account's favorites.
 Future<void> showImportData(BuildContext context, ImportContext imports) =>
     showAppSheet<void>(context, builder: (context, controller) => _ImportSheetNavigator(imports: imports));

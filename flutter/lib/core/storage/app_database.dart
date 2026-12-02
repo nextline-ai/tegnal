@@ -984,6 +984,18 @@ class AppDatabase implements SmartFolderLibrary {
   void deleteSearch(String query) => dbWriter.write((db) => db.execute('DELETE FROM search_history WHERE query = ?', [query]));
   void clearSearchHistory() => dbWriter.write((db) => db.execute('DELETE FROM search_history'));
 
+  /// Saves each search not saved yet; returns how many were new.
+  int addSavedSearches(List<String> queries) => dbWriter.write((db) {
+    var added = 0;
+    for (final query in queries) {
+      final value = query.trim();
+      if (value.isEmpty) continue;
+      db.execute('INSERT OR IGNORE INTO saved_searches VALUES (?)', [value]);
+      added += db.changesCount;
+    }
+    return added;
+  });
+
   void toggleSavedSearch(String query) => dbWriter.write((db) {
     db.execute('DELETE FROM saved_searches WHERE query = ?', [query]);
     if (db.changesCount == 0) db.execute('INSERT INTO saved_searches VALUES (?)', [query]);

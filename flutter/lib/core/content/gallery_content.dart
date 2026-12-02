@@ -14,6 +14,7 @@ import 'document_catalog_source.dart';
 import 'gallery_id_parser.dart';
 import 'keyed_catalog_source.dart';
 import 'manga_urls.dart';
+import 'paged_catalog_source.dart';
 import 'site_account.dart';
 
 class GalleryPage {
@@ -365,6 +366,8 @@ enum GallerySort {
   /// Keyed catalogs rank what is popular right now, plus the toplists and watched tags the
   /// website itself links to.
   static List<GallerySort> get available {
+    // Paged catalogs list newest first only.
+    if (MangaUrls.hasResolvedBackend && MangaUrls.backend == MangaBackend.paged) return const [GallerySort.latest];
     if (!MangaUrls.hasResolvedBackend || MangaUrls.backend != MangaBackend.keyed) {
       return const [GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year];
     }
@@ -484,7 +487,7 @@ abstract final class SiteTerms {
   static Set<String> categories(MangaBackend backend) => switch (backend) {
     MangaBackend.indexed => {..._common, 'anime'},
     MangaBackend.keyed => {..._common, 'western', 'non-h', 'cosplay', 'photo', 'misc'},
-    MangaBackend.document => {..._common, 'western', 'non-h', 'cosplay', 'photo', 'misc', 'private'},
+    MangaBackend.document || MangaBackend.paged => {..._common, 'western', 'non-h', 'cosplay', 'photo', 'misc', 'private'},
   };
 
   /// The field a term names, in the app's words for that kind of website; null when it has no such field.
@@ -526,7 +529,11 @@ abstract final class GalleryCategory {
   /// What the connected site can filter by. Until its protocol is known, only categories every protocol has.
   static List<String> get available {
     if (!MangaUrls.hasResolvedBackend) return _common;
-    return MangaUrls.backend == MangaBackend.indexed ? [..._common, 'anime'] : [..._common, 'western', 'non-h', 'cosplay', 'photo', 'misc'];
+    return switch (MangaUrls.backend) {
+      MangaBackend.indexed => [..._common, 'anime'],
+      MangaBackend.paged => [..._common, 'western', 'non-h', 'cosplay', 'photo', 'misc', 'private'],
+      MangaBackend.keyed || MangaBackend.document => [..._common, 'western', 'non-h', 'cosplay', 'photo', 'misc'],
+    };
   }
 
   /// One spelling per category, whichever way a site or an imported catalog wrote it.
@@ -689,6 +696,8 @@ class PageJump {
   ///   it has no jump.
   /// - document catalogs take a starting offset in their list request, up to 5,000; the merge of
   ///   two lanes, as above, has none.
+  /// - paged catalogs number their list pages and say how long a list is, so any page is one
+  ///   request; rows they leave to the app to filter make pages uneven, so then there is no jump.
   /// - keyed catalogs page by a cursor (the last work shown), so a page number cannot be reached
   ///   without reading every page before it: no jump.
   static PageJump comics({required MangaBackend backend, required GalleryQuery query, required int pageSize}) {
@@ -696,6 +705,14 @@ class PageJump {
     switch (backend) {
       case MangaBackend.keyed:
         return const PageJump.unavailable();
+      case MangaBackend.paged:
+        bool filters;
+        try {
+          filters = PagedCatalogSource.request(query).filters;
+        } on Object {
+          filters = true;
+        }
+        return filters ? const PageJump.unavailable() : const PageJump.numbered();
       case MangaBackend.document:
         return merges
             ? const PageJump.unavailable()
@@ -780,6 +797,16 @@ sealed class ContentRoute {
     if (keyed != null) {
       final search = ContentURL.removingPercentEncoding(keyed.replaceAll('+', '%20'));
       if (search != null) return _keyedSearch(search);
+    }
+    // A paged catalog's links search by path, with the words spaced as tags read.
+    if (url.path.startsWith('/search/')) {
+      var path = url.path.substring('/search/'.length);
+      // Shared links may come encoded twice.
+      for (var pass = 0; pass < 2; pass++) {
+        path = ContentURL.removingPercentEncoding(path) ?? path;
+      }
+      final search = path.split('|').map((term) => term.replaceAll(' ', '_')).join(' ');
+      if (search.trim().isNotEmpty) return QueryRoute(search);
     }
     final id = GalleryIDParser.parse(raw).firstOrNull;
     if (id != null) {

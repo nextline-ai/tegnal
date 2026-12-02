@@ -7,7 +7,10 @@ import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart' show HapticFeedback;
 
+import '../../core/content/manga_content_source.dart';
 import '../../core/content/manga_urls.dart';
+import '../../core/content/paged_catalog_source.dart';
+import '../../core/content/site_fallback_content.dart';
 import '../../core/content/reading_queue.dart';
 import 'reading_queue_views.dart';
 
@@ -32,6 +35,7 @@ import 'gallery_feed_loader.dart';
 import 'gallery_preview_models.dart' show GalleryDetailMetadata;
 import 'page_image_store.dart';
 import 'reader_models.dart';
+import 'site_notice_banner.dart';
 
 /// Explore: the connected site's latest works with language, category and sort
 /// filters, and the shared search field above them (`GalleryFeedView`).
@@ -175,6 +179,7 @@ class _ExploreViewState extends State<ExploreView> {
     _search.addListener(_textChanged);
     _loader.addListener(() {
       setState(() {});
+      _checkNotice();
       if (_loader.items.length != _trimmedAt) {
         _trimmedAt = _loader.items.length;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -237,10 +242,37 @@ class _ExploreViewState extends State<ExploreView> {
     return _loader.load(_effectiveQuery, reset: true, site: content.mangaSiteAddress);
   }
 
+  /// The notice the connected website pins above its pages, pointing to another website.
+  PagedNotice? _siteNotice;
+  String? _noticeKey;
+
+  /// Whether the list reads the app's own connected websites, not a stand-in.
+  bool get _readsConnectedSites {
+    final source = widget.source;
+    return identical(source, MangaContentSource.shared) || (source is SiteFallbackContent && identical(source.primary, MangaContentSource.shared));
+  }
+
+  /// Only the main feed showing the connected website, once reading it has learned its kind.
+  void _checkNotice() {
+    final site = widget.content.mangaSiteAddress;
+    final key = '$_feedSite|$site|${_loader.didLoad}';
+    if (key == _noticeKey) return;
+    _noticeKey = key;
+    if (!_loader.didLoad || _browsesArtist || _browsesTag || site.isEmpty || !widget.content.listedComicSites.contains(site) || !_readsConnectedSites) {
+      if (_siteNotice != null) setState(() => _siteNotice = null);
+      return;
+    }
+    MangaContentSource.shared.siteNotice().then((notice) {
+      if (mounted && _noticeKey == key) setState(() => _siteNotice = notice);
+    });
+  }
+
   /// Picking websites lists again; opening a work from another website in a
   /// combined list checks that website and leaves the list as it is.
   void _contentChanged() {
-    if (!mounted || !widget.isActive || _loadedSite == null || _loadedSite == _feedSite) return;
+    if (!mounted) return;
+    _checkNotice();
+    if (!widget.isActive || _loadedSite == null || _loadedSite == _feedSite) return;
     _reload();
   }
 
@@ -423,7 +455,17 @@ class _ExploreViewState extends State<ExploreView> {
             slivers: [
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                sliver: SliverToBoxAdapter(child: _filters()),
+                sliver: SliverToBoxAdapter(
+                  child: _siteNotice != null && !_picksNoSite
+                      ? Column(
+                          children: [
+                            SiteNoticeBanner(notice: _siteNotice!, content: widget.content, state: widget.state),
+                            const SizedBox(height: 8),
+                            _filters(),
+                          ],
+                        )
+                      : _filters(),
+                ),
               ),
               const SliverToBoxAdapter(child: SizedBox(height: 8)),
               ArtworkGridSliver.lines(

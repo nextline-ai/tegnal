@@ -6,6 +6,7 @@ import 'content_errors.dart';
 import 'content_url.dart';
 import 'keyed_catalog_source.dart';
 import 'manga_urls.dart';
+import 'paged_catalog_source.dart';
 import 'site_account.dart';
 import '../support/perf_trace.dart';
 import '../support/privacy_settings.dart';
@@ -225,6 +226,7 @@ class ContentTransport {
     required String contentType,
     required int limit,
     Duration timeout = const Duration(seconds: 20),
+    String method = 'POST',
   }) async {
     if (!allows(url) || limit <= 0) throw const NetworkError(NetworkErrorCode.unsupportedURL);
     final site = MangaUrls.home;
@@ -234,7 +236,7 @@ class ContentTransport {
       return browserPost(url, origin, body, contentType, limit, timeout);
     }
     try {
-      return await _direct(url, limit: limit, galleryID: null, timeout: timeout, body: body, contentType: contentType);
+      return await _direct(url, limit: limit, galleryID: null, timeout: timeout, body: body, contentType: contentType, requestMethod: method);
     } catch (error) {
       final fallback =
           error is NetworkError &&
@@ -261,6 +263,7 @@ class ContentTransport {
     required Duration timeout,
     List<int>? body,
     String? contentType,
+    String? requestMethod,
   }) async {
     final clearance = SiteClearance.entryFor(url);
     final headers = <String, String>{
@@ -270,9 +273,12 @@ class ContentTransport {
       'content-type': ?contentType,
       if (range != null) 'range': 'bytes=${range.$1}-${range.$2 - 1}',
     };
+    // A paged catalog's interface knows the account by the token its pages keep.
+    final token = PagedCatalogSource.accountToken(url);
+    if (token != null) headers['authorization'] = 'Bearer $token';
     final cookies = cookieHeader(account: SiteAccount.cookieHeader(url), clearance: clearance);
     if (cookies != null) headers['cookie'] = cookies;
-    var method = body == null ? 'GET' : 'POST';
+    var method = body == null ? 'GET' : (requestMethod ?? 'POST');
     var current = url;
     var sentBody = body;
     for (var redirects = 0; ; redirects++) {

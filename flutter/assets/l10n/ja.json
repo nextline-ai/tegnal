@@ -3199,5 +3199,10 @@
  "network.cooldown.error": "ウェブサイトが一時的にリクエストを止めています。",
  "network.reset.title": "ウェブサイトの経路をリセット",
  "network.reset.footer": "ウェブサイトの画像が表示されないときは「ウェブサイトの経路をリセット」を押してください。回避をオフにせずに、すべてのウェブサイトを通常の経路に戻し、一時停止を解除します。",
- "network.reset.done": "ウェブサイトの経路をリセットしました"
+ "network.reset.done": "ウェブサイトの経路をリセットしました",
+ "website.type": "タイプ",
+ "Bookmarks": "ブックマーク",
+ "Also saves %@ bookmarked searches.": "ブックマークした検索 %@ 件も保存済みの検索に追加します。",
+ "Add %@ Now": "%@ をすぐ追加",
+ "Website Notice": "サイトのお知らせ"
 }

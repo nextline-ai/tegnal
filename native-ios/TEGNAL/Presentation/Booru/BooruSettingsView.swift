@@ -96,9 +96,18 @@ enum ServerType: Hashable, Identifiable, Sendable {
     /// a page that shows first visitors a check or a sign-in is not recognized, and its mode is then
     /// chosen by hand.
     static func recognizing(_ html: String) -> Self? {
-        if MangaUrls.isDocumentPage(html) || MangaUrls.isIndexedPage(html) || MangaUrls.isKeyedPage(html) { return .comics }
+        if comicsKind(in: html) != nil { return .comics }
         if let engine = BooruEngine.recognizing(html) { return .booru(engine) }
         if let engine = VideoEngine.recognizing(html) { return .video(engine) }
+        return nil
+    }
+
+    /// Which kind of comics website a page belongs to, by what it is made of.
+    static func comicsKind(in html: String) -> MangaUrls.Backend? {
+        if MangaUrls.isDocumentPage(html) { return .document }
+        if MangaUrls.isIndexedPage(html) { return .indexed }
+        if MangaUrls.isKeyedPage(html) { return .keyed }
+        if MangaUrls.isPagedPage(html) { return .paged }
         return nil
     }
 
@@ -108,17 +117,26 @@ enum ServerType: Hashable, Identifiable, Sendable {
         let labels = BooruServer.bareHost(host ?? "").split(separator: ".")
         guard labels.count >= 2 else { return nil }
         let digest = SHA256.hash(data: Data(labels.suffix(2).joined(separator: ".").utf8)).map { String(format: "%02x", $0) }.joined()
-        if knownComics.contains(digest) { return .comics }
+        if knownComics[digest] != nil { return .comics }
         if knownVideo.contains(digest) { return .video(.tube) }
         return nil
     }
-    private static let knownComics: Set<String> = [
-        "18a79419bbf79acdbb5373ec92b740e97544190c818551fabb8cb8cbfa089be4",
-        "1b047e60dd887a4f010dc3ee0c3305b011d3ee6e40b8cd8d7a70c5fe74efc955",
-        "3eb2fe8d6f00dba0f737d0c6996400f0b2bd7b989f0d2922dadaaca1f3dddfe6",
-        "6d28064055636bffaf59e71045943debcd9daf018ac4d7a2b6479433d75af76a",
-        "f7421b694fd09a397504ec051a72405a9c582df17678d2371165d7c28ae3da82",
+    private static let knownComics: [String: MangaUrls.Backend] = [
+        "18a79419bbf79acdbb5373ec92b740e97544190c818551fabb8cb8cbfa089be4": .indexed,
+        "1b047e60dd887a4f010dc3ee0c3305b011d3ee6e40b8cd8d7a70c5fe74efc955": .keyed,
+        "3eb2fe8d6f00dba0f737d0c6996400f0b2bd7b989f0d2922dadaaca1f3dddfe6": .keyed,
+        "6d28064055636bffaf59e71045943debcd9daf018ac4d7a2b6479433d75af76a": .document,
+        "f7421b694fd09a397504ec051a72405a9c582df17678d2371165d7c28ae3da82": .document,
+        "9dddff112b8c038f94946205a1cafe99d0820e88192028ad751405fc107f8544": .paged,
     ]
+
+    /// The kind of a comics website known beforehand, by the digest of its domain.
+    static func knownComicsKind(host: String?) -> MangaUrls.Backend? {
+        let labels = BooruServer.bareHost(host ?? "").split(separator: ".")
+        guard labels.count >= 2 else { return nil }
+        let digest = SHA256.hash(data: Data(labels.suffix(2).joined(separator: ".").utf8)).map { String(format: "%02x", $0) }.joined()
+        return knownComics[digest]
+    }
     private static let knownVideo: Set<String> = [
         "f451a0ce975dbd22a62bd8204a25038ba485ac621a6f2fe2c605d7f3025c7a29",
     ]
@@ -145,26 +163,33 @@ enum ServerType: Hashable, Identifiable, Sendable {
     /// is a gate, the same page again once the check has had time to pass, then a few addresses that
     /// list a website's content directly. Each step is one request, a few seconds apart.
     @MainActor static func detect(at url: URL, wait: Duration = .seconds(3), loadHTML: (URL) async throws -> String = { try await ContentBrowserTransport.inspectWebsite(at: $0) }) async throws -> Self? {
-        if let engine = BooruEngine.suggested(for: url) { return .booru(engine) }
-        if let known = known(host: url.host) { return known }
+        try await detectKind(at: url, wait: wait, loadHTML: loadHTML)?.type
+    }
+
+    /// The website's mode and, for a comics website, its kind when the page shows it.
+    @MainActor static func detectKind(at url: URL, wait: Duration = .seconds(3), loadHTML: (URL) async throws -> String = { try await ContentBrowserTransport.inspectWebsite(at: $0) }) async throws -> (type: Self, kind: MangaUrls.Backend?)? {
+        if let engine = BooruEngine.suggested(for: url) { return (.booru(engine), nil) }
+        if let known = known(host: url.host) { return (known, knownComicsKind(host: url.host)) }
         var load = loadHTML
         #if DEBUG
         if ContentUITestSupport.enabled { load = { try await ContentUITestSupport.websiteHTML(for: $0) } }
         #endif
+        func found(_ html: String) -> (type: Self, kind: MangaUrls.Backend?)? { recognizing(html).map { ($0, comicsKind(in: html)) } }
         var html = try await load(url)
-        if let type = recognizing(html) { return type }
+        if let type = found(html) { return type }
         guard isGate(html) else { return nil }
         // The in-app browser keeps what a passed check gave it, so the page behind the gate may now show.
         for _ in 0..<2 {
             try await Task.sleep(for: wait)
             guard let again = try? await load(url) else { break }
             html = again
-            if let type = recognizing(html) { return type }
+            if let type = found(html) { return type }
             if !isGate(html) { return nil }
         }
         for probe in probes {
             guard let address = URL(string: probe.path, relativeTo: url)?.absoluteURL, let page = try? await load(address) else { continue }
-            if let type = probe.recognize(page) ?? recognizing(page) { return type }
+            if let type = probe.recognize(page) { return (type, nil) }
+            if let type = found(page) { return type }
             try await Task.sleep(for: wait)
         }
         return nil
@@ -200,11 +225,15 @@ struct WebsiteConnectionEditor: View {
     @State private var address = ""
     /// Where the server's images land when no folder is chosen.
     @State private var saveFolder = ""
+    /// The mode and type picked by hand; nil follows what the address was recognized as.
+    @State private var modeChoice: AppMode?
     @State private var serverTypeChoice: ServerType?
+    /// A comics website's kind picked by hand; nil leaves it to the app to find out.
+    @State private var kindChoice: MangaUrls.Backend?
     @State private var showOptions = false
     private enum Detection: Equatable {
         /// `unknown`: the website answered, with a page of no kind the app knows. `failed`: it could not be reached.
-        case idle, checking(URL), recognized(URL, ServerType), unknown(URL), failed(URL)
+        case idle, checking(URL), recognized(URL, ServerType, MangaUrls.Backend?), unknown(URL), failed(URL)
     }
     @State private var detection = Detection.idle
     @State private var detectionRetry = 0
@@ -220,20 +249,58 @@ struct WebsiteConnectionEditor: View {
     private var allowsComics: Bool { server == nil }
 
     private var detectedServerType: ServerType? {
-        if case .recognized(let url, let type) = detection, url == addressURL { return type }
+        if case .recognized(let url, let type, _) = detection, url == addressURL { return type }
         if let suggested = addressURL.flatMap(BooruEngine.suggested) {
             return .booru(suggested)
         }
         return nil
     }
 
-    private var effectiveServerType: ServerType? {
-        serverTypeChoice ?? detectedServerType
+    private var detectedKind: MangaUrls.Backend? {
+        if case .recognized(let url, _, let kind) = detection, url == addressURL { return kind }
+        return nil
     }
 
-    private var automaticTitle: String {
-        guard let detectedServerType else { return L10n.text("Automatic") }
-        return L10n.text("Automatic") + " · " + detectedServerType.mode.title
+    private var effectiveMode: AppMode? { modeChoice ?? detectedServerType?.mode }
+
+    /// The type within the mode: picked, else recognized, else the mode's only one.
+    private var effectiveServerType: ServerType? {
+        switch effectiveMode {
+        case .manga: return .comics
+        case .booru:
+            if case .booru = serverTypeChoice { return serverTypeChoice }
+            if case .booru = detectedServerType { return detectedServerType }
+            return nil
+        case .video:
+            if case .video = serverTypeChoice { return serverTypeChoice }
+            if case .video = detectedServerType { return detectedServerType }
+            return VideoEngine.allCases.count == 1 ? .video(VideoEngine.allCases[0]) : nil
+        case nil: return nil
+        }
+    }
+
+    private var modeSelection: Binding<AppMode?> {
+        Binding(get: { effectiveMode }, set: { mode in
+            guard mode != effectiveMode else { return }
+            modeChoice = mode; serverTypeChoice = nil; kindChoice = nil
+        })
+    }
+
+    private var typeSelection: Binding<ServerType?> {
+        Binding(get: { effectiveServerType }, set: { serverTypeChoice = $0 })
+    }
+
+    private func modeTitle(_ mode: AppMode) -> String {
+        switch mode {
+        case .manga: return L10n.text("Comics")
+        case .booru: return L10n.text("Images")
+        case .video: return L10n.text("Videos")
+        }
+    }
+
+    private var automaticKindTitle: String {
+        guard let detectedKind else { return L10n.text("Automatic") }
+        return L10n.text("Automatic") + " · " + detectedKind.title
     }
 
     private var isComics: Bool {
@@ -264,28 +331,45 @@ struct WebsiteConnectionEditor: View {
                 }
             } header: { SettingsHelpLabel("Website Address", help: "Enter the website’s home address. Automatic identifies the website and opens the matching Comics or Image mode.") }
             Section {
-                // The Automatic choice names what it found, so the section needs no row of its own for it.
-                Picker(L10n.text("Mode"), selection: $serverTypeChoice) {
-                    Text(automaticTitle).tag(nil as ServerType?)
-                    if allowsComics {
-                        Text(L10n.text("Comics Mode")).tag(Optional(ServerType.comics))
+                // The mode and its type follow what the address was recognized as until one is picked.
+                Picker(L10n.text("Mode"), selection: modeSelection) {
+                    if effectiveMode == nil { Text(L10n.text("Select")).tag(nil as AppMode?) }
+                    ForEach(allowsComics ? [AppMode.manga, .booru, .video] : [.booru]) { mode in
+                        Text(modeTitle(mode)).tag(Optional(mode))
                     }
-                    ForEach(BooruEngine.allCases) { engine in
-                        Text(L10n.text("Image Mode") + " · " + engine.title).tag(Optional(ServerType.booru(engine)))
-                    }
-                    if allowsComics {
-                        ForEach(VideoEngine.allCases) { engine in
-                            Text(L10n.text("Video Mode")).tag(Optional(ServerType.video(engine)))
+                }.accessibilityIdentifier("website.mode")
+                switch effectiveMode {
+                case .manga:
+                    // Comics websites are told apart when connecting; Automatic names the kind already seen.
+                    Picker(L10n.text("website.type"), selection: $kindChoice) {
+                        Text(automaticKindTitle).tag(nil as MangaUrls.Backend?)
+                        ForEach(MangaUrls.Backend.allCases, id: \.self) { kind in
+                            Text(kind.title).tag(Optional(kind))
                         }
-                    }
-                }.accessibilityIdentifier("booru.serverEngine")
-                if case .checking(let url) = detection, url == addressURL, serverTypeChoice == nil {
+                    }.accessibilityIdentifier("website.type")
+                case .booru:
+                    Picker(L10n.text("website.type"), selection: typeSelection) {
+                        if effectiveServerType == nil { Text(L10n.text("Select")).tag(nil as ServerType?) }
+                        ForEach(BooruEngine.allCases) { engine in
+                            Text(engine.shortTitle).tag(Optional(ServerType.booru(engine)))
+                        }
+                    }.accessibilityIdentifier("booru.serverEngine")
+                case .video:
+                    Picker(L10n.text("website.type"), selection: typeSelection) {
+                        ForEach(VideoEngine.allCases) { engine in
+                            Text(engine.shortTitle).tag(Optional(ServerType.video(engine)))
+                        }
+                    }.accessibilityIdentifier("website.type")
+                case nil:
+                    EmptyView()
+                }
+                if case .checking(let url) = detection, url == addressURL, modeChoice == nil {
                     ProgressView(L10n.text("Identifying website…")).accessibilityIdentifier("website.detecting")
-                } else if serverTypeChoice == nil, needsConnectionHelp {
+                } else if modeChoice == nil, needsConnectionHelp {
                     // Not "unknown": the website never answered.
                     Label(L10n.text("website.blocked"), systemImage: "wifi.exclamationmark")
                         .font(.footnote).foregroundStyle(.orange).accessibilityIdentifier("website.blocked")
-                } else if serverTypeChoice == nil, isUnrecognized {
+                } else if modeChoice == nil, isUnrecognized {
                     Label(L10n.text("website.unrecognized"), systemImage: "questionmark.circle")
                         .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("website.unrecognized")
                 }
@@ -348,23 +432,24 @@ struct WebsiteConnectionEditor: View {
             .onAppear {
                 guard !initialized else { return }; initialized = true
                 guard let server else { address = initialAddress; return }
-                name = server.displayName; address = server.baseURL.absoluteString; serverTypeChoice = .booru(server.engine); showOptions = true
+                name = server.displayName; address = server.baseURL.absoluteString
+                modeChoice = .booru; serverTypeChoice = .booru(server.engine); showOptions = true
                 saveFolder = (try? store.database.read { try BooruStore.defaultFolder(for: server.id, db: $0) }) ?? ""
                 do { let credentials = try BooruKeychain.read(serverID: server.id); account = credentials.account; apiKey = credentials.apiKey }
                 catch { self.error = error.localizedDescription }
             }
             .task(id: "\(addressURL?.absoluteString ?? "")|\(detectionRetry)") {
                 detection = .idle
-                if server == nil { serverTypeChoice = nil }
+                if server == nil { modeChoice = nil; serverTypeChoice = nil; kindChoice = nil }
                 guard allowsComics, server == nil, let url = addressURL,
                       BooruEngine.suggested(for: url) == nil else { return }
                 detection = .checking(url)
                 do {
                     try await Task.sleep(for: .milliseconds(400))
-                    let type = try await ServerType.detect(at: url)
+                    let found = try await ServerType.detectKind(at: url)
                     try Task.checkCancellation()
                     guard addressURL == url else { return }
-                    detection = type.map { .recognized(url, $0) } ?? .unknown(url)
+                    detection = found.map { .recognized(url, $0.type, $0.kind) } ?? .unknown(url)
                 } catch {
                     if !Task.isCancelled, addressURL == url { detection = .failed(url) }
                 }
@@ -381,6 +466,8 @@ struct WebsiteConnectionEditor: View {
         guard let effectiveServerType else { return }
         switch effectiveServerType {
         case .comics:
+            // A kind picked by hand is the only one the app looks for on this website.
+            ComicSites.setExpectedKind(kindChoice, forSite: AppEnvironment.normalizedComicsAddress(address))
             if env.verifySite(input: address) {
                 dismiss()
                 env.mode = .manga

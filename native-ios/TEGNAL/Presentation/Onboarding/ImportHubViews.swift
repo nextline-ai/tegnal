@@ -572,7 +572,7 @@ private struct ComicSiteImportRow: View {
     private var refused: Bool { _ = revision; return SiteAccount.refusesAccess(host: host) }
     private var resolved: Bool { _ = revision; return scoped { MangaUrls.hasResolvedBackend } }
     /// Whether the website keeps favorites for an account at all.
-    private var keepsFavorites: Bool { _ = revision; return scoped { !MangaUrls.hasResolvedBackend || MangaUrls.backend != .indexed || MangaUrls.usesAccount } }
+    private var keepsFavorites: Bool { _ = revision; return scoped { !MangaUrls.hasResolvedBackend || MangaUrls.backend.keepsFavorites || MangaUrls.usesAccount } }
     private var synced: Bool { _ = env.favoriteFoldersRevision; return SiteFavoriteFolders.shared.state(for: site) != nil }
     private var usesSiteSession: Bool { _ = revision; return scoped { MangaUrls.usesSiteSession } }
     private var canSignIn: Bool { _ = revision; return scoped { MangaUrls.signInURL } != nil }

@@ -7,6 +7,7 @@ import 'content_transport.dart';
 import 'content_url.dart';
 import 'document_catalog_source.dart';
 import 'keyed_catalog_source.dart';
+import 'paged_catalog_source.dart';
 import 'site_account.dart';
 
 /// Test hosts and previews must never rewrite an installed app’s connection.
@@ -86,9 +87,21 @@ enum KeyedFeature {
 enum MangaBackend {
   indexed,
   document,
-  keyed;
+  keyed,
+  paged;
 
   static MangaBackend? fromRawValue(String? value) => values.where((backend) => backend.name == value).firstOrNull;
+
+  /// Catalogs whose accounts keep favorites the app can read and change.
+  bool get keepsFavorites => this != MangaBackend.indexed;
+
+  /// The short name the connection sheet shows for this kind of website.
+  String get title => switch (this) {
+    MangaBackend.indexed => 'Indexed',
+    MangaBackend.keyed => 'Keyed',
+    MangaBackend.document => 'Document',
+    MangaBackend.paged => 'Paged',
+  };
 }
 
 abstract final class MangaUrls {
@@ -124,6 +137,7 @@ abstract final class MangaUrls {
     if (home.isEmpty) return '';
     return switch (backend) {
       MangaBackend.document => '${home}r/$galleryId',
+      MangaBackend.paged => '${home}reader/$galleryId',
       MangaBackend.keyed => _keyedGalleryURL(galleryId),
       MangaBackend.indexed => '${home}galleries/$galleryId.html',
     };
@@ -134,6 +148,7 @@ abstract final class MangaUrls {
     final shown = page < 1 ? 1 : page;
     return switch (backend) {
       MangaBackend.document => '${home}r/$galleryId#$shown',
+      MangaBackend.paged => '${home}reader/$galleryId#$shown',
       MangaBackend.keyed => _keyedGalleryURL(galleryId),
       MangaBackend.indexed => '${home}reader/$galleryId.html#$shown',
     };
@@ -151,6 +166,9 @@ abstract final class MangaUrls {
     final trimmed = artist.trim();
     if (backend == MangaBackend.keyed) {
       return ContentURL.withQueryItems(home, [('f_search', KeyedCatalogSource.remoteTerm('artist:${trimmed.replaceAll(' ', '_')}'))]).toString();
+    }
+    if (backend == MangaBackend.paged) {
+      return '${home}search/artist:${ContentURL.path(trimmed.replaceAll('_', ' '))}';
     }
     if (backend == MangaBackend.document) {
       return ContentURL.withQueryItems(home, [('search', 'artist:${trimmed.replaceAll(' ', '_')}')]).toString();
@@ -312,6 +330,163 @@ abstract final class MangaUrls {
     if (login != null) preferences.set('manga.resolved_login', login.toString());
   }
 
+  /// A front page that is only a shell for a script bundle served from the website's own
+  /// `/static/js/`, with its interface on a host of the same domain.
+  static bool isPagedShell(String text) =>
+      RegExp(r'''<script\b[^>]*\bsrc\s*=\s*["']/static/js/main\.[0-9a-f]+\.chunk\.js["']''', caseSensitive: false).hasMatch(text);
+
+  /// What the connection sheet can tell from the front page alone: a bundle shell that warms up a
+  /// connection to an interface host under the website's own domain.
+  static bool isPagedPage(String text) {
+    if (!isPagedShell(text)) return false;
+    return RegExp(r'''<link\b[^>]*rel\s*=\s*["']preconnect["'][^>]*href\s*=\s*["']https://[a-z0-9-]+\.''', caseSensitive: false).hasMatch(text);
+  }
+
+  /// The bundle files a shell page loads or may load later, on its own host: the scripts it names,
+  /// then the parts its loader names by number and digest.
+  static List<Uri> pagedBundles(String text, Uri home) {
+    final urls = <Uri>[];
+    void add(String path) {
+      final Uri url;
+      try {
+        url = home.resolve(path);
+      } on FormatException {
+        return;
+      }
+      final onHost = url.host.toLowerCase() == home.host.toLowerCase();
+      if (onHost && url.path.startsWith('/static/js/') && url.path.endsWith('.chunk.js') && !urls.contains(url)) urls.add(url);
+    }
+
+    final scripts = [for (final match in RegExp(r'''<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']''', caseSensitive: false).allMatches(text)) match.group(1)!];
+    // The main part names the interface; it goes first.
+    for (final path in [...scripts.where((path) => path.contains('/main.')), ...scripts.where((path) => !path.contains('/main.'))]) {
+      add(path);
+    }
+    final map = RegExp(r'"static/js/"\+\(\{[^}]*\}\[e\]\|\|e\)\+"\."\+\{([^}]+)\}\[e\]\+"\.chunk\.js"').firstMatch(text);
+    if (map != null) {
+      for (final pair in RegExp(r'(\d+):"([0-9a-f]{6,20})"').allMatches(map.group(0)!)) {
+        add('/static/js/${pair.group(1)}.${pair.group(2)}.chunk.js');
+      }
+    }
+    return urls.take(40).toList();
+  }
+
+  /// Bare `https://host` addresses a bundle declares as string values.
+  static List<String> pagedOrigins(String text) {
+    final seen = <String>{};
+    return [
+      for (final match in RegExp(r'''["'](https://[a-z0-9-]+(?:\.[a-z0-9-]+)+)["']''').allMatches(text))
+        if (seen.add(match.group(1)!.toLowerCase())) match.group(1)!.toLowerCase(),
+    ];
+  }
+
+  /// The path a bundle asks a work's pages from, ending where the number goes (`/x/list?id=`).
+  static String? pagedPagesPath(String text) {
+    final match = RegExp(r'"/[a-z0-9_-]+/list\?id="', caseSensitive: false).firstMatch(text);
+    if (match == null) return null;
+    final value = match.group(0)!;
+    return value.substring(1, value.length - 1);
+  }
+
+  /// Reads the bundle of a shell page for its interface, never running it: the interface host is
+  /// the one on the website's domain that lists works by page; the pages endpoint is the bundle's
+  /// path on a host of the same domain that answers it with images; covers come from the bundle's
+  /// address on the images' own domain.
+  static Future<bool> discoverPagedBackend(String body, {required String site, required ContentTransport transport}) async {
+    final homepage = ContentURL.parse(site);
+    if (home != site || !isPagedShell(body) || homepage == null || homepage.host.isEmpty) return false;
+    final domain = SiteAccount.registrableDomain(homepage.host.toLowerCase());
+    final origins = <String>[];
+    String? pagesPath;
+    for (final url in pagedBundles(body, homepage)) {
+      if (home != site) return false;
+      final String text;
+      try {
+        text = utf8.decode((await transport.get(url, limit: 8000000, timeout: const Duration(seconds: 12))).data, allowMalformed: true);
+      } on Object {
+        continue;
+      }
+      for (final origin in pagedOrigins(text)) {
+        if (!origins.contains(origin)) origins.add(origin);
+      }
+      pagesPath ??= pagedPagesPath(text);
+      if (pagesPath != null && origins.isNotEmpty) break;
+    }
+    if (pagesPath == null) return false;
+    final own = [
+      for (final origin in origins)
+        if (_originHost(origin) case final host? when SiteAccount.registrableDomain(host) == domain) origin,
+    ];
+    String? interface;
+    int? firstID;
+    for (final origin in own) {
+      try {
+        final url = ContentURL.parse('$origin/list/1');
+        if (url == null) continue;
+        final result = await transport.get(url, limit: 2000000, timeout: const Duration(seconds: 10));
+        final id = PagedCatalogSource.parseList(result.data).$1
+            .map((row) => row['id'])
+            .whereType<num>()
+            .map((id) => id.toInt())
+            .where((id) => id > 0)
+            .firstOrNull;
+        if (id == null) continue;
+        interface = origin;
+        firstID = id;
+        break;
+      } on Object {
+        continue;
+      }
+    }
+    if (interface == null || firstID == null) return false;
+    String? pagesPrefix, imageDomain;
+    for (final origin in own) {
+      try {
+        final url = ContentURL.parse('$origin$pagesPath$firstID');
+        if (url == null) continue;
+        final result = await transport.get(url, limit: 4000000, timeout: const Duration(seconds: 10));
+        final rows = jsonDecode(utf8.decode(result.data, allowMalformed: true));
+        final image = rows is List && rows.isNotEmpty && rows.first is Map ? (rows.first as Map)['url'] : null;
+        final imageHost = image is String ? _originHost(image) : null;
+        if (imageHost == null) continue;
+        pagesPrefix = '$origin$pagesPath';
+        imageDomain = SiteAccount.registrableDomain(imageHost);
+        break;
+      } on Object {
+        continue;
+      }
+    }
+    if (pagesPrefix == null || imageDomain == null || home != site) return false;
+    final interfaceHost = _originHost(interface), pagesHost = _originHost(pagesPrefix);
+    if (interfaceHost == null || pagesHost == null) return false;
+    final cover = [
+      for (final origin in origins)
+        if (_originHost(origin) case final host? when SiteAccount.registrableDomain(host) == imageDomain) origin,
+    ].firstOrNull;
+    if (preferences.string('manga.resolved_backend_site') != site) {
+      for (final key in ['manga.resolved_media_hosts', 'manga.resolved_preview_base', 'manga.resolved_api', 'manga.resolved_login']) {
+        preferences.remove(key);
+      }
+    }
+    preferences.set('manga.resolved_data_host', interfaceHost);
+    preferences.set('manga.resolved_cdn_host', pagesHost);
+    preferences.set('manga.resolved_api', pagesPrefix);
+    if (cover != null) {
+      preferences.set('manga.resolved_preview_base', cover);
+    } else {
+      preferences.remove('manga.resolved_preview_base');
+    }
+    preferences.set('manga.resolved_media_hosts', [imageDomain]);
+    preferences.set('manga.resolved_protocol', MangaBackend.paged.name);
+    preferences.set('manga.resolved_backend_site', site);
+    return true;
+  }
+
+  static String? _originHost(String address) {
+    final host = ContentURL.parse(address)?.host.toLowerCase();
+    return host == null || host.isEmpty ? null : host;
+  }
+
   static Uri? get keyedAPI {
     if (!hasResolvedBackend || backend != MangaBackend.keyed) return null;
     final saved = preferences.string('manga.resolved_api');
@@ -342,6 +517,8 @@ abstract final class MangaUrls {
     if (page != null) return page;
     // A catalog of this kind keeps accounts even where works open without one.
     if (backend == MangaBackend.document && hasResolvedBackend) return ContentURL.parse('${home}account/login');
+    // Its pages open the sign-in window from the account button; its bookmark page shows it.
+    if (backend == MangaBackend.paged && hasResolvedBackend) return ContentURL.parse('${home}bookmark');
     if (backend == MangaBackend.keyed && hasResolvedBackend) {
       final saved = preferences.string('manga.resolved_login');
       final url = saved == null ? null : ContentURL.parse(saved);
@@ -386,7 +563,11 @@ abstract final class MangaUrls {
   }
 
   /// A catalog whose works open with the signed-in session of its own pages, not with forum cookies.
-  static bool get usesSiteSession => hasResolvedBackend && backend == MangaBackend.document;
+  static bool get usesSiteSession => hasResolvedBackend && (backend == MangaBackend.document || backend == MangaBackend.paged);
+
+  /// The cookie whose arrival means the account signed in, where the site names one: a paged
+  /// catalog signs in inside a window on any of its pages and keeps only a token.
+  static String? get sessionCookie => hasResolvedBackend && backend == MangaBackend.paged ? PagedCatalogSource.tokenCookie : null;
 
   static void markRequiresSignIn({required String site, String? accountHost}) {
     if (home != site) return;
@@ -402,11 +583,11 @@ abstract final class MangaUrls {
 
   static void registerMedia(List<Uri> urls, {required String site}) {
     if (site != home) return;
-    final keyed = backend == MangaBackend.keyed;
+    // Keyed and paged catalogs spread images across many hosts under one domain.
+    final keyed = backend == MangaBackend.keyed || backend == MangaBackend.paged;
     final hosts = {...?_stringList('manga.resolved_media_hosts')};
-    // Keyed catalogs spread images across many volunteer hosts under one domain.
     final incoming = urls
-        .where((url) => keyed ? KeyedCatalogSource.safeMediaURL(url) : DocumentCatalogSource.safeMediaURL(url))
+        .where((url) => backend == MangaBackend.keyed ? KeyedCatalogSource.safeMediaURL(url) : DocumentCatalogSource.safeMediaURL(url))
         .map((url) => url.host.toLowerCase())
         .map((host) => keyed ? SiteAccount.registrableDomain(host) : host)
         .toList();
@@ -423,7 +604,7 @@ abstract final class MangaUrls {
   static bool allowsMedia(String host) {
     if (!hasResolvedBackend || backend == MangaBackend.indexed) return false;
     final hosts = _stringList('manga.resolved_media_hosts') ?? [];
-    if (backend == MangaBackend.keyed) return hosts.any((entry) => host == entry || host.endsWith('.$entry'));
+    if (backend == MangaBackend.keyed || backend == MangaBackend.paged) return hosts.any((entry) => host == entry || host.endsWith('.$entry'));
     return hosts.contains(host);
   }
 
@@ -436,6 +617,9 @@ abstract final class MangaUrls {
     if (homepage == null || site.isEmpty) return false;
     final host = homepage.host.toLowerCase();
     final access = SiteAccount.siteCookie(SiteAccount.accessCookie, host: host);
+    // A kind picked when connecting is the only one looked for.
+    final expected = ComicSites.expectedKind(host);
+    bool looks(MangaBackend kind) => expected == null || expected == kind;
     final scripts = <Uri>[];
     try {
       final List<int> data;
@@ -456,15 +640,16 @@ abstract final class MangaUrls {
       }
       if (home != site) return false;
       final body = utf8.decode(data, allowMalformed: true);
-      if (extractBackend(body, site: site)) return true;
-      if (extractDocumentBackend(body, site: site)) {
+      if (looks(MangaBackend.indexed) && extractBackend(body, site: site)) return true;
+      if (looks(MangaBackend.document) && extractDocumentBackend(body, site: site)) {
         // Its works open only for a signed-in visitor; lists stay open to everyone.
         if (KeyedCatalogSource.asksForSignIn(body) && response.url.host.toLowerCase() == homepage.host.toLowerCase()) {
           markUsesAccount(site: site, signInPage: response.url);
         }
         return true;
       }
-      if (extractKeyedBackend(body, site: site)) {
+      if (looks(MangaBackend.paged) && await discoverPagedBackend(body, site: site, transport: transport)) return true;
+      if (looks(MangaBackend.keyed) && extractKeyedBackend(body, site: site)) {
         final link = KeyedCatalogSource.links(body).firstOrNull;
         final page = link == null ? null : ContentURL.parse('${site}g/${link.id}/${link.key}/');
         if (page != null) {
@@ -508,6 +693,7 @@ abstract final class MangaUrls {
     } catch (error) {
       if (error is CancellationError) return false;
     }
+    if (!looks(MangaBackend.indexed)) return false;
     final common = homepage.resolve('common.js');
     if (!scripts.contains(common)) scripts.add(common);
     for (final url in scripts) {
@@ -655,6 +841,47 @@ abstract final class ComicSites {
       _preferences.set(key, value is List ? value.whereType<String>().toList() : value);
     }
     _save(snapshots);
+  }
+
+  static const _expectedKindsKey = 'manga.expectedKinds';
+
+  static Map<String, String> _expectedKinds() {
+    final text = _preferences.string(_expectedKindsKey);
+    if (text == null) return {};
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is! Map) return {};
+      return {
+        for (final MapEntry(:key, :value) in decoded.entries)
+          if (key is String && value is String) key: value,
+      };
+    } on FormatException {
+      return {};
+    }
+  }
+
+  /// The kind of website the person picked when connecting it, if they did. Only that kind is
+  /// looked for there.
+  static MangaBackend? expectedKind(String site) => MangaBackend.fromRawValue(_expectedKinds()[site]);
+
+  /// Keeps the picked kind, and forgets what was learned about the site when it was of another kind.
+  static void setExpectedKind(MangaBackend? kind, {required String site}) {
+    if (site.isEmpty) return;
+    final kinds = _expectedKinds();
+    if (kind == null) {
+      kinds.remove(site);
+    } else {
+      kinds[site] = kind.name;
+    }
+    // Kept as JSON text, like the snapshots, since stored preferences hold only plain values.
+    _preferences.set(_expectedKindsKey, jsonEncode(kinds));
+    if (kind == null) return;
+    final snapshots = _snapshots();
+    final learned = snapshots[site]?['manga.resolved_protocol'];
+    if (learned is String && learned != kind.name) {
+      snapshots.remove(site);
+      _save(snapshots);
+    }
   }
 
   /// How a site's works are reached, once learned.

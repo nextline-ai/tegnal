@@ -949,7 +949,7 @@ public final class AppEnvironment: @unchecked Sendable {
     @MainActor func checkSiteAccount(site: String? = nil) async -> Bool {
         guard let site, site != mangaSiteAddress else {
             await MangaUrls.resolveBackend(force: true)
-            guard MangaUrls.hasResolvedBackend, MangaUrls.backend != .indexed else { return false }
+            guard MangaUrls.hasResolvedBackend, MangaUrls.backend.keepsFavorites else { return false }
             do {
                 _ = try await MangaContentSource.shared.favoriteCategories()
                 return true
@@ -958,7 +958,7 @@ public final class AppEnvironment: @unchecked Sendable {
         let content = SiteContent.for(site)
         return await SiteScope.$site.withValue(site) {
             await MangaUrls.resolveBackend(force: true)
-            guard MangaUrls.hasResolvedBackend, MangaUrls.backend != .indexed else { return false }
+            guard MangaUrls.hasResolvedBackend, MangaUrls.backend.keepsFavorites else { return false }
             do {
                 _ = try await content.favoriteCategories()
                 return true
@@ -1096,6 +1096,8 @@ public final class AppEnvironment: @unchecked Sendable {
             state.unassigned = favorites.spareCategory(besides: Set(state.folders.keys))
             store.setState(state, for: offer.site)
             favoriteFoldersRevision += 1
+            // Searches the account keeps come in as saved searches; they are not synced back.
+            if choice == .bringIn, !favorites.searches.isEmpty { _ = try? database.addSavedSearches(favorites.searches) }
             try await syncSiteFavorites(site: offer.site, remote: favorites)
         } catch {}
     }

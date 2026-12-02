@@ -29,13 +29,13 @@ struct SiteAccountSection: View {
     private var favoritesNotSynced: Bool { _ = env.favoriteFoldersRevision; return SiteFavoriteFolders.shared.state(for: site) == nil }
     private var keyed: Bool { scoped { MangaUrls.hasResolvedBackend && MangaUrls.backend == .keyed } }
     /// Whether the account keeps favorites the app can sync with its folders.
-    private var keepsFavorites: Bool { scoped { MangaUrls.hasResolvedBackend && MangaUrls.backend != .indexed } }
+    private var keepsFavorites: Bool { scoped { MangaUrls.hasResolvedBackend && MangaUrls.backend.keepsFavorites } }
     /// Websites whose account this one can use, as two websites of one forum share theirs.
     private var sources: [String] { _ = revision; return usesSiteSession ? [] : SiteAccount.accountSources(excluding: host) }
     /// Whether accounts matter here: a website that uses them, or one not recognized yet that may be members-only.
     private var showsAccount: Bool {
         _ = revision
-        return signedIn || scoped { MangaUrls.usesAccount || !MangaUrls.hasResolvedBackend || MangaUrls.backend != .indexed }
+        return signedIn || scoped { MangaUrls.usesAccount || !MangaUrls.hasResolvedBackend || MangaUrls.backend.keepsFavorites }
     }
 
     var body: some View {
@@ -347,7 +347,7 @@ struct SiteSignInView: View {
                     let session = scoped { MangaUrls.usesSiteSession } ? host : nil
                     VStack(spacing: 0) {
                         if loading { ProgressView(value: progress).progressViewStyle(.linear) }
-                        SiteSignInWebView(url: url, session: session, loading: $loading, progress: $progress, failure: $failure) { cookies in
+                        SiteSignInWebView(url: url, session: session, sessionCookie: scoped { MangaUrls.sessionCookie }, loading: $loading, progress: $progress, failure: $failure) { cookies in
                             if let session {
                                 guard SiteAccount.signIn(session: cookies, host: session) else { return false }
                                 // Requests carry the account from now on, where works also open without one.
@@ -381,6 +381,8 @@ private struct SiteSignInWebView: UIViewRepresentable {
     let url: URL
     /// For a site that signs in on its own pages: its host. Nil for the forum identity.
     let session: String?
+    /// The cookie that alone shows the site signed in, where it names one.
+    var sessionCookie: String? = nil
     @Binding var loading: Bool
     @Binding var progress: Double
     @Binding var failure: String?
@@ -436,11 +438,21 @@ private struct SiteSignInWebView: UIViewRepresentable {
         }
 
         private func checkSession(_ view: WKWebView, cookies: [HTTPCookie]) async {
-            guard let session = parent.session, let host = view.url?.host?.lowercased(),
+            guard let session = parent.session, !done else { return }
+            if let name = parent.sessionCookie {
+                let site = SiteClearance.domain(of: session)
+                guard cookies.contains(where: { cookie in
+                    cookie.name == name && !cookie.value.isEmpty && (cookie.expiresDate.map { $0 > Date() } ?? true)
+                        && SiteClearance.domain(of: cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) == site
+                }) else { return }
+                if parent.signedIn(cookies) { done = true; detach() }
+                return
+            }
+            guard let host = view.url?.host?.lowercased(),
                   SiteClearance.domain(of: host) == SiteClearance.domain(of: session), !view.isLoading,
                   let asks = try? await view.evaluateJavaScript("!!document.querySelector('input[type=password]')") as? Bool else { return }
             if asks { sawSignInForm = true; return }
-            guard sawSignInForm, !done else { return }
+            guard sawSignInForm else { return }
             done = true
             detach()
             _ = parent.signedIn(cookies)
@@ -588,6 +600,7 @@ struct SiteFavoritesSetupSheet: View {
             parts.append(L10n.text(lists ? "Also puts %@ saved works in folders named after the website's lists." : "Also puts %@ saved works in folders named after the website's categories.", offer.filedWorks.formatted()))
         }
         parts.append(L10n.text(lists ? "From then on, each list and its folder hold the same works." : "From then on, each category and its folder hold the same works."))
+        if !offer.favorites.searches.isEmpty { parts.append(L10n.text("Also saves %@ bookmarked searches.", offer.favorites.searches.count.formatted())) }
         self.init(host: offer.host, favoriteCount: offer.favoriteCount, bringInDetail: parts.joined(separator: " "), newFolders: offer.newFolders,
                   answer: { env.answerSiteFavoritesSetup($0) })
     }

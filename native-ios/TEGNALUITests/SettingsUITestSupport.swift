@@ -14,7 +14,7 @@ extension XCUIApplication {
                            "settings.showMangaArtists", "settings.showMangaCategories", "settings.previewColumns", "settings.previewRows"],
             "language": ["settings.appLanguage", "settings.translationLanguage", "settings.preferredLanguage", "settings.artistLanguage", "settings.tagLanguage"],
             "library": ["settings.libraryManagement", "booru.libraryManagement", "settings.downloads", "booru.downloadsLink", "settings.imageCache",
-                        "settings.clearCache", "settings.defaultFolder", "settings.folderRules", "booru.folderRules"],
+                        "settings.clearCache", "settings.defaultFolder", "settings.folderRules", "booru.folderRules", "settings.duplicates"],
             "start": ["booru.safeMode", "settings.startInStudyMode", "settings.startInViewingMode", "settings.enterStudyMode"],
             "help": ["settings.onboarding", "settings.privacyPolicyRow", "settings.shortcuts", "settings.reset"],
         ]

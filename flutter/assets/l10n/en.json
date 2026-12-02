@@ -3199,5 +3199,10 @@
  "network.cooldown.error": "The website is pausing requests for a moment.",
  "network.reset.title": "Reset Website Routes",
  "network.reset.footer": "If a website stops loading pictures, Reset Website Routes sends every website back to its usual route and ends any pause, without turning the bypass off.",
- "network.reset.done": "Website routes reset"
+ "network.reset.done": "Website routes reset",
+ "website.type": "Type",
+ "Bookmarks": "Bookmarks",
+ "Also saves %@ bookmarked searches.": "Also saves %@ bookmarked searches.",
+ "Add %@ Now": "Add %@ Now",
+ "Website Notice": "Website Notice"
 }

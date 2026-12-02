@@ -429,6 +429,7 @@ private struct ComicsLibrarySettings: View {
                 .accessibilityIdentifier("settings.downloads")
         }
         SavedWorksSettingsSection()
+        LibraryMaintenanceLinks()
         Section {
             NavigationLink { MangaLibraryToolsView() } label: {
                 Label(L10n.text("Library Management"), systemImage: "externaldrive")
@@ -450,6 +451,7 @@ private struct BooruLibrarySettings: View {
             NavigationLink { FolderRulesView(booru: true) } label: { Label(L10n.text("Smart Folders"), systemImage: "sparkles") }
                 .accessibilityIdentifier("booru.folderRules")
         }
+        LibraryMaintenanceLinks(booru: true)
         Section {
             NavigationLink { BooruBackupView() } label: { Label(L10n.text("Library Management"), systemImage: "externaldrive") }
                 .accessibilityIdentifier("booru.libraryManagement")
