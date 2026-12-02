@@ -491,7 +491,6 @@ class _BooruFeedViewState extends State<BooruFeedView> {
           else if (widget.header == null)
             // The shared search field above the list, as in every library; a pool lists without one.
             SearchScrollView(
-              startsHidden: false,
               controller: _scroll,
               top: barBottom,
               text: _search,
@@ -502,11 +501,10 @@ class _BooruFeedViewState extends State<BooruFeedView> {
               onRefresh: _refresh,
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
               panel: pool == null ? _searchPanel(media) : null,
+              // Under the field, hiding and showing with it.
+              controls: pool == null ? Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: _filters()) : null,
               slivers: [
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(16, pool == null ? 8 : 16, 16, 0),
-                  sliver: SliverToBoxAdapter(child: pool == null ? _filters() : const SizedBox.shrink()),
-                ),
+                if (pool != null) const SliverToBoxAdapter(child: SizedBox(height: 16)),
                 if (_loader.firstPage > 1 && pool == null)
                   SliverPadding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),

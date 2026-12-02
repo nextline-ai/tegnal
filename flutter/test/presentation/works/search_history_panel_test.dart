@@ -57,11 +57,10 @@ void main() {
     expect(cleared, 1);
   });
 
-  // `SearchScrollView`, as testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse describes it on screen:
-  // out of sight when the list appears, shown whole by a pull past half of it, scrolled into view
-  // by focus, and left where it is on a list too short to scroll.
+  // `SearchScrollView`, as testSearchHeaderStaysWithinItsOwnHeight describes it on screen: the field and
+  // the choices under it show at the top, hide as the list goes down and come back as it goes up.
   group('search field above the list', () {
-    Future<(ScrollController, FocusNode)> pump(WidgetTester tester, {int rows = 40, Widget? panel, bool startsHidden = true}) async {
+    Future<(ScrollController, FocusNode)> pump(WidgetTester tester, {int rows = 40, Widget? panel}) async {
       final scroll = ScrollController(), focus = FocusNode(), text = TextEditingController();
       addTearDown(scroll.dispose);
       addTearDown(focus.dispose);
@@ -75,8 +74,8 @@ void main() {
               text: text,
               focusNode: focus,
               prompt: 'Search works',
-              startsHidden: startsHidden,
               panel: panel,
+              controls: const SizedBox(height: 40, child: Text('Sort')),
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
               slivers: [
                 SliverList.builder(
@@ -92,27 +91,33 @@ void main() {
       return (scroll, focus);
     }
 
-    testWidgets('starts tucked away above the content and comes back whole when pulled past half', (tester) async {
+    testWidgets('the field and its controls hide on the way down and come back on the way up', (tester) async {
       final (scroll, _) = await pump(tester);
-      expect(scroll.offset, SearchFieldPlacement.height, reason: 'the list opens with its first row at the top');
-      double fieldOpacity() => tester.widget<Opacity>(find.ancestor(of: find.byType(ScrollSearchBar, skipOffstage: false), matching: find.byType(Opacity, skipOffstage: false)).first).opacity;
-      expect(fieldOpacity(), 0, reason: 'a tucked-away field does not show through the bar');
-      await tester.timedDrag(find.text('Row 0'), const Offset(0, 36), const Duration(seconds: 1));
+      double headerTop() => tester.getTopLeft(find.byType(ScrollSearchBar)).dy;
+      expect(scroll.offset, 0);
+      expect(headerTop(), 0);
+      expect(tester.getTopLeft(find.text('Row 0')).dy, SearchFieldPlacement.height + 40, reason: 'the list starts under the header');
+      await tester.timedDrag(find.text('Row 3'), const Offset(0, -300), const Duration(seconds: 1));
       await tester.pumpAndSettle();
-      expect(scroll.offset, 0, reason: 'more than half of the field showed, so it shows whole');
-      expect(fieldOpacity(), 1);
-      await tester.timedDrag(find.text('Row 0'), const Offset(0, -40), const Duration(seconds: 1));
+      expect(headerTop(), lessThan(-SearchFieldPlacement.height), reason: 'scrolled down, the header slides away');
+      expect(tester.getTopLeft(find.text('Sort')).dy, lessThan(0), reason: 'the controls go with it');
+      await tester.timedDrag(find.text('Row 6'), const Offset(0, 60), const Duration(milliseconds: 500));
       await tester.pumpAndSettle();
-      expect(scroll.offset, SearchFieldPlacement.height, reason: 'less than half showed, so it tucks away again');
+      expect(headerTop(), 0, reason: 'scrolled up, it comes back mid-list');
+      expect(scroll.offset, greaterThan(100));
     });
 
-    testWidgets('focus scrolls the field into view and shows the panel under it', (tester) async {
+    testWidgets('focus shows the field and the panel under it', (tester) async {
       final (scroll, focus) = await pump(tester, panel: const SizedBox(height: 100, child: Text('History')));
       expect(find.text('History'), findsOneWidget);
       expect(tester.getTopLeft(find.text('History')).dy, SearchFieldPlacement.height);
+      scroll.jumpTo(600);
+      await tester.pump();
+      scroll.jumpTo(700);
+      await tester.pumpAndSettle();
       focus.requestFocus();
       await tester.pumpAndSettle();
-      expect(scroll.offset, 0);
+      expect(tester.getTopLeft(find.byType(ScrollSearchBar)).dy, 0, reason: 'focus brings the hidden field back');
       expect(find.text('Search works'), findsOneWidget);
     });
 
@@ -137,10 +142,69 @@ void main() {
       expect(chosen, 40, reason: 'a page past the end goes to the last one');
     });
 
-    testWidgets('Explore opens with its field showing, and it still scrolls away', (tester) async {
-      final (scroll, _) = await pump(tester, rows: 1, startsHidden: false);
+    testWidgets('a short list keeps its header and is not padded out', (tester) async {
+      final (scroll, _) = await pump(tester, rows: 1);
       expect(scroll.offset, 0);
-      expect(scroll.position.maxScrollExtent, SearchFieldPlacement.height);
+      expect(scroll.position.maxScrollExtent, 0);
+    });
+  });
+
+  // `TuckedSearchScrollView`, Saved's folder lists, as testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse
+  // describes it on screen: out of sight when the list appears, shown whole by a pull past half of it,
+  // scrolled into view by focus, and still tucked away on a list too short to scroll.
+  group('search field tucked above the folders', () {
+    Future<(ScrollController, FocusNode)> pump(WidgetTester tester, {int rows = 40, Widget? panel}) async {
+      final scroll = ScrollController(), focus = FocusNode(), text = TextEditingController();
+      addTearDown(scroll.dispose);
+      addTearDown(focus.dispose);
+      addTearDown(text.dispose);
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: CupertinoPageScaffold(
+            child: TuckedSearchScrollView(
+              controller: scroll,
+              top: 0,
+              text: text,
+              focusNode: focus,
+              prompt: 'Search works',
+              panel: panel,
+              physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+              slivers: [
+                SliverList.builder(
+                  itemCount: rows,
+                  itemBuilder: (_, index) => SizedBox(height: 60, child: Text('Row $index')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return (scroll, focus);
+    }
+
+    testWidgets('starts tucked away above the content and comes back whole when pulled past half', (tester) async {
+      final (scroll, _) = await pump(tester);
+      expect(scroll.offset, SearchFieldPlacement.height, reason: 'the list opens with its first row at the top');
+      double fieldOpacity() => tester
+          .widget<Opacity>(find.ancestor(of: find.byType(ScrollSearchBar, skipOffstage: false), matching: find.byType(Opacity, skipOffstage: false)).first)
+          .opacity;
+      expect(fieldOpacity(), 0, reason: 'a tucked-away field does not show through the bar');
+      await tester.timedDrag(find.text('Row 0'), const Offset(0, 36), const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(scroll.offset, 0, reason: 'more than half of the field showed, so it shows whole');
+      expect(fieldOpacity(), 1);
+      await tester.timedDrag(find.text('Row 0'), const Offset(0, -40), const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(scroll.offset, SearchFieldPlacement.height, reason: 'less than half showed, so it tucks away again');
+    });
+
+    testWidgets('focus scrolls the field into view and shows the panel under it', (tester) async {
+      final (scroll, focus) = await pump(tester, panel: const SizedBox(height: 100, child: Text('History')));
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(scroll.offset, 0);
+      expect(find.text('History'), findsOneWidget);
     });
 
     testWidgets('a list too short to fill the screen still tucks its field away', (tester) async {

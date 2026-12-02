@@ -87,6 +87,20 @@ struct TasteSettingsView: View {
     }
 }
 
+extension View {
+    /// A selector's fill: the light tint it always had, over a mostly opaque layer of the page's own
+    /// background, so it reads the same at the top of a list and stays legible floating over pictures
+    /// in the search header. Plain fills, no blur, so scrolling under it costs nothing.
+    func selectorBackground<S: Shape>(in shape: S) -> some View {
+        background {
+            ZStack {
+                shape.fill(.background.opacity(0.75))
+                shape.fill(.quaternary.opacity(0.5))
+            }
+        }
+    }
+}
+
 struct BrowseFilterMenu<Content: View>: View {
     let title: String
     let icon: String
@@ -96,11 +110,11 @@ struct BrowseFilterMenu<Content: View>: View {
         Menu(content: content) {
             if iconOnly {
                 Image(systemName: icon).font(.subheadline.weight(.medium)).frame(width: 40, height: 40)
-                    .background(.quaternary.opacity(0.5), in: Circle()).accessibilityLabel(title)
+                    .selectorBackground(in: Circle()).accessibilityLabel(title)
             } else {
                 Label(title, systemImage: icon).font(.subheadline.weight(.medium))
                     .padding(.horizontal, 12).frame(minHeight: 40)
-                    .background(.quaternary.opacity(0.5), in: Capsule())
+                    .selectorBackground(in: Capsule())
             }
         }
     }

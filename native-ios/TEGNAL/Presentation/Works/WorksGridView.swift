@@ -75,19 +75,18 @@ public struct WorksGridView: View {
 
     public var body: some View {
         ScrollViewReader { proxy in
-        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "works.search") {
+        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "works.search", topID: "works.top") {
             EmptyView()
+        } controls: {
+            if showsCategory || showsArrangement {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        if showsCategory { categoryMenu }
+                        if showsArrangement { FolderArrangementMenus(arrangement: arrangement, change: arrange) }
+                    }.padding(.horizontal, 16)
+                }.padding(.bottom, 8)
+            }
         } content: {
-                    Color.clear.frame(height: 0).id("works.top")
-
-                    if showsCategory || showsArrangement {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack {
-                                if showsCategory { categoryMenu }
-                                if showsArrangement { FolderArrangementMenus(arrangement: arrangement, change: arrange) }
-                            }.padding(.horizontal, 16)
-                        }.padding(.bottom, 8)
-                    }
 
                     if !loaded {
                         WorksSkeleton()
@@ -622,8 +621,9 @@ struct NavigationPopGestureEnabler: UIViewControllerRepresentable {
 /// This is intentionally not observable: only a visibility change redraws the view.
 final class ScrollSearchVisibility {
     private var travel: CGFloat = 0
-    func update(oldY: CGFloat, newY: CGFloat, focused: Bool) -> Bool? {
-        if focused || newY <= 15 { travel = 0; return true }
+    /// `top` is how far down the list the header always shows: hiding it there would leave a gap.
+    func update(oldY: CGFloat, newY: CGFloat, focused: Bool, top: CGFloat = 15) -> Bool? {
+        if focused || newY <= top { travel = 0; return true }
         let delta = newY - oldY
         guard abs(delta) > 0.1 else { return nil }
         if travel * delta < 0 { travel = delta } else { travel += delta }
@@ -658,20 +658,160 @@ enum SearchFieldPlacement {
     }
 }
 
-/// Every viewing-mode list's search field, in all three modes: it sits above the content, out of
-/// sight until the list is pulled down at its top, and scrolls away with the content, as the system's
-/// search field does. What it offers under itself while it has focus differs by screen; the field
-/// and how it shows does not.
-struct SearchScrollView<Content: View, Panel: View>: View {
+/// Every viewing-mode list's search field and the choices under it (category, sort, language…), in
+/// all three modes: they float above the content, slide away as the list is scrolled down and come
+/// back as soon as it is scrolled up, as they did before Saved and Explore shared this view. What the
+/// field offers under itself while it has focus differs by screen; the header and how it shows does not.
+struct SearchScrollView<Content: View, Panel: View, Controls: View>: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+    let prompt: String
+    let identifier: String
+    /// A list that cannot be searched shows its controls and content alone.
+    var showsField: Bool
+    var submit: () -> Void
+    /// Shown under the field while it has focus, such as search history or suggestions.
+    let panel: () -> Panel
+    /// The choices under the field, which hide and show with it.
+    let controls: () -> Controls
+    let content: () -> Content
+    /// What "Jump to Top" scrolls to: the very top, with the header's room above the content.
+    let topID: AnyHashable
+
+    init(text: Binding<String>, focused: FocusState<Bool>.Binding, prompt: String, identifier: String, showsField: Bool = true,
+         topID: AnyHashable = "search.top", submit: @escaping () -> Void = {}, @ViewBuilder panel: @escaping () -> Panel,
+         @ViewBuilder controls: @escaping () -> Controls, @ViewBuilder content: @escaping () -> Content) {
+        _text = text; self.focused = focused; self.prompt = prompt; self.identifier = identifier; self.topID = topID
+        self.showsField = showsField; self.submit = submit; self.panel = panel; self.controls = controls; self.content = content
+    }
+
+    /// Read on every frame of a scroll, so kept out of SwiftUI's state: the content is not redrawn as
+    /// it moves, and only the header redraws when it hides or shows.
+    @State private var tracker = SearchHeaderTracker()
+    private let space = "search.scroll"
+
+    var body: some View {
+        // The header is the scroll view's sibling, not its overlay: the system treats an overlay on a
+        // scroll view like a bar and shades the content under it.
+        ZStack(alignment: .top) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 0).modifier(SearchHeaderAnchor(tracker: tracker, space: space))
+                    // Room for the header, so a list at rest starts where it did when the field scrolled
+                    // with it. A space in the content rather than a content margin: the scroll view's top
+                    // inset is left as it was.
+                    SearchHeaderSpace(tracker: tracker).id(topID)
+                    VStack(spacing: 0) { content() }
+                }
+            }
+            .coordinateSpace(name: space)
+            .modifier(SearchHeaderScrolling(tracker: tracker))
+            SearchHeader(tracker: tracker) {
+                VStack(spacing: 0) {
+                    if showsField { ScrollSearchBar(text: $text, focused: focused, prompt: prompt, identifier: identifier, submit: submit) }
+                    controls()
+                }
+            }
+            if showsField { panel().padding(.top, SearchFieldPlacement.height) }
+        }
+        .onChange(of: focused.wrappedValue) { _, isFocused in tracker.focus(isFocused) }
+    }
+}
+
+extension SearchScrollView where Controls == EmptyView {
+    init(text: Binding<String>, focused: FocusState<Bool>.Binding, prompt: String, identifier: String, showsField: Bool = true,
+         topID: AnyHashable = "search.top", submit: @escaping () -> Void = {}, @ViewBuilder panel: @escaping () -> Panel,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.init(text: text, focused: focused, prompt: prompt, identifier: identifier, showsField: showsField, topID: topID, submit: submit,
+                  panel: panel, controls: { EmptyView() }, content: content)
+    }
+}
+
+/// Only the header reads `shown` and `height` while drawing, so a scroll redraws nothing else, and
+/// the header only when it hides or shows.
+@Observable private final class SearchHeaderTracker {
+    var shown = true
+    var height: CGFloat = 0
+    @ObservationIgnored private var focused = false
+    @ObservationIgnored private var lastY: CGFloat?
+    @ObservationIgnored private let visibility = ScrollSearchVisibility()
+
+    /// `y` is how far the list is scrolled from its top, the header's room included; `end` how far it
+    /// can go, nil where unknown.
+    func scrolled(to y: CGFloat, end: CGFloat?) {
+        defer { lastY = y }
+        guard let lastY else { return }
+        // A bounce past the end springs back up on its own; that is not the person scrolling up.
+        if let end, max(y, lastY) > end + 1 { return }
+        if let show = visibility.update(oldY: lastY, newY: y, focused: focused, top: max(15, height)), show != shown { shown = show }
+    }
+
+    func focus(_ isFocused: Bool) {
+        focused = isFocused
+        if isFocused, !shown { shown = true }
+    }
+}
+
+/// iOS 18 reads the scroll position straight from the scroll view, with its end for bounces.
+private struct SearchHeaderScrolling: ViewModifier {
+    let tracker: SearchHeaderTracker
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: SearchHeaderScroll.self) { geometry in
+                SearchHeaderScroll(y: geometry.contentOffset.y + geometry.contentInsets.top,
+                                   end: geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height)
+            } action: { [tracker] _, scroll in tracker.scrolled(to: scroll.y, end: scroll.end) }
+        } else { content }
+    }
+}
+
+private struct SearchHeaderScroll: Equatable { var y: CGFloat; var end: CGFloat }
+
+/// iOS 17 follows the top of the content instead.
+private struct SearchHeaderAnchor: ViewModifier {
+    let tracker: SearchHeaderTracker
+    let space: String
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) { content } else {
+            content.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(space)).minY } action: { [tracker] minY in
+                tracker.scrolled(to: -minY, end: nil)
+            }
+        }
+    }
+}
+
+/// Only this space reads the header's height, so the content is not laid out again when it changes.
+private struct SearchHeaderSpace: View {
+    let tracker: SearchHeaderTracker
+    var body: some View { Color.clear.frame(height: tracker.height) }
+}
+
+private struct SearchHeader<Header: View>: View {
+    let tracker: SearchHeaderTracker
+    @ViewBuilder let header: () -> Header
+    var body: some View {
+        let shown = tracker.shown
+        header()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [tracker] in if tracker.height != $0 { tracker.height = $0 } }
+            // Slides up under the bar and fades, so a hidden header never shows through it.
+            .offset(y: shown ? 0 : -(tracker.height + 24))
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
+            .animation(shown ? .spring(response: 0.35, dampingFraction: 0.86) : .easeInOut(duration: 0.28), value: shown)
+    }
+}
+
+/// Saved's folder lists, in all three modes: the search field sits above the folders, out of sight
+/// until the list is pulled down at its top, and scrolls away with them, as the system's search field
+/// does. Every other list floats its field over the content instead (`SearchScrollView`).
+struct TuckedSearchScrollView<Content: View, Panel: View>: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     let prompt: String
     let identifier: String
     /// A list that cannot be searched shows its content alone.
     var showsField = true
-    /// Saved lists open with the field out of sight above the content; Explore opens with it showing.
-    /// Either way it scrolls with the content and can be pulled back.
-    var startsHidden = true
     var submit: () -> Void = {}
     /// Shown under the field while it has focus, such as search history or suggestions.
     @ViewBuilder var panel: () -> Panel
@@ -723,7 +863,7 @@ struct SearchScrollView<Content: View, Panel: View>: View {
     }
 
     private func tuckAway(_ proxy: ScrollViewProxy) {
-        guard showsField, startsHidden, SearchFieldPlacement.tucksAway(settled: tracker.settled, focused: focused.wrappedValue, text: text, revealed: tracker.revealed) else { return }
+        guard showsField, SearchFieldPlacement.tucksAway(settled: tracker.settled, focused: focused.wrappedValue, text: text, revealed: tracker.revealed) else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         withTransaction(transaction) { proxy.scrollTo(SearchScrollAnchor.content, anchor: .top) }
         // Once tucked away, it stays where the person leaves it.
@@ -1057,3 +1197,5 @@ extension View {
             .accessibilityIdentifier("search.suggestions")
     }
 }
+
+

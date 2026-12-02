@@ -35,7 +35,7 @@ public struct FoldersView: View {
     public init() {}
 
     public var body: some View {
-        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search saved works"), identifier: "folders.search", submit: {
+        TuckedSearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search saved works"), identifier: "folders.search", submit: {
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !query.isEmpty { searchResults = SavedWorksSearch(query: query) }
         }) {

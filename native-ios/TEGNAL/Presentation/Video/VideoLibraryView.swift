@@ -70,7 +70,7 @@ struct VideoSavedView: View {
     var body: some View {
         let geometry = ArtworkGridGeometry.folders(width: width, chosen: env.folderColumns(for: .video), regular: sizeClass == .regular,
                                                    accessibility: typeSize.isAccessibilitySize, removesPadding: env.removesGridPadding(for: .video))
-        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search saved videos"), identifier: "video.savedSearch", submit: {
+        TuckedSearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search saved videos"), identifier: "video.savedSearch", submit: {
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !query.isEmpty { searchResults = VideoSavedSearch(query: query) }
         }) {
@@ -271,7 +271,7 @@ struct VideoFolderContentsView: View {
     var body: some View {
         let entries = entries
         ScrollViewReader { proxy in
-            SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch") {
+            SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch", topID: "video.folder.top") {
                 EmptyView()
             } content: {
                     Group {
@@ -325,7 +325,7 @@ struct VideoFolderContentsView: View {
                                 .disabled(selection.isEmpty).accessibilityLabel(L10n.text("Delete")).accessibilityIdentifier("video.deleteSelected")
                         } else {
                             Menu {
-                                Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { if let first = entries.first { proxy.scrollTo(first.id, anchor: .top) } }
+                                Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { proxy.scrollTo("video.folder.top", anchor: .top) }
                                 Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { if let last = entries.last { proxy.scrollTo(last.id, anchor: .bottom) } }
                             } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(entries.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
                             VideoSiteMenu(compact: true)

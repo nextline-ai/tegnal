@@ -953,7 +953,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
           child: Container(
             constraints: const BoxConstraints(minHeight: 40),
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: ShapeDecoration(color: tint.withValues(alpha: 0.09), shape: const StadiumBorder()),
+            decoration: ShapeDecoration(color: selectorFill(context), shape: const StadiumBorder()),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1105,7 +1105,6 @@ class _VideoFeedViewState extends State<VideoFeedView> {
               return false;
             },
             child: SearchScrollView(
-              startsHidden: false,
               controller: _scroll,
               top: barBottom,
               text: _search,
@@ -1116,22 +1115,24 @@ class _VideoFeedViewState extends State<VideoFeedView> {
               onRefresh: () => _loader.load(_request, _source, keeps: true, startPage: _startPage),
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
               panel: _searchPanel(media),
+              // Under the field, hiding and showing with it; a person's page keeps its sort under the person.
+              controls: person == null ? Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: _filters()) : null,
               slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  sliver: SliverToBoxAdapter(
-                    child: Column(
-                      children: [
-                        if (person != null) ...[VideoPersonHeader(person: person), const SizedBox(height: 12)],
-                        _filters(),
-                        if (_loader.firstPage > 1) ...[
-                          const SizedBox(height: 8),
-                          ExplorePageHeader(page: _loader.firstPage, previous: () => _jump(_loader.firstPage - 1), first: () => _jump(1)),
+                if (person != null || _loader.firstPage > 1)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        children: [
+                          if (person != null) ...[VideoPersonHeader(person: person), const SizedBox(height: 12), _filters()],
+                          if (_loader.firstPage > 1) ...[
+                            if (person != null) const SizedBox(height: 8),
+                            ExplorePageHeader(page: _loader.firstPage, previous: () => _jump(_loader.firstPage - 1), first: () => _jump(1)),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
                 const SliverToBoxAdapter(child: SizedBox(height: 8)),
                 ...videoFeedSlivers(
                   context,

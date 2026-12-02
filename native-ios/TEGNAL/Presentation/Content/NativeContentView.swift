@@ -487,18 +487,19 @@ private struct GalleryFeedView: View {
     var body: some View {
         let visibleEntries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
         ScrollViewReader { scrollProxy in
-        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", startsHidden: false, submit: submitSearch) {
+        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", topID: "content.top", submit: submitSearch) {
             searchPanel
+        } controls: {
+            ViewThatFits(in: .horizontal) {
+                HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack { languageMenu; Spacer(minLength: 0); sortMenu }
+                    categoryMenu
+                }
+            }.padding(.horizontal, 16).padding(.top, 8)
         } content: {
             LazyVStack(spacing: 8) {
                 if let siteNotice, !picksNoSite { SiteNoticeBanner(notice: siteNotice) }
-                ViewThatFits(in: .horizontal) {
-                    HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu }
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack { languageMenu; Spacer(minLength: 0); sortMenu }
-                        categoryMenu
-                    }
-                }.id("content.top")
                 if (loader.firstPage > 1 || loader.startsMidPage) && !picksNoSite {
                     ExplorePageHeader(page: loader.firstPage, identifier: "content.page", previous: { jump(to: loader.previousPage) }, first: { jump(to: 1) })
                 }
