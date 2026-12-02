@@ -254,10 +254,12 @@ class _WorksGridViewState extends State<WorksGridView> {
       context: context,
       builder: (context) => TegnalAlertDialog(
         title: Text(L10n.text('Delete Work')),
-        content: Text([
-          L10n.text('Delete this work (number: %@)?', ['${work.galleryId}']),
-          if (_syncsAny({work.galleryId})) L10n.text('It is also a favorite on a website synced with your folders.'),
-        ].join('\n')),
+        content: Text(
+          [
+            L10n.text('Delete this work (number: %@)?', ['${work.galleryId}']),
+            if (_syncsAny({work.galleryId})) L10n.text('It is also a favorite on a website synced with your folders.'),
+          ].join('\n'),
+        ),
         actions: [
           ..._deleteActions(context, {work.galleryId}),
           CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('Cancel'))),
@@ -295,10 +297,12 @@ class _WorksGridViewState extends State<WorksGridView> {
       context: context,
       builder: (context) => TegnalAlertDialog(
         title: Text(L10n.text('Delete Selected Items?')),
-        content: Text([
-          L10n.text('%@ works will be deleted.', ['${ids.length}']),
-          if (synced) L10n.text('Some of them are favorites on a website synced with your folders.'),
-        ].join('\n')),
+        content: Text(
+          [
+            L10n.text('%@ works will be deleted.', ['${ids.length}']),
+            if (synced) L10n.text('Some of them are favorites on a website synced with your folders.'),
+          ].join('\n'),
+        ),
         actions: [
           ..._deleteActions(context, ids),
           CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('Cancel'))),
@@ -448,7 +452,13 @@ class _WorksGridViewState extends State<WorksGridView> {
   Future<void> _showMonths() async {
     final months = WorkMonthDestination.make(_works);
     final batches = WorkSaveBatch.make(_works);
-    final chosen = await SavedDateView.show(context, months: months, runs: batches, broughtIn: SiteFavoritesSync.shared?.setUpTimes ?? const [], identifier: 'works');
+    final chosen = await SavedDateView.show(
+      context,
+      months: months,
+      runs: batches,
+      broughtIn: SiteFavoritesSync.shared?.setUpTimes ?? const [],
+      identifier: 'works',
+    );
     if (chosen == null || !mounted) return;
     if (chosen.select) {
       setState(() {
@@ -588,11 +598,10 @@ class _WorksGridViewState extends State<WorksGridView> {
               text: _search,
               focusNode: _searchFocus,
               prompt: L10n.text('Search works'),
-              slivers: [
-                if (showsCategory || _showsArrangement)
-                  SliverPadding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    sliver: SliverToBoxAdapter(
+              // Under the field, hiding and showing with it.
+              controls: showsCategory || _showsArrangement
+                  ? Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -614,8 +623,9 @@ class _WorksGridViewState extends State<WorksGridView> {
                           ],
                         ),
                       ),
-                    ),
-                  ),
+                    )
+                  : null,
+              slivers: [
                 if (!_loaded)
                   WorksSkeletonSliver(preferences: widget.routes.worksGrid)
                 else if (_works.isEmpty)

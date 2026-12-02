@@ -2,7 +2,7 @@
 // Not ported here:
 // - testBrowserRejectsUnsafeNavigationSchemesAndCredentials: EmbeddedBrowserModel is a platform screen (step 5).
 // - testLocalizationCatalogsAndShareExtensionContainAllKeys: the string tables belong to the app shell.
-// - testSearchVisibilityAccumulatesSlowScrollAndKeepsFocusedSearchVisible, testMonthDestinationsPreserveVisibleOrderAndCounts:
+// - testSearchVisibilityAccumulatesSlowScrollAndKeepsFocusedSearchVisible, testSearchHeaderStaysWithinItsOwnHeight, testMonthDestinationsPreserveVisibleOrderAndCounts:
 //   ScrollSearchVisibility and WorkMonthDestination are screen models.
 // - testGalleryKeepsGroupsSeriesAndCharactersSoTheyCanBeSaved: only the parsed tags are checked here;
 //   ArtworkTagGroup belongs to the work details screen (step 3).
@@ -183,7 +183,7 @@ void main() {
       expect(loader.lastLoadedPage, 5);
     });
 
-    // testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse.
+    // testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse: Saved's folder lists.
     test('the search field settles whole and tucks away only before the list is used', () {
       expect(SearchFieldPlacement.settle(0), isNull);
       // A list shorter than the screen is padded until it can scroll by the field's height.

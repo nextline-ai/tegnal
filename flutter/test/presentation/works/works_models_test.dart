@@ -1,5 +1,5 @@
 // Saved-works helpers from native-ios/TEGNALTests/NativeContentTests.swift
-// (testSearchVisibilityAccumulatesSlowScrollAndKeepsFocusedSearchVisible and
+// (testSearchVisibilityAccumulatesSlowScrollAndKeepsFocusedSearchVisible, testSearchHeaderStaysWithinItsOwnHeight and
 // testMonthDestinationsPreserveVisibleOrderAndCounts).
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +8,15 @@ import 'package:tegnal/domain/models.dart';
 import 'package:tegnal/presentation/works/works_models.dart';
 
 void main() {
+  // testSearchHeaderStaysWithinItsOwnHeight.
+  test('the search header stays while its own place at the top is in view, then hides on the way down', () {
+    final tracker = ScrollSearchVisibility();
+    expect(tracker.update(oldY: 0, newY: 80, focused: false, top: 100), isTrue);
+    expect(tracker.update(oldY: 80, newY: 110, focused: false, top: 100), isNull);
+    expect(tracker.update(oldY: 110, newY: 150, focused: false, top: 100), isFalse);
+    expect(tracker.update(oldY: 150, newY: 120, focused: false, top: 100), isTrue);
+  });
+
   test('search visibility accumulates slow scrolls and keeps a focused search visible', () {
     final tracker = ScrollSearchVisibility();
     for (var y = 100.0; y <= 128; y += 4) {

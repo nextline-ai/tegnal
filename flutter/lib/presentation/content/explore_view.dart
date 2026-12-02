@@ -442,7 +442,6 @@ class _ExploreViewState extends State<ExploreView> {
       child: Stack(
         children: [
           SearchScrollView(
-            startsHidden: false,
             controller: _scroll,
             top: barBottom,
             text: _search,
@@ -452,21 +451,16 @@ class _ExploreViewState extends State<ExploreView> {
             onRefresh: _refresh,
             physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
             panel: _searchPanel(media),
+            // Under the field, hiding and showing with it.
+            controls: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: _filters()),
             slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                sliver: SliverToBoxAdapter(
-                  child: _siteNotice != null && !_picksNoSite
-                      ? Column(
-                          children: [
-                            SiteNoticeBanner(notice: _siteNotice!, content: widget.content, state: widget.state),
-                            const SizedBox(height: 8),
-                            _filters(),
-                          ],
-                        )
-                      : _filters(),
+              if (_siteNotice != null && !_picksNoSite)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: SiteNoticeBanner(notice: _siteNotice!, content: widget.content, state: widget.state),
+                  ),
                 ),
-              ),
               const SliverToBoxAdapter(child: SizedBox(height: 8)),
               ArtworkGridSliver.lines(
                 topMarginScale: 0.5,

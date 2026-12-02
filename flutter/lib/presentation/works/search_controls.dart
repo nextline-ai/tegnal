@@ -1,5 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart' show RenderProxyBox, ScrollDirection;
 
 import '../../core/content/gallery_content.dart' show PageJump;
 import '../../core/support/l10n.dart';
@@ -10,6 +10,7 @@ import '../design/pull_down_menu.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
 import '../design/alert_dialog.dart';
+import 'works_models.dart' show ScrollSearchVisibility;
 
 /// `ScrollSearchBar`: a 44 pt glass capsule shared by the library and Explore.
 class ScrollSearchBar extends StatelessWidget {
@@ -104,13 +105,13 @@ abstract final class SearchFieldPlacement {
   static double opacity(double revealed) => ((3 * revealed - height) / (2 * height)).clamp(0.0, 1.0);
 }
 
-/// `SearchScrollView`: every viewing-mode list's search field, in all three modes. It sits above the
-/// content, out of sight until the list is pulled down at its top, and scrolls away with the
-/// content, as the system's search field does. What it offers under itself while it has focus
-/// ([panel]) differs by screen; the field and how it shows does not.
+/// `SearchScrollView`: every viewing-mode list's search field and the choices under it ([controls]:
+/// category, sort, language…), in all three modes. They float above the content, slide away as the
+/// list is scrolled down and come back as soon as it is scrolled up. What the field offers under
+/// itself while it has focus ([panel]) differs by screen; the header and how it shows does not.
 ///
-/// The list's slivers follow [top] (the bar's bottom edge) and the field; a list that cannot be
-/// searched sets [showsField] off and shows its content alone.
+/// The list's slivers follow [top] (the bar's bottom edge) and the header; a list that cannot be
+/// searched sets [showsField] off and shows its controls and content alone.
 class SearchScrollView extends StatefulWidget {
   const SearchScrollView({
     super.key,
@@ -121,7 +122,7 @@ class SearchScrollView extends StatefulWidget {
     required this.prompt,
     required this.slivers,
     this.showsField = true,
-    this.startsHidden = true,
+    this.controls,
     this.onSubmitted,
     this.panel,
     this.onRefresh,
@@ -139,9 +140,210 @@ class SearchScrollView extends StatefulWidget {
   final List<Widget> slivers;
   final bool showsField;
 
-  /// Saved lists open with the field out of sight above the content; Explore opens with it showing.
-  /// Either way it scrolls with the content and can be pulled back.
-  final bool startsHidden;
+  /// The choices under the field, which hide and show with it.
+  final Widget? controls;
+  final ValueChanged<String>? onSubmitted;
+
+  /// Shown right under the field while the screen wants it, such as search history or suggestions.
+  final Widget? panel;
+
+  /// A pull past the top refreshes the list.
+  final Future<void> Function()? onRefresh;
+  final ScrollPhysics? physics;
+  final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
+
+  /// Where the content starts: the top of the list, under the header.
+  static double contentOffset({required bool showsField}) => 0;
+
+  /// "Jump to Top": the top of the content, the header shown above it.
+  static Future<void> scrollToContent(ScrollController controller, {bool showsField = true}) async {
+    if (!controller.hasClients) return;
+    await controller.animateTo(0, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut);
+  }
+
+  @override
+  State<SearchScrollView> createState() => _SearchScrollViewState();
+}
+
+class _SearchScrollViewState extends State<SearchScrollView> {
+  /// Followed on every frame of a scroll without rebuilding: only the header listens to [_shown],
+  /// and only the space above the list to [_height].
+  final _shown = ValueNotifier(true);
+  final _height = ValueNotifier(0.0);
+  final _visibility = ScrollSearchVisibility();
+  double? _lastY;
+
+  ScrollController get _scroll => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_focusChanged);
+  }
+
+  @override
+  void didUpdateWidget(SearchScrollView old) {
+    super.didUpdateWidget(old);
+    if (old.focusNode != widget.focusNode) {
+      old.focusNode.removeListener(_focusChanged);
+      widget.focusNode.addListener(_focusChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_focusChanged);
+    _shown.dispose();
+    _height.dispose();
+    super.dispose();
+  }
+
+  void _focusChanged() {
+    if (widget.focusNode.hasFocus) _shown.value = true;
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification is! ScrollUpdateNotification) return false;
+    final metrics = notification.metrics;
+    final y = metrics.pixels;
+    final last = _lastY;
+    _lastY = y;
+    // A bounce past the end springs back up on its own; that is not the person scrolling up.
+    if (last == null || y > metrics.maxScrollExtent + 1 || last > metrics.maxScrollExtent + 1) return false;
+    final top = _height.value < 15 ? 15.0 : _height.value;
+    final show = _visibility.update(oldY: last, newY: y, focused: widget.focusNode.hasFocus, top: top);
+    if (show != null) _shown.value = show;
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: CustomScrollView(
+        controller: _scroll,
+        keyboardDismissBehavior: widget.keyboardDismissBehavior,
+        physics: widget.physics,
+        slivers: [
+          SliverToBoxAdapter(child: SizedBox(height: widget.top)),
+          // Room for the header, so a list at rest starts where it did when the field scrolled with it.
+          SliverToBoxAdapter(
+            child: ValueListenableBuilder<double>(
+              valueListenable: _height,
+              builder: (context, height, _) => SizedBox(height: height),
+            ),
+          ),
+          if (widget.onRefresh case final refresh?) CupertinoSliverRefreshControl(onRefresh: refresh),
+          ...widget.slivers,
+        ],
+      ),
+    );
+    final controls = widget.controls;
+    final header = _HeaderSize(
+      onSize: (size) {
+        if (_height.value != size.height) _height.value = size.height;
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.showsField) ScrollSearchBar(controller: widget.text, focusNode: widget.focusNode, prompt: widget.prompt, onSubmitted: widget.onSubmitted),
+          ?controls,
+        ],
+      ),
+    );
+    final panel = widget.panel;
+    return Stack(
+      children: [
+        Positioned.fill(child: list),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: widget.top,
+          // Slides up under the bar and fades, so a hidden header never shows through it.
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _shown,
+            builder: (context, shown, child) => AnimatedSlide(
+              offset: shown ? Offset.zero : const Offset(0, -1.3),
+              duration: Duration(milliseconds: shown ? 350 : 280),
+              curve: shown ? Curves.easeOutBack : Curves.easeInOut,
+              child: AnimatedOpacity(
+                opacity: shown ? 1 : 0,
+                duration: Duration(milliseconds: shown ? 200 : 280),
+                child: IgnorePointer(
+                  ignoring: !shown,
+                  child: ExcludeSemantics(excluding: !shown, child: child),
+                ),
+              ),
+            ),
+            child: header,
+          ),
+        ),
+        if (widget.showsField && panel != null) Positioned(left: 0, right: 0, top: widget.top + SearchFieldPlacement.height, child: panel),
+      ],
+    );
+  }
+}
+
+/// Reports its child's size after each layout that changes it.
+class _HeaderSize extends SingleChildRenderObjectWidget {
+  const _HeaderSize({required this.onSize, required super.child});
+  final ValueChanged<Size> onSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderHeaderSize(onSize);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeaderSize renderObject) => renderObject.onSize = onSize;
+}
+
+class _RenderHeaderSize extends RenderProxyBox {
+  _RenderHeaderSize(this.onSize);
+  ValueChanged<Size> onSize;
+  Size? _reported;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (_reported == size) return;
+    _reported = size;
+    final reported = size;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onSize(reported));
+  }
+}
+
+/// `TuckedSearchScrollView`: Saved's folder lists, in all three modes. The search field sits above the
+/// folders, out of sight until the list is pulled down at its top, and scrolls away with them, as the
+/// system's search field does. Every other list floats its field over the content ([SearchScrollView]).
+///
+/// The list's slivers follow [top] (the bar's bottom edge) and the field.
+class TuckedSearchScrollView extends StatefulWidget {
+  const TuckedSearchScrollView({
+    super.key,
+    required this.controller,
+    required this.top,
+    required this.text,
+    required this.focusNode,
+    required this.prompt,
+    required this.slivers,
+    this.showsField = true,
+    this.onSubmitted,
+    this.panel,
+    this.onRefresh,
+    this.physics,
+    this.keyboardDismissBehavior = ScrollViewKeyboardDismissBehavior.onDrag,
+  });
+
+  final ScrollController controller;
+
+  /// Where the list starts under the bar.
+  final double top;
+  final TextEditingController text;
+  final FocusNode focusNode;
+  final String prompt;
+  final List<Widget> slivers;
+  final bool showsField;
+
   final ValueChanged<String>? onSubmitted;
 
   /// Shown right under the field while the screen wants it, such as search history or suggestions.
@@ -152,21 +354,11 @@ class SearchScrollView extends StatefulWidget {
   final ScrollPhysics? physics;
   final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
 
-  /// Where the content starts: right under the field, which is then out of sight.
-  static double contentOffset({required bool showsField}) => showsField ? SearchFieldPlacement.height : 0;
-
-  /// "Jump to Top": the top of the content, the field tucked away above it.
-  static Future<void> scrollToContent(ScrollController controller, {bool showsField = true}) async {
-    if (!controller.hasClients) return;
-    final target = contentOffset(showsField: showsField).clamp(0.0, controller.position.maxScrollExtent);
-    await controller.animateTo(target, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut);
-  }
-
   @override
-  State<SearchScrollView> createState() => _SearchScrollViewState();
+  State<TuckedSearchScrollView> createState() => _TuckedSearchScrollViewState();
 }
 
-class _SearchScrollViewState extends State<SearchScrollView> {
+class _TuckedSearchScrollViewState extends State<TuckedSearchScrollView> {
   /// Set once the list has been used, so the field never tucks itself away under the person's finger.
   bool _settled = false;
   bool _tuckScheduled = false;
@@ -184,7 +376,7 @@ class _SearchScrollViewState extends State<SearchScrollView> {
   }
 
   @override
-  void didUpdateWidget(SearchScrollView old) {
+  void didUpdateWidget(TuckedSearchScrollView old) {
     super.didUpdateWidget(old);
     if (old.focusNode != widget.focusNode) {
       old.focusNode.removeListener(_focusChanged);
@@ -206,7 +398,7 @@ class _SearchScrollViewState extends State<SearchScrollView> {
   }
 
   void _scheduleTuck() {
-    if (_settled || _tuckScheduled || !widget.showsField || !widget.startsHidden) return;
+    if (_settled || _tuckScheduled || !widget.showsField) return;
     _tuckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _tuckScheduled = false;
@@ -216,7 +408,7 @@ class _SearchScrollViewState extends State<SearchScrollView> {
 
   /// While the list first appears and grows, the field starts out of sight above the content.
   void _tuckAway() {
-    if (!mounted || !widget.showsField || !widget.startsHidden || !_scroll.hasClients) return;
+    if (!mounted || !widget.showsField || !_scroll.hasClients) return;
     if (!SearchFieldPlacement.tucksAway(settled: _settled, focused: widget.focusNode.hasFocus, text: widget.text.text, revealed: _revealed)) return;
     final position = _scroll.position;
     final target = SearchFieldPlacement.height.clamp(0.0, position.maxScrollExtent);
@@ -268,11 +460,8 @@ class _SearchScrollViewState extends State<SearchScrollView> {
                 // under the bar, stays whole while focused, and screen readers still reach it.
                 child: ListenableBuilder(
                   listenable: Listenable.merge([_scroll, widget.focusNode]),
-                  builder: (context, field) => Opacity(
-                    opacity: widget.focusNode.hasFocus ? 1 : SearchFieldPlacement.opacity(_revealed),
-                    alwaysIncludeSemantics: true,
-                    child: field,
-                  ),
+                  builder: (context, field) =>
+                      Opacity(opacity: widget.focusNode.hasFocus ? 1 : SearchFieldPlacement.opacity(_revealed), alwaysIncludeSemantics: true, child: field),
                   child: ScrollSearchBar(controller: widget.text, focusNode: widget.focusNode, prompt: widget.prompt, onSubmitted: widget.onSubmitted),
                 ),
               ),
@@ -281,7 +470,9 @@ class _SearchScrollViewState extends State<SearchScrollView> {
             if (widget.showsField)
               SliverLayoutBuilder(
                 builder: (context, constraints) => SliverToBoxAdapter(
-                  child: SizedBox(height: SearchFieldPlacement.filler(viewport: constraints.viewportMainAxisExtent, before: constraints.precedingScrollExtent)),
+                  child: SizedBox(
+                    height: SearchFieldPlacement.filler(viewport: constraints.viewportMainAxisExtent, before: constraints.precedingScrollExtent),
+                  ),
                 ),
               ),
           ],
@@ -659,6 +850,12 @@ class _Row extends StatelessWidget {
   );
 }
 
+/// A selector's fill: the light tint it always had, over a mostly opaque layer of the page's own
+/// background, so it reads the same at the top of a list and stays legible floating over pictures in
+/// the search header. A plain colour, no blur, so scrolling under it costs nothing.
+Color selectorFill(BuildContext context) =>
+    Color.alphaBlend(TegnalColors.tint.resolveFrom(context).withValues(alpha: 0.09), TegnalColors.background.resolveFrom(context).withValues(alpha: 0.75));
+
 /// `BrowseFilterMenu`: a tinted capsule that opens a picker as a pull-down menu.
 class BrowseFilterMenu<T> extends StatelessWidget {
   const BrowseFilterMenu({
@@ -701,7 +898,7 @@ class BrowseFilterMenu<T> extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(minHeight: 40),
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: ShapeDecoration(color: tint.withValues(alpha: 0.09), shape: const StadiumBorder()),
+            decoration: ShapeDecoration(color: selectorFill(context), shape: const StadiumBorder()),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [

@@ -347,10 +347,9 @@ struct RecentWorksView: View {
         let recents = env.recentWorks
         let shown = shown
         ScrollViewReader { proxy in
-        SearchScrollView(text: $query, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "recentWorks.search") {
+        SearchScrollView(text: $query, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "recentWorks.search", topID: "recentWorks.top") {
             EmptyView()
         } content: {
-                    Color.clear.frame(height: 0).id("recentWorks.top")
                     if recents.entries.isEmpty {
                         ContentUnavailableView(L10n.text("No Recent Works"), systemImage: "clock", description: Text(L10n.text("Works you open in the viewer appear here."))).padding(.top, 40)
                     } else if shown.isEmpty {

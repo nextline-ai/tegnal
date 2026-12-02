@@ -459,12 +459,13 @@ struct VideoFeedView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search videos"), identifier: "video.search", showsField: showsSearch, startsHidden: false, submit: { submit(searchText) }) {
+        SearchScrollView(text: $searchText, focused: $searchFocused, prompt: L10n.text("Search videos"), identifier: "video.search", showsField: showsSearch, topID: "video.top", submit: { submit(searchText) }) {
             searchPanel
+        } controls: {
+            if person == nil { filters.padding(.horizontal, 16).padding(.top, 8) }
         } content: {
                 LazyVStack(spacing: 8) {
-                    if let person { VideoPersonHeader(person: person).padding(.bottom, 4) }
-                    filters.id("video.top")
+                    if let person { VideoPersonHeader(person: person).padding(.bottom, 4); filters }
                     if loader.firstPage > 1 {
                         ExplorePageHeader(page: loader.firstPage, identifier: "video.page", previous: { jump(to: loader.firstPage - 1) }, first: { jump(to: 1) })
                     }
@@ -637,7 +638,7 @@ struct VideoFeedView: View {
                 NavigationLink(value: VideoRoute.categories) {
                     Label(L10n.text("Categories"), systemImage: "square.grid.2x2").font(.subheadline.weight(.medium))
                         .padding(.horizontal, 12).frame(minHeight: 40)
-                        .background(.quaternary.opacity(0.5), in: Capsule())
+                        .selectorBackground(in: Capsule())
                 }.accessibilityIdentifier("video.categories")
             }
             Spacer(minLength: 0)
