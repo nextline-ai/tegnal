@@ -7,7 +7,6 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../core/content/content_errors.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import '../design/grouped_form.dart';
@@ -213,6 +212,9 @@ abstract final class ImageTranslation {
   static const _channel = MethodChannel('work.nextline.tegnal/translation');
   static var _files = 0;
 
+  /// Longest one page waits for the device, model downloads included.
+  static const translateLimit = Duration(minutes: 3);
+
   static Future<Uint8List> crop(Uint8List bytes, Rect area) async {
     final codec = await ui.instantiateImageCodec(bytes);
     try {
@@ -276,14 +278,17 @@ abstract final class ImageTranslation {
     final file = File('${folder.path}/page-${DateTime.now().microsecondsSinceEpoch}-${_files++}');
     await file.writeAsBytes(image, flush: true);
     try {
-      final result = await _channel.invokeMapMethod<Object?, Object?>('translate', {
-        'path': file.path,
-        'target': target,
-        if (language != null && language.isNotEmpty) 'language': language,
-        if (improved) 'improved': true,
-        if (rtl) 'rtl': true,
-        'keepEffects': keepEffects,
-      });
+      final result = await _channel
+          .invokeMapMethod<Object?, Object?>('translate', {
+            'path': file.path,
+            'target': target,
+            if (language != null && language.isNotEmpty) 'language': language,
+            if (improved) 'improved': true,
+            if (rtl) 'rtl': true,
+            'keepEffects': keepEffects,
+          })
+          // A model download or recognizer that never answers shows an error, not endless loading.
+          .timeout(translateLimit, onTimeout: () => throw PlatformException(code: 'timeout'));
       return [
         for (final item in (result?['regions'] as List?) ?? const [])
           if (item is Map && item['text'] is String)
@@ -309,6 +314,7 @@ abstract final class ImageTranslation {
         'download' => L10n.text('The translation model could not be downloaded. Check your connection and try again.'),
         'recognition' => L10n.text('This device does not support on-device text recognition.'),
         'unsupportedLanguage' => L10n.text('This translation language is not available.'),
+        'timeout' => L10n.text('Translation took too long. Check your connection and try again.'),
         _ => L10n.text('Unable to translate this image.'),
       });
     } on MissingPluginException {
@@ -328,23 +334,14 @@ abstract final class ImageTranslation {
   static final _nestedReplyId = RegExp(r'^[0-9０-９]+(?:[)）：:]|[.．]\s)');
   static const _replyErrors = {'[오류]', '[error]', '[エラー]', '[실패]'};
 
-  /// Notes the model adds around a line instead of translating it: [[윙크]], [웃음], 【한숨】, *윙크*,
-  /// (웃음). Each kind is removed unless the original line uses that bracket itself.
-  static final _annotations = <(String, RegExp)>[
-    ('[', RegExp(r'\[\s*\[[^\]]*\]\s*\]|\[[^\]]*\]')),
-    ('［', RegExp(r'［\s*［[^］]*］\s*］|［[^］]*］')),
-    ('【', RegExp(r'【[^】]*】')),
-    ('〔', RegExp(r'〔[^〕]*〕')),
-    ('<', RegExp(r'<[^>]*>')),
-    ('*', RegExp(r'\*+[^*]+\*+')),
-    ('(', RegExp(r'\([^)]*\)')),
-    ('（', RegExp(r'（[^）]*）')),
-  ];
+  /// A SKIP the model wrote beside a translation, such as "고마워요 [[SKIP]]". Brackets and other
+  /// symbols are otherwise left as the model wrote them (user's rule, 2026-12-02): removing
+  /// bracketed text deleted inner thoughts written in （…）.
+  static final _skipToken = RegExp(r'[\[［(（*]*\s*\bSKIP\b\s*[\]］)）*]*');
   static final _skipWord = RegExp(r'''^[\s\[\]［］()（）*「」"'.。:：-]*SKIP[\s\[\]［］()（）*「」"'.。:：-]*$''', caseSensitive: false);
-  static final _letter = RegExp(r'\p{L}', unicode: true);
 
-  /// The translation itself, or "" when the model skipped the line or wrote only a note about it
-  /// (`ReaderImprovedTranslation.cleaned`); null when the reply is not a translation at all.
+  /// The translation itself, or "" when the model skipped the line (`ReaderImprovedTranslation.cleaned`);
+  /// null when the reply is not a translation at all.
   static String? cleanReply(String raw, {String source = ''}) {
     var text = raw.trim();
     final marker = _replyMetadata.firstMatch(text);
@@ -355,14 +352,7 @@ abstract final class ImageTranslation {
     if (text.startsWith('**') && text.endsWith('**') && text.length >= 4) text = text.substring(2, text.length - 2).trim();
     if (_replyErrors.contains(text.toLowerCase()) || _nestedReplyId.hasMatch(text)) return null;
     if (_skipWord.hasMatch(text)) return '';
-    final hadLetters = _letter.hasMatch(text);
-    for (final (open, pattern) in _annotations) {
-      if (!source.contains(open)) text = text.replaceAll(pattern, ' ');
-    }
-    text = text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
-    // Only a note was left, such as [[윙크]]: nothing to show over the art.
-    if (hadLetters && !_letter.hasMatch(text)) return '';
-    return text;
+    return text.replaceAll(_skipToken, ' ').replaceAll(RegExp(r'\s{2,}'), ' ').trim();
   }
 
   static Future<({Map<int, String> balloons, List<(String, String)> terms})?> improve(
@@ -560,18 +550,6 @@ class _TranslationLanguagePageState extends State<TranslationLanguagePage> {
   }
 }
 
-/// `ReaderTranslationView`: the page with its translated text laid over the original in white
-/// labels that zoom and pan with it, and a retry button.
-class ImageTranslationView extends StatefulWidget {
-  const ImageTranslationView({super.key, required this.loadImage, required this.preferences, required this.failed});
-  final Future<Uint8List> Function() loadImage;
-  final Preferences preferences;
-  final void Function(String message) failed;
-
-  @override
-  State<ImageTranslationView> createState() => _ImageTranslationViewState();
-}
-
 class ReaderTranslationRetry extends StatelessWidget {
   const ReaderTranslationRetry({super.key, required this.working, required this.retry});
   final bool working;
@@ -600,103 +578,6 @@ class ReaderTranslationRetry extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ImageTranslationViewState extends State<ImageTranslationView> {
-  Uint8List? _image;
-  Size? _size;
-  List<TranslatedRegion> _regions = [];
-  bool _analyzing = true;
-  final _viewport = TranslationViewport();
-
-  @override
-  void initState() {
-    super.initState();
-    _start();
-  }
-
-  Future<void> _start({Rect? area}) async {
-    try {
-      final image = _image ?? await widget.loadImage();
-      final buffer = await ui.ImmutableBuffer.fromUint8List(image);
-      final descriptor = await ui.ImageDescriptor.encoded(buffer);
-      final size = Size(descriptor.width.toDouble(), descriptor.height.toDouble());
-      descriptor.dispose();
-      buffer.dispose();
-      if (!mounted) return;
-      setState(() {
-        _image = image;
-        _size = size;
-      });
-      final target = TranslationLanguage.resolved(TranslationLanguage.preference(widget.preferences));
-      final regions = await ImageTranslation.translate(area == null ? image : await ImageTranslation.crop(image, area), target);
-      if (!mounted) return;
-      setState(() {
-        _regions = area == null ? regions : TranslatedRegion.replacing(_regions, regions, area);
-        _analyzing = false;
-      });
-    } on TranslationError catch (error) {
-      if (mounted) widget.failed(error.message);
-    } on Object catch (error) {
-      if (mounted) widget.failed(ContentError.message(error));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final image = _image, size = _size;
-    final padding = MediaQuery.paddingOf(context);
-    return ColoredBox(
-      color: const Color(0xFF000000),
-      child: Stack(
-        children: [
-          if (image != null && size != null)
-            Positioned.fill(
-              child: TranslationViewportScope(
-                viewport: _viewport,
-                child: InteractiveViewer(
-                  maxScale: 5,
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: size.width / size.height,
-                      child: LayoutBuilder(
-                        builder: (context, box) => Stack(
-                          children: [
-                            Positioned.fill(
-                              child: TranslationViewportProbe(
-                                imageKey: 'standard',
-                                child: Image.memory(image, fit: BoxFit.fill, gaplessPlayback: true),
-                              ),
-                            ),
-                            Positioned.fill(
-                              child: TranslatedRegionsLayer(regions: _regions, style: TranslationStyle.stored(widget.preferences)),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          Positioned(
-            top: padding.top + 8,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: ReaderTranslationRetry(
-                working: _analyzing,
-                retry: () {
-                  setState(() => _analyzing = true);
-                  _start(area: _viewport.area('standard'));
-                },
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -768,8 +649,6 @@ class TranslatedRegionsLayer extends StatelessWidget {
         : Rect.fromLTWH(placement.left * box.width, placement.top * box.height, placement.width * box.width, placement.height * box.height);
     final bounded = frame.intersect(Offset.zero & box);
     if (bounded.width <= 0 || bounded.height <= 0) return const SizedBox.shrink();
-    final basis = (region.vertical ? bounded.width * 0.6 : bounded.height * 0.78) / region.lines;
-    final fontSize = placement != null ? math.max(3.0, math.min(25.0, bounded.height * 0.77)) : math.max(8.0, math.min(22.0, basis));
     final background = region.background;
     final fill = background?.withValues(alpha: style.opacity) ?? style.fill;
     final textColor = background == null
@@ -777,29 +656,155 @@ class TranslatedRegionsLayer extends StatelessWidget {
         : background.computeLuminance() > 0.25
         ? const Color(0xFF000000)
         : const Color(0xFFFFFFFF);
-    final text = placement != null && RegExp(r'[가-힣]').hasMatch(region.text)
-        ? region.text.replaceAllMapped(RegExp(r'[^\s]+'), (word) => word[0]!.runes.map(String.fromCharCode).join('\u2060'))
-        : region.text;
-    final textStyle = TegnalType.style(fontSize, weight: FontWeight.w500, color: textColor).copyWith(height: 1.1);
+    final base = TegnalType.style(14, weight: FontWeight.w500, color: textColor).copyWith(height: 1.1);
+    final label = TranslationLabelFit.place(region.text, bounded, page: box, style: base, placed: placement != null);
+    final fontSize = label.fontSize;
     final horizontalPadding = math.max(6.0, fontSize * 0.55);
     final verticalPadding = math.max(4.0, fontSize * 0.35);
-    return Positioned.fromRect(
-      rect: Rect.fromLTRB(bounded.left - horizontalPadding, bounded.top - verticalPadding, bounded.right + horizontalPadding, bounded.bottom + verticalPadding),
-      child: Center(
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: bounded.width + horizontalPadding * 2),
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(math.min(10.0, verticalPadding + 2))),
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: verticalPadding),
-                child: Text(text, semanticsLabel: region.text, textAlign: TextAlign.center, style: textStyle),
-              ),
+    // The OCR box only constrains layout; the backing follows the wrapped text and its padding.
+    final center = label.frame.center;
+    final width = label.size.width + horizontalPadding * 2, height = label.size.height + verticalPadding * 2;
+    return Positioned(
+      left: center.dx - width / 2,
+      top: center.dy - height / 2,
+      width: width,
+      height: height,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(math.min(10.0, verticalPadding + 2))),
+        child: Center(
+          // As wide as the measured lines, so the text wraps where it was measured.
+          child: SizedBox(
+            width: label.size.width + 0.5,
+            child: Text(
+              label.text,
+              semanticsLabel: region.text,
+              textAlign: TextAlign.center,
+              textScaler: TextScaler.noScaling,
+              textWidthBasis: TextWidthBasis.longestLine,
+              overflow: TextOverflow.visible,
+              style: base.copyWith(fontSize: fontSize),
             ),
           ),
         ),
       ),
     );
+  }
+}
+
+/// `ReaderTranslationLabel.fitted`: the largest text that fits a balloon's label area, found by
+/// trying sizes, as iOS does, instead of one size shrunk as a picture. Text with spaces (Korean,
+/// English…) breaks only between words, so a word is never split across lines; Japanese and
+/// Chinese wrap anywhere.
+abstract final class TranslationLabelFit {
+  /// Below this, a label in a tall, narrow area is laid out across instead.
+  static const readable = 9.0;
+
+  /// The smallest size tried; text that needs less is shown at this size beyond its area.
+  static const minimum = 6.0;
+
+  /// The text as laid out (lines joined by newlines), its size, and the area it was fitted to.
+  static ({double fontSize, String text, Size size, Rect frame}) place(
+    String text,
+    Rect frame, {
+    required Size page,
+    required TextStyle style,
+    bool placed = true,
+  }) {
+    final maximum = placed ? math.max(minimum, math.min(25.0, frame.height * 0.77)) : 22.0;
+    var best = fitted(text, frame.deflate(1).size, style: style, maximum: maximum);
+    // A tall, narrow area (a vertical column) gets a wider one around its centre when the text
+    // would otherwise be too small to read: translations read across, not down.
+    if ((best == null || best.fontSize < readable) && frame.height > frame.width * 1.3) {
+      final width = math.min(page.width, math.max(frame.width, math.min(frame.height * 0.8, page.width * 0.45)));
+      final left = (frame.center.dx - width / 2).clamp(0.0, page.width - width);
+      final wide = Rect.fromLTWH(left, frame.top, width, frame.height);
+      final across = fitted(text, wide.deflate(1).size, style: style, maximum: math.min(25.0, wide.height * 0.77));
+      if (across != null && (best == null || across.fontSize > best.fontSize)) {
+        return (fontSize: across.fontSize, text: across.text, size: across.size, frame: wide);
+      }
+    }
+    if (best != null) return (fontSize: best.fontSize, text: best.text, size: best.size, frame: frame);
+    // Nothing fits even at the smallest size: show it all at that size, a little over the art
+    // around the balloon, rather than hiding most of it. The block is about three times as
+    // wide as tall.
+    final sized = style.copyWith(fontSize: minimum);
+    final line = _painter(text, sized, double.infinity);
+    final width = math.sqrt(line.width * line.height * 3).clamp(math.min(frame.width, page.width), math.max(frame.width, page.width * 0.6)).toDouble();
+    line.dispose();
+    final laidOut = _wrapped(text, sized, width) ?? text;
+    final painter = _painter(laidOut, sized, width);
+    final size = Size(painter.width, painter.height);
+    painter.dispose();
+    return (fontSize: minimum, text: laidOut, size: size, frame: frame);
+  }
+
+  static TextPainter _painter(String text, TextStyle style, double maxWidth) => TextPainter(
+    text: TextSpan(text: text, style: style),
+    textAlign: TextAlign.center,
+    textDirection: TextDirection.ltr,
+    textScaler: TextScaler.noScaling,
+    textWidthBasis: TextWidthBasis.longestLine,
+  )..layout(maxWidth: maxWidth);
+
+  /// [text] broken into lines of whole words no wider than [width]; null when a word alone is
+  /// wider. Text without spaces (Japanese, Chinese) is returned as it is, to wrap anywhere.
+  static String? _wrapped(String text, TextStyle style, double width) {
+    final words = text.trim().split(RegExp(r'\s+'));
+    if (words.length < 2) {
+      if (!RegExp(r'^[\p{Script=Hangul}\p{Script=Latin}\p{Script=Cyrillic}0-9]', unicode: true).hasMatch(text.trim())) return text;
+    }
+    double measure(String line) {
+      final painter = _painter(line, style, double.infinity);
+      final result = painter.width;
+      painter.dispose();
+      return result;
+    }
+
+    final lines = <String>[];
+    var current = '';
+    for (final word in words) {
+      final combined = current.isEmpty ? word : '$current $word';
+      if (measure(combined) <= width) {
+        current = combined;
+      } else {
+        if (measure(word) > width) return null;
+        lines.add(current);
+        current = word;
+      }
+    }
+    lines.add(current);
+    return lines.where((line) => line.isNotEmpty).join('\n');
+  }
+
+  /// The largest size from [minimum] up to [maximum] at which [text] fits [frame], or null when even [minimum] does not.
+  static ({double fontSize, String text, Size size})? fitted(String text, Size frame, {required TextStyle style, required double maximum}) {
+    final width = math.max(1.0, frame.width);
+
+    ({double fontSize, String text, Size size})? fit(double size) {
+      final sized = style.copyWith(fontSize: size);
+      final laidOut = _wrapped(text, sized, width);
+      if (laidOut == null) return null;
+      final painter = _painter(laidOut, sized, width);
+      final measured = Size(painter.width, painter.height);
+      painter.dispose();
+      return measured.height <= frame.height && measured.width <= width + 0.5 ? (fontSize: size, text: laidOut, size: measured) : null;
+    }
+
+    var lower = minimum, upper = math.max(lower, maximum);
+    var best = fit(upper);
+    if (best != null) return best;
+    best = fit(lower);
+    if (best == null) return null;
+    for (var i = 0; i < 8; i++) {
+      final size = (lower + upper) / 2;
+      final candidate = fit(size);
+      if (candidate != null) {
+        lower = size;
+        best = candidate;
+      } else {
+        upper = size;
+      }
+    }
+    return best;
   }
 }

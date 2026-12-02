@@ -1944,6 +1944,7 @@
  "The tags that defined your year": "The tags that defined your year",
  "The task was canceled.": "The task was canceled.",
  "The translation model could not be downloaded. Check your connection and try again.": "The translation model could not be downloaded. Check your connection and try again.",
+ "Translation took too long. Check your connection and try again.": "Translation took too long. Check your connection and try again.",
  "The values of the cookies named “ipb_member_id”, “ipb_pass_hash” and, for members-only websites, “igneous”. They’re kept only in this device’s keychain and sent only to the connected website.": "The values of the cookies named “ipb_member_id”, “ipb_pass_hash” and, for members-only websites, “igneous”. They’re kept only in this device’s keychain and sent only to the connected website.",
  "The website didn't accept the saved account details. Check the username and API key in the server's settings.": "The website didn't accept the saved account details. Check the username and API key in the server's settings.",
  "The website didn't accept the saved account details. In the server's settings, enter the numeric User ID and the API key shown together in your account options on the website.": "The website didn't accept the saved account details. In the server's settings, enter the numeric User ID and the API key shown together in your account options on the website.",
