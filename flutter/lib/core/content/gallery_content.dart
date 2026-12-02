@@ -397,7 +397,14 @@ enum GallerySort {
 }
 
 class GalleryQuery {
-  const GalleryQuery({this.language = 'korean', this.artist, this.text = '', this.sort = GallerySort.latest, this.allowsLanguageExceptions = false});
+  const GalleryQuery({
+    this.language = 'korean',
+    this.artist,
+    this.text = '',
+    this.sort = GallerySort.latest,
+    this.allowsLanguageExceptions = false,
+    this.typed,
+  });
 
   static const maximumSearchTerms = 64;
   final String language;
@@ -406,6 +413,9 @@ class GalleryQuery {
   final GallerySort sort;
   final bool allowsLanguageExceptions;
 
+  /// What the person typed, once default and excluded tags join the text; null while the text is all theirs.
+  final String? typed;
+
   GalleryQuery copyWith({String? language, String? artist, bool clearArtist = false, String? text, GallerySort? sort, bool? allowsLanguageExceptions}) =>
       GalleryQuery(
         language: language ?? this.language,
@@ -413,6 +423,7 @@ class GalleryQuery {
         text: text ?? this.text,
         sort: sort ?? this.sort,
         allowsLanguageExceptions: allowsLanguageExceptions ?? this.allowsLanguageExceptions,
+        typed: typed,
       );
 
   GalleryQuery applyingDefaults({required String tags, required String excluded}) {
@@ -420,7 +431,14 @@ class GalleryQuery {
     final includes = splitWhitespace(tags);
     final excludes = splitWhitespace(excluded).map((term) => '-${term.replaceFirst(RegExp('^-+'), '')}');
     final seen = <String>{};
-    return copyWith(text: [...explicit, ...includes, ...excludes].where(seen.add).join(' '));
+    return GalleryQuery(
+      language: language,
+      artist: artist,
+      text: [...explicit, ...includes, ...excludes].where(seen.add).join(' '),
+      sort: sort,
+      allowsLanguageExceptions: allowsLanguageExceptions,
+      typed: typed ?? text,
+    );
   }
 
   /// Narrows to one category unless the search already names one or the site lacks it.
@@ -437,23 +455,25 @@ class GalleryQuery {
       other.artist == artist &&
       other.text == text &&
       other.sort == sort &&
-      other.allowsLanguageExceptions == allowsLanguageExceptions;
+      other.allowsLanguageExceptions == allowsLanguageExceptions &&
+      other.typed == typed;
   @override
-  int get hashCode => Object.hash(language, artist, text, sort, allowsLanguageExceptions);
+  int get hashCode => Object.hash(language, artist, text, sort, allowsLanguageExceptions, typed);
   @override
   String toString() => 'GalleryQuery($language, $artist, "$text", ${sort.name}, $allowsLanguageExceptions)';
 }
 
 extension GalleryQueryAdapting on GalleryQuery {
   /// The search in the connected kind of website's own words (see [SiteTerms]).
-  GalleryQuery adaptedTo(MangaBackend backend) => copyWith(text: SiteTerms.adapt(text, backend));
+  GalleryQuery adaptedTo(MangaBackend backend) => copyWith(text: SiteTerms.adapt(text, backend, typed: splitWhitespace(typed ?? text).toSet()));
 }
 
 /// Each kind of comics website names tag fields and categories in its own words, while default and
 /// excluded tags are kept for every website. A term is put in the connected kind's words, and one
 /// it has no field or category for is left out, so a tag kept from one website never stops another
-/// from loading. The app writes tags as series and plain tags; the catalog kinds turn those into
-/// their parody and other on the way out.
+/// from loading. What the person typed is only put in the website's words: a field it lacks stays,
+/// so the search says what to fix instead of quietly showing more. The app writes tags as series
+/// and plain tags; the catalog kinds turn those into their parody and other on the way out.
 abstract final class SiteTerms {
   static const _shared = {'artist', 'group', 'series', 'character', 'tag', 'type', 'female', 'male', 'language'};
 
@@ -479,12 +499,12 @@ abstract final class SiteTerms {
     return name;
   }
 
-  static String adapt(String text, MangaBackend backend) {
+  static String adapt(String text, MangaBackend backend, {Set<String> typed = const {}}) {
     final seen = <String>{};
-    return [for (final token in splitWhitespace(text)) ?_term(token, backend)].where(seen.add).join(' ');
+    return [for (final token in splitWhitespace(text)) ?_term(token, backend, isTyped: typed.contains(token))].where(seen.add).join(' ');
   }
 
-  static String? _term(String token, MangaBackend backend) {
+  static String? _term(String token, MangaBackend backend, {required bool isTyped}) {
     final excluded = token.startsWith('-');
     final body = excluded ? token.substring(1) : token;
     final colon = body.indexOf(':');
@@ -493,8 +513,8 @@ abstract final class SiteTerms {
     // An empty value is the search's own mistake to report.
     if (value.isEmpty) return token;
     final name = field(body.substring(0, colon), backend);
-    if (name == null) return null;
-    if (name == 'type' && !categories(backend).contains(GalleryCategory.key(value))) return null;
+    if (name == null) return isTyped ? token : null;
+    if (name == 'type' && !isTyped && !categories(backend).contains(GalleryCategory.key(value))) return null;
     return '${excluded ? '-' : ''}$name:$value';
   }
 }
