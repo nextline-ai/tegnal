@@ -444,6 +444,61 @@ class GalleryQuery {
   String toString() => 'GalleryQuery($language, $artist, "$text", ${sort.name}, $allowsLanguageExceptions)';
 }
 
+extension GalleryQueryAdapting on GalleryQuery {
+  /// The search in the connected kind of website's own words (see [SiteTerms]).
+  GalleryQuery adaptedTo(MangaBackend backend) => copyWith(text: SiteTerms.adapt(text, backend));
+}
+
+/// Each kind of comics website names tag fields and categories in its own words, while default and
+/// excluded tags are kept for every website. A term is put in the connected kind's words, and one
+/// it has no field or category for is left out, so a tag kept from one website never stops another
+/// from loading. The app writes tags as series and plain tags; the catalog kinds turn those into
+/// their parody and other on the way out.
+abstract final class SiteTerms {
+  static const _shared = {'artist', 'group', 'series', 'character', 'tag', 'type', 'female', 'male', 'language'};
+
+  /// Fields only the catalog kinds (keyed and document) sort by.
+  static const _catalogOnly = {'cosplayer', 'mixed', 'reclass', 'temp', 'location'};
+  static const _common = {'doujinshi', 'manga', 'artistcg', 'gamecg', 'imageset'};
+
+  static Set<String> categories(MangaBackend backend) => switch (backend) {
+    MangaBackend.indexed => {..._common, 'anime'},
+    MangaBackend.keyed => {..._common, 'western', 'non-h', 'cosplay', 'photo', 'misc'},
+    MangaBackend.document => {..._common, 'western', 'non-h', 'cosplay', 'photo', 'misc', 'private'},
+  };
+
+  /// The field a term names, in the app's words for that kind of website; null when it has no such field.
+  static String? field(String field, MangaBackend backend) {
+    final name = field.toLowerCase();
+    if (name == 'parody') return 'series';
+    if (name == 'other') return 'tag';
+    if (_shared.contains(name)) return name;
+    if (!_catalogOnly.contains(name)) return null;
+    // The indexed kind keeps what the catalogs call mixed among its plain tags.
+    if (backend == MangaBackend.indexed) return name == 'mixed' ? 'tag' : null;
+    return name;
+  }
+
+  static String adapt(String text, MangaBackend backend) {
+    final seen = <String>{};
+    return [for (final token in splitWhitespace(text)) ?_term(token, backend)].where(seen.add).join(' ');
+  }
+
+  static String? _term(String token, MangaBackend backend) {
+    final excluded = token.startsWith('-');
+    final body = excluded ? token.substring(1) : token;
+    final colon = body.indexOf(':');
+    if (colon < 0) return token;
+    final value = body.substring(colon + 1);
+    // An empty value is the search's own mistake to report.
+    if (value.isEmpty) return token;
+    final name = field(body.substring(0, colon), backend);
+    if (name == null) return null;
+    if (name == 'type' && !categories(backend).contains(GalleryCategory.key(value))) return null;
+    return '${excluded ? '-' : ''}$name:$value';
+  }
+}
+
 /// Work categories as the comics protocols name them.
 abstract final class GalleryCategory {
   static const _common = ['doujinshi', 'manga', 'artistcg', 'gamecg', 'imageset'];

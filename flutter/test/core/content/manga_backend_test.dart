@@ -158,6 +158,38 @@ void main() {
     }
   });
 
+  test('tags kept from a keyed catalog use this site’s fields or are left out when excluded', () async {
+    final fixture = BackendFixture();
+    fixture.indexes['/index-korean.nozomi'] = [2004, 2003, 2002, 2001];
+    fixture.indexes['/tag/group-all.nozomi'] = [2004];
+    fixture.indexes['/series/sample-all.nozomi'] = [2003, 2002, 2001];
+    fixture.indexes['/tag/extra-all.nozomi'] = [2002];
+    final source = MangaContentSource(transport: fixture.transport());
+    // Fields only a keyed catalog has are excluded nowhere here instead of failing the whole feed.
+    final feed = const GalleryQuery().applyingDefaults(tags: '', excluded: 'mixed:group cosplayer:someone reclass:private');
+    expect((await source.list(feed, offset: 0, count: 24)).ids, [2003, 2002, 2001]);
+    expect((await source.list(const GalleryQuery(text: 'parody:sample -other:extra'), offset: 0, count: 24)).ids, [2003, 2001]);
+    expect((await source.list(const GalleryQuery(text: 'cosplayer:someone type:western'), offset: 0, count: 24)).ids, [
+      2004,
+      2003,
+      2002,
+      2001,
+    ], reason: 'A field or category this site lacks is left out, not an error');
+  });
+
+  test('each kind of site gets terms in its own words', () {
+    const kept = '-mixed:group parody:sample other:extra cosplayer:someone -reclass:private type:anime -type:western re:zero plain_word -tag:x';
+    expect(SiteTerms.adapt(kept, MangaBackend.indexed), '-tag:group series:sample tag:extra type:anime plain_word -tag:x');
+    expect(
+      SiteTerms.adapt(kept, MangaBackend.keyed),
+      '-mixed:group series:sample tag:extra cosplayer:someone -reclass:private -type:western plain_word -tag:x',
+    );
+    expect(SiteTerms.adapt('type:private -type:anime female:big_breasts', MangaBackend.document), 'type:private female:big_breasts');
+    expect(SiteTerms.adapt('type:private', MangaBackend.keyed), '');
+    expect(SiteTerms.adapt('Parody:Sample other:x tag:x', MangaBackend.indexed), 'series:Sample tag:x', reason: 'Same term twice is sent once');
+    expect(SiteTerms.adapt('artist:', MangaBackend.indexed), 'artist:', reason: 'An empty value stays for the search to report');
+  });
+
   test('excessive search terms report the limit without dropping filters', () async {
     final fixture = BackendFixture();
     final exclusions = [for (var index = 1; index <= GalleryQuery.maximumSearchTerms; index++) 'tag:excluded$index'].join(' ');

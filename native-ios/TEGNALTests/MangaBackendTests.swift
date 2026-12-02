@@ -80,6 +80,34 @@ final class MangaBackendTests: XCTestCase {
         }
     }
 
+    func testTagsKeptFromAKeyedCatalogUseThisSitesFieldsOrAreLeftOutWhenExcluded() async throws {
+        let fixture = fixture()
+        fixture.indexes["/index-korean.nozomi"] = [2004, 2003, 2002, 2001]
+        fixture.indexes["/tag/group-all.nozomi"] = [2004]
+        fixture.indexes["/series/sample-all.nozomi"] = [2003, 2002, 2001]
+        fixture.indexes["/tag/extra-all.nozomi"] = [2002]
+        let source = MangaContentSource(transport: fixture.transport())
+        // Fields only a keyed catalog has are excluded nowhere here instead of failing the whole feed.
+        let feed = GalleryQuery().applyingDefaults(tags: "", excluded: "mixed:group cosplayer:someone reclass:private")
+        let batch = try await source.list(feed, offset: 0, count: 24)
+        XCTAssertEqual(batch.ids, [2003, 2002, 2001])
+        let search = try await source.list(GalleryQuery(text: "parody:sample -other:extra"), offset: 0, count: 24)
+        XCTAssertEqual(search.ids, [2003, 2001])
+        let lacking = try await source.list(GalleryQuery(text: "cosplayer:someone type:western"), offset: 0, count: 24)
+        XCTAssertEqual(lacking.ids, [2004, 2003, 2002, 2001], "A field or category this site lacks is left out, not an error")
+    }
+
+    func testEachKindOfSiteGetsTermsInItsOwnWords() {
+        let kept = "-mixed:group parody:sample other:extra cosplayer:someone -reclass:private type:anime -type:western re:zero plain_word -tag:x"
+        XCTAssertEqual(SiteTerms.adapt(kept, for: .indexed), "-tag:group series:sample tag:extra type:anime plain_word -tag:x")
+        XCTAssertEqual(SiteTerms.adapt(kept, for: .keyed),
+                       "-mixed:group series:sample tag:extra cosplayer:someone -reclass:private -type:western plain_word -tag:x")
+        XCTAssertEqual(SiteTerms.adapt("type:private -type:anime female:big_breasts", for: .document), "type:private female:big_breasts")
+        XCTAssertEqual(SiteTerms.adapt("type:private", for: .keyed), "")
+        XCTAssertEqual(SiteTerms.adapt("Parody:Sample other:x tag:x", for: .indexed), "series:Sample tag:x", "Same term twice is sent once")
+        XCTAssertEqual(SiteTerms.adapt("artist:", for: .indexed), "artist:", "An empty value stays for the search to report")
+    }
+
     func testExcessiveSearchTermsReportTheLimitWithoutDroppingFilters() async throws {
         let fixture = fixture()
         let exclusions = (1...GalleryQuery.maximumSearchTerms).map { "tag:excluded\($0)" }.joined(separator: " ")
