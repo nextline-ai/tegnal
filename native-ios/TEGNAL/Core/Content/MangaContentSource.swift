@@ -330,7 +330,10 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         guard query.language.range(of: #"^[a-z]{2,24}$"#, options: .regularExpression) != nil,
               offset >= 0, offset < 10_000_000, (1...100).contains(count) else { throw ContentError.invalidQuery }
         let site = try prepareSite()
-        switch try await resolve(site) {
+        let backend = try await resolve(site)
+        // Default and excluded tags are kept for every website; this one gets them in its own words.
+        let query = query.adapted(to: backend)
+        switch backend {
         case .document: return try await documents.list(query, offset: offset, count: count, site: site)
         case .keyed: return try await keyed.list(query, offset: offset, count: count, site: site)
         case .indexed: break
@@ -458,14 +461,13 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
             guard !term.isEmpty else { throw ContentError.invalidQuery }
             let ids: [Int64]
             if let colon = term.firstIndex(of: ":") {
-                let field = String(term[..<colon])
                 let value = String(term[term.index(after: colon)...])
-                guard ["artist", "group", "series", "character", "tag", "type", "female", "male", "language"].contains(field), !value.isEmpty else {
-                    throw ContentError.invalidQuery
-                }
+                guard !value.isEmpty else { throw ContentError.invalidQuery }
+                // `list` already put the terms in this website's words.
+                guard let field = SiteTerms.field(String(term[..<colon]), for: .indexed) else { throw ContentError.invalidQuery }
                 let path: String
                 if field == "language" { path = "index-\(segment(value)).nozomi" }
-                else if ["female", "male"].contains(field) { path = "tag/\(segment(term))-all.nozomi" }
+                else if ["female", "male"].contains(field) { path = "tag/\(segment("\(field):\(value)"))-all.nozomi" }
                 else { path = "\(field)/\(segment(value))-all.nozomi" }
                 ids = try await fullList(path)
             } else { ids = try await keyword(term, version: version) }

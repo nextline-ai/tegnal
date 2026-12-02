@@ -282,6 +282,67 @@ extension GalleryQuery {
     }
 }
 
+extension GalleryQuery {
+    /// The search in the connected kind of website's own words (see `SiteTerms`).
+    func adapted(to backend: MangaUrls.Backend) -> Self {
+        var result = self
+        result.text = SiteTerms.adapt(text, for: backend)
+        return result
+    }
+}
+
+/// Each kind of comics website names tag fields and categories in its own words, while default and
+/// excluded tags are kept for every website. A term is put in the connected kind's words, and one
+/// it has no field or category for is left out, so a tag kept from one website never stops another
+/// from loading. The app writes tags as series and plain tags; the catalog kinds turn those into
+/// their parody and other on the way out.
+enum SiteTerms {
+    private static let shared: Set<String> = ["artist", "group", "series", "character", "tag", "type", "female", "male", "language"]
+    /// Fields only the catalog kinds (keyed and document) sort by.
+    private static let catalogOnly: Set<String> = ["cosplayer", "mixed", "reclass", "temp", "location"]
+    private static let common: Set<String> = ["doujinshi", "manga", "artistcg", "gamecg", "imageset"]
+
+    static func categories(_ backend: MangaUrls.Backend) -> Set<String> {
+        switch backend {
+        case .indexed: return common.union(["anime"])
+        case .keyed: return common.union(["western", "non-h", "cosplay", "photo", "misc"])
+        case .document: return common.union(["western", "non-h", "cosplay", "photo", "misc", "private"])
+        }
+    }
+
+    /// The field a term names, in the app's words for that kind of website; nil when it has no such field.
+    static func field(_ field: String, for backend: MangaUrls.Backend) -> String? {
+        let name = field.lowercased()
+        switch name {
+        case "parody": return "series"
+        case "other": return "tag"
+        default: break
+        }
+        if shared.contains(name) { return name }
+        guard catalogOnly.contains(name) else { return nil }
+        // The indexed kind keeps what the catalogs call mixed among its plain tags.
+        if backend == .indexed { return name == "mixed" ? "tag" : nil }
+        return name
+    }
+
+    static func adapt(_ text: String, for backend: MangaUrls.Backend) -> String {
+        let terms = text.split(whereSeparator: \.isWhitespace).compactMap { token -> String? in
+            let token = String(token)
+            let excluded = token.hasPrefix("-")
+            let body = excluded ? token.dropFirst() : token[...]
+            guard let colon = body.firstIndex(of: ":") else { return token }
+            let value = body[body.index(after: colon)...]
+            // An empty value is the search's own mistake to report.
+            guard !value.isEmpty else { return token }
+            guard let name = field(String(body[..<colon]), for: backend) else { return nil }
+            if name == "type", !categories(backend).contains(GalleryCategory.key(String(value))) { return nil }
+            return (excluded ? "-" : "") + name + ":" + value
+        }
+        var seen = Set<String>()
+        return terms.filter { seen.insert($0).inserted }.joined(separator: " ")
+    }
+}
+
 /// Work categories as the comics protocols name them.
 enum GalleryCategory {
     private static let common = ["doujinshi", "manga", "artistcg", "gamecg", "imageset"]
