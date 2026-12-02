@@ -57,6 +57,7 @@ class BooruSettingsDependencies {
     required this.content,
     required this.version,
     this.openLibraryManagement,
+    this.maintenanceLinks,
     this.openOnboarding,
     this.resetSettings,
     this.sync,
@@ -75,6 +76,9 @@ class BooruSettingsDependencies {
   final ContentEnvironment content;
   final String version;
   final void Function(BuildContext context)? openLibraryManagement;
+
+  /// `LibraryMaintenanceLinks(booru: true)`: Organize Saved Works on the Library & Storage page.
+  final Widget Function(BuildContext context)? maintenanceLinks;
 
   /// "Replay Onboarding" under Help & Privacy.
   final void Function(BuildContext context)? openOnboarding;
@@ -402,6 +406,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
             ),
           ],
         ),
+        if (_deps.maintenanceLinks != null) ...[settingsSectionGap, _deps.maintenanceLinks!(context)],
         if (_deps.sync != null) ...[settingsSectionGap, _deps.sync!(context)],
         settingsSectionGap,
         section(

@@ -431,24 +431,39 @@ sealed class ServerType {
   /// a page that shows first visitors a check or a sign-in is not recognized, and its mode is then
   /// chosen by hand.
   static ServerType? recognizing(String html) {
-    if (MangaUrls.isDocumentPage(html) || MangaUrls.isIndexedPage(html) || MangaUrls.isKeyedPage(html)) return comics;
+    if (comicsKind(html) != null) return comics;
     final engine = BooruEngine.recognizing(html);
     if (engine != null) return booru(engine);
     final video = VideoEngine.recognizing(html);
     return video == null ? null : VideoServerType(video);
   }
 
+  /// Which kind of comics website a page belongs to, by what it is made of.
+  static MangaBackend? comicsKind(String html) => WebsiteDetection.comicsKind(html);
+
   /// Loads the website's home page with [loadHTML] and recognizes it. Throws when the website could
   /// not be reached at all; returns null when it answered with a page of no known kind.
-  static Future<ServerType?> detect(Uri url, {required Future<String> Function(Uri url) loadHTML, Duration wait = const Duration(seconds: 3)}) =>
-      WebsiteDetection.detect<ServerType>(
-        url,
-        load: loadHTML,
-        recognizing: recognizing,
-        knownAs: (kind) => kind == 'comics' ? comics : const VideoServerType(VideoEngine.tube),
-        probe: (html) => VideoEngine.recognizing(html) == null ? null : const VideoServerType(VideoEngine.tube),
-        wait: wait,
-      );
+  static Future<ServerType?> detect(Uri url, {required Future<String> Function(Uri url) loadHTML, Duration wait = const Duration(seconds: 3)}) async =>
+      (await detectKind(url, loadHTML: loadHTML, wait: wait))?.type;
+
+  /// The website's mode and, for a comics website, its kind when the page shows it.
+  static Future<({ServerType type, MangaBackend? kind})?> detectKind(
+    Uri url, {
+    required Future<String> Function(Uri url) loadHTML,
+    Duration wait = const Duration(seconds: 3),
+  }) => WebsiteDetection.detect<({ServerType type, MangaBackend? kind})>(
+    url,
+    load: loadHTML,
+    recognizing: (html) => switch (recognizing(html)) {
+      final type? => (type: type, kind: comicsKind(html)),
+      null => null,
+    },
+    knownAs: (kind) => kind == 'comics'
+        ? (type: comics, kind: WebsiteDetection.knownComicsKind(url.host))
+        : (type: const VideoServerType(VideoEngine.tube), kind: null),
+    probe: (html) => VideoEngine.recognizing(html) == null ? null : (type: const VideoServerType(VideoEngine.tube), kind: null),
+    wait: wait,
+  );
 
   /// `ServerType.known(host:)`: a website known beforehand by the digest of its domain.
   static ServerType? known(String? host) => switch (WebsiteDetection.known(host)) {

@@ -1090,7 +1090,7 @@ class _ComicSiteImportRowState extends State<_ComicSiteImportRow> {
   bool get _resolved => _scoped(() => MangaUrls.hasResolvedBackend);
 
   /// Whether the website keeps favorites for an account at all.
-  bool get _keepsFavorites => _scoped(() => !MangaUrls.hasResolvedBackend || MangaUrls.backend != MangaBackend.indexed || MangaUrls.usesAccount);
+  bool get _keepsFavorites => _scoped(() => !MangaUrls.hasResolvedBackend || MangaUrls.backend.keepsFavorites || MangaUrls.usesAccount);
   bool get _synced => SiteFavoritesSync.shared?.store.state(widget.site) != null;
   bool get _canSignIn => _scoped(() => MangaUrls.signInURL) != null;
 

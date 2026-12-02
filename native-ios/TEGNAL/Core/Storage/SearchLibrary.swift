@@ -32,6 +32,19 @@ extension AppDatabase {
     }
     func deleteSearch(_ query: String) throws { try dbWriter.write { try $0.execute(sql: "DELETE FROM search_history WHERE query = ?", arguments: [query]) } }
     func clearSearchHistory() throws { try dbWriter.write { try $0.execute(sql: "DELETE FROM search_history") } }
+    /// Saves each search not saved yet; returns how many were new.
+    @discardableResult func addSavedSearches(_ queries: [String]) throws -> Int {
+        try dbWriter.write { db in
+            var added = 0
+            for query in queries {
+                let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { continue }
+                try db.execute(sql: "INSERT OR IGNORE INTO saved_searches VALUES (?)", arguments: [value])
+                added += db.changesCount
+            }
+            return added
+        }
+    }
     func toggleSavedSearch(_ query: String) throws {
         try dbWriter.write { db in
             try db.execute(sql: "DELETE FROM saved_searches WHERE query = ?", arguments: [query])
