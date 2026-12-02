@@ -70,6 +70,42 @@ final class NativeContentTests: XCTestCase {
         XCTAssertEqual(AuthorRuns.rows(count: 4, runs: [run], columns: 3), [.works([0, 3]), .run(run)])
     }
 
+    /// A long list lets go of its first works only where every line after stays as it is.
+    func testALongListIsCutOnlyWhereTheLinesAfterStayAsTheyAre() {
+        let plain = [[String]?](repeating: nil, count: 10)
+        let rows = AuthorRuns.rows(count: 10, runs: [], columns: 3)
+        XCTAssertEqual(AuthorRuns.cut(rows: rows, artists: plain, columns: 3, groups: true, atLeast: 2), 3, "Cut at a row's start, never inside one")
+        // Works 1, 2 and 4 make a run that comes after the row [0, 3]: cutting at the run's first work would
+        // leave work 3 behind, and cutting at 3 would break the run, so the cut waits for the row after.
+        let artists: [[String]?] = [["X"], ["A"], ["A"], ["Y"], ["A"], ["Z"], ["W"], ["V"]]
+        let run = AuthorRuns.Run(artist: "A", members: [1, 2, 4])
+        let laid = AuthorRuns.rows(count: 8, runs: AuthorRuns.runs(artists: artists, columns: 2), columns: 2)
+        XCTAssertEqual(laid, [.works([0, 3]), .run(run), .works([5, 6]), .works([7])])
+        XCTAssertEqual(AuthorRuns.cut(rows: laid, artists: artists, columns: 2, groups: true, atLeast: 1), 5)
+        XCTAssertEqual(AuthorRuns.cut(rows: laid, artists: artists, columns: 2, groups: true, atLeast: 6), 7)
+    }
+
+    /// After a trim the list starts on the page of its first work, and Previous Page goes back to that page's start.
+    @MainActor func testATrimmedListStartsOnTheFirstWorksPage() async {
+        let loader = GalleryFeedLoader(source: PageRecordingSource())
+        await loader.load(GalleryQuery(), reset: true, site: "catalog.example").value
+        for _ in 0..<3 { await loader.load(GalleryQuery(), reset: false).value }
+        XCTAssertEqual(loader.ids.count, 96)
+        loader.trimLeading(48)
+        XCTAssertEqual(loader.ids.first, 48)
+        XCTAssertEqual(loader.firstPage, 3)
+        XCTAssertFalse(loader.startsMidPage)
+        XCTAssertEqual(loader.previousPage, 2)
+        loader.trimLeading(30)
+        XCTAssertEqual(loader.ids.first, 78)
+        XCTAssertEqual(loader.firstPage, 4, "Work 78 is on page 4")
+        XCTAssertTrue(loader.startsMidPage)
+        XCTAssertEqual(loader.previousPage, 4, "Previous Page reads page 4 from its start")
+        await loader.load(GalleryQuery(), reset: false).value
+        XCTAssertEqual(loader.ids.last, 119, "Scrolling on still reads the next page")
+        XCTAssertEqual(loader.lastLoadedPage, 5)
+    }
+
     @MainActor func testLanguageExceptionsDefaultOffAndPersistIntoLaunchQueries() throws {
         let name = "language-exceptions-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

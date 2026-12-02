@@ -122,6 +122,8 @@ enum ContentUITestSupport {
             }
         }
         if ProcessInfo.processInfo.arguments.contains("--show-categories") { env.showsMangaCategories = true }
+        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--feed-keeps-works"), ProcessInfo.processInfo.arguments.indices.contains(index + 1),
+           let kept = Int(ProcessInfo.processInfo.arguments[index + 1]) { GalleryFeedLoader.keptWorks = kept }
         if ProcessInfo.processInfo.arguments.contains("--safe-mode-test") { env.booruSafeMode = true }
         if ProcessInfo.processInfo.arguments.contains("--browser-fallback-test") { env.useEmbeddedBrowser = true }
         if libraryJumpTest {
@@ -262,7 +264,11 @@ actor FixtureContentSource: ContentProviding {
         }
         if ProcessInfo.processInfo.arguments.contains("--native-content-long-feed") {
             let type = query.text.split(separator: " ").first { $0.hasPrefix("type:") }.map { String($0.dropFirst(5)) }
-            let ids = (0..<120).map { Int64(900000001 + $0) }.filter { type == nil || Self.categories[Int($0 % 5)] == type }
+            // A later page that arrives after the scroll has come to rest, so a test sees the list change under a still screen.
+            if offset > 0, ProcessInfo.processInfo.arguments.contains("--slow-feed-pages") { try await Task.sleep(for: .seconds(2)) }
+            // An endless list stands for a catalog of tens of thousands of works.
+            let length = ProcessInfo.processInfo.arguments.contains("--endless-feed") ? 100_000 : 120
+            let ids = (0..<length).map { Int64(900000001 + $0) }.filter { type == nil || Self.categories[Int($0 % 5)] == type }
             let end = min(ids.count, offset + count)
             return GalleryBatch(ids: Array(ids[min(offset, end)..<end]), hasMore: end < ids.count, total: ids.count)
         }
