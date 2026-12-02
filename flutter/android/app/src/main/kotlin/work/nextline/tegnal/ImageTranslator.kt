@@ -40,6 +40,7 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -207,7 +208,7 @@ object ImageTranslator {
                 }
                 append("The input comes from comic OCR. Translate understandable dialogue, thoughts, captions, and short spoken reactions. ")
                 append("For sound effects, onomatopoeia and meaningless OCR noise write only SKIP. Translate uncertain dialogue. ")
-                append("Never add stage directions, expressions or notes in brackets, such as [[wink]]. ")
+                append("Keep the original's brackets and symbols, and translate the text inside them too. ")
                 append("Return only a JSON object with balloons: [{id, text}], one result per numeric ID, ")
                 append("and terms: [{source, translation}], up to five names or forms of address copied exactly from both versions.\n")
                 if (terms.isNotEmpty()) append("Established terms: ${JSONArray(terms.take(24))}\n")
@@ -293,14 +294,20 @@ object ImageTranslator {
                 TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(targetLanguage).build(),
             )
             try {
-                Tasks.await(translator.downloadModelIfNeeded(DownloadConditions.Builder().build()))
+                // A download that stalls fails after two minutes instead of holding every later page.
+                Tasks.await(translator.downloadModelIfNeeded(DownloadConditions.Builder().build()), 120, TimeUnit.SECONDS)
             } catch (error: Exception) {
                 translators.remove(pair)
                 translator.close()
                 throw TranslationFailure("download", error.message ?: "The translation model could not be downloaded.")
             }
             translators[pair] = translator
-            for (block in group) translated[block] = Tasks.await(translator.translate(block.text))
+            for (block in group) {
+                // Brackets and symbols at the line's ends stay as drawn; the words between them are translated.
+                val prepared = TranslationText.prepare(block.text, source)
+                translated[block] = if (prepared.core.isEmpty()) block.text
+                else TranslationText.finish(prepared, Tasks.await(translator.translate(prepared.core), 30, TimeUnit.SECONDS))
+            }
         }
         return mapOf(
             "regions" to foreign.map { block ->
@@ -482,10 +489,11 @@ object ImageTranslator {
             }
         }
         val japanese = read(image, JapaneseTextRecognizerOptions.Builder().build())
-        val korean = read(image, KoreanTextRecognizerOptions.Builder().build())
-        val koreanBlocks = korean.textBlocks.filter { block -> block.boundingBox != null && block.text.any(::isHangul) }
+        // Korean and Chinese help but are not needed: a device missing one still reads the page.
+        val korean = runCatching { read(image, KoreanTextRecognizerOptions.Builder().build()) }.getOrNull()
+        val koreanBlocks = korean?.textBlocks.orEmpty().filter { block -> block.boundingBox != null && block.text.any(::isHangul) }
         val chinese = japanese.text.none(::isKana) && japanese.text.any(::isHan) && koreanBlocks.isEmpty()
-        val others = (if (chinese) read(image, ChineseTextRecognizerOptions.Builder().build()) else japanese).textBlocks
+        val others = (if (chinese) runCatching { read(image, ChineseTextRecognizerOptions.Builder().build()) }.getOrDefault(japanese) else japanese).textBlocks
             .filter { block -> block.boundingBox != null && block.text.isNotBlank() && koreanBlocks.none { PageText.overlaps(box(it.boundingBox!!), box(block.boundingBox!!)) } }
         return (koreanBlocks + others).flatMap { block ->
             val language = language(block.text, chinese)
@@ -511,8 +519,10 @@ object ImageTranslator {
     private fun read(image: InputImage, options: TextRecognizerOptionsInterface): Text {
         val key = options.javaClass.name
         val recognizer = recognizers.getOrPut(key) { TextRecognition.getClient(options) }
+        // Retried loads ask Play services again after a minute and a half.
+        installWaits[key]?.let { if (System.currentTimeMillis() - it > 90_000) installWaits.remove(key) }
         try {
-            return whenInstalled(recognizer) { Tasks.await(recognizer.process(image)) }
+            return whenInstalled(recognizer, key) { Tasks.await(recognizer.process(image), 60, TimeUnit.SECONDS) }
         } catch (error: TranslationFailure) {
             throw error
         } catch (error: Exception) {
@@ -522,19 +532,23 @@ object ImageTranslator {
         }
     }
 
+    /** When each missing model was first waited for, so every tile and page shares one wait. */
+    private val installWaits = HashMap<String, Long>()
+
     /**
      * Recognition models arrive through Google Play services. The manifest asks for them at install,
-     * and a model still missing is requested here and waited for, up to a minute and a half.
+     * and a model still missing is requested here and waited for, up to 45 seconds in all: once that
+     * wait has passed, later reads fail at once instead of waiting again on each tile and page.
      */
-    private fun <T> whenInstalled(api: OptionalModuleApi, work: () -> T): T {
-        val deadline = System.currentTimeMillis() + 90_000
+    private fun <T> whenInstalled(api: OptionalModuleApi, key: String, work: () -> T): T {
         var requested = false
         while (true) {
             try {
-                return work()
+                return work().also { installWaits.remove(key) }
             } catch (error: Exception) {
                 val missing = (error.cause as? MlKitException ?: error as? MlKitException)?.errorCode == MlKitException.UNAVAILABLE
-                if (!missing || System.currentTimeMillis() > deadline) throw error
+                val since = installWaits.getOrPut(key) { System.currentTimeMillis() }
+                if (!missing || System.currentTimeMillis() - since > 45_000) throw error
                 if (!requested) {
                     requested = true
                     context?.let { ModuleInstall.getClient(it).installModules(ModuleInstallRequest.newBuilder().addApi(api).build()) }
@@ -553,7 +567,7 @@ object ImageTranslator {
         }
         val identifier = LanguageIdentification.getClient()
         val identified = try {
-            whenInstalled(identifier) { Tasks.await(identifier.identifyLanguage(text)) }
+            whenInstalled(identifier, "langid") { Tasks.await(identifier.identifyLanguage(text), 15, TimeUnit.SECONDS) }
         } catch (_: Exception) {
             "und"
         } finally {

@@ -29,7 +29,7 @@ abstract final class ReaderPreferences {
   static bool get continuousTranslation => (defaults.boolean(continuousTranslationKey) ?? true) && AITranslationModel.usable;
 
   /// Turned on before, on a device that turns out not to have the model.
-  static bool get wantsUnavailableAI => defaults.boolean(continuousTranslationKey) == true && !AITranslationModel.usable;
+  static bool get wantsUnavailableAI => defaults.boolean(continuousTranslationKey) == true && AITranslationModel.checked && !AITranslationModel.usable;
 
   /// On by default: a work with a version in the preferred language shows a banner in the viewer.
   static const versionBannerKey = 'reader.versionBanner';
