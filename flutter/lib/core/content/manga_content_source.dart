@@ -358,7 +358,10 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
   Future<GalleryBatch> _list(GalleryQuery query, {required int offset, required int count}) async {
     if (!RegExp(r'^[a-z]{2,24}$').hasMatch(query.language) || offset < 0 || offset >= 10000000 || count < 1 || count > 100) throw ContentError.invalidQuery;
     final site = _prepareSite();
-    switch (await _resolve(site)) {
+    final backend = await _resolve(site);
+    // Default and excluded tags are kept for every website; this one gets them in its own words.
+    query = query.adaptedTo(backend);
+    switch (backend) {
       case MangaBackend.document:
         return documents.list(query, offset: offset, count: count, site: site);
       case MangaBackend.keyed:
@@ -514,15 +517,16 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       final List<int> ids;
       final colon = term.indexOf(':');
       if (colon >= 0) {
-        final field = term.substring(0, colon), value = term.substring(colon + 1);
-        if (!['artist', 'group', 'series', 'character', 'tag', 'type', 'female', 'male', 'language'].contains(field) || value.isEmpty) {
-          throw ContentError.invalidQuery;
-        }
+        final value = term.substring(colon + 1);
+        if (value.isEmpty) throw ContentError.invalidQuery;
+        // `list` already put the terms in this website's words.
+        final field = SiteTerms.field(term.substring(0, colon), MangaBackend.indexed);
+        if (field == null) throw ContentError.invalidQuery;
         final String path;
         if (field == 'language') {
           path = 'index-${_segment(value)}.nozomi';
         } else if (field == 'female' || field == 'male') {
-          path = 'tag/${_segment(term)}-all.nozomi';
+          path = 'tag/${_segment('$field:$value')}-all.nozomi';
         } else {
           path = '$field/${_segment(value)}-all.nozomi';
         }
