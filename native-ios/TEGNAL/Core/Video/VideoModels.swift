@@ -23,6 +23,8 @@ struct VideoPerson: Codable, Hashable, Identifiable, Sendable {
 enum VideoEngine: String, Codable, CaseIterable, Identifiable, Sendable {
     case tube
     var id: String { rawValue }
+    /// The short name the connection sheet's type list uses.
+    var shortTitle: String { "Tube" }
 
     /// The kind of video website a home page belongs to, by its structure.
     static func recognizing(_ html: String) -> VideoEngine? {

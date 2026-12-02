@@ -32,13 +32,9 @@ import '../core/support/preferences.dart';
 import '../core/taste/taste_models.dart';
 import '../presentation/booru/booru_common.dart';
 import '../presentation/browser/in_app_manga_browser_view.dart';
-import '../presentation/challenge/challenge_library_view.dart';
-import '../presentation/design/symbols.dart';
-import '../presentation/design/system_colors.dart';
 import '../presentation/imports/import_views.dart';
 import '../presentation/settings/drive_invitation.dart';
 import '../presentation/settings/drive_suggestion.dart';
-import '../presentation/settings/settings_rows.dart';
 import '../presentation/taste/taste_context.dart';
 import '../presentation/taste/taste_dashboard.dart';
 import '../presentation/taste/taste_settings_view.dart';
@@ -563,21 +559,10 @@ class _RootState extends State<_Root> {
           builder: (_) => LibraryManagementView(
             library: _management,
             booru: true,
-            extraSections: [
-              ImageImportSection(
-                booru: _booru,
-                leading: (context) => [
-                  SettingsLinkRow(
-                    title: L10n.text('Challenge Backup and Import'),
-                    symbol: (_) => DiceSymbol(color: SystemColors.purple.resolveFrom(context)),
-                    onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ChallengeBackupView(booru: services.booru))),
-                  ),
-                ],
-              ),
-            ],
           ),
         ),
       ),
+      maintenanceLinks: (context) => LibraryMaintenanceLinks(library: _management, booru: true),
       resetSettings: () {
         final wasSafe = _booru.safeMode;
         ModeSettingsReset.reset(booru: true, content: services.content, preferences: services.preferences);
@@ -633,12 +618,10 @@ class _RootState extends State<_Root> {
     openImportData: (context) => showImportData(context, _imports),
     openLibraryManagement: (context) => Navigator.of(context).push(
       CupertinoPageRoute<void>(
-        builder: (_) => LibraryManagementView(
-          library: _management,
-          extraSections: [ComicsImportSection(imports: _imports)],
-        ),
+        builder: (_) => LibraryManagementView(library: _management),
       ),
     ),
+    maintenanceLinks: (context) => LibraryMaintenanceLinks(library: _management),
     openTasteSettings: (context) => _openTasteSettings(context, TasteMode.comics),
     safeMode: (context) => SafeModeSection(booru: _booru),
     openAddons: (context) => Navigator.of(context).push(

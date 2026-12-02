@@ -80,7 +80,20 @@ final class ScopedPreferences: @unchecked Sendable {
 
 public enum MangaUrls {
     static var preferences: ScopedPreferences { .shared }
-    enum Backend: String { case indexed, document, keyed }
+    enum Backend: String, CaseIterable, Sendable {
+        case indexed, document, keyed, paged
+        /// Catalogs whose accounts keep favorites the app can read and change.
+        var keepsFavorites: Bool { self != .indexed }
+        /// The short name the connection sheet shows for this kind of website.
+        var title: String {
+            switch self {
+            case .indexed: return "Indexed"
+            case .keyed: return "Keyed"
+            case .document: return "Document"
+            case .paged: return "Paged"
+            }
+        }
+    }
     static var backend: Backend {
         guard preferences.string(forKey: "manga.resolved_backend_site") == home else { return .indexed }
         return Backend(rawValue: preferences.string(forKey: "manga.resolved_protocol") ?? "") ?? .indexed
@@ -112,6 +125,7 @@ public enum MangaUrls {
         guard !home.isEmpty else { return "" }
         switch backend {
         case .document: return "\(home)r/\(galleryId)"
+        case .paged: return "\(home)reader/\(galleryId)"
         case .keyed: return keyedGalleryURL(galleryId)
         case .indexed: return "\(home)galleries/\(galleryId).html"
         }
@@ -121,6 +135,7 @@ public enum MangaUrls {
         guard !home.isEmpty else { return "" }
         switch backend {
         case .document: return "\(home)r/\(galleryId)#\(max(1, page))"
+        case .paged: return "\(home)reader/\(galleryId)#\(max(1, page))"
         case .keyed: return keyedGalleryURL(galleryId)
         case .indexed: return "\(home)reader/\(galleryId).html#\(max(1, page))"
         }
@@ -142,6 +157,9 @@ public enum MangaUrls {
             var url = URLComponents(string: home)!
             url.queryItems = [URLQueryItem(name: "f_search", value: KeyedCatalogSource.remoteTerm("artist:" + trimmed.replacingOccurrences(of: " ", with: "_")))]
             return url.url?.absoluteString ?? ""
+        }
+        if backend == .paged {
+            return "\(home)search/artist:" + (trimmed.replacingOccurrences(of: "_", with: " ").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")
         }
         if backend == .document {
             var url = URLComponents(string: home)!
@@ -308,6 +326,110 @@ public enum MangaUrls {
         if let login = value("login_url") { preferences.set(login.absoluteString, forKey: "manga.resolved_login") }
     }
 
+    /// A front page that is only a shell for a script bundle served from the website's own
+    /// `/static/js/`, with its interface on a host of the same domain.
+    static func isPagedShell(_ text: String) -> Bool {
+        text.range(of: #"<script\b[^>]*\bsrc\s*=\s*["']/static/js/main\.[0-9a-f]+\.chunk\.js["']"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// What the connection sheet can tell from the front page alone: a bundle shell that warms up a
+    /// connection to an interface host under the website's own domain.
+    static func isPagedPage(_ text: String) -> Bool {
+        guard isPagedShell(text) else { return false }
+        return text.range(of: #"<link\b[^>]*rel\s*=\s*["']preconnect["'][^>]*href\s*=\s*["']https://[a-z0-9-]+\."#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The bundle files a shell page loads or may load later, on its own host: the scripts it names,
+    /// then the parts its loader names by number and digest.
+    static func pagedBundles(in text: String, home: URL) -> [URL] {
+        var urls: [URL] = []
+        func add(_ path: String) {
+            guard let url = URL(string: path, relativeTo: home)?.absoluteURL, url.host?.lowercased() == home.host?.lowercased(),
+                  url.path.hasPrefix("/static/js/"), url.path.hasSuffix(".chunk.js"), !urls.contains(url) else { return }
+            urls.append(url)
+        }
+        let scripts = (try? NSRegularExpression(pattern: #"<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']"#, options: .caseInsensitive))?
+            .matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } } ?? []
+        // The main part names the interface; it goes first.
+        for path in scripts.sorted(by: { $0.contains("/main.") && !$1.contains("/main.") }) { add(path) }
+        if let map = text.range(of: #""static/js/"\+\(\{[^}]*\}\[e\]\|\|e\)\+"\."\+\{([^}]+)\}\[e\]\+"\.chunk\.js""#, options: .regularExpression) {
+            let entries = String(text[map])
+            let pairs = (try? NSRegularExpression(pattern: #"(\d+):"([0-9a-f]{6,20})""#))?.matches(in: entries, range: NSRange(entries.startIndex..., in: entries)) ?? []
+            for pair in pairs {
+                guard let number = Range(pair.range(at: 1), in: entries), let digest = Range(pair.range(at: 2), in: entries) else { continue }
+                add("/static/js/\(entries[number]).\(entries[digest]).chunk.js")
+            }
+        }
+        return Array(urls.prefix(40))
+    }
+
+    /// Bare `https://host` addresses a bundle declares as string values.
+    static func pagedOrigins(in text: String) -> [String] {
+        let matches = (try? NSRegularExpression(pattern: #"["'](https://[a-z0-9-]+(?:\.[a-z0-9-]+)+)["']"#))?
+            .matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+        var seen = Set<String>()
+        return matches.compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]).lowercased() } }.filter { seen.insert($0).inserted }
+    }
+
+    /// The path a bundle asks a work's pages from, ending where the number goes (`/x/list?id=`).
+    static func pagedPagesPath(in text: String) -> String? {
+        guard let range = text.range(of: #""/[a-z0-9_-]+/list\?id=""#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        return String(text[range].dropFirst().dropLast())
+    }
+
+    /// Reads the bundle of a shell page for its interface, never running it: the interface host is
+    /// the one on the website's domain that lists works by page; the pages endpoint is the bundle's
+    /// path on a host of the same domain that answers it with images; covers come from the bundle's
+    /// address on the images' own domain.
+    static func discoverPagedBackend(from body: String, site: String, transport: ContentTransport) async -> Bool {
+        guard home == site, isPagedShell(body), let homepage = URL(string: site), let host = homepage.host?.lowercased() else { return false }
+        let domain = SiteAccount.registrableDomain(host)
+        var origins: [String] = [], pagesPath: String?
+        for url in pagedBundles(in: body, home: homepage) {
+            guard home == site, !Task.isCancelled else { return false }
+            guard let (data, _) = try? await transport.get(url, limit: 8_000_000, timeout: 12) else { continue }
+            let text = String(decoding: data, as: UTF8.self)
+            for origin in pagedOrigins(in: text) where !origins.contains(origin) { origins.append(origin) }
+            pagesPath = pagesPath ?? pagedPagesPath(in: text)
+            if pagesPath != nil, !origins.isEmpty { break }
+        }
+        guard let pagesPath else { return false }
+        let own = origins.filter { URL(string: $0)?.host.map { SiteAccount.registrableDomain($0) == domain } == true }
+        var interface: String?, firstID: Int64?
+        for origin in own {
+            guard let url = URL(string: origin + "/list/1"), let (data, _) = try? await transport.get(url, limit: 2_000_000, timeout: 10),
+                  let (rows, _) = try? PagedCatalogSource.parseList(data),
+                  let id = rows.lazy.compactMap({ ($0["id"] as? NSNumber)?.int64Value }).first(where: { $0 > 0 }) else { continue }
+            interface = origin; firstID = id
+            break
+        }
+        guard let interface, let firstID else { return false }
+        var pagesPrefix: String?, imageDomain: String?
+        for origin in own {
+            guard let url = URL(string: origin + pagesPath + String(firstID)),
+                  let (data, _) = try? await transport.get(url, limit: 4_000_000, timeout: 10),
+                  let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+                  let image = rows.first?["url"] as? String, let imageHost = URL(string: image)?.host?.lowercased() else { continue }
+            pagesPrefix = origin + pagesPath; imageDomain = SiteAccount.registrableDomain(imageHost)
+            break
+        }
+        guard let pagesPrefix, let imageDomain, home == site,
+              let interfaceHost = URL(string: interface)?.host, let pagesHost = URL(string: pagesPrefix)?.host else { return false }
+        let cover = origins.first { URL(string: $0)?.host.map { SiteAccount.registrableDomain($0) == imageDomain } == true }
+        let defaults = preferences
+        if defaults.string(forKey: "manga.resolved_backend_site") != site {
+            for key in ["manga.resolved_media_hosts", "manga.resolved_preview_base", "manga.resolved_api", "manga.resolved_login"] { defaults.removeObject(forKey: key) }
+        }
+        defaults.set(interfaceHost, forKey: "manga.resolved_data_host")
+        defaults.set(pagesHost, forKey: "manga.resolved_cdn_host")
+        defaults.set(pagesPrefix, forKey: "manga.resolved_api")
+        if let cover { defaults.set(cover, forKey: "manga.resolved_preview_base") } else { defaults.removeObject(forKey: "manga.resolved_preview_base") }
+        defaults.set([imageDomain], forKey: "manga.resolved_media_hosts")
+        defaults.set(Backend.paged.rawValue, forKey: "manga.resolved_protocol")
+        defaults.set(site, forKey: "manga.resolved_backend_site")
+        return true
+    }
+
     static var keyedAPI: URL? {
         guard hasResolvedBackend, backend == .keyed else { return nil }
         if let saved = preferences.string(forKey: "manga.resolved_api"), let url = URL(string: saved) { return url }
@@ -331,6 +453,8 @@ public enum MangaUrls {
         if let page = accountSignInPage { return page }
         // A catalog of this kind keeps accounts even where works open without one.
         if backend == .document, hasResolvedBackend { return URL(string: home + "account/login") }
+        // Its pages open the sign-in window from the account button; its bookmark page shows it.
+        if backend == .paged, hasResolvedBackend { return URL(string: home + "bookmark") }
         if backend == .keyed, hasResolvedBackend, let saved = preferences.string(forKey: "manga.resolved_login"), let url = URL(string: saved) { return url }
         if let host = accountHost { return URL(string: "https://\(host)/index.php?act=Login&CODE=00") }
         return backend == .keyed && hasResolvedBackend ? URL(string: home + "favorites.php") : nil
@@ -373,7 +497,11 @@ public enum MangaUrls {
 
     /// A catalog whose account signs in on its own pages, not with forum cookies, whether or not
     /// its works need one.
-    static var usesSiteSession: Bool { hasResolvedBackend && backend == .document }
+    static var usesSiteSession: Bool { hasResolvedBackend && (backend == .document || backend == .paged) }
+
+    /// The cookie whose arrival means the account signed in, where the site names one: a paged
+    /// catalog signs in inside a window on any of its pages and keeps only a token.
+    static var sessionCookie: String? { hasResolvedBackend && backend == .paged ? PagedCatalogSource.tokenCookie : nil }
 
     static func markRequiresSignIn(site: String, accountHost: String?) {
         guard home == site else { return }
@@ -389,10 +517,10 @@ public enum MangaUrls {
 
     static func registerMedia(_ urls: [URL], site: String) {
         guard site == home else { return }
-        let keyed = backend == .keyed
+        // Keyed and paged catalogs spread images across many hosts under one domain.
+        let keyed = backend == .keyed || backend == .paged
         var hosts = Set(preferences.stringArray(forKey: "manga.resolved_media_hosts") ?? [])
-        // Keyed catalogs spread images across many volunteer hosts under one domain.
-        let incoming = urls.filter { keyed ? KeyedCatalogSource.safeMediaURL($0) : DocumentCatalogSource.safeMediaURL($0) }
+        let incoming = urls.filter { backend == .keyed ? KeyedCatalogSource.safeMediaURL($0) : DocumentCatalogSource.safeMediaURL($0) }
             .compactMap { $0.host?.lowercased() }.map { keyed ? SiteAccount.registrableDomain($0) : $0 }
         guard !hosts.isSuperset(of: incoming) else { return }
         hosts.formUnion(incoming)
@@ -402,7 +530,7 @@ public enum MangaUrls {
     static func allowsMedia(_ host: String) -> Bool {
         guard hasResolvedBackend, backend != .indexed else { return false }
         let hosts = preferences.stringArray(forKey: "manga.resolved_media_hosts") ?? []
-        if backend == .keyed { return hosts.contains { host == $0 || host.hasSuffix("." + $0) } }
+        if backend == .keyed || backend == .paged { return hosts.contains { host == $0 || host.hasSuffix("." + $0) } }
         return hosts.contains(host)
     }
 
@@ -415,6 +543,9 @@ public enum MangaUrls {
         guard let homepage = URL(string: site), !site.isEmpty else { return false }
         let host = homepage.host?.lowercased() ?? ""
         let access = SiteAccount.siteCookie(SiteAccount.accessCookie, host: host)
+        // A kind picked when connecting is the only one looked for.
+        let expected = ComicSites.expectedKind(forSite: host)
+        func looks(for kind: Backend) -> Bool { expected == nil || expected == kind }
         var scripts: [URL] = []
         do {
             let data: Data, response: HTTPURLResponse
@@ -430,15 +561,16 @@ public enum MangaUrls {
             }
             guard home == site, !Task.isCancelled else { return false }
             let body = String(decoding: data, as: UTF8.self)
-            if extractBackend(from: body, site: site) { return true }
-            if extractDocumentBackend(from: body, site: site) {
+            if looks(for: .indexed), extractBackend(from: body, site: site) { return true }
+            if looks(for: .document), extractDocumentBackend(from: body, site: site) {
                 // Its works open only for a signed-in visitor; lists stay open to everyone.
                 if KeyedCatalogSource.asksForSignIn(body), let page = response.url, page.host?.lowercased() == homepage.host?.lowercased() {
                     markUsesAccount(site: site, signInPage: page)
                 }
                 return true
             }
-            if extractKeyedBackend(from: body, site: site) {
+            if looks(for: .paged), await discoverPagedBackend(from: body, site: site, transport: transport) { return true }
+            if looks(for: .keyed), extractKeyedBackend(from: body, site: site) {
                 if let link = KeyedCatalogSource.links(in: body).first,
                    let page = URL(string: "\(site)g/\(link.id)/\(link.key)/"),
                    let (detail, _) = try? await transport.get(page, limit: 2_000_000, timeout: 8) {
@@ -475,6 +607,7 @@ public enum MangaUrls {
                 if scripts.count == 3 { break }
             }
         } catch { }
+        guard looks(for: .indexed) else { return false }
         let common = homepage.appendingPathComponent("common.js")
         if !scripts.contains(common) { scripts.append(common) }
         for url in scripts {
@@ -585,6 +718,29 @@ enum ComicSites {
             for (key, value) in saved where snapshotKeys.contains(key) { preferences.set(value, forKey: key) }
         }
         preferences.set(snapshots, forKey: snapshotsKey)
+    }
+
+    private static let expectedKindsKey = "manga.expectedKinds"
+
+    /// The kind of website the person picked when connecting it, if they did. Only that kind is
+    /// looked for there.
+    static func expectedKind(forSite site: String) -> MangaUrls.Backend? {
+        (preferences.dictionary(forKey: expectedKindsKey)?[site] as? String).flatMap(MangaUrls.Backend.init)
+    }
+
+    /// Keeps the picked kind, and forgets what was learned about the site when it was of another kind.
+    static func setExpectedKind(_ kind: MangaUrls.Backend?, forSite site: String) {
+        guard !site.isEmpty else { return }
+        ScopedPreferences.lock.lock(); defer { ScopedPreferences.lock.unlock() }
+        var kinds = preferences.dictionary(forKey: expectedKindsKey) ?? [:]
+        kinds[site] = kind?.rawValue
+        preferences.set(kinds, forKey: expectedKindsKey)
+        guard let kind else { return }
+        var snapshots = preferences.dictionary(forKey: snapshotsKey) ?? [:]
+        if let saved = snapshots[site] as? [String: Any], let learned = saved["manga.resolved_protocol"] as? String, learned != kind.rawValue {
+            snapshots.removeValue(forKey: site)
+            preferences.set(snapshots, forKey: snapshotsKey)
+        }
     }
 
     /// How a site's works are reached, once learned.

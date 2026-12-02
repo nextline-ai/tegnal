@@ -38,7 +38,7 @@ sealed class ServerType {
   /// A comics page, an image engine or a video engine, by what the page is made of; null when it is
   /// none the app knows. Nothing is assumed to be comics: the mode is then chosen by hand.
   static ServerType? recognizing(String html) {
-    if (MangaUrls.isDocumentPage(html) || MangaUrls.isIndexedPage(html) || MangaUrls.isKeyedPage(html)) return comics;
+    if (WebsiteDetection.comicsKind(html) != null) return comics;
     final engine = BooruEngine.recognizing(html);
     if (engine != null) return BooruServerType(engine);
     final video = VideoEngine.recognizing(html);
@@ -47,15 +47,31 @@ sealed class ServerType {
 
   /// Loads the home page once and recognizes it. The offline run reads the fixture pages.
   /// Throws when the website could not be reached; null when it answered with a page of no known kind.
-  static Future<ServerType?> detect(Uri url, {Duration wait = const Duration(seconds: 3)}) => WebsiteDetection.detect<ServerType>(
-    url,
-    load: ContentPreferences.isIsolated ? FixtureWebsites.html : (url) => PerfTrace.span('website inspect', () => inspectWebsite(url), detail: url.host),
-    recognizing: recognizing,
-    knownAs: (kind) => kind == 'comics' ? comics : const VideoServerType(VideoEngine.tube),
-    probe: (html) => VideoEngine.recognizing(html) == null ? null : const VideoServerType(VideoEngine.tube),
-    // The offline run answers at once.
-    wait: ContentPreferences.isIsolated ? Duration.zero : wait,
-  );
+  static Future<ServerType?> detect(Uri url, {Duration wait = const Duration(seconds: 3)}) async => (await detectKind(url, wait: wait))?.type;
+
+  /// The website's mode and, for a comics website, its kind when the page shows it.
+  static Future<({ServerType type, MangaBackend? kind})?> detectKind(Uri url, {Duration wait = const Duration(seconds: 3)}) =>
+      WebsiteDetection.detect<({ServerType type, MangaBackend? kind})>(
+        url,
+        load: ContentPreferences.isIsolated ? FixtureWebsites.html : (url) => PerfTrace.span('website inspect', () => inspectWebsite(url), detail: url.host),
+        recognizing: (html) => switch (recognizing(html)) {
+          final type? => (type: type, kind: WebsiteDetection.comicsKind(html)),
+          null => null,
+        },
+        knownAs: (kind) => kind == 'comics'
+            ? (type: comics, kind: WebsiteDetection.knownComicsKind(url.host))
+            : (type: const VideoServerType(VideoEngine.tube), kind: null),
+        probe: (html) => VideoEngine.recognizing(html) == null ? null : (type: const VideoServerType(VideoEngine.tube), kind: null),
+        // The offline run answers at once.
+        wait: ContentPreferences.isIsolated ? Duration.zero : wait,
+      );
+
+  /// The mode this type of website opens in.
+  AppMode get mode => switch (this) {
+    ComicsServer() => AppMode.manga,
+    BooruServerType() => AppMode.booru,
+    VideoServerType() => AppMode.video,
+  };
 
   /// A plain, bounded GET of a website's home page.
   static Future<String> inspectWebsite(Uri url, {int limit = 2 * 1024 * 1024}) async {
@@ -337,12 +353,17 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
 
   /// Where the server's images land when no folder is chosen.
   String? _saveFolder;
-  late ServerType? _choice = widget.server == null ? null : BooruServerType(widget.server!.engine);
-  late bool _automatic = widget.server == null;
+  /// The mode and type picked by hand; null follows what the address was recognized as.
+  late AppMode? _modeChoice = widget.server == null ? null : AppMode.booru;
+  late ServerType? _serverTypeChoice = widget.server == null ? null : BooruServerType(widget.server!.engine);
+
+  /// A comics website's kind picked by hand; null leaves it to the app to find out.
+  MangaBackend? _kindChoice;
   late bool _showOptions = widget.server != null;
   bool get _allowsComics => widget.server == null;
   _DetectionPhase _phase = _DetectionPhase.idle;
   ServerType? _detected;
+  MangaBackend? _detectedKind;
   String? _detectedFor;
   String? _error;
   Timer? _debounce;
@@ -356,7 +377,40 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
     }
   }
 
-  ServerType? get _effective => _automatic ? (_detectedFor == _addressURL?.toString() ? _detected : null) : _choice;
+  bool get _detectionIsCurrent => _detectedFor != null && _detectedFor == _addressURL?.toString();
+  ServerType? get _detectedServerType => _detectionIsCurrent ? _detected : null;
+  MangaBackend? get _detectedComicsKind => _detectionIsCurrent ? _detectedKind : null;
+
+  AppMode? get _effectiveMode => _modeChoice ?? _detectedServerType?.mode;
+
+  /// The type within the mode: picked, else recognized, else the mode's only one.
+  ServerType? get _effective {
+    switch (_effectiveMode) {
+      case AppMode.manga:
+        return ServerType.comics;
+      case AppMode.booru:
+        if (_serverTypeChoice case final BooruServerType choice) return choice;
+        if (_detectedServerType case final BooruServerType detected) return detected;
+        return null;
+      case AppMode.video:
+        if (_serverTypeChoice case final VideoServerType choice) return choice;
+        if (_detectedServerType case final VideoServerType detected) return detected;
+        return VideoEngine.values.length == 1 ? VideoServerType(VideoEngine.values.first) : null;
+      case null:
+        return null;
+    }
+  }
+
+  static String _modeTitle(AppMode mode) => switch (mode) {
+    AppMode.manga => L10n.text('Comics'),
+    AppMode.booru => L10n.text('Images'),
+    AppMode.video => L10n.text('Videos'),
+  };
+
+  String get _automaticKindTitle {
+    final kind = _detectedComicsKind;
+    return kind == null ? L10n.text('Automatic') : '${L10n.text('Automatic')} · ${kind.title}';
+  }
 
   @override
   void initState() {
@@ -411,24 +465,31 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
     setState(() {
       _phase = _DetectionPhase.idle;
       _detected = null;
+      _detectedKind = null;
       _detectedFor = null;
+      // A new address is looked at afresh: its mode and type follow what it is recognized as.
+      _modeChoice = null;
+      _serverTypeChoice = null;
+      _kindChoice = null;
     });
     if (url == null) return;
     setState(() => _phase = _DetectionPhase.checking);
     _debounce = Timer(const Duration(milliseconds: 400), () async {
       try {
-        final type = await ServerType.detect(url);
+        final found = await ServerType.detectKind(url);
         if (!mounted || generation != _generation) return;
         setState(() {
-          _detected = type;
+          _detected = found?.type;
+          _detectedKind = found?.kind;
           _detectedFor = url.toString();
-          _phase = type == null ? _DetectionPhase.unknown : _DetectionPhase.recognized;
+          _phase = found == null ? _DetectionPhase.unknown : _DetectionPhase.recognized;
         });
       } on Object {
         // Not "unknown": the website never answered. Its mode can still be chosen by hand.
         if (mounted && generation == _generation) {
           setState(() {
             _detected = null;
+            _detectedKind = null;
             _detectedFor = url.toString();
             _phase = _DetectionPhase.failed;
           });
@@ -440,6 +501,8 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
   void _save() {
     switch (_effective) {
       case ComicsServer():
+        // A kind picked by hand is the only one the app looks for on this website.
+        ComicSites.setExpectedKind(_kindChoice, site: ContentEnvironment.normalizedComicsAddress(_address.text));
         if (widget.content.verifySite(_address.text)) {
           Navigator.of(context).pop();
           widget.state.mode = AppMode.manga;
@@ -501,27 +564,78 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
     if (picked != null) setState(() => _saveFolder = picked);
   }
 
-  Future<void> _pickMode() async {
-    final options = <(ServerType?, String)>[
-      (null, L10n.text('Automatic')),
-      if (_allowsComics) (ServerType.comics, L10n.text('Comics Mode')),
-      for (final engine in BooruEngine.values) (BooruServerType(engine), '${L10n.text('Image Mode')} · ${engine.title}'),
-      if (_allowsComics)
-        for (final engine in VideoEngine.values) (VideoServerType(engine), L10n.text('Video Mode')),
-    ];
-    final picked = await showCupertinoModalPopup<(ServerType?, String)>(
+  /// A list of choices as an action sheet; null when dismissed.
+  Future<(T,)?> _pick<T>(String title, List<(T, String)> options) =>
+      showCupertinoModalPopup<(T,)>(
       context: context,
       builder: (context) => CupertinoActionSheet(
-        title: Text(L10n.text('Mode')),
-        actions: [for (final option in options) CupertinoActionSheetAction(onPressed: () => Navigator.pop(context, option), child: Text(option.$2))],
+        title: Text(title),
+        actions: [for (final option in options) CupertinoActionSheetAction(onPressed: () => Navigator.pop(context, (option.$1,)), child: Text(option.$2))],
         cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(context), child: Text(L10n.text('Cancel'))),
       ),
     );
-    if (picked == null) return;
+
+  Future<void> _pickMode() async {
+    final modes = _allowsComics ? AppMode.values : const [AppMode.booru];
+    final picked = (await _pick<AppMode>(L10n.text('Mode'), [for (final mode in modes) (mode, _modeTitle(mode))]))?.$1;
+    if (picked == null || picked == _effectiveMode) return;
     setState(() {
-      _automatic = picked.$1 == null;
-      _choice = picked.$1;
+      _modeChoice = picked;
+      _serverTypeChoice = null;
+      _kindChoice = null;
     });
+  }
+
+  Future<void> _pickType() async {
+    switch (_effectiveMode) {
+      case AppMode.manga:
+        // Comics websites are told apart when connecting; Automatic names the kind already seen.
+        final picked = await _pick<MangaBackend?>(L10n.text('website.type'), [
+          (null, _automaticKindTitle),
+          for (final kind in MangaBackend.values) (kind, kind.title),
+        ]);
+        if (!mounted) return;
+        // Dismissing the sheet keeps the current pick; Automatic is a pick of its own.
+        if (picked case (final kind,)) setState(() => _kindChoice = kind);
+      case AppMode.booru:
+        final picked = (await _pick<ServerType>(L10n.text('website.type'), [
+          for (final engine in BooruEngine.values) (BooruServerType(engine), engine.shortTitle),
+        ]))?.$1;
+        if (picked != null && mounted) setState(() => _serverTypeChoice = picked);
+      case AppMode.video:
+        final picked = (await _pick<ServerType>(L10n.text('website.type'), [
+          for (final engine in VideoEngine.values) (VideoServerType(engine), engine.shortTitle),
+        ]))?.$1;
+        if (picked != null && mounted) setState(() => _serverTypeChoice = picked);
+      case null:
+        break;
+    }
+  }
+
+  String get _typeTitle => switch ((_effectiveMode, _effective)) {
+    (AppMode.manga, _) => _kindChoice?.title ?? _automaticKindTitle,
+    (_, BooruServerType(:final engine)) => engine.shortTitle,
+    (_, VideoServerType(:final engine)) => engine.shortTitle,
+    _ => L10n.text('Select'),
+  };
+
+  Widget _pickerRow({Key? key, required String title, required String value, required VoidCallback onTap}) {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return FormRow(
+      key: key,
+      onTap: onTap,
+      child: Row(
+        children: [
+          Text(title),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end, style: TegnalType.style(17, color: secondary)),
+          ),
+          const SizedBox(width: 4),
+          Icon(CupertinoIcons.chevron_up_chevron_down, size: 15, color: secondary),
+        ],
+      ),
+    );
   }
 
   Widget _field(TextEditingController controller, String placeholder, {bool secure = false}) => FormRow(
@@ -612,30 +726,21 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
                   FormSection(
                     header: Text(L10n.text('Connection')),
                     children: [
-                      FormRow(
+                      // The mode and its type follow what the address was recognized as until one is picked.
+                      _pickerRow(
+                        key: const ValueKey('website.mode'),
+                        title: L10n.text('Mode'),
+                        value: _effectiveMode == null ? L10n.text('Select') : _modeTitle(_effectiveMode!),
                         onTap: _pickMode,
-                        child: Row(
-                          children: [
-                            Expanded(child: Text(L10n.text('Mode'))),
-                            // The Automatic choice names what it found, so the section needs no row of its own for it.
-                            Text(
-                              _automatic
-                                  ? (effective == null
-                                        ? L10n.text('Automatic')
-                                        : '${L10n.text('Automatic')} · ${L10n.text(switch (effective) {
-                                            ComicsServer() => 'Comics Mode',
-                                            BooruServerType() => 'Image Mode',
-                                            VideoServerType() => 'Video Mode',
-                                          })}')
-                                  : _choice!.title,
-                              style: TegnalType.style(17, color: secondary),
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(CupertinoIcons.chevron_up_chevron_down, size: 15, color: secondary),
-                          ],
-                        ),
                       ),
-                      if (_automatic && _phase == _DetectionPhase.checking)
+                      if (_effectiveMode != null)
+                        _pickerRow(
+                          key: ValueKey(_effectiveMode == AppMode.booru ? 'booru.serverEngine' : 'website.type'),
+                          title: L10n.text('website.type'),
+                          value: _typeTitle,
+                          onTap: _pickType,
+                        ),
+                      if (_modeChoice == null && _phase == _DetectionPhase.checking)
                         FormRow(
                           child: Row(
                             children: [
@@ -645,7 +750,7 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
                             ],
                           ),
                         )
-                      else if (_automatic && _phase == _DetectionPhase.failed && _address.text.trim().isNotEmpty)
+                      else if (_modeChoice == null && _phase == _DetectionPhase.failed && _address.text.trim().isNotEmpty)
                         // Not "unknown": the website never answered.
                         FormRow(
                           key: const ValueKey('website.blocked'),
@@ -658,7 +763,7 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
                             ],
                           ),
                         )
-                      else if (_automatic && _phase == _DetectionPhase.unknown && _address.text.trim().isNotEmpty)
+                      else if (_modeChoice == null && _phase == _DetectionPhase.unknown && _address.text.trim().isNotEmpty)
                         FormRow(
                           key: const ValueKey('website.unrecognized'),
                           child: Row(
@@ -672,7 +777,7 @@ class _WebsiteConnectionEditorState extends State<WebsiteConnectionEditor> {
                         ),
                     ],
                   ),
-                  if (_automatic && _phase == _DetectionPhase.failed) ...[
+                  if (_modeChoice == null && _phase == _DetectionPhase.failed) ...[
                     const SizedBox(height: 26),
                     FormSection(
                       children: [

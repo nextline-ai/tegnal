@@ -3199,5 +3199,10 @@
  "network.cooldown.error": "웹사이트가 요청을 잠시 막고 있습니다.",
  "network.reset.title": "웹사이트 경로 초기화",
  "network.reset.footer": "웹사이트에서 이미지가 오지 않으면 '웹사이트 경로 초기화'를 눌러 보세요. 우회를 끄지 않고도 모든 웹사이트를 기본 경로로 되돌리고 일시 정지를 풉니다.",
- "network.reset.done": "웹사이트 경로를 초기화했습니다"
+ "network.reset.done": "웹사이트 경로를 초기화했습니다",
+ "website.type": "유형",
+ "Bookmarks": "북마크",
+ "Also saves %@ bookmarked searches.": "북마크한 검색 %@개도 저장된 검색에 추가합니다.",
+ "Add %@ Now": "%@ 바로 추가",
+ "Website Notice": "사이트 공지"
 }

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 IOS = ROOT / "native-ios"
 SCOPES = {
     "parser": ["GalleryIDParserTests"],
-    "catalog": ["DocumentCatalogTests"],
+    "catalog": ["DocumentCatalogTests", "PagedCatalogTests"],
     "backend": ["MangaBackendTests"],
     "content": ["NativeContentTests"],
     "reader": ["ReaderUXTests"],

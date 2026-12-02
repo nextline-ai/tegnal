@@ -18,6 +18,7 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
     private let transport: ContentTransport
     private let documents: DocumentCatalogSource
     private let keyed: KeyedCatalogSource
+    private let paged: PagedCatalogSource
     private var activeSite = ""
     private var routing: (CDNRouting, Date)?
     private var routingTask: Task<CDNRouting, Error>?
@@ -46,6 +47,7 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         self.transport = transport
         self.documents = DocumentCatalogSource(transport: transport)
         self.keyed = KeyedCatalogSource(transport: transport)
+        self.paged = PagedCatalogSource(transport: transport)
         galleryCache.countLimit = 512
         galleryCache.totalCostLimit = 32 * 1024 * 1024
     }
@@ -56,7 +58,13 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
     }
 
     nonisolated func cachedPreview(_ id: Int64) -> NativeGallery? {
-        cachedGallery(id) ?? (MangaUrls.backend == .document ? documents.cachedPreview(id) : MangaUrls.backend == .keyed ? keyed.cachedPreview(id) : nil)
+        if let cached = cachedGallery(id) { return cached }
+        switch MangaUrls.backend {
+        case .document: return documents.cachedPreview(id)
+        case .keyed: return keyed.cachedPreview(id)
+        case .paged: return paged.cachedPreview(id)
+        case .indexed: return nil
+        }
     }
 
     private func prepareSite() throws -> String {
@@ -95,6 +103,8 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         switch try await resolve(site) {
         case .document: return try await documents.suggestions(token, site: site)
         case .keyed: return try await keyed.suggestions(token, site: site)
+        // The website suggests tags from a file its own pages keep; none to ask here.
+        case .paged: return []
         case .indexed: break
         }
         let key = context.token
@@ -144,11 +154,15 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
                     galleryFlights[id] = flight
                     return
                 }
-                let token = UUID(), transport = transport, documents = documents, keyed = keyed, scope = SiteScope.site
+                let token = UUID(), transport = transport, documents = documents, keyed = keyed, paged = paged, scope = SiteScope.site
                 let task = Task.detached(priority: Task.currentPriority) { await SiteScope.$site.withValue(scope) {
                     do {
                         if backend != .indexed {
-                            let document = backend == .keyed ? try await keyed.gallery(id, site: site) : try await documents.gallery(id, site: site)
+                            let document = switch backend {
+                            case .keyed: try await keyed.gallery(id, site: site)
+                            case .paged: try await paged.gallery(id, site: site)
+                            default: try await documents.gallery(id, site: site)
+                            }
                             try Task.checkCancellation()
                             guard MangaUrls.home == site else { throw CancellationError() }
                             await self.finishGallery(id, token: token, result: .success(document), cost: max(1024, document.pages.count * 512))
@@ -201,6 +215,7 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         switch try await resolve(site) {
         case .keyed: return try await keyed.favoriteCategories(site: site)
         case .document: return try await documents.favoriteLists(site: site).categories
+        case .paged: return try await paged.favoriteLists(site: site).categories
         default: throw ContentError.unsupportedFormat
         }
     }
@@ -225,6 +240,8 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
             return AccountFavorites(categories: categories, members: members, exclusive: true)
         case .document:
             return try await documents.favoriteLists(site: site)
+        case .paged:
+            return try await paged.favoriteLists(site: site)
         default:
             throw ContentError.unsupportedFormat
         }
@@ -237,8 +254,15 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         switch try await resolve(site) {
         case .keyed: try await keyed.setFavorite(id, saved: adds, category: category, site: site)
         case .document: try await documents.setFavorite(id, list: category, adds: adds, site: site)
+        case .paged: try await paged.setFavorite(id, adds: adds, site: site)
         default: throw ContentError.unsupportedFormat
         }
+    }
+
+    /// The notice the connected website pins above its pages, where its kind keeps one.
+    func siteNotice() async -> PagedCatalogSource.Notice? {
+        guard let site = try? prepareSite(), (try? await resolve(site)) == .paged else { return nil }
+        return await paged.notice(site: site)
     }
 
     func setAccountFavorite(_ id: Int64, saved: Bool, category: Int = 0) async throws {
@@ -336,6 +360,7 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         switch backend {
         case .document: return try await documents.list(query, offset: offset, count: count, site: site)
         case .keyed: return try await keyed.list(query, offset: offset, count: count, site: site)
+        case .paged: return try await paged.list(query, offset: offset, count: count, site: site)
         case .indexed: break
         }
         if query.language != "all", query.allowsLanguageExceptions, query.sort == .latest, query.artist == nil, query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -396,6 +421,7 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         }
         if backend == .document { return try await documents.image(page, galleryID: galleryID, thumbnail: thumbnail, site: site) }
         if backend == .keyed { return try await keyed.image(page, galleryID: galleryID, thumbnail: thumbnail, site: site) }
+        if backend == .paged { return try await paged.image(page, galleryID: galleryID, thumbnail: thumbnail, site: site) }
         let formats = page.hasAVIF ? ["webp", "avif"] : ["webp"]
         var lastError: Error = ContentError.unsupportedFormat
         for refresh in [false, true] {

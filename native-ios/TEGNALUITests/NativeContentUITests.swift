@@ -1117,9 +1117,7 @@ final class NativeContentUITests: XCTestCase {
         app.launchArguments = ["--native-content-ui-test", "--native-content-tab-test", "-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR", "--duplicate-cleanup-test"]
         app.launch()
         app.tabBars.buttons["설정"].tap()
-        let tools = app.settingsRow("settings.libraryManagement")
-        tools.tap()
-        element(app, "settings.duplicates").tap()
+        app.settingsRow("settings.duplicates").tap()
         let summary = element(app, "duplicates.summary")
         XCTAssertTrue(summary.waitForExistence(timeout: 10))
         XCTAssertEqual(summary.label, "여러 폴더에 저장된 작품 1개 · 뺄 폴더 1개", "The same work number is found first")

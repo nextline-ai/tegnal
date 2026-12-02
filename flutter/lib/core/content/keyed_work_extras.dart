@@ -31,13 +31,16 @@ class FavoriteCategory {
 /// `AccountFavorites`: a website's favorites as one read gives them: its categories, or the lists
 /// an account makes, and which of them hold each work.
 class AccountFavorites {
-  const AccountFavorites({required this.categories, required this.members, required this.exclusive});
+  const AccountFavorites({required this.categories, required this.members, required this.exclusive, this.searches = const []});
   final List<FavoriteCategory> categories;
   final Map<int, Set<int>> members;
 
   /// A favorite sits in one category at a time, and adding it to another moves it there. Lists an
   /// account makes can each hold the same work.
   final bool exclusive;
+
+  /// Searches the account keeps beside its works, in the app's spelling; brought in as saved searches.
+  final List<String> searches;
 
   /// A category or list the account doesn't use and no folder stands for, to keep works from other
   /// folders in; null when there is none, as when all ten fixed categories hold favorites.

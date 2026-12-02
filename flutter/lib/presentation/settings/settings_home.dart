@@ -199,7 +199,7 @@ abstract final class SettingsCatalog {
       const SettingsItem('library.downloads', 'Downloads', lib, keywords: 'download offline'),
       if (!booru) const SettingsItem('library.defaultFolder', 'Default Save Folder', lib, keywords: 'folder save'),
       const SettingsItem('library.smartFolders', 'Smart Folders', lib, keywords: 'folder rule automatic'),
-      const SettingsItem('library.management', 'Library Management', lib, keywords: 'backup import export sync drive'),
+      const SettingsItem('library.management', 'Library Management', lib, keywords: 'backup export sync drive'),
       const SettingsItem('library.duplicates', 'Clean Up Duplicates', lib, keywords: 'duplicate'),
       const SettingsItem('library.classify', 'Classify into Folders', lib, keywords: 'folder organize'),
       SettingsItem('library.cache', booru ? 'Clear Image Cache' : 'Image Cache', lib, keywords: 'cache storage space'),

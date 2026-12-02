@@ -296,6 +296,66 @@ struct ContentFailureView: View {
     }
 }
 
+/// A notice the website pins above its pages; opens it, with a button to connect the website it points to.
+private struct SiteNoticeBanner: View {
+    let notice: PagedCatalogSource.Notice
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "megaphone.fill").foregroundStyle(.tint)
+                Text(notice.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("content.siteNotice")
+        .appSheet(isPresented: $showing) { SiteNoticeSheet(notice: notice) }
+    }
+}
+
+private struct SiteNoticeSheet: View {
+    let notice: PagedCatalogSource.Notice
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(notice.title).font(.title3.bold())
+                    Text(notice.text).font(.body).textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    if env.verifySite(input: notice.link.absoluteString) {
+                        env.mode = .manga
+                        dismiss()
+                    }
+                } label: {
+                    Text(L10n.text("Add %@ Now", notice.host)).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+                .padding(.horizontal, 20).padding(.bottom, 12)
+                .accessibilityIdentifier("content.siteNotice.add")
+            }
+            .navigationTitle(L10n.text("Website Notice"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Close")) { dismiss() } } }
+        }
+    }
+}
+
 private struct ContentBookmark: Identifiable {
     let id: Int64
 }
@@ -343,6 +403,8 @@ private struct GalleryFeedView: View {
     @State private var suggestions: [TagSuggestion] = []
     @State private var suggesting = false
     @State private var paginationViewport = GalleryPaginationViewport()
+    /// The notice the connected website pins above its pages, pointing to another website.
+    @State private var siteNotice: PagedCatalogSource.Notice?
     @State private var searchViewportHeight: CGFloat = 0
     @State private var footerVisible = false
     @State private var bookmarkedIDs = Set<Int64>()
@@ -429,6 +491,7 @@ private struct GalleryFeedView: View {
             searchPanel
         } content: {
             LazyVStack(spacing: 8) {
+                if let siteNotice, !picksNoSite { SiteNoticeBanner(notice: siteNotice) }
                 ViewThatFits(in: .horizontal) {
                     HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu }
                     VStack(alignment: .leading, spacing: 8) {
@@ -589,6 +652,15 @@ private struct GalleryFeedView: View {
                 }
                 for try await ids in observation.values(in: env.database.dbWriter) { bookmarkedIDs = ids }
             } catch { /* Preserve the last known bookmark state if observation is interrupted. */ }
+        }
+        .task(id: "\(feedSite)|\(env.mangaSiteAddress)|\(loader.didLoad)") {
+            // Only the main feed showing the connected website, once reading it has learned its kind;
+            // the feed reads the websites through their fallback wrapper.
+            guard loader.didLoad, artist == nil, !browsesTag, !env.mangaSiteAddress.isEmpty,
+                  env.listedComicSites.contains(env.mangaSiteAddress),
+                  source as AnyObject === SiteFallbackContent.shared || source as AnyObject === MangaContentSource.shared
+            else { siteNotice = nil; return }
+            siteNotice = await MangaContentSource.shared.siteNotice()
         }
         .task(id: InitialRequest(query: effectiveQuery, site: feedSite)) {
             guard isActive else { return }
