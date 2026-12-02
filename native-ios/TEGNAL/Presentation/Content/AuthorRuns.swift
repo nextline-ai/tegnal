@@ -36,6 +36,13 @@ enum AuthorRuns {
             case .run(let run): run.members
             }
         }
+
+        func shifted(by amount: Int) -> Row {
+            switch self {
+            case .works(let positions): .works(positions.map { $0 + amount })
+            case .run(let run): .run(Run(artist: run.artist, members: run.members.map { $0 + amount }))
+            }
+        }
     }
 
     /// Runs among works whose artists are known; nil is a work not loaded yet, which never
@@ -118,6 +125,22 @@ enum AuthorRuns {
         if !row.isEmpty { rows.append(.works(row)) }
         rows += waiting.map(Row.run)
         return rows
+    }
+
+    /// Where a long list can drop the works before it without moving a single line after it:
+    /// the first position of a line at or after `target` from which the rest lays out exactly as
+    /// it does now. Nil when no such line is found among the next few.
+    static func cut(rows: [Row], artists: [[String]?], columns: Int, groups: Bool, atLeast target: Int) -> Int? {
+        var tries = 0
+        for (index, row) in rows.enumerated() where row.first >= target {
+            let start = row.first
+            let rest = Array(artists[start...])
+            let laid = Self.rows(count: rest.count, runs: groups ? runs(artists: rest, columns: columns) : [], columns: columns)
+            if laid == rows[index...].map({ $0.shifted(by: -start) }) { return start }
+            tries += 1
+            if tries == 8 { return nil }
+        }
+        return nil
     }
 
 }

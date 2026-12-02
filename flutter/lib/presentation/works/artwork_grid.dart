@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/rendering.dart' show RenderProxySliver, RenderSliverMultiBoxAdaptor, SliverMultiBoxAdaptorParentData;
 
 import '../../core/content/gallery_content.dart';
 import '../../core/support/l10n.dart';
@@ -137,7 +138,10 @@ class ArtworkGridSliver extends StatelessWidget {
     this.folders = false,
     this.wide = false,
   }) : lineCount = null,
-       lineBuilder = null;
+       lineBuilder = null,
+       findLine = null,
+       leading = null,
+       anchor = null;
 
   /// `ArtworkGrid(rows: true)`: the content lays out its own lines, each the grid's width,
   /// instead of one card per cell. [lineCount] says how many lines the grid's columns make.
@@ -147,6 +151,9 @@ class ArtworkGridSliver extends StatelessWidget {
     required Widget Function(BuildContext context, int line, ArtworkCellStyle style) this.lineBuilder,
     this.preferences = const ArtworkGridPreferences(),
     this.topMarginScale = 1,
+    this.findLine,
+    this.leading,
+    this.anchor,
   }) : itemCount = 0,
        itemBuilder = _noItem,
        folders = false,
@@ -154,10 +161,29 @@ class ArtworkGridSliver extends StatelessWidget {
 
   static Widget _noItem(BuildContext context, int index, ArtworkCellStyle style) => const SizedBox.shrink();
 
+  int? _find(Key key, ArtworkCellStyle style) {
+    final offset = leading == null ? 0 : 1;
+    if (key == _leadingKey) return offset == 1 ? 0 : null;
+    final line = findLine!(key, style);
+    return line == null ? null : line + offset;
+  }
+
   final int itemCount;
   final Widget Function(BuildContext context, int index, ArtworkCellStyle style) itemBuilder;
   final int Function(ArtworkCellStyle style)? lineCount;
   final Widget Function(BuildContext context, int line, ArtworkCellStyle style)? lineBuilder;
+
+  /// Where the line with this key now is, so a line on screen stays where it is when lines
+  /// before it go away; lines are found by their place in the list otherwise.
+  final int? Function(Key key, ArtworkCellStyle style)? findLine;
+
+  /// Shown above the first line as a line of its own, inset as the controls above the grid are,
+  /// so it coming or going leaves the lines on screen where they are.
+  final Widget? leading;
+
+  /// Keeps the lines on screen where they are while lines before them go away.
+  final LinesInPlace? anchor;
+  static const _leadingKey = ValueKey('artworkGrid.leading');
   final ArtworkGridPreferences preferences;
   final double topMarginScale;
 
@@ -204,14 +230,44 @@ class ArtworkGridSliver extends StatelessWidget {
         );
         final lines = lineCount;
         final rows = lines != null ? lines(style) : (itemCount / geometry.count).ceil();
-        return SliverPadding(
+        final grid = SliverPadding(
           padding: EdgeInsets.fromLTRB(geometry.margin, geometry.margin * topMarginScale, geometry.margin, geometry.margin),
-          sliver: SliverList.separated(
-            itemCount: rows,
-            separatorBuilder: (_, _) => SizedBox(height: geometry.spacing),
-            itemBuilder: (context, row) => lines != null
-                ? lineBuilder!(context, row, style)
-                : Row(
+          sliver: lines != null
+              ? _KeptInPlace(
+                  lines: anchor,
+                  sliver: SliverList.builder(
+                    itemCount: rows + (leading == null ? 0 : 1),
+                    findChildIndexCallback: findLine == null ? null : (key) => _find(key, style),
+                    itemBuilder: (context, index) {
+                      final Widget line;
+                      if (leading case final leading? when index == 0) {
+                        final inset = math.max(0.0, 16 - geometry.margin);
+                        line = KeyedSubtree(
+                          key: _leadingKey,
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(horizontal: inset),
+                            child: leading,
+                          ),
+                        );
+                      } else {
+                        line = lineBuilder!(context, index - (leading == null ? 0 : 1), style);
+                      }
+                      // The space between lines belongs to the line below, so a line found by its key
+                      // brings its own.
+                      return KeyedSubtree(
+                        key: line.key,
+                        child: Padding(
+                          padding: EdgeInsets.only(top: index == 0 ? 0 : geometry.spacing),
+                          child: line,
+                        ),
+                      );
+                    },
+                  ),
+                )
+              : SliverList.separated(
+                  itemCount: rows,
+                  separatorBuilder: (_, _) => SizedBox(height: geometry.spacing),
+                  itemBuilder: (context, row) => Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       for (var column = 0; column < geometry.count; column++) ...[
@@ -224,8 +280,9 @@ class ArtworkGridSliver extends StatelessWidget {
                       ],
                     ],
                   ),
-          ),
+                ),
         );
+        return grid;
       },
     );
   }
@@ -400,3 +457,67 @@ Color galleryCategoryColor(String type) => switch (GalleryCategory.key(type)) {
   'photo' => const Color.from(alpha: 1, red: 0.80, green: 0.30, blue: 0.56),
   _ => const Color.from(alpha: 1, red: 0.42, green: 0.42, blue: 0.42),
 };
+
+/// Keeps the lines on screen where they are while lines before them go away. A list that finds
+/// its lines by key moves each kept line to its new place, but forgets where it was laid out and
+/// would lay out every line from the first again; this puts each one back where it was, and the
+/// list settles the room above when it is scrolled back to.
+class LinesInPlace {
+  _RenderKeptInPlace? _render;
+
+  /// Call right before lines before the ones on screen go away.
+  void hold() => _render?.hold();
+}
+
+class _KeptInPlace extends SingleChildRenderObjectWidget {
+  const _KeptInPlace({required this.lines, required Widget sliver}) : super(child: sliver);
+  final LinesInPlace? lines;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderKeptInPlace()..lines = lines;
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderKeptInPlace renderObject) => renderObject.lines = lines;
+}
+
+class _RenderKeptInPlace extends RenderProxySliver {
+  LinesInPlace? _lines;
+  set lines(LinesInPlace? value) {
+    if (identical(_lines, value)) return;
+    if (identical(_lines?._render, this)) _lines!._render = null;
+    _lines = value;
+    value?._render = this;
+  }
+
+  Map<RenderBox, double>? _held;
+
+  void hold() {
+    final list = child;
+    if (list is! RenderSliverMultiBoxAdaptor) return;
+    final held = <RenderBox, double>{};
+    for (var line = list.firstChild; line != null; line = list.childAfter(line)) {
+      final offset = (line.parentData! as SliverMultiBoxAdaptorParentData).layoutOffset;
+      if (offset != null) held[line] = offset;
+    }
+    _held = held;
+  }
+
+  @override
+  void performLayout() {
+    final held = _held, list = child;
+    _held = null;
+    if (held != null && list is RenderSliverMultiBoxAdaptor) {
+      for (var line = list.firstChild; line != null; line = list.childAfter(line)) {
+        final data = line.parentData! as SliverMultiBoxAdaptorParentData;
+        data.layoutOffset ??= held[line];
+      }
+    }
+    super.performLayout();
+  }
+
+  @override
+  void dispose() {
+    if (identical(_lines?._render, this)) _lines!._render = null;
+    super.dispose();
+  }
+}

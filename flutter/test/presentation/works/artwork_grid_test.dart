@@ -218,4 +218,63 @@ void main() {
     final large = ArtworkGridGeometry.folders(width: 402, chosen: 3, accessibility: true, removesPadding: false);
     expect(large.count, 1, reason: 'accessibility sizes show one tile a row');
   });
+
+  // A long Explore list lets go of its first lines and gains its page header without moving what is on screen.
+  testWidgets('lines on screen stay put when lines before them go and a header comes', (tester) async {
+    Finder row(int line) => find.byWidgetPredicate((widget) => widget is SizedBox && widget.key == ValueKey(line));
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final anchor = LinesInPlace();
+    Widget grid(int first, {Widget? leading}) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Center(
+        child: SizedBox(
+          width: 390,
+          height: 800,
+          child: CustomScrollView(
+            controller: controller,
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 60)),
+              ArtworkGridSliver.lines(
+                leading: leading,
+                anchor: anchor,
+                lineCount: (style) => 200 - first,
+                findLine: (key, style) => key is ValueKey<int> && key.value >= first ? key.value - first : null,
+                lineBuilder: (context, line, style) => SizedBox(key: ValueKey(first + line), height: 100 + (first + line) % 3 * 20),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 300)),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(grid(0));
+    controller.jumpTo(9000);
+    await tester.pump();
+    final shown = [
+      for (var line = 0; line < 200; line++)
+        if (row(line).evaluate().isNotEmpty && tester.getRect(row(line)).overlaps(tester.getRect(find.byType(CustomScrollView)))) line,
+    ];
+    final before = {for (final line in shown) line: tester.getRect(row(line))};
+    anchor.hold();
+    await tester.pumpWidget(grid(40, leading: const SizedBox(height: 48, child: Text('Page 3'))));
+    for (final line in shown) {
+      expect(tester.getRect(row(line)), before[line], reason: 'line $line');
+    }
+    // Scrolling back up a little at a time reaches the header, then nothing above it.
+    var lastTop = tester.getRect(row(shown.first)).top;
+    for (var step = 0; step < 60 && find.text('Page 3').evaluate().isEmpty; step++) {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+      await tester.pump();
+      if (row(shown.first).evaluate().isNotEmpty) {
+        final top = tester.getRect(row(shown.first)).top;
+        expect(top - lastTop, inInclusiveRange(0, 320), reason: 'a drag moves the lines by about its length');
+        lastTop = top;
+      }
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Page 3'), findsOneWidget);
+    expect(row(39), findsNothing);
+    expect(tester.getTopLeft(row(40)).dy, greaterThan(tester.getTopLeft(find.text('Page 3')).dy));
+  });
 }
