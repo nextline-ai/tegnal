@@ -38,6 +38,7 @@ import 'core/lab/learning_courses.dart';
 import 'core/lab/tag_course.dart';
 import 'core/taste/taste_fixtures.dart';
 import 'core/taste/taste_models.dart';
+import 'core/content/comic_text_models.dart';
 import 'core/content/content_environment.dart';
 import 'core/content/content_transport.dart';
 import 'core/content/encrypted_hello_fetcher.dart';
@@ -270,6 +271,8 @@ Future<AppServices> _launch() async {
   // Image Mode's censor: its settings, and the detection models downloaded on this device.
   CensorState.shared = CensorState(preferences.booruDefaults);
   CensorModelStore.shared = CensorModelStore(files: CensorModelFiles(Directory('${(await loadingSupport).path}/CensorModels')));
+  // The comic text models that read Japanese pages for translation, when downloaded.
+  ComicTextModelStore.shared = ComicTextModelStore(files: ComicTextModelFiles(Directory('${(await loadingSupport).path}/ComicTextModels')));
   // TEGNAL's update notice compares this build, and remembers a notice put off.
   AppNotices.shared
     ..build = int.tryParse(await _build()) ?? 0

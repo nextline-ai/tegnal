@@ -3204,5 +3204,14 @@
  "Bookmarks": "Bookmarks",
  "Also saves %@ bookmarked searches.": "Also saves %@ bookmarked searches.",
  "Add %@ Now": "Add %@ Now",
- "Website Notice": "Website Notice"
+ "Website Notice": "Website Notice",
+ "Comic Text Recognition": "Comic Text Recognition",
+ "Read Comics with the Comic Models": "Read Comics with the Comic Models",
+ "Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, the standard text recognition reads them as before. Other languages always use the standard one.": "Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, the standard text recognition reads them as before. Other languages always use the standard one.",
+ "Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere.": "Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere.",
+ "Delete the Comic Text Models?": "Delete the Comic Text Models?",
+ "Japanese pages are read with the standard text recognition until you download them again.": "Japanese pages are read with the standard text recognition until you download them again.",
+ "The model server could not be reached. Check your connection and try again.": "The model server could not be reached. Check your connection and try again.",
+ "The list of models could not be confirmed as TEGNAL’s, so it is not shown. Try again later.": "The list of models could not be confirmed as TEGNAL’s, so it is not shown. Try again later.",
+ "The downloaded model did not match the official copy, so it was not installed.": "The downloaded model did not match the official copy, so it was not installed."
 }

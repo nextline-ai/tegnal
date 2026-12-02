@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/content/comic_text_models.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/content_errors.dart';
 import '../../core/content/gallery_content.dart';
@@ -20,6 +21,7 @@ import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
+import 'comic_text_settings_view.dart';
 import 'gallery_detail_view.dart';
 import 'image_translation.dart';
 import 'page_image_store.dart';
@@ -1466,6 +1468,20 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
                     widget.onChanged?.call();
                   },
                 ),
+                // The downloadable models that read Japanese comic lettering in place of ML Kit.
+                if (ComicTextModelStore.shared case final comicText?)
+                  ListenableBuilder(
+                    listenable: comicText,
+                    builder: (context, _) => SettingsLinkRow(
+                      key: const ValueKey('reader.settings.comicText'),
+                      title: L10n.text('Comic Text Recognition'),
+                      value: ComicTextPreferences.status(installed: comicText.installed != null, enabled: ComicTextPreferences.enabled()),
+                      onTap: () async {
+                        await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const ComicTextSettingsView()));
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
                 // The standard translation is drawn over the page too, so these apply to both.
                 _ToggleRow(
                   key: const ValueKey('reader.settings.translationEffects'),

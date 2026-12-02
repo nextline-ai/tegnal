@@ -70,6 +70,10 @@
 		CE4500000000000000010004 /* TEGNAL/Core/Censor/CensorEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020004 /* TEGNAL/Core/Censor/CensorEngine.swift */; };
 		CE4500000000000000010005 /* TEGNAL/Presentation/Booru/CensorSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020005 /* TEGNAL/Presentation/Booru/CensorSettingsView.swift */; };
 		CE4500000000000000010006 /* TEGNALTests/CensorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4500000000000000020006 /* TEGNALTests/CensorTests.swift */; };
+		C7E100000000000000010000 /* TEGNAL/Core/Content/ComicTextReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000020000 /* TEGNAL/Core/Content/ComicTextReader.swift */; };
+		C7E100000000000000010001 /* TEGNAL/Core/Content/ComicTextModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000020001 /* TEGNAL/Core/Content/ComicTextModels.swift */; };
+		C7E100000000000000010002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000020002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift */; };
+		C7E100000000000000010003 /* TEGNALTests/ComicTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000020003 /* TEGNALTests/ComicTextTests.swift */; };
 		A84A9C6161892A3101B7B288 /* TEGNAL/Core/Addons/AddonModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E28F1DBA5B75CFBEEBDB577E /* TEGNAL/Core/Addons/AddonModels.swift */; };
 		B7AFA29D20A0CE2A37B34366 /* BooruAccountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 811E6E23CC9A56C5E88F1F61 /* BooruAccountTests.swift */; };
 		1FA66F3829D61F4313648F89 /* BooruAccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FDA338A1D16ED0DED0254B6 /* BooruAccountViews.swift */; };
@@ -454,6 +458,10 @@
 		A1D0C0DE5EED0000AD0A0002 /* TEGNAL/Core/Addons/AddonMarket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Addons/AddonMarket.swift; sourceTree = SOURCE_ROOT; };
 		CE4500000000000000020000 /* TEGNAL/Core/Censor/CensorSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorSettings.swift; sourceTree = SOURCE_ROOT; };
 		CE4500000000000000020001 /* TEGNAL/Core/Censor/CensorModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorModels.swift; sourceTree = SOURCE_ROOT; };
+		C7E100000000000000020000 /* TEGNAL/Core/Content/ComicTextReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Content/ComicTextReader.swift; sourceTree = SOURCE_ROOT; };
+		C7E100000000000000020001 /* TEGNAL/Core/Content/ComicTextModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Content/ComicTextModels.swift; sourceTree = SOURCE_ROOT; };
+		C7E100000000000000020002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Content/ComicTextSettingsView.swift; sourceTree = SOURCE_ROOT; };
+		C7E100000000000000020003 /* TEGNALTests/ComicTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/ComicTextTests.swift; sourceTree = SOURCE_ROOT; };
 		CE4500000000000000020002 /* TEGNAL/Core/Censor/CensorDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorDetector.swift; sourceTree = SOURCE_ROOT; };
 		CE4500000000000000020003 /* TEGNAL/Core/Censor/CensorRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorRenderer.swift; sourceTree = SOURCE_ROOT; };
 		CE4500000000000000020004 /* TEGNAL/Core/Censor/CensorEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorEngine.swift; sourceTree = SOURCE_ROOT; };
@@ -1218,6 +1226,10 @@
 				CE4500000000000000020004 /* TEGNAL/Core/Censor/CensorEngine.swift */,
 				CE4500000000000000020005 /* TEGNAL/Presentation/Booru/CensorSettingsView.swift */,
 				CE4500000000000000020006 /* TEGNALTests/CensorTests.swift */,
+				C7E100000000000000020000 /* TEGNAL/Core/Content/ComicTextReader.swift */,
+				C7E100000000000000020001 /* TEGNAL/Core/Content/ComicTextModels.swift */,
+				C7E100000000000000020002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift */,
+				C7E100000000000000020003 /* TEGNALTests/ComicTextTests.swift */,
 				E28F1DBA5B75CFBEEBDB577E /* TEGNAL/Core/Addons/AddonModels.swift */,
 				E52561A4ECDB99CA3B613EA1 /* TEGNAL/Presentation/Challenge/ChallengeEditorView.swift */,
 				B77DB6A93FDC53717A941BDF /* TEGNAL/Presentation/Challenge/ChallengeLibraryView.swift */,
@@ -1617,6 +1629,9 @@
 				A1D0C0DE5EED0000AD0A0001 /* TEGNAL/Core/Addons/AddonMarket.swift in Sources */,
 				CE4500000000000000010000 /* TEGNAL/Core/Censor/CensorSettings.swift in Sources */,
 				CE4500000000000000010001 /* TEGNAL/Core/Censor/CensorModels.swift in Sources */,
+				C7E100000000000000010000 /* TEGNAL/Core/Content/ComicTextReader.swift in Sources */,
+				C7E100000000000000010001 /* TEGNAL/Core/Content/ComicTextModels.swift in Sources */,
+				C7E100000000000000010002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift in Sources */,
 				CE4500000000000000010002 /* TEGNAL/Core/Censor/CensorDetector.swift in Sources */,
 				CE4500000000000000010003 /* TEGNAL/Core/Censor/CensorRenderer.swift in Sources */,
 				CE4500000000000000010004 /* TEGNAL/Core/Censor/CensorEngine.swift in Sources */,
@@ -1826,6 +1841,7 @@
 				114165B2494CA818DA48261D /* TEGNALTests/UpdateBackupTests.swift in Sources */,
 				FF8710300AB2E727C84EF6F4 /* TEGNALTests/ChallengeTests.swift in Sources */,
 				CE4500000000000000010006 /* TEGNALTests/CensorTests.swift in Sources */,
+				C7E100000000000000010003 /* TEGNALTests/ComicTextTests.swift in Sources */,
 				52D9B36661415362013D9117 /* TEGNALTests/ChatTests.swift in Sources */,
 				369B9987C494BA2EBCEA3857 /* TEGNALTests/StudyTests.swift in Sources */,
 				690185032F91C402D64CA0EE /* TEGNALTests/StudyPathTests.swift in Sources */,

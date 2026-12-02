@@ -3616,3 +3616,15 @@
 "Also saves %@ bookmarked searches." = "ブックマークした検索 %@ 件も保存済みの検索に追加します。";
 "Add %@ Now" = "%@ をすぐ追加";
 "Website Notice" = "サイトのお知らせ";
+
+/* Comic text recognition */
+"Comic Text Recognition" = "漫画の文字認識";
+"Not Downloaded" = "未ダウンロード";
+"Read Comics with the Comic Models" = "漫画用モデルで読む";
+"Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, Apple’s text recognition reads them as before. Other languages always use Apple’s." = "日本語のページを漫画の文字向けに作られたモデルで読みます。縦書きの吹き出し、ふりがな、装飾された書体も読めます。オフにすると、これまでどおり Apple の文字認識で読みます。ほかの言語は常に Apple の文字認識を使います。";
+"Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere." = "吹き出しやト書きを一つずつ見つけ、その文字をまとめて読みます。日本語のみ対応です。モデルはこのデバイス上で動き、ページはどこにも送信されません。";
+"Delete the Comic Text Models?" = "漫画の文字認識モデルを削除しますか？";
+"Japanese pages are read with Apple’s text recognition until you download them again." = "もう一度ダウンロードするまで、日本語のページは Apple の文字認識で読みます。";
+"Download the comic text models in Translation settings first." = "先に翻訳設定で漫画の文字認識モデルをダウンロードしてください。";
+"This image could not be read for translation." = "翻訳のためにこの画像を読み取れませんでした。";
+"The comic text models could not read this image." = "漫画の文字認識モデルがこの画像を読み取れませんでした。";
