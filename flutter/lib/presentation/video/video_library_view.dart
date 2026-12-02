@@ -92,7 +92,15 @@ class VideoRow extends StatelessWidget {
 
 /// A folder of videos as the other libraries draw a folder: four pictures over its name and count, on its color.
 class VideoFolderCard extends StatelessWidget {
-  const VideoFolderCard({super.key, required this.title, required this.color, required this.items, required this.count, required this.style, this.isGlobal = false});
+  const VideoFolderCard({
+    super.key,
+    required this.title,
+    required this.color,
+    required this.items,
+    required this.count,
+    required this.style,
+    this.isGlobal = false,
+  });
   final String title;
   final int color;
   final List<VideoItem> items;
@@ -254,7 +262,7 @@ class _VideoSavedViewState extends State<VideoSavedView> {
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => _searchFocus.unfocus(),
-              child: SearchScrollView(
+              child: TuckedSearchScrollView(
                 controller: _scroll,
                 top: top,
                 text: _search,

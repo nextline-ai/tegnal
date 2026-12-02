@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../content/explore_view.dart' show ComicSiteMenu;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/content/recent_works.dart';
@@ -219,7 +220,7 @@ class _FoldersViewState extends State<FoldersView> {
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onTap: () => _searchFocus.unfocus(),
-              child: SearchScrollView(
+              child: TuckedSearchScrollView(
                 controller: _scroll,
                 top: top,
                 text: _search,

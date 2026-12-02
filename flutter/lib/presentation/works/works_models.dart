@@ -6,9 +6,10 @@ import '../../domain/models.dart';
 class ScrollSearchVisibility {
   double _travel = 0;
 
-  /// True to show the search bar, false to hide it, null to leave it as it is.
-  bool? update({required double oldY, required double newY, required bool focused}) {
-    if (focused || newY <= 15) {
+  /// True to show the search bar, false to hide it, null to leave it as it is. [top] is how far down
+  /// the list the header always shows: hiding it there would leave a gap.
+  bool? update({required double oldY, required double newY, required bool focused, double top = 15}) {
+    if (focused || newY <= top) {
       _travel = 0;
       return true;
     }
@@ -52,9 +53,8 @@ class SavedMonth<T> {
     return L10n.text('%@-%@', [parts[0], '$month']);
   }
 
-  static List<SavedMonth<int>> make(List<Work> works) => group([
-    for (final work in works) (id: work.galleryId, month: work.bookmarkedAt.length > 7 ? work.bookmarkedAt.substring(0, 7) : work.bookmarkedAt),
-  ]);
+  static List<SavedMonth<int>> make(List<Work> works) =>
+      group([for (final work in works) (id: work.galleryId, month: work.bookmarkedAt.length > 7 ? work.bookmarkedAt.substring(0, 7) : work.bookmarkedAt)]);
 
   /// Each item with its month, in the order they are shown.
   static List<SavedMonth<T>> group<T>(List<({T id, String month})> items) {

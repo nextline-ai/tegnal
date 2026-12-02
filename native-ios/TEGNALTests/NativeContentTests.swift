@@ -572,7 +572,7 @@ extension NativeContentTests {
         XCTAssertEqual(loader.firstPage, 1)
     }
 
-    /// The field shows when pulled more than half out, and tucks itself away only before the list is used.
+    /// Saved's folder lists: the field shows when pulled more than half out, and tucks itself away only before the list is used.
     func testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse() {
         XCTAssertNil(SearchFieldPlacement.settle(revealed: 0))
         XCTAssertNil(SearchFieldPlacement.settle(revealed: SearchFieldPlacement.height))
@@ -587,6 +587,15 @@ extension NativeContentTests {
         XCTAssertEqual(SearchFieldPlacement.opacity(revealed: 0), 0, "Tucked away, nothing of it shows through the bar")
         XCTAssertEqual(SearchFieldPlacement.opacity(revealed: SearchFieldPlacement.height), 1)
         XCTAssertEqual(SearchFieldPlacement.opacity(revealed: -300), 0)
+    }
+
+    /// The header stays while its own place at the top of the list is still in view, then hides on the way down.
+    func testSearchHeaderStaysWithinItsOwnHeight() {
+        let tracker = ScrollSearchVisibility()
+        XCTAssertEqual(tracker.update(oldY: 0, newY: 80, focused: false, top: 100), true)
+        XCTAssertNil(tracker.update(oldY: 80, newY: 110, focused: false, top: 100))
+        XCTAssertEqual(tracker.update(oldY: 110, newY: 150, focused: false, top: 100), false)
+        XCTAssertEqual(tracker.update(oldY: 150, newY: 120, focused: false, top: 100), true)
     }
 }
 
