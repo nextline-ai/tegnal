@@ -204,7 +204,7 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     /// Sends a form or JSON body to the connected site, through the browser when the network only lets WebKit reach it.
-    func post(_ url: URL, body: Data, contentType: String, limit: Int, timeout: TimeInterval = 20) async throws -> (Data, HTTPURLResponse) {
+    func post(_ url: URL, body: Data, contentType: String, limit: Int, timeout: TimeInterval = 20, method: String = "POST") async throws -> (Data, HTTPURLResponse) {
         guard Self.allows(url), limit > 0 else { throw URLError(.unsupportedURL) }
         let site = MangaUrls.home
         let usesBrowser = lock.withLock { browserOrigins.contains(site) }
@@ -213,7 +213,7 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
         }
         do {
             let split = FilteredHosts.contains(url.host) ? splitRouteSession() : nil
-            return try await direct(url, limit: limit, range: nil, galleryID: nil, timeout: timeout, body: body, contentType: contentType, session: split)
+            return try await direct(url, limit: limit, range: nil, galleryID: nil, timeout: timeout, body: body, contentType: contentType, method: method, session: split)
         } catch {
             try Task.checkCancellation()
             guard MangaUrls.home == site, url.host == MangaUrls.configuredHost, let network = error as? URLError,
@@ -221,7 +221,7 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
                   let origin = URL(string: site) else { throw error }
             if let split = splitRouteSession() {
                 do {
-                    let result = try await direct(url, limit: limit, range: nil, galleryID: nil, timeout: timeout, body: body, contentType: contentType, session: split)
+                    let result = try await direct(url, limit: limit, range: nil, galleryID: nil, timeout: timeout, body: body, contentType: contentType, method: method, session: split)
                     FilteredHosts.remember(url.host)
                     return result
                 } catch {
@@ -236,15 +236,17 @@ final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Senda
     }
 
     private func direct(_ url: URL, limit: Int, range: Range<Int>?, galleryID: Int64?, timeout: TimeInterval,
-                        body: Data? = nil, contentType: String? = nil, session route: URLSession? = nil) async throws -> (Data, HTTPURLResponse) {
+                        body: Data? = nil, contentType: String? = nil, method: String = "POST", session route: URLSession? = nil) async throws -> (Data, HTTPURLResponse) {
         let session: URLSession = route ?? self.session
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         if let body {
-            request.httpMethod = "POST"
+            request.httpMethod = method
             request.httpBody = body
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
+        // A paged catalog's interface knows the account by the token its pages keep.
+        if let token = PagedCatalogSource.accountToken(for: url) { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         let clearance = SiteClearance.entry(for: url)
         if let cookies = Self.cookieHeader(account: SiteAccount.cookieHeader(for: url), clearance: clearance) {
             request.setValue(cookies, forHTTPHeaderField: "Cookie")

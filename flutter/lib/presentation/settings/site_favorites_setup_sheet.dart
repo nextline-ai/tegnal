@@ -49,6 +49,7 @@ class SiteFavoritesSetupSheet extends StatelessWidget {
             ['${offer.filedWorks}'],
           ),
         L10n.text(lists ? 'From then on, each list and its folder hold the same works.' : 'From then on, each category and its folder hold the same works.'),
+        if (offer.favorites.searches.isNotEmpty) L10n.text('Also saves %@ bookmarked searches.', ['${offer.favorites.searches.length}']),
       ].join(' '),
     );
   }

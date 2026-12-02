@@ -158,7 +158,6 @@ struct MangaLibraryToolsView: View {
 
     var body: some View {
         List {
-            LibraryMaintenanceLinks()
             LibraryBackupSection(busy: $isExporting, onRestore: loadStats)
             Group {
                 Section(header: Text(L10n.text("Library Status"))) {
@@ -227,18 +226,6 @@ struct MangaLibraryToolsView: View {
                     }
                 }
             }
-            Section {
-                NavigationLink { OtherAppImportView() } label: {
-                    Label(L10n.text("Import from Another Comics Viewer"), systemImage: "square.and.arrow.down.on.square")
-                }
-                .disabled(isExporting)
-                .accessibilityIdentifier("comics.importOtherApp")
-            } header: {
-                Text(L10n.text("Import Data"))
-            } footer: {
-                Text(L10n.text("Bookmark backups, work catalogs, database exports, app data exports, download folders, manga reader backups, link lists and browser bookmarks. The file's kind is recognized automatically."))
-            }
-
             CloudSyncSection()
         }
         .listStyle(.insetGrouped)

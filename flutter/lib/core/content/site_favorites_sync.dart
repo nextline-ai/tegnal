@@ -508,6 +508,14 @@ class SiteFavoritesSync extends ChangeNotifier {
     state.unassigned = favorites.spareCategory(besides: state.folders.keys.toSet());
     store.setState(state, offer.site);
     notifyListeners();
+    // Searches the account keeps come in as saved searches; they are not synced back.
+    if (choice == SiteFavoritesSetupChoice.bringIn && favorites.searches.isNotEmpty) {
+      try {
+        database.addSavedSearches(favorites.searches);
+      } on Object {
+        // A search that can't be saved leaves the favorites to sync all the same.
+      }
+    }
     await sync(offer.site, remote: favorites);
   }
 

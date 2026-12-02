@@ -12,6 +12,9 @@ import 'tube_parser.dart';
 enum VideoEngine {
   tube;
 
+  /// The short name the connection sheet's type list uses.
+  String get shortTitle => 'Tube';
+
   /// The kind of video website a home page belongs to, by its structure.
   static VideoEngine? recognizing(String html) {
     // Lists of cards that carry a video key, a category list by number, and the player's variables.

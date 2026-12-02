@@ -435,7 +435,7 @@ actor DocumentCatalogSource {
         return true
     }
 
-    private nonisolated static func expired(_ url: URL) -> Bool {
+    nonisolated static func expired(_ url: URL) -> Bool {
         guard let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "expires" })?.value,
               let timestamp = Double(value) else { return false }
         return timestamp < Date().timeIntervalSince1970 + 30

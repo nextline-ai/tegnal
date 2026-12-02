@@ -25,6 +25,15 @@ enum BooruEngine: String, Codable, CaseIterable, Identifiable, Sendable {
     case danbooru, gelbooru, oldGelbooru, moebooru
     var id: String { rawValue }
     var title: String { self == .oldGelbooru ? "Old Gelbooru (v0.1.11)" : rawValue.capitalized }
+    /// The short name the connection sheet's type list uses.
+    var shortTitle: String {
+        switch self {
+        case .danbooru: return "Dan"
+        case .gelbooru: return "Gel"
+        case .oldGelbooru: return "old Gel"
+        case .moebooru: return "Moe"
+        }
+    }
     var usesGelbooruPages: Bool { self == .gelbooru || self == .oldGelbooru }
     /// Recognition only: never registers or contacts a site on the user's behalf.
     static func suggested(for url: URL) -> BooruEngine? {

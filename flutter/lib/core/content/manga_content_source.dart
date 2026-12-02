@@ -14,6 +14,7 @@ import 'gallery_content.dart';
 import 'keyed_catalog_source.dart';
 import 'keyed_work_extras.dart';
 import 'manga_urls.dart';
+import 'paged_catalog_source.dart';
 import 'site_account.dart';
 import '../support/perf_trace.dart';
 
@@ -31,18 +32,20 @@ class _GalleryFlight {
 }
 
 /// Works, lists, suggestions and images of the connected comics site, whichever of the
-/// three protocols it turned out to speak.
+/// four protocols it turned out to speak.
 class MangaContentSource extends ContentProviding implements WorkExtrasProviding {
   MangaContentSource({ContentTransport? transport})
     : transport = transport ?? ContentTransport.shared,
       documents = DocumentCatalogSource(transport ?? ContentTransport.shared),
-      keyed = KeyedCatalogSource(transport ?? ContentTransport.shared);
+      keyed = KeyedCatalogSource(transport ?? ContentTransport.shared),
+      paged = PagedCatalogSource(transport ?? ContentTransport.shared);
 
   static MangaContentSource shared = MangaContentSource();
 
   final ContentTransport transport;
   final DocumentCatalogSource documents;
   final KeyedCatalogSource keyed;
+  final PagedCatalogSource paged;
   String _activeSite = '';
   (CDNRouting, DateTime)? _routing;
   Future<CDNRouting>? _routingTask;
@@ -65,6 +68,7 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       switch (MangaUrls.backend) {
         MangaBackend.document => documents.cachedPreview(id),
         MangaBackend.keyed => keyed.cachedPreview(id),
+        MangaBackend.paged => paged.cachedPreview(id),
         MangaBackend.indexed => null,
       };
 
@@ -106,6 +110,9 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
         return documents.suggestions(token, site: site);
       case MangaBackend.keyed:
         return keyed.suggestions(token, site: site);
+      // The website suggests tags from a file its own pages keep; none to ask here.
+      case MangaBackend.paged:
+        return [];
       case MangaBackend.indexed:
         break;
     }
@@ -187,7 +194,11 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
 
   Future<NativeGallery> _loadGallery(int id, {required String site, required MangaBackend backend}) async {
     if (backend != MangaBackend.indexed) {
-      final document = backend == MangaBackend.keyed ? await keyed.gallery(id, site: site) : await documents.gallery(id, site: site);
+      final document = switch (backend) {
+        MangaBackend.keyed => await keyed.gallery(id, site: site),
+        MangaBackend.paged => await paged.gallery(id, site: site),
+        _ => await documents.gallery(id, site: site),
+      };
       if (MangaUrls.home != site) throw const CancellationError();
       return document;
     }
@@ -226,6 +237,7 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
     return switch (await _resolve(site)) {
       MangaBackend.keyed => keyed.favoriteCategories(site: site),
       MangaBackend.document => (await documents.favoriteLists(site: site)).categories,
+      MangaBackend.paged => (await paged.favoriteLists(site: site)).categories,
       _ => throw ContentError.unsupportedFormat,
     };
   }
@@ -252,6 +264,8 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
         return AccountFavorites(categories: categories, members: members, exclusive: true);
       case MangaBackend.document:
         return documents.favoriteLists(site: site);
+      case MangaBackend.paged:
+        return paged.favoriteLists(site: site);
       default:
         throw ContentError.unsupportedFormat;
     }
@@ -266,9 +280,23 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
         await keyed.setFavorite(id, saved: adds, category: category, site: site);
       case MangaBackend.document:
         await documents.setFavorite(id, list: category, adds: adds, site: site);
+      case MangaBackend.paged:
+        await paged.setFavorite(id, adds: adds, site: site);
       default:
         throw ContentError.unsupportedFormat;
     }
+  }
+
+  /// The notice the connected website pins above its pages, where its kind keeps one.
+  Future<PagedNotice?> siteNotice() async {
+    final String site;
+    try {
+      site = _prepareSite();
+      if (await _resolve(site) != MangaBackend.paged) return null;
+    } catch (_) {
+      return null;
+    }
+    return paged.notice(site: site);
   }
 
   Future<(int, int)?> imageAllowance() async {
@@ -366,6 +394,8 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
         return documents.list(query, offset: offset, count: count, site: site);
       case MangaBackend.keyed:
         return keyed.list(query, offset: offset, count: count, site: site);
+      case MangaBackend.paged:
+        return paged.list(query, offset: offset, count: count, site: site);
       case MangaBackend.indexed:
         // Covers need the image routing right after the list arrives; loading it alongside
         // the list keeps the first covers from waiting another round trip.
@@ -446,6 +476,7 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
     }
     if (backend == MangaBackend.document) return documents.image(page, galleryID: galleryID, thumbnail: thumbnail, site: site);
     if (backend == MangaBackend.keyed) return keyed.image(page, galleryID: galleryID, thumbnail: thumbnail, site: site);
+    if (backend == MangaBackend.paged) return paged.image(page, galleryID: galleryID, thumbnail: thumbnail, site: site);
     final formats = page.hasAVIF ? ['webp', 'avif'] : ['webp'];
     Object lastError = ContentError.unsupportedFormat;
     for (final refresh in [false, true]) {

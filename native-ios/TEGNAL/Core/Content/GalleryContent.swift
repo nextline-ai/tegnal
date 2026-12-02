@@ -310,7 +310,7 @@ enum SiteTerms {
         switch backend {
         case .indexed: return common.union(["anime"])
         case .keyed: return common.union(["western", "non-h", "cosplay", "photo", "misc"])
-        case .document: return common.union(["western", "non-h", "cosplay", "photo", "misc", "private"])
+        case .document, .paged: return common.union(["western", "non-h", "cosplay", "photo", "misc", "private"])
         }
     }
 
@@ -354,7 +354,11 @@ enum GalleryCategory {
     /// What the connected site can filter by. Until its protocol is known, only categories every protocol has.
     static var available: [String] {
         guard MangaUrls.hasResolvedBackend else { return common }
-        return MangaUrls.backend == .indexed ? common + ["anime"] : common + ["western", "non-h", "cosplay", "photo", "misc"]
+        switch MangaUrls.backend {
+        case .indexed: return common + ["anime"]
+        case .paged: return common + ["western", "non-h", "cosplay", "photo", "misc", "private"]
+        case .keyed, .document: return common + ["western", "non-h", "cosplay", "photo", "misc"]
+        }
     }
 
     /// One spelling per category, whichever way a site or an imported catalog wrote it.
@@ -418,6 +422,8 @@ enum GallerySort: String, CaseIterable, Identifiable, Sendable {
     /// Keyed catalogs rank what is popular right now, plus the toplists and watched tags the
     /// website itself links to.
     static var available: [GallerySort] {
+        // Paged catalogs list newest first only.
+        if MangaUrls.hasResolvedBackend, MangaUrls.backend == .paged { return [.latest] }
         guard MangaUrls.hasResolvedBackend, MangaUrls.backend == .keyed else { return [.latest, .today, .week, .month, .year] }
         var sorts: [GallerySort] = [.latest, .today]
         if MangaUrls.keyedFeatures.contains(.toplist) { sorts += [.month, .year, .allTime] }
@@ -523,12 +529,17 @@ enum PageJump: Equatable, Sendable {
     ///   it has no jump.
     /// - document catalogs take a starting offset in their list request, up to 5,000; the merge of
     ///   two lanes, as above, has none.
+    /// - paged catalogs number their list pages and say how long a list is, so any page is one
+    ///   request; rows they leave to the app to filter make pages uneven, so then there is no jump.
     /// - keyed catalogs page by a cursor (the last work shown), so a page number cannot be reached
     ///   without reading every page before it: no jump.
     static func comics(backend: MangaUrls.Backend, query: GalleryQuery, pageSize: Int) -> PageJump {
         let merges = query.language != "all" && query.allowsLanguageExceptions
         switch backend {
         case .keyed: return .unavailable
+        case .paged:
+            let filters = (try? PagedCatalogSource.request(query))?.filters ?? true
+            return filters ? .unavailable : .numbered(lastPage: nil)
         case .document: return merges ? .unavailable : .numbered(lastPage: page(offset: DocumentCatalogSource.maximumOffset, pageSize: pageSize))
         case .indexed:
             let mergesIndex = merges && query.sort == .latest && query.artist == nil && query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -596,6 +607,14 @@ enum ContentRoute: Hashable {
         if let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems?.first(where: { $0.name == "f_search" })?.value,
            let search = raw.replacingOccurrences(of: "+", with: "%20").removingPercentEncoding {
             return keyedSearch(search)
+        }
+        // A paged catalog's links search by path, with the words spaced as tags read.
+        if url.path.hasPrefix("/search/") {
+            var path = String(url.path(percentEncoded: true).dropFirst("/search/".count))
+            // Shared links may come encoded twice.
+            for _ in 0..<2 { path = path.removingPercentEncoding ?? path }
+            let search = path.split(separator: "|").map { $0.replacingOccurrences(of: " ", with: "_") }.joined(separator: " ")
+            if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .query(search) }
         }
         if let id = GalleryIDParser.parse(raw).first {
             if url.path.hasPrefix("/reader/") || (url.path.hasPrefix("/r/") && url.fragment != nil) {

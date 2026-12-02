@@ -162,10 +162,10 @@ class _SiteAccountSectionState extends State<SiteAccountSection> {
   bool get _keyed => _scoped(() => MangaUrls.hasResolvedBackend && MangaUrls.backend == MangaBackend.keyed);
 
   /// Whether the account keeps favorites the app can sync with its folders.
-  bool get _keepsFavorites => _scoped(() => MangaUrls.hasResolvedBackend && MangaUrls.backend != MangaBackend.indexed);
+  bool get _keepsFavorites => _scoped(() => MangaUrls.hasResolvedBackend && MangaUrls.backend.keepsFavorites);
 
   /// Whether accounts matter here: a website that uses them, or one not recognized yet that may be members-only.
-  bool get _showsAccount => _signedIn || _scoped(() => MangaUrls.usesAccount || !MangaUrls.hasResolvedBackend || MangaUrls.backend != MangaBackend.indexed);
+  bool get _showsAccount => _signedIn || _scoped(() => MangaUrls.usesAccount || !MangaUrls.hasResolvedBackend || MangaUrls.backend.keepsFavorites);
 
   Future<void> _loadAccountDetails() async {
     // The image allowance and favorites belong to the checked website's reader.
@@ -727,6 +727,9 @@ class _SiteSignInViewState extends State<SiteSignInView> {
   /// For a site that signs in on its own pages: its host. Null for the forum identity.
   late final String? _session = SiteAccountActions.scoped(widget.site, () => MangaUrls.usesSiteSession ? MangaUrls.configuredHost : null);
 
+  /// The cookie that alone shows the site signed in, where it names one.
+  late final String? _sessionCookie = SiteAccountActions.scoped(widget.site, () => MangaUrls.sessionCookie);
+
   @override
   void initState() {
     super.initState();
@@ -794,7 +797,14 @@ class _SiteSignInViewState extends State<SiteSignInView> {
       if (agent != null) SiteClearance.save(cookies, userAgent: agent, host: url.host);
     }
     final session = _session;
-    if (session != null) {
+    final sessionCookie = _sessionCookie;
+    if (session != null && sessionCookie != null) {
+      // The site signs in inside a window on any of its pages and keeps only a token: its arrival
+      // on the site's own address is the sign-in. The browser sends only cookies still valid.
+      final own = SiteAccountActions.parseCookieHeader(await WebCookies.header(Uri.https(session, '/')));
+      if (!mounted || _done || !own.any((cookie) => cookie.name == sessionCookie && cookie.value.isNotEmpty)) return;
+      if (!SiteAccountActions.finishSessionSignIn(own, widget.content, site: widget.site)) return;
+    } else if (session != null) {
       if (SiteClearance.domain(url.host) != SiteClearance.domain(session)) return;
       final Object? asks;
       try {

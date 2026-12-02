@@ -6,13 +6,7 @@ struct BooruBackupView: View {
     var body: some View {
         Form {
             BooruFolderStyleSection()
-            LibraryMaintenanceLinks(booru: true)
             LibraryBackupSection(busy: $busy)
-            Section {
-                NavigationLink { ChallengeBackupView() } label: { Label { Text(L10n.text("Challenge Backup and Import")) } icon: { Image(systemName: "dice").foregroundStyle(.purple) } }
-                NavigationLink { AnimeBoxesImportView() } label: { Label(L10n.text("Import from Another Image Viewer"), systemImage: "square.and.arrow.down.on.square") }
-                    .accessibilityIdentifier("booru.importLink")
-            }.disabled(busy)
             CloudSyncSection()
         }
         .navigationTitle(L10n.text("Library Management"))

@@ -117,7 +117,7 @@ class DocumentCatalogSource {
     for (var attempt = 0; attempt < 2; attempt++) {
       // A missing thumbnail must never silently download a reader-sized image.
       final candidate = thumbnail ? current.thumbnailURL : current.imageURL;
-      if (attempt > 0 || current.sourceSite != site || candidate == null || _expired(candidate)) {
+      if (attempt > 0 || current.sourceSite != site || candidate == null || expired(candidate)) {
         final document = await gallery(galleryID, site: site, force: true);
         if (index == null || index < 0 || index >= document.pages.length) throw ContentError.invalidResponse;
         current = document.pages[index];
@@ -602,7 +602,7 @@ class DocumentCatalogSource {
 
   static bool safeHostForKeyed(String host) => _safeHost(host);
 
-  static bool _expired(Uri url) {
+  static bool expired(Uri url) {
     final value = ContentURL.queryValue(url, 'expires');
     final timestamp = value == null ? null : double.tryParse(value);
     if (timestamp == null) return false;

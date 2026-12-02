@@ -40,12 +40,45 @@ class LibraryManagementContext {
   final VoidCallback? restored;
 }
 
-/// `MangaLibraryToolsView`: organizing, backup and restore, library status and automatic fetching.
+/// `LibraryMaintenanceLinks`: the Library & Storage page's links to sorting saved works into
+/// folders and cleaning up duplicates, for comics or images.
+class LibraryMaintenanceLinks extends StatelessWidget {
+  const LibraryMaintenanceLinks({super.key, required this.library, this.booru = false});
+  final LibraryManagementContext library;
+  final bool booru;
+
+  @override
+  Widget build(BuildContext context) {
+    void open(WidgetBuilder builder) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: builder));
+    return FormSection(
+      prominentHeader: true,
+      rowColor: FormColors.listRow.resolveFrom(context),
+      header: Text(L10n.text('Organize Saved Works')),
+      children: [
+        SettingsLinkRow(
+          title: L10n.text('Classify into Folders'),
+          icon: CupertinoIcons.folder_badge_person_crop,
+          onTap: () => open((_) => LibraryOrganizationView(library: library, booru: booru)),
+        ),
+        Semantics(
+          identifier: 'settings.duplicates',
+          child: SettingsLinkRow(
+            title: L10n.text('Clean Up Duplicates'),
+            icon: CupertinoIcons.square_on_square,
+            onTap: () => open((_) => DuplicateCleanupView(database: library.database, images: library.images, booru: booru)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// `MangaLibraryToolsView`: backup and restore, library status and automatic fetching.
 class LibraryManagementView extends StatefulWidget {
   const LibraryManagementView({super.key, required this.library, this.booru = false, this.extraSections = const []});
   final LibraryManagementContext library;
 
-  /// Each mode's imports, placed after its backup.
+  /// Sections a mode adds after its backup, such as image mode's challenge backup.
   final List<Widget> extraSections;
 
   /// `BooruBackupView`: image mode organizes its own favorites and has no comics catalog.
@@ -245,25 +278,6 @@ class _LibraryManagementViewState extends State<LibraryManagementView> {
       title: L10n.text('Library Management'),
       children: [
         if (widget.booru) ...[BooruFolderStyleSection(store: widget.library.images), settingsSectionGap],
-        section(
-          header: L10n.text('Organize Saved Works'),
-          children: [
-            SettingsLinkRow(
-              title: L10n.text('Classify into Folders'),
-              icon: CupertinoIcons.folder_badge_person_crop,
-              onTap: () => open((_) => LibraryOrganizationView(library: widget.library, booru: widget.booru)),
-            ),
-            Semantics(
-              identifier: 'settings.duplicates',
-              child: SettingsLinkRow(
-                title: L10n.text('Clean Up Duplicates'),
-                icon: CupertinoIcons.square_on_square,
-                onTap: () => open((_) => DuplicateCleanupView(database: widget.library.database, images: widget.library.images, booru: widget.booru)),
-              ),
-            ),
-          ],
-        ),
-        settingsSectionGap,
         IgnorePointer(
           ignoring: _busy,
           child: section(
