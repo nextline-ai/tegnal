@@ -155,6 +155,34 @@ void main() {
       expect(loader.firstPage, 1);
     });
 
+    // testATrimmedListStartsOnTheFirstWorksPage.
+    test('after a trim the list starts on the page of its first work, and Previous Page goes back to its start', () async {
+      final source = _PageRecordingSource();
+      final loader = GalleryFeedLoader(
+        source: source,
+        images: PageImageStore(source: source),
+      );
+      addTearDown(loader.dispose);
+      await loader.load(const GalleryQuery(), reset: true, site: 'catalog.example');
+      for (var page = 0; page < 3; page++) {
+        await loader.load(const GalleryQuery(), reset: false);
+      }
+      expect(loader.ids, hasLength(96));
+      loader.trimLeading(48);
+      expect(loader.ids.first, 48);
+      expect(loader.firstPage, 3);
+      expect(loader.startsMidPage, isFalse);
+      expect(loader.previousPage, 2);
+      loader.trimLeading(30);
+      expect(loader.ids.first, 78);
+      expect(loader.firstPage, 4, reason: 'work 78 is on page 4');
+      expect(loader.startsMidPage, isTrue);
+      expect(loader.previousPage, 4, reason: 'Previous Page reads page 4 from its start');
+      await loader.load(const GalleryQuery(), reset: false);
+      expect(loader.ids.last, 119, reason: 'scrolling on still reads the next page');
+      expect(loader.lastLoadedPage, 5);
+    });
+
     // testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse.
     test('the search field settles whole and tucks away only before the list is used', () {
       expect(SearchFieldPlacement.settle(0), isNull);
