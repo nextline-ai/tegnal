@@ -2480,22 +2480,22 @@ extension ReaderUXTests {
         #endif
     }
 
-    /// The on-device model sometimes writes a note such as [[윙크]] instead of, or beside, a line.
-    func testModelNotesAreRemovedAndANoteAloneShowsNothing() {
+    /// Brackets and symbols in a reply stay as the model wrote them (user's rule, 2026-12-02):
+    /// inner thoughts in （…） must never lose their text. Only SKIP is taken out.
+    func testBracketsInRepliesStayAndOnlySkipIsRemoved() {
         func clean(_ reply: String, _ source: String = "ねえ") -> String? { ReaderImprovedTranslation.cleaned(reply, source: source) }
-        XCTAssertEqual(clean("[[윙크]]"), "")
-        XCTAssertEqual(clean("*윙크*"), "")
-        XCTAssertEqual(clean("(웃음)"), "")
         XCTAssertEqual(clean("SKIP"), "")
         XCTAssertEqual(clean("[[skip]]"), "")
-        XCTAssertEqual(clean("[[윙크]] 있잖아"), "있잖아")
-        XCTAssertEqual(clean("있잖아 (웃음)"), "있잖아")
-        XCTAssertEqual(clean("【한숨】 정말이지…"), "정말이지…")
-        XCTAssertEqual(clean("그건 (비밀)이야", "それは（秘密）だよ"), "그건 이야", "Full-width brackets in the original keep only ASCII ones from the model removed")
-        XCTAssertEqual(clean("그건 （비밀）이야", "それは（秘密）だよ"), "그건 （비밀）이야", "A bracket the original uses stays")
+        XCTAssertEqual(clean("고마워요 [[SKIP]]"), "고마워요")
+        XCTAssertEqual(clean("Let's skip it"), "Let's skip it", "The word skip in a translation is not the SKIP marker")
+        XCTAssertEqual(clean("(웃음)"), "(웃음)")
+        XCTAssertEqual(clean("[[윙크]] 있잖아"), "[[윙크]] 있잖아")
+        XCTAssertEqual(clean("【한숨】 정말이지…"), "【한숨】 정말이지…")
+        XCTAssertEqual(clean("그건 (비밀)이야", "それは（秘密）だよ"), "그건 (비밀)이야", "Half-width brackets for a full-width original stay")
+        XCTAssertEqual(clean("*♡* 「좋아」 <정말>"), "*♡* 「좋아」 <정말>")
         XCTAssertNil(clean("[오류]"))
-        XCTAssertEqual(ReaderImprovedTranslation(entries: [(1, "[[윙크]]"), (2, "응")], terms: [])
-            .accepted(for: ["ウインク", "うん"], target: "ko"), [0: "", 1: "응"])
+        XCTAssertEqual(ReaderImprovedTranslation(entries: [(1, "(그렇구나)"), (2, "응")], terms: [])
+            .accepted(for: ["（なるほど）", "うん"], target: "ko"), [0: "(그렇구나)", 1: "응"])
     }
 
     func testNearbyReadingsBecomeOneBalloonAndDistantOnesStayApart() {

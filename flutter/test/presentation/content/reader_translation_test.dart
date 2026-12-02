@@ -209,17 +209,18 @@ void main() {
     expect(calls.length, read, reason: 'Nothing is read again');
   });
 
-  test('notes the model adds, such as [[윙크]], are removed and a note alone shows nothing', () {
+  test('brackets and symbols in a reply stay; only SKIP is removed', () {
+    // User's rule, 2026-12-02: inner thoughts in （…） must never lose their text.
     String? clean(String reply, [String source = 'ねえ']) => ImageTranslation.cleanReply(reply, source: source);
-    expect(clean('[[윙크]]'), '');
-    expect(clean('*윙크*'), '');
-    expect(clean('(웃음)'), '');
     expect(clean('SKIP'), '');
     expect(clean('[[skip]]'), '');
-    expect(clean('[[윙크]] 있잖아'), '있잖아');
-    expect(clean('있잖아 (웃음)'), '있잖아');
-    expect(clean('【한숨】 정말이지…'), '정말이지…');
-    expect(clean('그건 （비밀）이야', 'それは（秘密）だよ'), '그건 （비밀）이야', reason: 'A bracket the original uses stays');
+    expect(clean('고마워요 [[SKIP]]'), '고마워요');
+    expect(clean("Let's skip it"), "Let's skip it", reason: 'The word skip in a translation is not the SKIP marker');
+    expect(clean('(웃음)'), '(웃음)');
+    expect(clean('[[윙크]] 있잖아'), '[[윙크]] 있잖아');
+    expect(clean('【한숨】 정말이지…'), '【한숨】 정말이지…');
+    expect(clean('그건 (비밀)이야', 'それは（秘密）だよ'), '그건 (비밀)이야', reason: 'Half-width brackets for a full-width original stay');
+    expect(clean('*♡* 「좋아」 <정말>'), '*♡* 「좋아」 <정말>');
     expect(clean('[오류]'), isNull);
   });
 
@@ -359,6 +360,39 @@ void main() {
     expect((tester.widget<DecoratedBox>(background).decoration as BoxDecoration).color, const Color(0xffffffff));
   });
 
+  testWidgets('labels take the largest size that fits, and Korean breaks only between words', (tester) async {
+    const style = TextStyle(fontSize: 14);
+    const sentence = '이번에는 정말로 늦지 않을 거라고 약속했잖아';
+    final big = TranslationLabelFit.fitted(sentence, const Size(200, 120), style: style, maximum: 25)!;
+    final small = TranslationLabelFit.fitted(sentence, const Size(120, 60), style: style, maximum: 25)!;
+    expect(big.fontSize, greaterThan(small.fontSize), reason: 'The size follows the balloon, not one fixed size');
+    for (final (fit, width) in [(big, 200.0), (small, 120.0)]) {
+      expect(fit.size.width, lessThanOrEqualTo(width + 0.5));
+      expect(fit.text.replaceAll('\n', ' '), sentence, reason: 'Lines break only where the words already part');
+    }
+    expect(small.size.height, lessThanOrEqualTo(60));
+
+    // A tall, narrow column (vertical Japanese) is laid out across instead of a letter per line.
+    final column = TranslationLabelFit.place(sentence, const Rect.fromLTWH(180, 40, 24, 220), page: const Size(400, 600), style: style);
+    expect(column.frame.width, greaterThan(24));
+    expect(column.fontSize, greaterThanOrEqualTo(TranslationLabelFit.readable));
+    expect(column.text.replaceAll('\n', ' '), sentence);
+  });
+
+  testWidgets('a label whose text cannot fit still shows all of it at the smallest size, never smaller', (tester) async {
+    const text = '아주아주아주아주아주아주긴한단어가들어있는문장입니다';
+    final label = TranslationLabelFit.place(text, const Rect.fromLTWH(10, 10, 30, 12), page: const Size(400, 600), style: const TextStyle(fontSize: 14));
+    expect(label.fontSize, TranslationLabelFit.minimum);
+    expect(label.text, text);
+    expect(label.size.width, greaterThan(30), reason: 'It spreads past the tiny box instead of a letter per line');
+
+    // English in a narrow column keeps whole words and is laid out across.
+    final english = TranslationLabelFit.place('I promise I will not be late this time', const Rect.fromLTWH(180, 30, 24, 210),
+        page: const Size(400, 600), style: const TextStyle(fontSize: 14));
+    expect(english.text.split('\n').every((line) => line.split(' ').every(['I', 'promise', 'will', 'not', 'be', 'late', 'this', 'time'].contains)), isTrue);
+    expect(english.frame.width, greaterThan(24));
+  });
+
   test('AI translation style keeps text readable and opacity in range', () {
     const plain = TranslationStyle();
     expect(plain.fill, const Color(0xFFFFFFFF));
@@ -391,5 +425,36 @@ void main() {
     expect(session.balloons(gallery.pages[0].hash)?.single.text, '번역 1');
     expect(refines, isEmpty);
     expect(ReaderPreferences.continuousTranslation, isFalse, reason: 'Off without the model, whatever was chosen');
+  });
+
+  test('standard translation follows turned pages without the AI model rewriting them', () async {
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences())..toggle(ai: false);
+    addTearDown(session.dispose);
+    expect(session.usesAI, isFalse);
+
+    session.follow(gallery, index: 0, count: 1, images: images);
+    await settle(session);
+    expect(session.balloons(gallery.pages[0].hash)?.single.text, '번역 1');
+    session.follow(gallery, index: 1, count: 1, images: images);
+    await settle(session);
+    expect(session.balloons(gallery.pages[1].hash), isNotNull, reason: 'The next page is translated as the page turns');
+    expect(refines, isEmpty, reason: 'Standard translation never asks the AI model, even where it is installed');
+
+    // Switching to AI does not show the standard results as if the model had written them.
+    session
+      ..stop()
+      ..toggle();
+    expect(session.usesAI, isTrue);
+    expect(session.balloons(gallery.pages[0].hash), isNull);
+  });
+
+  test('the mode switch offers AI only where the on-device AI model is', () {
+    AITranslationModel.status = AITranslationModel.unavailable;
+    expect(ReaderTranslationModes.available, [ReaderTranslationMode.standard, ReaderTranslationMode.off]);
+    AITranslationModel.status = AITranslationModel.available;
+    expect(ReaderTranslationModes.available, ReaderTranslationMode.values);
   });
 }

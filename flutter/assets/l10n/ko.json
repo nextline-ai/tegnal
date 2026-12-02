@@ -1944,6 +1944,7 @@
  "The tags that defined your year": "올해를 만든 태그",
  "The task was canceled.": "작업이 취소되었습니다.",
  "The translation model could not be downloaded. Check your connection and try again.": "번역 모델을 내려받지 못했습니다. 연결을 확인하고 다시 시도하세요.",
+ "Translation took too long. Check your connection and try again.": "번역이 너무 오래 걸립니다. 연결을 확인하고 다시 시도하세요.",
  "The values of the cookies named “ipb_member_id”, “ipb_pass_hash” and, for members-only websites, “igneous”. They’re kept only in this device’s keychain and sent only to the connected website.": "“ipb_member_id”, “ipb_pass_hash” 쿠키의 값과, 회원 전용 웹사이트라면 “igneous” 쿠키의 값입니다. 이 기기의 키체인에만 보관하고 연결한 웹사이트에만 보냅니다.",
  "The website didn't accept the saved account details. Check the username and API key in the server's settings.": "웹사이트가 저장한 계정 정보를 받아들이지 않았습니다. 서버 설정에서 사용자 이름과 API 키를 확인하세요.",
  "The website didn't accept the saved account details. In the server's settings, enter the numeric User ID and the API key shown together in your account options on the website.": "웹사이트가 저장한 계정 정보를 받아들이지 않았습니다. 서버 설정에 웹사이트 계정 옵션에서 API 키와 함께 표시되는 숫자 사용자 ID와 API 키를 입력하세요.",

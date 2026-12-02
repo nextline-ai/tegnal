@@ -174,9 +174,6 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   String? _toast;
   Timer? _toastTimer;
 
-  /// The page being translated on its own, shown over the reader until Original closes it.
-  int? _translating;
-
   /// Translation mode, kept while pages turn.
   late final _translation = ReaderTranslationSession(widget.preferences)..addListener(_translationChanged);
   Timer? _translationScrollTimer;
@@ -193,8 +190,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     return _mode == ReaderMode.continuous.rawValue && center != null && center < total ? center : _current;
   }
   bool _showsTranslationBar = false;
+  /// Both AI and standard translation stay on while pages turn; standard skips the AI model's rewrite.
   ReaderTranslationMode get _translationMode =>
-      _translation.isOn ? ReaderTranslationMode.ai : (_translating != null ? ReaderTranslationMode.standard : ReaderTranslationMode.off);
+      !_translation.isOn ? ReaderTranslationMode.off : (_translation.usesAI ? ReaderTranslationMode.ai : ReaderTranslationMode.standard);
 
   /// The translation pill shows for a moment after something changes, then fades away.
   Timer? _autoTimer;
@@ -242,7 +240,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   double get _autoSeconds => (_defaults.object('reader.autoSeconds') as num?)?.toDouble() ?? 10;
   int get _count => readerSpreadCount(_pagesPerSpread);
   bool get _zoomed => _zoomedPages.isNotEmpty;
-  bool get _active => !_exiting && !_opening.needsConfirmation && !_sheetOpen && _translating == null;
+  bool get _active => !_exiting && !_opening.needsConfirmation && !_sheetOpen;
   int get _prefetchCount => _defaults.integerOrNull(ReaderSettingKeys.prefetch) ?? 3;
 
   /// Follows the visible page; speculation stops while zoomed, behind a sheet or in the background.
@@ -818,7 +816,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
                             child: Text('${_current + 1} / ${gallery.pages.length}', style: TegnalType.style(12, color: const Color(0xFFFFFFFF))),
                           ),
                         // Above the quick menu kept at the bottom, so neither covers the other.
-                        if (!_menuVisible && !_sheetOpen && _translating == null && gallery != null)
+                        if (!_menuVisible && !_sheetOpen && gallery != null)
                           if (_versionSuggestion(gallery) case final version?) ...[
                             const SizedBox(height: 8),
                             ReaderVersionBanner(
@@ -844,18 +842,6 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
                         menuKey: _menuKey,
                         next: _advanceGuide,
                         finish: _finishGuide,
-                      ),
-                    ),
-                  if (_translating case final index? when gallery != null && index < gallery.pages.length)
-                    Positioned.fill(
-                      child: ImageTranslationView(
-                        key: ValueKey(index),
-                        loadImage: () => widget.images.data(gallery.pages[index], galleryID: widget.galleryID),
-                        preferences: _defaults,
-                        failed: (message) {
-                          setState(() => _translating = null);
-                          _showToast(message);
-                        },
                       ),
                     ),
                   if (_translation.isOn && !_menuVisible && !_sheetOpen && gallery != null && _current < gallery.pages.length)
@@ -937,12 +923,17 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   }
 
   /// Opens the translation bar with the usual default, or closes it and stops translating.
-  void _translate() {
+  Future<void> _translate() async {
     final opening = !_showsTranslationBar;
     setState(() {
       _menuVisible = false;
       _showsTranslationBar = opening;
     });
+    // Ask the device about the AI model first, so AI is never picked or offered where it is missing.
+    if (opening && !AITranslationModel.checked) {
+      await AITranslationModel.check();
+      if (!mounted || !_showsTranslationBar) return;
+    }
     if (opening && ReaderPreferences.wantsUnavailableAI) {
       _showToast(L10n.text('This device doesn’t have the on-device AI model, so the standard translation is used.'));
     }
@@ -959,13 +950,13 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (mode == _translationMode) return;
     _translationScrollTimer?.cancel();
     if (_translation.isOn) _translation.stop();
-    setState(() {
-      _translating = mode == ReaderTranslationMode.standard ? _current : null;
-    });
-    if (mode == ReaderTranslationMode.ai) {
-      _translation.toggle();
+    if (mode != ReaderTranslationMode.off) {
+      // The mode picked becomes what Translate starts next time, as on iOS.
+      ReaderPreferences.defaults.set(ReaderPreferences.continuousTranslationKey, mode == ReaderTranslationMode.ai);
+      _translation.toggle(ai: mode == ReaderTranslationMode.ai);
       _followTranslation();
     }
+    setState(() {});
     _scheduleAuto();
   }
 
