@@ -272,10 +272,7 @@ void main() {
 
   test('a viewport translation projects its text and background to page coordinates', () {
     const area = Rect.fromLTWH(.25, .5, .5, .25);
-    const region = TranslatedRegion(
-      text: 'dialogue', left: .25, top: .5, width: .5, height: .25,
-      placement: Rect.fromLTWH(.25, .5, .5, .25),
-    );
+    const region = TranslatedRegion(text: 'dialogue', left: .25, top: .5, width: .5, height: .25, placement: Rect.fromLTWH(.25, .5, .5, .25));
     final mapped = region.inArea(area);
     expect(mapped.placement, const Rect.fromLTWH(.375, .625, .25, .0625));
     expect(mapped.top, .625);
@@ -360,6 +357,130 @@ void main() {
     expect((tester.widget<DecoratedBox>(background).decoration as BoxDecoration).color, const Color(0xffffffff));
   });
 
+  testWidgets('a translation set from the text mask sits on its painted-out lettering in the page colours', (tester) async {
+    // A 1 × 1 opaque PNG stands in for the painted-out lettering.
+    final png = Uint8List.fromList(const [
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
+      0x00,
+      0x00,
+      0x00,
+      0x0d,
+      0x49,
+      0x48,
+      0x44,
+      0x52,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0x08,
+      0x06,
+      0x00,
+      0x00,
+      0x00,
+      0x1f,
+      0x15,
+      0xc4,
+      0x89,
+      0x00,
+      0x00,
+      0x00,
+      0x0d,
+      0x49,
+      0x44,
+      0x41,
+      0x54,
+      0x78,
+      0x9c,
+      0x63,
+      0xf8,
+      0xff,
+      0xff,
+      0x3f,
+      0x00,
+      0x05,
+      0xfe,
+      0x02,
+      0xfe,
+      0xa7,
+      0x35,
+      0x81,
+      0x84,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x49,
+      0x45,
+      0x4e,
+      0x44,
+      0xae,
+      0x42,
+      0x60,
+      0x82,
+    ]);
+    final balloon = TranslatedRegion(
+      text: '정말 괜찮은 거야?',
+      left: 0.6,
+      top: 0.1,
+      width: 0.1,
+      height: 0.3,
+      placement: const Rect.fromLTWH(0.55, 0.15, 0.3, 0.2),
+      background: const Color(0xff141414),
+      ink: const Color(0xfffafafa),
+      patches: [TranslationPatch(area: const Rect.fromLTWH(0.6, 0.1, 0.1, 0.3), png: png)],
+      characterHeight: 0.03,
+    );
+    final art = TranslatedRegion(
+      text: '두근두근',
+      left: 0.1,
+      top: 0.7,
+      width: 0.05,
+      height: 0.1,
+      placement: const Rect.fromLTWH(0.08, 0.7, 0.1, 0.1),
+      background: const Color(0xffb422a0),
+      ink: const Color(0xffffe628),
+      patches: [TranslationPatch(area: const Rect.fromLTWH(0.1, 0.7, 0.05, 0.1), png: png)],
+      outlined: true,
+      characterHeight: 0.02,
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(width: 400, height: 600, child: TranslatedRegionsLayer(regions: [balloon, art])),
+        ),
+      ),
+    );
+
+    expect(find.byType(Image), findsNWidgets(2), reason: 'Each block lettering is painted out by its patch');
+    expect(find.byType(DecoratedBox), findsNothing, reason: 'No backing box over a typeset balloon');
+    // The label breaks between words, so its lines are matched with the breaks as spaces.
+    Finder label(String text) => find.byWidgetPredicate((widget) => widget is Text && widget.data?.replaceAll('\n', ' ') == text);
+    final balloonText = tester.widget<Text>(label('정말 괜찮은 거야?'));
+    expect(balloonText.style!.color, const Color(0xfffafafa), reason: 'White lettering on black paper stays white');
+    expect(balloonText.style!.fontSize, lessThanOrEqualTo(0.03 * 600 * 1.1 + 0.01), reason: 'No larger than the original characters');
+    expect(tester.getCenter(label('정말 괜찮은 거야?')).dx, closeTo(0.7 * 400, 1));
+    final artTexts = tester.widgetList<Text>(label('두근두근')).toList();
+    expect(artTexts, hasLength(2), reason: 'Lettering on the art gets an outline under the text');
+    expect(artTexts.first.style!.foreground!.color.toARGB32(), 0xffb422a0);
+    expect(artTexts.last.style!.color, const Color(0xffffe628));
+    expect(balloon.inArea(const Rect.fromLTWH(0, 0.5, 1, 0.5)).characterHeight, closeTo(0.015, 1e-9));
+    expect(TranslatedRegion.mergingNearby([balloon, balloon.withText('x')]).single.patches, hasLength(2));
+  });
+
   testWidgets('labels take the largest size that fits, and Korean breaks only between words', (tester) async {
     const style = TextStyle(fontSize: 14);
     const sentence = '이번에는 정말로 늦지 않을 거라고 약속했잖아';
@@ -387,8 +508,12 @@ void main() {
     expect(label.size.width, greaterThan(30), reason: 'It spreads past the tiny box instead of a letter per line');
 
     // English in a narrow column keeps whole words and is laid out across.
-    final english = TranslationLabelFit.place('I promise I will not be late this time', const Rect.fromLTWH(180, 30, 24, 210),
-        page: const Size(400, 600), style: const TextStyle(fontSize: 14));
+    final english = TranslationLabelFit.place(
+      'I promise I will not be late this time',
+      const Rect.fromLTWH(180, 30, 24, 210),
+      page: const Size(400, 600),
+      style: const TextStyle(fontSize: 14),
+    );
     expect(english.text.split('\n').every((line) => line.split(' ').every(['I', 'promise', 'will', 'not', 'be', 'late', 'this', 'time'].contains)), isTrue);
     expect(english.frame.width, greaterThan(24));
   });

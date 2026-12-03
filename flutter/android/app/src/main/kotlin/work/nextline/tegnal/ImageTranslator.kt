@@ -276,9 +276,14 @@ object ImageTranslator {
         // A Japanese work's pages go to the comic text models when they are downloaded (Dart sends them only for
         // Japanese works); other languages keep ML Kit.
         val comicUsable = comicText != null && targetLanguage != TranslateLanguage.JAPANESE
+        // Where the comic text models set each translation, from their text mask (ComicTextTypesetting).
+        val typeset = java.util.IdentityHashMap<PageText.Piece, ComicTextTypesetting.Layout>()
         fun readComic(): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>>? {
             // A model that cannot run leaves the page to ML Kit, as before the models were downloaded.
-            val pieces = runCatching { readComicPage(file, bounds.outWidth, bounds.outHeight, comicText!!) }.getOrNull() ?: return null
+            val read = runCatching { readComicPage(file, bounds.outWidth, bounds.outHeight, comicText!!) }.getOrNull() ?: return null
+            typeset.clear()
+            for ((piece, layout) in read) if (layout != null) typeset[piece] = layout
+            val pieces = read.map { it.first }
             // The blocks are whole balloons already: they are only ordered, never joined.
             val ordered = layout?.orderBalloons(pieces, rtl = true, join = false) ?: ComicTextDecoding.ordered(pieces)
             return ordered to emptyMap()
@@ -334,6 +339,7 @@ object ImageTranslator {
         }
         return mapOf(
             "regions" to foreign.map { block ->
+                typeset[block]?.let { return@map typesetRegion(block, translated[block], it, width, height, keepEffects) }
                 val focus = focused[block]
                 val placement = focus?.let { it.label to it.background } ?: layout?.place(block.box, blocks.filter { it !== block }.map { it.box })
                 fun coordinates(box: PageText.Box) = listOf(box.left / width, box.top / height, box.width / width, box.height / height)
@@ -363,7 +369,7 @@ object ImageTranslator {
      * pixels on a side and 8 million pixels in all: the detector sees it at 640 × 640, and a balloon
      * keeps enough pixels for the recognizer's 224 × 224.
      */
-    private fun readComicPage(file: File, width: Int, height: Int, comicText: Pair<File, Int>): List<PageText.Piece> {
+    private fun readComicPage(file: File, width: Int, height: Int, comicText: Pair<File, Int>): List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>> {
         val models = ComicTextReader.models(comicText.first, comicText.second)
         var sample = 1
         while (maxOf(width, height) / sample > 4096 || width.toLong() * height / (sample.toLong() * sample) > 8_000_000) sample *= 2
@@ -378,7 +384,46 @@ object ImageTranslator {
         } finally {
             bitmap.recycle()
         }
-        return ComicTextReader.read(pixels, decodedWidth, decodedHeight, models, scale = width.toDouble() / decodedWidth)
+        return ComicTextReader.readTypeset(pixels, decodedWidth, decodedHeight, models, scale = width.toDouble() / decodedWidth)
+    }
+
+    /**
+     * A region set from the comic text models' mask: the lettering painted out by a patch, the
+     * label in the balloon's inside (or around the lettering, outlined, on the art), the page's own
+     * paper and ink, and the original character height as the largest size.
+     */
+    private fun typesetRegion(
+        block: PageText.Piece, text: String?, layout: ComicTextTypesetting.Layout, width: Double, height: Double, keepEffects: Boolean,
+    ): Map<String, Any?> {
+        fun area(value: ComicTextTypesetting.Area) = listOf(value.left, value.top, value.width, value.height)
+        val patch = layout.patch?.let { pixels ->
+            val bitmap = Bitmap.createBitmap(pixels, layout.patchWidth, layout.patchHeight, Bitmap.Config.ARGB_8888)
+            try {
+                java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        val box = block.box
+        return mapOf(
+            "text" to text,
+            "source" to block.text,
+            "left" to box.left / width,
+            "top" to box.top / height,
+            "width" to box.width / width,
+            "height" to box.height / height,
+            "vertical" to PageText.columns(block),
+            "lines" to block.lines,
+            "placement" to area(layout.label),
+            "erase" to area(layout.erase),
+            "leaveEffectOriginal" to (keepEffects && PageText.shortLettering(block)),
+            "background" to ((0xff shl 24) or layout.paper),
+            "ink" to layout.ink?.let { (0xff shl 24) or it },
+            "patch" to patch,
+            "patchArea" to area(layout.erase),
+            "outlined" to !layout.enclosed,
+            "characterHeight" to layout.characterHeight,
+        )
     }
 
     private fun readInteriors(file: File, interiors: List<ImprovedPageLayout.Interior>): Map<PageText.Piece, ImprovedPageLayout.Interior> {

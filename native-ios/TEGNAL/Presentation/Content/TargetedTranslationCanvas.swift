@@ -141,9 +141,10 @@ final class TranslatedPageView: UIView {
 /// The size translated text starts at over a balloon. Vertical balloons are sized by column width,
 /// since horizontal translated text runs across them; labels then shrink to fit.
 enum ReaderTranslationLabel {
-    static func fitted(_ text: String, in frame: CGRect) -> (font: UIFont, text: String) {
+    /// `largest` replaces the usual 25-point ceiling when the original lettering's size is known.
+    static func fitted(_ text: String, in frame: CGRect, largest: CGFloat? = nil) -> (font: UIFont, text: String) {
         var lower: CGFloat = 3
-        var upper = max(lower, min(25, frame.height * 0.77))
+        var upper = max(lower, min(largest ?? 25, frame.height * 0.77))
         let width = max(1, frame.width)
         let constraints = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
         let keepsWords = text.unicodeScalars.contains { (0xAC00...0xD7AF).contains($0.value) }

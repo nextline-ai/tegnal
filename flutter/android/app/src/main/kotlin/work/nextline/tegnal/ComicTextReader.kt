@@ -13,8 +13,8 @@ import java.nio.LongBuffer
  * for comics reads each block whole, vertical columns and furigana included. ML Kit reads printed
  * lines well but splits or misreads vertical balloon text; these models were trained on comic pages.
  *
- * The models: comic-text-detector's text-block output (GPL-3.0, by dmMaze; its author's published
- * ONNX weights, pruned to that output) and manga-ocr-base (ViT encoder + BERT decoder, Apache-2.0,
+ * The models: comic-text-detector's text-block and text-mask outputs (GPL-3.0, by dmMaze; its
+ * author's published ONNX weights, pruned to those outputs) and manga-ocr-base (ViT encoder + BERT decoder, Apache-2.0,
  * by kha-white, int8), as ONNX files the app downloads in Translation settings
  * (`ComicTextModelStore` in Dart). Only Japanese works use them. Nothing leaves the device.
  *
@@ -39,11 +39,17 @@ object ComicTextReader {
             return FloatArray(buffer.remaining()).also { buffer.get(it) }
         }
 
-        /** The detector's rows [64512 × 7] for a [ComicTextPixels.detectorInput]. */
-        fun detect(input: FloatArray): FloatArray {
+        /**
+         * The detector's rows [64512 × 7] and its text mask [1024 × 1024] for a
+         * [ComicTextPixels.detectorInput]; the mask is null for a detector without one.
+         */
+        fun detect(input: FloatArray): Pair<FloatArray, FloatArray?> {
             val side = ComicTextDecoding.DETECTOR_SIDE.toLong()
             OnnxTensor.createTensor(environment, FloatBuffer.wrap(input), longArrayOf(1, 3, side, side)).use { pixels ->
-                detector.run(mapOf("images" to pixels)).use { result -> return floats(result, "blk") }
+                detector.run(mapOf("images" to pixels)).use { result ->
+                    val mask = if (result.get("seg").isPresent) floats(result, "seg") else null
+                    return floats(result, "blk") to mask
+                }
             }
         }
 
@@ -95,14 +101,19 @@ object ComicTextReader {
     }
 
     /**
-     * The page's lettering, one piece per block in the page's pixels, unordered and unplaced: the
-     * reader's balloon layout orders and places them. [argb] holds the page at [width] × [height];
-     * [scale] page pixels per given pixel, when the page was decoded smaller.
+     * The page's lettering, one piece per block in the page's pixels, unordered: the reader's
+     * balloon layout orders them. Each piece comes with where its translation goes
+     * ([ComicTextTypesetting]) when the detector gave its text mask. [argb] holds the page at
+     * [width] × [height]; [scale] page pixels per given pixel, when the page was decoded smaller.
      */
-    fun read(argb: IntArray, width: Int, height: Int, models: Models, scale: Double = 1.0): List<PageText.Piece> {
-        val rows = models.detect(ComicTextPixels.detectorInput(argb, width, height))
+    fun readTypeset(argb: IntArray, width: Int, height: Int, models: Models, scale: Double = 1.0): List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>> {
+        val (rows, values) = models.detect(ComicTextPixels.detectorInput(argb, width, height))
         val (drawnWidth, drawnHeight) = ComicTextDecoding.drawnSize(width, height)
-        val pieces = mutableListOf<PageText.Piece>()
+        val page = values?.let { ComicTextTypesetting.Page.of(argb, width, height) }
+        val mask = page?.let {
+            ComicTextTypesetting.mask(values, ComicTextDecoding.DETECTOR_SIDE, drawnWidth.toDouble(), drawnHeight.toDouble(), it.width, it.height)
+        }
+        val pieces = mutableListOf<Pair<PageText.Piece, ComicTextTypesetting.Layout?>>()
         for (block in ComicTextDecoding.blocks(rows, drawnWidth.toDouble(), drawnHeight.toDouble())) {
             val crop = ComicTextDecoding.pixels(block, width, height)
             val input = ComicTextPixels.recognizerInput(argb, width, crop) ?: continue
@@ -113,8 +124,14 @@ object ComicTextReader {
                 Math.ceil(crop.right * scale).toInt(), Math.ceil(crop.bottom * scale).toInt(),
             )
             val (vertical, lines) = ComicTextDecoding.layout(box.width.toDouble(), box.height.toDouble(), text.codePointCount(0, text.length))
-            pieces.add(PageText.Piece(box, text, PageText.JAPANESE, lines, confidence = block.score, vertical = vertical))
+            val area = ComicTextTypesetting.Area(block.left, block.top, block.width, block.height)
+            val layout = if (page != null && mask != null) ComicTextTypesetting.layout(area, page, mask, vertical, lines) else null
+            pieces.add(PageText.Piece(box, text, PageText.JAPANESE, lines, confidence = block.score, vertical = vertical) to layout)
         }
         return pieces
     }
+
+    /** [readTypeset] without the layouts. */
+    fun read(argb: IntArray, width: Int, height: Int, models: Models, scale: Double = 1.0): List<PageText.Piece> =
+        readTypeset(argb, width, height, models, scale).map { it.first }
 }
