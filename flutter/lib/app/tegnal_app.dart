@@ -700,6 +700,7 @@ class _RootState extends State<_Root> {
       services.sync.libraryRestored();
       services.sync.synchronize();
     },
+    sync: AppPlatform.hasDriveSync ? services.sync : null,
   );
 
   SettingsDependencies get _settings => SettingsDependencies(
@@ -742,6 +743,8 @@ class _RootState extends State<_Root> {
       child: BackupReminderGate(
         database: services.database,
         images: services.booru,
+        sync: AppPlatform.hasDriveSync ? services.sync : null,
+        footprint: () => DriveFootprint.of(database: services.database, images: services.booru),
         isTesting: services.isTesting,
         child: SiteFavoritesSetupGate(
           sync: services.favorites,

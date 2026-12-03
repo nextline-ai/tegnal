@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/backup/automatic_backups.dart';
+import 'package:tegnal/core/backup/backup_retention.dart';
 import 'package:tegnal/core/backup/update_backup.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/storage/app_database.dart';
@@ -49,7 +50,7 @@ Future<void> _openMenu(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('the list shows each backup with its data version, the always-kept mark and the total size', (tester) async {
+  testWidgets('the list shows each backup with its data version, the kept-longer mark and the total size', (tester) async {
     _phone(tester);
     final seeded = await _seeded(tester);
     final model = seeded.model;
@@ -60,7 +61,8 @@ void main() {
     expect(find.text('Automatic Backups'), findsOneWidget);
     expect(find.textContaining('Before the update to 1.6.0 · '), findsOneWidget, reason: 'With how long ago it was made');
     expect(find.text('Data from 1.5.1 · ${AutomaticBackupText.size(item.size)}'), findsOneWidget);
-    expect(find.text('Always kept'), findsOneWidget);
+    expect(find.text('Kept longer'), findsOneWidget);
+    expect(find.text('Always kept'), findsNothing, reason: 'Nothing is always kept unless chosen');
     expect(find.text('${AutomaticBackupText.size(item.size)} of 100 MB'), findsOneWidget);
     expect(find.text('From another device'), findsNothing, reason: 'This device made it');
     expect(find.text('Keep in Google Drive'), findsNothing, reason: 'No Drive sync in this app: no switch and no footer');
@@ -91,7 +93,7 @@ void main() {
     await tester.tap(find.text('Back Up Now'));
     await _until(tester, () => model.items.length == 2 && !model.isWorking);
     expect(find.text('Manual backup · 0 seconds ago'), findsOneWidget);
-    expect(find.text('Always kept'), findsNWidgets(2), reason: 'The newest backup of each kind is kept');
+    expect(find.text('Kept longer'), findsNWidgets(2), reason: 'The newest backup and the newest before an update are kept longer');
   });
 
   testWidgets('Restore asks first, says it is not merged, and cancelling changes nothing', (tester) async {
@@ -117,19 +119,32 @@ void main() {
     expect(model.items, hasLength(1), reason: 'No safety backup was made');
   });
 
-  testWidgets('deleting an always-kept backup warns more strongly, and deletes only when confirmed', (tester) async {
+  testWidgets('a backup chosen to always keep moves outside the limit, and deleting it warns more strongly', (tester) async {
     _phone(tester);
     final seeded = await _seeded(tester);
     final model = seeded.model;
     await tester.pumpWidget(CupertinoApp(home: AutomaticBackupsView(backups: model, hasDrive: false)));
     await _until(tester, () => !model.isWorking);
-    expect(model.items.single.isProtected, isTrue);
+    expect(model.items.single.keep, BackupKeep.long);
+    expect(find.text('Always Kept, Outside the Limit'), findsNothing);
+
+    await _openMenu(tester);
+    await tester.tap(find.text('Keeping'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Always Keep'));
+    await _until(tester, () => model.items.single.keep == BackupKeep.always && !model.isWorking);
+    expect(model.items.single.choice, BackupKeepChoice.always);
+    expect(find.text('Always kept'), findsOneWidget);
+    expect(find.text('Always Kept'), findsOneWidget, reason: 'Its own section');
+    expect(find.text('Always Kept, Outside the Limit'), findsOneWidget);
+    expect(find.text('${AutomaticBackupText.size(0)} of 100 MB'), findsOneWidget, reason: 'It no longer counts toward the limit');
+    expect(find.textContaining('are outside the 100 MB limit and are never removed by TEGNAL'), findsOneWidget);
 
     await _openMenu(tester);
     await tester.tap(find.text('Delete…'));
     await tester.pumpAndSettle();
     expect(find.text('Delete an Always-Kept Backup?'), findsOneWidget);
-    expect(find.textContaining('you can no longer go back to this version of your data'), findsOneWidget);
+    expect(find.textContaining('you can no longer go back to this point'), findsOneWidget);
     expect(find.text('Delete Anyway'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();

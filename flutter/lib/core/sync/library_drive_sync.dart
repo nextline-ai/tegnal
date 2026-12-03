@@ -9,6 +9,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 import 'package:http/http.dart' as http;
 
+import '../backup/backup_retention.dart';
 import '../booru/booru_store.dart';
 import '../storage/app_database.dart';
 import '../storage/folder_rules.dart';
@@ -85,6 +86,12 @@ abstract interface class DriveBackend {
 abstract interface class DriveBackupFiles {
   /// The `.tegnalbackup` files in [folder].
   Future<List<DriveFile>> backupFiles(String folder);
+
+  /// The devices' backup keep lists (`keep-<device>.json`) in [folder].
+  Future<List<DriveFile>> backupKeepFiles(String folder);
+
+  /// Every file and folder directly inside [folder] that this app can see, whatever its name.
+  Future<List<DriveFile>> contents(String folder);
 
   /// Writes [data] as [name] in [folder], replacing [fileID] when given. Returns the file's ID.
   Future<String> uploadBackup(String folder, String name, Uint8List data, {String? fileID});
@@ -237,6 +244,12 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
 
   @override
   Future<List<DriveFile>> backupFiles(String folder) => _list(folder, (name) => name.startsWith('tegnal_') && name.endsWith('.tegnalbackup'));
+
+  @override
+  Future<List<DriveFile>> backupKeepFiles(String folder) => _list(folder, (name) => BackupKeepList.deviceOf(name) != null);
+
+  @override
+  Future<List<DriveFile>> contents(String folder) async => [...await _list(folder, (_) => true), ...await _list(folder, (_) => true, folders: true)];
 
   @override
   Future<List<DriveFile>> folders(String parent) => _list(parent, (_) => true, folders: true);
@@ -460,6 +473,25 @@ class LibraryDriveSync extends ChangeNotifier {
       _status = L10n.text('Waiting for Google Drive');
     }
     _schedule();
+    notifyListeners();
+  }
+
+  /// After everything the app kept in Drive was deleted: sync goes off, and the ledgers that described what Drive
+  /// held are removed, so turning sync on later starts from nothing. The account and this installation's ID stay.
+  void forgetDriveData() {
+    enabled = false;
+    _documentBytes = null;
+    _lastSynced = null;
+    try {
+      if (directory.existsSync()) {
+        for (final entity in directory.listSync()) {
+          final name = entity.uri.pathSegments.last;
+          if (entity is File && name.startsWith('drive-sync-') && (name.endsWith('.json') || name.endsWith('.json.tmp'))) entity.deleteSync();
+        }
+      }
+    } on FileSystemException catch (error) {
+      debugPrint('Drive sync ledger not removed: $error');
+    }
     notifyListeners();
   }
 

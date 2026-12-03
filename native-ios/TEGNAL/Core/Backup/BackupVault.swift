@@ -24,6 +24,27 @@ struct BackupVaultFile: Equatable, Sendable {
     func delete(_ name: String) async throws
     /// The head of a backup already on this device; nil when it would need a download.
     func manifest(_ name: String) async -> BackupManifest?
+    /// Copies a backup into `folder` when its bytes are on this device; otherwise starts its
+    /// download and returns nil, so a background pass never waits for one.
+    func copyIfOnDevice(_ name: String, into folder: URL) async throws -> URL?
+    /// Lets the system drop this vault's copy from the device once it is safely stored elsewhere.
+    func releaseFromDevice(_ name: String) async
+    /// Every device's keep list in this vault. `complete` is false when a list is not on this device yet
+    /// (its download is started), so nothing may be deleted from this vault on what the others chose.
+    func keepLists() async -> (lists: [BackupKeepList], complete: Bool)
+    /// Writes a device's keep list, replacing the one there.
+    func writeKeepList(_ list: BackupKeepList) async throws
+    /// Removes the app's own data from the cloud that holds this vault, for every device of the account:
+    /// one folder of it (`TasteSync`, say), or with nil everything (library sync, taste history, backups).
+    func eraseAppData(folder: String?) async throws
+}
+
+extension BackupVault {
+    func copyIfOnDevice(_ name: String, into folder: URL) async throws -> URL? { try await fetch(name, into: folder) }
+    func releaseFromDevice(_ name: String) async {}
+    func keepLists() async -> (lists: [BackupKeepList], complete: Bool) { ([], true) }
+    func writeKeepList(_ list: BackupKeepList) async throws {}
+    func eraseAppData(folder: String?) async throws {}
 }
 
 /// A folder under Application Support, outside the data folder.
@@ -79,6 +100,25 @@ struct BackupVaultFile: Equatable, Sendable {
         let file = folder.appendingPathComponent(name)
         return await Task.detached(priority: .utility) { try? BackupArchive.open(file).manifest }.value
     }
+
+    func keepLists() async -> (lists: [BackupKeepList], complete: Bool) {
+        let folder = folder
+        let lists = await Task.detached(priority: .utility) { () -> [BackupKeepList] in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            return names.filter { BackupKeepList.device(fileName: $0) != nil }.compactMap { name in
+                (try? Data(contentsOf: folder.appendingPathComponent(name))).flatMap(BackupKeepList.decode)
+            }
+        }.value
+        return (lists, true)
+    }
+
+    func writeKeepList(_ list: BackupKeepList) async throws {
+        let folder = folder, data = try list.encoded()
+        try await Task.detached(priority: .utility) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: folder.appendingPathComponent(BackupKeepList.fileName(device: list.device)), options: .atomic)
+        }.value
+    }
 }
 
 /// `Documents/Backups/v1/` in the app's iCloud container, shared by every device of the account.
@@ -102,7 +142,9 @@ struct BackupVaultFile: Equatable, Sendable {
     }) {
         self.resolveContainer = resolveContainer
         query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
-        query.predicate = NSPredicate(format: "%K LIKE %@", NSMetadataItemFSNameKey, "tegnal_*." + BackupName.fileExtension)
+        // Backups and the devices' keep lists.
+        query.predicate = NSPredicate(format: "%K LIKE %@ OR %K LIKE %@", NSMetadataItemFSNameKey, "tegnal_*." + BackupName.fileExtension,
+                                      NSMetadataItemFSNameKey, BackupKeepList.prefix + "*." + BackupKeepList.fileExtension)
         for name in [NSNotification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.onChange?() }
@@ -177,6 +219,46 @@ struct BackupVaultFile: Equatable, Sendable {
         guard let root = await root() else { return nil }
         return await Task.detached(priority: .utility) { CloudBackupFiles.manifest(root.appendingPathComponent(name)) }.value
     }
+
+    func copyIfOnDevice(_ name: String, into folder: URL) async throws -> URL? {
+        guard let root = await root() else { throw BackupError.unavailable }
+        let url = root.appendingPathComponent(name)
+        return try await Task.detached(priority: .utility) { () -> URL? in
+            guard try CloudBackupFiles.isDownloaded(url) else { return nil }
+            return try CloudBackupFiles.copy(url, into: folder)
+        }.value
+    }
+
+    func releaseFromDevice(_ name: String) async {
+        guard let root = await root() else { return }
+        let url = root.appendingPathComponent(name)
+        await Task.detached(priority: .utility) { CloudBackupFiles.evictIfUploaded(url) }.value
+    }
+
+    func eraseAppData(folder: String?) async throws {
+        guard FileManager.default.ubiquityIdentityToken != nil, let container = await resolveContainer() else { throw BackupError.unavailable }
+        let documents = container.appendingPathComponent("Documents", isDirectory: true)
+        try await Task.detached(priority: .userInitiated) {
+            let targets: [URL]
+            if let folder { targets = [documents.appendingPathComponent(folder, isDirectory: true)] }
+            else { targets = (try? FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)) ?? [] }
+            for target in targets where FileManager.default.fileExists(atPath: target.path) { try CloudBackupFiles.remove(target) }
+        }.value
+    }
+
+    func keepLists() async -> (lists: [BackupKeepList], complete: Bool) {
+        guard let root = await root() else { return ([], false) }
+        return await Task.detached(priority: .utility) { CloudBackupFiles.keepLists(root) }.value
+    }
+
+    func writeKeepList(_ list: BackupKeepList) async throws {
+        guard let root = await root() else { throw BackupError.unavailable }
+        let data = try list.encoded()
+        try await Task.detached(priority: .utility) {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try CloudBackupFiles.write(data, to: root.appendingPathComponent(BackupKeepList.fileName(device: list.device)))
+        }.value
+    }
 }
 
 /// Blocking coordination lives off the main thread.
@@ -230,6 +312,42 @@ enum CloudBackupFiles {
             manifest = try? BackupArchive.open(coordinated).manifest
         }
         return manifest
+    }
+
+    /// The keep lists in the folder. A list not downloaded yet is started and makes the result incomplete.
+    static func keepLists(_ root: URL) -> (lists: [BackupKeepList], complete: Bool) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else {
+            return ([], !FileManager.default.fileExists(atPath: root.path))
+        }
+        var lists: [BackupKeepList] = [], complete = true
+        for entry in names {
+            var name = entry
+            if name.hasPrefix("."), name.hasSuffix(".icloud") { name = String(name.dropFirst().dropLast(7)) }
+            guard BackupKeepList.device(fileName: name) != nil else { continue }
+            let url = root.appendingPathComponent(name)
+            guard (try? isDownloaded(url)) == true else { complete = false; continue }
+            var data: Data?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { data = try? Data(contentsOf: $0) }
+            guard let list = data.flatMap(BackupKeepList.decode) else { complete = false; continue }
+            lists.append(list)
+        }
+        return (lists, complete)
+    }
+
+    static func write(_ data: Data, to url: URL) throws {
+        var error: NSError?, result: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &error) { coordinated in
+            result = Result { try data.write(to: coordinated, options: .atomic) }
+        }
+        if let error { throw error }
+        try result?.get()
+    }
+
+    /// Removes the device's copy of a file iCloud already holds; the file stays in iCloud.
+    /// A file not uploaded yet is left alone.
+    static func evictIfUploaded(_ url: URL) {
+        guard (try? url.resourceValues(forKeys: [.ubiquitousItemIsUploadedKey]))?.ubiquitousItemIsUploaded == true else { return }
+        try? FileManager.default.evictUbiquitousItem(at: url)
     }
 
     static func remove(_ url: URL) throws {
