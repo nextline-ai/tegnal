@@ -3784,3 +3784,33 @@
 "feed.titleTranslation.footer.video" = "探索・検索・保存の動画タイトルを、このデバイス上で翻訳先の言語に翻訳します。正確さより速さを優先します。このデバイスにダウンロードされていない言語のタイトルはそのままです。";
 "Show Original Title" = "原文のタイトルを表示";
 "Show Translated Title" = "翻訳したタイトルを表示";
+
+/* AI translation through Claude (cloud-translation.md) */
+"This week's AI translation pages are used up." = "今週のAI翻訳のページ数を使い切りました。";
+"This week's AI translation pages are used up. They come back %@." = "今週のAI翻訳のページ数を使い切りました。%@に戻ります。";
+"AI translation has reached this month's limit. Standard translation still works." = "AI翻訳が今月の上限に達しました。標準翻訳は引き続き使えます。";
+"AI translation declined this page." = "AI翻訳がこのページの翻訳を断りました。";
+"AI translation is not available for this work." = "この作品ではAI翻訳を使えません。";
+"AI translation is not available right now." = "現在AI翻訳は使えません。";
+"AI translation needs an internet connection." = "AI翻訳にはインターネット接続が必要です。";
+"AI translation couldn’t translate this page. Tap Retry Translation to try again." = "AI翻訳でこのページを翻訳できませんでした。「翻訳を再実行」をタップしてください。";
+"Your API key couldn’t be used: %@" = "あなたのAPIキーを使えませんでした: %@";
+"Own API Key" = "自分のAPIキー";
+"Unlimited" = "無制限";
+"%@ Pages Left" = "残り%@ページ";
+"Unlimited Until" = "無制限の期限";
+"%1$@ of %2$@ Pages Left" = "%2$@ページ中 残り%1$@ページ";
+"Refills" = "リセット";
+"Tier" = "資格";
+"Pages" = "ページ数";
+"cloudTranslation.pages.footer" = "AI翻訳はClaudeが翻訳したページを数え、毎週決まったページ数まで使えます。毎週月曜0時（韓国時間）にリセットされます。ほかの人が翻訳済みのページは共有の翻訳から読み込むため数えません。AIチャットボット › マイページで資格コードを入力するとページ数が増えます。";
+"Your API Key" = "自分のAPIキー";
+"cloudTranslation.key.footer" = "自分のAnthropic APIキーを入れると、この端末からAnthropicへ直接送って翻訳し、週のページ数を使いません。モデルはClaude Haiku 5.5です。";
+"cloudTranslation.privacy" = "ページから読み取った文字だけを送り、画像は送りません。翻訳はあなたを識別できる情報なしで共有の翻訳として保存され、同じページを二度翻訳しません。";
+"Workspace ID (Optional)" = "ワークスペースID（任意）";
+"cloudTranslation.key.help" = "Claude Consoleでキーを作成してください。キーはこの端末のキーチェーンにだけ保存され、Anthropicにだけ送られます。組織のキーではワークスペースID（wrkspc_…）も必要な場合があります。";
+"Remove Key" = "キーを削除";
+"AI Translation Uses Claude" = "AI翻訳はClaudeを使います";
+"cloudTranslation.consent.body" = "ページはこの端末で読み取り、その文字だけをTEGNALサーバーに送ってClaude（Anthropic）が翻訳します。画像は送りません。翻訳はあなたを識別できる情報なしで共有され、一度翻訳されたページは次の人にすぐ表示されます。";
+"Agree and Translate" = "同意して翻訳";
+"translation.method.help" = "クイックメニューの「翻訳」で始まる方法です。AI翻訳はページをめくる間ずっとオンのままで、各ページの吹き出しをこの端末で読み取り、その文字をClaudeが翻訳して上に書きます。標準翻訳は画面のページをAppleの翻訳で表示します。翻訳中はページ下のスイッチで切り替えられます。";

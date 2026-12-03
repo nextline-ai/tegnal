@@ -22,6 +22,7 @@
 		846A95E45BE3235E7F08C6D4 /* TEGNAL/Core/Chat/ChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08B18BF61C52B71D8FD097DC /* TEGNAL/Core/Chat/ChatModels.swift */; };
 		91085FB3E3213480F0DB50E1 /* TEGNAL/Core/Chat/ChatSSE.swift in Sources */ = {isa = PBXBuildFile; fileRef = D029226D26BC8AB00654A652 /* TEGNAL/Core/Chat/ChatSSE.swift */; };
 		3C5BC30CCD50A6A783C7099D /* TEGNAL/Core/Chat/ChatClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBC874599CD34B05F2BA58D5 /* TEGNAL/Core/Chat/ChatClient.swift */; };
+		54D77BA30036F9A3460B1C65 /* TEGNAL/Core/Chat/CloudTranslation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB99BEBA4E3CAF7A1935F6C1 /* TEGNAL/Core/Chat/CloudTranslation.swift */; };
 		14F2A5B535BAA5011F809C7A /* TEGNAL/Core/Chat/ChatStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCA21A084F0F227E713BFC53 /* TEGNAL/Core/Chat/ChatStore.swift */; };
 		EC6016B0BF3F87AA2C0DE7A6 /* TEGNAL/Core/Chat/ChatCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4FF55A0D28D7EE6DE7AAF20 /* TEGNAL/Core/Chat/ChatCapabilities.swift */; };
 		263C10FEC7D0ADB556DD0940 /* TEGNAL/Presentation/Chat/ChatViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D08A374B99C59D69E690742 /* TEGNAL/Presentation/Chat/ChatViews.swift */; };
@@ -73,6 +74,7 @@
 		C7E100000000000000010000 /* TEGNAL/Core/Content/ComicTextReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000020000 /* TEGNAL/Core/Content/ComicTextReader.swift */; };
 		C7E100000000000000010001 /* TEGNAL/Core/Content/ComicTextModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000020001 /* TEGNAL/Core/Content/ComicTextModels.swift */; };
 		C7E100000000000000010002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000020002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift */; };
+		45181A91ADA6C1D8C74A5E33 /* TEGNAL/Presentation/Content/CloudTranslationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B5CD5752F8BE442BB1CD6E /* TEGNAL/Presentation/Content/CloudTranslationViews.swift */; };
 		C7E100000000000000010003 /* TEGNALTests/ComicTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E100000000000000020003 /* TEGNALTests/ComicTextTests.swift */; };
 		A84A9C6161892A3101B7B288 /* TEGNAL/Core/Addons/AddonModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E28F1DBA5B75CFBEEBDB577E /* TEGNAL/Core/Addons/AddonModels.swift */; };
 		B7AFA29D20A0CE2A37B34366 /* BooruAccountTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 811E6E23CC9A56C5E88F1F61 /* BooruAccountTests.swift */; };
@@ -424,6 +426,7 @@
 		08B18BF61C52B71D8FD097DC /* TEGNAL/Core/Chat/ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatModels.swift; sourceTree = SOURCE_ROOT; };
 		D029226D26BC8AB00654A652 /* TEGNAL/Core/Chat/ChatSSE.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatSSE.swift; sourceTree = SOURCE_ROOT; };
 		FBC874599CD34B05F2BA58D5 /* TEGNAL/Core/Chat/ChatClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatClient.swift; sourceTree = SOURCE_ROOT; };
+		DB99BEBA4E3CAF7A1935F6C1 /* TEGNAL/Core/Chat/CloudTranslation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/CloudTranslation.swift; sourceTree = SOURCE_ROOT; };
 		CCA21A084F0F227E713BFC53 /* TEGNAL/Core/Chat/ChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatStore.swift; sourceTree = SOURCE_ROOT; };
 		D4FF55A0D28D7EE6DE7AAF20 /* TEGNAL/Core/Chat/ChatCapabilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Chat/ChatCapabilities.swift; sourceTree = SOURCE_ROOT; };
 		7D08A374B99C59D69E690742 /* TEGNAL/Presentation/Chat/ChatViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatViews.swift; sourceTree = SOURCE_ROOT; };
@@ -470,6 +473,7 @@
 		C7E100000000000000020000 /* TEGNAL/Core/Content/ComicTextReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Content/ComicTextReader.swift; sourceTree = SOURCE_ROOT; };
 		C7E100000000000000020001 /* TEGNAL/Core/Content/ComicTextModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Content/ComicTextModels.swift; sourceTree = SOURCE_ROOT; };
 		C7E100000000000000020002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Content/ComicTextSettingsView.swift; sourceTree = SOURCE_ROOT; };
+		62B5CD5752F8BE442BB1CD6E /* TEGNAL/Presentation/Content/CloudTranslationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Content/CloudTranslationViews.swift; sourceTree = SOURCE_ROOT; };
 		C7E100000000000000020003 /* TEGNALTests/ComicTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/ComicTextTests.swift; sourceTree = SOURCE_ROOT; };
 		CE4500000000000000020002 /* TEGNAL/Core/Censor/CensorDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorDetector.swift; sourceTree = SOURCE_ROOT; };
 		CE4500000000000000020003 /* TEGNAL/Core/Censor/CensorRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Censor/CensorRenderer.swift; sourceTree = SOURCE_ROOT; };
@@ -1176,6 +1180,7 @@
 				08B18BF61C52B71D8FD097DC /* TEGNAL/Core/Chat/ChatModels.swift */,
 				D029226D26BC8AB00654A652 /* TEGNAL/Core/Chat/ChatSSE.swift */,
 				FBC874599CD34B05F2BA58D5 /* TEGNAL/Core/Chat/ChatClient.swift */,
+				DB99BEBA4E3CAF7A1935F6C1 /* TEGNAL/Core/Chat/CloudTranslation.swift */,
 				CCA21A084F0F227E713BFC53 /* TEGNAL/Core/Chat/ChatStore.swift */,
 				D4FF55A0D28D7EE6DE7AAF20 /* TEGNAL/Core/Chat/ChatCapabilities.swift */,
 				7D08A374B99C59D69E690742 /* TEGNAL/Presentation/Chat/ChatViews.swift */,
@@ -1256,6 +1261,7 @@
 				C7E100000000000000020000 /* TEGNAL/Core/Content/ComicTextReader.swift */,
 				C7E100000000000000020001 /* TEGNAL/Core/Content/ComicTextModels.swift */,
 				C7E100000000000000020002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift */,
+				62B5CD5752F8BE442BB1CD6E /* TEGNAL/Presentation/Content/CloudTranslationViews.swift */,
 				C7E100000000000000020003 /* TEGNALTests/ComicTextTests.swift */,
 				E28F1DBA5B75CFBEEBDB577E /* TEGNAL/Core/Addons/AddonModels.swift */,
 				E52561A4ECDB99CA3B613EA1 /* TEGNAL/Presentation/Challenge/ChallengeEditorView.swift */,
@@ -1665,6 +1671,7 @@
 				C7E100000000000000010000 /* TEGNAL/Core/Content/ComicTextReader.swift in Sources */,
 				C7E100000000000000010001 /* TEGNAL/Core/Content/ComicTextModels.swift in Sources */,
 				C7E100000000000000010002 /* TEGNAL/Presentation/Content/ComicTextSettingsView.swift in Sources */,
+				45181A91ADA6C1D8C74A5E33 /* TEGNAL/Presentation/Content/CloudTranslationViews.swift in Sources */,
 				CE4500000000000000010002 /* TEGNAL/Core/Censor/CensorDetector.swift in Sources */,
 				CE4500000000000000010003 /* TEGNAL/Core/Censor/CensorRenderer.swift in Sources */,
 				CE4500000000000000010004 /* TEGNAL/Core/Censor/CensorEngine.swift in Sources */,
@@ -1680,6 +1687,7 @@
 				846A95E45BE3235E7F08C6D4 /* TEGNAL/Core/Chat/ChatModels.swift in Sources */,
 				91085FB3E3213480F0DB50E1 /* TEGNAL/Core/Chat/ChatSSE.swift in Sources */,
 				3C5BC30CCD50A6A783C7099D /* TEGNAL/Core/Chat/ChatClient.swift in Sources */,
+				54D77BA30036F9A3460B1C65 /* TEGNAL/Core/Chat/CloudTranslation.swift in Sources */,
 				14F2A5B535BAA5011F809C7A /* TEGNAL/Core/Chat/ChatStore.swift in Sources */,
 				EC6016B0BF3F87AA2C0DE7A6 /* TEGNAL/Core/Chat/ChatCapabilities.swift in Sources */,
 				263C10FEC7D0ADB556DD0940 /* TEGNAL/Presentation/Chat/ChatViews.swift in Sources */,

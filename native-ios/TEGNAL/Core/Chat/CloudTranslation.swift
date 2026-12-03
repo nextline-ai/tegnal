@@ -1,0 +1,301 @@
+import Foundation
+import Security
+
+// AI translation through the chat server (docs/features/cloud-translation.md). The page is read on the device; only the
+// lines of text go to the server, which answers from the translations other readers already made or asks Claude, and
+// counts pages a week. With the reader's own Anthropic API key the request goes from this device to Anthropic instead,
+// and the key never leaves the keychain.
+
+/// This device's translation pages for the week.
+struct CloudTranslationPages: Equatable, Sendable, Decodable {
+    var weekly: Int
+    var weeklyLeft: Int
+    /// When the week's pages come back (Monday 00:00 KST).
+    var resetsAt: Date?
+    /// Until then pages are not limited (a time-boxed offer); nil when there is none.
+    var unlimitedUntil: Date?
+
+    /// Not limited right now.
+    func isUnlimited(at now: Date = Date()) -> Bool { unlimitedUntil.map { $0 > now } ?? false }
+
+    enum CodingKeys: String, CodingKey { case weekly, weeklyLeft, resetsAt, unlimitedUntil }
+    init(weekly: Int, weeklyLeft: Int, resetsAt: Date? = nil, unlimitedUntil: Date? = nil) {
+        self.weekly = weekly; self.weeklyLeft = weeklyLeft; self.resetsAt = resetsAt; self.unlimitedUntil = unlimitedUntil
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        weekly = try c.decode(Int.self, forKey: .weekly)
+        weeklyLeft = try c.decode(Int.self, forKey: .weeklyLeft)
+        resetsAt = try c.decodeIfPresent(String.self, forKey: .resetsAt).flatMap(ChatDate.parse)
+        unlimitedUntil = try c.decodeIfPresent(String.self, forKey: .unlimitedUntil).flatMap(ChatDate.parse)
+    }
+}
+
+enum CloudTranslationError: LocalizedError, Equatable {
+    /// This week's pages are used up; they come back at the date.
+    case pagesUsedUp(Date?)
+    /// The service's monthly budget is spent.
+    case budget
+    /// The model declined this page.
+    case refused
+    /// This work is not sent to the model.
+    case blocked
+    /// The server has translation turned off.
+    case off
+    case offline
+    case server
+    /// The reader's own API key was refused (wrong key, no credit, workspace needed…).
+    case ownKey(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .pagesUsedUp(let date):
+            guard let date else { return L10n.text("This week's AI translation pages are used up.") }
+            return L10n.text("This week's AI translation pages are used up. They come back %@.", date.formatted(.dateTime.weekday(.wide).hour().minute()))
+        case .budget: return L10n.text("AI translation has reached this month's limit. Standard translation still works.")
+        case .refused: return L10n.text("AI translation declined this page.")
+        case .blocked: return L10n.text("AI translation is not available for this work.")
+        case .off: return L10n.text("AI translation is not available right now.")
+        case .offline: return L10n.text("AI translation needs an internet connection.")
+        case .server: return L10n.text("AI translation couldn’t translate this page. Tap Retry Translation to try again.")
+        case .ownKey(let detail): return L10n.text("Your API key couldn’t be used: %@", detail)
+        }
+    }
+
+    /// Errors after which the on-device model may still translate the page.
+    var allowsDeviceFallback: Bool {
+        switch self {
+        case .pagesUsedUp, .budget, .refused, .blocked, .off, .offline: true
+        case .server, .ownKey: false
+        }
+    }
+}
+
+/// The reader's own Anthropic API key and, for an organization key, its workspace id. Keychain only, this device only.
+enum CloudTranslationKey {
+    private static let service = "work.nextline.tegnal.translation"
+
+    static var apiKey: String? {
+        get { read("apiKey") }
+        set { write("apiKey", newValue?.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+    static var workspace: String? {
+        get { read("workspace") }
+        set { write("workspace", newValue?.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+    static var isSet: Bool { apiKey != nil }
+
+    private static func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+    private static func read(_ account: String) -> String? {
+        var item = query(account); item[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(item as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        let value = String(decoding: data, as: UTF8.self)
+        return value.isEmpty ? nil : value
+    }
+    private static func write(_ account: String, _ value: String?) {
+        SecItemDelete(query(account) as CFDictionary)
+        guard let value, !value.isEmpty else { return }
+        var item = query(account)
+        item[kSecValueData as String] = Data(value.utf8)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(item as CFDictionary, nil)
+    }
+}
+
+/// One page to translate.
+struct CloudTranslationRequest: Sendable, Equatable {
+    var lines: [String]
+    /// Target language code, such as "ko".
+    var target: String
+    /// The work's language tag or code; nil when unknown.
+    var source: String?
+    /// Comics works share one numbering across sites, so a page translated for one reader serves the next.
+    var work: Int64?
+    var page: Int?
+    var tags: [String] = []
+    /// The previous pages' lines and translations, for names and tone.
+    var context: [(source: String, translation: String)] = []
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.lines == b.lines && a.target == b.target && a.source == b.source && a.work == b.work && a.page == b.page && a.tags == b.tags
+            && a.context.map(\.source) == b.context.map(\.source) && a.context.map(\.translation) == b.context.map(\.translation)
+    }
+}
+
+/// The wire calls: `GET /v1/translation`, `POST /v1/translate`, and Anthropic's Messages API for an own key.
+struct CloudTranslationClient: Sendable {
+    var base: URL = ChatEndpoint.base
+    var transport: any ChatTransport = URLSessionChatTransport()
+    var anthropic = URL(string: "https://api.anthropic.com/v1/messages")!
+
+    struct Status: Equatable, Sendable { var enabled: Bool; var tier: String; var pages: CloudTranslationPages? }
+
+    /// What `POST /v1/translate` answered: translations (from the cache or the model), or the request to send with an
+    /// own key.
+    enum Answer: Sendable { case translated([String], cached: Bool, pages: CloudTranslationPages?); case send(Data, pages: CloudTranslationPages?) }
+
+    struct Unauthorized: Error {}
+
+    func status(token: String) async throws -> Status {
+        struct Body: Decodable { var enabled: Bool; var tier: String?; var pages: CloudTranslationPages? }
+        var request = URLRequest(url: base.appending(path: "v1/translation"))
+        request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 20
+        let (data, response) = try await data(request)
+        if response.statusCode == 401 { throw Unauthorized() }
+        guard response.statusCode == 200, let body = try? JSONDecoder().decode(Body.self, from: data) else { throw CloudTranslationError.server }
+        return Status(enabled: body.enabled, tier: body.tier ?? "", pages: body.pages)
+    }
+
+    func translate(_ page: CloudTranslationRequest, own: Bool, token: String) async throws -> Answer {
+        var body: [String: Any] = ["lines": page.lines, "target": page.target, "own": own, "tags": Array(page.tags.prefix(300)),
+                                   "context": page.context.suffix(40).map { ["source": String($0.source.prefix(600)), "translation": String($0.translation.prefix(1200))] }]
+        if let source = page.source, source.range(of: #"^[A-Za-z][A-Za-z -]{1,40}$"#, options: .regularExpression) != nil { body["source"] = source }
+        if let work = page.work, work > 0 { body["work"] = work }
+        if let index = page.page, index >= 0 { body["page"] = index }
+        var request = URLRequest(url: base.appending(path: "v1/translate"))
+        request.httpMethod = "POST"
+        request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 60
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await data(request)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let pages = (object["pages"]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode(CloudTranslationPages.self, from: $0) }
+        switch response.statusCode {
+        case 200:
+            if let list = object["translations"] as? [String] { return .translated(list, cached: object["cached"] as? Bool ?? false, pages: pages) }
+            if let send = object["request"], let data = try? JSONSerialization.data(withJSONObject: send) { return .send(data, pages: pages) }
+            throw CloudTranslationError.server
+        case 401: throw Unauthorized()
+        default: throw Self.error(object["error"] as? String, status: response.statusCode, pages: pages)
+        }
+    }
+
+    static func error(_ code: String?, status: Int, pages: CloudTranslationPages?) -> CloudTranslationError {
+        switch code {
+        case "pages": .pagesUsedUp(pages?.resetsAt)
+        case "budget": .budget
+        case "refused": .refused
+        case "blocked": .blocked
+        case "off", "closed": .off
+        default: .server
+        }
+    }
+
+    /// Sends the server's request with the reader's own key and reads the translations from the answer.
+    func send(_ body: Data, key: String, workspace: String?, target: String) async throws -> [String] {
+        var request = URLRequest(url: anthropic)
+        request.httpMethod = "POST"
+        request.setValue(key, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        if let workspace, !workspace.isEmpty { request.setValue(workspace, forHTTPHeaderField: "anthropic-workspace-id") }
+        request.timeoutInterval = 90
+        request.httpBody = body
+        let (data, response) = try await data(request)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard response.statusCode == 200 else {
+            let message = ((object["error"] as? [String: Any])?["message"] as? String) ?? "HTTP \(response.statusCode)"
+            throw CloudTranslationError.ownKey(String(message.prefix(200)))
+        }
+        if object["stop_reason"] as? String == "refusal" { throw CloudTranslationError.refused }
+        let text = (object["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
+        guard let list = Self.translations(in: text, target: target) else { throw CloudTranslationError.server }
+        return list
+    }
+
+    /// `{"translations": [...]}`; leftover small っ/ッ next to punctuation or at a line's end are dropped unless the
+    /// target is Japanese (as the server does).
+    static func translations(in text: String, target: String) -> [String]? {
+        guard let data = text.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let list = object["translations"] as? [String] else { return nil }
+        guard !target.hasPrefix("ja") else { return list }
+        return list.map { $0.replacingOccurrences(of: #"[っッ]+(?=[^\x{3040}-\x{30FF}\x{4E00}-\x{9FFF}]|$)"#, with: "", options: .regularExpression) }
+    }
+
+    private func data(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        do { return try await transport.data(for: request) } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw CloudTranslationError.offline
+        } catch let error as ChatError where error == .offline {
+            throw CloudTranslationError.offline
+        }
+    }
+}
+
+/// The app's AI translation service: registers the device with the chat server when needed, keeps the week's pages, and
+/// translates pages through the server or with the reader's own key.
+@MainActor @Observable final class CloudTranslator {
+    static let shared = CloudTranslator()
+
+    private(set) var status: CloudTranslationClient.Status?
+    @ObservationIgnored private let client: CloudTranslationClient
+    @ObservationIgnored private let chat: ChatClient
+    @ObservationIgnored private let credentials: any ChatCredentials
+    @ObservationIgnored private let ownKey: () -> (key: String, workspace: String?)?
+
+    init(client: CloudTranslationClient = CloudTranslationClient(), chat: ChatClient = ChatClient(),
+         credentials: any ChatCredentials = ChatKeychain.shared,
+         ownKey: @escaping () -> (key: String, workspace: String?)? = { CloudTranslationKey.apiKey.map { ($0, CloudTranslationKey.workspace) } }) {
+        self.client = client; self.chat = chat; self.credentials = credentials; self.ownKey = ownKey
+    }
+
+    /// Whether the reader agreed to send page text to the server (asked once, before AI translation first runs).
+    static let consentKey = "translation.cloudConsent"
+    static var hasConsent: Bool {
+        get { isTesting || UserDefaults.standard.bool(forKey: consentKey) }
+        set { UserDefaults.standard.set(newValue, forKey: consentKey) }
+    }
+
+    /// UI tests and unit tests read pages with the on-device path only: no server calls, no consent sheet.
+    static var isTesting: Bool {
+        #if DEBUG
+        ContentUITestSupport.enabled || ContentUITestSupport.unitTestsEnabled || BooruUITestSupport.enabled
+        #else
+        false
+        #endif
+    }
+
+    var pages: CloudTranslationPages? { status?.pages }
+    var usesOwnKey: Bool { ownKey() != nil }
+
+    private func token() async throws -> String {
+        if let token = credentials.token { return token }
+        let answer: ChatClient.Registration
+        do { answer = try await chat.redeem(device: credentials.device, code: nil) } catch ChatError.offline { throw CloudTranslationError.offline } catch { throw CloudTranslationError.off }
+        credentials.token = answer.token
+        return answer.token
+    }
+
+    /// Runs `call` with the device token; a token the server no longer knows is replaced once.
+    private func authorized<T>(_ call: (String) async throws -> T) async throws -> T {
+        do { return try await call(try await token()) } catch is CloudTranslationClient.Unauthorized {
+            credentials.token = nil
+            do { return try await call(try await token()) } catch is CloudTranslationClient.Unauthorized { throw CloudTranslationError.off }
+        }
+    }
+
+    func refresh() async {
+        if let fresh = try? await authorized({ try await client.status(token: $0) }) { status = fresh }
+    }
+
+    func translate(_ page: CloudTranslationRequest) async throws -> [String] {
+        let own = ownKey()
+        let answer = try await authorized { try await client.translate(page, own: own != nil, token: $0) }
+        switch answer {
+        case .translated(let list, _, let pages):
+            if let pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages) }
+            return list
+        case .send(let body, _):
+            guard let own else { throw CloudTranslationError.server }
+            return try await client.send(body, key: own.key, workspace: own.workspace, target: page.target)
+        }
+    }
+}

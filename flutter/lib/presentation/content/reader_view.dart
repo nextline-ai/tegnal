@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/chat/cloud_translation.dart';
+import 'cloud_translation_view.dart';
 import '../../core/content/comic_text_models.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/content_errors.dart';
@@ -204,7 +206,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     final center = _centerPage, total = _gallery?.pages.length ?? 0;
     return _mode == ReaderMode.continuous.rawValue && center != null && center < total ? center : _current;
   }
+
   bool _showsTranslationBar = false;
+
   /// Both AI and standard translation stay on while pages turn; standard skips the AI model's rewrite.
   ReaderTranslationMode get _translationMode =>
       !_translation.isOn ? ReaderTranslationMode.off : (_translation.usesAI ? ReaderTranslationMode.ai : ReaderTranslationMode.standard);
@@ -801,7 +805,10 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
                 children: [
                   Positioned.fill(
                     child: gallery != null && (!_opening.needsConfirmation || _resumeReady)
-                        ? TranslationViewportScope(viewport: _translationViewport, child: ReaderTranslationScope(session: _translation, child: _reader(gallery)))
+                        ? TranslationViewportScope(
+                            viewport: _translationViewport,
+                            child: ReaderTranslationScope(session: _translation, child: _reader(gallery)),
+                          )
                         : _error != null
                         ? Center(
                             child: ContentFailure(message: _error!, retry: _load, content: widget.content),
@@ -1015,6 +1022,13 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
 
   void _setTranslationMode(ReaderTranslationMode mode) {
     if (mode == _translationMode) return;
+    // AI translation sends the page's text to the chat server: asked once.
+    if (mode == ReaderTranslationMode.ai && AITranslationModel.cloud && !CloudTranslationConsent.given) {
+      showCloudTranslationConsent(context).then((agreed) {
+        if (agreed && mounted && _showsTranslationBar) _setTranslationMode(ReaderTranslationMode.ai);
+      });
+      return;
+    }
     // AI translation reads a Japanese work with the comic text models only, so it waits for them.
     if (mode == ReaderTranslationMode.ai && _needsComicTextModels) {
       showComicTextDownloadPrompt(context).then((installed) {
@@ -1165,7 +1179,10 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   Widget _menuActions({required bool compact}) {
     final downloads = DownloadStore.shared;
     if (downloads == null) return _menuActionsNow(compact: compact);
-    return ListenableBuilder(listenable: downloads, builder: (context, _) => _menuActionsNow(compact: compact));
+    return ListenableBuilder(
+      listenable: downloads,
+      builder: (context, _) => _menuActionsNow(compact: compact),
+    );
   }
 
   Widget _menuActionsNow({required bool compact}) {
@@ -1182,7 +1199,13 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     final items = <(String, Widget Function(Color), VoidCallback?)>[
       // Translation arrives with its own rebuild step.
       (
-        L10n.text(downloaded ? 'Downloaded' : progress != null ? 'Downloading' : 'Download Work'),
+        L10n.text(
+          downloaded
+              ? 'Downloaded'
+              : progress != null
+              ? 'Downloading'
+              : 'Download Work',
+        ),
         (color) => Icon(
           downloaded
               ? CupertinoIcons.arrow_down_circle_fill
@@ -1393,7 +1416,15 @@ abstract final class ReaderScreen {
 
 /// `ReaderSettingsView` for comics, or with [booru] for the image viewer's own options.
 class ReaderSettingsView extends StatefulWidget {
-  const ReaderSettingsView({super.key, required this.preferences, this.booru = false, this.scrollController, this.onChanged, this.onShowGuide, this.page = false});
+  const ReaderSettingsView({
+    super.key,
+    required this.preferences,
+    this.booru = false,
+    this.scrollController,
+    this.onChanged,
+    this.onShowGuide,
+    this.page = false,
+  });
   final Preferences preferences;
   final bool booru;
 
@@ -1455,322 +1486,328 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
     final dimming = (_defaults.object('reader.dimming') as num?)?.toDouble() ?? 0;
     final continuous = mode == ReaderMode.continuous.rawValue;
     final children = <Widget>[
-          if (!widget.booru) ...[
-            FormSection(
-              prominentHeader: true,
-              header: Text(L10n.text('Reading Progress')),
-              children: [
-                _PickerRow<String>(
-                  title: L10n.text('When Reopening a Work'),
-                  options: [for (final behavior in ReaderResumeBehavior.values) (behavior.rawValue, behavior.title)],
-                  selected: resume,
-                  onSelected: (value) => _set('reader.resumeBehavior', value),
-                ),
-              ],
+      if (!widget.booru) ...[
+        FormSection(
+          prominentHeader: true,
+          header: Text(L10n.text('Reading Progress')),
+          children: [
+            _PickerRow<String>(
+              title: L10n.text('When Reopening a Work'),
+              options: [for (final behavior in ReaderResumeBehavior.values) (behavior.rawValue, behavior.title)],
+              selected: resume,
+              onSelected: (value) => _set('reader.resumeBehavior', value),
             ),
-            const SizedBox(height: 26),
           ],
-          FormSection(
-            prominentHeader: true,
-            header: Text(L10n.text('Page Navigation')),
-            children: [
-              if (!widget.booru) ...[
-                _PickerRow<String>(
-                  title: L10n.text('Reading Mode'),
-                  options: [for (final value in ReaderMode.values) (value.rawValue, value.title)],
-                  selected: mode,
-                  onSelected: (value) => _set('reader.mode', value),
-                ),
-                if (continuous) ...[
-                  _ToggleRow(
-                    title: L10n.text('Swipe Right to Go Back'),
-                    help: 'In Continuous Scroll, swipe right from the left edge of the safe area to return to the list. Off by default. Swiping elsewhere can still change works if that option is on.',
-                    value: _bool('reader.continuousBackSwipe', false),
-                    onChanged: (value) => _set('reader.continuousBackSwipe', value),
-                  ),
-                  _ToggleRow(
-                    title: L10n.text('Swipe Left or Right to Change Works'),
-                    help: 'Switches between works already loaded in the current list. Turn off to keep horizontal swipes from changing works.',
-                    value: _bool('reader.continuousWorkSwipe', false),
-                    onChanged: (value) => _set('reader.continuousWorkSwipe', value),
-                  ),
-                  _ToggleRow(
-                    title: L10n.text('Swipe Up for Work Information'),
-                    help: 'Swipe up from the bottom of a page to open its work information. Off by default in Continuous Scroll so you can scroll without opening a sheet.',
-                    value: _bool('reader.continuousPreviewSwipe', false),
-                    onChanged: (value) => _set('reader.continuousPreviewSwipe', value),
-                  ),
-                ],
-                _PickerRow<int>(
-                  title: L10n.text('Pages per View'),
-                  help: 'Automatic shows two pages side by side when the screen is wider than it is tall, such as a tablet or foldable on its side, and one page otherwise. Continuous Scroll shows one page per row.',
-                  options: [
-                    (ReaderLayout.automatic, L10n.text('Automatic')),
-                    for (var count = 1; count <= 4; count++) (count, L10n.text('Pages: %@', ['$count'])),
-                  ],
-                  selected: pagesPerSpread,
-                  onSelected: (value) => _set(ReaderLayout.pagesKey, value),
-                ),
-              ],
-              _ToggleRow(title: L10n.text('Read Right to Left'), value: _bool('reader.rtl', false), onChanged: (value) => _set('reader.rtl', value)),
+        ),
+        const SizedBox(height: 26),
+      ],
+      FormSection(
+        prominentHeader: true,
+        header: Text(L10n.text('Page Navigation')),
+        children: [
+          if (!widget.booru) ...[
+            _PickerRow<String>(
+              title: L10n.text('Reading Mode'),
+              options: [for (final value in ReaderMode.values) (value.rawValue, value.title)],
+              selected: mode,
+              onSelected: (value) => _set('reader.mode', value),
+            ),
+            if (continuous) ...[
               _ToggleRow(
-                title: L10n.text('Tap the Sides to Turn Pages'),
-                value: _bool('reader.tapNavigation', true),
-                onChanged: (value) => _set('reader.tapNavigation', value),
+                title: L10n.text('Swipe Right to Go Back'),
+                help: 'In Continuous Scroll, swipe right from the left edge of the safe area to return to the list. Off by default. Swiping elsewhere can still change works if that option is on.',
+                value: _bool('reader.continuousBackSwipe', false),
+                onChanged: (value) => _set('reader.continuousBackSwipe', value),
               ),
-              SettingsLinkRow(
-                key: const ValueKey('reader.settings.gestures'),
-                title: L10n.text('Gestures in the Viewer'),
-                onTap: () async {
-                  await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ViewerGestureSettings(booru: widget.booru)));
-                  if (mounted) setState(() {});
-                  widget.onChanged?.call();
-                },
+              _ToggleRow(
+                title: L10n.text('Swipe Left or Right to Change Works'),
+                help: 'Switches between works already loaded in the current list. Turn off to keep horizontal swipes from changing works.',
+                value: _bool('reader.continuousWorkSwipe', false),
+                onChanged: (value) => _set('reader.continuousWorkSwipe', value),
+              ),
+              _ToggleRow(
+                title: L10n.text('Swipe Up for Work Information'),
+                help: 'Swipe up from the bottom of a page to open its work information. Off by default in Continuous Scroll so you can scroll without opening a sheet.',
+                value: _bool('reader.continuousPreviewSwipe', false),
+                onChanged: (value) => _set('reader.continuousPreviewSwipe', value),
               ),
             ],
-          ),
-          const SizedBox(height: 26),
-          if (widget.booru) ...[
-            FormSection(
-              prominentHeader: true,
-              header: Text(L10n.text('Media')),
-              children: [
-                _ToggleRow(
-                  title: L10n.text('Show Notes on Images'),
-                  value: _bool('booru.showNotes', true),
-                  onChanged: (value) => _set('booru.showNotes', value),
-                ),
-                _ToggleRow(
-                  title: L10n.text('Load Original Images'),
-                  help: 'Loads the full-size file from the website. This can use more data and take longer to load.',
-                  value: _bool('booru.original', false),
-                  onChanged: (value) => _set('booru.original', value),
-                ),
-                _ToggleRow(
-                  title: L10n.text('Reduce Image Data Further'),
-                  help: 'Uses smaller compressed images when available. Load Original Images takes priority over this setting.',
-                  value: _bool('booru.reducedData', false),
-                  onChanged: _bool('booru.original', false) ? null : (value) => _set('booru.reducedData', value),
-                ),
+            _PickerRow<int>(
+              title: L10n.text('Pages per View'),
+              help: 'Automatic shows two pages side by side when the screen is wider than it is tall, such as a tablet or foldable on its side, and one page otherwise. Continuous Scroll shows one page per row.',
+              options: [
+                (ReaderLayout.automatic, L10n.text('Automatic')),
+                for (var count = 1; count <= 4; count++) (count, L10n.text('Pages: %@', ['$count'])),
               ],
+              selected: pagesPerSpread,
+              onSelected: (value) => _set(ReaderLayout.pagesKey, value),
             ),
-            const SizedBox(height: 26),
           ],
-          if (!widget.booru || AppPlatform.hasImageTranslation) ...[
-            FormSection(
-              prominentHeader: true,
-              header: Text(L10n.text('Translation')),
-              footer: switch (AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
-                final note? => Text(L10n.text(note)),
-                null => null,
+          _ToggleRow(title: L10n.text('Read Right to Left'), value: _bool('reader.rtl', false), onChanged: (value) => _set('reader.rtl', value)),
+          _ToggleRow(
+            title: L10n.text('Tap the Sides to Turn Pages'),
+            value: _bool('reader.tapNavigation', true),
+            onChanged: (value) => _set('reader.tapNavigation', value),
+          ),
+          SettingsLinkRow(
+            key: const ValueKey('reader.settings.gestures'),
+            title: L10n.text('Gestures in the Viewer'),
+            onTap: () async {
+              await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => ViewerGestureSettings(booru: widget.booru)));
+              if (mounted) setState(() {});
+              widget.onChanged?.call();
+            },
+          ),
+        ],
+      ),
+      const SizedBox(height: 26),
+      if (widget.booru) ...[
+        FormSection(
+          prominentHeader: true,
+          header: Text(L10n.text('Media')),
+          children: [
+            _ToggleRow(title: L10n.text('Show Notes on Images'), value: _bool('booru.showNotes', true), onChanged: (value) => _set('booru.showNotes', value)),
+            _ToggleRow(
+              title: L10n.text('Load Original Images'),
+              help: 'Loads the full-size file from the website. This can use more data and take longer to load.',
+              value: _bool('booru.original', false),
+              onChanged: (value) => _set('booru.original', value),
+            ),
+            _ToggleRow(
+              title: L10n.text('Reduce Image Data Further'),
+              help: 'Uses smaller compressed images when available. Load Original Images takes priority over this setting.',
+              value: _bool('booru.reducedData', false),
+              onChanged: _bool('booru.original', false) ? null : (value) => _set('booru.reducedData', value),
+            ),
+          ],
+        ),
+        const SizedBox(height: 26),
+      ],
+      if (!widget.booru || AppPlatform.hasImageTranslation) ...[
+        FormSection(
+          prominentHeader: true,
+          header: Text(L10n.text('Translation')),
+          footer: switch (AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
+            final note? => Text(L10n.text(note)),
+            null => null,
+          },
+          children: [
+            // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
+            _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
+            if (!widget.booru)
+              _PickerRow<bool>(
+                key: const ValueKey('reader.settings.continuousTranslation'),
+                title: L10n.text('Translation Method'),
+                help: 'translation.method.help',
+                options: [(true, L10n.text('AI Translation')), (false, L10n.text('Standard Translation'))],
+                selected: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
+                onSelected: _setAITranslation,
+              ),
+            SettingsLinkRow(
+              key: const ValueKey('reader.settings.translationLanguage'),
+              title: L10n.text('Translation Language'),
+              onTap: () async {
+                await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TranslationLanguagePage(preferences: _defaults)));
+                if (mounted) setState(() {});
+                widget.onChanged?.call();
               },
-              children: [
-                // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
-                _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
-                if (!widget.booru)
-                  _PickerRow<bool>(
-                    key: const ValueKey('reader.settings.continuousTranslation'),
-                    title: L10n.text('Translation Method'),
-                    help:
-                        'What Translate in the quick menu starts. AI Translation stays on while you turn pages: the on-device AI reads each page’s balloons and writes the translation over them. Standard Translation shows the on-device standard translation of the page on screen. While translating, the switch under the page changes between them.',
-                    options: [(true, L10n.text('AI Translation')), (false, L10n.text('Standard Translation'))],
-                    selected: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
-                    onSelected: _setAITranslation,
-                  ),
-                SettingsLinkRow(
-                  key: const ValueKey('reader.settings.translationLanguage'),
-                  title: L10n.text('Translation Language'),
+            ),
+            // Claude translation through the chat server: this week's pages and the reader's own key.
+            if (AITranslationModel.cloud)
+              ListenableBuilder(
+                listenable: CloudTranslator.shared,
+                builder: (context, _) => SettingsLinkRow(
+                  key: const ValueKey('reader.settings.cloudTranslation'),
+                  title: L10n.text('AI Translation'),
+                  value: CloudTranslationSettingsView.summary(CloudTranslator.shared),
                   onTap: () async {
-                    await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TranslationLanguagePage(preferences: _defaults)));
+                    await Navigator.of(context)
+                        .push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationSettingsView(translator: CloudTranslator.shared)));
                     if (mounted) setState(() {});
-                    widget.onChanged?.call();
                   },
                 ),
-                // The downloadable models that read Japanese comic lettering in place of ML Kit.
-                if (ComicTextModelStore.shared case final comicText?)
-                  ListenableBuilder(
-                    listenable: comicText,
-                    builder: (context, _) => SettingsLinkRow(
-                      key: const ValueKey('reader.settings.comicText'),
-                      title: L10n.text('Comic Text Recognition'),
-                      value: ComicTextPreferences.status(installed: comicText.installed != null),
-                      onTap: () async {
-                        await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const ComicTextSettingsView()));
-                        if (mounted) setState(() {});
-                      },
+              ),
+            // The downloadable models that read Japanese comic lettering in place of ML Kit.
+            if (ComicTextModelStore.shared case final comicText?)
+              ListenableBuilder(
+                listenable: comicText,
+                builder: (context, _) => SettingsLinkRow(
+                  key: const ValueKey('reader.settings.comicText'),
+                  title: L10n.text('Comic Text Recognition'),
+                  value: ComicTextPreferences.status(installed: comicText.installed != null),
+                  onTap: () async {
+                    await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const ComicTextSettingsView()));
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ),
+            // The standard translation is drawn over the page too, so these apply to both.
+            _ToggleRow(
+              key: const ValueKey('reader.settings.translationEffects'),
+              title: L10n.text('Leave Sound Effects Untranslated'),
+              help: 'Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.',
+              value: _bool(TranslationStyle.effectsKey, true),
+              onChanged: (value) => _set(TranslationStyle.effectsKey, value),
+            ),
+            _PickerRow<TranslationBackground>(
+              title: L10n.text('Text Background'),
+              help: 'The color behind AI translation’s text. The text turns white on black and black on the others.',
+              options: [for (final background in TranslationBackground.values) (background, L10n.text(background.title))],
+              selected: TranslationStyle.stored(_defaults).background,
+              onSelected: (value) => _set(TranslationStyle.backgroundKey, value.name),
+            ),
+            FormRow(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text(L10n.text('Background Opacity'))),
+                      Text(
+                        '${(TranslationStyle.stored(_defaults).opacity * 100).round()}%',
+                        style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    child: TegnalSlider(
+                      value: TranslationStyle.stored(_defaults).opacity,
+                      min: TranslationStyle.minimumOpacity,
+                      label: L10n.text('Background Opacity'),
+                      onChanged: (value) => _set(TranslationStyle.opacityKey, (value * 20).round() / 20),
                     ),
                   ),
-                // The standard translation is drawn over the page too, so these apply to both.
-                _ToggleRow(
-                  key: const ValueKey('reader.settings.translationEffects'),
-                  title: L10n.text('Leave Sound Effects Untranslated'),
-                  help: 'Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.',
-                  value: _bool(TranslationStyle.effectsKey, true),
-                  onChanged: (value) => _set(TranslationStyle.effectsKey, value),
-                ),
-                _PickerRow<TranslationBackground>(
-                  title: L10n.text('Text Background'),
-                  help: 'The color behind AI translation’s text. The text turns white on black and black on the others.',
-                  options: [for (final background in TranslationBackground.values) (background, L10n.text(background.title))],
-                  selected: TranslationStyle.stored(_defaults).background,
-                  onSelected: (value) => _set(TranslationStyle.backgroundKey, value.name),
-                ),
-              FormRow(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: Text(L10n.text('Background Opacity'))),
-                        Text(
-                          '${(TranslationStyle.stored(_defaults).opacity * 100).round()}%',
-                          style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      width: double.infinity,
-                      child: TegnalSlider(
-                        value: TranslationStyle.stored(_defaults).opacity,
-                        min: TranslationStyle.minimumOpacity,
-                        label: L10n.text('Background Opacity'),
-                        onChanged: (value) => _set(TranslationStyle.opacityKey, (value * 20).round() / 20),
-                      ),
-                    ),
-                  ],
-                ),
+                ],
               ),
-              ],
             ),
-            const SizedBox(height: 26),
           ],
-          FormSection(
-            prominentHeader: true,
-            header: Text(L10n.text('Display')),
-            children: [
-              _ToggleRow(
-                title: L10n.text('Show Quick Menu at Bottom'),
-                help: 'Keeps the viewer’s quick actions visible along the bottom of the screen.',
-                value: _bool('reader.bottomMenu', false),
-                onChanged: (value) => _set('reader.bottomMenu', value),
-              ),
-              _ToggleRow(
-                title: L10n.text('Show Page Number'),
-                value: _bool('reader.pageNumber', false),
-                onChanged: (value) => _set('reader.pageNumber', value),
-              ),
-              if (!widget.booru)
-                _ToggleRow(
-                  title: L10n.text('Preferred Language Version Banner'),
-                  help: 'When a work also comes in your preferred language, a banner at the bottom of the viewer opens that version. Close it with X; it returns the next time you open the viewer. The preferred language is set in Language settings.',
-                  value: _bool(ReaderPreferences.versionBannerKey, true),
-                  onChanged: (value) => _set(ReaderPreferences.versionBannerKey, value),
-                ),
-              _ToggleRow(
-                title: L10n.text('Keep Screen Awake While Reading'),
-                value: _bool('reader.keepAwake', true),
-                onChanged: (value) => _set('reader.keepAwake', value),
-              ),
-              FormRow(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(L10n.text('Dim Screen')),
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      width: double.infinity,
-                      child: TegnalSlider(
-                        value: dimming.clamp(0, 0.65),
-                        max: 0.65,
-                        label: L10n.text('Dim Screen'),
-                        onChanged: (value) => _set('reader.dimming', value),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+        ),
+        const SizedBox(height: 26),
+      ],
+      FormSection(
+        prominentHeader: true,
+        header: Text(L10n.text('Display')),
+        children: [
+          _ToggleRow(
+            title: L10n.text('Show Quick Menu at Bottom'),
+            help: 'Keeps the viewer’s quick actions visible along the bottom of the screen.',
+            value: _bool('reader.bottomMenu', false),
+            onChanged: (value) => _set('reader.bottomMenu', value),
           ),
-          const SizedBox(height: 26),
-          FormSection(
-            prominentHeader: true,
-            header: Text(L10n.text('Auto Advance')),
-            children: [
-              _ToggleRow(
-                title: L10n.text('Auto Advance'),
-                help: 'Turns pages at your chosen interval. Pauses while a menu, settings, translation or zoom is open, and stops at the last page.',
-                value: autoAdvance,
-                onChanged: (value) => _set('reader.autoAdvance', value),
-              ),
-              // The native stepper keeps its look while auto advance is off; it only stops responding.
-              FormRow(
-                child: Row(
-                  children: [
-                    Expanded(child: Text(L10n.text('Advance every %@ seconds', ['$seconds']))),
-                    _Stepper(
-                      decrement: autoAdvance && seconds > 2 ? () => _set('reader.autoSeconds', (seconds - 1).toDouble()) : null,
-                      increment: autoAdvance && seconds < 120 ? () => _set('reader.autoSeconds', (seconds + 1).toDouble()) : null,
-                      dimsDisabled: autoAdvance,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          _ToggleRow(title: L10n.text('Show Page Number'), value: _bool('reader.pageNumber', false), onChanged: (value) => _set('reader.pageNumber', value)),
+          if (!widget.booru)
+            _ToggleRow(
+              title: L10n.text('Preferred Language Version Banner'),
+              help: 'When a work also comes in your preferred language, a banner at the bottom of the viewer opens that version. Close it with X; it returns the next time you open the viewer. The preferred language is set in Language settings.',
+              value: _bool(ReaderPreferences.versionBannerKey, true),
+              onChanged: (value) => _set(ReaderPreferences.versionBannerKey, value),
+            ),
+          _ToggleRow(
+            title: L10n.text('Keep Screen Awake While Reading'),
+            value: _bool('reader.keepAwake', true),
+            onChanged: (value) => _set('reader.keepAwake', value),
           ),
-          const SizedBox(height: 26),
-          if (!widget.booru) ...[
-            FormSection(
-              prominentHeader: true,
-              header: Text(L10n.text('Loading Options')),
+          FormRow(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _PickerRow<int>(
-                  title: L10n.text('Prefetch Pages'),
-                  help: 'Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only.',
-                  options: [(0, L10n.text('Off')), (2, L10n.text('2 Pages')), (3, L10n.text('3 Pages')), (5, L10n.text('5 Pages'))],
-                  selected: prefetch,
-                  onSelected: (value) => _set('reader.prefetch', value),
+                Text(L10n.text('Dim Screen')),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: TegnalSlider(
+                    value: dimming.clamp(0, 0.65),
+                    max: 0.65,
+                    label: L10n.text('Dim Screen'),
+                    onChanged: (value) => _set('reader.dimming', value),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 26),
-          ],
-          FormSection(
-            prominentHeader: true,
-            header: Text(L10n.text('Gesture Guide')),
-            children: [
-              FormRow(
-                child: Row(
-                  children: [
-                    Flexible(child: Text(L10n.text('Viewer Gestures'))),
-                    const SizedBox(width: 4),
-                    FormHelpButton(
-                      title: L10n.text('Viewer Gestures'),
-                      message: L10n.text(
-                        widget.booru
-                            ? 'Tap the center for the quick menu, hold to save, and tap the sides or swipe to change images. Double tap or pinch to zoom. Swipe up from the bottom for details, or swipe down at original zoom to close. For videos, tap with two fingers to open the quick menu.'
-                            : 'Tap the center for the quick menu, hold to save, and double tap or pinch to zoom. Open Work Information from the quick menu or swipe up from the bottom. In Continuous Scroll, enable that gesture above; drag down from the top handle to close.',
-                      ),
-                    ),
-                  ],
+          ),
+        ],
+      ),
+      const SizedBox(height: 26),
+      FormSection(
+        prominentHeader: true,
+        header: Text(L10n.text('Auto Advance')),
+        children: [
+          _ToggleRow(
+            title: L10n.text('Auto Advance'),
+            help: 'Turns pages at your chosen interval. Pauses while a menu, settings, translation or zoom is open, and stops at the last page.',
+            value: autoAdvance,
+            onChanged: (value) => _set('reader.autoAdvance', value),
+          ),
+          // The native stepper keeps its look while auto advance is off; it only stops responding.
+          FormRow(
+            child: Row(
+              children: [
+                Expanded(child: Text(L10n.text('Advance every %@ seconds', ['$seconds']))),
+                _Stepper(
+                  decrement: autoAdvance && seconds > 2 ? () => _set('reader.autoSeconds', (seconds - 1).toDouble()) : null,
+                  increment: autoAdvance && seconds < 120 ? () => _set('reader.autoSeconds', (seconds + 1).toDouble()) : null,
+                  dimsDisabled: autoAdvance,
                 ),
-              ),
-              FormRow(
-                onTap: _showGuide,
-                child: Text(L10n.text('Reader Guide'), style: TegnalType.style(17, color: TegnalColors.tint.resolveFrom(context))),
-              ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 26),
-          FormSection(
-            children: [
-              FormRow(
-                onTap: _confirmReset,
-                child: Text(L10n.text('Reset Settings to Defaults'), style: TegnalType.style(17, color: SystemColors.red.resolveFrom(context))),
-              ),
-            ],
+        ],
+      ),
+      const SizedBox(height: 26),
+      if (!widget.booru) ...[
+        FormSection(
+          prominentHeader: true,
+          header: Text(L10n.text('Loading Options')),
+          children: [
+            _PickerRow<int>(
+              title: L10n.text('Prefetch Pages'),
+              help: 'Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only.',
+              options: [(0, L10n.text('Off')), (2, L10n.text('2 Pages')), (3, L10n.text('3 Pages')), (5, L10n.text('5 Pages'))],
+              selected: prefetch,
+              onSelected: (value) => _set('reader.prefetch', value),
+            ),
+          ],
+        ),
+        const SizedBox(height: 26),
+      ],
+      FormSection(
+        prominentHeader: true,
+        header: Text(L10n.text('Gesture Guide')),
+        children: [
+          FormRow(
+            child: Row(
+              children: [
+                Flexible(child: Text(L10n.text('Viewer Gestures'))),
+                const SizedBox(width: 4),
+                FormHelpButton(
+                  title: L10n.text('Viewer Gestures'),
+                  message: L10n.text(
+                    widget.booru
+                        ? 'Tap the center for the quick menu, hold to save, and tap the sides or swipe to change images. Double tap or pinch to zoom. Swipe up from the bottom for details, or swipe down at original zoom to close. For videos, tap with two fingers to open the quick menu.'
+                        : 'Tap the center for the quick menu, hold to save, and double tap or pinch to zoom. Open Work Information from the quick menu or swipe up from the bottom. In Continuous Scroll, enable that gesture above; drag down from the top handle to close.',
+                  ),
+                ),
+              ],
+            ),
           ),
-        ];
+          FormRow(
+            onTap: _showGuide,
+            child: Text(L10n.text('Reader Guide'), style: TegnalType.style(17, color: TegnalColors.tint.resolveFrom(context))),
+          ),
+        ],
+      ),
+      const SizedBox(height: 26),
+      FormSection(
+        children: [
+          FormRow(
+            onTap: _confirmReset,
+            child: Text(L10n.text('Reset Settings to Defaults'), style: TegnalType.style(17, color: SystemColors.red.resolveFrom(context))),
+          ),
+        ],
+      ),
+    ];
     // As the Viewer page of Settings, the same options sit on a pushed page.
     if (widget.page) return SettingsPage(title: L10n.text('Viewer'), children: children);
     return ScrollEdgeSheet(
@@ -1855,7 +1892,11 @@ class _PickerRow<T> extends StatelessWidget {
             // A long choice or Larger Text wraps the value instead of pushing the row off the screen.
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.45),
-              child: Text(current, textAlign: TextAlign.end, style: TegnalType.style(17, color: secondary)),
+              child: Text(
+                current,
+                textAlign: TextAlign.end,
+                style: TegnalType.style(17, color: secondary),
+              ),
             ),
             const SizedBox(width: 4),
             Icon(CupertinoIcons.chevron_up_chevron_down, size: 15, color: secondary),

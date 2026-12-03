@@ -167,6 +167,7 @@ struct ReaderSettingsForm: View {
     @SwiftUI.AppStorage(ReaderTranslationStyle.effectsKey, store: ReaderPreferences.defaults) private var keepsEffects = true
     @SwiftUI.AppStorage("reader.translationLanguage", store: ReaderPreferences.defaults) private var translationLanguage = "system"
     @State private var comicTextModels = ComicTextModelStore.shared
+    @State private var cloudTranslator = CloudTranslator.shared
     @SwiftUI.AppStorage("reader.continuousBackSwipe", store: ReaderPreferences.defaults) private var continuousBackSwipe = false
     @SwiftUI.AppStorage("reader.continuousWorkSwipe", store: ReaderPreferences.defaults) private var continuousWorkSwipe = false
     @SwiftUI.AppStorage("reader.continuousPreviewSwipe", store: ReaderPreferences.defaults) private var continuousInformationSwipe = false
@@ -250,7 +251,7 @@ struct ReaderSettingsForm: View {
                 Section(L10n.text("Translation")) {
                     if !booru && ReaderTranslationSession.isSupported {
                         HStack {
-                            SettingsHelpLabel("Translation Method", help: "What Translate in the quick menu starts. AI Translation stays on while you turn pages: Apple Intelligence reads each page’s balloons on this device and writes the translation over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them.")
+                            SettingsHelpLabel("Translation Method", help: "translation.method.help")
                             Spacer()
                             Picker(L10n.text("Translation Method"), selection: $continuousTranslation) {
                                 Text(L10n.text("AI Translation")).tag(true)
@@ -266,6 +267,14 @@ struct ReaderSettingsForm: View {
                                 .foregroundStyle(.secondary)
                         }
                     }.accessibilityIdentifier("reader.settings.translationLanguage")
+                    NavigationLink { CloudTranslationSettingsView() } label: {
+                        HStack {
+                            Text(L10n.text("AI Translation"))
+                            Spacer()
+                            Text(CloudTranslationSettingsView.summary(cloudTranslator)).foregroundStyle(.secondary)
+                        }
+                    }.accessibilityIdentifier("reader.settings.cloudTranslation")
+                    .task { await cloudTranslator.refresh() }
                     NavigationLink { ComicTextSettingsView() } label: {
                         HStack {
                             Text(L10n.text("Comic Text Recognition"))

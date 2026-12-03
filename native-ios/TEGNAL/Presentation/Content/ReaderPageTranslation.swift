@@ -300,16 +300,27 @@ struct ReaderTranslationJob {
 
     private let model: @MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?
     private let cache: ReaderTranslationCache
+    /// AI translation goes through the chat server's Claude translation (cloud-translation.md); the on-device model only
+    /// stands in when that cannot translate the page. A test model replaces both.
+    private let cloud: CloudTranslator?
+    /// The work's tags: the server keeps some works away from the model.
+    private var tags: [String] = []
+    /// Each translated page's lines and translations, so the next page keeps names and tone.
+    private var history: [Int: [(source: String, translation: String)]] = [:]
 
-    init(model: (@MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?)? = nil) {
+    init(model: (@MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?)? = nil,
+         cloud: CloudTranslator? = nil) {
         // A test model's results stay out of the shared cache.
         cache = model == nil ? .shared : ReaderTranslationCache()
-        self.model = model ?? { sources, target, terms in
-            #if canImport(FoundationModels)
-            if #available(iOS 26.0, *) { return try await ReaderImprovedModelTranslator.translate(sources, target: target, terms: terms) }
-            #endif
-            return nil
-        }
+        self.cloud = model == nil ? (cloud ?? (CloudTranslator.isTesting ? nil : .shared)) : cloud
+        self.model = model ?? Self.deviceModel
+    }
+
+    private static let deviceModel: @MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? = { sources, target, terms in
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *) { return try await ReaderImprovedModelTranslator.translate(sources, target: target, terms: terms) }
+        #endif
+        return nil
     }
 
     private(set) var isOn = false
@@ -328,11 +339,10 @@ struct ReaderTranslationJob {
     private var worker: Task<Void, Never>?
     private var continues = true
 
-    /// AI translation uses the on-device language model.
+    /// AI translation runs on the chat server (with the on-device model standing in on iOS 26), and reads pages with
+    /// iOS 18's text recognition.
     static var isSupported: Bool {
-        #if canImport(FoundationModels)
-        if #available(iOS 26.0, *) { return true }
-        #endif
+        if #available(iOS 18.0, *) { return true }
         return false
     }
 
@@ -367,7 +377,7 @@ struct ReaderTranslationJob {
     }
 
     private func clearResults() {
-        pages.removeAll(); completed.removeAll(); names.removeAll()
+        pages.removeAll(); completed.removeAll(); names.removeAll(); history.removeAll()
         failures.removeAll()
     }
 
@@ -407,15 +417,17 @@ struct ReaderTranslationJob {
             return ReaderTranslationJob(index: position, key: page.hash, loadDetail: {
                 try await images.translationCrop(page, galleryID: id, rect: ReaderTranslationCrop.fullPage)
             }) { try await images.displayed(page, galleryID: id) }
-        }, language: gallery.language, rightToLeft: rightToLeft, retryCurrent: retryCurrent,
+        }, language: gallery.language, tags: gallery.tags, work: gallery.id, rightToLeft: rightToLeft, retryCurrent: retryCurrent,
            visibleCount: visiblePages.count, prepareNext: prepareNext, aheadCount: max(1, wanted.count - visiblePages.count))
     }
 
     /// Translates these images in order, the one on screen first. `language` is the work's
     /// language tag. `continues` lets a work reuse its verified name and address glossary.
-    func follow(_ jobs: [ReaderTranslationJob], language: String?, continues: Bool = true, rightToLeft: Bool = false,
-                retryCurrent: Bool = false, visibleCount: Int = 1, prepareNext: Bool = false, aheadCount: Int = 1) {
+    func follow(_ jobs: [ReaderTranslationJob], language: String?, tags: [String] = [], work: Int64? = nil, continues: Bool = true,
+                rightToLeft: Bool = false, retryCurrent: Bool = false, visibleCount: Int = 1, prepareNext: Bool = false, aheadCount: Int = 1) {
         guard isOn else { return }
+        self.tags = tags
+        if let work { workID = work }
         // A hot or low-power phone translates only what is on screen.
         let ahead = prepareNext && !ReaderTranslationEffort.isLight
         let wanted = Array(jobs.prefix(visibleCount + (ahead ? aheadCount : 0)))
@@ -481,6 +493,7 @@ struct ReaderTranslationJob {
             } catch {
                 if isOn, self.activation == activation {
                     let failure = (error as? ReaderModelTranslationError)?.localizedDescription
+                        ?? (error as? CloudTranslationError)?.localizedDescription
                         ?? (error as? ComicTextError)?.localizedDescription ?? ContentError.message(error)
                     completed.insert(job.key)
                     failures[job.key] = failure
@@ -582,13 +595,44 @@ struct ReaderTranslationJob {
         let terms = names.keys.filter { $0 < index }.sorted(by: >)
             .flatMap { names[$0] ?? [] }.filter { seen.insert($0.source).inserted }
         let glossary = Array(terms.lazy.filter { term in sources.contains { $0.contains(term.source) } }.prefix(6))
-        let page = try await model(sources, target, glossary)
+        let page: ReaderImprovedTranslation?
+        if let cloud {
+            page = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
+        } else {
+            page = try await model(sources, target, glossary)
+        }
         try Task.checkCancellation()
         guard let page else { return nil }
         let accepted = page.accepted(for: sources, target: target)
         guard !accepted.isEmpty else { return nil }
         if continues { names[index] = page.verifiedTerms(sources: sources, translations: accepted) }
-        return sources.indices.map { accepted[$0] ?? sources[$0] }
+        let result = sources.indices.map { accepted[$0] ?? sources[$0] }
+        if continues { history[index] = Array(zip(sources, result).map { (source: $0, translation: $1) }.prefix(40)) }
+        return result
+    }
+
+    #if DEBUG
+    var usesCloudForTests: Bool { cloud != nil }
+    func translatePageForTests(_ sources: [String], target: String, index: Int) async throws -> [String]? {
+        try await translatePage(sources, target: target, index: index)
+    }
+    #endif
+
+    /// One page through the chat server. When the server cannot translate it (pages used up, the month's limit, a work
+    /// it keeps away from the model, a refusal, no connection) the on-device model translates it where there is one.
+    private func cloudPage(_ sources: [String], target: String, index: Int, cloud: CloudTranslator,
+                           glossary: [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? {
+        let context = continues ? [index - 2, index - 1].flatMap { history[$0] ?? [] } : []
+        let request = CloudTranslationRequest(lines: sources, target: target, source: source, work: continues ? workID : nil,
+                                              page: continues ? index : nil, tags: tags, context: context)
+        do {
+            let list = try await cloud.translate(request)
+            guard list.count == sources.count else { throw CloudTranslationError.server }
+            return ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: [])
+        } catch let error as CloudTranslationError where error.allowsDeviceFallback {
+            if let page = try? await Self.deviceModel(sources, target, glossary) { return page }
+            throw error
+        }
     }
 }
 
