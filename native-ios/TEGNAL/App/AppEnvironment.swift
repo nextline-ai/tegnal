@@ -345,6 +345,20 @@ public final class AppEnvironment: @unchecked Sendable {
     private var mangaPreviewRowCount: Int
     private var mangaRemovesGridPadding: Bool
     private var booruRemovesGridPadding: Bool
+    /// One chosen column in comics is the tag list: a small cover with the work's tags beside it.
+    var mangaListsTags: Bool {
+        get { mangaColumns == 1 && !mangaUsesLegacySingleColumn }
+        set {
+            guard newValue != mangaListsTags else { return }
+            if newValue { mangaUsesLegacySingleColumn = false }
+            mangaColumns = newValue ? 1 : 0
+            browserPreferences.set(mangaColumns, forKey: "grid_columns")
+        }
+    }
+    /// One column as it was before the tag list: one large cover a row.
+    var mangaUsesLegacySingleColumn: Bool { didSet { browserPreferences.set(mangaUsesLegacySingleColumn, forKey: "manga.grid.legacySingleColumn") } }
+    /// The columns cover cards are laid out by; the tag list leaves them automatic.
+    func thumbnailColumns(for mode: AppMode) -> Int { mode == .manga && mangaListsTags ? 0 : gridColumns(for: mode) }
     var showsMangaTitles: Bool { didSet { browserPreferences.set(showsMangaTitles, forKey: "manga.grid.showTitles") } }
     var showsMangaArtists: Bool { didSet { browserPreferences.set(showsMangaArtists, forKey: "manga.grid.showArtists") } }
     var showsMangaCategories: Bool { didSet { browserPreferences.set(showsMangaCategories, forKey: "manga.grid.showCategories") } }
@@ -587,7 +601,7 @@ public final class AppEnvironment: @unchecked Sendable {
             booruSafeMode = false
         } else {
             mangaTheme = .dark; mangaColumns = 0; mangaFolderColumns = 0; mangaRemovesGridPadding = false
-            mangaPreviewColumns = 0; mangaPreviewRows = 5; showsMangaTitles = true; showsMangaArtists = true; showsMangaCategories = false
+            mangaPreviewColumns = 0; mangaPreviewRows = 5; showsMangaTitles = true; showsMangaArtists = true; showsMangaCategories = false; mangaUsesLegacySingleColumn = false
             allowsMangaLanguageExceptions = false; defaultTags = ""; defaultExcludedTags = ""; useEmbeddedBrowser = false
         }
         browserPreferences.set(AppTheme.dark.rawValue, forKey: booru ? "booru.app_theme" : "app_theme")
@@ -782,6 +796,7 @@ public final class AppEnvironment: @unchecked Sendable {
         self.mangaPreviewRowCount = min(10, max(1, browserPreferences.object(forKey: "manga.preview.rows") as? Int ?? 5))
         self.mangaRemovesGridPadding = browserPreferences.bool(forKey: "manga.grid.noPadding")
         self.booruRemovesGridPadding = browserPreferences.bool(forKey: "booru.grid.noPadding")
+        self.mangaUsesLegacySingleColumn = browserPreferences.bool(forKey: "manga.grid.legacySingleColumn")
         self.showsMangaTitles = browserPreferences.object(forKey: "manga.grid.showTitles") as? Bool ?? true
         self.showsMangaArtists = browserPreferences.object(forKey: "manga.grid.showArtists") as? Bool ?? true
         self.showsMangaCategories = browserPreferences.bool(forKey: "manga.grid.showCategories")

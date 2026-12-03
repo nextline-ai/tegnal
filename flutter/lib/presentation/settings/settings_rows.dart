@@ -316,9 +316,12 @@ class SettingsValueRow extends StatelessWidget {
 
 /// A segmented picker under its title, as the column pickers lay out.
 class SettingsSegmentedRow<T> extends StatelessWidget {
-  const SettingsSegmentedRow({super.key, this.title, this.help, required this.options, required this.selected, required this.onSelected});
+  const SettingsSegmentedRow({super.key, this.title, this.help, this.note, required this.options, required this.selected, required this.onSelected});
   final String? title;
   final String? help;
+
+  /// A quiet line under the picker.
+  final String? note;
   final List<(T, String)> options;
   final T selected;
   final ValueChanged<T> onSelected;
@@ -339,6 +342,7 @@ class SettingsSegmentedRow<T> extends StatelessWidget {
           const SizedBox(height: 8),
         ],
         TegnalSegmented<T>(options: options, selected: selected, onSelected: onSelected),
+        if (note != null) ...[const SizedBox(height: 8), Text(note!, style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)))],
       ],
     ),
   );

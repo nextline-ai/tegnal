@@ -31,6 +31,7 @@ class ContentEnvironment extends ChangeNotifier {
       _showsMangaTitles = browserPreferences.boolean('manga.grid.showTitles') ?? true,
       _showsMangaArtists = browserPreferences.boolean('manga.grid.showArtists') ?? true,
       _showsMangaCategories = browserPreferences.boolean('manga.grid.showCategories') ?? false,
+      _mangaUsesLegacySingleColumn = browserPreferences.boolean('manga.grid.legacySingleColumn') ?? false,
       _mangaColumns = browserPreferences.integer('grid_columns').clamp(0, 5),
       _mangaFolderColumns = browserPreferences.integer('folder_columns').clamp(0, 5),
       _mangaPreviewColumns = browserPreferences.integer('manga.preview.columns').clamp(0, 10),
@@ -264,6 +265,17 @@ class ContentEnvironment extends ChangeNotifier {
     final lower = term.toLowerCase(), target = rule.toLowerCase();
     return lower == target || lower == '-$target';
   }
+
+  /// One chosen column in comics is the tag list: a small cover with the work's tags beside it.
+  bool get mangaListsTags => _mangaColumns == 1 && !_mangaUsesLegacySingleColumn;
+
+  /// One column as it was before the tag list: one large cover a row.
+  bool _mangaUsesLegacySingleColumn;
+  bool get mangaUsesLegacySingleColumn => _mangaUsesLegacySingleColumn;
+  set mangaUsesLegacySingleColumn(bool value) => _mangaUsesLegacySingleColumn = _store('manga.grid.legacySingleColumn', value);
+
+  /// The columns cover cards are laid out by; the tag list leaves them automatic.
+  int get mangaThumbnailColumns => mangaListsTags ? 0 : _mangaColumns;
 
   bool _showsMangaTitles;
   bool get showsMangaTitles => _showsMangaTitles;

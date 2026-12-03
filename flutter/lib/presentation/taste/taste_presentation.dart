@@ -408,6 +408,8 @@ class TasteRecommendationCard extends StatelessWidget {
             artists: gallery.artists.join(', '),
             language: gallery.language,
             showsLanguage: false,
+            tags: gallery.tags,
+            marked: feedback != null,
             cover: Stack(
               fit: StackFit.expand,
               children: [

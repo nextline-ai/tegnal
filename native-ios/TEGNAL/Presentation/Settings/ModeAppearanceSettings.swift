@@ -11,7 +11,8 @@ struct ModeAppearanceSettings: View {
                 ForEach(AppTheme.allCases) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented).labelsHidden()
             columnPicker("Folder Columns", selection: $env.folderColumns, identifier: "settings.folderColumns")
-            columnPicker("Grid Columns", selection: $env.gridColumns, identifier: "settings.gridColumns")
+            columnPicker("Grid Columns", selection: $env.gridColumns, identifier: "settings.gridColumns",
+                         note: env.mode == .manga && !env.mangaUsesLegacySingleColumn ? "1 Column is the tag list: a small cover with the work's tags beside it, and your saved tags first." : nil)
             Toggle(isOn: $env.removesGridPadding) {
                 SettingsHelpLabel("Show Without Spacing", help: "Removes the gaps and outer margins around artwork and folder thumbnails.")
             }.accessibilityIdentifier("settings.noGridPadding")
@@ -37,16 +38,20 @@ struct ModeAppearanceSettings: View {
                 Toggle(isOn: $env.showsMangaCategories) {
                     SettingsHelpLabel("Show Work Categories", help: "Shows each work's category, such as doujinshi or manga, in the bottom-left corner of its thumbnail.")
                 }.accessibilityIdentifier("settings.showMangaCategories")
+                Toggle(isOn: $env.mangaUsesLegacySingleColumn) {
+                    SettingsHelpLabel("Use Legacy 1 Column", help: "1 Column shows one large cover in each row, as before, instead of the tag list.")
+                }.accessibilityIdentifier("settings.legacySingleColumn")
             }
         }
     }
-    private func columnPicker(_ title: String, selection: Binding<Int>, identifier: String) -> some View {
+    private func columnPicker(_ title: String, selection: Binding<Int>, identifier: String, note: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             SettingsHelpLabel(title, help: "Automatic fits the columns to the screen, and cards grow a little on larger screens such as iPad. A number sets the columns on a phone; larger screens add columns in proportion.").font(.subheadline)
             Picker(L10n.text(title), selection: selection) {
                 Text(L10n.text("Automatic")).tag(0)
                 ForEach(1...5, id: \.self) { Text(String($0)).tag($0) }
             }.pickerStyle(.segmented).accessibilityIdentifier(identifier)
+            if let note { Text(L10n.text(note)).font(.footnote).foregroundStyle(.secondary) }
         }.padding(.vertical, 4)
     }
 }

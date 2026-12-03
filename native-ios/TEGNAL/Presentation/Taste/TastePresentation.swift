@@ -153,7 +153,7 @@ struct TasteRecommendationCard: View {
                     Color.secondary.opacity(0.12).aspectRatio(0.78, contentMode: .fit)
                         .overlay { Image(systemName: "photo").foregroundStyle(.secondary) }.clipShape(RoundedRectangle(cornerRadius: style.radius(16)))
                 } else if let gallery = item.gallery {
-                    GalleryCardLayout(title: gallery.title, artists: gallery.artists.joined(separator: ", "), language: gallery.language, showsLanguage: false) {
+                    GalleryCardLayout(title: gallery.title, artists: gallery.artists.joined(separator: ", "), language: gallery.language, showsLanguage: false, tags: gallery.tags) {
                         TasteArtwork(gallery: gallery).overlay(alignment: .bottom) { imageTags(language: gallery.language) }
                     }.overlay(alignment: .topLeading) {
                         if isBookmarked {
@@ -171,6 +171,7 @@ struct TasteRecommendationCard: View {
             .accessibilityIdentifier("taste.work.\(item.item.id)")
             .accessibilityValue(WorkSaveResult.accessibilityValue(saved: saved, mode: item.post == nil ? .comics : .booru))
             .accessibilityAction(named: WorkSaveResult.actionTitle(saved: saved, mode: item.post == nil ? .comics : .booru), toggle)
+            .environment(\.artworkRowMarked, feedback != nil)
             .overlay(alignment: .topTrailing) { if let feedback { RecommendationMenu(item: item, feedback: feedback, compact: true) } }
     }
     /// The one reason a card has room for, with the kind of reason as its icon (current

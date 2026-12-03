@@ -3228,5 +3228,9 @@
   "The part downloaded so far is deleted.": "The part downloaded so far is deleted.",
   "Images in Downloads are deleted with their downloaded files.": "Images in Downloads are deleted with their downloaded files.",
   "Videos in Downloads are deleted with their downloaded files.": "Videos in Downloads are deleted with their downloaded files.",
-  "What was downloaded so far is deleted.": "What was downloaded so far is deleted."
+  "What was downloaded so far is deleted.": "What was downloaded so far is deleted.",
+  "Tag List": "Tag List",
+  "Use Legacy 1 Column": "Use Legacy 1 Column",
+  "1 Column shows one large cover in each row, as before, instead of the tag list.": "1 Column shows one large cover in each row, as before, instead of the tag list.",
+  "1 Column is the tag list: a small cover with the work's tags beside it, and your saved tags first.": "1 Column is the tag list: a small cover with the work's tags beside it, and your saved tags first."
 }

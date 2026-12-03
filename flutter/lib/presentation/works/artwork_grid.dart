@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart' show RenderProxySliver, RenderSliverMult
 import '../../core/content/gallery_content.dart';
 import '../../core/support/l10n.dart';
 import '../design/tegnal_theme.dart';
+import 'comics_tag_row.dart';
 
 /// `ArtworkCellStyle`: everything scales with the cell against a 160 pt reference.
 class ArtworkCellStyle {
@@ -17,6 +18,8 @@ class ArtworkCellStyle {
     this.showsCategory = false,
     this.columns = 1,
     this.spacing = 14,
+    this.listsTags = false,
+    this.savedTags = const {},
   });
 
   final double width;
@@ -29,7 +32,16 @@ class ArtworkCellStyle {
   /// The gap between cards in the grid.
   final double spacing;
 
-  ArtworkCellStyle copyWith({double? width, bool? showsArtists}) => ArtworkCellStyle(
+  /// A comics list drawn as rows: a small cover with the work's tags beside it.
+  final bool listsTags;
+
+  /// Saved tags (`ComicsTagRow.key`), which a row puts first.
+  final Set<String> savedTags;
+
+  /// A card in a sideways strip, which stays a cover card when the list shows rows.
+  double get stripWidth => listsTags ? ComicsTagRow.stripWidth : width;
+
+  ArtworkCellStyle copyWith({double? width, bool? showsArtists, bool? listsTags}) => ArtworkCellStyle(
     width: width ?? this.width,
     removesPadding: removesPadding,
     showsTitle: showsTitle,
@@ -37,6 +49,8 @@ class ArtworkCellStyle {
     showsCategory: showsCategory,
     columns: columns,
     spacing: spacing,
+    listsTags: listsTags ?? this.listsTags,
+    savedTags: savedTags,
   );
 
   double get scale => math.min(1, math.max(0.2, width / 160));
@@ -64,6 +78,15 @@ class ArtworkGridGeometry {
   }
 
   const ArtworkGridGeometry._(this.count, this.cellWidth, this.spacing, this.margin);
+
+  /// The tag list's rows: one on a phone, side by side where each keeps room for its tags.
+  static ArtworkGridGeometry rows({required double width, required bool accessibility}) {
+    const margin = 16.0, spacing = 10.0;
+    final count = accessibility ? 1 : math.max(1, ((width - margin * 2 + spacing) / (ComicsTagRow.minimumWidth + spacing)).floor());
+    final cell = (width - margin * 2 - spacing * (count - 1)) / count;
+    return ArtworkGridGeometry._(count, math.max(1, cell), spacing, margin);
+  }
+
   final int count;
   final double cellWidth;
   final double spacing;
@@ -118,12 +141,28 @@ class ArtworkGridPreferences {
     this.showsTitles = true,
     this.showsArtists = true,
     this.showsCategories = false,
+    this.listsTags = false,
+    this.savedTags = const {},
   });
+
+  /// Comics work grids only: rows with tags instead of cover cards. Folder tiles ignore it.
+  final bool listsTags;
+  final Set<String> savedTags;
   final int columns;
   final bool removesPadding;
   final bool showsTitles;
   final bool showsArtists;
   final bool showsCategories;
+
+  ArtworkGridPreferences tagList(bool lists, Set<String> saved) => ArtworkGridPreferences(
+    columns: columns,
+    removesPadding: removesPadding,
+    showsTitles: showsTitles,
+    showsArtists: showsArtists,
+    showsCategories: showsCategories,
+    listsTags: lists,
+    savedTags: saved,
+  );
 }
 
 /// Online, saved, recommended and downloaded artwork share the same density.
@@ -207,6 +246,8 @@ class ArtworkGridSliver extends StatelessWidget {
             accessibility: accessibility,
             removesPadding: preferences.removesPadding,
           );
+        } else if (preferences.listsTags && !wide) {
+          geometry = ArtworkGridGeometry.rows(width: width, accessibility: accessibility);
         } else {
           final minimum = wide ? ArtworkGridGeometry.videoMinimum : ArtworkGridGeometry.artworkMinimum(width);
           geometry = ArtworkGridGeometry(
@@ -227,6 +268,8 @@ class ArtworkGridSliver extends StatelessWidget {
           showsCategory: preferences.showsCategories,
           columns: geometry.count,
           spacing: geometry.spacing,
+          listsTags: preferences.listsTags && !folders && !wide,
+          savedTags: preferences.savedTags,
         );
         final lines = lineCount;
         final rows = lines != null ? lines(style) : (itemCount / geometry.count).ceil();
@@ -301,7 +344,15 @@ class GalleryCardLayout extends StatelessWidget {
     this.categoryColor,
     this.pages,
     this.showsLanguage = true,
+    this.tags = const [],
+    this.marked = false,
   });
+
+  /// The work's tags, shown only by the tag list.
+  final List<String> tags;
+
+  /// A mark sits on a tag-list row's top-right corner, so its title leaves room for it.
+  final bool marked;
 
   final ArtworkCellStyle style;
   final String title;
@@ -319,63 +370,160 @@ class GalleryCardLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final textScale = MediaQuery.textScalerOf(context);
     final radius = style.radius(12);
+    final chips = style.listsTags ? ComicsTagRow.chips(tags, style.savedTags) : const <ComicsTagChip>[];
     return Semantics(
       container: true,
-      label: [title, artists, category, _pageText, language].where((part) => part.isNotEmpty).join(' · '),
+      label: [title, artists, category, _pageText, language, for (final chip in chips) chip.name].where((part) => part.isNotEmpty).join(' · '),
       excludeSemantics: true,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRSuperellipse(
-            borderRadius: BorderRadius.circular(radius),
-            child: AspectRatio(
-              aspectRatio: 0.72,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  cover,
-                  if (showsLanguage) Positioned(left: style.inset(6), right: style.inset(6), bottom: style.inset(6), child: _badges(context)),
+      child: style.listsTags
+          ? _row(context, chips)
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRSuperellipse(
+                  borderRadius: BorderRadius.circular(radius),
+                  child: AspectRatio(
+                    aspectRatio: 0.72,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        cover,
+                        if (showsLanguage) Positioned(left: style.inset(6), right: style.inset(6), bottom: style.inset(6), child: _badges(context)),
+                      ],
+                    ),
+                  ),
+                ),
+                if (style.showsTitle || style.showsArtists && artists.isNotEmpty) ...[
+                  SizedBox(height: style.inset(6)),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: style.inset(2)),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // One line, so cards side by side are all one height: a two-line title made its
+                        // card taller than its neighbours and the covers in a strip no longer matched.
+                        if (style.showsTitle)
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TegnalType.style(
+                              style.fontSize(textScale.scale(15), minimum: 10),
+                              weight: FontWeight.w500,
+                              color: TegnalColors.label.resolveFrom(context),
+                            ).copyWith(height: 1.2),
+                            textScaler: TextScaler.noScaling,
+                          ),
+                        if (style.showsTitle && style.showsArtists && artists.isNotEmpty) SizedBox(height: style.inset(2)),
+                        if (style.showsArtists && artists.isNotEmpty)
+                          Text(
+                            artists,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TegnalType.style(style.fontSize(textScale.scale(12), minimum: 9), color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                            textScaler: TextScaler.noScaling,
+                          ),
+                      ],
+                    ),
+                  ),
                 ],
+              ],
+            ),
+    );
+  }
+
+  /// Cover on the left, everything that tells works apart beside it.
+  Widget _row(BuildContext context, List<ComicsTagChip> chips) {
+    final accessibility = ArtworkGridGeometry.accessibilityText(MediaQuery.textScalerOf(context).scale(1));
+    final coverWidth = accessibility ? ComicsTagRow.accessibilityCoverWidth : ComicsTagRow.coverWidth;
+    final label = TegnalColors.label.resolveFrom(context);
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    final details = [_pageText, showsLanguage ? language : ''].where((part) => part.isNotEmpty).join(' · ');
+    final capsule = category.isEmpty
+        ? null
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: ShapeDecoration(color: categoryColor, shape: const StadiumBorder()),
+            child: Text(
+              category,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TegnalType.style(11, weight: FontWeight.w700, color: const Color(0xFFFFFFFF)),
+            ),
+          );
+    final detail = details.isEmpty
+        ? null
+        : Text(
+            details,
+            maxLines: accessibility ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: TegnalType.style(12, color: secondary),
+          );
+    final lines = <Widget>[
+      if (style.showsTitle)
+        Padding(
+          padding: EdgeInsets.only(right: marked ? 26 : 0),
+          child: Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TegnalType.style(15, weight: FontWeight.w600, color: label),
+          ),
+        ),
+      if (style.showsArtists && artists.isNotEmpty)
+        Text(
+          artists,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TegnalType.style(12, color: secondary),
+        ),
+      // Large text puts the pages and language under the category instead of cutting them off.
+      if (capsule != null || detail != null)
+        if (accessibility)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [?capsule, if (capsule != null && detail != null) const SizedBox(height: 4), ?detail],
+          )
+        else
+          Row(
+            children: [
+              ?capsule,
+              if (capsule != null && detail != null) const SizedBox(width: 6),
+              if (detail != null) Flexible(child: detail),
+            ],
+          ),
+      if (chips.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: ComicsTagChips(chips: chips, width: style.width - coverWidth - 22),
+        ),
+    ];
+    return ClipRSuperellipse(
+      borderRadius: BorderRadius.circular(12),
+      child: ColoredBox(
+        color: TegnalColors.secondaryBackground.resolveFrom(context),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: coverWidth,
+              height: (coverWidth / 0.72).roundToDouble(),
+              child: ClipRect(
+                child: Stack(fit: StackFit.expand, children: [cover]),
               ),
             ),
-          ),
-          if (style.showsTitle || style.showsArtists && artists.isNotEmpty) ...[
-            SizedBox(height: style.inset(6)),
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: style.inset(2)),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // One line, so cards side by side are all one height: a two-line title made its
-                  // card taller than its neighbours and the covers in a strip no longer matched.
-                  if (style.showsTitle)
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TegnalType.style(
-                        style.fontSize(textScale.scale(15), minimum: 10),
-                        weight: FontWeight.w500,
-                        color: TegnalColors.label.resolveFrom(context),
-                      ).copyWith(height: 1.2),
-                      textScaler: TextScaler.noScaling,
-                    ),
-                  if (style.showsTitle && style.showsArtists && artists.isNotEmpty) SizedBox(height: style.inset(2)),
-                  if (style.showsArtists && artists.isNotEmpty)
-                    Text(
-                      artists,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TegnalType.style(style.fontSize(textScale.scale(12), minimum: 9), color: TegnalColors.secondaryLabel.resolveFrom(context)),
-                      textScaler: TextScaler.noScaling,
-                    ),
-                ],
+            const SizedBox(width: 12),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(0, 8, 10, 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: 4, children: lines),
               ),
             ),
           ],
-        ],
+        ),
       ),
     );
   }

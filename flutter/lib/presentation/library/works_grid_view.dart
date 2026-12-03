@@ -22,6 +22,9 @@ import '../design/tegnal_theme.dart';
 import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
+import '../works/comics_tag_row.dart';
+import '../../core/content/content_environment.dart';
+import '../../core/storage/app_database.dart';
 import '../works/search_controls.dart';
 import '../works/saved_date_view.dart';
 import '../works/works_models.dart';
@@ -53,7 +56,12 @@ class WorksGridView extends StatefulWidget {
   State<WorksGridView> createState() => _WorksGridViewState();
 }
 
-class _WorksGridViewState extends State<WorksGridView> {
+class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
+  @override
+  ContentEnvironment get layoutContent => widget.routes.content;
+  @override
+  AppDatabase get layoutDatabase => widget.routes.database;
+
   late final _search = TextEditingController(text: widget.search ?? '');
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
@@ -575,7 +583,7 @@ class _WorksGridViewState extends State<WorksGridView> {
             onLongPress: _selecting ? null : () => _workMenu(cardContext, work),
             child: Stack(
               children: [
-                WorkCard(work: work, style: style),
+                WorkCard(work: work, style: style, marked: _selecting),
                 if (_selecting)
                   Positioned(
                     top: style.inset(10),
@@ -611,12 +619,13 @@ class _WorksGridViewState extends State<WorksGridView> {
               // Reads the signed-in websites' favorites and the synced library again now.
               onRefresh: widget.routes.refresh,
               // Under the field, hiding and showing with it.
-              controls: showsCategory || _showsArrangement
-                  ? Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
+              controls: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Row(
+                  children: [
+                    Expanded(
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Row(
                           children: [
                             if (showsCategory)
@@ -635,18 +644,22 @@ class _WorksGridViewState extends State<WorksGridView> {
                           ],
                         ),
                       ),
-                    )
-                  : null,
+                    ),
+                    const SizedBox(width: 8),
+                    ComicsLayoutButton(content: widget.routes.content),
+                  ],
+                ),
+              ),
               slivers: [
                 if (!_loaded)
-                  WorksSkeletonSliver(preferences: widget.routes.worksGrid)
+                  WorksSkeletonSliver(preferences: widget.routes.worksGrid.tagList(listsTags, savedTagKeys))
                 else if (_works.isEmpty)
                   SliverToBoxAdapter(
                     child: Padding(padding: const EdgeInsets.only(top: 40), child: _empty()),
                   )
                 else if (_lines.isNotEmpty)
                   ArtworkGridSliver.lines(
-                    preferences: widget.routes.worksGrid,
+                    preferences: widget.routes.worksGrid.tagList(listsTags, savedTagKeys),
                     lineCount: (style) => _rows(style.columns).length,
                     lineBuilder: (context, index, style) {
                       final row = _rows(style.columns)[index];
@@ -674,7 +687,7 @@ class _WorksGridViewState extends State<WorksGridView> {
                 else
                   ArtworkGridSliver(
                     itemCount: _works.length,
-                    preferences: widget.routes.worksGrid,
+                    preferences: widget.routes.worksGrid.tagList(listsTags, savedTagKeys),
                     itemBuilder: (context, index, style) => _card(_works[index], style),
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: tabBarClearance(context))),
@@ -726,8 +739,9 @@ class SelectionMark extends StatelessWidget {
 
 /// `WorkCardView`: a saved work's local cover, or its number over a placeholder.
 class WorkCard extends StatelessWidget {
-  const WorkCard({super.key, required this.work, required this.style});
+  const WorkCard({super.key, required this.work, required this.style, this.marked = false});
   final Work work;
+  final bool marked;
   final ArtworkCellStyle style;
 
   @override
@@ -759,6 +773,8 @@ class WorkCard extends StatelessWidget {
       artists: work.artists ?? '',
       language: work.language ?? '',
       pages: work.pageCount,
+      tags: work.tags?.split(', ') ?? const [],
+      marked: marked,
       category: type.isEmpty ? '' : GalleryCategory.title(type),
       categoryColor: galleryCategoryColor(type),
       cover: LocalThumbnail(path: work.thumbStatus == 'ready' ? work.thumbPath : null, revision: '${work.thumbPage ?? 1}', placeholder: placeholder),
@@ -792,7 +808,10 @@ class WorkCard extends StatelessWidget {
                       child: Stack(
                         alignment: Alignment.center,
                         children: [
-                          Opacity(opacity: 0, child: Text('0', maxLines: 1, style: text, textScaler: TextScaler.noScaling)),
+                          Opacity(
+                            opacity: 0,
+                            child: Text('0', maxLines: 1, style: text, textScaler: TextScaler.noScaling),
+                          ),
                           Icon(CupertinoIcons.checkmark_alt, size: size, color: black),
                         ],
                       ),

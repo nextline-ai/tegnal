@@ -23,7 +23,7 @@ struct TasteDashboard: View {
     private var isActiveMode: Bool { env.mode == (mode == .booru ? .booru : .manga) }
     private var feed: TasteFeedState { env.taste.feed(mode, sources: sources) }
     private var lookahead: Int {
-        let count = typeSize.isAccessibilitySize ? 1 : env.gridColumns(for: mode == .booru ? .booru : .manga)
+        let count = typeSize.isAccessibilitySize ? 1 : env.thumbnailColumns(for: mode == .booru ? .booru : .manga)
         return (count == 0 ? 2 : count) * 2
     }
 
@@ -136,7 +136,7 @@ struct TasteDashboard: View {
 
     private var gridLayout: ArtworkGridGeometry {
         ArtworkGridGeometry(width: viewportWidth,
-            columns: typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.gridColumns(for: mode == .booru ? .booru : .manga), width: viewportWidth),
+            columns: typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.thumbnailColumns(for: mode == .booru ? .booru : .manga), width: viewportWidth),
             minimum: ArtworkGridGeometry.artworkMinimum(width: viewportWidth), removesPadding: env.removesGridPadding(for: mode == .booru ? .booru : .manga), maximumColumns: 12)
     }
     /// Where the feed's first card starts, from the screen edge. The grid measures the full
@@ -145,7 +145,7 @@ struct TasteDashboard: View {
     private var gridEdge: CGFloat {
         let full = viewportWidth + 40
         return ArtworkGridGeometry(width: full,
-            columns: typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.gridColumns(for: mode == .booru ? .booru : .manga), width: full, minimum: ArtworkGridGeometry.artworkMinimum(width: full)),
+            columns: typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.thumbnailColumns(for: mode == .booru ? .booru : .manga), width: full, minimum: ArtworkGridGeometry.artworkMinimum(width: full)),
             minimum: ArtworkGridGeometry.artworkMinimum(width: full), removesPadding: env.removesGridPadding(for: mode == .booru ? .booru : .manga), maximumColumns: 12).margin
     }
     private var gridItems: [TasteRecommendation] { feed.visibleItems(in: env.booru) }

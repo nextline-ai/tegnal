@@ -1,4 +1,5 @@
 import '../core/censor/censor_settings.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -78,6 +79,8 @@ import '../presentation/settings/website_setup.dart';
 import '../core/content/reading_queue.dart';
 import '../core/support/store_review.dart';
 import '../presentation/design/app_sheet.dart';
+import '../presentation/works/comics_tag_row.dart';
+import '../presentation/settings/settings_home.dart';
 import '../presentation/content/reading_queue_views.dart';
 import '../core/content/recent_works.dart';
 import '../core/support/app_platform.dart';
@@ -447,6 +450,10 @@ class _RootState extends State<_Root> {
     super.initState();
     // Every library's site menu ends with Connect a Website, which opens the one shared sheet.
     WebsiteConnect.open = (context) => showWebsiteConnectionEditor(context, content: services.content, state: state, booru: services.booru);
+    ComicsLayoutButton.openSettings = (context) => showAppSheet<void>(
+      context,
+      builder: (context, controller) => SettingsView(dependencies: _settings, category: SettingsCategory.appearance, sheet: true, scrollController: controller),
+    );
     // Safe Mode keeps Saved and Explore to Safebooru; images saved from other servers stay hidden.
     services.booru.safeMode = () => _booru.safeMode;
     services.booru.applySafeMode();
@@ -509,7 +516,9 @@ class _RootState extends State<_Root> {
     // Since when this person has used TEGNAL (the member badge), and the launcher icon chosen in the shop.
     if (!services.isTesting) {
       unawaited(AppIcons.shared.load());
-      unawaited(Future<void>.delayed(const Duration(seconds: 6), () => MemberBadge.shared.refresh(backups: services.backups.items.map((item) => item.createdAt))));
+      unawaited(
+        Future<void>.delayed(const Duration(seconds: 6), () => MemberBadge.shared.refresh(backups: services.backups.items.map((item) => item.createdAt))),
+      );
     }
   }
 
@@ -646,14 +655,8 @@ class _RootState extends State<_Root> {
       openOnboarding: _replayOnboarding,
       openImportData: (context) => showImportData(context, _imports),
       openTasteSettings: (context) => _openTasteSettings(context, TasteMode.booru),
-      openLibraryManagement: (context) => Navigator.of(context).push(
-        CupertinoPageRoute<void>(
-          builder: (_) => LibraryManagementView(
-            library: _management,
-            booru: true,
-          ),
-        ),
-      ),
+      openLibraryManagement: (context) =>
+          Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => LibraryManagementView(library: _management, booru: true))),
       maintenanceLinks: (context) => LibraryMaintenanceLinks(library: _management, booru: true),
       resetSettings: () {
         final wasSafe = _booru.safeMode;
@@ -709,11 +712,7 @@ class _RootState extends State<_Root> {
     openDownloads: (context) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => DownloadsView(downloads: _downloads))),
     openOnboarding: _replayOnboarding,
     openImportData: (context) => showImportData(context, _imports),
-    openLibraryManagement: (context) => Navigator.of(context).push(
-      CupertinoPageRoute<void>(
-        builder: (_) => LibraryManagementView(library: _management),
-      ),
-    ),
+    openLibraryManagement: (context) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => LibraryManagementView(library: _management))),
     maintenanceLinks: (context) => LibraryMaintenanceLinks(library: _management),
     openTasteSettings: (context) => _openTasteSettings(context, TasteMode.comics),
     safeMode: (context) => SafeModeSection(booru: _booru),
@@ -897,7 +896,8 @@ class _RootState extends State<_Root> {
         AppTab.folders: TabNavigator(
           key: key(AppTab.folders),
           active: state.mode == AppMode.manga && state.tab == AppTab.folders,
-          builder: (context) => safe ? SafeModeComicsPlaceholder(state: state, title: 'Saved', censor: censorOnly) : FoldersView(state: state, routes: _library),
+          builder: (context) =>
+              safe ? SafeModeComicsPlaceholder(state: state, title: 'Saved', censor: censorOnly) : FoldersView(state: state, routes: _library),
         ),
         AppTab.works: TabNavigator(
           key: key(AppTab.works),
@@ -933,8 +933,9 @@ class _RootState extends State<_Root> {
         AppTab.insights: TabNavigator(
           key: key(AppTab.insights),
           active: state.mode == AppMode.manga && state.tab == AppTab.insights,
-          builder: (context) =>
-              safe ? SafeModeComicsPlaceholder(state: state, title: 'Smart', censor: censorOnly) : TasteDashboard(taste: _taste, mode: TasteMode.comics, isRoot: true),
+          builder: (context) => safe
+              ? SafeModeComicsPlaceholder(state: state, title: 'Smart', censor: censorOnly)
+              : TasteDashboard(taste: _taste, mode: TasteMode.comics, isRoot: true),
         ),
       },
     );

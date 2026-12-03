@@ -113,8 +113,12 @@ class SettingsDependencies {
 /// `SettingsView` for comics: browsing, viewer, saved works, appearance, language, search,
 /// sync, data and help, in the native order.
 class SettingsView extends StatefulWidget {
-  const SettingsView({super.key, required this.dependencies, this.category});
+  const SettingsView({super.key, required this.dependencies, this.category, this.sheet = false, this.scrollController});
   final SettingsDependencies dependencies;
+
+  /// A page opened on its own in a sheet, closed with Done.
+  final bool sheet;
+  final ScrollController? scrollController;
 
   /// A page of Settings; null for its top level.
   final SettingsCategory? category;
@@ -129,6 +133,23 @@ class _SettingsViewState extends State<SettingsView> {
   Preferences get _defaults => _deps.preferences;
 
   void _set(String key, Object? value) => setState(() => _defaults.set(key, value));
+
+  // The comics lists' layout menu changes what Appearance & Layout shows.
+  @override
+  void initState() {
+    super.initState();
+    if (widget.category == SettingsCategory.appearance) _content.addListener(_contentChanged);
+  }
+
+  @override
+  void dispose() {
+    _content.removeListener(_contentChanged);
+    super.dispose();
+  }
+
+  void _contentChanged() {
+    if (mounted) setState(() {});
+  }
 
   Future<void> _setLanguage(String value) async {
     _defaults.set('app.language', value);
@@ -168,7 +189,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   @override
   Widget build(BuildContext context) {
-    final row = FormColors.listRow.resolveFrom(context);
+    final row = (widget.sheet ? FormColors.row : FormColors.listRow).resolveFrom(context);
     Widget section({String? header, Widget? headerWidget, String? footer, required List<Widget> children}) => FormSection(
       prominentHeader: true,
       rowColor: row,
@@ -334,6 +355,9 @@ class _SettingsViewState extends State<SettingsView> {
               help: L10n.text(columnHelp),
               options: columnOptions,
               selected: _content.mangaColumns,
+              note: _content.mangaUsesLegacySingleColumn
+                  ? null
+                  : L10n.text("1 Column is the tag list: a small cover with the work's tags beside it, and your saved tags first."),
               onSelected: (value) => setState(() => _content.mangaColumns = value),
             ),
             SettingsToggleRow(
@@ -372,6 +396,13 @@ class _SettingsViewState extends State<SettingsView> {
               help: L10n.text("Shows each work's category, such as doujinshi or manga, in the bottom-left corner of its thumbnail."),
               value: _content.showsMangaCategories,
               onChanged: (value) => setState(() => _content.showsMangaCategories = value),
+            ),
+            SettingsToggleRow(
+              key: const ValueKey('settings.legacySingleColumn'),
+              title: L10n.text('Use Legacy 1 Column'),
+              help: L10n.text('1 Column shows one large cover in each row, as before, instead of the tag list.'),
+              value: _content.mangaUsesLegacySingleColumn,
+              onChanged: (value) => setState(() => _content.mangaUsesLegacySingleColumn = value),
             ),
           ],
         ),
@@ -516,7 +547,15 @@ class _SettingsViewState extends State<SettingsView> {
     if (category == SettingsCategory.viewer) {
       return ReaderSettingsView(preferences: ReaderPreferences.defaults, page: true);
     }
-    return SettingsPage(title: category.title, children: children);
+    return SettingsPage(
+      title: category.title,
+      sheet: widget.sheet,
+      controller: widget.scrollController,
+      // The sheet's only page has Done, not a way back.
+      leading: widget.sheet ? const SizedBox.shrink() : null,
+      trailing: widget.sheet ? GlassTextButton(label: L10n.text('Done'), prominent: true, onPressed: () => Navigator.of(context).pop()) : null,
+      children: children,
+    );
   }
 
   Future<void> _confirmReset(BuildContext context) async {

@@ -491,9 +491,9 @@ private struct GalleryFeedView: View {
             searchPanel
         } controls: {
             ViewThatFits(in: .horizontal) {
-                HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu }
+                HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu; ComicsLayoutButton() }
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack { languageMenu; Spacer(minLength: 0); sortMenu }
+                    HStack { languageMenu; Spacer(minLength: 0); sortMenu; ComicsLayoutButton() }
                     categoryMenu
                 }
             }.padding(.horizontal, 16).padding(.top, 8)
@@ -527,7 +527,7 @@ private struct GalleryFeedView: View {
                                 AuthorRunCard(artist: run.artist, count: run.members.count, openArtist: { navigate(.artist(run.artist)) }) {
                                     ForEach(run.members.map { visibleEntries[$0] }, id: \.element) { entry in
                                         card(entry.element, preview: previews[entry.element], entries: visibleEntries)
-                                            .frame(width: style.width)
+                                            .frame(width: style.stripWidth)
                                     }
                                 }.accessibilityElement(children: .contain).accessibilityIdentifier("content.authorRun.\(line.id.id)")
                             }
@@ -1130,10 +1130,11 @@ private struct GalleryGridCard: View {
     }
 
     var body: some View {
-        GalleryCardLayout(title: preview.display?.title ?? L10n.text("Work %@", String(describing: id)), artists: preview.display?.artists ?? "", language: preview.display?.language ?? "", type: preview.display?.type ?? "", pages: preview.display?.pages) {
+        GalleryCardLayout(title: preview.display?.title ?? L10n.text("Work %@", String(describing: id)), artists: preview.display?.artists ?? "", language: preview.display?.language ?? "", type: preview.display?.type ?? "", pages: preview.display?.pages, tags: preview.display?.tags ?? []) {
             if let image { Image(uiImage: image).resizable().scaledToFill() }
             else { Rectangle().fill(Color.secondary.opacity(0.12)).overlay { Image(systemName: AppMode.manga.icon).foregroundStyle(.secondary) } }
         }
+        .environment(\.artworkRowMarked, isQueued)
         .overlay(alignment: .topLeading) {
             HStack(spacing: style.inset(4)) {
                 if isBookmarked {
@@ -1841,9 +1842,11 @@ final class GalleryFeedPreview {
         let pages: Int?
         /// Each artist on their own, for telling works by one artist apart.
         let artistNames: [String]
+        let tags: [String]
         init(_ gallery: NativeGallery) {
             title = gallery.title
             artistNames = gallery.artists
+            tags = gallery.tags
             artists = gallery.artists.joined(separator: ", ")
             language = gallery.language
             type = gallery.type

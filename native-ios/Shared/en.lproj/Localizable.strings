@@ -3654,3 +3654,7 @@
 "What was downloaded so far is deleted." = "What was downloaded so far is deleted.";
 "video.download.hls" = "Keep Downloads as HLS";
 "video.download.hls.footer" = "Downloads keep the website's HLS stream on the device instead of a plain file. Needed for full quality on some websites, whose plain files are small or refused.";
+"Tag List" = "Tag List";
+"Use Legacy 1 Column" = "Use Legacy 1 Column";
+"1 Column shows one large cover in each row, as before, instead of the tag list." = "1 Column shows one large cover in each row, as before, instead of the tag list.";
+"1 Column is the tag list: a small cover with the work's tags beside it, and your saved tags first." = "1 Column is the tag list: a small cover with the work's tags beside it, and your saved tags first.";

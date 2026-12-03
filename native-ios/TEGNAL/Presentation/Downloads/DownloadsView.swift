@@ -85,7 +85,7 @@ struct DownloadsView: View {
     @ViewBuilder private func card(_ item: WorkDownload, style: ArtworkCellStyle) -> some View {
         VStack(alignment: .leading, spacing: style.inset(4)) {
             if let gallery = item.gallery {
-                GalleryCardLayout(title: item.title, artists: item.artists.joined(separator: ", "), language: gallery.language, type: gallery.type, pages: gallery.displayedPageCount) {
+                GalleryCardLayout(title: item.title, artists: item.artists.joined(separator: ", "), language: gallery.language, type: gallery.type, pages: gallery.displayedPageCount, tags: item.tags) {
                     DownloadCoverView(url: store.urls(item).first, isVideo: false)
                 }
             } else if let post = item.post {
@@ -95,7 +95,8 @@ struct DownloadsView: View {
                 Text(item.title).font(.system(size: style.fontSize(titleSize, minimum: 10), weight: .medium)).lineLimit(2).foregroundStyle(.primary)
                 if !item.artists.isEmpty { Text(item.artists.joined(separator: ", ")).font(.system(size: style.fontSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(1) }
             }
-            if !item.tags.isEmpty {
+            // The tag list's rows already show a work's tags.
+            if !item.tags.isEmpty, !(style.listsTags && item.gallery != nil) {
                 Text(item.tags.prefix(4).joined(separator: " · ")).font(.system(size: style.fontSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(1)
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading)

@@ -78,14 +78,15 @@ public struct WorksGridView: View {
         SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "works.search", topID: "works.top") {
             EmptyView()
         } controls: {
-            if showsCategory || showsArrangement {
+            HStack {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         if showsCategory { categoryMenu }
                         if showsArrangement { FolderArrangementMenus(arrangement: arrangement, change: arrange) }
-                    }.padding(.horizontal, 16)
-                }.padding(.bottom, 8)
-            }
+                    }
+                }
+                ComicsLayoutButton()
+            }.padding(.horizontal, 16).padding(.bottom, 8)
         } content: {
 
                     if !loaded {
@@ -278,6 +279,7 @@ public struct WorksGridView: View {
 
     @ViewBuilder private func card(for work: Work, style: ArtworkCellStyle) -> some View {
         WorkCardView(work: work)
+            .environment(\.artworkRowMarked, selecting)
             .accessibilityIdentifier("works.card.\(work.galleryId)")
             .contentShape(Rectangle())
             .onTapGesture {
