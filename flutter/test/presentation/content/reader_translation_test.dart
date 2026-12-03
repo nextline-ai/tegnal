@@ -4,6 +4,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'dart:convert';
+
+import 'package:tegnal/core/chat/chat_client.dart';
+import 'package:tegnal/core/chat/cloud_translation.dart';
+import 'package:tegnal/core/content/site_account.dart' show MemorySecretStore;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,6 +74,78 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
   }
+
+  test('AI translation sends the page’s lines to the chat server, without ML Kit’s own translation, with the page before as context', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(translation, (call) async {
+      if (call.method == 'aiStatus') return AITranslationModel.available;
+      if (call.method == 'refine') fail('The on-device model is not asked when the server translates');
+      final arguments = call.arguments as Map<Object?, Object?>;
+      calls.add(arguments);
+      final machine = arguments['machine'] != false;
+      return {
+        'regions': [
+          {
+            'text': machine ? '기기 ${calls.length}' : 'line ${calls.length}',
+            'source': 'line ${calls.length}',
+            'left': 0.1,
+            'top': 0.1,
+            'width': 0.3,
+            'height': 0.1,
+          },
+        ],
+      };
+    });
+    final sent = <Map<String, Object?>>[];
+    var answer = (200, '');
+    final transport = _ServerTransport((request) {
+      final body = jsonDecode(utf8.decode(request.body!)) as Map<String, Object?>;
+      sent.add(body);
+      if (answer.$1 != 200) return answer;
+      return (
+        200,
+        jsonEncode({
+          'translations': [for (final line in body['lines'] as List) '번역 $line'],
+        }),
+      );
+    });
+    final cloud = CloudTranslator(
+      chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport),
+      credentials: MemoryChatCredentials(token: 'dev.tok'),
+      key: CloudTranslationKey(MemorySecretStore()),
+    );
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences(), cloud: cloud, cache: ReaderTranslationCache())..toggle();
+    addTearDown(session.dispose);
+
+    session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0]);
+    await settle(session);
+    expect(session.balloons(gallery.pages[0].hash)?.single.text, '번역 line 1');
+    expect(calls.every((call) => call['machine'] == false), isTrue, reason: 'ML Kit only reads the page');
+    expect(sent.first['work'], gallery.id);
+    expect(sent.first['page'], 0);
+    expect(sent.first['tags'], gallery.tags);
+    // The page after it was translated ahead, with this page as context.
+    expect(sent.firstWhere((body) => body['page'] == 1)['context'], [
+      {'source': 'line 1', 'translation': '번역 line 1'},
+    ]);
+
+    // Pages used up: the device translates this page, and later ones without asking the server again.
+    answer = (429, '{"error":"pages","pages":{"weekly":2,"weeklyLeft":0}}');
+    final asked = sent.length;
+    session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2]);
+    await settle(session);
+    expect(session.message, "This week's AI translation pages are used up.");
+    expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('기기'));
+    expect(sent.length, asked + 1);
+    // Read again: the device translates it without asking the server.
+    session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2], retryCurrent: true);
+    await settle(session);
+    expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('기기'));
+    expect(sent.length, asked + 1, reason: 'the server is asked once');
+  });
 
   test('translation mode sends only the current page to the AI', () async {
     final source = FixtureContentSource();
@@ -582,4 +659,18 @@ void main() {
     AITranslationModel.status = AITranslationModel.available;
     expect(ReaderTranslationModes.available, ReaderTranslationMode.values);
   });
+}
+
+class _ServerTransport implements ChatTransport {
+  _ServerTransport(this.respond);
+  final (int, String) Function(ChatHttpRequest request) respond;
+
+  @override
+  Future<(int, List<int>)> data(ChatHttpRequest request) async {
+    final (status, body) = respond(request);
+    return (status, utf8.encode(body));
+  }
+
+  @override
+  Future<(int, Stream<List<int>>)> stream(ChatHttpRequest request) async => (404, const Stream<List<int>>.empty());
 }

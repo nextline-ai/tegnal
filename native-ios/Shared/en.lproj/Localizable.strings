@@ -3784,3 +3784,33 @@
 "feed.titleTranslation.footer.video" = "Video titles in Explore, search and Saved are translated into the translation language on this device. It is quick rather than exact. Titles in a language not downloaded on this device stay as they are.";
 "Show Original Title" = "Show Original Title";
 "Show Translated Title" = "Show Translated Title";
+
+/* AI translation through Claude (cloud-translation.md) */
+"This week's AI translation pages are used up." = "This week's AI translation pages are used up.";
+"This week's AI translation pages are used up. They come back %@." = "This week's AI translation pages are used up. They come back %@.";
+"AI translation has reached this month's limit. Standard translation still works." = "AI translation has reached this month's limit. Standard translation still works.";
+"AI translation declined this page." = "AI translation declined this page.";
+"AI translation is not available for this work." = "AI translation is not available for this work.";
+"AI translation is not available right now." = "AI translation is not available right now.";
+"AI translation needs an internet connection." = "AI translation needs an internet connection.";
+"AI translation couldn’t translate this page. Tap Retry Translation to try again." = "AI translation couldn’t translate this page. Tap Retry Translation to try again.";
+"Your API key couldn’t be used: %@" = "Your API key couldn’t be used: %@";
+"Own API Key" = "Own API Key";
+"Unlimited" = "Unlimited";
+"%@ Pages Left" = "%@ Pages Left";
+"Unlimited Until" = "Unlimited Until";
+"%1$@ of %2$@ Pages Left" = "%1$@ of %2$@ Pages Left";
+"Refills" = "Refills";
+"Tier" = "Tier";
+"Pages" = "Pages";
+"cloudTranslation.pages.footer" = "AI translation counts the pages Claude translates, up to a number each week; the count starts over every Monday at 00:00 Korea time. Pages someone has already translated come from the shared translations and don’t count. A tier code entered in AI Chatbots › Me raises the number.";
+"Your API Key" = "Your API Key";
+"cloudTranslation.key.footer" = "With your own Anthropic API key, this device sends the pages to Anthropic directly and doesn’t use the weekly pages. The model is Claude Haiku 5.5.";
+"cloudTranslation.privacy" = "Only the text read from a page is sent, never the image. Translations are kept as shared translations without anything that identifies you, so the same page isn’t translated twice.";
+"Workspace ID (Optional)" = "Workspace ID (Optional)";
+"cloudTranslation.key.help" = "Create a key in the Claude Console. It stays in this device’s keychain and is sent only to Anthropic. An organization key may also need its workspace ID (wrkspc_…).";
+"Remove Key" = "Remove Key";
+"AI Translation Uses Claude" = "AI Translation Uses Claude";
+"cloudTranslation.consent.body" = "Pages are read on this device, and only their text is sent to the TEGNAL server and translated by Claude (Anthropic). Images are never sent. Translations are shared without anything that identifies you, so a page translated once is ready for the next reader.";
+"Agree and Translate" = "Agree and Translate";
+"translation.method.help" = "What Translate in the quick menu starts. AI Translation stays on while you turn pages: each page’s balloons are read on this device and their text is translated by Claude and written over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them.";

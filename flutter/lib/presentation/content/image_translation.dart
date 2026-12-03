@@ -332,6 +332,7 @@ abstract final class ImageTranslation {
     bool improved = false,
     bool rtl = false,
     bool keepEffects = true,
+    bool machine = true,
   }) async {
     final folder = Directory('${(await getApplicationCacheDirectory()).path}/translation');
     await folder.create(recursive: true);
@@ -349,6 +350,8 @@ abstract final class ImageTranslation {
             if (improved) 'improved': true,
             if (rtl) 'rtl': true,
             'keepEffects': keepEffects,
+            // AI translation translates the lines through the chat server: ML Kit only reads them.
+            if (!machine) 'machine': false,
             if (comicText != null) ...{'comicText': comicText.folder, 'comicTextVersion': comicText.version},
           })
           // A model download or recognizer that never answers shows an error, not endless loading.
@@ -494,8 +497,12 @@ abstract final class AITranslationModel {
   /// Whether the device has answered at least once, so [status] is its answer, not the default.
   static bool checked = false;
 
-  /// The model is installed, or the device is getting it.
-  static bool get usable => status != unavailable;
+  /// AI translation can run: through the chat server's Claude translation (`CloudTranslator`, everywhere but in tests),
+  /// or with the on-device model installed or on its way.
+  static bool get usable => cloud || status != unavailable;
+
+  /// AI translation goes through the chat server (cloud-translation.md). Off in widget tests, which have no server.
+  static bool cloud = !Platform.environment.containsKey('FLUTTER_TEST');
 
   /// Asks the device; [prepare] starts a download it offers and loads an installed model.
   static Future<String> check({bool prepare = false}) async {

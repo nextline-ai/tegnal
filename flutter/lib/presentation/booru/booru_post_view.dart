@@ -1,5 +1,7 @@
+import '../content/cloud_translation_view.dart';
 import '../../core/censor/censor_settings.dart';
 import '../../core/censor/censor_engine.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -151,6 +153,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   late final _translation = ReaderTranslationSession(_booru.booruDefaults)..addListener(_translationChanged);
   bool _showsTranslationBar = false;
   final _translationViewport = TranslationViewport();
+
   /// Both AI and standard translation stay on while posts change; standard skips the AI model's rewrite.
   ReaderTranslationMode get _translationMode =>
       !_translation.isOn ? ReaderTranslationMode.off : (_translation.usesAI ? ReaderTranslationMode.ai : ReaderTranslationMode.standard);
@@ -611,6 +614,13 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
 
   void _setTranslationMode(ReaderTranslationMode mode) {
     if (mode == _translationMode) return;
+    // AI translation sends the page's text to the chat server: asked once.
+    if (mode == ReaderTranslationMode.ai && AITranslationModel.cloud && !CloudTranslationConsent.given) {
+      showCloudTranslationConsent(context).then((agreed) {
+        if (agreed && mounted) _setTranslationMode(ReaderTranslationMode.ai);
+      });
+      return;
+    }
     if (_translation.isOn) _translation.stop();
     if (mode != ReaderTranslationMode.off) {
       // The mode picked becomes what Translate starts next time, as on iOS.
@@ -645,6 +655,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
               ),
       ],
       continues: false,
+      tags: _post.tags,
       retryCurrent: retryCurrent && !_post.isVideo && _viewerURL != null,
       retryArea: retryCurrent ? _translationViewport.area(_post.id) : null,
     );
@@ -1089,8 +1100,10 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   }
 
   /// Redrawn as the download moves on, so the ring fills and the icon turns filled when it is done.
-  Widget _menuActions({required bool compact}) =>
-      ListenableBuilder(listenable: _booru.downloads.store, builder: (context, _) => _menuActionsNow(compact: compact));
+  Widget _menuActions({required bool compact}) => ListenableBuilder(
+    listenable: _booru.downloads.store,
+    builder: (context, _) => _menuActionsNow(compact: compact),
+  );
 
   Widget _menuActionsNow({required bool compact}) {
     final favorite = _booru.store.isFavorite(_post);
@@ -1102,7 +1115,13 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     final progress = downloaded ? null : store.postProgress(_post);
     final items = <(String, Widget, VoidCallback?)>[
       (
-        L10n.text(downloaded ? 'Downloaded' : progress != null ? 'Downloading' : 'Download Work'),
+        L10n.text(
+          downloaded
+              ? 'Downloaded'
+              : progress != null
+              ? 'Downloading'
+              : 'Download Work',
+        ),
         Icon(
           downloaded
               ? CupertinoIcons.arrow_down_circle_fill
