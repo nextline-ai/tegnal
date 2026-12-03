@@ -96,6 +96,47 @@ import GRDB
         XCTAssertEqual(try folderNames(1), ["Other"], "Its own rule never pulls works out of folders it does not look in")
     }
 
+    func testDownloadedWorkIsKeptInDownloadsUntilDeletedThere() throws {
+        defer { DownloadedWorks.shared.set([]) }
+        DownloadedWorks.shared.set([7])
+        let deleted = expectation(forNotification: .downloadedWorksDeleted, object: nil) { ($0.object as? Set<Int64>) == [7] }
+        // A finished download saved nowhere lands in Downloads, and is not bookmarked.
+        XCTAssertTrue(try database.saveToDownloads(gallery(7), site: nil))
+        XCTAssertFalse(try database.saveToDownloads(gallery(7), site: nil), "Saved once")
+        let downloads = try XCTUnwrap(database.downloadsFolderID())
+        XCTAssertEqual(try database.galleryIDs(inFolder: downloads), [7])
+        XCTAssertTrue(try database.isOnlyInDownloads(galleryId: 7))
+        XCTAssertEqual(L10n.folderName(AppDatabase.downloadsName), L10n.text("Downloads"))
+        // Put in another folder, it leaves Downloads.
+        let other = try database.createFolder(name: "Other")
+        try database.moveSelectedWorks([7], to: other.id!, from: downloads)
+        XCTAssertEqual(try database.galleryIDs(inFolder: downloads), [])
+        try database.moveWorkToFolder(galleryId: 7, targetFolderId: downloads)
+        XCTAssertEqual(try database.galleryIDs(inFolder: downloads), [7])
+        try database.addWork(galleryId: 7, folderID: other.id!)
+        XCTAssertEqual(try database.galleryIDs(inFolder: downloads), [], "However it gets into another folder")
+        // Deleted from there, it comes back to Downloads with its information.
+        try database.setNote(galleryId: 7, note: "kept")
+        try database.deleteSelectedWorks([7])
+        XCTAssertEqual(try database.galleryIDs(inFolder: downloads), [7])
+        XCTAssertEqual(try database.getWork(galleryId: 7)?.note, "kept")
+        try database.addWork(galleryId: 7, folderID: other.id!)
+        try database.deleteWork(galleryId: 7)
+        XCTAssertEqual(try database.galleryIDs(inFolder: downloads), [7])
+        // Deleted from Downloads, it leaves the library and its download is deleted.
+        try database.deleteWork(galleryId: 7)
+        XCTAssertNil(try database.getWork(galleryId: 7))
+        wait(for: [deleted], timeout: 2)
+        // A work that is not downloaded is deleted as before.
+        try save(8)
+        try database.deleteWork(galleryId: 8)
+        XCTAssertNil(try database.getWork(galleryId: 8))
+        // A download deleted elsewhere takes its work out of Downloads.
+        try database.saveToDownloads(gallery(9), site: nil)
+        try database.leaveDownloads(galleryId: 9)
+        XCTAssertNil(try database.getWork(galleryId: 9))
+    }
+
     func testRemovingAWorkFromItsOnlyFolderTakesItOutOfTheLibrary() throws {
         let one = try database.createFolder(name: "One"), two = try database.createFolder(name: "Two")
         try save(1)

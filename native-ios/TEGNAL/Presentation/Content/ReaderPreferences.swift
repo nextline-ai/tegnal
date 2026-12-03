@@ -541,7 +541,7 @@ enum ContentBookmarkAction {
     /// has the same number everywhere, but not every website carries it.
     /// `known` is what a list already shows of a work whose pages were never loaded, saved until the website fills the rest.
     static func toggle(id: Int64, gallery: NativeGallery?, env: AppEnvironment, images: PageImageStore? = nil, context: DiscoveryContext = .unknown, site: String = ComicSites.active, known: ReadingQueueItem? = nil) throws -> WorkSaveResult {
-        if let work = try env.database.getWork(galleryId: id) {
+        if let work = try env.database.getWork(galleryId: id), try !env.database.isOnlyInDownloads(galleryId: id) {
             let folders = try env.database.folderIDs(galleryId: id)
             try env.database.deleteWork(galleryId: id)
             env.removedBookmarks[id] = RemovedBookmark(folders: folders, note: work.note)
@@ -551,7 +551,13 @@ enum ContentBookmarkAction {
     }
 
     static func save(id: Int64, gallery: NativeGallery?, env: AppEnvironment, images: PageImageStore? = nil, context: DiscoveryContext = .unknown, site: String = ComicSites.active, known: ReadingQueueItem? = nil) throws -> WorkSaveResult {
-        if try env.database.getWork(galleryId: id) != nil { return .unchanged(.comics) }
+        if try env.database.getWork(galleryId: id) != nil {
+            // Kept only for its download: bookmarking puts it in the save folder, out of Downloads.
+            guard try env.database.isOnlyInDownloads(galleryId: id) else { return .unchanged(.comics) }
+            let folder = try env.database.defaultSaveFolder()
+            if let folderID = folder.id { try env.database.addWork(galleryId: id, folderID: folderID); env.savedFolders[id] = folderID }
+            return .added(.comics)
+        }
         let removed = env.removedBookmarks.removeValue(forKey: id)
         let existing = Set(try env.database.listFolders().compactMap(\.id))
         let restored = (removed?.folders ?? []).filter(existing.contains)

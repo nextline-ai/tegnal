@@ -51,5 +51,9 @@ abstract final class L10n {
       rune >= 0xAC00 && rune <= 0xD7A3 || rune >= 0x30 && rune <= 0x39 || rune >= 0x41 && rune <= 0x5A || rune >= 0x61 && rune <= 0x7A;
 
   /// Keep the historical database sentinel intact; never rename user data on locale changes.
-  static String folderName(String storedName) => storedName == '미분류' ? text('Unfiled') : storedName;
+  static String folderName(String storedName) => switch (storedName) {
+    '미분류' => text('Unfiled'),
+    '다운로드' => text('Downloads'),
+    _ => storedName,
+  };
 }

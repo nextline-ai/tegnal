@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/booru/booru_models.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/content/content_environment.dart';
+import 'package:tegnal/core/content/gallery_content.dart';
 import 'package:tegnal/core/storage/app_database.dart';
+import 'package:tegnal/core/storage/folder_rules.dart';
 import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/taste/taste_models.dart';
@@ -41,6 +43,17 @@ void main() {
     expect(ContentBookmarkAction.save(900000001, session: session).message, L10n.text('Already bookmarked'));
     expect(session.database.listWorks().where((work) => work.galleryId == 900000001).length, 1);
     expect(session.database.getWork(900000001)!.folders, isNotEmpty);
+  });
+
+  test('a work kept only in Downloads is bookmarked into the save folder', () {
+    final session = _session();
+    final database = session.database;
+    const gallery = NativeGallery(id: 78, title: 'Kept', artists: [], language: '', type: '', tags: [], pages: []);
+    database.saveToDownloads(gallery);
+    expect(ContentBookmarkAction.toggle(78, session: session), const WorkSaveResult.added(TasteMode.comics));
+    expect(database.isOnlyInDownloads(78), isFalse);
+    expect(database.folderIDs(78), [database.defaultSaveFolder().id]);
+    expect(session.savedFolders[78], database.defaultSaveFolder().id);
   });
 
   test('a removed bookmark returns to its folders and note', () {

@@ -119,6 +119,7 @@ class AppDatabase implements SmartFolderLibrary {
     migrator.registerMigration('v16_vivid_folder_colors', adoptFolderPalette);
     // Then the vivid colors become Apple's system colors.
     migrator.registerMigration('v17_system_folder_colors', adoptFolderPalette);
+    migrator.registerMigration('v18_downloads_folder', AppDatabaseDownloads.installTrigger);
     return migrator;
   }
 
@@ -667,14 +668,21 @@ class AppDatabase implements SmartFolderLibrary {
     });
   }
 
-  void deleteWork(int galleryId) => dbWriter.write((db) {
-    TasteStore.record(TasteEventKind.remove, comicItem(galleryId), db);
-    final workId = _workRow(db, galleryId)?.id;
-    if (workId != null) {
-      db.execute('DELETE FROM folder_works WHERE work_id = ?', [workId]);
-      db.execute('DELETE FROM works WHERE id = ?', [workId]);
-    }
-  });
+  /// A downloaded work deleted from other folders moves to Downloads; one deleted from Downloads
+  /// takes its download with it.
+  void deleteWork(int galleryId) {
+    final deleted = dbWriter.write((db) {
+      if (AppDatabaseDownloads.keepInDownloads(galleryId, db)) return false;
+      TasteStore.record(TasteEventKind.remove, comicItem(galleryId), db);
+      final workId = _workRow(db, galleryId)?.id;
+      if (workId != null) {
+        db.execute('DELETE FROM folder_works WHERE work_id = ?', [workId]);
+        db.execute('DELETE FROM works WHERE id = ?', [workId]);
+      }
+      return true;
+    });
+    if (deleted) AppDatabaseDownloads.announceDeleted({galleryId});
+  }
 
   /// Called after a cover changes, for caches and visual fingerprints added by later screens.
   void Function(int galleryId, String path)? onThumbnailReady;
@@ -1019,13 +1027,22 @@ class AppDatabase implements SmartFolderLibrary {
     syncFoldersToAppGroup();
   }
 
-  void deleteSelectedWorks(Set<int> ids) => dbWriter.write((db) {
-    for (final id in ids) {
-      TasteStore.record(TasteEventKind.remove, comicItem(id), db);
-      db.execute('DELETE FROM folder_works WHERE work_id IN (SELECT id FROM works WHERE gallery_id = ?)', [id]);
-      db.execute('DELETE FROM works WHERE gallery_id = ?', [id]);
-    }
-  });
+  /// Downloaded works deleted from other folders move to Downloads; ones deleted from Downloads
+  /// take their downloads with them.
+  void deleteSelectedWorks(Set<int> ids) {
+    final deleted = dbWriter.write((db) {
+      final deleted = <int>{};
+      for (final id in ids) {
+        if (AppDatabaseDownloads.keepInDownloads(id, db)) continue;
+        deleted.add(id);
+        TasteStore.record(TasteEventKind.remove, comicItem(id), db);
+        db.execute('DELETE FROM folder_works WHERE work_id IN (SELECT id FROM works WHERE gallery_id = ?)', [id]);
+        db.execute('DELETE FROM works WHERE gallery_id = ?', [id]);
+      }
+      return deleted;
+    });
+    AppDatabaseDownloads.announceDeleted(deleted);
+  }
 
   void moveSelectedWorks(Set<int> ids, int toFolderID, {int? from}) => dbWriter.write((db) {
     for (final id in ids) {

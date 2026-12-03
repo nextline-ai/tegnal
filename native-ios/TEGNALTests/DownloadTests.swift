@@ -60,6 +60,41 @@ private actor DownloadFixture: ContentProviding {
         XCTAssertTrue(restored.items.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: restored.folder(item).path))
     }
+    /// Saved marks a downloaded work and the reader reads it from the device, going to the
+    /// website only for a page whose file is gone.
+    func testCompletedDownloadIsMarkedAndReadFromTheDeviceFirst() async throws {
+        let (gallery, data, directory) = fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = DownloadFixture(document: gallery, data: data)
+        let store = DownloadStore(directory: directory, manga: source)
+        XCTAssertFalse(store.isDownloaded(42))
+        XCTAssertNil(store.reader(for: 42, fallback: source))
+        let id = store.enqueue(gallery)
+        XCTAssertFalse(store.isDownloaded(42), "Only a finished download counts")
+        try await finish(store, status: .completed)
+        XCTAssertTrue(store.isDownloaded(42))
+        XCTAssertTrue(DownloadStore(directory: directory, manga: source).isDownloaded(42), "Known again after a restart")
+        let reader = try XCTUnwrap(store.reader(for: 42, fallback: source))
+        let fetched = await source.count()
+        await source.fail(true)
+        let read = try await reader.source.gallery(42)
+        XCTAssertEqual(read.id, 42)
+        let page = try await reader.source.image(gallery.pages[0], galleryID: 42, thumbnail: false)
+        XCTAssertEqual(page, data)
+        let afterLocal = await source.count()
+        XCTAssertEqual(afterLocal, fetched, "A downloaded page never asks the website")
+        // A missing file falls back to the website.
+        let item = try XCTUnwrap(store.items.first)
+        try FileManager.default.removeItem(at: store.folder(item).appendingPathComponent(item.files[0]))
+        await source.fail(false)
+        let fallback = try await reader.source.image(gallery.pages[0], galleryID: 42, thumbnail: false)
+        XCTAssertEqual(fallback, data)
+        let afterFallback = await source.count()
+        XCTAssertEqual(afterFallback, fetched + 1)
+        store.remove(id)
+        XCTAssertFalse(store.isDownloaded(42))
+        XCTAssertNil(store.reader(for: 42, fallback: source))
+    }
     func testPauseBeforeStartPersistsAndResumeDownloads() async throws {
         let (gallery, data, directory) = fixture()
         defer { try? FileManager.default.removeItem(at: directory) }

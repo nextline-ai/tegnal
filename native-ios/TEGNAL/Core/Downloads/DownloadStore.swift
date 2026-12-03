@@ -60,16 +60,31 @@ private struct DownloadSettings: Codable {
 /// The record of downloads stays in the app's own storage; the files go to the chosen location,
 /// in a folder named after the work, so the Files app and other apps can open them.
 @MainActor @Observable final class DownloadStore {
+    /// A comics download finished: Saved keeps it in Downloads when it is saved nowhere else.
+    @ObservationIgnored var comicDownloaded: ((NativeGallery) -> Void)?
+    /// A comics download was deleted: its work leaves Downloads.
+    @ObservationIgnored var comicDeleted: ((Int64) -> Void)?
+    /// Only the app's own store tells the library what is downloaded.
+    @ObservationIgnored private var publishesDownloaded = false
     static let shared: DownloadStore = {
+        let store: DownloadStore
         #if DEBUG
         if ContentUITestSupport.enabled && !BooruUITestSupport.liveEnabled {
-            return DownloadStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("DownloadUITests/" + UUID().uuidString),
-                                 manga: ContentUITestSupport.source, booru: BooruUITestSupport.source)
-        }
+            store = DownloadStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("DownloadUITests/" + UUID().uuidString),
+                                  manga: ContentUITestSupport.source, booru: BooruUITestSupport.source)
+        } else { store = DownloadStore() }
+        #else
+        store = DownloadStore()
         #endif
-        return DownloadStore()
+        store.publishesDownloaded = true
+        DownloadedWorks.shared.set(Set(store.downloadedComics.keys))
+        return store
     }()
-    private(set) var items: [WorkDownload] = []
+    private(set) var items: [WorkDownload] = [] { didSet { indexComics() } }
+    /// Each comics work whose download is complete, by its number (the same on every website), so
+    /// Saved can mark it and the reader can open it from the device.
+    private(set) var downloadedComics: [Int64: UUID] = [:]
+    @ObservationIgnored private var readers: [UUID: (source: DownloadFirstContent, images: PageImageStore)] = [:]
     private(set) var storageError: String?
     private(set) var transferProgress: [UUID: Double] = [:]
     /// The move to the current location in progress: how many are done of how many.
@@ -118,6 +133,32 @@ private struct DownloadSettings: Codable {
                 }
             }
         } catch { storageError = error.localizedDescription }
+        indexComics()
+    }
+
+    private func indexComics() {
+        var index: [Int64: UUID] = [:]
+        for item in items.reversed() where item.mode == .manga && item.status == .completed {
+            if let gallery = item.gallery, item.files.count == gallery.pages.count { index[gallery.id] = item.id }
+        }
+        if index != downloadedComics {
+            downloadedComics = index
+            if publishesDownloaded { DownloadedWorks.shared.set(Set(index.keys)) }
+        }
+        readers = readers.filter { index.values.contains($0.key) }
+    }
+
+    func isDownloaded(_ galleryID: Int64) -> Bool { downloadedComics[galleryID] != nil }
+
+    /// What the reader reads a downloaded comics work from: its pages on this device, the website
+    /// only for a page whose file has gone missing. Nil when the work is not downloaded.
+    func reader(for galleryID: Int64, fallback: any ContentProviding) -> (source: any ContentProviding, images: PageImageStore)? {
+        guard let id = downloadedComics[galleryID], let item = items.first(where: { $0.id == id }) else { return nil }
+        if let kept = readers[id] { return (kept.source, kept.images) }
+        let source = DownloadFirstContent(item: item, folder: folder(item), fallback: fallback)
+        let images = PageImageStore(source: source, diskCapacity: 0)
+        readers[id] = (source, images)
+        return (source, images)
     }
 
     @discardableResult func enqueue(_ gallery: NativeGallery) -> UUID {
@@ -158,7 +199,12 @@ private struct DownloadSettings: Codable {
         do {
             if FileManager.default.fileExists(atPath: folder(item).path) { try FileManager.default.removeItem(at: folder(item)) }
             items.removeAll { $0.id == id }; persist()
+            if let gallery = item.gallery, item.mode == .manga, !isDownloaded(gallery.id) { comicDeleted?(gallery.id) }
         } catch { storageError = error.localizedDescription }
+    }
+    /// Deletes a comics work's downloads, as Delete Download does.
+    func removeComic(_ galleryID: Int64) {
+        for item in items where item.mode == .manga && item.gallery?.id == galleryID { remove(item.id) }
     }
     func setBackground(_ background: Bool) {
         suspended = background
@@ -372,6 +418,7 @@ private struct DownloadSettings: Codable {
                 }
             } else { throw ContentError.invalidResponse }
             try update(item.id) { $0.status = .completed }
+            if let gallery = item.gallery, isDownloaded(gallery.id) { comicDownloaded?(gallery) }
         } catch {
             if !Task.isCancelled, let index = items.firstIndex(where: { $0.id == item.id }) {
                 items[index].status = .failed; items[index].error = error.localizedDescription; persist()
@@ -440,6 +487,26 @@ struct DownloadedContentSource: ContentProviding {
     }
     func suggestions(for token: String) async throws -> [TagSuggestion] { [] }
     func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch { GalleryBatch(ids: [], hasMore: false) }
+}
+
+/// A downloaded work read from its files, falling back to the website for anything they lack.
+struct DownloadFirstContent: ContentProviding {
+    let item: WorkDownload
+    let folder: URL
+    let fallback: any ContentProviding
+    private var local: DownloadedContentSource { DownloadedContentSource(item: item, folder: folder) }
+    func cachedGallery(_ id: Int64) -> NativeGallery? { local.cachedGallery(id) ?? fallback.cachedGallery(id) }
+    func gallery(_ id: Int64) async throws -> NativeGallery {
+        if let gallery = local.cachedGallery(id) { return gallery }
+        return try await fallback.gallery(id)
+    }
+    func image(_ page: GalleryPage, galleryID: Int64, thumbnail: Bool) async throws -> Data {
+        do { return try await local.image(page, galleryID: galleryID, thumbnail: thumbnail) }
+        catch is CancellationError { throw CancellationError() }
+        catch { return try await fallback.image(page, galleryID: galleryID, thumbnail: thumbnail) }
+    }
+    func suggestions(for token: String) async throws -> [TagSuggestion] { try await fallback.suggestions(for: token) }
+    func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch { try await fallback.list(query, offset: offset, count: count) }
 }
 
 private final class DownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {

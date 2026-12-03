@@ -17,10 +17,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/booru/booru_backup.dart';
 import 'package:tegnal/core/booru/booru_models.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
+import 'package:tegnal/core/content/gallery_content.dart';
 import 'package:tegnal/core/storage/app_database.dart';
 import 'package:tegnal/core/storage/folder_rules.dart';
 import 'package:tegnal/core/storage/library_backup.dart';
 import 'package:tegnal/core/storage/work_query.dart';
+import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/support/swift_json.dart';
 import 'package:tegnal/domain/models.dart';
@@ -98,6 +100,66 @@ void main() {
     save(1);
     expect(WorkQuery('', excluding: 'language:korean').isEmpty, isTrue);
     expect(database.matchingWorkCount(rule('', excluded: 'language:japanese')), 0);
+  });
+
+  test('a downloaded work is kept in Downloads until deleted there', () {
+    final downloaded = {7, 9};
+    final deleted = <Set<int>>[];
+    DownloadedWorks.contains = downloaded.contains;
+    DownloadedWorks.deleted = deleted.add;
+    addTearDown(() {
+      DownloadedWorks.contains = (_) => false;
+      DownloadedWorks.deleted = null;
+    });
+    NativeGallery gallery(int id) =>
+        NativeGallery(id: id, title: 'Work $id', artists: const ['Some Artist'], language: 'korean', type: 'manga', tags: const [], pages: const []);
+    // A finished download saved nowhere lands in Downloads, and is not bookmarked.
+    expect(database.saveToDownloads(gallery(7)), isTrue);
+    expect(database.saveToDownloads(gallery(7)), isFalse, reason: 'Saved once');
+    final downloads = database.downloadsFolderID()!;
+    expect(database.galleryIDsInFolder(downloads), [7]);
+    expect(database.isOnlyInDownloads(7), isTrue);
+    expect(database.listFolders().firstWhere((folder) => folder.id == downloads).plainName, L10n.text('Downloads'));
+    // Put in another folder, it leaves Downloads.
+    final other = database.createFolder(name: 'Other');
+    database.moveSelectedWorks({7}, other.id!, from: downloads);
+    expect(database.galleryIDsInFolder(downloads), isEmpty);
+    database.moveWorkToFolder(7, downloads);
+    expect(database.galleryIDsInFolder(downloads), [7]);
+    database.addWork(7, other.id!);
+    expect(database.galleryIDsInFolder(downloads), isEmpty, reason: 'However it gets into another folder');
+    // Deleted from there, it comes back to Downloads with its information.
+    database.setNote(7, 'kept');
+    database.deleteSelectedWorks({7});
+    expect(database.galleryIDsInFolder(downloads), [7]);
+    expect(database.getWork(7)?.note, 'kept');
+    database.addWork(7, other.id!);
+    database.deleteWork(7);
+    expect(database.galleryIDsInFolder(downloads), [7]);
+    expect(deleted, isEmpty);
+    // Deleted from Downloads, it leaves the library and its download is deleted.
+    database.deleteWork(7);
+    expect(database.getWork(7), isNull);
+    expect(deleted, [
+      {7},
+    ]);
+    // A work that is not downloaded is deleted as before.
+    save(8);
+    database.deleteWork(8);
+    expect(database.getWork(8), isNull);
+    // A download deleted elsewhere takes its work out of Downloads.
+    database.saveToDownloads(gallery(9));
+    database.leaveDownloads(9);
+    expect(database.getWork(9), isNull);
+  });
+
+  test('the Downloads folder takes a free name', () {
+    database.createFolder(name: '다운로드');
+    const one = NativeGallery(id: 1, title: 'One', artists: [], language: '', type: '', tags: [], pages: []);
+    expect(database.saveToDownloads(one), isTrue);
+    final folder = database.listFolders().firstWhere((folder) => folder.id == database.downloadsFolderID());
+    expect(folder.name, '다운로드 2');
+    expect(folder.color, 0xFF8E8E93);
   });
 
   test('deleting a folder moves only works no other folder holds to unfiled', () {

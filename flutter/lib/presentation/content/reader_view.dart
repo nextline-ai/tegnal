@@ -40,6 +40,8 @@ import '../../core/content/reading_queue.dart';
 import '../../core/support/store_review.dart';
 import 'viewer_quick_menu.dart';
 import '../../core/content/recent_works.dart';
+import '../../core/downloads/download_store.dart';
+import '../../core/storage/folder_rules.dart';
 import '../../core/content/site_fallback_content.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/app_platform.dart';
@@ -70,26 +72,37 @@ Future<void> openReader(
     builder: (context) => _ReaderSession(
       initialID: galleryID,
       // `MangaReaderSession`: the reader switches to a work from Up Next in place.
-      build: (id, open) => NativeReaderView(
-        key: ValueKey(id),
-        galleryID: id,
-        initialPage: id == galleryID ? initialPage : 1,
-        source: source,
-        images: images,
-        content: content,
-        database: database,
-        preferences: preferences,
-        savesProgress: savesProgress,
-        resumesProgress: id == galleryID && resumesProgress,
-        bookmark: bookmark,
-        search: search,
-        download: download,
-        saveQueued: saveQueued,
-        openWork: open,
-      ),
+      build: (id, open) {
+        // A downloaded work is read from this device, as from Downloads.
+        final downloaded = DownloadStore.shared?.readerSource(id, fallback: source);
+        return NativeReaderView(
+          key: ValueKey(id),
+          galleryID: id,
+          initialPage: id == galleryID ? initialPage : 1,
+          source: downloaded ?? source,
+          images: downloaded == null ? images : _downloadedImages(downloaded),
+          content: content,
+          database: database,
+          preferences: preferences,
+          savesProgress: savesProgress,
+          resumesProgress: id == galleryID && resumesProgress,
+          bookmark: bookmark,
+          search: search,
+          download: download,
+          saveQueued: saveQueued,
+          openWork: open,
+        );
+      },
     ),
   ),
 );
+
+/// One page store per downloaded work, kept while the reader is rebuilt, reading only its files.
+final _downloadedStores = <String, PageImageStore>{};
+PageImageStore _downloadedImages(DownloadFirstContent source) {
+  _downloadedStores.removeWhere((id, _) => DownloadStore.shared?.items.any((item) => item.id == id) != true);
+  return _downloadedStores[source.item.id] ??= PageImageStore(source: source, diskCapacity: 0);
+}
 
 class _ReaderSession extends StatefulWidget {
   const _ReaderSession({required this.initialID, required this.build});
@@ -523,7 +536,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       case ViewerAction.bookmark || ViewerAction.favorite:
         _bookmark();
       case ViewerAction.download:
-        if (gallery != null && widget.download != null) widget.download!(context, gallery);
+        if (gallery != null && widget.download != null && !_downloaded) widget.download!(context, gallery);
       case ViewerAction.share:
         final address = MangaUrls.galleryUrl(widget.galleryID);
         if (address.isNotEmpty) shareBrowserAddress(address);
@@ -539,6 +552,29 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       case ViewerAction.zoom || ViewerAction.none:
         break;
     }
+  }
+
+  /// Read from this device: opened from Downloads, or a work whose download is complete.
+  bool get _downloaded => widget.source is DownloadedContentSource || (DownloadStore.shared?.isDownloaded(widget.galleryID) ?? false);
+
+  /// Offers to delete this work's download. Opened from Downloads, the viewer has nothing left to
+  /// show and closes; elsewhere it goes on reading from the website.
+  Future<void> _confirmDownloadDelete() async {
+    final delete = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('Delete Download?')),
+        content: Text(L10n.text('This removes the downloaded files from this device.')),
+        actions: [
+          CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('Delete'))),
+          CupertinoDialogAction(onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Cancel'))),
+        ],
+      ),
+    );
+    if (delete != true || !mounted) return;
+    DownloadStore.shared?.removeComic(widget.galleryID);
+    _showToast(L10n.text('Download deleted'));
+    if (widget.source is DownloadedContentSource) _close();
   }
 
   Future<void> _bookmark() async {
@@ -1087,14 +1123,23 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     final gallery = _gallery;
     final hasGallery = gallery != null;
     // Read each time the menu draws, so a change from the details sheet shows too.
-    final saved = gallery != null && widget.database.getWork(gallery.id) != null;
+    // A work kept only in Downloads is not bookmarked.
+    final saved = gallery != null && widget.database.getWork(gallery.id) != null && !widget.database.isOnlyInDownloads(gallery.id);
     final savedColor = SystemColors.yellow.resolveFrom(context);
+    // A downloaded work shows a filled icon; tapping it again offers to delete the download.
+    final downloaded = _downloaded;
     final items = <(String, Widget Function(Color), VoidCallback?)>[
       // Translation arrives with its own rebuild step.
       (
-        L10n.text('Download Work'),
-        (color) => Icon(CupertinoIcons.arrow_down_circle, size: 24, color: color),
-        hasGallery && widget.download != null ? () => widget.download!(context, _gallery!) : null,
+        L10n.text(downloaded ? 'Downloaded' : 'Download Work'),
+        (color) => Icon(downloaded ? CupertinoIcons.arrow_down_circle_fill : CupertinoIcons.arrow_down_circle, size: 24, color: color),
+        !hasGallery
+            ? null
+            : downloaded
+            ? _confirmDownloadDelete
+            : widget.download == null
+            ? null
+            : () => widget.download!(context, _gallery!),
       ),
       (
         WorkSaveResult.actionTitle(saved: saved, mode: TasteMode.comics),
