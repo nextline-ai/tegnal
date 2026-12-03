@@ -4,49 +4,55 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.ln
 
 class ComicTextDecodingTest {
-    /** The logit whose sigmoid is [probability]. */
-    private fun logit(probability: Double) = ln(probability / (1 - probability)).toFloat()
+    /** One detector row: centre, size (square pixels), objectness and the two class scores. */
+    private fun row(cx: Float, cy: Float, w: Float, h: Float, objectness: Float, first: Float, second: Float) =
+        floatArrayOf(cx, cy, w, h, objectness, first, second)
 
-    private fun query(label: Int, probability: Double, cx: Float, cy: Float, w: Float, h: Float): Pair<FloatArray, FloatArray> {
-        val logits = FloatArray(3) { -10f }.also { it[label] = logit(probability) }
-        return logits to floatArrayOf(cx, cy, w, h)
-    }
+    private fun detections(drawnWidth: Double, drawnHeight: Double, vararg rows: FloatArray) =
+        ComicTextDecoding.blocks(rows.flatMap { it.toList() }.toFloatArray(), drawnWidth, drawnHeight)
 
-    private fun detections(vararg queries: Pair<FloatArray, FloatArray>) =
-        ComicTextDecoding.blocks(queries.flatMap { it.first.toList() }.toFloatArray(), queries.flatMap { it.second.toList() }.toFloatArray())
-
-    @Test fun letteringCountsFromPointThreeAndBalloonsFromPointFour() {
-        val found = detections(
-            query(1, 0.31, 0.5f, 0.5f, 0.1f, 0.2f),
-            query(2, 0.29, 0.2f, 0.2f, 0.1f, 0.1f),
-            query(0, 0.35, 0.8f, 0.8f, 0.1f, 0.1f),
-            query(0, 0.45, 0.8f, 0.2f, 0.1f, 0.1f),
+    @Test fun rowsScoreObjectnessTimesTheBetterClassAndNormalizeToTheDrawnPage() {
+        // A 512 × 1024 page drawn in the square.
+        val found = detections(512.0, 1024.0,
+            row(256f, 300f, 100f, 200f, 0.9f, 0.1f, 0.95f),
+            row(100f, 100f, 50f, 50f, 0.9f, 0.3f, 0.2f),
+            row(100f, 800f, 80f, 40f, 0.7f, 0.8f, 0.1f),
         )
-        assertEquals(listOf(ComicTextDecoding.Kind.BUBBLE, ComicTextDecoding.Kind.BALLOON_TEXT), found.map { it.kind })
-        val text = found.last()
-        assertEquals(0.45, text.left, 1e-6)
-        assertEquals(0.4, text.top, 1e-6)
-        assertEquals(0.55, text.right, 1e-6)
-        assertEquals(0.6, text.bottom, 1e-6)
+        assertEquals(2, found.size)
+        assertEquals(0.855f, found[0].score, 1e-4f)
+        assertEquals(206.0 / 512, found[0].left, 1e-9)
+        assertEquals(200.0 / 1024, found[0].top, 1e-9)
+        assertEquals(306.0 / 512, found[0].right, 1e-9)
+        assertEquals(400.0 / 1024, found[0].bottom, 1e-9)
+        assertEquals(780.0 / 1024, found[1].top, 1e-9)
     }
 
-    @Test fun boxesAreClippedToTheImageAndSpecksDropped() {
-        val found = detections(query(2, 0.9, 0.02f, 0.5f, 0.1f, 0.1f), query(1, 0.9, 0.5f, 0.5f, 0.001f, 0.1f))
+    @Test fun boxesAreClippedToTheDrawnPageAndSpecksDropped() {
+        val found = detections(1024.0, 512.0, row(10f, 100f, 60f, 40f, 0.9f, 0.9f, 0f), row(500f, 100f, 1f, 40f, 0.9f, 0.9f, 0f))
         assertEquals(1, found.size)
         assertEquals(0.0, found[0].left, 1e-9)
-        assertEquals(0.07, found[0].right, 1e-6)
+        assertEquals(40.0 / 1024, found[0].right, 1e-9)
     }
 
-    @Test fun overlappingLetteringKeepsTheStrongerFindButABalloonStays() {
-        val found = detections(
-            query(1, 0.7, 0.5f, 0.5f, 0.2f, 0.4f),
-            query(2, 0.9, 0.5f, 0.52f, 0.18f, 0.38f),
-            query(0, 0.8, 0.5f, 0.5f, 0.3f, 0.5f),
+    @Test fun overlappingBlocksKeepTheStrongerOne() {
+        val found = detections(1024.0, 1024.0,
+            row(500f, 500f, 100f, 200f, 0.7f, 0.9f, 0f),
+            row(502f, 504f, 98f, 196f, 0.95f, 0f, 0.95f),
+            row(800f, 500f, 100f, 200f, 0.6f, 0.9f, 0f),
         )
-        assertEquals(listOf(ComicTextDecoding.Kind.FREE_TEXT, ComicTextDecoding.Kind.BUBBLE), found.map { it.kind })
+        assertEquals(listOf(0.9025f, 0.54f), found.map { it.score }.map { (it * 10000).toInt() / 10000f })
+    }
+
+    @Test fun thePageKeepsItsShapeInTheSquare() {
+        assertEquals(512 to 1024, ComicTextDecoding.drawnSize(1100, 2200))
+        assertEquals(1024 to 726, ComicTextDecoding.drawnSize(1560, 1106))
+        // Drawn from the top-left on black: below the page stays 0.
+        val input = ComicTextPixels.detectorInput(IntArray(4 * 2) { 0xFFFFFFFF.toInt() }, 4, 2, side = 8)
+        assertEquals(1f, input[0], 0f)
+        assertEquals(1f, input[3 * 8 + 7], 0f)
+        assertEquals(0f, input[4 * 8], 0f)
     }
 
     @Test fun greedyStopsAtTheEndAndNeverRepeatsAThreeTokenRun() {
@@ -99,9 +105,11 @@ class ComicTextDecodingTest {
         assertEquals(listOf("a", "b", "d", "c"), ordered.map { it.text })
     }
 
-    @Test fun cropsFloorTheirStartAndRoundTheirEnd() {
-        val block = ComicTextDecoding.Block(ComicTextDecoding.Kind.FREE_TEXT, 1f, 0.105, 0.2, 0.5049, 0.9999)
-        assertEquals(PageText.Box(10, 20, 50, 100), ComicTextDecoding.pixels(block, 100, 100))
+    @Test fun cropsGrowByTheMarginFloorTheirStartAndRoundTheirEnd() {
+        // A 400 × 500 block on a 1000 × 1000 page: 20 and 25 pixels of margin, give or take rounding.
+        val crop = ComicTextDecoding.pixels(ComicTextDecoding.Block(1f, 0.1003, 0.2003, 0.5003, 0.7003), 1000, 1000)
+        assertEquals(listOf(80, 175, 520, 725), listOf(crop.left, crop.top, crop.right, crop.bottom))
+        assertEquals(PageText.Box(0, 0, 100, 100), ComicTextDecoding.pixels(ComicTextDecoding.Block(1f, 0.0, 0.0, 1.0, 1.0), 100, 100))
     }
 
     @Test fun resizingMatchesPillowsBilinear() {

@@ -281,8 +281,8 @@ abstract final class ImageTranslation {
     await folder.create(recursive: true);
     // Each request its own file, so two pages read at once never trade images.
     final file = File('${folder.path}/page-${DateTime.now().microsecondsSinceEpoch}-${_files++}');
-    // Japanese lettering is read by the comic text models when they are downloaded and on.
-    final comicText = ComicTextModelStore.shared?.usable;
+    // A Japanese work's pages are read by the comic text models when they are downloaded; other languages never are.
+    final comicText = ComicTextPreferences.needed(language) ? ComicTextModelStore.shared?.usable : null;
     await file.writeAsBytes(image, flush: true);
     try {
       final result = await _channel
