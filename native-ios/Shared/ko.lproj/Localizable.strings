@@ -3635,3 +3635,13 @@
 "Works in Downloads are deleted with their downloaded files." = "다운로드 폴더의 작품은 다운로드한 파일도 함께 삭제돼요.";
 
 "Move or remove the works in Downloads before deleting it." = "다운로드 폴더에 작품이 있습니다. 작품을 이동하거나 삭제한 후 폴더를 삭제해 주세요.";
+
+"Cancel Download?" = "다운로드를 취소할까요?";
+
+"Cancel Download" = "다운로드 취소";
+
+"Keep Downloading" = "계속 받기";
+
+"Download canceled" = "다운로드를 취소했어요";
+
+"Pages downloaded so far are deleted." = "지금까지 받은 페이지도 삭제돼요.";

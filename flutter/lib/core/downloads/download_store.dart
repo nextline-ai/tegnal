@@ -419,6 +419,14 @@ class DownloadStore extends ChangeNotifier {
     return item == null ? null : item.files.length / math.max(1, item.total);
   }
 
+  /// Whether a comics work's unfinished download stopped (paused or failed) rather than running.
+  bool isComicStalled(int galleryID) => items.any(
+    (item) =>
+        item.mode == WorkDownloadMode.manga &&
+        item.gallery?.id == galleryID &&
+        (item.status == WorkDownloadStatus.paused || item.status == WorkDownloadStatus.failed),
+  );
+
   /// Starts a paused or failed comics download again; one already running is left going.
   void resumeComic(int galleryID) {
     for (final item in [...items]) {
