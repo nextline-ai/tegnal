@@ -10,6 +10,7 @@ import '../content/content_errors.dart';
 import '../content/gallery_content.dart';
 import '../content/manga_urls.dart';
 import '../storage/app_storage.dart';
+import '../storage/folder_rules.dart';
 import '../support/l10n.dart';
 import '../support/swift_json.dart';
 
@@ -380,6 +381,47 @@ class DownloadStore extends ChangeNotifier {
 
   List<WorkDownload> items = [];
   String? storageError;
+
+  /// The one the app runs, so the reader and Saved can tell a downloaded work wherever they are.
+  /// Only it tells the library what is downloaded.
+  static DownloadStore? get shared => _shared;
+  static set shared(DownloadStore? store) {
+    _shared = store;
+    DownloadedWorks.contains = store == null ? ((_) => false) : store.isDownloaded;
+  }
+
+  static DownloadStore? _shared;
+
+  /// A comics download finished: Saved keeps it in Downloads when it is saved nowhere else.
+  void Function(NativeGallery gallery)? comicDownloaded;
+
+  /// A comics download was deleted: its work leaves Downloads.
+  void Function(int galleryID)? comicDeleted;
+
+  Map<int, WorkDownload>? _comics;
+
+  /// Each comics work whose download is complete, by its number (the same on every website).
+  /// Worked out again after each change.
+  Map<int, WorkDownload> get downloadedComics => _comics ??= {
+    for (final item in items.reversed)
+      if (item.mode == WorkDownloadMode.manga && item.status == WorkDownloadStatus.completed && item.gallery != null && item.files.length == item.gallery!.pages.length)
+        item.gallery!.id: item,
+  };
+
+  bool isDownloaded(int galleryID) => downloadedComics.containsKey(galleryID);
+
+  /// What the reader reads a downloaded comics work from: its pages on this device, the website
+  /// only for a page whose file has gone missing. Null when the work is not downloaded.
+  DownloadFirstContent? readerSource(int galleryID, {required ContentProviding fallback}) {
+    final item = downloadedComics[galleryID];
+    return item == null ? null : DownloadFirstContent(item: item, folder: folder(item), fallback: fallback);
+  }
+
+  @override
+  void notifyListeners() {
+    _comics = null;
+    super.notifyListeners();
+  }
   final Map<String, double> transferProgress = {};
 
   /// The move to the current location in progress: how many are done of how many.
@@ -485,10 +527,21 @@ class DownloadStore extends ChangeNotifier {
       if (location.existsSync()) location.deleteSync(recursive: true);
       items.removeWhere((other) => other.id == id);
       _persist();
+      notifyListeners();
+      final gallery = item.gallery;
+      if (gallery != null && item.mode == WorkDownloadMode.manga && !isDownloaded(gallery.id)) comicDeleted?.call(gallery.id);
+      return;
     } on Object catch (error) {
       storageError = '$error';
     }
     notifyListeners();
+  }
+
+  /// Deletes a comics work's downloads, as Delete Download does.
+  void removeComic(int galleryID) {
+    for (final item in [...items]) {
+      if (item.mode == WorkDownloadMode.manga && item.gallery?.id == galleryID) remove(item.id);
+    }
   }
 
   /// Leaving the app pauses every running download; nothing starts until it returns.
@@ -760,6 +813,7 @@ class DownloadStore extends ChangeNotifier {
         throw ContentError.invalidResponse;
       }
       _update(item.id, run, (item) => item.status = WorkDownloadStatus.completed);
+      if (gallery != null && isDownloaded(gallery.id)) comicDownloaded?.call(gallery);
     } on Object catch (error) {
       final current = _item(item.id);
       if (!run.cancelled && current != null) {
@@ -857,4 +911,34 @@ class DownloadedContentSource extends ContentProviding {
 
   @override
   Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count}) async => const GalleryBatch(ids: [], hasMore: false);
+}
+
+/// A downloaded work read from its files, falling back to the website for anything they lack.
+class DownloadFirstContent extends ContentProviding {
+  DownloadFirstContent({required this.item, required this.folder, required this.fallback}) : _local = DownloadedContentSource(item: item, folder: folder);
+  final WorkDownload item;
+  final Directory folder;
+  final ContentProviding fallback;
+  final DownloadedContentSource _local;
+
+  @override
+  NativeGallery? cachedGallery(int id) => _local.cachedGallery(id) ?? fallback.cachedGallery(id);
+
+  @override
+  Future<NativeGallery> gallery(int id) async => _local.cachedGallery(id) ?? await fallback.gallery(id);
+
+  @override
+  Future<Uint8List> image(GalleryPage page, {required int galleryID, required bool thumbnail}) async {
+    try {
+      return await _local.image(page, galleryID: galleryID, thumbnail: thumbnail);
+    } on Object {
+      return fallback.image(page, galleryID: galleryID, thumbnail: thumbnail);
+    }
+  }
+
+  @override
+  Future<List<TagSuggestion>> suggestions(String token) => fallback.suggestions(token);
+
+  @override
+  Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count}) => fallback.list(query, offset: offset, count: count);
 }

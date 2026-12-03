@@ -395,6 +395,13 @@ class SiteFavoritesSync extends ChangeNotifier {
   final SiteFavoriteFolders? storeOverride;
   final SiteContent Function(String site) _siteContent;
   final _syncing = <String>{};
+
+  /// A sync asked for while one was running, run again once it ends (true when it reads the
+  /// website), so a work saved during a sync is not left until the next change.
+  final _syncAgain = <String, bool>{};
+
+  /// When each website's favorites were last read because the person pulled to refresh.
+  final _refreshedAt = <String, DateTime>{};
   StreamSubscription<int>? _changes;
   Timer? _settle;
 
@@ -632,7 +639,11 @@ class SiteFavoritesSync extends ChangeNotifier {
       final known = categoryOf[value];
       if (known == null || key < known) categoryOf[value] = key;
     }
-    return database.savedWorkFolders().map((id, inFolders) {
+    // A work kept only for its download is not a favorite.
+    final downloads = database.downloadsFolderID();
+    final saved = database.savedWorkFolders()
+      ..removeWhere((id, inFolders) => downloads != null && inFolders.length == 1 && inFolders.single == downloads);
+    return saved.map((id, inFolders) {
       final categories = {
         for (final folder in inFolders)
           if (categoryOf[folder] case final category?) FavoritePlace.category(category),
@@ -645,127 +656,161 @@ class SiteFavoritesSync extends ChangeNotifier {
   /// one side since the last sync is done on the other. [pull] reads the website's favorites again;
   /// without it only changes made in the app are sent.
   Future<FavoriteSyncPlan?> sync(String site, {bool pull = true, AccountFavorites? remote}) async {
+    if (store.state(site) == null || accountHost(site) == null) return null;
+    if (!_syncing.add(site)) {
+      _syncAgain[site] = (_syncAgain[site] ?? false) || pull || remote != null;
+      return null;
+    }
+    try {
+      var plan = await _syncOnce(site, pull: pull, remote: remote);
+      while (_syncAgain.containsKey(site)) {
+        final again = _syncAgain.remove(site)!;
+        plan = await _syncOnce(site, pull: again) ?? plan;
+      }
+      return plan;
+    } finally {
+      _syncing.remove(site);
+    }
+  }
+
+  /// Pull to refresh in Saved: reads every synced website's favorites again now and sends what
+  /// changed in the app, waiting for a sync already running. A website read in the last half
+  /// minute is not read again, so pulling repeatedly does not hammer it.
+  Future<void> refresh() async {
+    for (final site in ComicSites.all) {
+      if (accountHost(site) == null) continue;
+      try {
+        if (store.state(site) == null) {
+          await setUp(site);
+          continue;
+        }
+        final last = _refreshedAt[site];
+        final recent = last != null && DateTime.now().difference(last) < const Duration(seconds: 30);
+        if (!recent) _refreshedAt[site] = DateTime.now();
+        await sync(site, pull: !recent);
+        while (_syncing.contains(site)) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+      } on Object {
+        // Pulling again tries again.
+      }
+    }
+  }
+
+  Future<FavoriteSyncPlan?> _syncOnce(String site, {bool pull = true, AccountFavorites? remote}) async {
     final state = store.state(site);
     if (state == null || accountHost(site) == null) return null;
-    if (!_syncing.add(site)) return null;
-    try {
-      // A category folder that went missing is made again from the website's favorites, so the
-      // website is read even when only app changes were to be sent.
-      var missing = false;
-      for (final MapEntry(key: category, value: identity) in {...state.folders}.entries) {
-        if (database.folderIDForIdentity(identity) != null) continue;
-        state.folders.remove(category);
-        missing = true;
+    // A category folder that went missing is made again from the website's favorites, so the
+    // website is read even when only app changes were to be sent.
+    var missing = false;
+    for (final MapEntry(key: category, value: identity) in {...state.folders}.entries) {
+      if (database.folderIDForIdentity(identity) != null) continue;
+      state.folders.remove(category);
+      missing = true;
+    }
+    final source = _siteContent(site);
+    var favorites = remote;
+    if (favorites == null && (pull || missing || state.baseline == null)) favorites = await source.accountFavoriteLists();
+    final Map<int, Set<int>> answer;
+    if (favorites != null) {
+      answer = favorites.members;
+      state.exclusive = favorites.exclusive;
+      state.lastPull = DateTime.now();
+      // A category or list removed on the website lets its folder go; the folder keeps its works.
+      final existing = {for (final category in favorites.categories) category.id};
+      state.folders.removeWhere((category, _) => !existing.contains(category));
+      if (state.unassigned case final unassigned? when !existing.contains(unassigned)) {
+        state.unassigned = favorites.spareCategory(besides: state.folders.keys.toSet());
       }
-      final source = _siteContent(site);
-      var favorites = remote;
-      if (favorites == null && (pull || missing || state.baseline == null)) favorites = await source.accountFavoriteLists();
-      final Map<int, Set<int>> answer;
-      if (favorites != null) {
-        answer = favorites.members;
-        state.exclusive = favorites.exclusive;
-        state.lastPull = DateTime.now();
-        // A category or list removed on the website lets its folder go; the folder keeps its works.
-        final existing = {for (final category in favorites.categories) category.id};
-        state.folders.removeWhere((category, _) => !existing.contains(category));
-        if (state.unassigned case final unassigned? when !existing.contains(unassigned)) {
-          state.unassigned = favorites.spareCategory(besides: state.folders.keys.toSet());
-        }
-        // Every category holding favorites keeps a folder: one filled on the website later, or one
-        // whose folder went missing, gets one now and takes its works from the website.
-        final linked = _linkCategoryFolders(favorites, state);
-        if (linked.isNotEmpty && state.baseline != null) {
-          state.baseline = state.baseline!.map((id, categories) => MapEntry(id, categories.difference(linked)));
-        }
-      } else {
-        answer = state.baseline ?? const {};
+      // Every category holding favorites keeps a folder: one filled on the website later, or one
+      // whose folder went missing, gets one now and takes its works from the website.
+      final linked = _linkCategoryFolders(favorites, state);
+      if (linked.isNotEmpty && state.baseline != null) {
+        state.baseline = state.baseline!.map((id, categories) => MapEntry(id, categories.difference(linked)));
       }
-      final folders = <int, int>{
-        for (final MapEntry(key: category, value: identity) in state.folders.entries) category: ?database.folderIDForIdentity(identity),
-      };
-      // Works deleted in the app only while the website was read are left alone too.
-      state.ignored.addAll(store.state(site)?.ignored ?? const {});
-      // Read after the website answers, so a change made meanwhile is not lost.
-      final plan = FavoriteSyncPlan.make(
-        local: _savedPlaces(folders),
-        remote: answer,
-        base: state.baseline,
-        folders: folders.keys.toSet(),
-        unassigned: state.unassigned,
-        localOnly: state.localOnly,
-        exclusive: state.exclusive ?? true,
-        ignored: state.ignored,
-      );
-      final settled = {...plan.settled};
-      state.localOnly
-        ..addAll(plan.keepLocal)
-        ..removeAll(plan.stopKeepingLocal);
-      state.ignored.removeAll(plan.stopIgnoring);
-      // Recorded first, so the folder changes below are not taken for new ones made by hand.
-      state.baseline = {...settled};
-      store.setState(state, site);
-      final linked = folders.values.toSet();
-      final unfiled = database.unfiledFolderID();
-      var placed = false;
-      for (final MapEntry(key: id, value: places) in plan.local.entries) {
-        if (places.isEmpty) {
-          database.deleteWork(id);
-          continue;
-        }
-        placed = true;
-        final targets = {for (final place in places) ?folders[place.category]};
-        final current = database.folderIDs(id).toSet();
-        if (current.isEmpty && database.getWork(id) == null) {
-          // A favorite in no category's folder comes to Unfiled.
-          final NativeGallery? work = source.cachedPreview(id);
-          database.upsertWork(
-            galleryId: id,
-            folderId: targets.isEmpty ? unfiled : (targets.toList()..sort()).first,
-            title: work?.title,
-            artists: work?.artists.join(', '),
-            language: work?.language,
-            type: work?.type,
-            tags: work?.tags.join(', '),
-            metadataSource: 'remote',
-            site: site,
-            pageCount: work?.displayedPageCount,
-          );
-        }
-        for (final target in targets.difference(current)) {
-          database.addWork(id, target);
-        }
-        database.removeWorkFromFolders(id, linked.intersection(current).difference(targets));
+    } else {
+      answer = state.baseline ?? const {};
+    }
+    final folders = <int, int>{
+      for (final MapEntry(key: category, value: identity) in state.folders.entries) category: ?database.folderIDForIdentity(identity),
+    };
+    // Works deleted in the app only while the website was read are left alone too.
+    state.ignored.addAll(store.state(site)?.ignored ?? const {});
+    // Read after the website answers, so a change made meanwhile is not lost.
+    final plan = FavoriteSyncPlan.make(
+      local: _savedPlaces(folders),
+      remote: answer,
+      base: state.baseline,
+      folders: folders.keys.toSet(),
+      unassigned: state.unassigned,
+      localOnly: state.localOnly,
+      exclusive: state.exclusive ?? true,
+      ignored: state.ignored,
+    );
+    final settled = {...plan.settled};
+    state.localOnly
+      ..addAll(plan.keepLocal)
+      ..removeAll(plan.stopKeepingLocal);
+    state.ignored.removeAll(plan.stopIgnoring);
+    // Recorded first, so the folder changes below are not taken for new ones made by hand.
+    state.baseline = {...settled};
+    store.setState(state, site);
+    final linked = folders.values.toSet();
+    final unfiled = database.unfiledFolderID();
+    var placed = false;
+    for (final MapEntry(key: id, value: places) in plan.local.entries) {
+      if (places.isEmpty) {
+        database.deleteWork(id);
+        continue;
       }
-      // A failed request leaves the rest for the next sync instead of asking again and again.
-      var sent = 0;
-      var failed = false;
-      final refused = <int>{};
-      for (final change in plan.site) {
-        if (refused.contains(change.id)) continue;
-        if (failed || sent >= sendsPerSync) {
-          if (answer[change.id] case final before?) {
-            settled[change.id] = before;
-          } else {
-            settled.remove(change.id);
-          }
-          continue;
+      placed = true;
+      final targets = {for (final place in places) ?folders[place.category]};
+      final current = database.folderIDs(id).toSet();
+      if (current.isEmpty && database.getWork(id) == null) {
+        // A favorite in no category's folder comes to Unfiled.
+        final NativeGallery? work = source.cachedPreview(id);
+        database.upsertWork(
+          galleryId: id,
+          folderId: targets.isEmpty ? unfiled : (targets.toList()..sort()).first,
+          title: work?.title,
+          artists: work?.artists.join(', '),
+          language: work?.language,
+          type: work?.type,
+          tags: work?.tags.join(', '),
+          metadataSource: 'remote',
+          site: site,
+          pageCount: work?.displayedPageCount,
+        );
+      }
+      for (final target in targets.difference(current)) {
+        database.addWork(id, target);
+      }
+      // A favorite kept only in Downloads becomes a saved one.
+      if (targets.isEmpty && database.isOnlyInDownloads(id)) database.addWork(id, unfiled);
+      database.removeWorkFromFolders(id, linked.intersection(current).difference(targets));
+    }
+    // A failed request leaves the rest for the next sync instead of asking again and again.
+    var sent = 0;
+    var failed = false;
+    final refused = <int>{};
+    for (final change in plan.site) {
+      if (refused.contains(change.id)) continue;
+      if (failed || sent >= sendsPerSync) {
+        if (answer[change.id] case final before?) {
+          settled[change.id] = before;
+        } else {
+          settled.remove(change.id);
         }
-        if (sent > 0) await Future<void>.delayed(const Duration(milliseconds: 500));
-        sent += 1;
-        try {
-          await source.changeAccountFavorite(change.id, category: change.category, adds: change.adds);
-        } on ContentError catch (error) {
-          if (change.adds && (error.kind == ContentErrorKind.galleryNotFound || error.isUnavailable(422))) {
-            refused.add(change.id);
-          } else {
-            failed = true;
-            if (answer[change.id] case final before?) {
-              settled[change.id] = before;
-            } else {
-              settled.remove(change.id);
-            }
-          }
-        } on Object {
+        continue;
+      }
+      if (sent > 0) await Future<void>.delayed(const Duration(milliseconds: 500));
+      sent += 1;
+      try {
+        await source.changeAccountFavorite(change.id, category: change.category, adds: change.adds);
+      } on ContentError catch (error) {
+        if (change.adds && (error.kind == ContentErrorKind.galleryNotFound || error.isUnavailable(422))) {
+          refused.add(change.id);
+        } else {
           failed = true;
           if (answer[change.id] case final before?) {
             settled[change.id] = before;
@@ -773,28 +818,32 @@ class SiteFavoritesSync extends ChangeNotifier {
             settled.remove(change.id);
           }
         }
-      }
-      // A work the website won't keep stays in the app only.
-      for (final id in refused) {
-        state.localOnly.add(id);
-        if (answer[id] case final before?) {
-          settled[id] = before;
+      } on Object {
+        failed = true;
+        if (answer[change.id] case final before?) {
+          settled[change.id] = before;
         } else {
-          settled.remove(id);
+          settled.remove(change.id);
         }
       }
-      if (favorites != null) _dropEmptiedCategoryFolders(state, settled);
-      state.baseline = settled;
-      state.ignored.addAll((store.state(site)?.ignored ?? const <int>{}).difference(plan.stopIgnoring.toSet()));
-      store.setState(state, site);
-      if (placed) startCoverQueue?.call();
-      notifyListeners();
-      return plan;
-    } finally {
-      _syncing.remove(site);
     }
+    // A work the website won't keep stays in the app only.
+    for (final id in refused) {
+      state.localOnly.add(id);
+      if (answer[id] case final before?) {
+        settled[id] = before;
+      } else {
+        settled.remove(id);
+      }
+    }
+    if (favorites != null) _dropEmptiedCategoryFolders(state, settled);
+    state.baseline = settled;
+    state.ignored.addAll((store.state(site)?.ignored ?? const <int>{}).difference(plan.stopIgnoring.toSet()));
+    store.setState(state, site);
+    if (placed) startCoverQueue?.call();
+    notifyListeners();
+    return plan;
   }
-
   /// While the app is in front: sets up websites signed in since, reads each website's favorites
   /// again when it has not for half an hour, and sends library changes made in the app.
   Future<void> setActive(bool active) async {

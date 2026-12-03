@@ -16,6 +16,10 @@ enum L10n {
     }
     /// Keep the historical database sentinel intact; never rename user data on locale changes.
     static func folderName(_ storedName: String) -> String {
-        storedName == "미분류" ? text("Unfiled") : storedName
+        switch storedName {
+        case "미분류": text("Unfiled")
+        case "다운로드": text("Downloads")
+        default: storedName
+        }
     }
 }

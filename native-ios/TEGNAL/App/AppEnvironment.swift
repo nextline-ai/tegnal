@@ -1012,6 +1012,12 @@ public final class AppEnvironment: @unchecked Sendable {
 
     /// Websites whose favorites sync is running, so two runs never cross.
     @ObservationIgnored private var syncingFavorites = Set<String>()
+    /// A sync asked for while one was running, run again once it ends (true when it reads the website),
+    /// so a work saved during a sync is not left until the next change.
+    @ObservationIgnored private var favoriteSyncAgain: [String: Bool] = [:]
+    /// When each website's favorites were last read because the person pulled to refresh.
+    @ObservationIgnored private var favoritesRefreshedAt: [String: Date] = [:]
+    @ObservationIgnored private var downloadsFolderConnected = false
     /// Changes when a website's favorites sync is set up or runs, so settings redraw.
     public private(set) var favoriteFoldersRevision = 0
     /// At most this many favorites are changed on a website in one sync; the rest wait for the next.
@@ -1212,7 +1218,9 @@ public final class AppEnvironment: @unchecked Sendable {
     /// Where each saved work sits: the categories' folders it is in, or anywhere else.
     private func savedFavoritePlaces(folders: [Int: Int64]) throws -> [Int64: Set<FavoritePlace>] {
         let categoryOf = Dictionary(folders.map { ($0.value, $0.key) }, uniquingKeysWith: min)
-        return try database.savedWorkFolders().mapValues { inFolders in
+        // A work kept only for its download is not a favorite.
+        let downloads = try database.downloadsFolderID()
+        return try database.savedWorkFolders().filter { downloads == nil || $0.value != [downloads!] }.mapValues { inFolders in
             let categories = Set(inFolders.compactMap { categoryOf[$0] }.map(FavoritePlace.category))
             return categories.isEmpty ? [.unassigned] : categories
         }
@@ -1223,10 +1231,44 @@ public final class AppEnvironment: @unchecked Sendable {
     /// without it only changes made in the app are sent.
     @MainActor @discardableResult
     func syncSiteFavorites(site: String, pull: Bool = true, remote fetched: AccountFavorites? = nil) async throws -> FavoriteSyncPlan? {
+        guard SiteFavoriteFolders.shared.state(for: site) != nil, favoritesAccountHost(site) != nil else { return nil }
+        guard syncingFavorites.insert(site).inserted else {
+            favoriteSyncAgain[site] = (favoriteSyncAgain[site] ?? false) || pull || fetched != nil
+            return nil
+        }
+        defer { syncingFavorites.remove(site) }
+        var plan = try await syncSiteFavoritesOnce(site: site, pull: pull, remote: fetched)
+        while let again = favoriteSyncAgain.removeValue(forKey: site), !Task.isCancelled {
+            plan = try await syncSiteFavoritesOnce(site: site, pull: again, remote: nil) ?? plan
+        }
+        return plan
+    }
+
+    /// Pull to refresh in Saved: reads every synced website's favorites again now and sends what
+    /// changed in the app, waiting for a sync already running. A website read in the last half
+    /// minute is not read again, so pulling repeatedly does not hammer it.
+    @MainActor func refreshSiteFavorites() async {
+        let store = SiteFavoriteFolders.shared
+        for site in ComicSites.all where favoritesAccountHost(site) != nil {
+            guard store.state(for: site) != nil else { await setUpSiteFavorites(site: site); continue }
+            let recent = favoritesRefreshedAt[site].map { Date().timeIntervalSince($0) < 30 } ?? false
+            if !recent { favoritesRefreshedAt[site] = Date() }
+            _ = try? await syncSiteFavorites(site: site, pull: !recent)
+            while syncingFavorites.contains(site), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        }
+    }
+
+    /// Pull to refresh in comics Saved: the website favorites above, and the library on iCloud.
+    @MainActor func refreshSavedLibrary() async {
+        async let sites: Void = refreshSiteFavorites()
+        if sync.enabled { await sync.synchronize(env: self) }
+        await sites
+    }
+
+    @MainActor
+    private func syncSiteFavoritesOnce(site: String, pull: Bool, remote fetched: AccountFavorites?) async throws -> FavoriteSyncPlan? {
         let store = SiteFavoriteFolders.shared
         guard var state = store.state(for: site), favoritesAccountHost(site) != nil else { return nil }
-        guard syncingFavorites.insert(site).inserted else { return nil }
-        defer { syncingFavorites.remove(site) }
         // A category folder that went missing is made again from the website's favorites, so the
         // website is read even when only app changes were to be sent.
         var missing = false
@@ -1286,6 +1328,8 @@ public final class AppEnvironment: @unchecked Sendable {
                                                 tags: work?.tags.joined(separator: ", "), metadataSource: "remote", site: site, pageCount: work?.displayedPageCount)
                 }
                 for target in targets.subtracting(current) { try database.addWork(galleryId: id, folderID: target) }
+                // A favorite kept only in Downloads becomes a saved one.
+                if targets.isEmpty, try database.isOnlyInDownloads(galleryId: id) { try database.addWork(galleryId: id, folderID: unfiled) }
                 try database.removeWork(galleryId: id, fromFolders: linked.intersection(current).subtracting(targets))
             }
         }
@@ -1322,6 +1366,34 @@ public final class AppEnvironment: @unchecked Sendable {
         return plan
     }
 
+    /// Keeps the Downloads folder in step with downloads: a finished download saved nowhere goes in,
+    /// a deleted download comes out, and a work deleted from Downloads takes its download along.
+    /// Downloads finished before the folder existed are brought in once.
+    @MainActor func connectDownloadsFolder() {
+        guard !downloadsFolderConnected else { return }
+        downloadsFolderConnected = true
+        let downloads = DownloadStore.shared
+        downloads.comicDownloaded = { [weak self] gallery in
+            guard let self, (try? self.database.saveToDownloads(gallery, site: ComicSites.active)) == true else { return }
+            self.startCoverQueue()
+        }
+        downloads.comicDeleted = { [weak self] id in try? self?.database.leaveDownloads(galleryId: id) }
+        NotificationCenter.default.addObserver(forName: .downloadedWorksDeleted, object: nil, queue: .main) { note in
+            guard let ids = note.object as? Set<Int64> else { return }
+            MainActor.assumeIsolated { for id in ids { DownloadStore.shared.removeComic(id) } }
+        }
+        let adopted = "library.downloadsFolderAdopted"
+        guard !UserDefaults.standard.bool(forKey: adopted) else { return }
+        var added = false
+        for item in downloads.items where item.mode == .manga && item.status == .completed {
+            if let gallery = item.gallery, downloads.isDownloaded(gallery.id) {
+                added = ((try? database.saveToDownloads(gallery, site: ComicSites.active)) == true) || added
+            }
+        }
+        UserDefaults.standard.set(true, forKey: adopted)
+        if added { startCoverQueue() }
+    }
+
     /// While the app is open: sets up websites signed in since, reads each website's favorites again
     /// when it has not for half an hour, and sends library changes made in the app.
     @MainActor func runSiteFavoritesSync() async {
@@ -1337,9 +1409,9 @@ public final class AppEnvironment: @unchecked Sendable {
             try Row.fetchAll(db, sql: "SELECT w.gallery_id, fw.folder_id FROM works w LEFT JOIN folder_works fw ON fw.work_id = w.id ORDER BY 1, 2")
         }
         do {
-            var first = true
+            // The first value is sent too: a work saved while the websites above were read is not
+            // missed. With nothing changed, a sync sends nothing and reads nothing.
             for try await _ in observation.values(in: database.dbWriter) {
-                if first { first = false; continue }
                 // A moment's wait gathers a burst of changes into one sync.
                 try await Task.sleep(for: .seconds(1))
                 for site in store.syncedSites { _ = try? await syncSiteFavorites(site: site, pull: false) }

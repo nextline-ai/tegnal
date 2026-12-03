@@ -110,14 +110,21 @@ extension BooruStore {
 }
 
 extension AppDatabase {
+    /// Downloaded works deleted from other folders move to Downloads; ones deleted from Downloads
+    /// take their downloads with them.
     func deleteSelectedWorks(_ ids: Set<Int64>) throws {
-        try dbWriter.write { db in
+        let deleted = try dbWriter.write { db -> Set<Int64> in
+            var deleted = Set<Int64>()
             for id in ids {
+                if try Self.keepInDownloads(galleryId: id, db: db) { continue }
+                deleted.insert(id)
                 try TasteStore.record(.remove, item: .comic(id), db: db)
                 try db.execute(sql: "DELETE FROM folder_works WHERE work_id IN (SELECT id FROM works WHERE gallery_id = ?)", arguments: [id])
                 try db.execute(sql: "DELETE FROM works WHERE gallery_id = ?", arguments: [id])
             }
+            return deleted
         }
+        Self.announceDeletedDownloads(deleted)
     }
     func moveSelectedWorks(_ ids: Set<Int64>, to folderID: Int64, from source: Int64?) throws {
         try dbWriter.write { db in

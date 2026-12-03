@@ -171,6 +171,7 @@ public final class AppDatabase: Sendable {
         migrator.registerMigration("v16_vivid_folder_colors") { try Self.adoptFolderPalette($0) }
         // Then the vivid colors become Apple's system colors.
         migrator.registerMigration("v17_system_folder_colors") { try Self.adoptFolderPalette($0) }
+        migrator.registerMigration("v18_downloads_folder") { try Self.installDownloadsTrigger($0) }
         return migrator
     }
 
@@ -752,14 +753,19 @@ public final class AppDatabase: Sendable {
         }
     }
 
+    /// A downloaded work deleted from other folders moves to Downloads; one deleted from Downloads
+    /// takes its download with it.
     public func deleteWork(galleryId: Int64) throws {
-        try dbWriter.write { db in
+        let deleted = try dbWriter.write { db -> Bool in
+            if try Self.keepInDownloads(galleryId: galleryId, db: db) { return false }
             try TasteStore.record(.remove, item: .comic(galleryId), db: db)
             if let work = try Work.filter(Work.Columns.galleryId == galleryId).fetchOne(db), let workId = work.id {
                 try db.execute(sql: "DELETE FROM folder_works WHERE work_id = ?", arguments: [workId])
                 try db.execute(sql: "DELETE FROM works WHERE id = ?", arguments: [workId])
             }
+            return true
         }
+        if deleted { Self.announceDeletedDownloads([galleryId]) }
     }
 
     public func setThumb(galleryId: Int64, status: String, path: String? = nil, page: Int? = nil) throws {

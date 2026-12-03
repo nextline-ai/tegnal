@@ -4,10 +4,14 @@ import 'dart:typed_data';
 import '../../domain/models.dart';
 import '../booru/booru_models.dart';
 import '../booru/booru_store.dart';
+import '../content/gallery_content.dart';
 import '../support/preferences.dart';
 import '../support/sql_database.dart';
 import '../support/swift_json.dart';
+import '../taste/taste_models.dart';
+import '../taste/taste_store.dart';
 import 'app_database.dart';
+import 'folder_palette.dart';
 import 'work_query.dart';
 
 /// A smart folder's rule. A folder has at most one, kept in its own row so sync merges
@@ -574,4 +578,118 @@ class BooruServerFolders implements SmartFolderLibrary {
 
   @override
   void fill(FolderRule rule) => store.fill(rule);
+}
+
+/// Comics works whose download is complete on this device, by number. The app's DownloadStore
+/// answers; the database asks when a work leaves the library.
+abstract final class DownloadedWorks {
+  static bool Function(int galleryId) contains = _none;
+
+  /// Works deleted from the Downloads folder, whose downloads go with them.
+  static void Function(Set<int> galleryIds)? deleted;
+
+  static bool _none(int galleryId) => false;
+}
+
+/// Downloads: where a downloaded work that is saved nowhere else is kept, so Saved shows it.
+/// Putting it in another folder takes it out of Downloads (a trigger does this however it gets
+/// there); deleting it from another folder brings it back here; deleting it here deletes the
+/// download too. Its stored name is a sentinel, shown in the app's language, like Unfiled's.
+extension AppDatabaseDownloads on AppDatabase {
+  static const identity = 'downloads';
+  static const name = '다운로드';
+
+  /// Takes a work out of Downloads as soon as it is in any other folder.
+  static void installTrigger(SqlDatabase db) => db.execute('''
+    CREATE TRIGGER IF NOT EXISTS folder_works_leave_downloads AFTER INSERT ON folder_works
+    WHEN NEW.folder_id NOT IN (SELECT id FROM folders WHERE sync_id = 'downloads')
+    BEGIN
+      DELETE FROM folder_works WHERE work_id = NEW.work_id AND folder_id IN (SELECT id FROM folders WHERE sync_id = 'downloads');
+    END
+    ''');
+
+  static int? folderIDIn(SqlDatabase db, {required bool creating}) {
+    final existing = db.value<int>('SELECT id FROM folders WHERE sync_id = ? LIMIT 1', [identity]);
+    if (existing != null || !creating) return existing;
+    final order = (db.value<int>('SELECT MAX(sort_order) FROM folders') ?? 0) + 1;
+    // Names are unique: a folder someone already named so keeps its name.
+    var folderName = name, number = 1;
+    while (db.exists('SELECT EXISTS(SELECT 1 FROM folders WHERE name = ?)', [folderName])) {
+      number += 1;
+      folderName = '$name $number';
+    }
+    db.execute('INSERT INTO folders (name, color, sort_order, created_at, sync_id) VALUES (?, ?, ?, ?, ?)', [
+      folderName,
+      FolderPalette.gray,
+      order,
+      iso8601(),
+      identity,
+    ]);
+    return db.lastInsertedRowID;
+  }
+
+  int? downloadsFolderID() => dbWriter.read((db) => folderIDIn(db, creating: false));
+
+  /// Whether a saved work is in Downloads and no other folder: kept for its download, not bookmarked.
+  bool isOnlyInDownloads(int galleryId) => dbWriter.read((db) => onlyInDownloads(galleryId, db));
+
+  static bool onlyInDownloads(int galleryId, SqlDatabase db) {
+    final folders = db.column<String?>(
+      'SELECT f.sync_id FROM folder_works fw JOIN works w ON w.id = fw.work_id JOIN folders f ON f.id = fw.folder_id WHERE w.gallery_id = ?',
+      [galleryId],
+    );
+    return folders.length == 1 && folders.single == identity;
+  }
+
+  /// A downloaded work deleted from another folder goes to Downloads instead of leaving the
+  /// library. True when it was moved; false when it should be deleted.
+  static bool keepInDownloads(int galleryId, SqlDatabase db) {
+    if (!DownloadedWorks.contains(galleryId) || onlyInDownloads(galleryId, db)) return false;
+    final workID = db.value<int>('SELECT id FROM works WHERE gallery_id = ?', [galleryId]);
+    if (workID == null) return false;
+    final folder = folderIDIn(db, creating: true);
+    if (folder == null) return false;
+    db.execute('DELETE FROM folder_works WHERE work_id = ?', [workID]);
+    db.execute('INSERT INTO folder_works (folder_id, work_id, added_at) VALUES (?, ?, ?)', [folder, workID, iso8601()]);
+    return true;
+  }
+
+  /// Tells the downloads that these deleted works' files go too.
+  static void announceDeleted(Set<int> ids) {
+    final downloaded = {for (final id in ids) if (DownloadedWorks.contains(id)) id};
+    if (downloaded.isNotEmpty) DownloadedWorks.deleted?.call(downloaded);
+  }
+
+  /// A finished download saved nowhere is saved to Downloads. Returns whether it was added.
+  bool saveToDownloads(NativeGallery gallery, {String? site}) {
+    if (dbWriter.read((db) => db.exists('SELECT EXISTS(SELECT 1 FROM works WHERE gallery_id = ?)', [gallery.id]))) return false;
+    final folder = dbWriter.write((db) => folderIDIn(db, creating: true));
+    upsertWork(
+      galleryId: gallery.id,
+      folderId: folder,
+      title: gallery.title,
+      artists: gallery.artists.join(', '),
+      language: gallery.language,
+      type: gallery.type,
+      tags: gallery.tags.join(', '),
+      metadataSource: 'remote',
+      site: site,
+      pageCount: gallery.displayedPageCount,
+    );
+    return true;
+  }
+
+  /// A download deleted elsewhere takes its work out of Downloads; one saved nowhere else leaves the library.
+  void leaveDownloads(int galleryId) => dbWriter.write((db) {
+    if (!onlyInDownloads(galleryId, db)) {
+      db.execute(
+        "DELETE FROM folder_works WHERE folder_id IN (SELECT id FROM folders WHERE sync_id = 'downloads') AND work_id IN (SELECT id FROM works WHERE gallery_id = ?)",
+        [galleryId],
+      );
+      return;
+    }
+    TasteStore.record(TasteEventKind.remove, comicItem(galleryId), db);
+    db.execute('DELETE FROM folder_works WHERE work_id IN (SELECT id FROM works WHERE gallery_id = ?)', [galleryId]);
+    db.execute('DELETE FROM works WHERE gallery_id = ?', [galleryId]);
+  });
 }

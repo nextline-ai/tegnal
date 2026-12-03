@@ -480,3 +480,113 @@ struct BooruServerFolders: SmartFolderLibrary {
     func deleteRule(forFolder id: String) throws { try store.deleteRule(forFolder: id) }
     func fill(_ rule: FolderRule) throws { try store.fill(rule) }
 }
+
+/// Comics works whose download is complete on this device, by number. DownloadStore keeps it
+/// current; the database reads it from any thread when a work leaves the library.
+final class DownloadedWorks: @unchecked Sendable {
+    static let shared = DownloadedWorks()
+    private let lock = NSLock()
+    private var ids: Set<Int64> = []
+    func set(_ new: Set<Int64>) { lock.withLock { ids = new } }
+    func contains(_ id: Int64) -> Bool { lock.withLock { ids.contains(id) } }
+    func intersection(_ other: Set<Int64>) -> Set<Int64> { lock.withLock { ids.intersection(other) } }
+}
+
+extension Notification.Name {
+    /// Works deleted from the Downloads folder, whose downloads go with them (`object`: `Set<Int64>`).
+    static let downloadedWorksDeleted = Notification.Name("tegnal.downloadedWorksDeleted")
+}
+
+/// Downloads: where a downloaded work that is saved nowhere else is kept, so Saved shows it.
+/// Putting it in another folder takes it out of Downloads (a trigger does this however it gets
+/// there); deleting it from another folder brings it back here; deleting it here deletes the
+/// download too. Its stored name is a sentinel, shown in the app's language, like Unfiled's.
+extension AppDatabase {
+    static let downloadsIdentity = "downloads"
+    static let downloadsName = "다운로드"
+
+    /// Takes a work out of Downloads as soon as it is in any other folder.
+    static func installDownloadsTrigger(_ db: Database) throws {
+        try db.execute(sql: """
+        CREATE TRIGGER IF NOT EXISTS folder_works_leave_downloads AFTER INSERT ON folder_works
+        WHEN NEW.folder_id NOT IN (SELECT id FROM folders WHERE sync_id = 'downloads')
+        BEGIN
+          DELETE FROM folder_works WHERE work_id = NEW.work_id AND folder_id IN (SELECT id FROM folders WHERE sync_id = 'downloads');
+        END
+        """)
+    }
+
+    static func downloadsFolderID(_ db: Database, creating: Bool) throws -> Int64? {
+        if let id = try Int64.fetchOne(db, sql: "SELECT id FROM folders WHERE sync_id = ? LIMIT 1", arguments: [downloadsIdentity]) { return id }
+        guard creating else { return nil }
+        let order = (try Int.fetchOne(db, sql: "SELECT MAX(sort_order) FROM folders") ?? 0) + 1
+        // Names are unique: a folder someone already named so keeps its name.
+        var name = downloadsName, number = 1
+        while try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM folders WHERE name = ?)", arguments: [name]) == true {
+            number += 1; name = "\(downloadsName) \(number)"
+        }
+        try db.execute(sql: "INSERT INTO folders (name, color, sort_order, created_at, sync_id) VALUES (?, ?, ?, ?, ?)",
+                       arguments: [name, FolderPalette.gray, order, ISO8601DateFormatter().string(from: Date()), downloadsIdentity])
+        return db.lastInsertedRowID
+    }
+
+    func downloadsFolderID() throws -> Int64? { try dbWriter.read { try Self.downloadsFolderID($0, creating: false) } }
+
+    /// Whether a saved work is in Downloads and no other folder: kept for its download, not bookmarked.
+    func isOnlyInDownloads(galleryId: Int64) throws -> Bool {
+        try dbWriter.read { try Self.isOnlyInDownloads(galleryId: galleryId, db: $0) }
+    }
+    static func isOnlyInDownloads(galleryId: Int64, db: Database) throws -> Bool {
+        let folders = try String?.fetchAll(db, sql: """
+        SELECT f.sync_id FROM folder_works fw JOIN works w ON w.id = fw.work_id JOIN folders f ON f.id = fw.folder_id WHERE w.gallery_id = ?
+        """, arguments: [galleryId])
+        return folders == [downloadsIdentity]
+    }
+
+    /// A downloaded work deleted from another folder goes to Downloads instead of leaving the
+    /// library. True when it was moved; false when it should be deleted.
+    static func keepInDownloads(galleryId: Int64, db: Database) throws -> Bool {
+        guard DownloadedWorks.shared.contains(galleryId), try !isOnlyInDownloads(galleryId: galleryId, db: db),
+              let workID = try Int64.fetchOne(db, sql: "SELECT id FROM works WHERE gallery_id = ?", arguments: [galleryId]),
+              let folder = try downloadsFolderID(db, creating: true) else { return false }
+        try db.execute(sql: "DELETE FROM folder_works WHERE work_id = ?", arguments: [workID])
+        try db.execute(sql: "INSERT INTO folder_works (folder_id, work_id, added_at) VALUES (?, ?, ?)",
+                       arguments: [folder, workID, ISO8601DateFormatter().string(from: Date())])
+        return true
+    }
+
+    /// Tells the downloads that these deleted works' files go too.
+    static func announceDeletedDownloads(_ ids: Set<Int64>) {
+        let downloaded = DownloadedWorks.shared.intersection(ids)
+        guard !downloaded.isEmpty else { return }
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .downloadedWorksDeleted, object: downloaded) }
+    }
+
+    /// A finished download saved nowhere is saved to Downloads. Returns whether it was added.
+    @discardableResult
+    func saveToDownloads(_ gallery: NativeGallery, site: String?) throws -> Bool {
+        let exists = try dbWriter.read { try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM works WHERE gallery_id = ?)", arguments: [gallery.id]) } ?? false
+        guard !exists else { return false }
+        let folder = try dbWriter.write { try Self.downloadsFolderID($0, creating: true) }
+        _ = try upsertWork(galleryId: gallery.id, folderId: folder, title: gallery.title, artists: gallery.artists.joined(separator: ", "),
+                           language: gallery.language, type: gallery.type, tags: gallery.tags.joined(separator: ", "),
+                           metadataSource: "remote", site: site, pageCount: gallery.displayedPageCount)
+        return true
+    }
+
+    /// A download deleted elsewhere takes its work out of Downloads; one saved nowhere else leaves the library.
+    func leaveDownloads(galleryId: Int64) throws {
+        try dbWriter.write { db in
+            guard try Self.isOnlyInDownloads(galleryId: galleryId, db: db) else {
+                try db.execute(sql: """
+                DELETE FROM folder_works WHERE folder_id IN (SELECT id FROM folders WHERE sync_id = 'downloads')
+                  AND work_id IN (SELECT id FROM works WHERE gallery_id = ?)
+                """, arguments: [galleryId])
+                return
+            }
+            try TasteStore.record(.remove, item: .comic(galleryId), db: db)
+            try db.execute(sql: "DELETE FROM folder_works WHERE work_id IN (SELECT id FROM works WHERE gallery_id = ?)", arguments: [galleryId])
+            try db.execute(sql: "DELETE FROM works WHERE gallery_id = ?", arguments: [galleryId])
+        }
+    }
+}

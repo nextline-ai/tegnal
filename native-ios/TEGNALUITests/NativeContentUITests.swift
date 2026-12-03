@@ -124,7 +124,10 @@ final class NativeContentUITests: XCTestCase {
         XCTAssertTrue(element(app, "reader.image").waitForExistence(timeout: 10))
         menu(app)
         XCTAssertTrue(element(app, "reader.download.offline").waitForExistence(timeout: 5))
-        XCTAssertFalse(element(app, "reader.download.offline").isEnabled)
+        // Downloaded: tapping the filled icon asks before deleting the download.
+        element(app, "reader.download.offline").tap()
+        XCTAssertTrue(app.buttons["reader.download.delete"].waitForExistence(timeout: 5))
+        app.alerts.buttons["취소"].tap()
         capture(app, "Offline comic reader")
     }
 
