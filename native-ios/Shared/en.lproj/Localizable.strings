@@ -3572,10 +3572,6 @@
 "Band: finds side by side, such as a pair of eyes, are covered by one long black bar along them." = "Band: finds side by side, such as a pair of eyes, are covered by one long black bar along them.";
 "Repeated Words: shown again and again over the covered area. Leave empty for none." = "Repeated Words: shown again and again over the covered area. Leave empty for none.";
 "Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode." = "Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode.";
-"Hidden While Censor Is On" = "Hidden While Censor Is On";
-"Censor covers only Image Mode's images, so Video Mode is closed while it is on. It comes back when you turn Censor off in Image Mode's Settings." = "Censor covers only Image Mode's images, so Video Mode is closed while it is on. It comes back when you turn Censor off in Image Mode's Settings.";
-"Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings." = "Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings.";
-"Censor is on, so the comics library is closed." = "Censor is on, so the comics library is closed.";
 "chat.censor.title" = "Censor";
 "chat.censor.changed" = "Censor Changed";
 "chat.censor.undone" = "Change Undone";
@@ -3706,3 +3702,8 @@
 "censor.preset.strong.summary" = "Exposed parts and poses in wide black boxes, everything else the models find blurred hard.";
 "censor.preset.whole" = "Whole Picture";
 "censor.preset.whole.summary" = "Blurs the whole picture as soon as an exposed part or pose is found.";
+
+/* Censor in every mode (2026-12-03) */
+"censor.video.soundOnly" = "Sound only while Censor is on";
+"censor.browser.title" = "Covered While Censor Is On";
+"censor.browser.message" = "Web pages can't be checked, so the built-in browser stays covered. Turn Censor off in Settings to see it.";

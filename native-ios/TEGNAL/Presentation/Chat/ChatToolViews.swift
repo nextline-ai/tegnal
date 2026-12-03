@@ -955,7 +955,7 @@ struct ChatImagesStrip: View {
 
 // MARK: - censor (§13)
 
-/// What a `censor` tool changed: Image Mode's censor as it is now, layer by layer, with Undo and the Censor settings. When
+/// What a `censor` tool changed: the censor as it is now, layer by layer, with Undo and the Censor settings. When
 /// it was asked to turn on before any model was downloaded, the card offers the download and turns it on after.
 struct ChatCensorCard: View {
     let chat: ChatStore

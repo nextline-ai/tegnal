@@ -163,7 +163,7 @@ enum ChatExerciseText {
 
 // MARK: - censor (§13)
 
-/// `censor` (§13): changes Image Mode's censor on this device. Every field is always there; `same` (and, for the lists, an empty
+/// `censor` (§13): changes the censor on this device. Every field is always there; `same` (and, for the lists, an empty
 /// list) leaves a setting as it is, so a small model only names what changes. The layer fields act on `layer`.
 struct ChatCensor: Codable, Equatable, Sendable {
     var censor: String
