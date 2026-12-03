@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart' as vp;
 
+import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../booru/censor_settings_view.dart';
 import '../../core/censor/censor_settings.dart';
 import '../../core/content/gallery_content.dart' show PageJump;
@@ -783,6 +784,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
     _search.addListener(_textChanged);
     _searchFocus.addListener(_textChanged);
     _scroll.addListener(_onScroll);
+    GridColumnsButton.changes.addListener(_changed);
     if (_request.scope case VideoPersonScope(:final person)) {
       _person = _store.follows.where((other) => other.id == person.id).firstOrNull ?? person;
       () async {
@@ -802,6 +804,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
 
   @override
   void dispose() {
+    GridColumnsButton.changes.removeListener(_changed);
     _loader.removeListener(_changed);
     _store.removeListener(_changed);
     _suggestionTimer?.cancel();
@@ -1064,6 +1067,8 @@ class _VideoFeedViewState extends State<VideoFeedView> {
         ),
         const SizedBox(width: 8),
         _pill(sortTitle, Symbols.arrowUpArrowDown, _sortMenu),
+        const SizedBox(width: 8),
+        GridColumnsButton.video(preferences: ContentPreferences.defaults),
       ],
     );
   }

@@ -204,7 +204,7 @@ struct BooruFolderContentsView: View {
     var body: some View {
         ScrollViewReader { proxy in
         SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(recents ? "Search tags" : "Search Favorites"), identifier: "booru.favoritesSearch", topID: "booru.favorites.top") {
-            EmptyView()
+            HStack { Spacer(); GridColumnsButton() }.padding(.horizontal, 16).padding(.bottom, 8)
         } content: {
                 Group {
                     if recents && env.recentImages.entries.isEmpty {

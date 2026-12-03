@@ -441,7 +441,7 @@ class GalleryCardLayout extends StatelessWidget {
     final label = TegnalColors.label.resolveFrom(context);
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     final details = [_pageText, showsLanguage ? language : ''].where((part) => part.isNotEmpty).join(' · ');
-    final capsule = category.isEmpty
+    final capsule = !style.showsCategory || category.isEmpty
         ? null
         : Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

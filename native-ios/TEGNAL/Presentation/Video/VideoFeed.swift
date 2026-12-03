@@ -667,6 +667,7 @@ struct VideoFeedView: View {
                     }
                 }
             }.accessibilityIdentifier("video.sort")
+            GridColumnsButton()
         }
         .sensoryFeedback(.selection, trigger: request.sort)
         .onAppear(perform: settleFilters)

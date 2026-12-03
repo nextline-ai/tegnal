@@ -89,6 +89,8 @@ void main() {
     expect(defaults.object('reader_page_1'), 4, reason: 'Reading progress is kept');
     expect(defaults.string('manga.site_address'), 'comics.example');
     expect(AppLanguageSetting.stored(defaults), 'ko');
+    content.mangaColumns = 1;
+    expect(content.showsMangaCategories, isTrue, reason: 'The tag list shows categories again');
   });
 
   test('resetting images touches only image keys', () {

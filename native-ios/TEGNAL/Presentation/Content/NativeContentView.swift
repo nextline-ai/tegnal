@@ -491,9 +491,9 @@ private struct GalleryFeedView: View {
             searchPanel
         } controls: {
             ViewThatFits(in: .horizontal) {
-                HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu; ComicsLayoutButton() }
+                HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu; GridColumnsButton() }
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack { languageMenu; Spacer(minLength: 0); sortMenu; ComicsLayoutButton() }
+                    HStack { languageMenu; Spacer(minLength: 0); sortMenu; GridColumnsButton() }
                     categoryMenu
                 }
             }.padding(.horizontal, 16).padding(.top, 8)

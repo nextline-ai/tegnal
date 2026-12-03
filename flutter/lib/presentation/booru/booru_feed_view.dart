@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../../core/addons/addon_models.dart';
 import '../../core/addons/addon_store.dart';
 import '../../core/booru/booru_browser.dart';
@@ -153,6 +154,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     _booru.embeddedBrowserChanges.addListener(_browserChanged);
     // Resetting the mode's settings turns the website off and announces it on the app state.
     _booru.state.addListener(_browserChanged);
+    GridColumnsButton.changes.addListener(_changed);
     _updateBlacklists();
     if (widget.isActive) _loadIfNeeded();
   }
@@ -174,6 +176,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     booruClientValidated.removeListener(_validated);
     _booru.embeddedBrowserChanges.removeListener(_browserChanged);
     _booru.state.removeListener(_browserChanged);
+    GridColumnsButton.changes.removeListener(_changed);
     _loader.removeListener(_changed);
     _loader.cancel();
     _loader.dispose();
@@ -695,6 +698,8 @@ class _BooruFeedViewState extends State<BooruFeedView> {
           _loadIfNeeded();
         },
       ),
+      const SizedBox(width: 8),
+      GridColumnsButton.images(preferences: _booru.preferences),
     ],
   );
 

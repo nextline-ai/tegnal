@@ -8,9 +8,11 @@ import '../../core/addons/addon_models.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/preferences.dart';
 import '../../domain/models.dart';
 import '../content/gallery_preview_models.dart';
 import '../design/context_menu.dart';
+import '../navigation/app_state.dart' show AppMode;
 import '../design/pull_down_menu.dart' show anchorRectOf;
 import '../design/tegnal_theme.dart';
 import 'search_controls.dart' show selectorFill;
@@ -158,24 +160,50 @@ class ComicsTagChips extends StatelessWidget {
   }
 }
 
-/// `ComicsLayoutButton`: the comics lists' columns, chosen without leaving the list. One column
-/// is the tag list.
-class ComicsLayoutButton extends StatelessWidget {
-  const ComicsLayoutButton({super.key, required this.content});
-  final ContentEnvironment content;
+/// `GridColumnsButton`: a mode's list columns, chosen without leaving the list. In comics one
+/// column is the tag list.
+class GridColumnsButton extends StatelessWidget {
+  /// Comics lists.
+  const GridColumnsButton.comics({super.key, required ContentEnvironment this.content}) : mode = AppMode.manga, preferences = null;
 
-  /// Opens Settings' Appearance & Layout page for comics; set by the app, which has what it reads.
-  static void Function(BuildContext context)? openSettings;
+  /// Image mode's lists, from the preferences that hold both libraries' grid settings.
+  const GridColumnsButton.images({super.key, required Preferences this.preferences}) : mode = AppMode.booru, content = null;
+
+  /// Video mode's lists.
+  const GridColumnsButton.video({super.key, required Preferences this.preferences}) : mode = AppMode.video, content = null;
+
+  final AppMode mode;
+  final ContentEnvironment? content;
+  final Preferences? preferences;
+
+  /// Counts image and video grid changes, so their open lists redraw. Comics lists follow
+  /// [ContentEnvironment] instead.
+  static final changes = ValueNotifier<int>(0);
+
+  /// Opens Settings' Appearance & Layout page of a mode; set by the app, which has what it reads.
+  static void Function(BuildContext context, AppMode mode)? openSettings;
+
+  String get _key => mode == AppMode.video ? 'video.grid_columns' : 'booru.grid_columns';
+  int get _columns => content?.mangaColumns ?? preferences!.integer(_key).clamp(0, 5);
+
+  void _choose(int value) {
+    if (content case final content?) {
+      content.mangaColumns = value;
+    } else {
+      preferences!.set(_key, value);
+      changes.value++;
+    }
+  }
 
   void _open(BuildContext context) {
     ContextMenuAction columns(int value, String title, {String? subtitle}) =>
-        ContextMenuAction(title: L10n.text(title), subtitle: subtitle, checked: content.mangaColumns == value, onSelected: () => content.mangaColumns = value);
+        ContextMenuAction(title: L10n.text(title), subtitle: subtitle, checked: _columns == value, onSelected: () => _choose(value));
     showActionMenu(
       context,
       anchor: anchorRectOf(context),
       actions: [
         columns(0, 'Automatic'),
-        columns(1, '1 Column', subtitle: content.mangaUsesLegacySingleColumn ? null : L10n.text('Tag List')),
+        columns(1, '1 Column', subtitle: content?.mangaUsesLegacySingleColumn == false ? L10n.text('Tag List') : null),
         columns(2, '2 Columns'),
         columns(3, '3 Columns'),
         ContextMenuAction(
@@ -183,7 +211,7 @@ class ComicsLayoutButton extends StatelessWidget {
           icon: CupertinoIcons.gear,
           startsSection: true,
           onSelected: () {
-            if (context.mounted) openSettings?.call(context);
+            if (context.mounted) openSettings?.call(context, mode);
           },
         ),
       ],
@@ -194,12 +222,12 @@ class ComicsLayoutButton extends StatelessWidget {
   Widget build(BuildContext context) => Builder(
     builder: (context) => Semantics(
       button: true,
-      identifier: 'comics.layout',
+      identifier: 'grid.columns',
       label: L10n.text('Grid Columns'),
       onTap: () => _open(context),
       excludeSemantics: true,
       child: GestureDetector(
-        key: const ValueKey('comics.layout'),
+        key: const ValueKey('grid.columns'),
         behavior: HitTestBehavior.opaque,
         onTap: () => _open(context),
         child: Container(
@@ -219,7 +247,7 @@ mixin ComicsListLayout<T extends StatefulWidget> on State<T> {
   ContentEnvironment get layoutContent;
   AppDatabase get layoutDatabase;
 
-  (int, bool)? _layout;
+  (int, bool, bool)? _layout;
   Set<String>? _savedTagKeys;
   StreamSubscription<int>? _layoutWrites;
   late final ContentEnvironment _layoutSource;
@@ -242,7 +270,7 @@ mixin ComicsListLayout<T extends StatefulWidget> on State<T> {
     });
   }
 
-  (int, bool) get _chosenLayout => (layoutContent.mangaColumns, layoutContent.mangaUsesLegacySingleColumn);
+  (int, bool, bool) get _chosenLayout => (layoutContent.mangaColumns, layoutContent.mangaUsesLegacySingleColumn, layoutContent.showsMangaCategories);
 
   void _layoutChanged() {
     if (!mounted || _layout == _chosenLayout) return;

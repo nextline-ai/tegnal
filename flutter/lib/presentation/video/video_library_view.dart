@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
 import '../../core/video/video_sources.dart';
@@ -541,10 +542,12 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
     _store.addListener(_changed);
     if (_isDownloads) VideoDownloads.shared.addListener(_changed);
     _search.addListener(_changed);
+    GridColumnsButton.changes.addListener(_changed);
   }
 
   @override
   void dispose() {
+    GridColumnsButton.changes.removeListener(_changed);
     _store.removeListener(_changed);
     VideoDownloads.shared.removeListener(_changed);
     _search.dispose();
@@ -733,6 +736,13 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
               text: _search,
               focusNode: _searchFocus,
               prompt: L10n.text(_isHistory || _isDownloads ? 'Search videos' : 'Search saved videos'),
+              controls: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: GridColumnsButton.video(preferences: ContentPreferences.defaults),
+                ),
+              ),
               slivers: [
                 if (entries.isEmpty)
                   SliverToBoxAdapter(

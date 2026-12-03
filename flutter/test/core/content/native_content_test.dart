@@ -283,6 +283,22 @@ void main() {
     expect(ContentEnvironment(browserPreferences: MemoryPreferences()).showsMangaCategories, isFalse, reason: 'Thumbnails show categories only once turned on');
   });
 
+  test('thumbnails and the tag list each keep their own category choice', () {
+    final defaults = MemoryPreferences();
+    final env = ContentEnvironment(browserPreferences: defaults);
+    env.mangaColumns = 1;
+    expect(env.showsMangaCategories, isTrue);
+    env.showsMangaCategories = false;
+    env.mangaColumns = 0;
+    env.showsMangaCategories = true;
+    env.mangaColumns = 1;
+    expect(env.showsMangaCategories, isFalse);
+    final restored = ContentEnvironment(browserPreferences: defaults);
+    expect(restored.showsMangaCategories, isFalse);
+    restored.mangaColumns = 2;
+    expect(restored.showsMangaCategories, isTrue);
+  });
+
   test('tag completion preserves earlier terms and namespaces', () {
     final context = TagCompletionContext.parse('language:korean  -female:SA')!;
     expect(context.token, 'female:sa');

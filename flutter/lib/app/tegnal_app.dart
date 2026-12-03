@@ -448,9 +448,18 @@ class _RootState extends State<_Root> {
     super.initState();
     // Every library's site menu ends with Connect a Website, which opens the one shared sheet.
     WebsiteConnect.open = (context) => showWebsiteConnectionEditor(context, content: services.content, state: state, booru: services.booru);
-    ComicsLayoutButton.openSettings = (context) => showAppSheet<void>(
+    GridColumnsButton.openSettings = (context, mode) => showAppSheet<void>(
       context,
-      builder: (context, controller) => SettingsView(dependencies: _settings, category: SettingsCategory.appearance, sheet: true, scrollController: controller),
+      builder: (context, controller) => mode == AppMode.manga
+          ? SettingsView(dependencies: _settings, category: SettingsCategory.appearance, sheet: true, scrollController: controller)
+          : BooruMoreView(
+              dependencies: _booruPages.settings,
+              category: SettingsCategory.appearance,
+              // Marks the page as video mode's, which has its own grid keys.
+              video: mode == AppMode.video ? (_) => const [] : null,
+              sheet: true,
+              scrollController: controller,
+            ),
     );
     // Safe Mode keeps Saved and Explore to Safebooru; images saved from other servers stay hidden.
     services.booru.safeMode = () => _booru.safeMode;

@@ -361,7 +361,21 @@ public final class AppEnvironment: @unchecked Sendable {
     func thumbnailColumns(for mode: AppMode) -> Int { mode == .manga && mangaListsTags ? 0 : gridColumns(for: mode) }
     var showsMangaTitles: Bool { didSet { browserPreferences.set(showsMangaTitles, forKey: "manga.grid.showTitles") } }
     var showsMangaArtists: Bool { didSet { browserPreferences.set(showsMangaArtists, forKey: "manga.grid.showArtists") } }
-    var showsMangaCategories: Bool { didSet { browserPreferences.set(showsMangaCategories, forKey: "manga.grid.showCategories") } }
+    /// Thumbnails and the tag list each keep their own choice: off on covers, on in rows.
+    var showsMangaCategories: Bool {
+        get { mangaListsTags ? mangaListShowsCategories : mangaGridShowsCategories }
+        set {
+            if mangaListsTags {
+                mangaListShowsCategories = newValue
+                browserPreferences.set(newValue, forKey: "manga.list.showCategories")
+            } else {
+                mangaGridShowsCategories = newValue
+                browserPreferences.set(newValue, forKey: "manga.grid.showCategories")
+            }
+        }
+    }
+    private var mangaGridShowsCategories: Bool
+    private var mangaListShowsCategories: Bool
     /// Signed in to the connected website, for sites that use accounts.
     var siteAccountSignedIn = SiteAccount.isSignedIn(host: MangaUrls.configuredHost)
     private var mangaFolderColumns: Int
@@ -601,11 +615,11 @@ public final class AppEnvironment: @unchecked Sendable {
             booruSafeMode = false
         } else {
             mangaTheme = .dark; mangaColumns = 0; mangaFolderColumns = 0; mangaRemovesGridPadding = false
-            mangaPreviewColumns = 0; mangaPreviewRows = 5; showsMangaTitles = true; showsMangaArtists = true; showsMangaCategories = false; mangaUsesLegacySingleColumn = false
+            mangaPreviewColumns = 0; mangaPreviewRows = 5; showsMangaTitles = true; showsMangaArtists = true; mangaGridShowsCategories = false; mangaListShowsCategories = true; mangaUsesLegacySingleColumn = false
             allowsMangaLanguageExceptions = false; defaultTags = ""; defaultExcludedTags = ""; useEmbeddedBrowser = false
         }
         browserPreferences.set(AppTheme.dark.rawValue, forKey: booru ? "booru.app_theme" : "app_theme")
-        for key in booru ? ["booru.grid_columns", "booru.folder_columns", "booru.grid.noPadding"] : ["grid_columns", "folder_columns", "manga.grid.noPadding", MangaThumbnailOpening.preferenceKey] { browserPreferences.removeObject(forKey: key) }
+        for key in booru ? ["booru.grid_columns", "booru.folder_columns", "booru.grid.noPadding"] : ["grid_columns", "folder_columns", "manga.grid.noPadding", "manga.grid.showCategories", "manga.list.showCategories", MangaThumbnailOpening.preferenceKey] { browserPreferences.removeObject(forKey: key) }
         let preferences = booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults
         for key in ["search.retentionDays", booru ? "booru.rememberHistory" : "search.rememberHistory", "booru.fitThumbnails", "booru.useEmbeddedBrowser"] { preferences.removeObject(forKey: key) }
         browserPreferences.removeObject(forKey: "app.resumeAnimation")
@@ -800,7 +814,8 @@ public final class AppEnvironment: @unchecked Sendable {
         self.mangaUsesLegacySingleColumn = browserPreferences.bool(forKey: "manga.grid.legacySingleColumn")
         self.showsMangaTitles = browserPreferences.object(forKey: "manga.grid.showTitles") as? Bool ?? true
         self.showsMangaArtists = browserPreferences.object(forKey: "manga.grid.showArtists") as? Bool ?? true
-        self.showsMangaCategories = browserPreferences.bool(forKey: "manga.grid.showCategories")
+        self.mangaGridShowsCategories = browserPreferences.bool(forKey: "manga.grid.showCategories")
+        self.mangaListShowsCategories = browserPreferences.object(forKey: "manga.list.showCategories") as? Bool ?? true
         self.mangaFolderColumns = min(5, max(0, browserPreferences.integer(forKey: "folder_columns")))
         self.booruFolderColumns = min(5, max(0, browserPreferences.integer(forKey: "booru.folder_columns")))
         self.videoColumns = min(5, max(0, browserPreferences.integer(forKey: "video.grid_columns")))
