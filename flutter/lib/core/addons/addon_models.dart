@@ -222,7 +222,6 @@ class Addon {
         require(AddonCheck.challengeText(game), 'challenges: ${AddonCheck.preview(game.title)}');
       }
     }
-
   }
 }
 
@@ -233,7 +232,12 @@ enum AddonMode {
   comics,
   images;
 
-  static AddonMode fromApp(AppMode mode) => mode == AppMode.manga ? comics : images;
+  /// Null for video mode: add-ons rename comics and image tags, never a video's.
+  static AddonMode? fromApp(AppMode mode) => switch (mode) {
+    AppMode.manga => comics,
+    AppMode.video => null,
+    AppMode.booru => images,
+  };
   static AddonMode fromTaste(TasteMode mode) => mode == TasteMode.comics ? comics : images;
 
   String get title => L10n.text(this == comics ? 'Comics Mode' : 'Image Mode');

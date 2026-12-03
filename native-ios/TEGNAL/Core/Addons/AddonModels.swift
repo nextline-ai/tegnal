@@ -37,7 +37,14 @@ struct Addon: Codable, Equatable, Sendable {
 enum AddonMode: String, Codable, CaseIterable, Sendable {
     case comics, images
 
-    init(_ mode: AppMode) { self = mode == .manga ? .comics : .images }
+    /// Nil for video mode: add-ons rename comics and image tags, never a video's.
+    init?(_ mode: AppMode) {
+        switch mode {
+        case .manga: self = .comics
+        case .video: return nil
+        default: self = .images
+        }
+    }
     init(_ mode: TasteMode) { self = mode == .comics ? .comics : .images }
 
     var title: String { L10n.text(self == .comics ? "Comics Mode" : "Image Mode") }

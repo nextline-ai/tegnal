@@ -18,17 +18,19 @@ void main() {
   }
 
   test('each mode lists every setting once and every page has something to find', () {
-    for (final booru in [false, true]) {
-      final items = SettingsCatalog.items(booru: booru);
+    for (final (booru, video) in [(false, false), (true, false), (true, true)]) {
+      final items = SettingsCatalog.items(booru: booru, video: video);
       expect(items.map((item) => item.id).toSet().length, items.length);
-      for (final category in SettingsCategory.values) {
-        expect(items.any((item) => item.category == category), isTrue, reason: '$category, booru: $booru');
-      }
+      expect(
+        items.map((item) => item.category).toSet(),
+        SettingsCategory.shown(video: video).toSet(),
+        reason: 'search finds only this mode\'s pages, video: $video',
+      );
     }
     expect(
-      {...SettingsCategory.groups.expand((group) => group), SettingsCategory.addons},
+      {...SettingsCategory.groups.expand((group) => group), SettingsCategory.addons, SettingsCategory.playback},
       SettingsCategory.values.toSet(),
-      reason: 'Add-ons sits with the website',
+      reason: 'Add-ons sits with the website; Video Playback is video mode\'s',
     );
     expect(SettingsCategory.groups.first.first, SettingsCategory.browsing, reason: 'what changes the most comes first');
     final group = SettingsCategory.groups.firstWhere((group) => group.contains(SettingsCategory.privacy));
@@ -43,6 +45,19 @@ void main() {
       final censor = SettingsCatalog.items(booru: booru).where((item) => item.id == 'start.censor');
       expect(censor.single.category, SettingsCategory.start, reason: 'booru: $booru');
     }
+  });
+
+  test('video mode has its own pages and search list, apart from image mode', () {
+    useLanguage('en');
+    final video = SettingsCatalog.items(booru: true, video: true), images = SettingsCatalog.items(booru: true);
+    for (final id in ['browse.blacklist', 'reader.original', 'library.downloads', 'taste', 'addons', 'appearance.fitThumbnails']) {
+      expect(images.any((item) => item.id == id), isTrue, reason: id);
+      expect(video.any((item) => item.id == id), isFalse, reason: 'image mode\'s $id is not in video mode\'s list');
+    }
+    expect(SettingsCatalog.search('picture in picture', video).first.id, 'playback.pip');
+    expect(SettingsCatalog.search('picture in picture', images), isEmpty);
+    expect(SettingsCategory.shown(video: true), isNot(contains(SettingsCategory.viewer)));
+    expect(SettingsCategory.shown(video: false), isNot(contains(SettingsCategory.playback)));
   });
 
   test('search matches titles, pages and keywords in the app language', () {

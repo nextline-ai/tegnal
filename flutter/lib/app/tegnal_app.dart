@@ -370,8 +370,13 @@ class _TegnalAppState extends State<TegnalApp> {
 
   /// `AppTheme`: each library keeps its own setting, dark unless changed.
   Brightness? _brightness() {
-    final key = _state.mode == AppMode.manga ? 'app_theme' : 'booru.app_theme';
-    return switch (widget.services.preferences.defaults.string(key) ?? 'dark') {
+    final defaults = widget.services.preferences.defaults;
+    final theme = switch (_state.mode) {
+      AppMode.manga => defaults.string('app_theme'),
+      AppMode.booru => defaults.string('booru.app_theme'),
+      AppMode.video => AppTheme.storedVideoValue(defaults),
+    };
+    return switch (theme ?? 'dark') {
       'light' => Brightness.light,
       'system' => null,
       _ => Brightness.dark,

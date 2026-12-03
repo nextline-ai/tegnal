@@ -57,10 +57,10 @@ import FoundationModels
         #endif
     }
 
-    func ask(_ request: String, env: AppEnvironment, booru: Bool) async {
+    func ask(_ request: String, env: AppEnvironment, booru: Bool, video: Bool = false) async {
         let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
-        let items = SettingsCatalog.items(booru: booru).filter { $0.control != nil }
+        let items = SettingsCatalog.items(booru: booru, video: video).filter { $0.control != nil }
         let history = Self.history(turns.suffix(2))
         let turn = Turn(request: text)
         turns.append(turn)
@@ -70,7 +70,8 @@ import FoundationModels
             let result = Self.apply(plan, items: items, env: env)
             update(turn.id) {
                 $0.changes = result.changes
-                $0.open = result.open
+                // Only a page this mode's Settings has: video mode does not open image mode's pages.
+                $0.open = result.open.flatMap { page in SettingsCategory.shown(video: video).contains(page) ? page : nil }
                 // The rows below show each change; the reply names them exactly, as the small
                 // model's own wording can describe a change wrongly. Its words explain only a refusal.
                 if !result.changes.isEmpty {
@@ -86,9 +87,9 @@ import FoundationModels
         update(turn.id) { $0.pending = false }
     }
 
-    func undo(_ id: Turn.ID, env: AppEnvironment, booru: Bool) {
+    func undo(_ id: Turn.ID, env: AppEnvironment, booru: Bool, video: Bool = false) {
         guard let turn = turns.first(where: { $0.id == id }), !turn.undone else { return }
-        let items = Dictionary(SettingsCatalog.items(booru: booru).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = Dictionary(SettingsCatalog.items(booru: booru, video: video).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for change in turn.changes.reversed() { items[change.itemID]?.control?.set(env, change.previous) }
         update(id) { $0.undone = true }
     }

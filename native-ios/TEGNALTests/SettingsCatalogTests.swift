@@ -15,15 +15,17 @@ import XCTest
     }
 
     func testEachModeListsEverySettingOnceAndEveryPageHasSomethingToFind() {
-        for booru in [false, true] {
-            let items = SettingsCatalog.items(booru: booru)
-            XCTAssertEqual(Set(items.map(\.id)).count, items.count, "ids are unique, booru: \(booru)")
-            for category in SettingsCategory.allCases {
-                XCTAssertTrue(items.contains { $0.category == category && $0.listed }, "\(category) has a setting search finds, booru: \(booru)")
+        for (booru, video) in [(false, false), (true, false), (true, true)] {
+            let items = SettingsCatalog.items(booru: booru, video: video)
+            XCTAssertEqual(Set(items.map(\.id)).count, items.count, "ids are unique, booru: \(booru), video: \(video)")
+            XCTAssertEqual(Set(items.map(\.category)), Set(SettingsCategory.shown(video: video)), "search finds only this mode's pages, video: \(video)")
+            for category in SettingsCategory.shown(video: video) {
+                XCTAssertTrue(items.contains { $0.category == category && $0.listed }, "\(category) has a setting search finds, booru: \(booru), video: \(video)")
             }
         }
-        XCTAssertEqual(Set(SettingsCategory.groups.joined() + [.addons]), Set(SettingsCategory.allCases), "every page is on the top level once; Add-ons sits with the website")
-        XCTAssertEqual(SettingsCategory.groups.joined().count + 1, SettingsCategory.allCases.count)
+        XCTAssertEqual(Set(SettingsCategory.groups.joined() + [.addons, .playback]), Set(SettingsCategory.allCases), "every page is on the top level once; Add-ons sits with the website, Video Playback is video mode's")
+        XCTAssertEqual(SettingsCategory.groups.joined().count + 2, SettingsCategory.allCases.count)
+        XCTAssertEqual(Set(SettingsCategory.shown(video: false)).count, SettingsCategory.shown(video: false).count)
         XCTAssertEqual(SettingsCategory.groups.first?.first, .browsing, "what changes the most comes first")
     }
 
@@ -123,6 +125,78 @@ import XCTest
         let excluded = try XCTUnwrap(SettingsAssistant.catalog(SettingsCatalog.items(booru: false), env: env).split(separator: "\n").first { $0.hasPrefix("search.hideTags |") })
         XCTAssertTrue(excluded.hasSuffix("now: 2 tags"), "the user's own tags never reach the model")
         XCTAssertFalse(text.contains("browse.recent |"), "pages without a control are not offered to the model")
+    }
+
+    func testListTitleTranslationIsAComicsSettingOffByDefaultAndSkipsTitlesAlreadyInTheTarget() throws {
+        let comics = SettingsCatalog.items(booru: false)
+        let item = comics.first { $0.id == "language.feedTitles" }
+        XCTAssertEqual(item != nil, FeedTitleTranslation.isSupported, "comics settings list the switch where Apple Translation runs")
+        XCTAssertFalse(SettingsCatalog.items(booru: true).contains { $0.id == "language.feedTitles" }, "image mode's posts have no titles to translate")
+        if let item, let control = item.control {
+            let (env, cleanup) = try environment(); defer { cleanup() }
+            let store = ReaderPreferences.defaults
+            let earlier = store.object(forKey: FeedTitleTranslation.comicsKey)
+            defer { store.set(earlier, forKey: FeedTitleTranslation.comicsKey) }
+            store.removeObject(forKey: FeedTitleTranslation.comicsKey)
+            XCTAssertEqual(control.get(env), "off")
+            control.set(env, "on")
+            XCTAssertTrue(store.bool(forKey: FeedTitleTranslation.comicsKey))
+        }
+        XCTAssertEqual(FeedTitleTranslation.source(of: "夏休みの思い出と海辺の約束", target: "ko"), "ja")
+        XCTAssertNil(FeedTitleTranslation.source(of: "여름방학의 추억과 바닷가의 약속", target: "ko"), "a title already in the target stays")
+        XCTAssertNil(FeedTitleTranslation.source(of: "여름방학의 추억과 바닷가의 약속", target: "ko-KR"), "regions do not matter")
+        XCTAssertNil(FeedTitleTranslation.source(of: "  ", target: "ko"))
+    }
+
+    func testVideoSettingsAreVideoModesOwnApartFromImageMode() throws {
+        L10n.appLanguage = "en"
+        let video = SettingsCatalog.items(booru: true, video: true)
+        let images = SettingsCatalog.items(booru: true)
+        for id in ["browse.blacklist", "reader.original", "library.downloads", "taste", "addons", "appearance.fitThumbnails"] {
+            XCTAssertTrue(images.contains { $0.id == id }, id)
+            XCTAssertFalse(video.contains { $0.id == id }, "image mode's \(id) is not in video mode's list")
+        }
+        XCTAssertEqual(SettingsCatalog.search("picture in picture", in: video).first?.id, "playback.pip", "video mode's search finds its own playback options")
+        XCTAssertTrue(SettingsCatalog.search("picture in picture", in: images).isEmpty, "and image mode's does not")
+        XCTAssertFalse(SettingsCategory.shown(video: true).contains(.viewer))
+        XCTAssertFalse(SettingsCategory.shown(video: false).contains(.playback))
+
+        // Video titles are translated unless turned off, with video mode's own language.
+        if let item = video.first(where: { $0.id == "language.feedTitles" }), let control = item.control {
+            let (env, cleanup) = try environment(); defer { cleanup() }
+            let store = FeedTitleTranslation.store(video: true)
+            let earlier = store.object(forKey: FeedTitleTranslation.videoKey)
+            defer { store.set(earlier, forKey: FeedTitleTranslation.videoKey) }
+            store.removeObject(forKey: FeedTitleTranslation.videoKey)
+            XCTAssertEqual(control.get(env), "on", "on by default")
+            XCTAssertNotIdentical(store, ReaderPreferences.booruDefaults, "not image mode's store")
+            XCTAssertNotEqual(FeedTitleTranslation.languageKey(video: true), "reader.translationLanguage")
+        } else {
+            XCTAssertFalse(FeedTitleTranslation.isSupported)
+        }
+
+        // Appearance and reset belong to video mode alone.
+        let (env, cleanup) = try environment(); defer { cleanup() }
+        env.mode = .booru
+        env.appTheme = .light
+        env.mode = .video
+        env.appTheme = .system
+        XCTAssertEqual(env.appTheme, .system)
+        env.mode = .booru
+        XCTAssertEqual(env.appTheme, .light, "video mode's theme does not change image mode's")
+        env.mode = .video
+        env.resetVideoSettings()
+        XCTAssertEqual(env.appTheme, .dark)
+        env.mode = .booru
+        XCTAssertEqual(env.appTheme, .light, "video mode's reset leaves image mode's settings")
+        XCTAssertNil(AddonMode(AppMode.video), "image add-ons do not rename video tags")
+    }
+
+    func testListTitleShowsTheOriginalUntilItsOwnTranslationArrives() {
+        let state = FeedTitleState()
+        XCTAssertEqual(state.shown("Summer Memories", target: nil), "Summer Memories", "off: always the original")
+        XCTAssertEqual(state.shown("Summer Memories", target: "ko"), "Summer Memories", "nothing translated yet")
+        XCTAssertNotEqual(FeedTitleState.id("A", target: "ko"), FeedTitleState.id("A", target: nil), "turning it on asks again")
     }
 }
 

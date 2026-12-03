@@ -1239,7 +1239,7 @@
 "Turns pages at your chosen interval. Pauses while a menu, settings, translation or zoom is open, and stops at the last page." = "設定した間隔で次のページへ進みます。メニュー、設定、翻訳、拡大中は一時停止し、最後のページで止まります。";
 "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only." = "次のページを先に読み込み、待ち時間を減らします。追加のデータを使用し、画像はメモリ内だけに保持します。";
 "Keeps both libraries, folders and general settings in sync across your devices. Layout, viewer preferences, downloaded media and sign-in details stay on each device." = "両モードのライブラリ、フォルダ、一般設定を端末間で同期します。レイアウト、ビューア設定、ダウンロードしたファイル、ログイン情報は各端末に残ります。";
-"Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices." = "選択しない場合は端末の言語に翻訳します。マンガと画像モードでそれぞれ別の言語を記憶します。";
+"Uses your device’s language unless you choose another language below. Each mode remembers its own choice." = "選択しない場合は端末の言語に翻訳します。モードごとに別の言語を記憶します。";
 "Exports both libraries, folders, saved searches and other library data into one JSON file. Media and sign-in details are not included. Importing merges the file with your library." = "両モードのライブラリ、フォルダ、保存した検索などを1つのJSONファイルに書き出します。画像、動画、ログイン情報は含まれません。読み込むと既存のライブラリに統合されます。";
 "Includes Game CG, Artist CG and Image Set even when their language differs from your filter. Turn off to apply the language filter to all works." = "ゲームCG、作家CG、画像セットは選択した言語と違っても表示します。オフにするとすべての作品に言語フィルターを適用します。";
 "Adds these tags to every comics search. Separate tags with spaces and use underscores inside a tag." = "すべてのマンガ検索にこれらのタグを適用します。タグ同士はスペース、タグ内の空白はアンダースコアで区切ります。";
@@ -3769,3 +3769,10 @@
 "Close TEGNAL completely, then open it again. It starts with an empty library." = "TEGNALを完全に閉じてから、もう一度開いてください。空のライブラリで始まります。";
 "Until then nothing has changed. Cancel to keep using TEGNAL as it is." = "それまでは何も変わっていません。キャンセルすると、今のままTEGNALを使い続けられます。";
 "TEGNAL started fresh. Your earlier data is in a backup kept longer." = "TEGNALを新しく始めました。以前のデータは長期保管のバックアップにあります。";
+
+/* Feed title translation */
+"Translate Titles in Lists" = "一覧のタイトルを翻訳";
+"feed.titleTranslation.footer.comics" = "探索・検索・保存の作品タイトルを、このデバイス上で翻訳先の言語に翻訳します。正確さより速さを優先します。このデバイスにダウンロードされていない言語のタイトルはそのままです。";
+"feed.titleTranslation.footer.video" = "探索・検索・保存の動画タイトルを、このデバイス上で翻訳先の言語に翻訳します。正確さより速さを優先します。このデバイスにダウンロードされていない言語のタイトルはそのままです。";
+"Show Original Title" = "原文のタイトルを表示";
+"Show Translated Title" = "翻訳したタイトルを表示";

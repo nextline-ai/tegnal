@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsSupportSection: View {
     @Binding var showOnboarding: Bool
     var booru = false
+    var video = false
     var body: some View {
         Section(L10n.text("Help & Privacy")) {
             NavigationLink { KeyboardShortcutsView() } label: {
@@ -17,7 +18,7 @@ struct SettingsSupportSection: View {
                 Label(L10n.text("Open Source Licenses"), systemImage: "doc.text")
             }
             LabeledContent(L10n.text("Version"), value: version)
-            SettingsResetButton(booru: booru)
+            SettingsResetButton(booru: booru, video: video)
         }
     }
     private var version: String {
@@ -137,6 +138,8 @@ struct SettingsInfoButton: View {
 
 struct SettingsResetButton: View {
     var booru = false
+    /// Video mode resets its own settings, never image mode's.
+    var video = false
     var viewerOnly = false
     @Environment(AppEnvironment.self) private var env
     @State private var confirming = false
@@ -146,6 +149,7 @@ struct SettingsResetButton: View {
             .confirmationDialog(L10n.text("Reset Settings to Defaults?"), isPresented: $confirming, titleVisibility: .visible) {
                 Button(L10n.text("Reset"), role: .destructive) {
                     if viewerOnly { ReaderPreferenceReset.reset(booru: booru) }
+                    else if video { env.resetVideoSettings() }
                     else { env.resetModeSettings(booru: booru) }
                 }
             } message: {
