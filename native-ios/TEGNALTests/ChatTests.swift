@@ -1199,9 +1199,9 @@ final class ChatTests: XCTestCase {
         let input = #"{"censor":"same","layer":"eyes","layer_on":"same","mode":"same","effect":"black","area":"circle","strength":"same","margin":"same","words":"CENSORED","parts_on":[],"parts_off":[],"move":"same","reset":false}"#
         transport.sse = { _ in (200, ["event: text\ndata: {\"delta\":\"바꿨어요\"}\n\n", "event: tool\ndata: {\"name\":\"censor\",\"input\":\(input)}\n\n", "event: done\ndata: {}\n\n"]) }
         var made: [ChatJSON] = []
-        store.censor = { json in
+        store.censor = { _, json in
             made.append(json)
-            return ("Censor off. Layers…", ChatCensorRecord(enabled: false, layers: CensorSettings.defaultLayers, needsModels: false))
+            return ("Censor off. Layers…", ChatCensorRecord(before: CensorSettings(), needsModels: false))
         }
         let thread = store.newThread(bot: "croquis-coach")
         store.send("눈은 검정 원으로", in: thread); await waitUntilIdle(store)
@@ -1220,6 +1220,29 @@ final class ChatTests: XCTestCase {
         store.send("다시", in: thread); await waitUntilIdle(store)
         XCTAssertEqual(store.messages(thread).last?.tools.first?.result, "Not changed: this app could not read the change.")
         XCTAssertTrue(ChatCapability.known.contains("censor"), "A bot with the censor tool does not ask for an update")
+    }
+
+    /// §13.3: the censor line goes only to a bot with a censor tool, at most 300 characters.
+    func testTheCensorLineGoesOnlyToBotsWithACensorTool() async throws {
+        let history = [ChatMessage(role: .user, text: "hi")]
+        func body(_ request: ChatWireRequest?) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(request))) as? [String: Any])
+        }
+        XCTAssertEqual(try body(ChatWireRequest.make(bot: "b", locale: "ko", censorState: String(repeating: "x", count: 400), history: history))["censorState"] as? String,
+                       String(repeating: "x", count: 300))
+        XCTAssertNil(try body(ChatWireRequest.make(bot: "b", locale: "ko", history: history))["censorState"])
+        let (store, transport, _, _) = makeStore()
+        var sent: [Any?] = []
+        transport.sse = { request in
+            sent.append((try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])?["censorState"])
+            return (200, ["event: done\ndata: {}\n\n"])
+        }
+        store.censorState = { "Image censor on, preset standard." }
+        let thread = store.newThread(bot: "croquis-coach")
+        store.send("a", in: thread); await waitUntilIdle(store)
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertNil(sent.first ?? nil, "This bot has no censor tool")
+        XCTAssertTrue(ChatCapability.known.contains("censor_preset"), "A bot with the preset tool does not ask for an update")
     }
 
     private func makeStore(token: String? = "tok") -> (ChatStore, StubChatTransport, ChatMemoryCredentials, ChatDisk) {
