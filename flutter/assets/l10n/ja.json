@@ -3213,5 +3213,8 @@
  "Japanese pages are read with the standard text recognition until you download them again.": "もう一度ダウンロードするまで、日本語のページは標準の文字認識で読みます。",
  "The model server could not be reached. Check your connection and try again.": "モデルのサーバーに接続できません。接続を確認して、もう一度お試しください。",
  "The list of models could not be confirmed as TEGNAL’s, so it is not shown. Try again later.": "モデルの一覧がTEGNALのものか確認できないため、表示しません。後でもう一度お試しください。",
- "The downloaded model did not match the official copy, so it was not installed.": "ダウンロードしたモデルが公式のファイルと一致しないため、インストールしませんでした。"
+ "The downloaded model did not match the official copy, so it was not installed.": "ダウンロードしたモデルが公式のファイルと一致しないため、インストールしませんでした。",
+ "Downloaded": "ダウンロード済み",
+ "Download deleted": "ダウンロードを削除しました",
+ "Works in Downloads are deleted with their downloaded files.": "ダウンロードフォルダの作品は、ダウンロードしたファイルも一緒に削除されます。"
 }

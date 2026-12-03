@@ -227,6 +227,8 @@ class _FoldersViewState extends State<FoldersView> {
                 focusNode: _searchFocus,
                 prompt: L10n.text('Search saved works'),
                 onSubmitted: _submitSearch,
+                // Reads the signed-in websites' favorites and the synced library again now.
+                onRefresh: widget.routes.refresh,
                 slivers: [
                   if (_folders.isEmpty && !_showsRecents)
                     SliverToBoxAdapter(

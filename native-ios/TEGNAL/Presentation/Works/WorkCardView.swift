@@ -238,6 +238,23 @@ public struct WorkCardView: View {
     public let work: Work
     public init(work: Work) { self.work = work }
     public var body: some View {
+        let downloaded = DownloadStore.shared.isDownloaded(work.galleryId)
+        layout
+            .overlay(alignment: .topLeading) {
+                // A work downloaded to this device opens from it; the mark says so before it is opened.
+                if downloaded {
+                    // A black check on a white disc, at the corner selection mode's check does not use.
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: style.fontSize(20, minimum: 12), weight: .semibold))
+                        .symbolRenderingMode(.palette).foregroundStyle(.black, .white)
+                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                        .padding(style.inset(8) + 2)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .accessibilityValue(downloaded ? L10n.text("Downloaded") : "")
+    }
+    private var layout: some View {
         GalleryCardLayout(title: work.hasTitle ? work.title ?? "" : String(work.galleryId), artists: work.artists ?? "", language: work.language ?? "", type: work.type ?? "", pages: work.pageCount) {
             LocalThumbnailView(path: work.thumbStatus == "ready" ? work.thumbPath : nil, revision: String(work.thumbPage ?? 1)) { image in
                 if let image {

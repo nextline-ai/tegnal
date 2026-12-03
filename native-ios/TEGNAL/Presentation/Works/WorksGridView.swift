@@ -126,6 +126,8 @@ public struct WorksGridView: View {
                     }
         }
         .scrollDismissesKeyboard(.interactively)
+        // Reads the signed-in websites' favorites and the iCloud library again now.
+        .refreshable { await env.refreshSavedLibrary() }
         .onChange(of: category) { Task { await relayout() } }
         .navigationDestination(item: $openedGroup) { WorksGridView(folder: folder, group: $0).readingQueueClearance() }
         .navigationTitle("")
@@ -487,14 +489,20 @@ public struct WorksGridView: View {
     }
 
     private func deleteMessage(_ work: Work) -> String {
-        let question = L10n.text("Delete this work (number: %@)?", String(describing: String(work.galleryId)))
+        let question = L10n.text("Delete this work (number: %@)?", String(describing: String(work.galleryId))) + downloadsNote([work.galleryId])
         guard env.syncedSiteFavorites(among: [work.galleryId]) else { return question }
         return question + "\n" + L10n.text("It is also a favorite on a website synced with your folders.")
     }
 
     private func deleteMessage(_ ids: Set<Int64>) -> String {
-        let count = L10n.text("%@ works will be deleted.", ids.count.formatted())
+        let count = L10n.text("%@ works will be deleted.", ids.count.formatted()) + downloadsNote(ids)
         return env.syncedSiteFavorites(among: ids) ? count + "\n" + L10n.text("Some of them are favorites on a website synced with your folders.") : count
+    }
+
+    /// Deleting from Downloads deletes the downloaded files as well.
+    private func downloadsNote(_ ids: Set<Int64>) -> String {
+        let inDownloads = ids.contains { DownloadStore.shared.isDownloaded($0) && (try? env.database.isOnlyInDownloads(galleryId: $0)) == true }
+        return inDownloads ? "\n" + L10n.text("Works in Downloads are deleted with their downloaded files.") : ""
     }
 
     private func delete(_ ids: Set<Int64>, keepOnWebsite: Bool) {

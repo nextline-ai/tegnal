@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/content/site_fallback_content.dart';
 import '../../core/content/site_favorites_sync.dart';
+import '../../core/downloads/download_store.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/storage/folder_arrangement.dart';
 import '../../core/storage/folder_rules.dart';
@@ -257,6 +258,7 @@ class _WorksGridViewState extends State<WorksGridView> {
         content: Text(
           [
             L10n.text('Delete this work (number: %@)?', ['${work.galleryId}']),
+            if (_deletesDownloads({work.galleryId})) L10n.text('Works in Downloads are deleted with their downloaded files.'),
             if (_syncsAny({work.galleryId})) L10n.text('It is also a favorite on a website synced with your folders.'),
           ].join('\n'),
         ),
@@ -281,6 +283,13 @@ class _WorksGridViewState extends State<WorksGridView> {
 
   bool _syncsAny(Set<int> ids) => SiteFavoritesSync.shared?.syncsAny(ids) ?? false;
 
+  /// Deleting from Downloads deletes the downloaded files as well.
+  bool _deletesDownloads(Set<int> ids) {
+    final downloads = DownloadStore.shared;
+    if (downloads == null) return false;
+    return ids.any((id) => downloads.isDownloaded(id) && widget.routes.database.isOnlyInDownloads(id));
+  }
+
   void _delete(Set<int> ids, {required bool keepOnWebsite}) {
     final sync = SiteFavoritesSync.shared;
     if (sync != null) {
@@ -300,6 +309,7 @@ class _WorksGridViewState extends State<WorksGridView> {
         content: Text(
           [
             L10n.text('%@ works will be deleted.', ['${ids.length}']),
+            if (_deletesDownloads(ids)) L10n.text('Works in Downloads are deleted with their downloaded files.'),
             if (synced) L10n.text('Some of them are favorites on a website synced with your folders.'),
           ].join('\n'),
         ),
@@ -598,6 +608,8 @@ class _WorksGridViewState extends State<WorksGridView> {
               text: _search,
               focusNode: _searchFocus,
               prompt: L10n.text('Search works'),
+              // Reads the signed-in websites' favorites and the synced library again now.
+              onRefresh: widget.routes.refresh,
               // Under the field, hiding and showing with it.
               controls: showsCategory || _showsArrangement
                   ? Padding(
@@ -741,7 +753,7 @@ class WorkCard extends StatelessWidget {
       ),
     );
     final type = work.type ?? '';
-    return GalleryCardLayout(
+    final card = GalleryCardLayout(
       style: style,
       title: work.hasTitle ? work.title ?? '' : '${work.galleryId}',
       artists: work.artists ?? '',
@@ -750,6 +762,42 @@ class WorkCard extends StatelessWidget {
       category: type.isEmpty ? '' : GalleryCategory.title(type),
       categoryColor: galleryCategoryColor(type),
       cover: LocalThumbnail(path: work.thumbStatus == 'ready' ? work.thumbPath : null, revision: '${work.thumbPage ?? 1}', placeholder: placeholder),
+    );
+    final downloads = DownloadStore.shared;
+    if (downloads == null) return card;
+    return ListenableBuilder(
+      listenable: downloads,
+      builder: (context, card) {
+        if (!downloads.isDownloaded(work.galleryId)) return card!;
+        // A work downloaded to this device opens from it; the mark says so before it is opened.
+        final size = style.fontSize(20, minimum: 12);
+        return Semantics(
+          value: L10n.text('Downloaded'),
+          child: Stack(
+            children: [
+              card!,
+              Positioned(
+                top: style.inset(8) + 2,
+                left: style.inset(8) + 2,
+                child: ExcludeSemantics(
+                  child: Container(
+                    width: size,
+                    height: size,
+                    decoration: const BoxDecoration(
+                      // A black check on a white disc, at the corner selection mode's check does not use.
+                      color: Color(0xFFFFFFFF),
+                      shape: BoxShape.circle,
+                      boxShadow: [BoxShadow(color: Color(0x40000000), blurRadius: 2, offset: Offset(0, 1))],
+                    ),
+                    child: Icon(CupertinoIcons.checkmark_alt, size: size * 0.62, color: const Color(0xFF000000)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+      child: card,
     );
   }
 }

@@ -98,6 +98,8 @@ public struct FoldersView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        // Reads the signed-in websites' favorites and the iCloud library again now.
+        .refreshable { await env.refreshSavedLibrary() }
         .transientMessage($folderMessage)
         .navigationDestination(item: $searchResults) { WorksGridView(search: $0.query).readingQueueClearance() }
         .navigationTitle("")

@@ -84,6 +84,50 @@ void main() {
     expect(restored.folder(item).existsSync(), isFalse);
   });
 
+  // testCompletedDownloadIsMarkedAndReadFromTheDeviceFirst
+  test('a completed download is marked and read from the device first', () async {
+    final directory = temporaryDirectory(addTearDown);
+    final source = DownloadFixture(_gallery, data);
+    final downloads = store(directory, source);
+    expect(downloads.isDownloaded(42), isFalse);
+    expect(downloads.readerSource(42, fallback: source), isNull);
+    final id = downloads.enqueue(_gallery);
+    expect(downloads.isDownloaded(42), isFalse, reason: 'Only a finished download counts');
+    await finish(downloads, WorkDownloadStatus.completed);
+    expect(downloads.isDownloaded(42), isTrue);
+    expect(store(directory, source).isDownloaded(42), isTrue, reason: 'Known again after a restart');
+    final reader = downloads.readerSource(42, fallback: source)!;
+    final fetched = source.calls;
+    source.shouldFail = true;
+    expect((await reader.gallery(42)).id, 42);
+    expect(await reader.image(_gallery.pages[0], galleryID: 42, thumbnail: false), data);
+    expect(source.calls, fetched, reason: 'A downloaded page never asks the website');
+    // A missing file falls back to the website.
+    final item = downloads.items.first;
+    File('${downloads.folder(item).path}/${item.files[0]}').deleteSync();
+    source.shouldFail = false;
+    expect(await reader.image(_gallery.pages[0], galleryID: 42, thumbnail: false), data);
+    expect(source.calls, fetched + 1);
+    downloads.remove(id);
+    expect(downloads.isDownloaded(42), isFalse);
+    expect(downloads.readerSource(42, fallback: source), isNull);
+  });
+
+  test('a finished comics download and its deletion are told to the library', () async {
+    final directory = temporaryDirectory(addTearDown);
+    final source = DownloadFixture(_gallery, data);
+    final downloads = store(directory, source);
+    final finished = <int>[], deleted = <int>[];
+    downloads.comicDownloaded = (gallery) => finished.add(gallery.id);
+    downloads.comicDeleted = deleted.add;
+    downloads.enqueue(_gallery);
+    await finish(downloads, WorkDownloadStatus.completed);
+    expect(finished, [42]);
+    downloads.removeComic(42);
+    expect(deleted, [42]);
+    expect(downloads.items, isEmpty);
+  });
+
   test('pausing before the start persists, and resuming downloads', () async {
     final directory = temporaryDirectory(addTearDown);
     final source = DownloadFixture(_gallery, data);

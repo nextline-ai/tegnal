@@ -21,6 +21,7 @@ import '../core/downloads/download_store.dart';
 import '../core/support/mode_settings.dart';
 import '../core/taste/taste_controller.dart';
 import '../core/content/manga_urls.dart';
+import '../core/storage/folder_rules.dart';
 import '../core/taste/taste_store.dart';
 import '../core/sync/library_drive_sync.dart';
 import '../core/sync/taste_drive_sync.dart';
@@ -120,6 +121,8 @@ class AppServices {
     booruAccounts = BooruAccountSync(store: booru, accounts: BooruAccounts(preferences.booruDefaults));
     if (!isTesting) BooruAccountSync.shared = booruAccounts;
     downloads = DownloadStore(directory: downloadsDirectory, filesRoot: downloadsFilesRoot, manga: content.source, booru: booruDownloads);
+    if (!isTesting) DownloadStore.shared = downloads;
+    if (!isTesting) _connectDownloadsFolder();
     sync = LibraryDriveSync(
       // Without Google's mobile sign-in the backend stays unconfigured and sync never starts.
       backend: GoogleDriveBackend(serverClientID: AppPlatform.hasDriveSync ? null : ''),
@@ -148,6 +151,49 @@ class AppServices {
       syncFolder: isTesting || !sync.isConfigured ? null : DriveTasteFolder.library(sync),
     );
     if (!isTesting) sync.afterSync = taste.synchronize;
+  }
+
+  /// Keeps the Downloads folder in step with downloads: a finished download saved nowhere goes in,
+  /// a deleted download comes out, and a work deleted from Downloads takes its download along.
+  /// Downloads finished before the folder existed are brought in once.
+  void _connectDownloadsFolder() {
+    downloads.comicDownloaded = (gallery) {
+      try {
+        if (database.saveToDownloads(gallery, site: ComicSites.active)) coverQueue.start();
+      } on Object {
+        // The download stays on the device; Saved just does not show it.
+      }
+    };
+    downloads.comicDeleted = (id) {
+      try {
+        database.leaveDownloads(id);
+      } on Object {
+        // Left as it was.
+      }
+    };
+    DownloadedWorks.deleted = (ids) {
+      for (final id in ids) {
+        downloads.removeComic(id);
+      }
+    };
+    const adopted = 'library.downloadsFolderAdopted';
+    if (preferences.defaults.boolean(adopted) == true) return;
+    // After the pages on disk are checked, so a download missing pages is not taken for finished.
+    downloads.filesChecked.then((_) {
+      var added = false;
+      for (final item in [...downloads.items]) {
+        final gallery = item.gallery;
+        if (item.mode != WorkDownloadMode.manga || item.status != WorkDownloadStatus.completed || gallery == null) continue;
+        if (!downloads.isDownloaded(gallery.id)) continue;
+        try {
+          added = database.saveToDownloads(gallery, site: ComicSites.active) || added;
+        } on Object {
+          // That one stays out of Downloads; it can still be bookmarked by hand.
+        }
+      }
+      preferences.defaults.set(adopted, true);
+      if (added) coverQueue.start();
+    });
   }
 
   final AppPreferences preferences;
@@ -347,12 +393,16 @@ class _RootState extends State<_Root> {
     bookmarks: services.bookmarks,
     downloads: _downloads,
   );
-  late final _library = LibraryRoutes(
+  late final LibraryRoutes _library = LibraryRoutes(
     state: state,
     database: services.database,
     content: services.content,
     contentRoutes: _contentRoutes,
     startCoverQueue: services.coverQueue.start,
+    refresh: () async {
+      await Future.wait([services.favorites.refresh(), if (AppPlatform.hasDriveSync) services.sync.synchronize()]);
+      _library.notifyChanged();
+    },
   );
 
   @override

@@ -222,6 +222,7 @@ struct TEGNALApp: App {
             // Keeps each signed-in website's favorites and its folder the same while the app is open.
             .task(id: "\(scenePhase):\(isSplashScreenVisible):\(stage.libraryWarm):favorites") {
                 guard !isContentUITest, scenePhase == .active, !isSplashScreenVisible, stage.libraryWarm else { return }
+                env.connectDownloadsFolder()
                 await env.runSiteFavoritesSync()
             }
             // The same for each signed-in image server.
