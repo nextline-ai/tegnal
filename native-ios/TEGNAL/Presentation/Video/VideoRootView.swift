@@ -95,6 +95,8 @@ struct VideoRootView: View {
         // The chosen website's own reader: each kind of website reads its pages its own way.
         return VideoStore.shared.selectedSite.map(VideoSources.client(for:)) ?? TubeClient.shared
     }
+    // The screens take the reader from `\.videoSource`, which asks for the chosen website's each time:
+    // tabs drawn in their own hosts may update before this view does, and would keep the old reader.
     private var active: Bool { env.mode == .video }
 
     var body: some View {
@@ -134,14 +136,19 @@ struct VideoRootView: View {
                 VideoCarryOverlay()
             }
         }
-        .environment(\.videoSource, source)
         .environment(\.isDisplayedAppModeActive, active)
         .appSheet(item: $router.filing) { VideoFolderPicker(item: $0) }
         .appSheet(isPresented: $router.showsQueue) {
             VideoQueueView().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         }
         .onAppear { wire() }
-        .onChange(of: VideoStore.shared.selectedSiteID) { _, _ in wire() }
+        .onChange(of: VideoStore.shared.selectedSiteID) { _, _ in
+            // Pages pushed from the website chosen before (a person, a category, a search) are not the new one's.
+            router.explore = []
+            router.tags = []
+            router.smart = []
+            wire()
+        }
         .onChange(of: router.wantsExplore) { _, wants in
             guard wants else { return }
             selectedTab = .works
