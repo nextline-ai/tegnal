@@ -5,6 +5,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/l10n.dart';
+import '../booru/censor_settings_view.dart';
+import '../content/explore_view.dart' show ContentUnavailable;
 import '../content/gallery_detail_view.dart' show ContentFailure;
 import '../design/app_sheet.dart';
 import '../design/context_menu.dart';
@@ -248,6 +250,28 @@ class _InAppMangaBrowserViewState extends State<InAppMangaBrowserView> {
                     ),
                   ),
                 ),
+              // A web page cannot be checked, so with Censor on the whole page stays covered.
+              Positioned.fill(
+                child: CensorSwitch(
+                  builder: (context, censored) => !censored
+                      ? const SizedBox.shrink()
+                      : Semantics(
+                          identifier: 'browser.censor.covered',
+                          child: ColoredBox(
+                            color: background,
+                            child: Center(
+                              child: SingleChildScrollView(
+                                child: ContentUnavailable(
+                                  icon: CupertinoIcons.eye_slash,
+                                  title: L10n.text('censor.browser.title'),
+                                  message: L10n.text('censor.browser.message'),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
             ],
           ),
         ),

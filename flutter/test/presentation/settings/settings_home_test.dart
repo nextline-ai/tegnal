@@ -38,6 +38,13 @@ void main() {
     expect(items.firstWhere((item) => item.id == 'network.dns').category, SettingsCategory.network);
   });
 
+  test('Censor is in every mode\'s settings, since one Censor covers every mode', () {
+    for (final booru in [true, false]) {
+      final censor = SettingsCatalog.items(booru: booru).where((item) => item.id == 'start.censor');
+      expect(censor.single.category, SettingsCategory.start, reason: 'booru: $booru');
+    }
+  });
+
   test('search matches titles, pages and keywords in the app language', () {
     useLanguage('en');
     final comics = SettingsCatalog.items(booru: false);

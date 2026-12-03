@@ -175,18 +175,62 @@ actor PageImageStore {
     }
 
     /// Decode the original at a higher bounded resolution only for zoom OCR; never OCR translated pixels.
+    /// With Censor on, the covered page is read instead, so recognition never sees what Censor covers.
     func translationCrop(_ page: GalleryPage, galleryID: Int64, rect: CGRect) async throws -> UIImage {
-        let key = "\(page.hash):false"
+        let censor = CensorSettings.load()
         let data: Data
-        if let cached = await diskData(key) { data = cached }
-        else {
-            let downloaded = try await source.image(page, galleryID: galleryID, thumbnail: false)
-            await diskWrite(downloaded, key: key)
-            data = downloaded
-        }
+        if censor.enabled { data = try await censoredData(page, galleryID: galleryID, settings: censor).data }
+        else { data = try await originalData(page, galleryID: galleryID) }
         try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw ContentError.unsupportedFormat }
         return try ReaderTranslationImage.decode(source: source, rect: rect)
+    }
+
+    /// The full page's bytes as the website sent them, from the page cache when it has them.
+    private func originalData(_ page: GalleryPage, galleryID: Int64) async throws -> Data {
+        let key = "\(page.hash):false"
+        if let cached = await diskData(key) { return cached }
+        let downloaded = try await source.image(page, galleryID: galleryID, thumbnail: false)
+        await diskWrite(downloaded, key: key)
+        return downloaded
+    }
+
+    // MARK: Censor
+
+    /// The name Censor keeps a page's covered copy under; the key adds the models and the recipe, so a change covers again.
+    nonisolated static func censorKey(hash: String, galleryID: Int64, settings: CensorSettings) -> String {
+        CensorEngine.shared.key("comics-page:\(galleryID):\(hash)", settings: settings)
+    }
+
+    /// A covered page already decoded, without waiting.
+    nonisolated func cachedCensored(hash: String, galleryID: Int64, settings: CensorSettings) -> UIImage? {
+        cache.object(forKey: ("censor|" + Self.censorKey(hash: hash, galleryID: galleryID, settings: settings)) as NSString)
+    }
+
+    /// The page checked and covered by Censor: what the reader, translation and text recognition see while Censor is on.
+    /// Throws (a `CensorError` among others) when it could not be checked; the original is never handed out instead.
+    func censored(_ page: GalleryPage, galleryID: Int64, settings: CensorSettings) async throws -> UIImage {
+        let key = Self.censorKey(hash: page.hash, galleryID: galleryID, settings: settings)
+        if let done = cache.object(forKey: ("censor|" + key) as NSString) { return done }
+        let result = try await censoredData(page, galleryID: galleryID, settings: settings)
+        try Task.checkCancellation()
+        guard let image = try await PageImageDecodeQueue.shared.perform({ Self.decode(result.data, thumbnail: false) }) else { throw CensorError.unreadableImage }
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+        cache.setObject(image, forKey: ("censor|" + key) as NSString, cost: cost)
+        return image
+    }
+
+    /// The full page as the reader shows it now: covered while Censor is on, the original otherwise.
+    func displayed(_ page: GalleryPage, galleryID: Int64) async throws -> UIImage {
+        let censor = CensorSettings.load()
+        return censor.enabled ? try await censored(page, galleryID: galleryID, settings: censor) : try await load(page, galleryID: galleryID)
+    }
+
+    private func censoredData(_ page: GalleryPage, galleryID: Int64, settings: CensorSettings) async throws -> CensoredImage {
+        let key = Self.censorKey(hash: page.hash, galleryID: galleryID, settings: settings)
+        return try await CensorEngine.shared.censored(key: key, settings: settings) { [self] in
+            try await originalData(page, galleryID: galleryID)
+        }
     }
 
     private func release(_ key: String, waiter: UUID) {
@@ -285,6 +329,11 @@ actor PageImageStore {
         let id = UUID(), token = generation
         let task = Task(priority: priority) { [weak self] in
             _ = try? await images.load(gallery.pages[index], galleryID: gallery.id)
+            // With Censor on, a page ahead is covered too, so it is ready when the reader gets there.
+            let censor = CensorSettings.load()
+            if censor.enabled, priority != .userInitiated, !Task.isCancelled {
+                _ = try? await images.censored(gallery.pages[index], galleryID: gallery.id, settings: censor)
+            }
             guard !Task.isCancelled else { return }
             self?.complete(index, id: id, generation: token)
         }

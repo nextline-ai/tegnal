@@ -6,6 +6,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
+import '../../core/censor/censor_settings.dart';
+import '../../core/censor/censor_models.dart';
 import '../../core/content/content_errors.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/support/l10n.dart';
@@ -638,26 +640,59 @@ class ReaderPageView extends StatefulWidget {
 }
 
 class _ReaderPageViewState extends State<ReaderPageView> {
-  ui.Image? _image;
-  bool _fullResolution = false;
+  ReaderPageImage? _shown;
   String? _error;
+
+  /// Counts loads, so a load overtaken by a newer one (Censor switched meanwhile) leaves the page alone.
+  int _attempt = 0;
+
+  static CensorSettings? get _censor {
+    final state = CensorState.shared;
+    return state != null && state.enabled ? state.settings : null;
+  }
+
+  /// Censor's key for this page while Censor is on: the page shown must have been covered under it.
+  String? get _censorKey {
+    final censor = _censor;
+    return censor == null ? null : PageImageStore.censorKey(hash: widget.page.hash, galleryID: widget.galleryID, settings: censor);
+  }
 
   @override
   void initState() {
     super.initState();
-    final full = widget.images.cachedImage(widget.page.hash);
-    _image = full ?? widget.images.cachedImage(widget.page.hash, thumbnail: true);
-    _fullResolution = full != null;
+    _shown = ReaderPageImage.cached(widget.page.hash, widget.images, galleryID: widget.galleryID, censor: _censor);
+    _reportSize();
+    CensorState.shared?.addListener(_censorChanged);
+    CensorModelStore.shared?.addListener(_censorChanged);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    CensorState.shared?.removeListener(_censorChanged);
+    CensorModelStore.shared?.removeListener(_censorChanged);
+    super.dispose();
+  }
+
+  /// Censor turned on or off, or its recipe or models changed: the page is shown again under the new settings, veiled until
+  /// it is covered.
+  void _censorChanged() {
+    if (!mounted || _shown?.censor == _censorKey) return;
+    _attempt++;
+    setState(() {
+      _shown = ReaderPageImage.cached(widget.page.hash, widget.images, galleryID: widget.galleryID, censor: _censor);
+      _error = null;
+    });
     _reportSize();
     _load();
   }
 
   /// Reported after the frame: the list sizing this page rebuilds itself in response.
   void _reportSize() {
-    final image = _image, report = widget.onMeasured;
-    if (image == null || report == null) return;
+    final shown = _shown, report = widget.onMeasured;
+    if (shown == null || report == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && identical(_image, image)) report(Size(image.width.toDouble(), image.height.toDouble()));
+      if (mounted && identical(_shown, shown)) report(shown.size);
     });
   }
 
@@ -667,26 +702,38 @@ class _ReaderPageViewState extends State<ReaderPageView> {
     if (widget.isActive && !old.isActive) _load();
   }
 
+  void _show(ReaderPageImage shown) {
+    setState(() => _shown = shown);
+    _reportSize();
+  }
+
   Future<void> _load() async {
-    if (!widget.isActive || _fullResolution) return;
+    final censorKey = _censorKey, censor = _censor;
+    if (!widget.isActive || (_shown?.satisfies(widget.page.hash, censor: censorKey) ?? false)) return;
+    final attempt = ++_attempt;
     setState(() => _error = null);
     try {
       final image = await widget.images.load(widget.page, galleryID: widget.galleryID);
-      if (!mounted) return;
-      setState(() {
-        _image = image;
-        _fullResolution = true;
-      });
-      _reportSize();
+      if (!mounted || attempt != _attempt) return;
+      if (censor == null || censorKey == null) return _show(ReaderPageImage(hash: widget.page.hash, image: image, fullResolution: true));
+      // Censor on: a strong blur while the page is checked, then the covered page. A failed check stays blurred.
+      if (_shown?.censor != censorKey || !(_shown?.veiled ?? false)) {
+        _show(ReaderPageImage.veiled(widget.page.hash, image, censor: censorKey, images: widget.images));
+      }
+      final covered = await widget.images.censored(widget.page, galleryID: widget.galleryID, settings: censor);
+      if (!mounted || attempt != _attempt) return;
+      _show(ReaderPageImage(hash: widget.page.hash, image: covered, fullResolution: true, censor: censorKey));
     } on Object catch (error) {
-      if (mounted) setState(() => _error = ContentError.message(error));
+      if (mounted && attempt == _attempt) setState(() => _error = error is CensorError ? error.description : ContentError.message(error));
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final image = _image;
-    if (image == null) {
+    var shown = _shown;
+    // With Censor on, only a page covered (or veiled) under its settings shows.
+    if (shown != null && _censorKey != null && shown.censor == null) shown = null;
+    if (shown == null) {
       return LayoutBuilder(
         builder: (context, constraints) => GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -700,16 +747,22 @@ class _ReaderPageViewState extends State<ReaderPageView> {
     return Stack(
       children: [
         Positioned.fill(
-          child: ZoomablePageView(
-            image: image,
-            pageKey: '${widget.page.hash}:${widget.index}',
-            sharedZoom: widget.sharedZoom,
-            tap: widget.tap,
-            gesture: widget.gesture,
-            onZoomChanged: widget.onZoomChanged,
-            translation: ReaderTranslationScope.of(context)?.balloons(widget.page.hash) ?? const [],
-          ),
+          child: shown.veiled
+              ? _VeiledPage(page: shown, tap: widget.tap)
+              : ZoomablePageView(
+                  image: shown.image,
+                  pageKey: '${widget.page.hash}:${widget.index}',
+                  sharedZoom: widget.sharedZoom,
+                  tap: widget.tap,
+                  gesture: widget.gesture,
+                  onZoomChanged: widget.onZoomChanged,
+                  translation: ReaderTranslationScope.of(context)?.balloons(widget.page.hash) ?? const [],
+                ),
         ),
+        if (shown.veiled && _error == null)
+          const Positioned.fill(
+            child: Center(child: CupertinoActivityIndicator(color: Color(0xFFFFFFFF))),
+          ),
         if (_error != null)
           Positioned(
             left: 0,
@@ -722,6 +775,38 @@ class _ReaderPageViewState extends State<ReaderPageView> {
       ],
     );
   }
+}
+
+/// A page while Censor checks it, or when it cannot: only a strong blur of its colors, fitted where the page will be.
+class _VeiledPage extends StatelessWidget {
+  const _VeiledPage({required this.page, required this.tap});
+  final ReaderPageImage page;
+  final ReaderTap tap;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final size = constraints.biggest;
+      final fitted = applyBoxFit(BoxFit.contain, page.size, size).destination;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (details) => tap(details.localPosition.dx / math.max(1, size.width)),
+        child: Stack(
+          children: [
+            Positioned.fromRect(
+              rect: Alignment.center.inscribe(fitted, Offset.zero & size),
+              child: ClipRect(
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24, tileMode: TileMode.clamp),
+                  child: RawImage(image: page.image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _PageError extends StatelessWidget {

@@ -239,10 +239,10 @@ final class CensorModelStore {
     var progressText: String? {
         switch phase {
         case .downloading(let id, let done):
-            let name = models.first { $0.id == id }.map { CensorLayerStyle.title($0.id, listing: $0) } ?? id
+            let name = models.first { $0.id == id }?.title ?? id
             return L10n.text("Downloading %@… %@", name, done.formatted(.percent.precision(.fractionLength(0))))
         case .installing(let id):
-            let name = models.first { $0.id == id }.map { CensorLayerStyle.title($0.id, listing: $0) } ?? id
+            let name = models.first { $0.id == id }?.title ?? id
             return L10n.text("Preparing %@…", name)
         default: return nil
         }

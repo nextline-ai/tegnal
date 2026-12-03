@@ -370,10 +370,8 @@ enum SettingsCatalog {
         // Start & Safe Mode
         add(.init(id: "start.safeMode", titleKey: "Safe Mode", category: .start, hint: "shows only all-ages images from Safebooru and hides the library", keywords: "safe kids sfw",
                   control: .toggle(\.booruSafeMode)))
-        if booru {
-            add(.init(id: "start.censor", titleKey: "Censor", category: .start, hint: "covers explicit parts of images with a mosaic, blur or black bar",
-                      keywords: "mosaic blur censor nsfw hide cover"))
-        }
+        add(.init(id: "start.censor", titleKey: "Censor", category: .start, hint: "covers explicit parts of images with a mosaic, blur or black bar",
+                  keywords: "mosaic blur censor nsfw hide cover"))
         add(.init(id: "start.learning", titleKey: "Open in Learning Mode", category: .start, hint: "the app opens into learning mode",
                   control: .init(kind: .toggle, get: { _ in onOff(StudyMode.shared.startsActive) }, set: { _, value in StudyMode.shared.startsActive = value == "on" })))
         add(.init(id: "start.viewing", titleKey: "Open in Viewing Mode", category: .start, hint: "the app skips the opening scene into the library",

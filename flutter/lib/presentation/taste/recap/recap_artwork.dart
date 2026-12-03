@@ -15,6 +15,7 @@ import '../../../core/video/video_store.dart';
 import '../../../core/video/video_thumbnail_cache.dart';
 import '../taste_context.dart';
 import 'recap_style.dart';
+import '../../booru/censor_settings_view.dart';
 
 /// `RecapArtwork`: resolves works to images once per screen. Failures stay quiet: a tile
 /// without artwork falls back to the issue's own colors instead of a broken placeholder.
@@ -226,7 +227,8 @@ class _RecapArtTileState extends State<RecapArtTile> {
       child: !private && image != null
           ? SizedBox.expand(
               key: ValueKey(image),
-              child: RawImage(image: image, fit: BoxFit.cover),
+              // With Censor on, a strong blur of the picture.
+              child: CensorVeiled(RawImage(image: image, fit: BoxFit.cover)),
             )
           : RecapColorField(key: const ValueKey('field'), palette: widget.palette, seed: widget.seed + (widget.work?.item.id ?? 0)),
     );

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/storage/local_thumbnail_cache.dart';
+import '../booru/censor_settings_view.dart';
 
 /// `LocalThumbnailView`: a saved cover from its file through the shared cache. Only visible
 /// cells request files, a removed cell cancels its request, and a changed cover redraws.
@@ -64,6 +65,8 @@ class _LocalThumbnailState extends State<LocalThumbnail> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _image == null ? widget.placeholder : RawImage(image: _image, fit: BoxFit.cover, filterQuality: ui.FilterQuality.medium);
+  Widget build(BuildContext context) => _image == null
+      ? widget.placeholder
+      // With Censor on, every saved cover and page thumbnail shows only a strong blur.
+      : CensorVeiled(RawImage(image: _image, fit: BoxFit.cover, filterQuality: ui.FilterQuality.medium));
 }

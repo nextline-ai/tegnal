@@ -2,6 +2,7 @@ import 'censor_settings_view.dart';
 import '../../core/support/load_gate.dart';
 import '../../core/support/network_bypass.dart' show SiteCooldown;
 import '../../core/censor/censor_settings.dart';
+
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -93,11 +94,11 @@ class BooruContext {
 
   bool get safeMode => preferences.boolean('booru.safeMode') ?? false;
 
-  /// Image Mode's censor is on (`CensorState`).
+  /// Censor is on (`CensorState`): every mode stays open and covers its pictures instead.
   bool get censorEnabled => CensorState.shared?.enabled ?? false;
 
-  /// Comics Mode and Video Mode are closed, as Safe Mode closes them: Safe Mode is on, or the censor is.
-  bool get adultModesClosed => safeMode || censorEnabled;
+  /// Comics Mode and Video Mode are closed: only Safe Mode closes them. Censor covers their pictures instead.
+  bool get adultModesClosed => safeMode;
 
   /// `booruSafeMode`'s switch: Saved and Explore keep to Safebooru, whose images are all ages,
   /// in both modes, and Comics Mode browses its pools. Turning it off chooses the servers chosen
@@ -255,7 +256,10 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
   Widget build(BuildContext context) {
     final state = CensorState.shared;
     if (state == null) return _build(context, censorEnabled: false);
-    return ListenableBuilder(listenable: state, builder: (context, _) => _build(context, censorEnabled: state.enabled));
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) => _build(context, censorEnabled: state.enabled),
+    );
   }
 
   Widget _build(BuildContext context, {required bool censorEnabled}) {

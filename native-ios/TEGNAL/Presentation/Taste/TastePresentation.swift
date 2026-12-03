@@ -107,7 +107,9 @@ struct TasteArtwork: View {
                 if let post, let server = env.booru.servers.first(where: { $0.id == post.serverID }) {
                     BooruThumbnail(post: post, server: server)
                 } else if let cover {
-                    Image(uiImage: cover).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                    CensorVeiled(cover) { cover in
+                        if let cover { Image(uiImage: cover).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).clipped() }
+                    }
                 } else if gallery != nil && !failed { ProgressView() }
                 else { Image(systemName: AppMode.manga.icon).font(.largeTitle).foregroundStyle(.secondary) }
             }

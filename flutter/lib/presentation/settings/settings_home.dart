@@ -216,6 +216,8 @@ abstract final class SettingsCatalog {
       const SettingsItem('addons', 'Add-ons', SettingsCategory.addons, keywords: 'addon plugin extension'),
       // Start & Safe Mode
       const SettingsItem('start.safeMode', 'Safe Mode', s, keywords: 'safe kids sfw'),
+      // One Censor covers every mode, so every mode's search finds it.
+      const SettingsItem('start.censor', 'Censor', s, keywords: 'mosaic blur censor nsfw hide cover'),
       const SettingsItem('start.learning', 'Open in Learning Mode', s),
       const SettingsItem('start.viewing', 'Open in Viewing Mode', s),
       // Privacy & Security

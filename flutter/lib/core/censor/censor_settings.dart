@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../support/l10n.dart';
 import '../support/preferences.dart';
+import '../support/swift_json.dart' show uuidString;
 
 /// How a found part is covered (`CensorEffect`).
 enum CensorEffect {
@@ -152,25 +153,66 @@ class CensorPart {
     for (final part in catalog)
       if (part.classNames.any(classNames.contains)) part,
   ];
+
+  static CensorPart? named(String id) => catalog.where((part) => part.id == id).firstOrNull;
+
+  /// The classes of the published models, so presets and blocks are known before the model list loads.
+  static const publishedClasses = <String, List<String>>{
+    'deepghs-eye-v1-n': ['eye'],
+    'booru-yolo-aa22': [
+      'head', 'bust', 'boob', 'shld', 'sideb', 'belly', 'nopan', 'butt', 'ass', 'split', 'sprd', 'vsplt', 'vsprd', //
+      'hip', 'wing', 'feral', 'hdrago', 'hpony', 'hfox', 'hrabb', 'hcat', 'hbear', 'jacko', 'jackx', 'hhorse', 'hbird',
+    ],
+    'deepghs-censor-v1-n': ['nipple_f', 'penis', 'pussy'],
+    'foot-anime-v3': ['foot'],
+  };
+
+  /// The models (by id) that find this part, among these listings or, before they load, the published ones.
+  List<String> models(Map<String, List<String>> classes) => [
+    for (final entry in classes.entries)
+      if (entry.value.any(classNames.contains)) entry.key,
+  ]..sort();
 }
 
-/// One model's settings (`CensorLayer`). Layers are drawn from the bottom up, so a higher layer's effect lies over a lower one's.
+const Object _unset = Object();
+
+double _clamp(double value, ({double min, double max}) range) => value.clamp(range.min, range.max).toDouble();
+
+/// One step of covering, like one action in a shortcut: the blocks (parts) it acts on and how it covers them (`CensorLayer`).
+/// A layer is not tied to a model: every installed model that finds one of its blocks looks for it. Layers are drawn from the
+/// bottom up, so a higher layer's effect lies over a lower one's.
 @immutable
 class CensorLayer {
   const CensorLayer({
-    required this.modelID,
+    required this.id,
+    this.kind,
+    this.title = '',
+    required this.blocks,
     this.enabled = true,
     this.mode = CensorMode.cover,
     this.effect = CensorEffect.mosaic,
     this.shape = CensorShape.box,
     this.strength = CensorSettings.defaultStrength,
     this.margin = CensorSettings.defaultMargin,
-    this.disabledParts = const {},
     this.text = '',
     this.textSize = CensorSettings.defaultTextSize,
   });
 
-  final String modelID;
+  /// A new layer under a fresh id.
+  factory CensorLayer.make({required List<String> blocks, CensorEffect effect = CensorEffect.mosaic}) =>
+      CensorLayer(id: uuidString(), blocks: blocks, effect: effect);
+
+  final String id;
+
+  /// What a built-in layer is for (`eyes`, `body`, `exposed`, `feet`), so the chatbots' tool can name it; null for layers a
+  /// person made.
+  final String? kind;
+
+  /// A person's own name for the layer; empty names it after its blocks.
+  final String title;
+
+  /// `CensorPart` ids, in the order they were added.
+  final List<String> blocks;
   final bool enabled;
   final CensorMode mode;
   final CensorEffect effect;
@@ -182,45 +224,49 @@ class CensorLayer {
   /// How far each find reaches past the part, as a share of the image's longer side. In Keep mode it widens what stays visible.
   final double margin;
 
-  /// Parts switched off. Everything else, including classes no part names, counts.
-  final Set<String> disabledParts;
-
   /// Words repeated in rows over the covered area (along each bar with the band); empty for none.
   final String text;
 
   /// The words' height as a share of the image's longer side. The band fits them to its bar instead.
   final double textSize;
 
+  static const kinds = ['eyes', 'body', 'exposed', 'feet'];
+
   CensorLayer copyWith({
+    String? id,
+    Object? kind = _unset,
+    String? title,
+    List<String>? blocks,
     bool? enabled,
     CensorMode? mode,
     CensorEffect? effect,
     CensorShape? shape,
     double? strength,
     double? margin,
-    Set<String>? disabledParts,
     String? text,
     double? textSize,
   }) => CensorLayer(
-    modelID: modelID,
+    id: id ?? this.id,
+    kind: identical(kind, _unset) ? this.kind : kind as String?,
+    title: title ?? this.title,
+    blocks: blocks ?? this.blocks,
     enabled: enabled ?? this.enabled,
     mode: mode ?? this.mode,
     effect: effect ?? this.effect,
     shape: shape ?? this.shape,
     strength: strength ?? this.strength,
     margin: margin ?? this.margin,
-    disabledParts: disabledParts ?? this.disabledParts,
     text: text ?? this.text,
     textSize: textSize ?? this.textSize,
   );
 
-  /// Model classes this layer leaves out.
-  Set<String> get excludedClassNames => {
-    for (final part in CensorPart.catalog)
-      if (disabledParts.contains(part.id)) ...part.classNames,
-  };
+  /// The same layer under a new id, for copying.
+  CensorLayer copy() => copyWith(id: uuidString());
 
-  /// Whole Image has no meaning when keeping parts; such a layer keeps boxes.
+  /// Every model class this layer's blocks find.
+  Set<String> get classNames => {for (final id in blocks) ...?CensorPart.named(id)?.classNames};
+
+  /// Whole Image has no meaning when keeping parts; such a layer keeps boxes. The band draws its own bars.
   CensorShape get effectiveShape => mode == CensorMode.keep && shape == CensorShape.whole ? CensorShape.box : shape;
 
   /// The repeated words, trimmed and kept to one line.
@@ -229,49 +275,63 @@ class CensorLayer {
     return line.characters.take(CensorSettings.maximumText).toString();
   }
 
+  /// The person's name, or the first blocks' names.
+  String get displayTitle {
+    final own = title.trim();
+    if (own.isNotEmpty) return own;
+    if (kind case final kind? when kinds.contains(kind)) return L10n.text('censor.layer.$kind');
+    final names = [for (final id in blocks) ?CensorPart.named(id)?.title];
+    if (names.isEmpty) return L10n.text('censor.layer.empty');
+    return names.length == 1 ? names.first : L10n.text('censor.layer.titleMore', [names.first, '${names.length - 1}']);
+  }
+
   Map<String, Object?> toJson() => {
-    'modelID': modelID,
+    'id': id,
+    'kind': ?kind,
+    'title': title,
+    'blocks': blocks,
     'enabled': enabled,
     'mode': mode.name,
     'effect': effect.name,
     'shape': shape.name,
     'strength': strength,
     'margin': margin,
-    'disabledParts': disabledParts.toList()..sort(),
     'text': text,
     'textSize': textSize,
   };
 
-  /// Missing or wrong values keep their defaults, so layers saved by an older build still read.
+  /// Missing or wrong values keep their defaults, so layers saved by an older build (or by iOS) still read.
   static CensorLayer? fromJson(Object? json) {
-    if (json is! Map || json['modelID'] is! String) return null;
-    double share(Object? value, double fallback, ({double min, double max}) range) =>
-        (value is num ? value.toDouble() : fallback).clamp(range.min, range.max);
+    if (json is! Map) return null;
+    double share(Object? value, double fallback, ({double min, double max}) range) => _clamp(value is num ? value.toDouble() : fallback, range);
+    String limited(Object? value) => value is String ? value.characters.take(CensorSettings.maximumText).toString() : '';
     return CensorLayer(
-      modelID: json['modelID'] as String,
+      id: json['id'] is String ? json['id'] as String : uuidString(),
+      kind: json['kind'] is String ? json['kind'] as String : null,
+      title: limited(json['title']),
+      blocks: [
+        if (json['blocks'] is List)
+          for (final block in json['blocks'] as List)
+            if (block is String) block,
+      ],
       enabled: json['enabled'] is bool ? json['enabled'] as bool : true,
       mode: CensorMode.named(json['mode']) ?? CensorMode.cover,
       effect: CensorEffect.named(json['effect']) ?? CensorEffect.mosaic,
       shape: CensorShape.named(json['shape']) ?? CensorShape.box,
       strength: share(json['strength'], CensorSettings.defaultStrength, CensorSettings.strengthRange),
       margin: share(json['margin'], CensorSettings.defaultMargin, CensorSettings.marginRange),
-      disabledParts: {
-        if (json['disabledParts'] is List)
-          for (final part in json['disabledParts'] as List)
-            if (part is String) part,
-      },
-      text: json['text'] is String ? (json['text'] as String).characters.take(CensorSettings.maximumText).toString() : '',
+      text: limited(json['text']),
       textSize: share(json['textSize'], CensorSettings.defaultTextSize, CensorSettings.textSizeRange),
     );
   }
 
-  /// Changes whenever this layer would draw differently.
+  /// Changes whenever this layer would draw differently. The id and name do not draw.
   String get signature {
-    if (!enabled) return '$modelID:off';
+    if (!enabled || blocks.isEmpty) return 'off';
     final strengthKey = effect.hasStrength ? (strength * 1000).round() : 0;
     final shapeKey = effect == CensorEffect.band ? 'band' : effectiveShape.name;
     final words = overlayText.isEmpty ? '' : ':${base64.encode(utf8.encode(overlayText))}:${effect == CensorEffect.band ? 0 : (textSize * 1000).round()}';
-    return '$modelID:${mode.name}:${effect.name}:$shapeKey:$strengthKey:${(margin * 1000).round()}:${(disabledParts.toList()..sort()).join(',')}$words';
+    return '${mode.name}:${effect.name}:$shapeKey:$strengthKey:${(margin * 1000).round()}:${(classNames.toList()..sort()).join(',')}$words';
   }
 
   @override
@@ -281,13 +341,167 @@ class CensorLayer {
   int get hashCode => jsonEncode(toJson()).hashCode;
 }
 
-/// Image Mode's censor choices, kept with Image Mode's other preferences on this device (`CensorSettings`).
+/// Layers, top first: one preset's, or the one a person assembles in Advanced (`CensorRecipe`).
+@immutable
+class CensorRecipe {
+  const CensorRecipe(this.layers);
+  final List<CensorLayer> layers;
+
+  String get signature => [for (final layer in layers) layer.signature].join('|');
+
+  /// Every block some enabled layer uses.
+  Set<String> get usedBlocks => {
+    for (final layer in layers)
+      if (layer.enabled) ...layer.blocks,
+  };
+
+  Map<String, Object?> toJson() => {
+    'layers': [for (final layer in layers) layer.toJson()],
+  };
+
+  static CensorRecipe? fromJson(Object? json) {
+    if (json is! Map || json['layers'] is! List) return null;
+    return CensorRecipe([for (final item in json['layers'] as List) ?CensorLayer.fromJson(item)]);
+  }
+
+  @override
+  bool operator ==(Object other) => other is CensorRecipe && listEquals(other.layers, layers);
+
+  @override
+  int get hashCode => Object.hashAll(layers);
+}
+
+/// A ready-made recipe, chosen with one tap (`CensorPreset`). Its layers can be changed on its own page and put back.
+class CensorPreset {
+  const CensorPreset._(this.id, this.recipe);
+  final String id;
+  final CensorRecipe recipe;
+
+  String get title => L10n.text('censor.preset.$id');
+  String get summary => L10n.text('censor.preset.$id.summary');
+
+  static const standardID = 'standard';
+
+  /// The Advanced recipe a person assembles from blocks.
+  static const customID = 'custom';
+
+  // Blocks by group, from the published models.
+  static const exposed = ['nipples', 'vulva', 'penis'];
+  static const bare = ['bareBreasts', 'bareSideBreast', 'bareCrotch', 'bareButtocks'];
+  static const poses = ['legsApart', 'legsApartBare', 'standingSplit', 'standingSplitBare', 'jackO', 'jackOBehind'];
+  static const clothed = ['chest', 'shoulder', 'belly', 'buttocks', 'hip'];
+  static const heads = ['head', 'catHead', 'foxHead', 'rabbitHead', 'bearHead', 'ponyHead', 'horseHead', 'dragonHead', 'birdHead'];
+  static const others = ['wings', 'animalBody'];
+
+  /// Every block of the body model, in catalog order.
+  static final body = [for (final part in CensorPart.partsFor(CensorPart.publishedClasses['booru-yolo-aa22']!.toSet())) part.id];
+
+  static final all = <CensorPreset>[
+    const CensorPreset._(
+      'eyes',
+      CensorRecipe([
+        CensorLayer(id: 'eyes.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+      ]),
+    ),
+    const CensorPreset._('light', CensorRecipe([CensorLayer(id: 'light.exposed', kind: 'exposed', blocks: exposed, shape: CensorShape.circle, margin: 0.03)])),
+    CensorPreset._(
+      standardID,
+      CensorRecipe([
+        const CensorLayer(id: 'standard.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'standard.body', kind: 'body', blocks: body, margin: 0.02),
+        const CensorLayer(id: 'standard.exposed', kind: 'exposed', blocks: exposed, shape: CensorShape.circle, margin: 0.03),
+        const CensorLayer(id: 'standard.feet', kind: 'feet', blocks: ['feet'], margin: 0.02),
+      ]),
+    ),
+    const CensorPreset._(
+      'strong',
+      CensorRecipe([
+        CensorLayer(id: 'strong.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.03),
+        CensorLayer(id: 'strong.exposed', kind: 'exposed', blocks: [...exposed, ...bare, ...poses], effect: CensorEffect.black, margin: 0.05),
+        CensorLayer(id: 'strong.body', kind: 'body', blocks: [...clothed, ...heads, ...others], effect: CensorEffect.blur, margin: 0.04, strength: 0.08),
+        CensorLayer(id: 'strong.feet', kind: 'feet', blocks: ['feet'], effect: CensorEffect.blur, margin: 0.04, strength: 0.08),
+      ]),
+    ),
+    const CensorPreset._(
+      'whole',
+      CensorRecipe([
+        CensorLayer(
+          id: 'whole.exposed',
+          kind: 'exposed',
+          blocks: [...exposed, ...bare, ...poses],
+          effect: CensorEffect.blur,
+          shape: CensorShape.whole,
+          strength: 0.12,
+        ),
+      ]),
+    ),
+  ];
+
+  static CensorPreset? named(String id) => all.where((preset) => preset.id == id).firstOrNull;
+
+  static CensorRecipe get standard => named(standardID)!.recipe;
+}
+
+/// One model's layer as builds before blocks saved it (`CensorSettings.LegacyLayer`).
+class CensorLegacyLayer {
+  const CensorLegacyLayer({
+    required this.modelID,
+    this.enabled,
+    this.mode,
+    this.effect,
+    this.shape,
+    this.strength,
+    this.margin,
+    this.disabledParts,
+    this.text,
+    this.textSize,
+  });
+  final String modelID;
+  final bool? enabled;
+  final CensorMode? mode;
+  final CensorEffect? effect;
+  final CensorShape? shape;
+  final double? strength;
+  final double? margin;
+  final Set<String>? disabledParts;
+  final String? text;
+  final double? textSize;
+
+  static CensorLegacyLayer? fromJson(Object? json) {
+    if (json is! Map || json['modelID'] is! String) return null;
+    double? number(Object? value) => value is num ? value.toDouble() : null;
+    return CensorLegacyLayer(
+      modelID: json['modelID'] as String,
+      enabled: json['enabled'] is bool ? json['enabled'] as bool : null,
+      mode: CensorMode.named(json['mode']),
+      effect: CensorEffect.named(json['effect']),
+      shape: CensorShape.named(json['shape']),
+      strength: number(json['strength']),
+      margin: number(json['margin']),
+      disabledParts: json['disabledParts'] is List
+          ? {
+              for (final part in json['disabledParts'] as List)
+                if (part is String) part,
+            }
+          : null,
+      text: json['text'] is String ? json['text'] as String : null,
+      textSize: number(json['textSize']),
+    );
+  }
+}
+
+/// The censor choices, kept with Image Mode's other preferences on this device (`CensorSettings`): on or off, the chosen
+/// preset or Advanced, each preset's own changes, and the Advanced recipe.
 @immutable
 class CensorSettings {
-  const CensorSettings({this.enabled = false, this.layers = defaultLayers});
+  CensorSettings({this.enabled = false, this.selection = CensorPreset.standardID, this.edits = const {}, CensorRecipe? custom})
+    : custom = custom ?? CensorPreset.standard;
 
   static const enabledKey = 'censor.enabled';
-  static const layersKey = 'censor.layers';
+  static const recipesKey = 'censor.recipes.v2';
+
+  /// Per-model layers saved before blocks; read once into the new form.
+  static const legacyLayersKey = 'censor.layers';
 
   static const strengthRange = (min: 0.01, max: 0.12);
   static const defaultStrength = 0.03;
@@ -297,6 +511,9 @@ class CensorSettings {
   static const defaultTextSize = 0.035;
   static const maximumText = 40;
 
+  /// The most layers a recipe holds.
+  static const maximumLayers = 12;
+
   /// A part counts as found from this score up, unless a model's listing sets its own: far below what model authors
   /// suggest, since a missed part shows what should be covered while a false find only covers a little more.
   static const threshold = 0.15;
@@ -304,87 +521,155 @@ class CensorSettings {
   /// Overlapping finds of the same part above this overlap are one find.
   static const overlap = 0.7;
 
-  /// The published models' layers as they start, top first: a band across the eyes over a mosaic of body areas over
-  /// round mosaics of exposed parts.
-  static const defaultLayers = [
-    CensorLayer(modelID: 'deepghs-eye-v1-n', effect: CensorEffect.band, shape: CensorShape.box, margin: 0.01),
-    CensorLayer(modelID: 'booru-yolo-aa22', effect: CensorEffect.mosaic, shape: CensorShape.box, margin: 0.02),
-    CensorLayer(modelID: 'deepghs-censor-v1-n', effect: CensorEffect.mosaic, shape: CensorShape.circle, margin: 0.03),
-    CensorLayer(modelID: 'foot-anime-v3', effect: CensorEffect.mosaic, shape: CensorShape.box, margin: 0.02),
-  ];
-
   final bool enabled;
 
-  /// Top first. Models without a saved layer get one in [layersFor].
-  final List<CensorLayer> layers;
+  /// A preset id, or [CensorPreset.customID] for Advanced.
+  final String selection;
 
-  CensorSettings copyWith({bool? enabled, List<CensorLayer>? layers}) =>
-      CensorSettings(enabled: enabled ?? this.enabled, layers: layers ?? this.layers);
+  /// Presets changed on their own page, by id.
+  final Map<String, CensorRecipe> edits;
+
+  /// The Advanced recipe; it starts as the standard preset.
+  final CensorRecipe custom;
+
+  CensorSettings copyWith({bool? enabled, String? selection, Map<String, CensorRecipe>? edits, CensorRecipe? custom}) =>
+      CensorSettings(enabled: enabled ?? this.enabled, selection: selection ?? this.selection, edits: edits ?? this.edits, custom: custom ?? this.custom);
+
+  /// The recipe of a preset (with its changes) or of Advanced.
+  CensorRecipe recipeFor(String id) {
+    if (id == CensorPreset.customID) return custom;
+    return edits[id] ?? CensorPreset.named(id)?.recipe ?? custom;
+  }
+
+  /// These settings with `recipe` as the recipe of `id`; a preset put back as it started keeps no change.
+  CensorSettings withRecipe(CensorRecipe recipe, String id) {
+    if (id == CensorPreset.customID) return copyWith(custom: recipe);
+    final original = CensorPreset.named(id)?.recipe;
+    final next = {...edits}..remove(id);
+    if (recipe != original) next[id] = recipe;
+    return copyWith(edits: next);
+  }
+
+  bool isEdited(String presetID) => edits.containsKey(presetID);
+
+  /// The recipe in use.
+  CensorRecipe get recipe => recipeFor(selection);
+
+  /// The layers in use, top first.
+  List<CensorLayer> get layers => recipe.layers;
+  CensorSettings withLayers(List<CensorLayer> layers) => withRecipe(CensorRecipe(layers), selection);
+
+  /// Changes whenever the covered picture would change, so cached results are not reused across it.
+  String get signature => recipe.signature;
+
+  Map<String, Object?> toJson() => {
+    'enabled': enabled,
+    'selection': selection,
+    'edits': {for (final entry in edits.entries) entry.key: entry.value.toJson()},
+    'custom': custom.toJson(),
+  };
+
+  /// The stored choices (as iOS keeps them under the same key); null when they do not read.
+  static CensorSettings? fromJson(Object? json, {bool? enabled}) {
+    if (json is! Map) return null;
+    final custom = CensorRecipe.fromJson(json['custom']);
+    final selection = json['selection'];
+    if (custom == null || selection is! String) return null;
+    final edits = <String, CensorRecipe>{
+      if (json['edits'] is Map)
+        for (final entry in (json['edits'] as Map).entries)
+          if (entry.key is String && CensorPreset.named(entry.key as String) != null) entry.key as String: ?CensorRecipe.fromJson(entry.value),
+    };
+    return CensorSettings(
+      enabled: enabled ?? json['enabled'] == true,
+      selection: selection == CensorPreset.customID || CensorPreset.named(selection) != null ? selection : CensorPreset.standardID,
+      edits: edits,
+      custom: custom,
+    );
+  }
 
   static CensorSettings load(Preferences defaults) {
-    var layers = defaultLayers;
-    final saved = defaults.string(layersKey);
+    final enabled = defaults.boolean(enabledKey) ?? false;
+    final saved = defaults.string(recipesKey);
     if (saved != null) {
       try {
-        final list = jsonDecode(saved);
-        if (list is List) layers = [for (final item in list) ?CensorLayer.fromJson(item)];
+        if (fromJson(jsonDecode(saved), enabled: enabled) case final settings?) return settings;
       } on FormatException {
         // A damaged value reads as the defaults.
       }
     }
-    return CensorSettings(enabled: defaults.boolean(enabledKey) ?? false, layers: layers);
+    final legacy = defaults.string(legacyLayersKey);
+    if (legacy != null) {
+      try {
+        final list = jsonDecode(legacy);
+        if (list is List) return CensorSettings(enabled: enabled).adopt([for (final item in list) ?CensorLegacyLayer.fromJson(item)]);
+      } on FormatException {
+        // A damaged value reads as the defaults.
+      }
+    }
+    return CensorSettings(enabled: enabled);
   }
 
   void save(Preferences defaults) {
     defaults.set(enabledKey, enabled);
-    defaults.set(layersKey, jsonEncode([for (final layer in layers) layer.toJson()]));
+    final stored = toJson()..remove('enabled');
+    defaults.set(recipesKey, jsonEncode(stored));
   }
 
-  /// The layers for these models, top first: saved ones in their order, then any model without one, at its default place
-  /// when it has one.
-  List<CensorLayer> layersFor(List<String> modelIDs) {
-    final result = [
-      for (final layer in layers)
-        if (modelIDs.contains(layer.modelID)) layer,
-    ];
-    final order = [for (final layer in defaultLayers) layer.modelID];
-    int rank(String id) => order.contains(id) ? order.indexOf(id) : order.length;
-    for (final id in modelIDs) {
-      if (result.any((layer) => layer.modelID == id)) continue;
-      final layer = defaultLayers.where((layer) => layer.modelID == id).firstOrNull ?? CensorLayer(modelID: id);
-      final index = result.indexWhere((other) => rank(other.modelID) > rank(id));
-      result.insert(index < 0 ? result.length : index, layer);
+  /// The old per-model layers as blocks: the standard preset when they were never changed, Advanced otherwise.
+  CensorSettings adopt(List<CensorLegacyLayer> legacy) {
+    const kinds = {'deepghs-eye-v1-n': 'eyes', 'booru-yolo-aa22': 'body', 'deepghs-censor-v1-n': 'exposed', 'foot-anime-v3': 'feet'};
+    final standard = CensorPreset.standard;
+    final layers = <CensorLayer>[];
+    for (final old in legacy) {
+      final classes = CensorPart.publishedClasses[old.modelID];
+      if (classes == null) continue;
+      final kind = kinds[old.modelID];
+      final base = standard.layers.where((layer) => layer.kind == kind).firstOrNull?.copy() ?? CensorLayer.make(blocks: const []);
+      final off = old.disabledParts ?? const <String>{};
+      layers.add(
+        base.copyWith(
+          kind: kind,
+          blocks: [
+            for (final part in CensorPart.partsFor(classes.toSet()))
+              if (!off.contains(part.id)) part.id,
+          ],
+          enabled: old.enabled ?? true,
+          mode: old.mode ?? CensorMode.cover,
+          effect: old.effect ?? base.effect,
+          shape: old.shape ?? base.shape,
+          strength: _clamp(old.strength ?? base.strength, strengthRange),
+          margin: _clamp(old.margin ?? base.margin, marginRange),
+          text: (old.text ?? '').characters.take(maximumText).toString(),
+          textSize: _clamp(old.textSize ?? base.textSize, textSizeRange),
+        ),
+      );
     }
-    return result;
-  }
-
-  CensorLayer layer(String modelID) =>
-      layers.where((layer) => layer.modelID == modelID).firstOrNull ??
-      defaultLayers.where((layer) => layer.modelID == modelID).firstOrNull ??
-      CensorLayer(modelID: modelID);
-
-  CensorSettings update(CensorLayer layer) {
-    final index = layers.indexWhere((other) => other.modelID == layer.modelID);
-    final next = [...layers];
-    if (index < 0) {
-      next.add(layer);
-    } else {
-      next[index] = layer;
+    // Models a person never had a layer for keep the standard one, in its place.
+    int rank(String? kind) {
+      final index = standard.layers.indexWhere((layer) => layer.kind == kind);
+      return index < 0 ? 1 << 30 : index;
     }
-    return copyWith(layers: next);
-  }
 
-  /// Changes whenever the covered picture would change, so cached results are not reused across it.
-  String get signature => [for (final layer in layers) layer.signature].join('|');
+    for (final (place, layer) in standard.layers.indexed) {
+      if (layers.any((other) => other.kind == layer.kind)) continue;
+      final index = layers.indexWhere((other) => rank(other.kind) > place);
+      layers.insert(index < 0 ? layers.length : index, layer.copy());
+    }
+    final adopted = CensorRecipe(layers);
+    if (adopted.signature == standard.signature) return copyWith(selection: CensorPreset.standardID);
+    return copyWith(custom: adopted, selection: CensorPreset.customID);
+  }
 
   @override
-  bool operator ==(Object other) => other is CensorSettings && other.enabled == enabled && listEquals(other.layers, layers);
+  bool operator ==(Object other) =>
+      other is CensorSettings && other.enabled == enabled && other.selection == selection && mapEquals(other.edits, edits) && other.custom == custom;
 
   @override
-  int get hashCode => Object.hash(enabled, Object.hashAll(layers));
+  int get hashCode => Object.hash(enabled, selection, Object.hashAllUnordered(edits.entries.map((entry) => Object.hash(entry.key, entry.value))), custom);
 }
 
-/// The censor settings everyone on this device reads and changes: Settings, the chatbots' censor tool, and the app root that
+/// The censor settings everyone on this device reads and changes: Settings, the chatbots' censor tools, and the app root that
 /// closes Comics and Video Mode while censor is on. Saved on every change.
 class CensorState extends ChangeNotifier {
   CensorState(this._defaults) : _settings = CensorSettings.load(_defaults);

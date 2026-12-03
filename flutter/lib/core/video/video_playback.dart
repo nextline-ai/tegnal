@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart' as vp;
 
+import '../censor/censor_settings.dart';
 import '../content/manga_urls.dart' show ContentPreferences;
 import '../support/privacy_settings.dart';
 import 'video_sources.dart';
@@ -161,6 +162,22 @@ class VideoPlayback extends ChangeNotifier {
       }
       return null;
     });
+    CensorState.shared?.addListener(_censorChanged);
+  }
+
+  // MARK: Censor
+
+  /// Censor is on: no frame of the video is drawn anywhere (the surface shows a strong blur of its picture instead),
+  /// stills are blurred and the picture never floats; the sound, the controls and Up Next work as usual.
+  bool get soundOnly => CensorState.shared?.enabled ?? false;
+  bool _wasSoundOnly = CensorState.shared?.enabled ?? false;
+
+  /// Applies Censor whenever it is turned on or off.
+  void _censorChanged() {
+    if (soundOnly == _wasSoundOnly) return;
+    _wasSoundOnly = soundOnly;
+    _armPictureInPicture();
+    notifyListeners();
   }
 
   static VideoPlayback? _shared;
@@ -690,7 +707,8 @@ class VideoPlayback extends ChangeNotifier {
   static bool? _pipSupported;
 
   /// Off unless turned on in Settings: the menu item and leaving the app both follow the switch.
-  bool get canPictureInPicture => VideoPreferences.pictureInPicture && (_pipSupported ?? false);
+  /// With Censor on it never floats: the floating window would show the frames the player hides.
+  bool get canPictureInPicture => VideoPreferences.pictureInPicture && !soundOnly && (_pipSupported ?? false);
 
   static Future<void> checkPictureInPicture() async {
     try {
@@ -716,6 +734,7 @@ class VideoPlayback extends ChangeNotifier {
 
   void togglePictureInPicture() {
     _armPictureInPicture();
+    if (!canPictureInPicture) return;
     unawaited(_channel.invokeMethod<bool>('enterPictureInPicture').catchError((Object _) => false));
   }
 

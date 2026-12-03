@@ -3,6 +3,7 @@ import '../settings/settings_rows.dart';
 import '../booru/censor_settings_view.dart';
 import '../../core/censor/censor_settings.dart';
 import '../../core/censor/censor_models.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -72,6 +73,9 @@ class ChatToolView extends StatelessWidget {
         return ChatVideosStrip(videos: videos, chat: chat, booru: booru, tint: tint);
       case 'censor':
         if (ChatCensor.parse(tool.input) == null) return const SizedBox.shrink();
+        return ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint);
+      case 'censor_preset':
+        if (ChatCensorPreset.parse(tool.input) == null) return const SizedBox.shrink();
         return ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint);
       case 'choices':
         final choices = ChatChoices.parse(tool.input);
@@ -1472,10 +1476,9 @@ class _ChatImagesStripState extends State<ChatImagesStrip> {
   }
 }
 
-
 // MARK: - censor (§13)
 
-/// What a `censor` tool changed (`ChatCensorCard`): Image Mode's censor as it is now, layer by layer, with Undo and the Censor
+/// What a censor tool changed (`ChatCensorCard`): Image Mode's censor as it is now, its preset and layers, with Undo and the Censor
 /// settings. When it was asked to turn on before any model was downloaded, the card offers the download and turns it on after.
 class ChatCensorCard extends StatelessWidget {
   const ChatCensorCard({super.key, required this.chat, required this.thread, required this.messageID, required this.tool, required this.tint});
@@ -1494,7 +1497,7 @@ class ChatCensorCard extends StatelessWidget {
       builder: (context, _) {
         final record = tool.censor;
         final settings = state.settings;
-        final layers = settings.layersFor(store.models.isEmpty ? [for (final layer in CensorSettings.defaultLayers) layer.modelID] : [for (final listing in store.models) listing.id]);
+        final layers = settings.layers;
         final label = TegnalColors.label.resolveFrom(context), secondary = TegnalColors.secondaryLabel.resolveFrom(context);
         final on = settings.enabled;
         final green = SystemColors.green.resolveFrom(context);
@@ -1511,16 +1514,30 @@ class ChatCensorCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      L10n.text(record?.undone == true ? 'chat.censor.undone' : record == null ? 'chat.censor.title' : 'chat.censor.changed'),
+                      L10n.text(
+                        record?.undone == true
+                            ? 'chat.censor.undone'
+                            : record == null
+                            ? 'chat.censor.title'
+                            : 'chat.censor.changed',
+                      ),
                       style: TegnalType.style(15, weight: FontWeight.w600, color: label),
                     ),
                   ),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: ShapeDecoration(color: (on ? green : secondary).withValues(alpha: 0.18), shape: const StadiumBorder()),
-                    child: Text(L10n.text(on ? 'settings.value.on' : 'settings.value.off'), style: TegnalType.style(13, weight: FontWeight.w600, color: on ? green : secondary)),
+                    child: Text(
+                      L10n.text(on ? 'settings.value.on' : 'settings.value.off'),
+                      style: TegnalType.style(13, weight: FontWeight.w600, color: on ? green : secondary),
+                    ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                CensorStyle.selectionTitle(settings.selection) + (settings.isEdited(settings.selection) ? ' · ${L10n.text('censor.edited')}' : ''),
+                style: TegnalType.style(13, weight: FontWeight.w600, color: secondary),
               ),
               const SizedBox(height: 10),
               for (final layer in layers)
@@ -1528,18 +1545,18 @@ class ChatCensorCard extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Row(
                     children: [
-                      SettingsIconTile(icon: CensorLayerStyle.symbol(layer.modelID), tint: CensorLayerStyle.tint(layer.modelID).resolveFrom(context), size: 24),
+                      SettingsIconTile(icon: CensorStyle.effectSymbol(layer.effect), tint: CensorStyle.effectTint(layer.effect).resolveFrom(context), size: 24),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              CensorLayerStyle.title(layer.modelID, store.models.where((listing) => listing.id == layer.modelID).firstOrNull),
+                              layer.displayTitle,
                               style: TegnalType.style(13, weight: FontWeight.w600, color: label),
                             ),
                             Text(
-                              CensorLayerStyle.summary(layer, store.models.where((listing) => listing.id == layer.modelID).firstOrNull?.classes ?? const []),
+                              CensorStyle.summary(layer),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TegnalType.style(12, color: secondary),
@@ -1560,17 +1577,27 @@ class ChatCensorCard extends StatelessWidget {
                     color: tint,
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     onPressed: store.isBusy ? null : () => store.download(const [], thenEnable: true),
-                    child: Text(L10n.text('chat.censor.download'), style: TegnalType.style(15, weight: FontWeight.w600, color: const Color(0xFFFFFFFF))),
+                    child: Text(
+                      L10n.text('chat.censor.download'),
+                      style: TegnalType.style(15, weight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
+                    ),
                   ),
                 ),
-                if (store.progressText((id) => CensorLayerStyle.title(id, null)) case final progress?)
-                  Padding(padding: const EdgeInsets.only(top: 4), child: Text(progress, style: TegnalType.style(12, color: secondary))),
-                if (store.failure case final failure?) Padding(padding: const EdgeInsets.only(top: 4), child: Text(failure, style: TegnalType.style(12, color: secondary))),
+                if (store.progressText((id) => store.models.where((listing) => listing.id == id).firstOrNull?.title ?? id) case final progress?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(progress, style: TegnalType.style(12, color: secondary)),
+                  ),
+                if (store.failure case final failure?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(failure, style: TegnalType.style(12, color: secondary)),
+                  ),
                 const SizedBox(height: 8),
               ],
               Row(
                 children: [
-                  if (record != null && !record.undone) ...[
+                  if (record != null && !record.undone && record.before != null) ...[
                     _CardButton(
                       key: const Key('chat.censor.undo'),
                       title: L10n.text('chat.censor.undo'),
@@ -1616,7 +1643,10 @@ class _CardButton extends StatelessWidget {
       children: [
         Icon(icon, size: 14, color: tint),
         const SizedBox(width: 5),
-        Text(title, style: TegnalType.style(13, weight: FontWeight.w600, color: tint)),
+        Text(
+          title,
+          style: TegnalType.style(13, weight: FontWeight.w600, color: tint),
+        ),
       ],
     ),
   );

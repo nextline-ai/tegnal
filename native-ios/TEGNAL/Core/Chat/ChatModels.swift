@@ -389,6 +389,10 @@ enum ChatUserName {
 /// The capabilities this app has code for (§4, §11). A bot that needs any other asks for an update.
 enum ChatCapability: String, CaseIterable, Sendable {
     case exercise, images, videos, choices, censor
+    /// §13.2: the simpler censor tool, by preset.
+    case censorPreset = "censor_preset"
+    /// Either censor tool.
+    var changesCensor: Bool { self == .censor || self == .censorPreset }
     static let known = Set(allCases.map(\.rawValue))
 }
 
@@ -397,7 +401,7 @@ enum ChatCapability: String, CaseIterable, Sendable {
 /// what an older app sends.
 enum ChatSupports {
     static let videos = "videos"
-    /// §13: this app can change Image Mode's censor (every iOS build since the tool).
+    /// §13: this app can change the censor (every iOS build since the tool).
     static let censor = "censor"
     static func current(safeMode: Bool, videoSites: Int) -> [String] { (videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : []) + [censor] }
     static func videoUsable(safeMode: Bool, videoSites: Int) -> Bool { !safeMode && videoSites > 0 }
@@ -536,6 +540,8 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
     var supports: [String]?
     /// §12: the summary of the messages before these, or nil (left out of the body).
     var summary: Summary?
+    /// §13.3: one line saying how the censor is set now, for a bot with a censor tool; nil (left out) otherwise.
+    var censorState: String?
     var messages: [Message]
 
     struct Summary: Encodable, Equatable, Sendable { var text: String }
@@ -543,13 +549,15 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
     static let maximumBytes = 64 * 1024
     static let maximumUserText = 2000
     static let maximumResultText = 600
+    static let maximumCensorState = 300
 
     /// The stored history as the server takes it. Oldest messages are dropped until the body fits, always starting on a
     /// user message with text (the server does the same with its own window); the start's opening message (§7.2) stays
     /// in front while nothing after it had to be dropped. Assistant text has `{{user}}` filled in. Nil when nothing can
     /// be sent.
     static func make(bot: String, locale: String, start: String? = nil, user: String? = nil, model: String? = nil, effort: String? = nil,
-                     supports: [String] = [], summary: String? = nil, history: [ChatMessage]) -> ChatWireRequest? {
+                     supports: [String] = [], summary: String? = nil, censorState: String? = nil, history: [ChatMessage]) -> ChatWireRequest? {
+        let censorState = censorState.map { String($0.prefix(maximumCensorState)) }
         let supports = supports.isEmpty ? nil : supports
         let user = userName(user)
         let summary = summary.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : Summary(text: String($0.prefix(ChatSummary.maximumText))) }
@@ -564,11 +572,11 @@ struct ChatWireRequest: Encodable, Equatable, Sendable {
             guard first < all.count else { break }
             var messages = Array(all[first...])
             if first == 1, let opening {
-                let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, summary: summary, messages: [opening] + messages)
+                let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, summary: summary, censorState: censorState, messages: [opening] + messages)
                 if fits(request) { return request }
             }
             messages[0].results = nil
-            let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, summary: summary, messages: messages)
+            let request = ChatWireRequest(bot: bot, locale: locale, start: start, user: user, model: model, effort: effort, supports: supports, summary: summary, censorState: censorState, messages: messages)
             if fits(request) { return request }
             first += 1
         }

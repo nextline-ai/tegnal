@@ -155,6 +155,8 @@ struct VideoRootView: View {
             leftIfNeeded()
         }
         .onChange(of: env.adultModesClosed) { _, closed in if closed { playback.close() } }
+        // Censor on: a clip already playing in a list stops; none starts while it stays on.
+        .onChange(of: env.censorEnabled) { _, on in if on { VideoPreviewer.shared.stop() } }
         .onChange(of: playback.stage) { _, _ in syncPreviews() }
     }
 
@@ -180,11 +182,9 @@ struct VideoRootView: View {
     @ViewBuilder private func tab<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         if env.adultModesClosed {
             ContentUnavailableView {
-                Label(L10n.text(env.booruSafeMode ? "Hidden in Safe Mode" : "Hidden While Censor Is On"), systemImage: "eye.slash")
+                Label(L10n.text("Hidden in Safe Mode"), systemImage: "eye.slash")
             } description: {
-                Text(L10n.text(env.booruSafeMode
-                    ? "Safe Mode shows only all-ages images. Video Mode comes back when you turn it off in Settings."
-                    : "Censor covers only Image Mode's images, so Video Mode is closed while it is on. It comes back when you turn Censor off in Image Mode's Settings."))
+                Text(L10n.text("Safe Mode shows only all-ages images. Video Mode comes back when you turn it off in Settings."))
             }
             .appRootHeader(title)
             .accessibilityIdentifier("video.safeMode.hidden")

@@ -7,10 +7,12 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart' as vp;
 
+import '../../core/censor/censor_settings.dart';
 import '../../core/support/l10n.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
 import '../../core/video/video_store.dart';
+import '../booru/censor_settings_view.dart';
 import '../content/gallery_detail_view.dart' show ArtworkTagPill, artworkTagMenu;
 import '../content/gallery_preview_models.dart' show ArtworkTagFold, galleryLabelInset;
 import '../content/reading_queue_views.dart' show ReadingQueuePlayButton, readingQueueBarHeight;
@@ -38,8 +40,10 @@ class VideoSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final playback = VideoPlayback.shared;
     return ListenableBuilder(
-      listenable: playback,
+      listenable: Listenable.merge([playback, ?CensorState.shared]),
       builder: (context, _) {
+        // With Censor on the video's texture is never attached, so no frame is drawn while its sound plays on.
+        if (playback.soundOnly) return VideoSoundOnlyCover(item: playback.item);
         final controller = playback.controller;
         return ColoredBox(
           color: const Color(0xFF000000),
@@ -63,6 +67,73 @@ class VideoSurface extends StatelessWidget {
                 ),
         );
       },
+    );
+  }
+}
+
+/// What the video surface shows with Censor on: the strongly blurred picture and "Sound only".
+class VideoSoundOnlyCover extends StatelessWidget {
+  const VideoSoundOnlyCover({super.key, required this.item});
+  final VideoItem? item;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = this.item;
+    return Semantics(
+      label: L10n.text('censor.video.soundOnly'),
+      container: true,
+      child: ColoredBox(
+        color: const Color(0xFF000000),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Stack(
+            fit: StackFit.expand,
+            children: [
+              if (item != null)
+                ExcludeSemantics(
+                  child: VideoThumbnail(key: ValueKey(item.id), item: item),
+                ),
+              // The small player is too short for words; its blur says enough.
+              if (constraints.maxHeight >= 160)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  top: constraints.maxHeight / 2 + 44,
+                  child: Center(
+                    child: ExcludeSemantics(
+                      // An ultra-thin dark material, as iOS's badge.
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: BackdropFilter(
+                          filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                          child: ColoredBox(
+                            color: const Color(0x59000000),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(CupertinoIcons.speaker_2_fill, size: 13, color: _white),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      L10n.text('censor.video.soundOnly'),
+                                      textAlign: TextAlign.center,
+                                      style: TegnalType.style(13, color: _white),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1530,7 +1601,8 @@ class VideoStillImage extends StatelessWidget {
   final VideoStill still;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(painter: _StillPainter(still), size: Size.infinite);
+  // With Censor on, only a strong blur of the still.
+  Widget build(BuildContext context) => CensorVeiled(CustomPaint(painter: _StillPainter(still), size: Size.infinite), sigma: 16);
 }
 
 class _StillPainter extends CustomPainter {

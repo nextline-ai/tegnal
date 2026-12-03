@@ -163,7 +163,7 @@ enum ChatExerciseText {
 
 // MARK: - censor (§13)
 
-/// `censor` (§13): changes Image Mode's censor on this device. Every field is always there; `same` (and, for the lists, an empty
+/// `censor` (§13): changes the censor on this device. Every field is always there; `same` (and, for the lists, an empty
 /// list) leaves a setting as it is, so a small model only names what changes. The layer fields act on `layer`.
 struct ChatCensor: Codable, Equatable, Sendable {
     var censor: String
@@ -216,34 +216,42 @@ struct ChatCensor: Codable, Equatable, Sendable {
         self = value
     }
 
-    /// The published layer each tool word names.
-    static func modelID(_ layer: String) -> String? {
-        switch layer {
-        case "eyes": "deepghs-eye-v1-n"
-        case "body": "booru-yolo-aa22"
-        case "exposed": "deepghs-censor-v1-n"
-        case "feet": "foot-anime-v3"
-        default: nil
-        }
-    }
-    static func layerName(_ modelID: String) -> String {
-        switch modelID {
-        case "deepghs-eye-v1-n": "eyes"
-        case "booru-yolo-aa22": "body"
-        case "deepghs-censor-v1-n", "deepghs-censor-v1-s": "exposed"
-        case "foot-anime-v3": "feet"
-        default: modelID
-        }
+    /// The tool word for a layer: its kind, or its blocks in the tool's part words.
+    static func layerName(_ layer: CensorLayer) -> String {
+        if let kind = layer.kind { return kind }
+        let names = layer.blocks.compactMap { id in parts.first { $0.ids.contains(id) }?.name }
+        var seen = Set<String>()
+        let unique = names.filter { seen.insert($0).inserted }
+        return unique.isEmpty ? "layer" : unique.joined(separator: "+")
     }
 
-    /// These settings with the change made. `canEnable`: a model is downloaded (without one, Censor stays off).
+    /// The recipe the chosen preset or Advanced started from, for `reset`: a preset's own layers, the standard ones for Advanced.
+    static func original(_ settings: CensorSettings) -> CensorRecipe {
+        CensorPreset.named(settings.selection)?.recipe ?? CensorPreset.named(CensorPreset.standardID)!.recipe
+    }
+    static let standard = CensorPreset.named(CensorPreset.standardID)!.recipe
+
+    /// These settings with the change made to the recipe in use. `canEnable`: a model is downloaded (without one, Censor stays off).
     func applied(to start: CensorSettings, canEnable: Bool) -> CensorSettings {
         var settings = start
-        if reset { settings.layers = CensorSettings.defaultLayers }
+        var layers = settings.layers
+        let original = Self.original(settings)
+        if reset {
+            if layer == "all" { layers = original.layers }
+            else if let fresh = (original.layers + Self.standard.layers).first(where: { $0.kind == layer }) {
+                if let index = layers.firstIndex(where: { $0.kind == layer }) { layers[index] = fresh } else { layers.append(fresh) }
+            }
+        }
         if censor == "on" { settings.enabled = canEnable } else if censor == "off" { settings.enabled = false }
-        let targets = layer == "all" ? settings.layers.map(\.modelID) : Self.modelID(layer).map { [$0] } ?? []
-        for id in targets {
-            var one = settings.layer(id)
+        let changesLayer = layerOn == "on" || [mode, effect, area, strength, margin, words].contains { $0 != "same" }
+        // A layer the recipe lacks comes from the standard preset when asked to change it.
+        if layer != "all", changesLayer, !layers.contains(where: { $0.kind == layer }), let fresh = Self.standard.layers.first(where: { $0.kind == layer }) {
+            let rank = Self.standard.layers.firstIndex { $0.kind == layer } ?? 0
+            let index = layers.firstIndex { other in (Self.standard.layers.firstIndex { $0.kind == other.kind } ?? .max) > rank } ?? layers.count
+            layers.insert(fresh.copy(), at: index)
+        }
+        for index in layers.indices where layer == "all" || layers[index].kind == layer {
+            var one = layers[index]
             if layerOn != "same" { one.enabled = layerOn == "on" }
             if mode != "same", let value = CensorMode(rawValue: mode) { one.mode = value }
             if effect != "same", let value = CensorEffect(rawValue: effect) { one.effect = value }
@@ -258,82 +266,149 @@ struct ChatCensor: Codable, Equatable, Sendable {
             if margin == "smaller" { one.margin = max(CensorSettings.marginRange.lowerBound, one.margin - 0.02) }
             if words != "same" { one.text = String(words.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(Self.maximumWords)) }
             if one.mode == .keep && one.shape == .whole { one.shape = .box }
-            settings.update(one)
+            layers[index] = one
         }
-        let on = Set(partsOn.flatMap { name in Self.parts.first { $0.name == name }?.ids ?? [] })
+        let on = partsOn.flatMap { name in Self.parts.first { $0.name == name }?.ids ?? [] }
         let off = Set(partsOff.flatMap { name in Self.parts.first { $0.name == name }?.ids ?? [] }).subtracting(on)
-        if !on.isEmpty || !off.isEmpty {
-            for id in settings.layers.map(\.modelID) {
-                var one = settings.layer(id)
-                one.disabledParts.subtract(on)
-                one.disabledParts.formUnion(off)
-                settings.update(one)
+        // Off: no layer covers the part. On: back in the layer that has it in the standard preset (its kind), or the first covering layer.
+        for index in layers.indices { layers[index].blocks.removeAll { off.contains($0) } }
+        for id in on where !layers.contains(where: { $0.enabled && $0.blocks.contains(id) }) {
+            let kind = Self.standard.layers.first { $0.blocks.contains(id) }?.kind
+            if let index = layers.firstIndex(where: { $0.kind == kind && kind != nil }) ?? layers.firstIndex(where: { $0.enabled && $0.mode == .cover }) {
+                layers[index].blocks.append(id); layers[index].enabled = true
+            } else if var fresh = Self.standard.layers.first(where: { $0.kind == kind })?.copy() {
+                fresh.blocks = [id]; layers.append(fresh)
             }
         }
-        if move != "same", layer != "all", let id = Self.modelID(layer), let index = settings.layers.firstIndex(where: { $0.modelID == id }) {
-            let moving = settings.layers.remove(at: index)
-            if move == "top" { settings.layers.insert(moving, at: 0) } else { settings.layers.append(moving) }
+        if move != "same", layer != "all", let index = layers.firstIndex(where: { $0.kind == layer }) {
+            let moving = layers.remove(at: index)
+            if move == "top" { layers.insert(moving, at: 0) } else { layers.append(moving) }
         }
+        settings.layers = layers
         return settings
     }
 
-    /// The settings as the model reads them back in the tool's result: on or off, then each layer, top first.
-    static func describe(_ settings: CensorSettings, layers modelIDs: [String], missingModels: Bool) -> String {
-        var text = "Censor \(settings.enabled ? "on" : "off")."
+    /// The settings as the model reads them back in the tool's result: on or off, the preset, then each layer, top first.
+    static func describe(_ settings: CensorSettings, missingModels: Bool) -> String {
+        var text = "Censor \(settings.enabled ? "on" : "off"). Preset \(settings.selection)\(settings.isEdited(settings.selection) ? " (changed)" : "")."
         if missingModels { text += " Models not downloaded, so it cannot be on yet; the card offers the download." }
-        let layers = settings.layers(for: modelIDs.isEmpty ? CensorSettings.defaultLayers.map(\.modelID) : modelIDs)
+        let layers = settings.layers
         text += " Layers, top first: " + layers.map { one in
-            var parts = ["\(layerName(one.modelID)) \(one.enabled ? "on" : "off")", one.mode.rawValue, one.effect.rawValue]
+            var parts = ["\(layerName(one)) \(one.enabled ? "on" : "off")", one.mode.rawValue, one.effect.rawValue]
             if one.effect != .band { parts.append(one.effectiveShape.rawValue) }
             if one.effect.hasStrength { parts.append("strength \(Int((one.strength * 100).rounded()))%") }
             parts.append("margin \(Int((one.margin * 100).rounded()))%")
             if !one.overlayText.isEmpty { parts.append("words \"\(one.overlayText)\"") }
             return parts.joined(separator: ", ")
         }.joined(separator: "; ") + "."
-        let off = Self.parts.filter { part in part.ids.allSatisfy { id in layers.allSatisfy { $0.disabledParts.contains(id) } } }.map(\.name)
-        if !off.isEmpty { text += " Parts off: " + off.joined(separator: ", ") + "." }
+        let used = Set(layers.filter(\.enabled).flatMap(\.blocks))
+        let off = Self.parts.filter { part in part.ids.allSatisfy { !used.contains($0) } }.map(\.name)
+        if !off.isEmpty { text += " Parts in no layer: " + off.joined(separator: ", ") + "." }
         return text
     }
 }
 
-/// What a `censor` tool did on this device, kept with the tool so its card can show it and undo it.
+/// `censor_preset` (§13.2): picks one of the presets and changes it broadly. Every field is always there; `same` leaves a setting
+/// as it is. Effect, strength and words act on every layer of the preset in use.
+struct ChatCensorPreset: Codable, Equatable, Sendable {
+    var preset: String
+    var effect: String
+    var strength: String
+    var words: String
+
+    static let presets = CensorPreset.all.map(\.id) + [CensorPreset.customID, "off", "same"]
+    static let effects = ["mosaic", "blur", "black", "same"]
+    static let strengths = ["lower", "higher", "same"]
+
+    init?(_ input: ChatJSON) {
+        guard let value = input.decoded(ChatCensorPreset.self), Self.presets.contains(value.preset), Self.effects.contains(value.effect),
+              Self.strengths.contains(value.strength), value.words.count <= 200 else { return nil }
+        self = value
+    }
+
+    func applied(to start: CensorSettings, canEnable: Bool) -> CensorSettings {
+        var settings = start
+        switch preset {
+        case "off": settings.enabled = false
+        case "same": break
+        default: settings.selection = preset; settings.enabled = canEnable
+        }
+        var layers = settings.layers
+        for index in layers.indices {
+            if effect != "same", layers[index].effect != .band, let value = CensorEffect(rawValue: effect) { layers[index].effect = value }
+            if strength == "higher" { layers[index].strength = min(CensorSettings.strengthRange.upperBound, layers[index].strength * 1.5) }
+            if strength == "lower" { layers[index].strength = max(CensorSettings.strengthRange.lowerBound, layers[index].strength / 1.5) }
+            if words != "same" { layers[index].text = String(words.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(CensorSettings.maximumText)) }
+        }
+        settings.layers = layers
+        return settings
+    }
+
+    /// One line saying how the censor is set now, sent with every request to a bot with a censor tool and returned by this tool.
+    static func state(_ settings: CensorSettings, missingModels: Bool) -> String {
+        var text = "Image censor \(settings.enabled ? "on" : "off"), preset \(settings.selection)\(settings.isEdited(settings.selection) ? " (changed)" : "")"
+        let used = settings.layers.filter { $0.enabled && !$0.blocks.isEmpty }
+        var effects: [String] = []
+        for layer in used where !effects.contains(layer.effect.rawValue) { effects.append(layer.effect.rawValue) }
+        if !effects.isEmpty { text += ", effects " + effects.joined(separator: "/") }
+        let words = Set(used.map(\.overlayText).filter { !$0.isEmpty })
+        if let first = words.sorted().first { text += ", words \"\(first)\"" }
+        text += "."
+        if missingModels { text += " Models not downloaded, so it cannot be on yet; the card offers the download." }
+        return text
+    }
+}
+
+/// What a censor tool did on this device, kept with the tool so its card can show it and undo it.
 struct ChatCensorRecord: Codable, Equatable, Sendable {
-    /// The settings before the change.
-    var enabled: Bool
-    var layers: [CensorLayer]
+    /// The settings before the change; nil in records an older build kept, which have no Undo.
+    var before: CensorSettings?
     /// Censor was asked to turn on but no model is downloaded: the card offers the download.
     var needsModels: Bool
     /// The person undid the change from the card.
     var undone = false
 
-    var settings: CensorSettings {
-        var settings = CensorSettings()
-        settings.enabled = enabled; settings.layers = layers
-        return settings
+    init(before: CensorSettings?, needsModels: Bool, undone: Bool = false) {
+        self.before = before; self.needsModels = needsModels; self.undone = undone
+    }
+    enum CodingKeys: String, CodingKey { case before, needsModels, undone }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        before = try? values.decode(CensorSettings.self, forKey: .before)
+        needsModels = (try? values.decode(Bool.self, forKey: .needsModels)) ?? false
+        undone = (try? values.decode(Bool.self, forKey: .undone)) ?? false
     }
 }
 
-/// Applies a `censor` tool to this device's settings (`CensorState`).
+/// Applies either censor tool to this device's settings (`CensorState`).
 @MainActor
 enum ChatCensorTool {
     /// The tool's result for the model and the record for its card; nil when the input does not read (the server checks it).
-    static func apply(_ input: ChatJSON, state: CensorState = .shared, models: CensorModelStore = .shared) -> (result: String, record: ChatCensorRecord)? {
-        guard let change = ChatCensor(input) else { return nil }
+    static func apply(_ tool: String, _ input: ChatJSON, state: CensorState = .shared, models: CensorModelStore = .shared) -> (result: String, record: ChatCensorRecord)? {
         let before = state.settings
         let canEnable = !models.installed.isEmpty
-        state.settings = change.applied(to: before, canEnable: canEnable)
-        let needsModels = change.censor == "on" && !canEnable
-        let record = ChatCensorRecord(enabled: before.enabled, layers: before.layers, needsModels: needsModels)
-        return (describe(state: state, models: models, missing: needsModels), record)
+        let after: CensorSettings, asksOn: Bool, preset: Bool
+        if tool == ChatCapability.censorPreset.rawValue {
+            guard let change = ChatCensorPreset(input) else { return nil }
+            after = change.applied(to: before, canEnable: canEnable); asksOn = !["off", "same"].contains(change.preset); preset = true
+        } else {
+            guard let change = ChatCensor(input) else { return nil }
+            after = change.applied(to: before, canEnable: canEnable); asksOn = change.censor == "on"; preset = false
+        }
+        state.settings = after
+        let needsModels = asksOn && !canEnable
+        let result = preset ? ChatCensorPreset.state(after, missingModels: needsModels) : ChatCensor.describe(after, missingModels: needsModels)
+        return (result, ChatCensorRecord(before: before, needsModels: needsModels))
     }
 
-    static func describe(state: CensorState = .shared, models: CensorModelStore = .shared, missing: Bool) -> String {
-        ChatCensor.describe(state.settings, layers: models.models.map(\.id), missingModels: missing)
+    /// The line sent with requests (§13.3).
+    static func state(_ state: CensorState = .shared, models: CensorModelStore = .shared) -> String {
+        ChatCensorPreset.state(state.settings, missingModels: false)
     }
 
     /// The card's Undo: the settings before, and a result that tells the model so.
-    static func undo(_ record: ChatCensorRecord, state: CensorState = .shared, models: CensorModelStore = .shared) -> String {
-        state.settings = record.settings
-        return "The person undid this change. " + describe(state: state, models: models, missing: false)
+    static func undo(_ record: ChatCensorRecord, state: CensorState = .shared) -> String {
+        if let before = record.before { state.settings = before }
+        return "The person undid this change. " + ChatCensorPreset.state(state.settings, missingModels: false)
     }
 }

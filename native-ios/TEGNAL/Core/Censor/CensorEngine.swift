@@ -24,7 +24,7 @@ private final class CensorResultCache: @unchecked Sendable {
     func clear() { results.removeAllObjects(); previews.removeAllObjects() }
 }
 
-/// Checks Image Mode's originals with the installed model and covers what it finds.
+/// Checks pictures from every mode with the installed models and covers what the recipe asks for.
 /// One image is checked at a time, which bounds memory on large originals.
 actor CensorEngine {
     static let shared = CensorEngine()
@@ -42,34 +42,48 @@ actor CensorEngine {
     }
 
     nonisolated func key(url: URL, server: BooruServer, settings: CensorSettings) -> String {
+        key("\(server.canonicalAddress):\(server.id):\(url.absoluteString)", settings: settings)
+    }
+
+    /// A cache key for one picture from any mode: the installed models, the recipe, and the picture's own name.
+    nonisolated func key(_ name: String, settings: CensorSettings) -> String {
         let installed = CensorModelFiles.installed()
         let model = installed.isEmpty ? "none" : installed.map { "\($0.id)-\($0.version)" }.joined(separator: "+")
-        return "\(model)|\(settings.signature)|\(server.canonicalAddress):\(server.id):\(url.absoluteString)"
+        return "\(model)|\(settings.signature)|\(name)"
     }
 
     /// A small covered copy of a finished image, for the viewer's held frame.
     nonisolated func preview(url: URL, server: BooruServer, settings: CensorSettings) -> CGImage? {
         cache.preview(key(url: url, server: server, settings: settings))
     }
+    nonisolated func preview(key: String) -> CGImage? { cache.preview(key) }
+    /// A finished result, without waiting.
+    nonisolated func cached(key: String) -> CensoredImage? { cache.result(key) }
 
     func censored(url: URL, server: BooruServer, settings: CensorSettings) async throws -> CensoredImage {
-        let key = key(url: url, server: server, settings: settings)
+        try await censored(key: key(url: url, server: server, settings: settings), settings: settings) {
+            try await BooruViewerImageCache.shared.data(url: url, server: server)
+        }
+    }
+
+    /// Any mode's picture, read by `data` once and covered; one flight per key.
+    func censored(key: String, settings: CensorSettings, data: @escaping @Sendable () async throws -> Data) async throws -> CensoredImage {
         if let done = cache.result(key) { return done }
         if let flight = flights[key] { return try await flight.value }
         let flight = Task<CensoredImage, Error> {
-            let data = try await BooruViewerImageCache.shared.data(url: url, server: server)
-            return try check(data, key: key, settings: settings)
+            let bytes = try await data()
+            return try check(bytes, key: key, settings: settings)
         }
         flights[key] = flight
         defer { if flights[key] == flight { flights[key] = nil } }
         return try await flight.value
     }
 
-    /// Everything every installed model finds in one image, by model id, nothing left out: for the Settings preview,
-    /// which applies each layer's parts itself as they change.
-    func previewFinds(_ image: CGImage) throws -> [String: [CensorDetection]] {
-        var finds: [String: [CensorDetection]] = [:]
-        for detector in try loadedDetectors() { finds[detector.listing.id] = try detector.detect(image) }
+    /// Everything every installed model finds in one image, nothing left out: for the Settings preview,
+    /// which applies each layer's blocks itself as they change.
+    func previewFinds(_ image: CGImage) throws -> [CensorDetection] {
+        var finds: [CensorDetection] = []
+        for detector in try loadedDetectors() { finds += try detector.detect(image) }
         return finds
     }
 
@@ -119,14 +133,26 @@ actor CensorEngine {
         return (CensoredImage(data: encoded.data, mime: encoded.mime, found: layers.reduce(0) { $0 + $1.finds.count }), shrink(covered, longSide: 1600))
     }
 
-    /// Each enabled layer with an installed model, top first, with what its model finds. Parts the layer switched
-    /// off are left out: not covered when covering, not kept when keeping.
+    /// Each enabled layer, top first, with what the installed models find of its blocks. Each model runs once, looking only
+    /// for the classes some layer uses; a model none of the blocks needs does not run.
     static func findLayers(_ image: CGImage, detectors: [CensorDetector], settings: CensorSettings) throws -> [(layer: CensorLayer, finds: [CensorDetection])] {
-        let byModel = Dictionary(detectors.map { ($0.listing.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return try settings.layers(for: detectors.map(\.listing.id)).compactMap { layer in
-            guard layer.enabled, let detector = byModel[layer.modelID] else { return nil }
-            do { return (layer, try detector.detect(image, excluding: layer.excludedClassNames)) }
+        let layers = settings.layers.filter { $0.enabled && !$0.blocks.isEmpty }
+        let needed = layers.reduce(into: Set<String>()) { $0.formUnion($1.classNames) }
+        var finds: [CensorDetection] = []
+        for detector in detectors {
+            let classes = Set(detector.listing.classes)
+            guard !classes.isDisjoint(with: needed) else { continue }
+            do { finds += try detector.detect(image, excluding: classes.subtracting(needed)) }
             catch { throw CensorError.modelFailed }
+        }
+        return assign(finds, to: layers)
+    }
+
+    /// Each layer with the finds of its own blocks.
+    static func assign(_ finds: [CensorDetection], to layers: [CensorLayer]) -> [(layer: CensorLayer, finds: [CensorDetection])] {
+        layers.filter { $0.enabled && !$0.blocks.isEmpty }.map { layer in
+            let classes = layer.classNames
+            return (layer, finds.filter { classes.contains($0.className) })
         }
     }
 

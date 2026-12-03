@@ -172,7 +172,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     followJobs(
       [
         for (final position in indexes)
-          (index: position, key: gallery.pages[position].hash, load: () => images.data(gallery.pages[position], galleryID: gallery.id)),
+          (index: position, key: gallery.pages[position].hash, load: () => images.displayedData(gallery.pages[position], galleryID: gallery.id)),
       ],
       language: gallery.language,
       rtl: rtl,
