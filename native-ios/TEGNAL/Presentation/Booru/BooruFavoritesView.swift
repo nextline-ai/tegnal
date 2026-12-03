@@ -183,6 +183,8 @@ struct BooruFolderContentsView: View {
     var recents = false
     /// Saved's search: every folder shown there, searched for this.
     var initialQuery = ""
+    /// One group of the folder, opened from its strip.
+    var groupPage: MediaGroupPage? = nil
     @Environment(AppEnvironment.self) private var env
     @Environment(BooruStore.self) private var store
     @State private var query = ""
@@ -196,15 +198,43 @@ struct BooruFolderContentsView: View {
     @State private var showJump = false
     @State private var pendingJump: String?
     @FocusState private var searchFocused: Bool
-    private var posts: [BooruPost] {
+    @State private var arrangement = MediaArrangement()
+    @State private var arrangementLoaded = false
+    @State private var openedGroup: MediaGroupPage?
+    @State private var arranged = MediaArrangedCache<BooruPost>()
+    /// A folder's own images can be ordered and grouped; recent images and Saved's search cannot.
+    private var showsArrangement: Bool { !recents && initialQuery.isEmpty && groupPage == nil }
+    private var layout: (items: [BooruPost], lines: [MediaLine<BooruPost>]) {
+        let base = savedPosts
+        if let groupPage { return arranged.value(base, arrangement: arrangement, page: groupPage) { $0.arrangementFacts } }
+        guard showsArrangement else { return (base, []) }
+        return arranged.value(base, arrangement: arrangement, page: nil) { $0.arrangementFacts }
+    }
+    private var posts: [BooruPost] { layout.items }
+    private var savedPosts: [BooruPost] {
         guard recents else { return store.visibleFavorites(folderID: folderID, query: query) }
         let servers = Set(store.servers.map(\.id))
         return env.recentImages.entries.map(\.post).filter { servers.contains($0.serverID) && BooruStore.matches($0, query: query) && store.isShownInSafeMode($0) }
     }
     var body: some View {
         ScrollViewReader { proxy in
+        let layout = layout
         SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(recents ? "Search tags" : "Search Favorites"), identifier: "booru.favoritesSearch", topID: "booru.favorites.top") {
-            HStack { Spacer(); GridColumnsButton() }.padding(.horizontal, 16).padding(.bottom, 8)
+            EmptyView()
+        } controls: {
+            HStack {
+                if showsArrangement {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        MediaArrangementMenus(library: .images, arrangement: arrangement) { next in
+                            arrangement = next
+                            MediaArrangement.store(next, .images, folder: folderID)
+                        }
+                    }
+                } else {
+                    Spacer()
+                }
+                GridColumnsButton()
+            }.padding(.horizontal, 16).padding(.bottom, 8)
         } content: {
                 Group {
                     if recents && env.recentImages.entries.isEmpty {
@@ -213,14 +243,22 @@ struct BooruFolderContentsView: View {
                         ContentUnavailableView.search(text: query).padding(.top, 48)
                     } else if posts.isEmpty {
                         ContentUnavailableView(L10n.text("No Favorites"), systemImage: "heart", description: Text(L10n.text("Hold an image to save it, or choose Save to Folder from its menu."))).padding(.top, 48)
-                    } else { BooruPostGrid(posts: posts, selection: selecting ? $selection : nil, feedback: { saveFeedback = $0 }) { viewerPosition = $0; selectedPost = $0 } }
+                    } else {
+                        BooruPostGrid(posts: layout.items, selection: selecting ? $selection : nil, feedback: { saveFeedback = $0 },
+                                      lines: layout.lines, openGroup: { openedGroup = $0 }) { viewerPosition = $0; selectedPost = $0 }
+                    }
                 }
+                Color.clear.frame(height: 1).id("booru.favorites.bottom")
         }
         .scrollDismissesKeyboard(.interactively)
         .refreshable { if !recents { await env.refreshImageSaved() } }
-        .onAppear { if !queryLoaded { queryLoaded = true; query = initialQuery } }
+        .onAppear {
+            if !queryLoaded { queryLoaded = true; query = initialQuery }
+            if !arrangementLoaded { arrangementLoaded = true; arrangement = MediaArrangement.stored(.images, folder: folderID) }
+        }
+        .navigationDestination(item: $openedGroup) { BooruFolderContentsView(source: source, folderID: folderID, groupPage: $0) }
         .workSaveFeedback($saveFeedback, identifier: "booru.saveStatus")
-        .navigationTitle(recents ? L10n.text("Recently Opened Images") : store.folders().first(where: { $0.id == folderID })?.displayName ?? L10n.text("All Favorites"))
+        .navigationTitle(recents ? L10n.text("Recently Opened Images") : groupPage?.title ?? store.folders().first(where: { $0.id == folderID })?.displayName ?? L10n.text("All Favorites"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) {
             // As comics' folders lay out their bar: Select, Quick Jump, then the site menu last.
@@ -243,7 +281,7 @@ struct BooruFolderContentsView: View {
                 } else {
                     Menu {
                         Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { proxy.scrollTo("booru.favorites.top", anchor: .top) }
-                        Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { if let last = posts.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                        Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { proxy.scrollTo("booru.favorites.bottom", anchor: .bottom) }
                         if !recents { Button(L10n.text("Browse by Saved Date"), systemImage: "calendar") { showJump = true } }
                     } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(posts.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
                     BooruServerMenu(compact: true)

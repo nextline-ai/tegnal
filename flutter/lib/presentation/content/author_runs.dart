@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../core/storage/folder_arrangement.dart' show FolderArrangement;
 import '../../core/support/l10n.dart';
 import '../design/tegnal_theme.dart';
 import '../works/artwork_grid.dart';
@@ -19,15 +20,22 @@ abstract final class AuthorRuns {
   static const allowedGap = 5;
 
   /// Runs among works whose artists are known; null is a work not loaded yet, which never joins
-  /// a run but counts as a work between two of one. A work by several artists can join a run for
-  /// any of them, and joins one run at most: the longer one wins, then the earlier.
+  /// a run but counts as a work between two of one. A loaded work that names no artist runs with
+  /// the others that name none. A work by several artists can join a run for any of them, and
+  /// joins one run at most: the longer one wins, then the earlier.
   static List<AuthorRun> runs(List<List<String>?> artists, {int columns = 2}) {
     final least = minimum(columns);
     final positions = <String, List<int>>{};
     final names = <String, String>{};
+    const unknownKey = FolderArrangement.unknownArtistKey;
     for (var index = 0; index < artists.length; index++) {
       final seen = <String>{};
-      for (final name in artists[index] ?? const <String>[]) {
+      final list = artists[index];
+      if (list != null && !list.any((name) => name.trim().isNotEmpty)) {
+        positions.putIfAbsent(unknownKey, () => []).add(index);
+        continue;
+      }
+      for (final name in list ?? const <String>[]) {
         final trimmed = name.trim();
         final key = trimmed.toLowerCase();
         if (key.isEmpty || !seen.add(key)) continue;
@@ -52,12 +60,35 @@ abstract final class AuthorRuns {
           if (!taken.contains(member)) member,
       ], least)) {
         taken.addAll(chain);
-        accepted.add(AuthorRun(names[key] ?? key, chain));
+        final unknown = key == unknownKey;
+        accepted.add(AuthorRun(unknown ? FolderArrangement.unknownArtistName : names[key] ?? key, chain, unknown: unknown));
       }
     }
     accepted.sort((first, second) => first.members.first.compareTo(second.members.first));
     return accepted;
   }
+
+  /// A search for one artist lists that artist's works, which are never folded into a run of
+  /// theirs: an `artist:` term, or words that are the name of an artist of the first works found
+  /// ("Some Artist", "some_artist" and "artist:some_artist" all count).
+  static bool searchesOneArtist(String text, List<List<String>?> artists) {
+    final terms = text.split(RegExp(r'\s+')).where((term) => term.isNotEmpty).toList();
+    if (terms.isEmpty) return false;
+    if (terms.where((term) => term.toLowerCase().startsWith('artist:')).length == 1) return true;
+    // Other namespaced terms (a language, a tag) narrow the search; the free words must name the artist.
+    final words = terms.where((term) => !term.contains(':')).toList();
+    if (words.isEmpty) return false;
+    final wanted = _name(words.join(' '));
+    return artists.take(24).any((list) => list?.any((artist) => _name(artist) == wanted) ?? false);
+  }
+
+  static String _name(String text) => text
+      .replaceAll('_', ' ')
+      .replaceAll(RegExp('^["\' ]+|["\' ]+\$'), '')
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((part) => part.isNotEmpty)
+      .join(' ');
 
   /// Ascending positions split where too many works lie between two, keeping long enough parts.
   static List<List<int>> _chains(List<int> list, int minimum) {
@@ -127,16 +158,19 @@ abstract final class AuthorRuns {
 /// One artist's works close together, as positions in the list.
 @immutable
 class AuthorRun {
-  const AuthorRun(this.artist, this.members);
+  const AuthorRun(this.artist, this.members, {this.unknown = false});
   final String artist;
   final List<int> members;
 
+  /// Works whose artist nobody named: their run has no artist page to open.
+  final bool unknown;
+
   @override
-  bool operator ==(Object other) => other is AuthorRun && other.artist == artist && listEquals(other.members, members);
+  bool operator ==(Object other) => other is AuthorRun && other.artist == artist && listEquals(other.members, members) && other.unknown == unknown;
   @override
-  int get hashCode => Object.hash(artist, Object.hashAll(members));
+  int get hashCode => Object.hash(artist, Object.hashAll(members), unknown);
   @override
-  String toString() => 'AuthorRun($artist, $members)';
+  String toString() => 'AuthorRun($artist, $members${unknown ? ', unknown' : ''})';
 }
 
 /// A line of the feed: a row of cards, or one artist's run.
@@ -156,7 +190,7 @@ class AuthorRunLine {
     final run = this.run;
     return run == null
         ? AuthorRunLine.works([for (final position in positions) position + amount])
-        : AuthorRunLine.run(AuthorRun(run.artist, [for (final member in run.members) member + amount]));
+        : AuthorRunLine.run(AuthorRun(run.artist, [for (final member in run.members) member + amount], unknown: run.unknown));
   }
 
   @override
@@ -183,11 +217,14 @@ class AuthorRunCard extends StatelessWidget {
     this.showsArtists = false,
     this.cardCount,
     this.trailing,
+    this.cardWidth,
   });
 
   final String artist;
   final int count;
   final ArtworkCellStyle style;
+
+  /// Null for a run of works without an artist: there is no page of theirs to open.
   final VoidCallback? openArtist;
 
   /// A folder's groups use the same card for a story or a series, with their own icon and words.
@@ -195,6 +232,9 @@ class AuthorRunCard extends StatelessWidget {
   final String? caption;
   final String? hint;
   final bool showsArtists;
+
+  /// Each card's width in the strip; the grid's strip width when null.
+  final double? cardWidth;
 
   /// How many of the [count] works the strip lays out; all of them when null.
   final int? cardCount;
@@ -209,7 +249,7 @@ class AuthorRunCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Strip cards are the grid's cards, sized and lettered alike; the header names the artist,
     // so each card repeating it is noise.
-    final strip = style.copyWith(width: style.stripWidth, showsArtists: showsArtists, listsTags: false);
+    final strip = style.copyWith(width: cardWidth ?? style.stripWidth, showsArtists: showsArtists, listsTags: false);
     final shown = cardCount ?? count;
     final gap = style.spacing;
     return Container(
@@ -223,8 +263,8 @@ class AuthorRunCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Semantics(
-            button: true,
-            hint: hint ?? L10n.text('Shows all works by this artist'),
+            button: openArtist != null,
+            hint: openArtist == null ? null : hint ?? L10n.text('Shows all works by this artist'),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: openArtist,
@@ -254,8 +294,10 @@ class AuthorRunCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    Icon(CupertinoIcons.chevron_right, size: 13, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
+                    if (openArtist != null) ...[
+                      const SizedBox(width: 4),
+                      Icon(CupertinoIcons.chevron_right, size: 13, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
+                    ],
                   ],
                 ),
               ),

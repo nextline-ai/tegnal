@@ -159,10 +159,10 @@ void main() {
     final identity = a.manga.identityOfFolder(folder.id!);
     const chosen = FolderArrangement(sort: FolderSort.title, grouping: FolderGrouping.story);
     a.manga.setArrangement(chosen, folder.id);
-    a.manga.setArrangement(const FolderArrangement(grouping: FolderGrouping.artist), null);
+    a.manga.setArrangement(const FolderArrangement(grouping: FolderGrouping.none), null);
     exchange(a, b, la, lb);
     expect(b.manga.arrangement(b.manga.folderIDForIdentity(identity)), chosen);
-    expect(b.manga.arrangement(null), const FolderArrangement(grouping: FolderGrouping.artist));
+    expect(b.manga.arrangement(null), const FolderArrangement(grouping: FolderGrouping.none));
 
     b.manga.setArrangement(const FolderArrangement(), null);
     exchange(a, b, la, lb);

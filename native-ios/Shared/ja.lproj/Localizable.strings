@@ -3611,6 +3611,12 @@
 "folder.group.openHint" = "このまとまりの作品をすべて表示します";
 "folder.group.more" = "もっと見る";
 "folder.group.moreCount" = "ほか%@作品";
+"folder.group.unknownArtist" = "作者不明";
+"folder.sort.uploader" = "投稿者順";
+"folder.group.uploader" = "投稿者ごと";
+"folder.sort.score" = "スコアが高い順";
+"folder.sort.longest" = "長い順";
+"%@ images" = "画像 %@枚";
 "network.cooldown.title" = "%@ が画像の読み込みを一時停止しました";
 "network.cooldown.detail" = "%@秒後に自動で再読み込みします。ゆっくりスクロールすると止まりにくくなります。";
 "network.cooldown.retry" = "再試行";

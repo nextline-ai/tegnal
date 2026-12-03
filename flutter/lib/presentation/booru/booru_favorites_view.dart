@@ -6,6 +6,7 @@ import '../../core/booru/booru_models.dart';
 import '../../core/booru/booru_store.dart';
 import '../../core/content/recent_works.dart';
 import '../../core/storage/folder_rules.dart';
+import '../../core/storage/media_arrangement.dart';
 import '../../core/support/l10n.dart';
 import '../../core/taste/taste_models.dart';
 import '../content/content_bookmark.dart';
@@ -14,6 +15,7 @@ import '../design/app_sheet.dart';
 import '../design/context_menu.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
+import '../library/folder_arrangement_views.dart' show MediaArrangementMenus;
 import '../library/folder_color_sheet.dart';
 import '../library/folder_name_prompt.dart';
 import '../library/folder_order_view.dart';
@@ -431,9 +433,12 @@ class BooruFolderCard extends StatelessWidget {
 /// `BooruFolderContentsView`: a folder's favorites, or all of them, with search,
 /// selection to move or delete, and quick jumps.
 class BooruFolderContentsView extends StatefulWidget {
-  const BooruFolderContentsView({super.key, required this.booru, this.folderID, this.recents = false, this.initialQuery = ''});
+  const BooruFolderContentsView({super.key, required this.booru, this.folderID, this.recents = false, this.initialQuery = '', this.groupPage});
   final BooruContext booru;
   final String? folderID;
+
+  /// One group of the folder, opened from its strip.
+  final MediaGroupPage? groupPage;
 
   /// Saved's search: every folder shown there, searched for this.
   final String initialQuery;
@@ -453,9 +458,36 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
   bool _selecting = false;
   Set<String> _selection = {};
 
+  late MediaArrangement _arrangement = MediaArrangement.stored(widget.booru.booruDefaults, MediaLibrary.images, widget.folderID);
+  final _arranged = MediaArrangedCache<BooruPost>();
+
   BooruContext get _booru => widget.booru;
   RecentImages? get _recents => widget.recents ? RecentImages.shared : null;
-  List<BooruPost> get _posts {
+
+  /// A folder's own images can be ordered and grouped; recent images and Saved's search cannot.
+  bool get _showsArrangement => !widget.recents && widget.initialQuery.isEmpty && widget.groupPage == null;
+
+  ({List<BooruPost> items, List<MediaLine<BooruPost>> lines}) get _layout {
+    final base = _savedPosts;
+    if (!_showsArrangement && widget.groupPage == null) return (items: base, lines: const []);
+    return _arranged.value(base, arrangement: _arrangement, page: widget.groupPage, facts: (post) => post.arrangementFacts, id: (post) => post.id);
+  }
+
+  /// In the order shown, which the viewer pages through.
+  List<BooruPost> get _posts => _layout.items;
+
+  void _arrange(MediaArrangement next) {
+    setState(() => _arrangement = next);
+    MediaArrangement.store(_booru.booruDefaults, next, MediaLibrary.images, widget.folderID);
+  }
+
+  void _openGroup(MediaGroupPage page) => Navigator.of(context).push(
+    CupertinoPageRoute<void>(
+      builder: (context) => BooruFolderContentsView(booru: _booru, folderID: widget.folderID, groupPage: page),
+    ),
+  );
+
+  List<BooruPost> get _savedPosts {
     final recents = _recents;
     if (!widget.recents) return _booru.store.visibleFavorites(folderID: widget.folderID, query: _search.text);
     final servers = {for (final server in _booru.store.servers) server.id};
@@ -668,7 +700,8 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
   @override
   Widget build(BuildContext context) {
     final barBottom = MediaQuery.paddingOf(context).top + rootBarHeight;
-    final posts = _posts;
+    final layout = _layout;
+    final posts = layout.items;
     final folder = _booru.store.folders().where((folder) => folder.id == widget.folderID).firstOrNull;
     return ColoredBox(
       color: TegnalColors.background.resolveFrom(context),
@@ -684,9 +717,19 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
               onRefresh: widget.recents ? null : _booru.refreshSaved,
               controls: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: GridColumnsButton.images(preferences: _booru.preferences),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _showsArrangement
+                          ? SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: MediaArrangementMenus(library: MediaLibrary.images, arrangement: _arrangement, change: _arrange),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    const SizedBox(width: 8),
+                    GridColumnsButton.images(preferences: _booru.preferences),
+                  ],
                 ),
               ),
               slivers: [
@@ -718,6 +761,8 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
                     itemKey: (id) => _keys.putIfAbsent(id, GlobalKey.new),
                     open: _open,
                     hold: (context, post) => showBooruPostMenu(context, booru: _booru, post: post),
+                    lines: layout.lines,
+                    openGroup: _openGroup,
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: tabBarClearance(context))),
               ],
@@ -728,7 +773,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
             right: 0,
             top: 0,
             child: RootHeader(
-              title: widget.recents ? L10n.text('Recently Opened Images') : folder?.displayName ?? L10n.text('All Favorites'),
+              title: widget.recents ? L10n.text('Recently Opened Images') : widget.groupPage?.title ?? folder?.displayName ?? L10n.text('All Favorites'),
               state: _booru.state,
               onBack: () => Navigator.of(context).pop(),
               trailing: _toolbar(posts),

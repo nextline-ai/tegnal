@@ -194,10 +194,10 @@ class ArtworkGridSliver extends StatelessWidget {
     this.findLine,
     this.leading,
     this.anchor,
+    this.wide = false,
   }) : itemCount = 0,
        itemBuilder = _noItem,
-       folders = false,
-       wide = false;
+       folders = false;
 
   static Widget _noItem(BuildContext context, int index, ArtworkCellStyle style) => const SizedBox.shrink();
 
