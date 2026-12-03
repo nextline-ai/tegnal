@@ -32,6 +32,7 @@ import '../works/artwork_grid.dart';
 import 'gallery_preview_models.dart';
 import 'page_image_store.dart';
 import '../design/alert_dialog.dart';
+import '../booru/censor_settings_view.dart';
 
 /// What the detail screen can do besides showing the work.
 class GalleryDetailActions {
@@ -636,7 +637,7 @@ class WorkDetailCover extends StatelessWidget {
                 aspectRatio: image!.width / math.max(1, image!.height),
                 child: ClipRSuperellipse(
                   borderRadius: BorderRadius.circular(8),
-                  child: RawImage(image: image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium),
+                  child: CensorVeiled(RawImage(image: image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium)),
                 ),
               )
             : Column(
@@ -1609,7 +1610,7 @@ class _ReaderThumbnailState extends State<ReaderThumbnail> {
   Widget build(BuildContext context) => ColoredBox(
     color: TegnalColors.coverPlaceholder.resolveFrom(context),
     child: _image != null
-        ? RawImage(image: _image, fit: BoxFit.cover, filterQuality: ui.FilterQuality.medium)
+        ? CensorVeiled(RawImage(image: _image, fit: BoxFit.cover, filterQuality: ui.FilterQuality.medium))
         : Center(child: Icon(Symbols.photo, color: TegnalColors.secondaryLabel.resolveFrom(context))),
   );
 }

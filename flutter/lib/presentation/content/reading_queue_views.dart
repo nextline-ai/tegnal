@@ -15,6 +15,7 @@ import '../design/grouped_form.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
 import 'content_bookmark.dart';
+import '../booru/censor_settings_view.dart';
 
 /// Hands Up Next to every screen and route of the app.
 class ReadingQueueScope extends InheritedNotifier<ReadingQueue> {
@@ -252,7 +253,7 @@ class ReadingQueueCard extends StatelessWidget {
               width: 104,
               height: 148,
               child: image != null
-                  ? RawImage(image: image, fit: BoxFit.cover)
+                  ? CensorVeiled(RawImage(image: image, fit: BoxFit.cover))
                   : ColoredBox(
                       color: TegnalColors.coverPlaceholder.resolveFrom(context),
                       child: Center(child: Icon(Symbols.book, color: secondary)),
@@ -534,7 +535,7 @@ class ReadingQueueCover extends StatelessWidget {
         height: height,
         child: data != null
             // Covers are tall; a shorter frame keeps their top, where titles and faces are.
-            ? Image.memory(data, fit: BoxFit.cover, alignment: Alignment.topCenter, gaplessPlayback: true)
+            ? CensorVeiled(Image.memory(data, fit: BoxFit.cover, alignment: Alignment.topCenter, gaplessPlayback: true))
             : ColoredBox(
                 color: TegnalColors.coverPlaceholder.resolveFrom(context),
                 child: Center(child: Icon(Symbols.book, size: 14, color: TegnalColors.secondaryLabel.resolveFrom(context))),

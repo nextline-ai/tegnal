@@ -1,6 +1,9 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/censor/censor_settings.dart';
+import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/video/video_playback.dart';
+import 'package:tegnal/presentation/video/video_feed.dart' show VideoPreviewer;
 import 'package:tegnal/presentation/video/video_player_view.dart';
 import 'package:video_player/video_player.dart' as vp;
 
@@ -68,5 +71,36 @@ void main() {
     final size = tester.getSize(find.byType(vp.VideoPlayer));
     expect(size.isEmpty, isFalse);
     expect(size.width / size.height, closeTo(16 / 9, 0.01));
+  });
+
+  group('with Censor on', () {
+    CensorState? previousCensor;
+    setUp(() => previousCensor = CensorState.shared);
+    tearDown(() => CensorState.shared = previousCensor);
+
+    CensorState censor(bool on) => CensorState.shared = CensorState(MemoryPreferences({CensorSettings.enabledKey: on}));
+
+    testWidgets('the surface draws no frames while the sound plays on, and draws them again once Censor is off', (tester) async {
+      final state = censor(true);
+      VideoPlayback.shared = VideoPlayback();
+      final controller = _StandInController()..ready(const Size(1920, 1080));
+      VideoPlayback.shared.controller = controller;
+      expect(VideoPlayback.shared.soundOnly, isTrue);
+      await pump(tester);
+      expect(find.byType(vp.VideoPlayer), findsNothing, reason: "the video's texture is never attached");
+      expect(find.byType(VideoSoundOnlyCover), findsOneWidget);
+      expect(VideoPlayback.shared.controller, same(controller), reason: 'the player keeps its sound');
+
+      state.settings = CensorSettings();
+      await tester.pump();
+      expect(find.byType(VideoSoundOnlyCover), findsNothing);
+      expect(find.byType(vp.VideoPlayer), findsOneWidget);
+    });
+
+    test('no preview clip plays and the picture never floats', () {
+      censor(true);
+      expect(VideoPreviewer.allowed, isFalse);
+      expect(VideoPlayback().canPictureInPicture, isFalse);
+    });
   });
 }

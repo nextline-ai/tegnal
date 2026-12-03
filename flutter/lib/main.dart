@@ -411,6 +411,9 @@ Future<AppServices> _launchFixture() async {
   await _loadLab();
   final names = _fixture.split(',').map((name) => name.trim()).toSet();
   StudyMode.shared.attach(preferences.booruDefaults);
+  // `censor`: Censor on in every mode, with no model on the device, so pages and pictures stay veiled.
+  if (names.contains('censor')) preferences.booruDefaults.set(CensorSettings.enabledKey, true);
+  CensorState.shared = CensorState(preferences.booruDefaults);
   final options = {for (final name in names) ...FixtureOption.values.where((option) => option.name == name)};
   // `setup` starts without a connected website, as `--comics-setup-test` does.
   final content = names.contains('setup')

@@ -8,13 +8,12 @@ import SwiftUI
 
 /// Why an intent could not do what was asked, in words Siri can say.
 enum SiriError: Error, CustomLocalizedStringResourceConvertible {
-    case notReady, safeMode, censor, noSite, notFound, notSaved, smartFolder, locked, nothingToContinue, finished, noWork
+    case notReady, safeMode, noSite, notFound, notSaved, smartFolder, locked, nothingToContinue, finished, noWork
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notReady: "TEGNAL is still starting. Try again in a moment."
         case .safeMode: "Safe Mode is on, so the comics library is closed."
-        case .censor: "Censor is on, so the comics library is closed."
         case .noSite: "Connect a comics website in TEGNAL first."
         case .notFound: "That isn’t in your library."
         case .notSaved: "That work isn’t saved."
@@ -48,7 +47,7 @@ func siriDialog(_ key: String, _ arguments: String...) -> IntentDialog {
     /// The comics library, closed while Safe Mode keeps comics websites out of sight.
     static func library() throws -> SiriLibrary {
         let env = try env()
-        return SiriLibrary(database: env.database, safeMode: env.adultModesClosed, closedReason: env.booruSafeMode ? .safeMode : .censor)
+        return SiriLibrary(database: env.database, safeMode: env.adultModesClosed)
     }
 
     /// Learning mode's records, read from the image database where they are kept.
@@ -65,8 +64,6 @@ func siriDialog(_ key: String, _ arguments: String...) -> IntentDialog {
 struct SiriLibrary: Sendable {
     let database: AppDatabase
     let safeMode: Bool
-    /// Why the library is closed when `safeMode` is set: Safe Mode itself, or Image Mode's censor.
-    var closedReason: SiriError = .safeMode
 
     /// Works by number. A number not in the library still names a work (as the reader on screen does), so it can be saved.
     func works(numbers: [String]) throws -> [SavedWorkEntity] {
@@ -133,7 +130,7 @@ struct SiriLibrary: Sendable {
     }
 
     func folder(_ entity: LibraryFolderEntity) throws -> Folder {
-        guard !safeMode else { throw closedReason }
+        guard !safeMode else { throw SiriError.safeMode }
         guard let folder = try database.listFolders().first(where: { $0.id.map(String.init) == entity.id }) else { throw SiriError.notFound }
         return folder
     }
@@ -142,7 +139,7 @@ struct SiriLibrary: Sendable {
 
     /// Puts a work in a folder, saving it first when it is not in the library yet. Smart folders fill themselves and take nothing.
     @MainActor func add(number: Int64, to folder: LibraryFolderEntity, env: AppEnvironment) throws -> Added {
-        guard !safeMode else { throw closedReason }
+        guard !safeMode else { throw SiriError.safeMode }
         let target = try self.folder(folder)
         guard let folderID = target.id else { throw SiriError.notFound }
         guard !target.isSmart else { throw SiriError.smartFolder }
@@ -160,7 +157,7 @@ struct SiriLibrary: Sendable {
 
     /// Saves works given as numbers or share links to the library's usual folder. Returns the numbers newly saved.
     @MainActor func save(text: String, env: AppEnvironment) throws -> (saved: [Int64], already: [Int64]) {
-        guard !safeMode else { throw closedReason }
+        guard !safeMode else { throw SiriError.safeMode }
         let ids = GalleryIDParser.parse(text)
         guard !ids.isEmpty else { throw SiriError.noWork }
         var saved: [Int64] = [], already: [Int64] = []

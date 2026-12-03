@@ -8,8 +8,14 @@ import '../design/tegnal_theme.dart';
 /// `FolderOrderView`: the folders in an editing list, dragged by their handles, saved together.
 /// Comics and image folders differ only in their identifiers and store.
 class FolderOrderView<ID extends Object> extends StatefulWidget {
-  const FolderOrderView({super.key, required this.folders, required this.save, this.title = 'Reorder Folders', this.footer});
+  const FolderOrderView({super.key, required this.folders, required this.save, this.title = 'Reorder Folders', this.footer, this.leading, this.subtitle});
   final List<({ID id, String name})> folders;
+
+  /// Drawn before an entry's name (a layer's effect tile).
+  final Widget Function(ID id)? leading;
+
+  /// A quieter second line under an entry's name.
+  final String? Function(ID id)? subtitle;
   final void Function(List<ID> order) save;
   final String title;
 
@@ -62,11 +68,13 @@ class _FolderOrderViewState<ID extends Object> extends State<FolderOrderView<ID>
               itemBuilder: (context, index) {
                 final entry = _entries[index];
                 final first = index == 0, last = index == _entries.length - 1;
+                final leading = widget.leading?.call(entry.id), subtitle = widget.subtitle?.call(entry.id);
+                final height = subtitle == null ? 52.0 : 60.0;
                 return ReorderableDelayedDragStartListener(
                   key: ValueKey(entry.id),
                   index: index,
                   child: Container(
-                    height: 52,
+                    height: height,
                     decoration: ShapeDecoration(
                       color: row,
                       shape: RoundedSuperellipseBorder(
@@ -79,12 +87,36 @@ class _FolderOrderViewState<ID extends Object> extends State<FolderOrderView<ID>
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Row(
                             children: [
+                              if (leading != null) ...[leading, const SizedBox(width: 12)],
                               Expanded(
-                                child: Text(entry.name, style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context))),
+                                child: subtitle == null
+                                    ? Text(entry.name, style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context)))
+                                    : Column(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            entry.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context)),
+                                          ),
+                                          Text(
+                                            subtitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TegnalType.style(12, color: secondary),
+                                          ),
+                                        ],
+                                      ),
                               ),
                               ReorderableDragStartListener(
                                 index: index,
-                                child: SizedBox(width: 44, height: 52, child: Icon(CupertinoIcons.line_horizontal_3, size: 22, color: secondary)),
+                                child: SizedBox(
+                                  width: 44,
+                                  height: height,
+                                  child: Icon(CupertinoIcons.line_horizontal_3, size: 22, color: secondary),
+                                ),
                               ),
                             ],
                           ),

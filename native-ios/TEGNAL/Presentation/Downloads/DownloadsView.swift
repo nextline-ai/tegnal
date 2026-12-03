@@ -151,8 +151,10 @@ private struct DownloadCoverView: View {
     var body: some View {
         Color.secondary.opacity(0.12).overlay {
             if isVideo {
-                if let videoImage { Image(uiImage: videoImage).resizable().scaledToFill() }
-                else { Image(systemName: "play.rectangle").font(.title2).foregroundStyle(.secondary) }
+                CensorVeiled(videoImage) { videoImage in
+                    if let videoImage { Image(uiImage: videoImage).resizable().scaledToFill() }
+                    else { Image(systemName: "play.rectangle").font(.title2).foregroundStyle(.secondary) }
+                }
             } else {
                 LocalThumbnailView(path: url?.path) { image in
                     if let image { Image(uiImage: image).resizable().scaledToFill() }
@@ -179,6 +181,8 @@ private struct DownloadFilesView: View {
     @State private var preview: URL?
     @State private var reading = false
     @State private var opened = false
+    /// With Censor on, files do not open in Quick Look, which would show them uncovered; the reader covers its pages.
+    @SwiftUI.AppStorage(CensorSettings.enabledKey, store: ReaderPreferences.booruDefaults) private var censored = false
     var body: some View {
         List {
             Section {
@@ -195,7 +199,7 @@ private struct DownloadFilesView: View {
             }
             ForEach(store.urls(item), id: \.self) { file in
                 HStack {
-                    Button(file.lastPathComponent) { preview = file }
+                    Button(file.lastPathComponent) { preview = file }.disabled(censored)
                     Spacer()
                     ShareLink(item: file) { Image(systemName: "square.and.arrow.up") }
                 }
@@ -204,7 +208,7 @@ private struct DownloadFilesView: View {
             .onAppear {
                 guard !opened else { return }; opened = true
                 if item.gallery != nil { reading = true }
-                else { preview = store.urls(item).first }
+                else if !censored { preview = store.urls(item).first }
             }
             .appFullScreenCover(isPresented: $reading) {
                 OfflineMangaReader(item: item, folder: store.folder(item))

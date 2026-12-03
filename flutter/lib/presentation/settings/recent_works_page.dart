@@ -25,6 +25,7 @@ import '../../core/storage/app_database.dart';
 import '../works/search_controls.dart';
 import '../content/explore_view.dart' show ComicSiteMenu;
 import 'settings_rows.dart';
+import '../booru/censor_settings_view.dart';
 
 /// The rows Search History settings gain: the list of recently opened works or images, whether
 /// Saved shows it as a folder, and a slider for how many to keep.
@@ -415,7 +416,7 @@ class RecentWorkCard extends StatelessWidget {
     if (work != null && work.thumbStatus == 'ready') {
       art = LocalThumbnail(path: work.thumbPath, revision: '${work.thumbPage ?? 1}', placeholder: placeholder);
     } else if (image != null) {
-      art = Image.memory(image, fit: BoxFit.cover, gaplessPlayback: true);
+      art = CensorVeiled(Image.memory(image, fit: BoxFit.cover, gaplessPlayback: true));
     } else {
       art = placeholder;
     }

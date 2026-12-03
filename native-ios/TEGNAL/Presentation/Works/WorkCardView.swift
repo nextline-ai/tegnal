@@ -525,7 +525,8 @@ struct LocalThumbnailView<Content: View>: View {
 
     var body: some View {
         let request = Request(path: path, revision: revision, cacheRevision: cacheRevision)
-        content(loadedRequest == request ? image : path.flatMap { LocalThumbnailCache.shared.image(forPath: $0) })
+        // With Censor on, every saved cover and page thumbnail shows only a strong blur.
+        CensorVeiled(loadedRequest == request ? image : path.flatMap { LocalThumbnailCache.shared.image(forPath: $0) }) { content($0) }
             .task(id: request) {
                 guard let path else { image = nil; loadedRequest = request; return }
                 let loadedImage = await LocalThumbnailCache.shared.load(forPath: path)

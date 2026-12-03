@@ -94,10 +94,13 @@ struct VideoThumbnail: View {
     var body: some View {
         Color(uiColor: .secondarySystemFill)
             .overlay {
-                if let image = image ?? VideoThumbnailCache.shared.cached(item) {
-                    Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
-                } else {
-                    Image(systemName: "play.rectangle.fill").font(.title).foregroundStyle(.quaternary)
+                // With Censor on, only a strong blur of the picture.
+                CensorVeiled(image ?? VideoThumbnailCache.shared.cached(item)) { image in
+                    if let image {
+                        Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
+                    } else {
+                        Image(systemName: "play.rectangle.fill").font(.title).foregroundStyle(.quaternary)
+                    }
                 }
             }
             .clipped()
@@ -123,10 +126,12 @@ struct VideoRemoteImage: View {
     var body: some View {
         Color(uiColor: .secondarySystemFill)
             .overlay {
-                if let image = image ?? url.flatMap({ VideoThumbnailCache.shared.cached($0) }) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    Image(systemName: symbol).foregroundStyle(.tertiary)
+                CensorVeiled(image ?? url.flatMap({ VideoThumbnailCache.shared.cached($0) })) { image in
+                    if let image {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: symbol).foregroundStyle(.tertiary)
+                    }
                 }
             }
             .clipped()
