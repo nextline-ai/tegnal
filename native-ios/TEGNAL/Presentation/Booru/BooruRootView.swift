@@ -408,6 +408,17 @@ struct BooruFeedView: View {
         if challenge == nil { useEmbeddedBrowser = true } else { challengeBrowser = true }
     }
     private var visiblePosts: [BooruPost] { loader.visiblePosts }
+    @State private var gridColumns = GridColumnsMemo()
+    /// The viewer steps through the images in the order the list shows them, a strip's images together.
+    private var viewerPosts: [BooruPost] {
+        groupsArtists ? BooruPostGrid.displayOrder(visiblePosts, columns: gridColumns.value) : visiblePosts
+    }
+    /// As the comics feed does, one artist's images close together become one strip, except in a
+    /// pool, a challenge, or a search for one artist, whose images are all theirs.
+    private var groupsArtists: Bool {
+        guard pool == nil, challenge == nil else { return false }
+        return !AuthorRuns.searchesOneArtist(query, artists: visiblePosts.prefix(24).map(\.artists))
+    }
     private var hasAccessiblePosts: Bool { loader.posts.contains(where: store.isVisible) }
     private var isActive: Bool { (challenge != nil || env.mode == browsingMode) && scenePhase == .active }
     private func updateBlacklists() {
@@ -459,14 +470,14 @@ struct BooruFeedView: View {
         }
         }
         .appFullScreenCover(item: $selectedPost) { post in
-            if let server = store.servers.first(where: { $0.id == post.serverID }) { BooruPostView(post: viewerPosition ?? post, posts: visiblePosts, server: server, source: source, loadMore: {
+            if let server = store.servers.first(where: { $0.id == post.serverID }) { BooruPostView(post: viewerPosition ?? post, posts: viewerPosts, server: server, source: source, loadMore: {
                 for _ in 0..<3 {
                     guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { break }
                     let count = visiblePosts.count
                     await load(reset: false)
                     if visiblePosts.count > count || !loader.hasMore { break }
                 }
-                return BooruViewerBatch(posts: visiblePosts, hasMore: loader.hasMore, failure: loader.error)
+                return BooruViewerBatch(posts: viewerPosts, hasMore: loader.hasMore, failure: loader.error)
             }, positionChanged: { viewerPosition = $0; challenge?.select($0) }, willClose: { viewed in
                 viewerReturn?(selectedPost?.id, viewed)
             }, challenge: challenge).environment(\.discoveryContext, discovery).id(post.id) }
@@ -556,7 +567,7 @@ struct BooruFeedView: View {
                     }
                     BooruPostGrid(posts: visiblePosts, showsFavoriteIndicator: true, surroundingPadding: 16, topMarginScale: pool == nil ? 0.5 : 1, prefetch: {
                         if loader.hasMore && !loader.loading { Task { await load(reset: false) } }
-                    }, feedback: { saveFeedback = $0 }) { viewerPosition = $0; selectedPost = $0; challenge?.select($0) }.environment(\.discoveryContext, discovery)
+                    }, feedback: { saveFeedback = $0 }, openArtist: groupsArtists ? { artist in searchText = artist; submit(artist) } : nil, columnsMemo: gridColumns) { viewerPosition = $0; selectedPost = $0; challenge?.select($0) }.environment(\.discoveryContext, discovery)
                     if loader.loading { ProgressView(L10n.text("Loading")).padding(24) }
                     ForEach(servers.filter { loader.errors[$0.id] != nil }) { server in
                         VStack(alignment: .leading, spacing: 12) {
@@ -778,6 +789,10 @@ struct BooruFeedView: View {
     }
 }
 
+/// The columns a grid last laid out, read where the grid's order is needed outside it. A
+/// reference written while the grid draws, so writing it redraws nothing.
+@MainActor final class GridColumnsMemo { var value = 2 }
+
 struct BooruPostGrid: View {
     @Environment(\.booruBrowsingMode) private var browsingMode
     @Environment(\.discoveryContext) private var discovery
@@ -789,6 +804,14 @@ struct BooruPostGrid: View {
     var selection: Binding<Set<String>>? = nil
     var prefetch: (() -> Void)? = nil
     var feedback: (WorkSaveFeedback) -> Void = { _ in }
+    /// A Saved folder's groups, each one strip; nil lists the images as they come.
+    var lines: [MediaLine<BooruPost>]? = nil
+    var openGroup: (MediaGroupPage) -> Void = { _ in }
+    /// Explore puts one artist's images close together into one strip, as the comics feed does;
+    /// the strip's heading searches the artist. Nil never groups.
+    var openArtist: ((String) -> Void)? = nil
+    /// Told the columns the grid lays out, so the viewer can step through the images as shown.
+    var columnsMemo: GridColumnsMemo? = nil
     let open: (BooruPost) -> Void
     @Environment(BooruStore.self) private var store
     @Environment(AppEnvironment.self) private var env
@@ -798,72 +821,137 @@ struct BooruPostGrid: View {
     @SwiftUI.AppStorage(ThumbnailGesture.doubleTap.key(booru: true), store: ReaderPreferences.booruDefaults) private var doubleTapAction = ThumbnailGesture.doubleTap.standard(booru: true).rawValue
     var body: some View {
         let favorites = store.favoriteIDs
-        let prefetchThresholdIndex = max(0, posts.count - 8)
         let serversByID = Dictionary(uniqueKeysWithValues: store.servers.map { ($0.id, $0) })
-        return ArtworkGrid(mode: browsingMode, surroundingPadding: surroundingPadding, topMarginScale: topMarginScale) { style in
-            ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
-                if let server = serversByID[post.serverID] ?? server {
-                    Group {
-                        if let selection {
-                            Button {
-                                if selection.wrappedValue.contains(post.id) { selection.wrappedValue.remove(post.id) }
-                                else { selection.wrappedValue.insert(post.id) }
-                            } label: {
-                                thumbnail(post, server: server, isFavorite: favorites.contains(post.id)).overlay(alignment: .topTrailing) {
-                                    Image(systemName: selection.wrappedValue.contains(post.id) ? "checkmark.circle.fill" : "circle")
-                                        .font(.title2).foregroundStyle(.white, .blue).padding(10)
+        let context = CellContext(favorites: favorites, serversByID: serversByID, prefetchThresholdIndex: max(0, posts.count - 8))
+        return Group {
+            if let lines, !lines.isEmpty {
+                ArtworkGrid(mode: browsingMode, surroundingPadding: surroundingPadding, topMarginScale: topMarginScale, rows: true) { style in
+                    let positions = positionsByID
+                    ForEach(MediaRow.rows(lines, columns: style.columns)) { row in
+                        Group {
+                            switch row {
+                            case .cards(let cards):
+                                HStack(alignment: .top, spacing: style.spacing) {
+                                    ForEach(cards) { post in cell(post, index: positions[post.id] ?? 0, context: context).frame(width: style.width) }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            case .group(let group):
+                                MediaGroupStrip(group: group, library: .images, ratio: 0.78, open: { openGroup(group.page) }) { post in
+                                    cell(post, index: positions[post.id] ?? 0, context: context)
                                 }
-                            }.buttonStyle(.plain)
-                        } else if showsFavoriteIndicator {
-                            // Tap gestures rather than a Button, so each gesture does what Settings
-                            // chose for image mode.
-                            thumbnail(post, server: server, isFavorite: favorites.contains(post.id))
-                                .contentShape(Rectangle())
-                                .modifier(ThumbnailTaps(tap: { perform(.tap, post) },
-                                                        doubleTap: ThumbnailAction(rawValue: doubleTapAction) == ThumbnailAction.none ? nil : { perform(.doubleTap, post) }))
-                                .hoverEffect(.highlight)
-                                .holdToSave { perform(.hold, post) }
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAction { perform(.tap, post) }
-                                .accessibilityAction(named: L10n.text(favorites.contains(post.id) ? "Remove Favorite" : "Add Favorite")) { save(post) }
-                                .accessibilityAction(named: L10n.text("Save to Folder")) { filing = post }
-                        } else {
-                            Button { open(post) } label: { thumbnail(post, server: server, isFavorite: favorites.contains(post.id)) }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    if store.isFavorite(post) { Button(L10n.text("Find works with a similar art style"), systemImage: "photo.on.rectangle.angled") { similarity = .init(post: post) } }
-                                    Button(L10n.text(store.isFavorite(post) ? "Remove Favorite" : "Add Favorite"), systemImage: "heart") { save(post) }
-                                    Button(L10n.text("Save to Folder"), systemImage: "folder") { filing = post }
-                                    ShareLink(item: server.pageURL(post: post))
-                                }
-                        }
-                    }
-                    .id(post.id)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(server.displayName + " · " + String(post.postID))
-                    .accessibilityIdentifier("booru.post.\(post.postID)")
-                    .accessibilityValue(selection.map { $0.wrappedValue.contains(post.id) ? L10n.text("Selected") : "" } ?? (showsFavoriteIndicator ? WorkSaveResult.accessibilityValue(saved: favorites.contains(post.id), mode: .booru) : ""))
-                    .onAppear {
-                        guard env.mode == browsingMode, scenePhase == .active else { return }
-                        if index >= prefetchThresholdIndex {
-                            prefetch?()
-                        }
-                        guard index.isMultiple(of: 4) else { return }
-                        let lookaheadEnd = min(posts.count, index + 9)
-                        if index + 1 < lookaheadEnd {
-                            let upcoming = Array(posts[(index + 1)..<lookaheadEnd])
-                            let targets = upcoming.compactMap { p -> (URL, BooruServer)? in
-                                guard let url = p.previewURL ?? p.sampleURL else { return nil }
-                                let s = serversByID[p.serverID] ?? server
-                                return (url, s)
                             }
-                            BooruThumbnailCache.shared.prefetch(targets)
-                        }
+                        }.id(row.id)
+                    }
+                }
+            } else if let openArtist {
+                ArtworkGrid(mode: browsingMode, surroundingPadding: surroundingPadding, topMarginScale: topMarginScale, rows: true) { style in
+                    let _ = (columnsMemo?.value = style.columns)
+                    let runs = AuthorRuns.runs(artists: posts.map(\.runArtists), columns: style.columns)
+                    let rows = AuthorRuns.rows(count: posts.count, runs: runs, columns: style.columns).map { (id: posts[$0.first].id, row: $0) }
+                    ForEach(rows, id: \.id) { line in
+                        let row = line.row
+                        Group {
+                            switch row {
+                            case .works(let positions):
+                                HStack(alignment: .top, spacing: style.spacing) {
+                                    ForEach(positions, id: \.self) { index in cell(posts[index], index: index, context: context).frame(width: style.width) }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            case .run(let run):
+                                AuthorRunCard(artist: BooruPost.readable(run.artist), count: run.members.count,
+                                              openArtist: run.unknown ? nil : { openArtist(run.artist) }) {
+                                    ForEach(run.members, id: \.self) { index in cell(posts[index], index: index, context: context).frame(width: style.stripWidth) }
+                                }.accessibilityElement(children: .contain).accessibilityIdentifier("booru.authorRun.\(posts[run.members[0]].postID)")
+                            }
+                        }.id(line.id)
+                    }
+                }
+            } else {
+                ArtworkGrid(mode: browsingMode, surroundingPadding: surroundingPadding, topMarginScale: topMarginScale) { _ in
+                    ForEach(Array(posts.enumerated()), id: \.element.id) { index, post in
+                        cell(post, index: index, context: context)
                     }
                 }
             }
         }.appSheet(item: $similarity) { VisualSimilarityView(seed: $0) }
         .appSheet(item: $filing) { BooruFolderPicker(post: $0).environment(\.discoveryContext, discovery) }
+    }
+
+    /// The images in the order Explore shows them: a run's images together where its strip is.
+    static func displayOrder(_ posts: [BooruPost], columns: Int) -> [BooruPost] {
+        let runs = AuthorRuns.runs(artists: posts.map(\.runArtists), columns: columns)
+        return AuthorRuns.rows(count: posts.count, runs: runs, columns: columns).flatMap(\.positions).map { posts[$0] }
+    }
+
+    private var positionsByID: [String: Int] {
+        Dictionary(posts.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private struct CellContext {
+        let favorites: Set<String>
+        let serversByID: [String: BooruServer]
+        let prefetchThresholdIndex: Int
+    }
+
+    @ViewBuilder private func cell(_ post: BooruPost, index: Int, context: CellContext) -> some View {
+        let favorites = context.favorites, serversByID = context.serversByID, prefetchThresholdIndex = context.prefetchThresholdIndex
+    if let server = serversByID[post.serverID] ?? server {
+        Group {
+            if let selection {
+                Button {
+                    if selection.wrappedValue.contains(post.id) { selection.wrappedValue.remove(post.id) }
+                    else { selection.wrappedValue.insert(post.id) }
+                } label: {
+                    thumbnail(post, server: server, isFavorite: favorites.contains(post.id)).overlay(alignment: .topTrailing) {
+                        Image(systemName: selection.wrappedValue.contains(post.id) ? "checkmark.circle.fill" : "circle")
+                            .font(.title2).foregroundStyle(.white, .blue).padding(10)
+                    }
+                }.buttonStyle(.plain)
+            } else if showsFavoriteIndicator {
+                // Tap gestures rather than a Button, so each gesture does what Settings
+                // chose for image mode.
+                thumbnail(post, server: server, isFavorite: favorites.contains(post.id))
+                    .contentShape(Rectangle())
+                    .modifier(ThumbnailTaps(tap: { perform(.tap, post) },
+                                            doubleTap: ThumbnailAction(rawValue: doubleTapAction) == ThumbnailAction.none ? nil : { perform(.doubleTap, post) }))
+                    .hoverEffect(.highlight)
+                    .holdToSave { perform(.hold, post) }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { perform(.tap, post) }
+                    .accessibilityAction(named: L10n.text(favorites.contains(post.id) ? "Remove Favorite" : "Add Favorite")) { save(post) }
+                    .accessibilityAction(named: L10n.text("Save to Folder")) { filing = post }
+            } else {
+                Button { open(post) } label: { thumbnail(post, server: server, isFavorite: favorites.contains(post.id)) }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        if store.isFavorite(post) { Button(L10n.text("Find works with a similar art style"), systemImage: "photo.on.rectangle.angled") { similarity = .init(post: post) } }
+                        Button(L10n.text(store.isFavorite(post) ? "Remove Favorite" : "Add Favorite"), systemImage: "heart") { save(post) }
+                        Button(L10n.text("Save to Folder"), systemImage: "folder") { filing = post }
+                        ShareLink(item: server.pageURL(post: post))
+                    }
+            }
+        }
+        .id(post.id)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(server.displayName + " · " + String(post.postID))
+        .accessibilityIdentifier("booru.post.\(post.postID)")
+        .accessibilityValue(selection.map { $0.wrappedValue.contains(post.id) ? L10n.text("Selected") : "" } ?? (showsFavoriteIndicator ? WorkSaveResult.accessibilityValue(saved: favorites.contains(post.id), mode: .booru) : ""))
+        .onAppear {
+            guard env.mode == browsingMode, scenePhase == .active else { return }
+            if index >= prefetchThresholdIndex {
+                prefetch?()
+            }
+            guard index.isMultiple(of: 4) else { return }
+            let lookaheadEnd = min(posts.count, index + 9)
+            if index + 1 < lookaheadEnd {
+                let upcoming = Array(posts[(index + 1)..<lookaheadEnd])
+                let targets = upcoming.compactMap { p -> (URL, BooruServer)? in
+                    guard let url = p.previewURL ?? p.sampleURL else { return nil }
+                    let s = serversByID[p.serverID] ?? server
+                    return (url, s)
+                }
+                BooruThumbnailCache.shared.prefetch(targets)
+            }
+        }
+    }
     }
 
     private func thumbnail(_ post: BooruPost, server: BooruServer, isFavorite: Bool) -> some View {

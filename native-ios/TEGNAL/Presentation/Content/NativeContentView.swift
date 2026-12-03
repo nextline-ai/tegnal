@@ -513,6 +513,8 @@ private struct GalleryFeedView: View {
                     // Read once for the grid: each lazy cell reading the loader would observe it again.
                     let previews = loader.previews
                     let lines = feedLines(visibleEntries, previews: previews, columns: style.columns)
+                    // The reader steps through works in the order shown: a run's works together where its row is.
+                    let shown = lines.flatMap { $0.row.positions.map { visibleEntries[$0] } }
                     let _ = (lineAnchors.columns = style.columns)
                     ForEach(lines) { line in
                         Group {
@@ -520,13 +522,13 @@ private struct GalleryFeedView: View {
                             case .works(let positions):
                                 HStack(alignment: .top, spacing: style.spacing) {
                                     ForEach(positions.map { visibleEntries[$0] }, id: \.element) { entry in
-                                        card(entry.element, preview: previews[entry.element], entries: visibleEntries).frame(width: style.width)
+                                        card(entry.element, preview: previews[entry.element], entries: shown).frame(width: style.width)
                                     }
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             case .run(let run):
-                                AuthorRunCard(artist: run.artist, count: run.members.count, openArtist: { navigate(.artist(run.artist)) }) {
+                                AuthorRunCard(artist: run.artist, count: run.members.count, openArtist: run.unknown ? nil : { navigate(.artist(run.artist)) }) {
                                     ForEach(run.members.map { visibleEntries[$0] }, id: \.element) { entry in
-                                        card(entry.element, preview: previews[entry.element], entries: visibleEntries)
+                                        card(entry.element, preview: previews[entry.element], entries: shown)
                                             .frame(width: style.stripWidth)
                                     }
                                 }.accessibilityElement(children: .contain).accessibilityIdentifier("content.authorRun.\(line.id.id)")
@@ -764,7 +766,7 @@ private struct GalleryFeedView: View {
         let previews = loader.previews
         let artists = entries.map { previews[$0.element]?.display?.artistNames }
         let columns = lineAnchors.columns
-        let groups = !browsesArtist
+        let groups = groupsRuns(artists: artists)
         let rows = AuthorRuns.rows(count: entries.count, runs: groups ? AuthorRuns.runs(artists: artists, columns: columns) : [], columns: columns)
         guard let cut = AuthorRuns.cut(rows: rows, artists: artists, columns: columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove),
               cut <= kept else { return }
@@ -778,6 +780,12 @@ private struct GalleryFeedView: View {
         }
     }
 
+    /// An artist's feed, or a search for one artist, lists their works as cards, not as one run.
+    private func groupsRuns(artists: [[String]?]) -> Bool {
+        guard !browsesArtist, query.artist == nil else { return false }
+        return !AuthorRuns.searchesOneArtist(query.text, artists: artists)
+    }
+
     private struct FeedLine: Identifiable {
         /// The first work the line shows.
         let id: FeedItem
@@ -787,7 +795,8 @@ private struct GalleryFeedView: View {
     /// The feed's lines: rows of cards, with an artist's run of works as one line. A feed of one
     /// artist's works lists them all as cards.
     private func feedLines(_ entries: [(offset: Int, element: FeedItem)], previews: [FeedItem: GalleryFeedPreview], columns: Int) -> [FeedLine] {
-        let runs = browsesArtist ? [] : AuthorRuns.runs(artists: entries.map { previews[$0.element]?.display?.artistNames }, columns: columns)
+        let artists = entries.map { previews[$0.element]?.display?.artistNames }
+        let runs = groupsRuns(artists: artists) ? AuthorRuns.runs(artists: artists, columns: columns) : []
         let lines = AuthorRuns.rows(count: entries.count, runs: runs, columns: columns).map { FeedLine(id: entries[$0.first].element, row: $0) }
         var anchors: [Int64: Int64] = [:]
         for line in lines { for position in line.row.positions { anchors[entries[position].element.id] = line.id.id } }

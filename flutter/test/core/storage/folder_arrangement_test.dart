@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/storage/app_database.dart';
 import 'package:tegnal/core/storage/folder_arrangement.dart';
 import 'package:tegnal/core/storage/folder_rules.dart';
+import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/domain/models.dart';
 
@@ -130,7 +131,7 @@ void main() {
     );
     expect(rows, {
       'folder_view.$identity': {'sort': 'recentlyRead', 'grouping': 'series'},
-      'folder_view.all': {'sort': 'savedOldest', 'grouping': 'none'},
+      'folder_view.all': {'sort': 'savedOldest', 'grouping': 'artist'},
     });
   });
 
@@ -181,6 +182,45 @@ void main() {
       }
     }
     expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+  });
+
+  // testFoldersGroupByArtistUnlessTheyChoseOtherwise.
+  test('folders group by artist unless they chose otherwise', () {
+    expect(const FolderArrangement().grouping, FolderGrouping.artist);
+    // A folder whose choice is the default reads, unsorted and ungrouped, only when it says so.
+    expect(const FolderArrangement().isPlain, isFalse);
+    expect(const FolderArrangement(sort: FolderSort.saved, grouping: FolderGrouping.none).isPlain, isTrue);
+    final works = [work(3, 'X', artists: 'A'), work(2, 'Y', artists: 'A'), work(1, 'Z', artists: 'B')];
+    expect(WorksLayout.make(scope: works, arrangement: const FolderArrangement()).lines, isNotEmpty);
+    // A row with no grouping in it reads as the default, as iOS decodes it.
+    expect(FolderArrangement.fromJson({'sort': 'title'}), const FolderArrangement(sort: FolderSort.title));
+  });
+
+  // testWorksWithoutAnArtistMakeOneGroup.
+  test('works without an artist make one group', () {
+    final works = [work(4, 'A1', artists: 'A'), work(3, 'Nobody 1'), work(2, 'Nobody 2', artists: 'anonymous'), work(1, 'A2', artists: 'A')];
+    final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
+    final groups = lines.map((line) => line.group).nonNulls.toList();
+    expect(
+      [for (final group in groups) ids(group.works)],
+      [
+        [4, 1],
+        [3, 2],
+      ],
+    );
+    expect(groups[1].key, FolderArrangement.unknownArtistKey);
+    expect(groups[1].title, FolderArrangement.unknownArtistName);
+    // Its page holds them too.
+    expect(ids(FolderArrangement.members(groups[1].page, works, FolderSort.saved)), [3, 2]);
+  });
+
+  test("a layout made on another isolate names the unknown artist's group", () async {
+    L10n.table = {'folder.group.unknownArtist': 'Unknown Artist'};
+    addTearDown(() => L10n.table = const {});
+    final works = [for (var n = 1; n <= 6; n++) work(100 - n, 'W$n', artists: n.isEven ? 'A' : null)];
+    final there = await WorksLayout.compute(scope: works, arrangement: const FolderArrangement());
+    final unknown = there.lines.map((line) => line.group).nonNulls.firstWhere((group) => group.key == FolderArrangement.unknownArtistKey);
+    expect(unknown.title, 'Unknown Artist');
   });
 
   test('unknown choice from a newer version reads as default', () {

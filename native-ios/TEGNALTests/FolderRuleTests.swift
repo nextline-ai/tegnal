@@ -848,6 +848,76 @@ final class FolderPaletteTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 10)
     }
 
+    func testFoldersGroupByArtistUnlessTheyChoseOtherwise() {
+        XCTAssertEqual(FolderArrangement().grouping, .artist)
+        // A folder whose choice is the default reads, unsorted and ungrouped, only when it says so.
+        XCTAssertFalse(FolderArrangement().isPlain)
+        XCTAssertTrue(FolderArrangement(sort: .saved, grouping: .none).isPlain)
+        let works = [work(3, "X", artists: "A"), work(2, "Y", artists: "A"), work(1, "Z", artists: "B")]
+        XCTAssertFalse(WorksLayout.make(scope: works, category: "", arrangement: FolderArrangement(), page: nil).lines.isEmpty)
+    }
+
+    func testWorksWithoutAnArtistMakeOneGroup() {
+        let works = [work(4, "A1", artists: "A"), work(3, "Nobody 1"), work(2, "Nobody 2", artists: "anonymous"), work(1, "A2", artists: "A")]
+        let lines = FolderArrangement(grouping: .artist).lines(works)
+        let groups = lines.compactMap { line -> FolderArrangement.Group? in if case .group(let group) = line { group } else { nil } }
+        XCTAssertEqual(groups.map(\.works).map { $0.map(\.galleryId) }, [[4, 1], [3, 2]])
+        XCTAssertEqual(groups[1].key, FolderArrangement.unknownArtistKey)
+        XCTAssertEqual(groups[1].title, FolderArrangement.unknownArtistName)
+        // Its page holds them too.
+        XCTAssertEqual(FolderArrangement.members(of: groups[1].page, in: works, sort: .saved).map(\.galleryId), [3, 2])
+    }
+
+    func testImagesGroupByArtistAndSeriesWithUnknownArtistsTogether() {
+        func post(_ id: Int64, artists: [String], copyright: [String] = [], score: Int = 0) -> BooruPost {
+            var categories: [String: Int] = [:]
+            for tag in artists { categories[tag] = 1 }
+            for tag in copyright { categories[tag] = 3 }
+            return BooruPost(serverID: "s", postID: id, width: 1, height: 1, tags: artists + copyright, artists: artists, rating: "g", score: score,
+                             fileExtension: "jpg", tagCategories: categories.isEmpty ? nil : categories)
+        }
+        let posts = [post(5, artists: ["some_artist"], score: 1), post(4, artists: [], copyright: ["show"], score: 9),
+                     post(3, artists: ["some_artist"], copyright: ["show"]), post(2, artists: [], score: 5), post(1, artists: ["other"])]
+        let byArtist = MediaArrangement().arrange(posts) { $0.arrangementFacts }
+        XCTAssertEqual(byArtist.lines.map { $0.items.map(\.postID) }, [[5, 3], [4, 2], [1]])
+        if case .group(let group) = byArtist.lines[0] { XCTAssertEqual(group.title, "some artist") } else { XCTFail() }
+        if case .group(let group) = byArtist.lines[1] { XCTAssertEqual(group.key, FolderArrangement.unknownArtistKey) } else { XCTFail() }
+        XCTAssertEqual(byArtist.items.map(\.postID), [5, 3, 4, 2, 1])
+        let bySeries = MediaArrangement(grouping: .series).arrange(posts) { $0.arrangementFacts }
+        XCTAssertEqual(bySeries.lines.map { $0.items.map(\.postID) }, [[5], [4, 3], [2, 1]])
+        let byScore = MediaArrangement(sort: .score, grouping: .none).arrange(posts) { $0.arrangementFacts }
+        XCTAssertEqual(byScore.items.map(\.postID), [4, 2, 5, 3, 1])
+        XCTAssertTrue(byScore.lines.isEmpty)
+        // An image from a website that does not say who drew it never joins an Explore run.
+        XCTAssertNil(post(9, artists: []).runArtists)
+        XCTAssertEqual(post(8, artists: [], copyright: ["show"]).runArtists, [])
+    }
+
+    func testImageViewerStepsThroughExploreAsShown() {
+        let server = BooruServer.presets[0]
+        func post(_ id: Int64, _ artist: String) -> BooruPost { var post = BooruFixtureSource.post(id, server: server); post.artists = [artist]; return post }
+        // A at 1, 3, 5 runs (three in two columns); the strip sits where its first image is.
+        let posts = [post(1, "a"), post(2, "b"), post(3, "a"), post(4, "c"), post(5, "a"), post(6, "d")]
+        XCTAssertEqual(BooruPostGrid.displayOrder(posts, columns: 2).map(\.postID), [1, 3, 5, 2, 4, 6])
+    }
+
+    func testVideosGroupByUploaderAndStory() {
+        func video(_ key: String, _ title: String, uploader: String?, duration: Int = 0) -> VideoItem {
+            VideoItem(key: key, title: title, duration: duration, uploader: uploader.map { VideoPerson(kind: .user, slug: $0, name: $0) })
+        }
+        let videos = [video("e", "Trip 2", uploader: "U", duration: 30), video("d", "Solo", uploader: nil, duration: 90),
+                      video("c", "Trip 1", uploader: "U", duration: 10), video("b", "Other", uploader: "V"), video("a", "Lone", uploader: nil)]
+        let byUploader = MediaArrangement().arrange(videos) { $0.arrangementFacts }
+        XCTAssertEqual(byUploader.lines.map { $0.items.map(\.key) }, [["e", "c"], ["d", "a"], ["b"]])
+        let byStory = MediaArrangement(grouping: .story).arrange(videos) { $0.arrangementFacts }
+        guard case .group(let story) = byStory.lines.first else { return XCTFail("\(byStory.lines)") }
+        XCTAssertEqual(story.items.map(\.key), ["c", "e"], "a story plays from its first part")
+        XCTAssertEqual(MediaArrangement(sort: .longest, grouping: .none).arrange(videos) { $0.arrangementFacts }.items.map(\.key), ["d", "e", "c", "b", "a"])
+        XCTAssertEqual(MediaArrangement().members(of: story.page, in: videos) { $0.arrangementFacts }.map(\.key), ["c", "e"])
+        // A choice a library does not offer reads as its default.
+        XCTAssertEqual(MediaArrangement(sort: .score, grouping: .series).fitted(to: .videos), MediaArrangement())
+    }
+
     func testUnknownChoiceFromANewerVersionReadsAsDefault() throws {
         let data = Data(#"{"sort":"someday","grouping":"artist"}"#.utf8)
         XCTAssertEqual(try JSONDecoder().decode(FolderArrangement.self, from: data), FolderArrangement(sort: .saved, grouping: .artist))

@@ -68,12 +68,13 @@ struct FolderArrangement: Codable, Hashable, Sendable {
     }
 
     var sort: Sort = .saved
-    var grouping: Grouping = .none
+    /// One artist's works together unless the folder chose otherwise.
+    var grouping: Grouping = .artist
 
     static let keyPrefix = "folder_view."
     static let allKey = "all"
 
-    init(sort: Sort = .saved, grouping: Grouping = .none) {
+    init(sort: Sort = .saved, grouping: Grouping = .artist) {
         self.sort = sort
         self.grouping = grouping
     }
@@ -82,10 +83,16 @@ struct FolderArrangement: Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sort = (try? container.decodeIfPresent(String.self, forKey: .sort)).flatMap { $0.flatMap(Sort.init(rawValue:)) } ?? .saved
-        grouping = (try? container.decodeIfPresent(String.self, forKey: .grouping)).flatMap { $0.flatMap(Grouping.init(rawValue:)) } ?? .none
+        grouping = (try? container.decodeIfPresent(String.self, forKey: .grouping)).flatMap { $0.flatMap(Grouping.init(rawValue:)) } ?? .artist
     }
 
     var isDefault: Bool { self == FolderArrangement() }
+    /// The order the library reads, with nothing grouped: nothing to work out.
+    var isPlain: Bool { sort == .saved && grouping == .none }
+
+    /// The group of works whose artist nobody named. Not a name a work can have.
+    static let unknownArtistKey = "\u{0}unknown"
+    static var unknownArtistName: String { L10n.text("folder.group.unknownArtist") }
 }
 
 // MARK: - Order and groups
@@ -228,7 +235,9 @@ extension FolderArrangement {
         case .none:
             return works.map { _ in nil }
         case .artist:
-            return primaryNames(works, of: \.artistNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
+            // Works nobody named an artist for make one group of their own.
+            let unknown = unknownArtistName
+            return primaryNames(works, of: \.artistNames).map { Key(key: $0?.key ?? unknownArtistKey, name: $0?.name ?? unknown) }
         case .series:
             return primaryNames(works, of: \.seriesNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
         case .story:
@@ -245,9 +254,14 @@ extension FolderArrangement {
     /// Each work's name for a list of names, such as its artists: of a work's names, the one most
     /// works in the list share, then the one it lists first.
     static func primaryNames(_ works: [Work], of names: (Work) -> [String]) -> [(key: String, name: String)?] {
-        let lists = works.map { work in
+        primaryNames(lists: works.map(names))
+    }
+
+    /// The same for lists of names already read, as image and video mode give them.
+    static func primaryNames(lists names: [[String]]) -> [(key: String, name: String)?] {
+        let lists = names.map { names in
             var seen = Set<String>()
-            return names(work).compactMap { name -> (key: String, name: String)? in
+            return names.compactMap { name -> (key: String, name: String)? in
                 let key = fold(name)
                 guard !key.isEmpty, !anonymous.contains(key), seen.insert(key).inserted else { return nil }
                 return (key, name)
@@ -411,7 +425,7 @@ struct WorksLayout: Equatable, Sendable {
         var shown = scope
         if let page { shown = FolderArrangement.members(of: page, in: scope, sort: arrangement?.sort ?? .saved) }
         if !category.isEmpty { shown = shown.filter { GalleryCategory.key($0.type ?? "") == category } }
-        guard page == nil, let arrangement, !arrangement.isDefault else { return WorksLayout(categories: categories, works: shown) }
+        guard page == nil, let arrangement, !arrangement.isPlain else { return WorksLayout(categories: categories, works: shown) }
         let lines = arrangement.lines(shown)
         return WorksLayout(categories: categories, works: lines.flatMap(\.works), lines: arrangement.grouping == .none ? [] : lines)
     }
