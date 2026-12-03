@@ -273,11 +273,10 @@ object ImageTranslator {
         val layout = if (improved) ImprovedPageLayout.load(file, bounds.outWidth, bounds.outHeight) else null
         if (layout?.isUniform() == true) throw TranslationFailure("noText", "No text was found in this image.")
         val light = isLight()
-        // Japanese lettering goes to the comic text models when they are downloaded; they read only Japanese.
+        // A Japanese work's pages go to the comic text models when they are downloaded (Dart sends them only for
+        // Japanese works); other languages keep ML Kit.
         val comicUsable = comicText != null && targetLanguage != TranslateLanguage.JAPANESE
-        var comicRead = false
         fun readComic(): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>>? {
-            comicRead = true
             // A model that cannot run leaves the page to ML Kit, as before the models were downloaded.
             val pieces = runCatching { readComicPage(file, bounds.outWidth, bounds.outHeight, comicText!!) }.getOrNull() ?: return null
             // The blocks are whole balloons already: they are only ordered, never joined.
@@ -289,8 +288,6 @@ object ImageTranslator {
             if (comicUsable && hint == TranslateLanguage.JAPANESE) readComic()?.let { return it }
             val lines = readPage(file, bounds.outWidth, bounds.outHeight, hint)
             val likelyJapanese = hint == "ja" || hint == null && lines.any { it.text.any(::isKana) }
-            // A work of unknown language whose page turned out Japanese is read again by the models.
-            if (comicUsable && hint == null && !comicRead && likelyJapanese) readComic()?.let { return it }
             val focused = if (thorough && layout != null && likelyJapanese)
                 readInteriors(file, layout.interiors().take(MAXIMUM_BALLOON_READS)) else emptyMap()
             val recovered = if (thorough && improved && (focused.size < 2 || height > width * 2.15))

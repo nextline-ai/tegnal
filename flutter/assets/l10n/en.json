@@ -3209,11 +3209,7 @@
  "Add %@ Now": "Add %@ Now",
  "Website Notice": "Website Notice",
  "Comic Text Recognition": "Comic Text Recognition",
- "Read Comics with the Comic Models": "Read Comics with the Comic Models",
- "Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, the standard text recognition reads them as before. Other languages always use the standard one.": "Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, the standard text recognition reads them as before. Other languages always use the standard one.",
- "Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere.": "Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere.",
  "Delete the Comic Text Models?": "Delete the Comic Text Models?",
- "Japanese pages are read with the standard text recognition until you download them again.": "Japanese pages are read with the standard text recognition until you download them again.",
  "The model server could not be reached. Check your connection and try again.": "The model server could not be reached. Check your connection and try again.",
  "The list of models could not be confirmed as TEGNAL’s, so it is not shown. Try again later.": "The list of models could not be confirmed as TEGNAL’s, so it is not shown. Try again later.",
  "The downloaded model did not match the official copy, so it was not installed.": "The downloaded model did not match the official copy, so it was not installed.",
@@ -3360,5 +3356,11 @@
  "feed.titleTranslation.footer.comics": "Work titles in Explore, search and Saved are translated into the translation language on this device. It is quick rather than exact. Titles in a language not downloaded on this device stay as they are.",
  "feed.titleTranslation.footer.video": "Video titles in Explore, search and Saved are translated into the translation language on this device. It is quick rather than exact. Titles in a language not downloaded on this device stay as they are.",
  "Show Original Title": "Show Original Title",
- "Show Translated Title": "Show Translated Title"
+ "Show Translated Title": "Show Translated Title",
+ "AI translation of Japanese works needs the comic text models. Download them in Translation settings.": "AI translation of Japanese works needs the comic text models. Download them in Translation settings.",
+ "comicText.settings.footer": "AI translation of a Japanese work reads its pages with these models: they find each balloon and caption, then read the lettering whole, vertical columns and furigana included. AI translation of Japanese works needs them. English and other languages keep the standard text recognition.",
+ "comicText.delete.message": "AI translation of Japanese works can’t be used until you download them again. Standard translation keeps working with the standard text recognition.",
+ "Download the Model for AI Translation": "Download the Model for AI Translation",
+ "comicText.prompt.body": "To translate a Japanese work with AI, TEGNAL first finds each balloon and reads its lettering with models made for comics, vertical columns and furigana included. Download them once to use AI translation. They run on this device, and pages are not sent anywhere.",
+ "Download (%@)": "Download (%@)"
 }

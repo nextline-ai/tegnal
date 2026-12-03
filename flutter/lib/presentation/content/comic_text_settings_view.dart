@@ -9,8 +9,9 @@ import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_rows.dart';
 
-/// Translation settings → Comic Text Recognition (`ComicTextSettingsView`): downloads the models that read Japanese comic
-/// lettering, and switches between them and the standard text recognition.
+/// Translation settings → Comic Text Recognition (`ComicTextSettingsView`): downloads and deletes the models that read
+/// Japanese comic lettering. AI translation of a Japanese work needs them; other languages keep the standard text
+/// recognition.
 class ComicTextSettingsView extends StatefulWidget {
   const ComicTextSettingsView({super.key});
 
@@ -33,7 +34,7 @@ class _ComicTextSettingsViewState extends State<ComicTextSettingsView> {
       context: context,
       builder: (context) => CupertinoActionSheet(
         title: Text(L10n.text('Delete the Comic Text Models?')),
-        message: Text(L10n.text('Japanese pages are read with the standard text recognition until you download them again.')),
+        message: Text(L10n.text('comicText.delete.message')),
         actions: [CupertinoActionSheetAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('Delete')))],
         cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Cancel'))),
       ),
@@ -57,40 +58,24 @@ class _ComicTextSettingsViewState extends State<ComicTextSettingsView> {
           children: [
             FormSection(
               rowColor: row,
-              footer: Text(
-                L10n.text('Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere.'),
-              ),
-              children: [
-                SettingsToggleRow(
-                  key: const ValueKey('comicText.enabled'),
-                  title: L10n.text('Read Comics with the Comic Models'),
-                  help: L10n.text(
-                    'Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, the standard text recognition reads them as before. Other languages always use the standard one.',
-                  ),
-                  value: ComicTextPreferences.enabled(),
-                  onChanged: installed ? (value) => setState(() => ComicTextPreferences.setEnabled(value)) : null,
-                ),
-              ],
-            ),
-            settingsSectionGap,
-            FormSection(
-              rowColor: row,
               header: Text(L10n.text('Model')),
-              footer: listing == null
-                  ? null
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(L10n.text('Made by %@. It runs on this device; images are not sent anywhere.', [listing.credit])),
-                        if (Uri.tryParse(listing.source) case final source? when listing.source.isNotEmpty)
-                          CupertinoButton(
-                            padding: EdgeInsets.zero,
-                            minimumSize: const Size(0, 28),
-                            onPressed: () => launchUrl(source, mode: LaunchMode.externalApplication),
-                            child: Text(L10n.text('Model Page'), style: TegnalType.style(13, color: TegnalColors.tint.resolveFrom(context))),
-                          ),
-                      ],
-                    ),
+              footer: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(L10n.text('comicText.settings.footer')),
+                  if (listing != null) ...[
+                    const SizedBox(height: 4),
+                    Text(L10n.text('Made by %@. It runs on this device; images are not sent anywhere.', [listing.credit])),
+                    if (Uri.tryParse(listing.source) case final source? when listing.source.isNotEmpty)
+                      CupertinoButton(
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(0, 28),
+                        onPressed: () => launchUrl(source, mode: LaunchMode.externalApplication),
+                        child: Text(L10n.text('Model Page'), style: TegnalType.style(13, color: TegnalColors.tint.resolveFrom(context))),
+                      ),
+                  ],
+                ],
+              ),
               children: [
                 if (listing != null) ...[
                   SettingsValueRow(title: L10n.text('Model'), value: listing.title),
@@ -151,6 +136,139 @@ class _ComicTextSettingsViewState extends State<ComicTextSettingsView> {
           ],
         );
       },
+    );
+  }
+}
+
+/// Shown when AI translation starts on a Japanese work before the comic text models are here (`ComicTextDownloadPrompt`):
+/// it cannot run without them, so this downloads them. Resolves true once they are installed.
+Future<bool> showComicTextDownloadPrompt(BuildContext context) async {
+  final store = ComicTextModelStore.shared;
+  if (store == null) return false;
+  if (store.installed != null) return true;
+  final installed = await showCupertinoModalPopup<bool>(
+    context: context,
+    builder: (context) => ComicTextDownloadPrompt(store: store),
+  );
+  return installed == true || store.installed != null;
+}
+
+class ComicTextDownloadPrompt extends StatefulWidget {
+  const ComicTextDownloadPrompt({super.key, required this.store});
+  final ComicTextModelStore store;
+
+  @override
+  State<ComicTextDownloadPrompt> createState() => _ComicTextDownloadPromptState();
+}
+
+class _ComicTextDownloadPromptState extends State<ComicTextDownloadPrompt> {
+  ComicTextModelStore get _store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    _store.addListener(_changed);
+    if (_store.offered == null && !_store.isBusy) _store.loadList();
+  }
+
+  @override
+  void dispose() {
+    _store.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    if (_store.installed != null) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = _store;
+    final tint = TegnalColors.tint.resolveFrom(context);
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    final busy = store.phase == ComicTextPhase.downloading || store.phase == ComicTextPhase.installing;
+    final size = store.offered?.size;
+    return PopScope(
+      canPop: !busy,
+      child: Container(
+        decoration: BoxDecoration(
+          color: CupertinoColors.systemBackground.resolveFrom(context),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        padding: EdgeInsets.fromLTRB(24, 8, 24, 16 + MediaQuery.paddingOf(context).bottom),
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 5,
+                decoration: BoxDecoration(color: CupertinoColors.systemFill.resolveFrom(context), borderRadius: BorderRadius.circular(3)),
+              ),
+              const SizedBox(height: 24),
+              Icon(CupertinoIcons.viewfinder, size: 44, color: tint),
+              const SizedBox(height: 16),
+              Text(
+                L10n.text('Download the Model for AI Translation'),
+                textAlign: TextAlign.center,
+                style: TegnalType.style(20, weight: FontWeight.w700, color: TegnalColors.label.resolveFrom(context)),
+              ),
+              const SizedBox(height: 8),
+              Text(L10n.text('comicText.prompt.body'), textAlign: TextAlign.center, style: TegnalType.style(15, color: secondary)),
+              const SizedBox(height: 24),
+              if (store.phase == ComicTextPhase.downloading) ...[
+                ClipRRect(
+                  key: const ValueKey('comicText.prompt.progress'),
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressBar(value: store.progress, color: tint),
+                ),
+                CupertinoButton(onPressed: store.cancel, child: Text(L10n.text('Cancel'))),
+              ] else if (store.phase == ComicTextPhase.installing)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(L10n.text('Preparing the model…'), style: TegnalType.style(13, color: secondary)),
+                )
+              else ...[
+                if (store.phase == ComicTextPhase.failed && store.failure != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      store.failure!,
+                      textAlign: TextAlign.center,
+                      style: TegnalType.style(13, color: CupertinoColors.systemRed.resolveFrom(context)),
+                    ),
+                  ),
+                SizedBox(
+                  width: double.infinity,
+                  child: CupertinoButton.filled(
+                    key: const ValueKey('comicText.prompt.download'),
+                    onPressed: store.phase == ComicTextPhase.loadingList ? null : store.download,
+                    child: Text(size == null ? L10n.text('Download Model') : L10n.text('Download (%@)', [_ComicTextSettingsViewState._size(size)])),
+                  ),
+                ),
+                CupertinoButton(
+                  key: const ValueKey('comicText.prompt.later'),
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: Text(L10n.text('Not Now')),
+                ),
+              ],
+              if (store.offered case final listing?)
+                Text(
+                  L10n.text('Made by %@. It runs on this device; images are not sent anywhere.', [listing.credit]),
+                  textAlign: TextAlign.center,
+                  style: TegnalType.style(11, color: secondary),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

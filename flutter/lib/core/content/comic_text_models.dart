@@ -10,9 +10,7 @@ import 'package:pointycastle/export.dart' show ECPublicKey;
 import '../addons/addon_market.dart';
 import '../censor/censor_models.dart' show CensorModelFile;
 import '../support/l10n.dart';
-import '../support/preferences.dart';
 import '../support/privacy_settings.dart';
-import 'manga_urls.dart' show ContentPreferences;
 
 /// The comic lettering models offered on TEGNAL's file server for Android (`ComicTextModelListing`): a detector, the
 /// recognizer's encoder and decoder as ONNX files, and the recognizer's vocabulary.
@@ -26,6 +24,9 @@ class ComicTextModelListing {
     required this.license,
     required this.files,
   });
+
+  /// Version 2 brought the comic-text-detector; this app reads no older set.
+  static const minimumVersion = 2;
 
   /// Every file the set needs, each exactly once; the native reader opens them by these names.
   static const fileNames = ['detector.onnx', 'ocr-encoder.onnx', 'ocr-decoder.onnx', 'vocab.txt'];
@@ -45,7 +46,7 @@ class ComicTextModelListing {
   static ComicTextModelListing? fromJson(Object? json) {
     if (json is! Map) return null;
     final id = json['id'], version = json['version'], files = json['files'];
-    if (id is! String || !RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(id) || version is! int || version <= 0 || files is! List) return null;
+    if (id is! String || !RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(id) || version is! int || version < minimumVersion || files is! List) return null;
     final read = [for (final file in files) ?CensorModelFile.fromJson(file)];
     if (read.length != files.length || read.length != fileNames.length) return null;
     final names = {for (final file in read) file.name};
@@ -159,17 +160,16 @@ class ComicTextModelFiles {
   }
 }
 
-/// Whether Japanese pages are read by the models once they are downloaded (`ComicTextPreferences`).
+/// Which works the models read (`ComicTextReader.needed` / `usable` on iOS).
 abstract final class ComicTextPreferences {
-  static const enabledKey = 'reader.comicTextRecognition';
+  /// Only Japanese works are read by the models; English and other languages keep the standard text recognition.
+  static bool needed(String? workLanguage) => const {'japanese', 'ja'}.contains(workLanguage?.trim().toLowerCase());
 
-  /// On once the models are downloaded; a person can switch back to ML Kit without deleting them.
-  static bool enabled([Preferences? defaults]) => (defaults ?? ContentPreferences.defaults).boolean(enabledKey) ?? true;
+  /// AI translation of a Japanese work into another language needs the models: it does not start without them.
+  static bool neededForAI(String? workLanguage, String target) => needed(workLanguage) && target.split(RegExp('[-_]')).first.toLowerCase() != 'ja';
 
-  static void setEnabled(bool value, [Preferences? defaults]) => (defaults ?? ContentPreferences.defaults).set(enabledKey, value);
-
-  /// The settings row's value: off, on, or not downloaded.
-  static String status({required bool installed, required bool enabled}) => L10n.text(!installed ? 'Not Downloaded' : (enabled ? 'On' : 'Off'));
+  /// The settings row's value.
+  static String status({required bool installed}) => L10n.text(installed ? 'Downloaded' : 'Not Downloaded');
 }
 
 enum ComicTextPhase { idle, loadingList, downloading, installing, failed }
@@ -205,10 +205,10 @@ class ComicTextModelStore extends ChangeNotifier {
     return mine != null && latest != null && latest.version > mine.version;
   }
 
-  /// The folder and version image translation reads Japanese pages with, when the models are here and turned on.
+  /// The folder and version image translation reads Japanese works' pages with, when the models are here.
   ({String folder, int version})? get usable {
     final listing = installed;
-    if (listing == null || !ComicTextPreferences.enabled()) return null;
+    if (listing == null) return null;
     return (folder: files.current.path, version: listing.version);
   }
 

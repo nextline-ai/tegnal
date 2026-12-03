@@ -7,15 +7,14 @@ import Foundation
 /// whole, vertical columns and furigana included. Vision reads printed lines well but splits or
 /// misreads vertical balloon text; these models were trained on comic pages.
 ///
-/// The models: comic-text-and-bubble-detector (RT-DETR-v2, Apache-2.0, by ogkalu) and manga-ocr-base
-/// (ViT encoder + BERT decoder, Apache-2.0, by kha-white). How they were converted:
-/// docs/ocr/model/export.py; `reference.py` there is the pipeline this file follows.
+/// The models: comic-text-detector's text-block output (YOLO-style, GPL-3.0, by dmMaze; converted from
+/// its author's published weights only) and manga-ocr-base (ViT encoder + BERT decoder, Apache-2.0,
+/// by kha-white). How they were converted: docs/ocr/model/ctd_export.py and export.py; `ctd.py` and
+/// `ctd_verify.py` there are the pipeline this file follows.
 actor ComicTextReader {
     static let shared = ComicTextReader()
 
     struct Block: Equatable, Sendable {
-        enum Kind: Int, Sendable { case bubble = 0, balloonText = 1, freeText = 2 }
-        let kind: Kind
         let score: Float
         /// Normalized to the image, top-left origin.
         let box: CGRect
@@ -31,11 +30,24 @@ actor ComicTextReader {
     private var models: Models?
     private var loadedVersion: Int?
 
-    /// Whether this page should be read with the models: they are installed, turned on, and the
-    /// lettering is Japanese (the recognizer reads only Japanese).
+    /// Whether a work's pages are read with the models: the work is Japanese (the recognizer reads
+    /// only Japanese; other languages keep Vision) and the models are installed.
     nonisolated static func usable(forLanguage code: String?) -> Bool {
-        code == "ja" && ComicTextModelFiles.installed() != nil && ComicTextPreferences.enabled
+        needed(forLanguage: code) && ComicTextModelFiles.installed() != nil
     }
+
+    /// AI translation of a Japanese work needs the models: it does not start without them.
+    nonisolated static func needed(forLanguage code: String?) -> Bool {
+        #if DEBUG
+        if visionForTests { return false }
+        #endif
+        return code == "ja"
+    }
+
+    #if DEBUG
+    /// Tests of the translation session's queueing and retries read Japanese pages with Vision, without the models.
+    nonisolated(unsafe) static var visionForTests = false
+    #endif
 
     /// Blocks in Japanese reading order where no panel layout is at hand: rows from the top, each
     /// row right to left.
@@ -61,7 +73,7 @@ actor ComicTextReader {
         let models = try load()
         let blocks = try detect(image, with: models.detector)
         var regions: [ReaderTextRegion] = []
-        for block in blocks where block.kind != .bubble {
+        for block in blocks {
             try Task.checkCancellation()
             guard let text = try recognize(block.box, in: image, models: models), text.contains(where: \.isLetter) else { continue }
             let box = block.box
@@ -101,7 +113,10 @@ actor ComicTextReader {
 
     private func detect(_ image: CGImage, with detector: MLModel) throws -> [Block] {
         let side = ComicTextDecoding.detectorSide
-        guard let rgb = ComicTextPixels.rgb(image, width: side, height: side) else { throw ComicTextError.unreadableImage }
+        // The page keeps its shape: its long side fills the square from the top-left, the rest black.
+        let scale = CGFloat(side) / CGFloat(max(image.width, image.height, 1))
+        let drawn = CGSize(width: max(1, (CGFloat(image.width) * scale).rounded()), height: max(1, (CGFloat(image.height) * scale).rounded()))
+        guard let rgb = ComicTextPixels.letterboxed(image, side: side, size: drawn) else { throw ComicTextError.unreadableImage }
         let input = try MLMultiArray(shape: [1, 3, NSNumber(value: side), NSNumber(value: side)], dataType: .float32)
         let plane = side * side
         input.withUnsafeMutableBufferPointer(ofType: Float.self) { buffer, _ in
@@ -111,17 +126,20 @@ actor ComicTextReader {
                 buffer[plane * 2 + pixel] = Float(rgb[pixel * 4 + 2]) / 255
             }
         }
-        let output = try detector.prediction(from: MLDictionaryFeatureProvider(dictionary: ["pixels": input]))
-        guard let logits = output.featureValue(for: "logits")?.multiArrayValue,
-              let boxes = output.featureValue(for: "boxes")?.multiArrayValue else { throw ComicTextError.modelFailed }
-        return ComicTextDecoding.blocks(logits: Self.floats(logits), boxes: Self.floats(boxes))
+        let output = try detector.prediction(from: MLDictionaryFeatureProvider(dictionary: ["images": input]))
+        guard let rows = output.featureValue(for: "blk")?.multiArrayValue else { throw ComicTextError.modelFailed }
+        // Boxes come back in the square's pixels; the drawn part of the square is the whole page.
+        return ComicTextDecoding.blocks(Self.floats(rows), drawn: drawn)
     }
 
     // MARK: Recognition
 
     private func recognize(_ box: CGRect, in image: CGImage, models: Models) throws -> String? {
+        // Blocks fit their lettering closely: a little margin keeps strokes at the edge whole.
+        let pad = ComicTextDecoding.cropMargin
         let pixels = CGRect(x: box.minX * CGFloat(image.width), y: box.minY * CGFloat(image.height),
-                            width: box.width * CGFloat(image.width), height: box.height * CGFloat(image.height)).integral
+                            width: box.width * CGFloat(image.width), height: box.height * CGFloat(image.height))
+            .insetBy(dx: -box.width * CGFloat(image.width) * pad, dy: -box.height * CGFloat(image.height) * pad).integral
             .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         guard pixels.width >= 4, pixels.height >= 4, let crop = image.cropping(to: pixels) else { return nil }
         let side = ComicTextDecoding.recognizerSide
@@ -160,48 +178,48 @@ actor ComicTextReader {
 
 /// The models' arithmetic, kept apart from Core ML so tests check it against the Python reference.
 enum ComicTextDecoding {
-    static let detectorSide = 640
+    static let detectorSide = 1024
     static let recognizerSide = 224
     static let start = 2, end = 3, firstText = 5, maximumLength = 300
-    static let labels = 3
-    /// Lettering found at or above this score is read; balloons need more to count.
-    static let textThreshold: Float = 0.3
+    /// Per row: centre x, centre y, width, height (square pixels), objectness, two class scores.
+    static let rowLength = 7
+    /// A block is read when objectness × its better class score reaches this.
+    static let threshold: Float = 0.4
+    /// Of two blocks overlapping more than this (intersection over union), the weaker is dropped.
+    static let duplicateOverlap: CGFloat = 0.35
+    /// Each side of a block's crop grows by this share of its size.
+    static let cropMargin: CGFloat = 0.05
 
-    /// RT-DETR: per query a sigmoid score for each class, and a box as normalized centre and size.
-    /// Overlapping finds of the same kind keep the stronger one.
-    static func blocks(logits: [Float], boxes: [Float]) -> [ComicTextReader.Block] {
-        let queries = min(logits.count / labels, boxes.count / 4)
+    /// The detector's rows as blocks normalized to the page, strongest first, overlaps removed.
+    /// `drawn` is the size the page was drawn at in the square.
+    static func blocks(_ rows: [Float], drawn: CGSize) -> [ComicTextReader.Block] {
+        guard drawn.width > 0, drawn.height > 0 else { return [] }
         var found: [ComicTextReader.Block] = []
-        for query in 0..<queries {
-            var best = 0, score = -Float.infinity
-            for label in 0..<labels where logits[query * labels + label] > score {
-                score = logits[query * labels + label]; best = label
-            }
-            let probability = 1 / (1 + exp(-score))
-            guard let kind = ComicTextReader.Block.Kind(rawValue: best),
-                  probability >= (kind == .bubble ? 0.4 : textThreshold) else { continue }
-            let cx = CGFloat(boxes[query * 4]), cy = CGFloat(boxes[query * 4 + 1])
-            let w = CGFloat(boxes[query * 4 + 2]), h = CGFloat(boxes[query * 4 + 3])
-            let box = CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-            guard !box.isNull, box.width > 0.002, box.height > 0.002 else { continue }
-            found.append(.init(kind: kind, score: probability, box: box))
+        for row in 0..<(rows.count / rowLength) {
+            let base = row * rowLength
+            let score = rows[base + 4] * max(rows[base + 5], rows[base + 6])
+            guard score >= threshold else { continue }
+            let cx = CGFloat(rows[base]), cy = CGFloat(rows[base + 1]), w = CGFloat(rows[base + 2]), h = CGFloat(rows[base + 3])
+            let box = CGRect(x: (cx - w / 2) / drawn.width, y: (cy - h / 2) / drawn.height, width: w / drawn.width, height: h / drawn.height)
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            guard !box.isNull, box.width * drawn.width >= 2, box.height * drawn.height >= 2 else { continue }
+            found.append(.init(score: score, box: box))
         }
         var kept: [ComicTextReader.Block] = []
-        for block in found.sorted(by: { $0.score > $1.score }) {
-            let textual = block.kind != .bubble
-            let duplicate = kept.contains { other in
-                (other.kind != .bubble) == textual && overlap(other.box, block.box) > 0.6
-            }
-            if !duplicate { kept.append(block) }
+        for block in found.sorted(by: { $0.score > $1.score })
+        where !kept.contains(where: { union(overlapOf: $0.box, and: block.box, in: drawn) > duplicateOverlap }) {
+            kept.append(block)
         }
         return kept
     }
 
-    /// Intersection over the smaller box.
-    static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+    /// Intersection over union, measured in the square's pixels.
+    static func union(overlapOf a: CGRect, and b: CGRect, in size: CGSize) -> CGFloat {
         let shared = a.intersection(b)
         guard !shared.isNull, !shared.isEmpty else { return 0 }
-        return shared.width * shared.height / max(1e-9, min(a.width * a.height, b.width * b.height))
+        let area = { (r: CGRect) in r.width * size.width * r.height * size.height }
+        let both = area(a) + area(b) - area(shared)
+        return both > 0 ? area(shared) / both : 0
     }
 
     /// Greedy decoding from [CLS] to [SEP]. A token that would repeat any run of three tokens already
@@ -247,15 +265,18 @@ enum ComicTextDecoding {
 
 /// Small bitmaps for the models' inputs.
 enum ComicTextPixels {
-    /// RGBA bytes of the whole image stretched to `width` × `height`.
-    static func rgb(_ image: CGImage, width: Int, height: Int) -> [UInt8]? {
-        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+    /// RGBA bytes of a black `side` square with the image drawn at `size` from its top-left corner.
+    static func letterboxed(_ image: CGImage, side: Int, size: CGSize) -> [UInt8]? {
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                       space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
         context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // Core Graphics counts from the bottom: the top-left corner is at y = side − height.
+        context.draw(image, in: CGRect(x: 0, y: CGFloat(side) - size.height, width: size.width, height: size.height))
         guard let data = context.data else { return nil }
-        return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height * 4))
+        return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: side * side * 4))
     }
 
     /// Grey bytes of the image stretched to a `side` square, on white where it is transparent.
@@ -268,14 +289,5 @@ enum ComicTextPixels {
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         guard let data = context.data else { return nil }
         return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: side * side))
-    }
-}
-
-enum ComicTextPreferences {
-    static let enabledKey = "reader.comicTextRecognition"
-    /// On once the models are downloaded; a person can switch back to Vision without deleting them.
-    static var enabled: Bool {
-        get { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 }

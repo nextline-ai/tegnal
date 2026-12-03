@@ -1,76 +1,82 @@
 package work.nextline.tegnal
 
-import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
  * The comic text models' arithmetic (`ComicTextDecoding` on iOS), kept apart from ONNX Runtime and
- * Android so JVM tests check it against the Python reference (docs/ocr/model/reference.py).
+ * Android so JVM tests check it against the Python reference (docs/ocr/model/ctd.py, reference.py).
  */
 object ComicTextDecoding {
-    const val DETECTOR_SIDE = 640
+    const val DETECTOR_SIDE = 1024
     const val RECOGNIZER_SIDE = 224
     const val START = 2
     const val END = 3
     const val FIRST_TEXT = 5
     const val MAXIMUM_LENGTH = 300
-    const val LABELS = 3
 
-    /** Lettering found at or above this score is read; balloons need more to count. */
-    const val TEXT_THRESHOLD = 0.3f
-    const val BUBBLE_THRESHOLD = 0.4f
+    /** Per row: centre x, centre y, width, height (square pixels), objectness, two class scores. */
+    const val ROW_LENGTH = 7
 
-    enum class Kind { BUBBLE, BALLOON_TEXT, FREE_TEXT }
+    /** A block is read when objectness × its better class score reaches this. */
+    const val THRESHOLD = 0.4f
+
+    /** Of two blocks overlapping more than this (intersection over union), the weaker is dropped. */
+    const val DUPLICATE_OVERLAP = 0.35
+
+    /** Each side of a block's crop grows by this share of its size. */
+    const val CROP_MARGIN = 0.05
 
     /** One find, normalized to the image with a top-left origin. */
-    data class Block(val kind: Kind, val score: Float, val left: Double, val top: Double, val right: Double, val bottom: Double) {
+    data class Block(val score: Float, val left: Double, val top: Double, val right: Double, val bottom: Double) {
         val width get() = right - left
         val height get() = bottom - top
     }
 
     /**
-     * RT-DETR: per query a sigmoid score for each class, and a box as normalized centre and size.
-     * Overlapping finds of the same kind (lettering or balloon) keep the stronger one.
+     * comic-text-detector's text-block rows as blocks normalized to the page, strongest first,
+     * overlaps removed. The page was drawn at [drawnWidth] × [drawnHeight] from the square's
+     * top-left corner.
      */
-    fun blocks(logits: FloatArray, boxes: FloatArray): List<Block> {
-        val queries = minOf(logits.size / LABELS, boxes.size / 4)
+    fun blocks(rows: FloatArray, drawnWidth: Double, drawnHeight: Double): List<Block> {
+        if (drawnWidth <= 0 || drawnHeight <= 0) return emptyList()
         val found = mutableListOf<Block>()
-        for (query in 0 until queries) {
-            var best = 0
-            var score = Float.NEGATIVE_INFINITY
-            for (label in 0 until LABELS) {
-                val value = logits[query * LABELS + label]
-                if (value > score) { score = value; best = label }
-            }
-            val probability = (1 / (1 + exp(-score.toDouble()))).toFloat()
-            val kind = Kind.entries[best]
-            if (probability < (if (kind == Kind.BUBBLE) BUBBLE_THRESHOLD else TEXT_THRESHOLD)) continue
-            val cx = boxes[query * 4].toDouble()
-            val cy = boxes[query * 4 + 1].toDouble()
-            val w = boxes[query * 4 + 2].toDouble()
-            val h = boxes[query * 4 + 3].toDouble()
-            val left = maxOf(0.0, cx - w / 2)
-            val top = maxOf(0.0, cy - h / 2)
-            val right = minOf(1.0, cx + w / 2)
-            val bottom = minOf(1.0, cy + h / 2)
-            if (right - left <= 0.002 || bottom - top <= 0.002) continue
-            found.add(Block(kind, probability, left, top, right, bottom))
+        for (row in 0 until rows.size / ROW_LENGTH) {
+            val base = row * ROW_LENGTH
+            val score = rows[base + 4] * maxOf(rows[base + 5], rows[base + 6])
+            if (score < THRESHOLD) continue
+            val cx = rows[base].toDouble()
+            val cy = rows[base + 1].toDouble()
+            val w = rows[base + 2].toDouble()
+            val h = rows[base + 3].toDouble()
+            val left = maxOf(0.0, (cx - w / 2) / drawnWidth)
+            val top = maxOf(0.0, (cy - h / 2) / drawnHeight)
+            val right = minOf(1.0, (cx + w / 2) / drawnWidth)
+            val bottom = minOf(1.0, (cy + h / 2) / drawnHeight)
+            if ((right - left) * drawnWidth < 2 || (bottom - top) * drawnHeight < 2) continue
+            found.add(Block(score, left, top, right, bottom))
         }
         val kept = mutableListOf<Block>()
         for (block in found.sortedByDescending { it.score }) {
-            val textual = block.kind != Kind.BUBBLE
-            if (kept.none { (it.kind != Kind.BUBBLE) == textual && overlap(it, block) > 0.6 }) kept.add(block)
+            if (kept.none { union(it, block, drawnWidth, drawnHeight) > DUPLICATE_OVERLAP }) kept.add(block)
         }
         return kept
     }
 
-    /** Intersection over the smaller box. */
-    fun overlap(a: Block, b: Block): Double {
-        val width = minOf(a.right, b.right) - maxOf(a.left, b.left)
-        val height = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
-        if (width <= 0 || height <= 0) return 0.0
-        return width * height / maxOf(1e-9, minOf(a.width * a.height, b.width * b.height))
+    /** Intersection over union, measured in the square's pixels. */
+    fun union(a: Block, b: Block, width: Double, height: Double): Double {
+        val w = minOf(a.right, b.right) - maxOf(a.left, b.left)
+        val h = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+        if (w <= 0 || h <= 0) return 0.0
+        val shared = w * width * h * height
+        val both = a.width * width * a.height * height + b.width * width * b.height * height - shared
+        return if (both > 0) shared / both else 0.0
+    }
+
+    /** The size the page is drawn at in the detector's square: its long side fills it. */
+    fun drawnSize(width: Int, height: Int, side: Int = DETECTOR_SIDE): Pair<Int, Int> {
+        val scale = side.toDouble() / maxOf(width, height, 1)
+        return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
     }
 
     /**
@@ -139,30 +145,36 @@ object ComicTextDecoding {
         return ordered
     }
 
-    /** Pixels of a box given in normalized coordinates, as the reference crops: start floored, end rounded. */
+    /**
+     * Pixels of a block, grown by [CROP_MARGIN] on each side, as the reference crops: start floored,
+     * end rounded.
+     */
     fun pixels(block: Block, width: Int, height: Int): PageText.Box {
-        val left = maxOf(0, (block.left * width).toInt())
-        val top = maxOf(0, (block.top * height).toInt())
-        val right = minOf(width, (block.right * width).roundToInt())
-        val bottom = minOf(height, (block.bottom * height).roundToInt())
+        val padX = block.width * CROP_MARGIN
+        val padY = block.height * CROP_MARGIN
+        val left = maxOf(0, ((block.left - padX) * width).toInt())
+        val top = maxOf(0, ((block.top - padY) * height).toInt())
+        val right = minOf(width, ((block.right + padX) * width).roundToInt())
+        val bottom = minOf(height, ((block.bottom + padY) * height).roundToInt())
         return PageText.Box(left, top, right, bottom)
     }
 }
 
-/**
- * The models' inputs from ARGB pixels (Android's `Bitmap.getPixels`, Java's `BufferedImage.getRGB`).
- * Resizing follows Pillow's bilinear filter, which widens its support when shrinking, as the
- * reference does; transparent pixels sit on white.
- */
 object ComicTextPixels {
-    /** The whole page stretched to the detector's square, RGB scaled to 0…1, planar [3, side, side]. */
+    /**
+     * The page for comic-text-detector: scaled so its long side fills the square, drawn from the
+     * top-left corner on black, RGB scaled to 0…1, planar [3, side, side].
+     */
     fun detectorInput(argb: IntArray, width: Int, height: Int, side: Int = ComicTextDecoding.DETECTOR_SIDE): FloatArray {
+        val (drawnWidth, drawnHeight) = ComicTextDecoding.drawnSize(width, height, side)
         val plane = side * side
         val output = FloatArray(3 * plane)
         for (channel in 0 until 3) {
             val shift = 16 - 8 * channel
-            val resized = resize({ x, y -> channel(argb[y * width + x], shift) }, width, height, side, side)
-            for (i in 0 until plane) output[channel * plane + i] = resized[i] / 255f
+            val resized = resize({ x, y -> channel(argb[y * width + x], shift) }, width, height, drawnWidth, drawnHeight)
+            for (y in 0 until drawnHeight) {
+                for (x in 0 until drawnWidth) output[channel * plane + y * side + x] = resized[y * drawnWidth + x] / 255f
+            }
         }
         return output
     }

@@ -1,5 +1,5 @@
-// The comic text models' signed list, the installed set on disk, the on/off preference, and the
-// settings page that downloads and deletes them.
+// The comic text models' signed list, the installed set on disk, which works need them, and the
+// settings page and reader prompt that download them.
 
 import 'dart:convert';
 import 'dart:io';
@@ -19,7 +19,7 @@ const _digest = '000000000000000000000000000000000000000000000000000000000000000
 
 Map<String, Object?> _file(String name, {int size = 10}) => {'name': name, 'path': 'models/comic-text/1/$name', 'size': size, 'sha256': _digest};
 
-Map<String, Object?> _listing({int version = 1, List<String> names = ComicTextModelListing.fileNames, String id = 'comic-text'}) => {
+Map<String, Object?> _listing({int version = 2, List<String> names = ComicTextModelListing.fileNames, String id = 'comic-text'}) => {
   'id': id,
   'version': version,
   'title': 'Comic Text Detector + Manga OCR',
@@ -45,7 +45,7 @@ void main() {
     test('a signed list gives its model with the four files', () {
       final models = ComicTextCatalog.open(_envelope(key, _catalog([_listing()])), key.public);
       expect(models.single.id, 'comic-text');
-      expect(models.single.version, 1);
+      expect(models.single.version, 2);
       expect(models.single.license, 'Apache-2.0');
       expect([for (final file in models.single.files) file.name], ComicTextModelListing.fileNames);
       expect(models.single.size, 40);
@@ -67,6 +67,8 @@ void main() {
           _listing(id: 'extra', names: [...ComicTextModelListing.fileNames, 'model.onnx']),
           {..._listing(id: 'climbing'), 'files': [for (final name in ComicTextModelListing.fileNames) {..._file(name), 'path': '../$name'}]},
           _listing(id: 'zero', version: 0),
+          // Version 1 had the older detector, which this app no longer reads.
+          _listing(id: 'older', version: 1),
           _listing(),
         ])),
         key.public,
@@ -82,7 +84,7 @@ void main() {
       if (root.existsSync()) root.deleteSync(recursive: true);
     });
 
-    ComicTextModelListing listing({int version = 1}) => ComicTextModelListing.fromJson(_listing(version: version))!;
+    ComicTextModelListing listing({int version = 2}) => ComicTextModelListing.fromJson(_listing(version: version))!;
 
     Directory download(ComicTextModelFiles files, {List<String> names = ComicTextModelListing.fileNames}) {
       final folder = files.staging();
@@ -96,9 +98,9 @@ void main() {
       final files = ComicTextModelFiles(Directory('${root.path}/ComicTextModels'));
       expect(files.installed(), isNull);
       files.install(download(files), listing());
-      expect(files.installed()?.version, 1);
-      files.install(download(files), listing(version: 2));
       expect(files.installed()?.version, 2);
+      files.install(download(files), listing(version: 3));
+      expect(files.installed()?.version, 3);
       expect(root.listSync(recursive: true).whereType<Directory>().where((folder) => folder.path.contains('staging-')), isEmpty);
       File('${files.current.path}/vocab.txt').deleteSync();
       expect(files.installed(), isNull, reason: 'A set missing a file cannot be read');
@@ -114,28 +116,28 @@ void main() {
       expect(files.root.existsSync(), isFalse);
     });
 
-    test('the native reader is given the folder only when the models are here and on', () {
-      ContentPreferences.defaults = MemoryPreferences();
+    test('the native reader is given the folder only when the models are here', () {
       final files = ComicTextModelFiles(Directory('${root.path}/ComicTextModels'));
       final store = ComicTextModelStore(files: files, key: key.public);
       expect(store.usable, isNull);
       files.install(download(files), listing(version: 3));
       final installed = ComicTextModelStore(files: files, key: key.public);
       expect(installed.usable, (folder: files.current.path, version: 3));
-      ComicTextPreferences.setEnabled(false);
-      expect(installed.usable, isNull);
-      ComicTextPreferences.setEnabled(true);
       installed.offered = listing(version: 4);
       expect(installed.updateAvailable, isTrue);
     });
   });
 
-  test('the settings row reads Not Downloaded, On or Off, and the models start on', () {
-    expect(ComicTextPreferences.enabled(MemoryPreferences()), isTrue);
-    expect(ComicTextPreferences.enabled(MemoryPreferences({ComicTextPreferences.enabledKey: false})), isFalse);
-    expect(ComicTextPreferences.status(installed: false, enabled: true), 'Not Downloaded');
-    expect(ComicTextPreferences.status(installed: true, enabled: true), 'On');
-    expect(ComicTextPreferences.status(installed: true, enabled: false), 'Off');
+  test('only Japanese works use the models, and AI translation into Japanese does not need them', () {
+    expect(ComicTextPreferences.needed('japanese'), isTrue);
+    expect(ComicTextPreferences.needed(' Japanese '), isTrue);
+    expect(ComicTextPreferences.needed('english'), isFalse);
+    expect(ComicTextPreferences.needed(null), isFalse);
+    expect(ComicTextPreferences.neededForAI('japanese', 'ko'), isTrue);
+    expect(ComicTextPreferences.neededForAI('japanese', 'ja'), isFalse);
+    expect(ComicTextPreferences.neededForAI('english', 'ko'), isFalse);
+    expect(ComicTextPreferences.status(installed: false), 'Not Downloaded');
+    expect(ComicTextPreferences.status(installed: true), 'Downloaded');
   });
 
   group('settings page', () {
@@ -178,7 +180,7 @@ void main() {
       return store;
     }
 
-    testWidgets('without the models the switch is off limits and Download Model shows', semanticsEnabled: false, (tester) async {
+    testWidgets('without the models Download Model shows', semanticsEnabled: false, (tester) async {
       await pump(tester, installed: false);
       expect(find.text('Comic Text Recognition'), findsOneWidget);
       expect(find.text('Comic Text Detector + Manga OCR'), findsOneWidget);
@@ -187,12 +189,10 @@ void main() {
       expect(find.byKey(const ValueKey('comicText.delete')), findsNothing);
     });
 
-    testWidgets('with the models the switch turns them off, and Delete asks first', semanticsEnabled: false, (tester) async {
+    testWidgets('with the models there is no switch, and Delete asks first', semanticsEnabled: false, (tester) async {
       final store = await pump(tester, installed: true);
       expect(find.byKey(const ValueKey('comicText.download')), findsNothing);
-      await tester.tap(find.byType(TegnalSwitch));
-      await tester.pumpAndSettle();
-      expect(ComicTextPreferences.enabled(), isFalse);
+      expect(find.byType(TegnalSwitch), findsNothing);
       await tester.tap(find.byKey(const ValueKey('comicText.delete')));
       await tester.pumpAndSettle();
       expect(find.text('Delete the Comic Text Models?'), findsOneWidget);
@@ -202,6 +202,40 @@ void main() {
       expect(store.files.installed(), isNull);
       expect(forgotten, contains('comicTextForget'));
       expect(find.byKey(const ValueKey('comicText.download')), findsOneWidget);
+    });
+
+    testWidgets('the reader prompt offers the download with its size and closes once the models are installed', semanticsEnabled: false, (tester) async {
+      final store = await pump(tester, installed: false);
+      bool? result;
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: Builder(
+            builder: (context) => CupertinoButton(
+              onPressed: () async => result = await showComicTextDownloadPrompt(context),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Download the Model for AI Translation'), findsOneWidget);
+      expect(find.textContaining('Download ('), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('comicText.prompt.later')));
+      await tester.pumpAndSettle();
+      expect(result, isFalse);
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final folder = store.files.staging();
+      for (final name in ComicTextModelListing.fileNames) {
+        File('${folder.path}/$name').writeAsStringSync(name);
+      }
+      store.files.install(folder, store.offered!);
+      store.installed = store.files.installed();
+      store.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Download the Model for AI Translation'), findsNothing);
+      expect(result, isTrue);
     });
   });
 }

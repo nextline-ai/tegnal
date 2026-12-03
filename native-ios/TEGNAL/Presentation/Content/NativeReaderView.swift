@@ -62,6 +62,8 @@ struct NativeReaderView: View {
     @State private var viewports: [Int: CGRect] = [:]
     @State private var toast: String?
     @State private var confirmingDownloadDelete = false
+    /// AI translation was asked for on a Japanese work before the comic text models were downloaded.
+    @State private var askingComicTextModels = false
     @State private var confirmingDownloadCancel = false
     @State private var saveFeedback: WorkSaveFeedback?
     /// Whether the work is bookmarked, read again each time the quick menu opens.
@@ -279,6 +281,9 @@ struct NativeReaderView: View {
             Button(L10n.text("Keep Downloading"), role: .cancel) {}
         } message: {
             Text(L10n.text("Pages downloaded so far are deleted."))
+        }
+        .sheet(isPresented: $askingComicTextModels) {
+            ComicTextDownloadPrompt { setTranslationMode(.ai) }
         }
         .alert(L10n.text("Delete Download?"), isPresented: $confirmingDownloadDelete) {
             Button(L10n.text("Delete"), role: .destructive) { deleteDownload() }
@@ -646,6 +651,10 @@ struct NativeReaderView: View {
     /// The switch under the page; AI or standard becomes what Translate starts next time.
     private func setTranslationMode(_ mode: ReaderTranslationMode) {
         guard mode != translationMode else { return }
+        if mode == .ai, needsComicTextModels {
+            askingComicTextModels = true
+            return
+        }
         translation.stop()
         translation.style = ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity)
         translationRequest = nil
@@ -659,6 +668,13 @@ struct NativeReaderView: View {
             translation.toggle()
             followTranslation()
         }
+    }
+    /// AI translation reads a Japanese work with the comic text models only, so it waits for them.
+    private var needsComicTextModels: Bool {
+        let target = ReaderTranslationLanguage.resolved(ReaderTranslationLanguage.preference(booru: false))
+        return ComicTextReader.needed(forLanguage: ReaderSourceLanguage.code(for: gallery?.language))
+            && Locale.Language(identifier: target).languageCode?.identifier != "ja"
+            && ComicTextModelFiles.installed() == nil
     }
     private func translateCurrentPage() {
         translationRequest = ReaderTranslationRequest(index: currentPage, rect: viewports[currentPage] ?? CGRect(x: 0, y: 0, width: 1, height: 1))

@@ -3633,13 +3633,15 @@
 
 /* Comic text recognition */
 "Comic Text Recognition" = "漫画の文字認識";
+"AI translation of Japanese works needs the comic text models. Download them in Translation settings." = "日本語作品のAI翻訳には漫画文字認識モデルが必要です。翻訳設定でダウンロードしてください。";
+"comicText.settings.footer" = "日本語作品をAI翻訳するとき、このモデルでページを読み取ります。吹き出しや書き文字をひとつずつ見つけ、縦書きやふりがなも含めて文字をまとめて読み取ります。日本語作品のAI翻訳にはこのモデルが必要です。英語やほかの言語はこれまでどおりAppleの文字認識を使います。";
+"comicText.delete.message" = "再ダウンロードするまで、日本語作品のAI翻訳は使えません。標準翻訳はAppleの文字認識で引き続き使えます。";
+"Download the Model for AI Translation" = "AI翻訳用モデルをダウンロード";
+"comicText.prompt.body" = "日本語作品をAIで翻訳するには、まず漫画専用モデルが吹き出しを見つけ、縦書きやふりがなも含めて文字を読み取ります。一度ダウンロードすればAI翻訳を使えます。モデルはこのデバイスで動作し、ページはどこにも送信されません。";
+"Download (%@)" = "ダウンロード (%@)";
+"Not Now" = "今はしない";
 "Not Downloaded" = "未ダウンロード";
-"Read Comics with the Comic Models" = "漫画用モデルで読む";
-"Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, Apple’s text recognition reads them as before. Other languages always use Apple’s." = "日本語のページを漫画の文字向けに作られたモデルで読みます。縦書きの吹き出し、ふりがな、装飾された書体も読めます。オフにすると、これまでどおり Apple の文字認識で読みます。ほかの言語は常に Apple の文字認識を使います。";
-"Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere." = "吹き出しやト書きを一つずつ見つけ、その文字をまとめて読みます。日本語のみ対応です。モデルはこのデバイス上で動き、ページはどこにも送信されません。";
 "Delete the Comic Text Models?" = "漫画の文字認識モデルを削除しますか？";
-"Japanese pages are read with Apple’s text recognition until you download them again." = "もう一度ダウンロードするまで、日本語のページは Apple の文字認識で読みます。";
-"Download the comic text models in Translation settings first." = "先に翻訳設定で漫画の文字認識モデルをダウンロードしてください。";
 "This image could not be read for translation." = "翻訳のためにこの画像を読み取れませんでした。";
 "The comic text models could not read this image." = "漫画の文字認識モデルがこの画像を読み取れませんでした。";
 "Downloaded" = "ダウンロード済み";
