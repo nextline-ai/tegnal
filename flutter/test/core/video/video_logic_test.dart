@@ -90,8 +90,8 @@ void main() {
       },
       challengeDelay: Duration.zero,
     );
-    await client.feed(const VideoFeedRequest(), 1);
-    await client.feed(const VideoFeedRequest(), 2);
+    await client.feed(const VideoFeedRequest(sort: VideoSort.hot), 1);
+    await client.feed(const VideoFeedRequest(sort: VideoSort.hot), 2);
     expect(sent.length, 2);
     expect(sent[0].headers['Referer'], 'https://www.tube.example/');
     expect(sent[0].headers['Cookie'], contains('age_verified=1'));

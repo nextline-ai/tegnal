@@ -159,6 +159,9 @@ class VideoTransport {
 
   void forget(String url) => _cache.remove(url);
 
+  /// Everything remembered for a while (lists, suggestions, profiles), for a pull to refresh.
+  void forgetAll() => _cache.clear();
+
   // MARK: Requests
 
   /// A page's text. [cacheFor] keeps the answer that long; requests for the same address on the way are joined.

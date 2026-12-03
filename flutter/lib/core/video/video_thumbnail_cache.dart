@@ -62,7 +62,8 @@ class VideoThumbnailCache {
         HttpExchange(
           method: 'GET',
           url: Uri.parse(url),
-          headers: {'User-Agent': VideoTransport.userAgentFor(Uri.parse(url)), ...?_referer()},
+          // Named a picture: the addresses end in resize steps, not a file name, so they would pass for a page.
+          headers: {'User-Agent': VideoTransport.userAgentFor(Uri.parse(url)), 'Sec-Fetch-Dest': 'image', ...?_referer()},
           timeout: const Duration(seconds: 20),
         ),
       );

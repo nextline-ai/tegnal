@@ -254,7 +254,9 @@ void main() {
 </body></html>''';
       final front = TubeParser.page(home, const VideoHomeScope());
       expect(front.items.map((item) => item.key).toList(), ['home1', 'home2']);
-      expect(front.hasMore, isFalse, reason: "the front page's Next leads to the browse list, not to more of itself");
+      expect(front.hasMore, isFalse, reason: "a front page with no link to the featured list's second page ends there");
+      final continuing = home.replaceAll('href="/video"', 'href="/video?page=2"');
+      expect(TubeParser.page(continuing, const VideoHomeScope()).hasMore, isTrue, reason: 'the front page goes on as the featured list, as its own link does');
 
       final channel = VideoPerson(kind: VideoPersonKind.channel, slug: 'sample-channel', name: 'Sample Channel');
       final profile =
@@ -280,11 +282,14 @@ void main() {
     test('feed addresses', () {
       String address(VideoFeedRequest request, [int page = 1]) => TubeParser.feedURL(request, page);
       const site = 'https://www.tube.example';
+      // The main feed: the front page, then the featured list from its page 2, as the website's own link goes.
       var request = const VideoFeedRequest();
-      expect(address(request), '$site/video');
+      expect(address(request), TubeParser.base);
       expect(address(request, 3), '$site/video?page=3');
       request = request.copyWith(scope: const VideoHomeScope());
-      expect(address(request, 2), site);
+      expect(address(request), TubeParser.base);
+      expect(address(request, 2), '$site/video?page=2');
+      expect(address(const VideoFeedRequest(hdOnly: true)), '$site/video?hd=1', reason: 'a filtered list is the browse list, not the front page');
 
       request = request.copyWith(scope: const VideoBrowseScope());
       final browse = <(VideoSort, String)>[

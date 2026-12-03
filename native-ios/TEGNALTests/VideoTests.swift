@@ -520,8 +520,8 @@ final class VideoTests: XCTestCase {
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Set-Cookie": "session=fresh; Path=/"])!
             return (Data("<html><body><ul id=\"videoCategory\"></ul></body></html>".utf8), response)
         }, challengeDelay: .zero, account: { ["session": "account", "member": "1"] })
-        _ = try await client.feed(VideoFeedRequest(), page: 1)
-        _ = try await client.feed(VideoFeedRequest(), page: 2)
+        _ = try await client.feed(VideoFeedRequest(sort: .hot), page: 1)
+        _ = try await client.feed(VideoFeedRequest(sort: .hot), page: 2)
         let sent = await requests.all
         XCTAssertTrue(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("session=account") == true)
         XCTAssertTrue(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("member=1") == true)
@@ -774,8 +774,8 @@ final class VideoTests: XCTestCase {
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Set-Cookie": "ss=visit1; Path=/"])!
             return (Data("<html><body><ul id=\"videoCategory\"></ul></body></html>".utf8), response)
         }, challengeDelay: .zero)
-        _ = try await client.feed(VideoFeedRequest(), page: 1)
-        _ = try await client.feed(VideoFeedRequest(), page: 2)
+        _ = try await client.feed(VideoFeedRequest(sort: .hot), page: 1)
+        _ = try await client.feed(VideoFeedRequest(sort: .hot), page: 2)
         let sent = await requests.all
         XCTAssertEqual(sent.count, 2)
         XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Referer"), "https://www.tube.example/")

@@ -41,7 +41,19 @@ abstract final class TubeParser {
   // MARK: Addresses
 
   /// The address of a list. [page] is 1-based.
+  /// Whether a list is the website's own main feed: its front page, or browsing in its default order
+  /// with no filters, which is what the front page continues into.
+  static bool isFrontPage(VideoFeedRequest request) => switch (request.scope) {
+    VideoHomeScope() => true,
+    VideoBrowseScope() =>
+      request.sort == VideoSort.featured && request.length == VideoLength.any && request.production == VideoProduction.any && !request.hdOnly,
+    _ => false,
+  };
+
   static String feedURL(VideoFeedRequest request, int page) {
+    // The front page is one mixed page (hot and most viewed where the visitor is, recently featured,
+    // channels); its own "more" link goes on to the featured list's page 2, and so does the app.
+    if (isFrontPage(request)) return page > 1 ? _address('/video', [('page', '$page')]) : base;
     var path = '/video';
     final query = <(String, String)>[];
     // Sort names differ by the kind of list: search calls newest "mr", browsing calls it "cm", and
@@ -49,10 +61,7 @@ abstract final class TubeParser {
     var sorts = <VideoSort, String>{VideoSort.hot: 'ht', VideoSort.mostViewed: 'mv', VideoSort.topRated: 'tr', VideoSort.newest: 'cm', VideoSort.longest: 'lg'};
     var filtered = true;
     switch (request.scope) {
-      case VideoHomeScope():
-        // The front page is one mixed feed with no further pages and no filters.
-        return base;
-      case VideoBrowseScope():
+      case VideoHomeScope() || VideoBrowseScope():
         break;
       case VideoCategoryScope(:final category):
         if (category.id.isNotEmpty && RegExp(r'^[0-9]+$').hasMatch(category.id)) {
@@ -156,7 +165,10 @@ abstract final class TubeParser {
       }
     }
     var hasMore = false;
-    if (scope is! VideoHomeScope) {
+    if (scope is VideoHomeScope) {
+      // The front page's only way on is its link to the featured list's second page.
+      hasMore = items.isNotEmpty && html.contains('/video?page=2');
+    } else {
       hasMore =
           items.isNotEmpty &&
           _matches(r'<li\b[^>]*class="([^"]*\bpage_next\b[^"]*)"[^>]*>\s*<a\b([^>]*)>', html).any((m) {

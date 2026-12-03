@@ -579,6 +579,9 @@ class ChatFixtureVideos implements VideoProviding {
 
   @override
   Future<void> forget(String key) async {}
+
+  @override
+  Future<void> forgetLists() async {}
   @override
   Future<List<VideoItem>> related(VideoDetail detail) async => [];
   @override

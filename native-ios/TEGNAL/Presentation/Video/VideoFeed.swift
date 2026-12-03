@@ -67,6 +67,13 @@ final class VideoFeedLoader {
         await work.value
     }
 
+    /// A pull to refresh: the website is asked again, past the short memory of lists, and the list on
+    /// screen stays until the new one arrives.
+    func refresh(_ request: VideoFeedRequest, source: any VideoProviding, startPage: Int = 1) async {
+        await source.forgetLists()
+        await load(request, source: source, keeps: true, startPage: startPage)
+    }
+
     func loadMoreIfNeeded(after item: VideoItem, source: any VideoProviding) {
         guard hasMore, !loadingMore, phase == .loaded, let index = items.firstIndex(where: { $0.id == item.id }), index >= items.count - 6 else { return }
         loadingMore = true
@@ -458,7 +465,7 @@ struct VideoFeedView: View {
         self.title = title
         var home = request
         var text = ""
-        if case .search(let query) = request.scope { text = query; home.scope = .browse; home.sort = .hot }
+        if case .search(let query) = request.scope { text = query; home.scope = .browse; home.sort = .featured }
         self.home = home
         _request = State(initialValue: request)
         _searchText = State(initialValue: text)
@@ -466,8 +473,15 @@ struct VideoFeedView: View {
 
     /// Explore's root, in the order last chosen there.
     static func exploring() -> VideoFeedView {
+        let defaults = ContentPreferences.defaults
+        // Explore opens on the website's own main feed (its default order). An order kept from before
+        // that was the rule, when Explore opened on Hot, is let go once.
+        if !defaults.bool(forKey: "video.explore.mainFeed") {
+            defaults.removeObject(forKey: "video.explore.sort")
+            defaults.set(true, forKey: "video.explore.mainFeed")
+        }
         var request = VideoFeedRequest()
-        request.sort = VideoSort(rawValue: ContentPreferences.defaults.string(forKey: "video.explore.sort") ?? "") ?? .hot
+        request.sort = VideoSort(rawValue: defaults.string(forKey: "video.explore.sort") ?? "") ?? .featured
         request.period = VideoPeriod(rawValue: ContentPreferences.defaults.string(forKey: "video.explore.period") ?? "") ?? .week
         return VideoFeedView(request: request)
     }
@@ -505,7 +519,7 @@ struct VideoFeedView: View {
         }
         .clearTopScrollEdge()
         .scrollDismissesKeyboard(.interactively)
-        .refreshable { await loader.load(request, source: source, keeps: true, startPage: startPage) }
+        .refreshable { await loader.refresh(request, source: source, startPage: startPage) }
         .searchHistoryClearAlert(isPresented: $confirmingHistoryClear) { store.clearSearches() }
         .pageJumpPrompt(isPresented: $choosingPage, jump: PageJump.video(request.scope), suggested: loader.page + 1) { jump(to: $0) }
         .toolbar {
