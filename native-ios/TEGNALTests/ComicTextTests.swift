@@ -93,17 +93,84 @@ final class ComicTextTests: XCTestCase {
         XCTAssertFalse(asked)
     }
 
+    func testDilateGrowsLetteringByTheRadius() {
+        var input = [Bool](repeating: false, count: 7 * 5)
+        input[2 * 7 + 3] = true
+        let grown = ComicTextTypesetting.dilate(input, width: 7, height: 5, radius: 1)
+        XCTAssertEqual(grown.filter { $0 }.count, 9)
+        XCTAssertTrue(grown[1 * 7 + 2] && grown[3 * 7 + 4])
+        XCTAssertFalse(grown[0 * 7 + 3])
+    }
+
+    /// A drawn page with a white, a black and a grey balloon and lettering on the art: each block's
+    /// lettering is painted out, balloons give room to their whole middle, colors follow the page.
+    /// Saves the page as the reader draws it to docs/ocr/model/build/typeset-ios.png.
+    @MainActor func testModelsSetTranslationsWhereTheLetteringWas() async throws {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "docs/ocr/model")
+        let models = root.appending(path: "publish/comic-text", directoryHint: .isDirectory)
+        guard FileManager.default.fileExists(atPath: models.appending(path: "vocab.txt").path),
+              let image = UIImage(contentsOfFile: root.appending(path: "samples/colors.png").path),
+              let pixels = image.cgImage else { throw XCTSkip("comic text models are not built on this Mac") }
+        let listing = ComicTextModelListing(id: "comic-text", version: 3, title: "t", credit: "c", source: "s", license: "l", files: [])
+        try await ComicTextModelFiles.install(download: models, listing: listing)
+        await ComicTextReader.shared.reset()
+        defer { ComicTextModelFiles.remove() }
+        let regions = try await ComicTextReader.shared.read(pixels)
+        XCTAssertEqual(regions.count, 5)
+        for region in regions {
+            let placement = try XCTUnwrap(region.placement)
+            XCTAssertEqual(placement.patches.count, 1, region.text)
+            XCTAssertNotNil(UIImage(data: placement.patches[0].png))
+            XCTAssertNotNil(placement.characterHeight)
+        }
+        func region(near x: CGFloat, _ y: CGFloat) throws -> ReaderTextRegion {
+            try XCTUnwrap(regions.min { hypot($0.bounds.midX - x, 1 - $0.bounds.midY - y) < hypot($1.bounds.midX - x, 1 - $1.bounds.midY - y) })
+        }
+        // Balloons, by their centres on the 1100 × 1560 page (top-left origin).
+        let white = try region(near: 300 / 1100, 330 / 1560), black = try region(near: 800 / 1100, 330 / 1560)
+        let grey = try region(near: 825 / 1100, 1125 / 1560), art = try region(near: 220 / 1100, 950 / 1560)
+        for balloon in [white, black, grey] {
+            let placement = try XCTUnwrap(balloon.placement)
+            XCTAssertFalse(placement.outlined, balloon.text)
+            XCTAssertGreaterThan(placement.bounds.width, balloon.bounds.width * 1.5, "the label uses the balloon's width")
+        }
+        XCTAssertTrue(try XCTUnwrap(art.placement).outlined)
+        XCTAssertLessThan(ReaderTranslationPlacement.luminance(try XCTUnwrap(black.placement?.background)), 0.2)
+        XCTAssertGreaterThan(ReaderTranslationPlacement.luminance(try XCTUnwrap(black.placement?.ink)), 0.8)
+        let red = try XCTUnwrap(grey.placement?.ink)
+        XCTAssertGreaterThan(Int(red >> 16), 150)
+        XCTAssertLessThan(Int((red >> 8) & 255), 80)
+
+        let translated = regions.enumerated().map { index, region in
+            region.replacingText(["다음 날 아침 역에서 만나자", "정말 괜찮은 거야?", "왜 여기 있는 거야?", "두근두근", "네 탓이야!!"][index % 5])
+        }
+        XCTAssertEqual(translated.map(\.placement), regions.map(\.placement), "translated text keeps its placement")
+        let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        let view = TranslatedPageView(frame: CGRect(x: 0, y: 0, width: 550, height: 780))
+        window.frame = view.frame
+        window.addSubview(view)
+        window.isHidden = false
+        view.configure(image, regions: translated)
+        view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        view.layoutIfNeeded()
+        let picture = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in view.drawHierarchy(in: view.bounds, afterScreenUpdates: true) }
+        try picture.pngData()?.write(to: root.appending(path: "build/typeset-ios.png"))
+        window.isHidden = true
+    }
+
     func testListingNeedsEveryPackageAndTheVocabulary() {
         func file(_ name: String) -> CensorModelFile { .init(name: name, path: "x/" + name, size: 10, sha256: String(repeating: "a", count: 64)) }
         let all = ["detector.mlpackage/Manifest.json", "ocr-encoder.mlpackage/Manifest.json", "ocr-decoder.mlpackage/Manifest.json", "vocab.txt"]
-        let listing = ComicTextModelListing(id: "comic-text", version: 2, title: "t", credit: "c", source: "s", license: "l", files: all.map(file))
+        let listing = ComicTextModelListing(id: "comic-text", version: 3, title: "t", credit: "c", source: "s", license: "l", files: all.map(file))
         XCTAssertTrue(listing.valid)
-        // Version 1 had the older detector, which this app no longer reads.
-        let older = ComicTextModelListing(id: "comic-text", version: 1, title: "t", credit: "c", source: "s", license: "l", files: all.map(file))
+        // Version 2 had no text mask, which this app now needs.
+        let older = ComicTextModelListing(id: "comic-text", version: 2, title: "t", credit: "c", source: "s", license: "l", files: all.map(file))
         XCTAssertFalse(older.valid)
-        let missing = ComicTextModelListing(id: "comic-text", version: 2, title: "t", credit: "c", source: "s", license: "l", files: all.dropLast().map(file))
+        let missing = ComicTextModelListing(id: "comic-text", version: 3, title: "t", credit: "c", source: "s", license: "l", files: all.dropLast().map(file))
         XCTAssertFalse(missing.valid)
-        let stray = ComicTextModelListing(id: "comic-text", version: 2, title: "t", credit: "c", source: "s", license: "l", files: (all + ["other.bin"]).map(file))
+        let stray = ComicTextModelListing(id: "comic-text", version: 3, title: "t", credit: "c", source: "s", license: "l", files: (all + ["other.bin"]).map(file))
         XCTAssertFalse(stray.valid)
     }
 
@@ -114,7 +181,7 @@ final class ComicTextTests: XCTestCase {
         guard let data = try? Data(contentsOf: file) else { throw XCTSkip("the list is not built on this Mac") }
         let catalog = try ComicTextCatalog.open(data, key: AddonMarket.live.publicKey)
         XCTAssertEqual(catalog.models.map(\.id), ["comic-text"])
-        XCTAssertEqual(catalog.models.first?.version, 2)
+        XCTAssertEqual(catalog.models.first?.version, 3)
         XCTAssertGreaterThan(catalog.models.first?.size ?? 0, 100_000_000)
         var tampered = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
         tampered["payload"] = Data(#"{"format":"tegnal-comic-text-models","schemaVersion":1,"models":[]}"#.utf8).base64EncodedString()
@@ -129,7 +196,7 @@ final class ComicTextTests: XCTestCase {
         let expectedFile = root.appending(path: "samples/expected.json")
         guard FileManager.default.fileExists(atPath: models.appending(path: "vocab.txt").path),
               let data = try? Data(contentsOf: expectedFile) else { throw XCTSkip("comic text models are not built on this Mac") }
-        let listing = ComicTextModelListing(id: "comic-text", version: 2, title: "t", credit: "c", source: "s", license: "l", files: [])
+        let listing = ComicTextModelListing(id: "comic-text", version: 3, title: "t", credit: "c", source: "s", license: "l", files: [])
         try await ComicTextModelFiles.install(download: models, listing: listing)
         await ComicTextReader.shared.reset()
         defer { ComicTextModelFiles.remove() }

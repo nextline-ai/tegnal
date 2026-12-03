@@ -233,7 +233,9 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     /// Translated text keeps sharp edges when the strip around the page is zoomed.
     private func updateTextSharpness() {
         let scale = (window?.screen.scale ?? 3) * max(1, sharedDisplayScale)
-        for label in translationLabels where label.contentScaleFactor != scale { label.contentScaleFactor = scale }
+        for label in translationLabels + translationOutlines.compactMap({ $0 }) where label.contentScaleFactor != scale {
+            label.contentScaleFactor = scale
+        }
     }
     var usesExternalGestures = false
     private var lockedScrollViews: [ObjectIdentifier] = []
@@ -365,6 +367,10 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     private var translationStyle = ReaderTranslationStyle()
     private var translationLabels: [UILabel] = []
     private var translationBackgrounds: [UIView] = []
+    /// The original lettering painted out (comic text models), under the labels.
+    private var translationPatches: [[UIImageView]] = []
+    /// Outlines behind labels set on the art.
+    private var translationOutlines: [UILabel?] = []
     private var translationLayoutSize = CGSize.zero
     /// Text and its padded background are children of the image so both zoom and pan with it.
     func setTranslation(_ regions: [ReaderTextRegion], style: ReaderTranslationStyle = ReaderTranslationStyle()) {
@@ -372,6 +378,19 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         translation = regions; translationStyle = style
         translationLabels.forEach { $0.removeFromSuperview() }
         translationBackgrounds.forEach { $0.removeFromSuperview() }
+        translationPatches.joined().forEach { $0.removeFromSuperview() }
+        translationOutlines.forEach { $0?.removeFromSuperview() }
+        translationPatches = regions.map { region in
+            (region.placement?.patches ?? []).compactMap { patch in
+                guard let image = UIImage(data: patch.png) else { return nil }
+                let view = UIImageView(image: image)
+                view.contentMode = .scaleToFill
+                view.isUserInteractionEnabled = false
+                view.alpha = style.opacity
+                imageView.addSubview(view)
+                return view
+            }
+        }
         translationBackgrounds = regions.map { _ in
             let background = UIView()
             background.isUserInteractionEnabled = false
@@ -386,6 +405,12 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
             label.isUserInteractionEnabled = false
             imageView.addSubview(label)
             return label
+        }
+        translationOutlines = regions.map { region in
+            guard region.placement?.outlined == true, !(region.placement?.patches.isEmpty ?? true) else { return nil }
+            let outline = makeLabel()
+            outline.isAccessibilityElement = false
+            return outline
         }
         translationLabels = regions.indices.map { index in
             let label = makeLabel()
@@ -409,14 +434,22 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
             let padded = region.placement == nil ? frame.insetBy(dx: -3, dy: -3) : frame
             let bounded = padded.intersection(imageBounds)
             let label = translationLabels[index], background = translationBackgrounds[index]
+            let typeset = !translationPatches[index].isEmpty
+            for (view, patch) in zip(translationPatches[index], region.placement?.patches ?? []) {
+                view.frame = CGRect(x: patch.area.minX * size.width, y: (1 - patch.area.maxY) * size.height,
+                                    width: patch.area.width * size.width, height: patch.area.height * size.height)
+            }
             label.isHidden = bounded.isEmpty
-            background.isHidden = bounded.isEmpty
+            background.isHidden = bounded.isEmpty || typeset
+            translationOutlines[index]?.isHidden = bounded.isEmpty
             guard !bounded.isEmpty else { continue }
             label.frame = bounded
             let font: UIFont
             let text: String
-            if region.placement != nil {
-                let fitted = ReaderTranslationLabel.fitted(region.text, in: bounded.insetBy(dx: 1, dy: 1))
+            if let placement = region.placement {
+                // Set no larger than the original characters, when they were measured.
+                let largest = placement.characterHeight.map { max(9, $0 * size.height * 1.1) }
+                let fitted = ReaderTranslationLabel.fitted(region.text, in: bounded.insetBy(dx: 1, dy: 1), largest: largest)
                 font = fitted.font
                 text = fitted.text
             } else {
@@ -431,6 +464,14 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
             label.attributedText = NSAttributedString(string: text, attributes: [
                 .font: font, .paragraphStyle: paragraph, .foregroundColor: colors.1,
             ])
+            if let outline = translationOutlines[index] {
+                // Drawn behind in the paper's color, a stroke wider than the glyphs' edges.
+                outline.frame = bounded
+                outline.attributedText = NSAttributedString(string: text, attributes: [
+                    .font: font, .paragraphStyle: paragraph, .strokeColor: colors.0.withAlphaComponent(1), .strokeWidth: 16,
+                ])
+            }
+            if typeset { continue }
 
             // The OCR box only constrains layout. The backing follows the wrapped text and its padding.
             let measured = label.sizeThatFits(CGSize(width: bounded.width, height: .greatestFiniteMagnitude))
