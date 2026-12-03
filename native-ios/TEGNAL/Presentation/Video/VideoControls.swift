@@ -30,7 +30,7 @@ private struct VideoScrubPreview: View {
         VStack(spacing: 6) {
             if playback.hasPreviews {
                 Color.black
-                    .overlay { if let tile { Image(uiImage: tile).resizable().scaledToFill() } }
+                    .overlay { CensorVeiled(tile) { tile in if let tile { Image(uiImage: tile).resizable().scaledToFill() } } }
                     .frame(width: 176, height: 99)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.85), lineWidth: 1.5) }

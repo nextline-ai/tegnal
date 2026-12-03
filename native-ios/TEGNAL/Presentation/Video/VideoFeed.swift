@@ -109,6 +109,8 @@ final class VideoPreviewer {
     var suspended = false { didSet { if suspended != oldValue { suspended ? stop() : schedule() } } }
 
     static var allowed: Bool {
+        // With Censor on no clip plays: lists show only a strong blur of each video's picture.
+        if ReaderPreferences.booruDefaults.bool(forKey: CensorSettings.enabledKey) { return false }
         // Previews start on their own, so they also follow Accessibility's Auto-Play Video Previews switch.
         if ProcessInfo.processInfo.isLowPowerModeEnabled || UIAccessibility.isReduceMotionEnabled || !UIAccessibility.isVideoAutoplayEnabled { return false }
         switch VideoPreferences.previews {
@@ -209,12 +211,13 @@ struct VideoPicture: View {
     @ScaledMetric(relativeTo: .caption2) private var markSize: CGFloat = 13
     private var store: VideoStore { .shared }
     private var previewer: VideoPreviewer { .shared }
+    @SwiftUI.AppStorage(CensorSettings.enabledKey, store: ReaderPreferences.booruDefaults) private var censored = false
 
     var body: some View {
         Color.black
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay { VideoThumbnail(item: item) }
-            .overlay { if previews, previewer.playing == item.id { VideoPreviewSurface().transition(.opacity) } }
+            .overlay { if previews, !censored, previewer.playing == item.id { VideoPreviewSurface().transition(.opacity) } }
             .overlay(alignment: .bottomTrailing) {
                 let parts = (item.isHD ? ["HD"] : []) + (item.duration > 0 ? [VideoFormat.duration(item.duration)] : [])
                 if !parts.isEmpty { VideoBadge(parts: parts).padding(style.inset(6)) }

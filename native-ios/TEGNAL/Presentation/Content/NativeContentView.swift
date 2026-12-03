@@ -1131,8 +1131,10 @@ private struct GalleryGridCard: View {
 
     var body: some View {
         GalleryCardLayout(title: preview.display?.title ?? L10n.text("Work %@", String(describing: id)), artists: preview.display?.artists ?? "", language: preview.display?.language ?? "", type: preview.display?.type ?? "", pages: preview.display?.pages) {
-            if let image { Image(uiImage: image).resizable().scaledToFill() }
-            else { Rectangle().fill(Color.secondary.opacity(0.12)).overlay { Image(systemName: AppMode.manga.icon).foregroundStyle(.secondary) } }
+            CensorVeiled(image) { image in
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                else { Rectangle().fill(Color.secondary.opacity(0.12)).overlay { Image(systemName: AppMode.manga.icon).foregroundStyle(.secondary) } }
+            }
         }
         .overlay(alignment: .topLeading) {
             HStack(spacing: style.inset(4)) {

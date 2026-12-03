@@ -401,7 +401,7 @@ enum ChatCapability: String, CaseIterable, Sendable {
 /// what an older app sends.
 enum ChatSupports {
     static let videos = "videos"
-    /// §13: this app can change Image Mode's censor (every iOS build since the tool).
+    /// §13: this app can change the censor (every iOS build since the tool).
     static let censor = "censor"
     static func current(safeMode: Bool, videoSites: Int) -> [String] { (videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : []) + [censor] }
     static func videoUsable(safeMode: Bool, videoSites: Int) -> Bool { !safeMode && videoSites > 0 }
