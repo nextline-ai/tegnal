@@ -97,8 +97,9 @@ struct RecapArtTile: View {
     @State private var image: UIImage?
     var body: some View {
         GeometryReader { geometry in
-            Group {
-                if !isPrivate, let image = image ?? work.flatMap({ artwork.cached($0, large: large) }) {
+            // With Censor on, a strong blur of the picture, or the issue's colors until it is ready.
+            CensorVeiled(isPrivate ? nil : image ?? work.flatMap({ artwork.cached($0, large: large) })) { image in
+                if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                 } else { RecapColorField(palette: palette, seed: seed + (work.map { Int(truncatingIfNeeded: $0.item.id) } ?? 0)) }
