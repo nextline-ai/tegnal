@@ -1299,3 +1299,133 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, body)
     }
 }
+
+/// AI translation through the chat server (cloud-translation.md).
+@MainActor final class CloudTranslationTests: XCTestCase {
+    private func translator(_ transport: StubChatTransport, own: (key: String, workspace: String?)? = nil,
+                            credentials: ChatMemoryCredentials = ChatMemoryCredentials(token: "dev.tok")) -> CloudTranslator {
+        let base = URL(string: "https://chat.test")!
+        return CloudTranslator(client: CloudTranslationClient(base: base, transport: transport, anthropic: URL(string: "https://anthropic.test/v1/messages")!),
+                               chat: ChatClient(base: base, transport: transport), credentials: credentials, ownKey: { own })
+    }
+
+    private func body(_ request: URLRequest) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+    }
+
+    func testAPageGoesToTheServerWithItsWorkAndContext() async throws {
+        let transport = StubChatTransport()
+        var sent: [String: Any] = [:]
+        transport.respond = { request in
+            XCTAssertEqual(request.url?.path, "/v1/translate")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer dev.tok")
+            sent = self.body(request)
+            return (200, #"{"translations":["안녕","좋아♡"],"cached":false,"pages":{"weekly":200,"weeklyLeft":199,"resetsAt":"2026-12-06T15:00:00Z","unlimitedUntil":"2026-12-06T00:00:00Z"}}"#)
+        }
+        let service = translator(transport)
+        let list = try await service.translate(CloudTranslationRequest(lines: ["こんにちは", "好きッ♡"], target: "ko", source: "japanese", work: 3757937, page: 4,
+                                                                        tags: ["female:big breasts"], context: [(source: "前", translation: "앞")]))
+        XCTAssertEqual(list, ["안녕", "좋아♡"])
+        XCTAssertEqual(sent["work"] as? Int, 3757937)
+        XCTAssertEqual(sent["page"] as? Int, 4)
+        XCTAssertEqual(sent["source"] as? String, "japanese")
+        XCTAssertEqual(sent["own"] as? Bool, false)
+        XCTAssertEqual((sent["context"] as? [[String: String]])?.first?["translation"], "앞")
+        XCTAssertEqual(service.pages?.weeklyLeft, 199)
+        XCTAssertEqual(service.pages?.isUnlimited(at: ChatDate.parse("2026-12-05T00:00:00Z")!), true)
+        XCTAssertEqual(service.pages?.isUnlimited(at: ChatDate.parse("2026-12-06T00:00:01Z")!), false)
+    }
+
+    func testServerAnswersBecomeErrorsThatSayWhatHappened() async {
+        let transport = StubChatTransport()
+        let cases: [(Int, String, CloudTranslationError)] = [
+            (429, #"{"error":"pages","pages":{"weekly":200,"weeklyLeft":0,"resetsAt":"2026-12-06T15:00:00Z"}}"#, .pagesUsedUp(ChatDate.parse("2026-12-06T15:00:00Z"))),
+            (429, #"{"error":"budget"}"#, .budget),
+            (422, #"{"error":"refused"}"#, .refused),
+            (403, #"{"error":"blocked"}"#, .blocked),
+            (404, #"{"error":"off"}"#, .off),
+            (502, #"{"error":"upstream"}"#, .server),
+        ]
+        for (status, answer, expected) in cases {
+            transport.respond = { _ in (status, answer) }
+            do {
+                _ = try await translator(transport).translate(CloudTranslationRequest(lines: ["x"], target: "ko"))
+                XCTFail("\(expected) expected")
+            } catch let error as CloudTranslationError {
+                XCTAssertEqual(error, expected)
+            } catch { XCTFail("\(error)") }
+        }
+        XCTAssertTrue(CloudTranslationError.pagesUsedUp(nil).allowsDeviceFallback)
+        XCTAssertFalse(CloudTranslationError.ownKey("x").allowsDeviceFallback)
+    }
+
+    func testAnUnknownDeviceRegistersAndAStaleTokenIsReplacedOnce() async throws {
+        let transport = StubChatTransport()
+        var redeemed = 0, tried = 0
+        transport.respond = { request in
+            if request.url?.path == "/v1/redeem" { redeemed += 1; return (200, #"{"token":"dev.new\#(redeemed)","unlocked":false}"#) }
+            tried += 1
+            return request.value(forHTTPHeaderField: "Authorization") == "Bearer dev.new1" ? (401, #"{"error":"token"}"#) : (200, #"{"translations":["a"]}"#)
+        }
+        let credentials = ChatMemoryCredentials(token: nil)
+        let list = try await translator(transport, credentials: credentials).translate(CloudTranslationRequest(lines: ["x"], target: "ko"))
+        XCTAssertEqual(list, ["a"])
+        XCTAssertEqual(redeemed, 2)
+        XCTAssertEqual(tried, 2)
+        XCTAssertEqual(credentials.token, "dev.new2")
+    }
+
+    func testAnOwnKeySendsTheServersRequestToAnthropicFromTheDevice() async throws {
+        let transport = StubChatTransport()
+        var anthropic: URLRequest?
+        transport.respond = { request in
+            if request.url?.host == "anthropic.test" {
+                anthropic = request
+                return (200, #"{"stop_reason":"end_turn","content":[{"type":"text","text":"{\"translations\":[\"가자\"]}"}]}"#)
+            }
+            XCTAssertEqual(self.body(request)["own"] as? Bool, true)
+            return (200, #"{"request":{"model":"claude-haiku-5-5","max_tokens":4000,"messages":[]}}"#)
+        }
+        let list = try await translator(transport, own: ("sk-ant-test", "wrkspc_1")).translate(CloudTranslationRequest(lines: ["行こうッ"], target: "ko"))
+        XCTAssertEqual(list, ["가자"])
+        XCTAssertEqual(anthropic?.value(forHTTPHeaderField: "x-api-key"), "sk-ant-test")
+        XCTAssertEqual(anthropic?.value(forHTTPHeaderField: "anthropic-workspace-id"), "wrkspc_1")
+        XCTAssertEqual(anthropic?.value(forHTTPHeaderField: "anthropic-version"), "2023-06-01")
+        XCTAssertEqual((try? JSONSerialization.jsonObject(with: anthropic?.httpBody ?? Data())) as? NSDictionary,
+                       ["model": "claude-haiku-5-5", "max_tokens": 4000, "messages": []] as NSDictionary)
+
+        transport.respond = { request in
+            request.url?.host == "anthropic.test" ? (401, #"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#)
+                : (200, #"{"request":{"model":"claude-haiku-5-5"}}"#)
+        }
+        do {
+            _ = try await translator(transport, own: ("bad", nil)).translate(CloudTranslationRequest(lines: ["x"], target: "ko"))
+            XCTFail("own key error expected")
+        } catch let error as CloudTranslationError { XCTAssertEqual(error, .ownKey("invalid x-api-key")) }
+    }
+
+    func testLeftoverSmallTsuIsDroppedUnlessTheTargetIsJapanese() {
+        XCTAssertEqual(CloudTranslationClient.translations(in: #"{"translations":["좋아ッ♡","가자っ!"]}"#, target: "ko"), ["좋아♡", "가자!"])
+        XCTAssertEqual(CloudTranslationClient.translations(in: #"{"translations":["いくッ"]}"#, target: "ja"), ["いくッ"])
+        XCTAssertNil(CloudTranslationClient.translations(in: "not json", target: "ko"))
+    }
+
+    /// The reader's session sends each page through the service and keeps the previous pages as context.
+    func testTheReaderSessionTranslatesThroughTheServerWithThePreviousPage() async throws {
+        let transport = StubChatTransport()
+        var requests: [[String: Any]] = []
+        transport.respond = { request in
+            let sent = self.body(request)
+            requests.append(sent)
+            let lines = sent["lines"] as? [String] ?? []
+            let data = try JSONSerialization.data(withJSONObject: ["translations": lines.map { "번역 " + $0 }])
+            return (200, String(decoding: data, as: UTF8.self))
+        }
+        let session = ReaderTranslationSession(cloud: translator(transport))
+        XCTAssertTrue(session.usesCloudForTests)
+        let first = try await session.translatePageForTests(["Hello there"], target: "ko", index: 0)
+        XCTAssertEqual(first, ["번역 Hello there"])
+        _ = try await session.translatePageForTests(["Next page"], target: "ko", index: 1)
+        XCTAssertEqual((requests.last?["context"] as? [[String: String]])?.first?["source"], "Hello there")
+    }
+}

@@ -64,6 +64,7 @@ struct NativeReaderView: View {
     @State private var confirmingDownloadDelete = false
     /// AI translation was asked for on a Japanese work before the comic text models were downloaded.
     @State private var askingComicTextModels = false
+    @State private var askingCloudConsent = false
     @State private var confirmingDownloadCancel = false
     @State private var saveFeedback: WorkSaveFeedback?
     /// Whether the work is bookmarked, read again each time the quick menu opens.
@@ -284,6 +285,9 @@ struct NativeReaderView: View {
         }
         .sheet(isPresented: $askingComicTextModels) {
             ComicTextDownloadPrompt { setTranslationMode(.ai) }
+        }
+        .sheet(isPresented: $askingCloudConsent) {
+            CloudTranslationConsent { setTranslationMode(.ai) }
         }
         .alert(L10n.text("Delete Download?"), isPresented: $confirmingDownloadDelete) {
             Button(L10n.text("Delete"), role: .destructive) { deleteDownload() }
@@ -651,6 +655,10 @@ struct NativeReaderView: View {
     /// The switch under the page; AI or standard becomes what Translate starts next time.
     private func setTranslationMode(_ mode: ReaderTranslationMode) {
         guard mode != translationMode else { return }
+        if mode == .ai, !CloudTranslator.hasConsent {
+            askingCloudConsent = true
+            return
+        }
         if mode == .ai, needsComicTextModels {
             askingComicTextModels = true
             return

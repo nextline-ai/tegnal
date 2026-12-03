@@ -1,3 +1,5 @@
+import '../../core/chat/cloud_translation.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -43,8 +45,24 @@ class ReaderTranslationCache {
 /// `ReaderTranslationSession`: translation mode. Once on, every page shows its translation over
 /// the original as it comes into view and the next spread is prepared ahead.
 class ReaderTranslationSession extends ChangeNotifier {
-  ReaderTranslationSession(this.preferences, {ReaderTranslationCache? cache}) : _cache = cache ?? ReaderTranslationCache.shared;
+  ReaderTranslationSession(this.preferences, {ReaderTranslationCache? cache, CloudTranslator? cloud})
+    : _cache = cache ?? ReaderTranslationCache.shared,
+      _cloud = cloud ?? (AITranslationModel.cloud ? CloudTranslator.shared : null);
   final ReaderTranslationCache _cache;
+
+  /// AI translation goes through the chat server's Claude translation (cloud-translation.md); the on-device model only
+  /// stands in when that cannot translate a page.
+  final CloudTranslator? _cloud;
+
+  /// The server said something that holds for the rest of this work (pages used up, the month's limit, a work it keeps
+  /// away from the model): the on-device path translates the following pages without asking again.
+  bool _cloudDown = false;
+
+  /// The work's tags: the server keeps some works away from the model.
+  List<String> _tags = const [];
+
+  /// Each translated page's lines and translations, so the next page keeps names and tone.
+  final _history = <int, List<(String, String)>>{};
 
   /// The page being read, so a small scroll or zoom does not throw its work away.
   ReaderTranslationJob? _inFlight;
@@ -130,6 +148,8 @@ class ReaderTranslationSession extends ChangeNotifier {
     _pages.clear();
     _completed.clear();
     _terms.clear();
+    _history.clear();
+    _cloudDown = false;
   }
 
   /// Translates visible spreads first, then one spread in the browsing direction.
@@ -176,6 +196,7 @@ class ReaderTranslationSession extends ChangeNotifier {
           (index: position, key: gallery.pages[position].hash, load: () => images.displayedData(gallery.pages[position], galleryID: gallery.id)),
       ],
       language: gallery.language,
+      tags: gallery.tags,
       rtl: rtl,
       retryCurrent: retryCurrent,
       visibleCount: visible.fold(0, (sum, start) => sum + math.min(count, total - start)),
@@ -189,6 +210,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     List<ReaderTranslationJob> jobs, {
     bool continues = true,
     String? language,
+    List<String> tags = const [],
     bool rtl = false,
     bool retryCurrent = false,
     int visibleCount = 1,
@@ -198,6 +220,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     if (!_on) return;
     _continues = continues;
     _language = language;
+    _tags = tags;
     _rtl = rtl;
     if (retryCurrent && jobs.isNotEmpty) {
       final page = jobs.first;
@@ -314,14 +337,35 @@ class ReaderTranslationSession extends ChangeNotifier {
     }
     final input = area == null ? bytes : await ImageTranslation.crop(bytes, area);
     if (!current()) return [];
-    final quick = await ImageTranslation.translate(input, target, language: language, improved: true, rtl: rtl, keepEffects: _keepsEffects);
-    // Sound effects are left as drawn and kept from the model, which mistakes their misread
-    // letters for words.
-    // Readings close enough to touch are one balloon, so their labels never overlap.
-    var regions = [
-      for (final region in TranslatedRegion.mergingNearby(quick))
-        if (!region.leaveEffectOriginal && !(_keepsEffects && TranslatedRegion.isShortLettering(region.source ?? region.text))) region,
-    ];
+    final cloud = _ai && !_cloudDown ? _cloud : null;
+    Future<List<TranslatedRegion>> read({required bool machine}) async {
+      final quick = await ImageTranslation.translate(input, target, language: language, improved: true, rtl: rtl, keepEffects: _keepsEffects, machine: machine);
+      // Sound effects are left as drawn and kept from the model, which mistakes their misread
+      // letters for words.
+      // Readings close enough to touch are one balloon, so their labels never overlap.
+      return [
+        for (final region in TranslatedRegion.mergingNearby(quick))
+          if (!region.leaveEffectOriginal && !(_keepsEffects && TranslatedRegion.isShortLettering(region.source ?? region.text))) region,
+      ];
+    }
+
+    var regions = await read(machine: cloud == null);
+    if (cloud != null && regions.isNotEmpty && current()) {
+      try {
+        final lines = await _cloudLines(cloud, regions, index, target);
+        if (!current()) return [];
+        return _visible([for (final (position, region) in regions.indexed) region.withText(lines[position])]);
+      } on CloudTranslationError catch (error) {
+        if (!error.allowsDeviceFallback) throw TranslationError(error.message, code: 'cloud');
+        // The server cannot translate this page: the on-device translation does, and says why once.
+        if (error.lasts) {
+          _cloudDown = true;
+          message ??= error.message;
+        }
+        if (!current()) return [];
+        regions = await read(machine: true);
+      }
+    }
     if (regions.isNotEmpty && generation == _generation && _on) {
       if (_ai && AITranslationModel.status == AITranslationModel.available) {
         final lines = await _refine(regions, index, target, current);
@@ -333,6 +377,25 @@ class ReaderTranslationSession extends ChangeNotifier {
 
   List<TranslatedRegion> _visible(List<TranslatedRegion> regions) =>
       regions.where((region) => !region.leaveEffectOriginal && region.text.trim().isNotEmpty && region.text != region.source).toList();
+
+  /// One page through the chat server, with the two pages before it as context.
+  Future<List<String>> _cloudLines(CloudTranslator cloud, List<TranslatedRegion> regions, int index, String target) async {
+    final sources = [for (final region in regions) region.source ?? region.text];
+    final lines = await cloud.translate(
+      CloudTranslationRequest(
+        lines: sources,
+        target: target,
+        source: _language,
+        work: _continues ? _workId : null,
+        page: _continues ? index : null,
+        tags: _tags,
+        context: _continues ? [...?_history[index - 2], ...?_history[index - 1]] : const [],
+      ),
+    );
+    if (lines.length != sources.length) throw const CloudTranslationError(CloudTranslationFailure.server);
+    if (_continues) _history[index] = [for (final (position, source) in sources.indexed) (source, lines[position])].take(40).toList();
+    return lines;
+  }
 
   Future<List<String>?> _refine(List<TranslatedRegion> regions, int index, String target, bool Function() current) async {
     final sources = [for (final region in regions) region.source ?? region.text];

@@ -199,6 +199,7 @@ struct BooruPostView: View {
     @State private var sheet: BooruViewerSheet?
     @State private var studiedTag: BooruStudiedTag?
     @State private var confirmingDownloadDelete = false
+    @State private var askingCloudConsent = false
     @State private var confirmingDownloadCancel = false
     private var showDownloads: Bool {
         get { sheet == .downloads }
@@ -472,6 +473,9 @@ struct BooruPostView: View {
             } message: {
                 Text(L10n.text("The part downloaded so far is deleted."))
             }
+            .sheet(isPresented: $askingCloudConsent) {
+                CloudTranslationConsent { setTranslationMode(.ai) }
+            }
             .alert(L10n.text("Delete Download?"), isPresented: $confirmingDownloadDelete) {
                 Button(L10n.text("Delete"), role: .destructive) { deleteDownload() }
                     .accessibilityIdentifier("booru.download.delete")
@@ -613,6 +617,10 @@ struct BooruPostView: View {
     /// The switch under the image; AI or standard becomes what Translate starts next time.
     private func setTranslationMode(_ mode: ReaderTranslationMode) {
         guard mode != translationMode else { return }
+        if mode == .ai, !CloudTranslator.hasConsent {
+            askingCloudConsent = true
+            return
+        }
         translation.stop()
         translationRequest = nil
         switch mode {
@@ -640,7 +648,7 @@ struct BooruPostView: View {
         let job = ReaderTranslationJob(index: index, key: item.id, crop: area) {
             try await BooruThumbnailCache.shared.translationImage(post: item, server: server, rect: area ?? ReaderTranslationCrop.fullPage)
         }
-        translation.follow([job], language: nil, continues: false, retryCurrent: retryCurrent)
+        translation.follow([job], language: nil, tags: item.tags, continues: false, retryCurrent: retryCurrent)
     }
     private func shortcut(_ command: ReaderShortcut) {
         guard sheet == nil, !showJump else { return }
