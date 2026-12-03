@@ -462,6 +462,8 @@ struct BooruMediaView: UIViewRepresentable {
     /// Translated balloons over the image, as the comics reader draws them.
     var translation: [ReaderTextRegion] = []
     var translationStyle = ReaderTranslationStyle()
+    /// A downloaded video's file, played from the device instead of the server.
+    var localVideo: URL? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
@@ -506,7 +508,8 @@ struct BooruMediaView: UIViewRepresentable {
         let censor = CensorSettings.load()
         // A still is checked and covered before WebKit sees it; animation and video are blurred whole.
         let coversStill = censor.enabled && !post.isVideo && !post.isAnimated
-        let key = post.id + ":" + (url?.absoluteString ?? "") + (censor.enabled ? ":censor:" + censor.signature : "")
+        let localVideo = post.isVideo ? localVideo : nil
+        let key = post.id + ":" + (url?.absoluteString ?? "") + (localVideo.map { ":file:" + $0.path } ?? "") + (censor.enabled ? ":censor:" + censor.signature : "")
         if coordinator.key != key {
             coordinator.resources.cancel()
             coordinator.key = key
@@ -516,7 +519,10 @@ struct BooruMediaView: UIViewRepresentable {
             coordinator.width = max(post.width, 1); coordinator.height = max(post.height, 1)
             var displayURL = url
             coordinator.resources.censor = coversStill ? censor : nil
-            if !post.isVideo, let url, url.scheme == "https" || coversStill {
+            coordinator.resources.file = localVideo
+            if let localVideo {
+                displayURL = URL(string: "tegnal-image://media/" + UUID().uuidString + "." + localVideo.pathExtension)
+            } else if !post.isVideo, let url, url.scheme == "https" || coversStill {
                 coordinator.resources.source = url; coordinator.resources.server = server
                 displayURL = URL(string: "tegnal-image://media/" + UUID().uuidString)
             }
@@ -608,7 +614,7 @@ struct BooruMediaView: UIViewRepresentable {
         let nonce = UUID().uuidString
         return """
         <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=8, user-scalable=yes">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data: tegnal-image:; media-src https: blob: data:; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data: tegnal-image:; media-src https: blob: data: tegnal-image:; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
         <meta name="referrer" content="origin"><style>
         html,body{margin:0;width:100%;height:100%;background:#000;color:white;-webkit-touch-callout:none;-webkit-user-select:none}body{display:flex;align-items:center;justify-content:center}
         #canvas{position:relative;flex:none}#media{display:block;width:100%;height:100%;object-fit:contain;visibility:hidden}
@@ -993,6 +999,8 @@ final class BooruImageResourceHandler: NSObject, WKURLSchemeHandler {
     /// Set, the image is checked and covered before WebKit receives it.
     var censor: CensorSettings?
     var onCensorFailed: ((String) -> Void)?
+    /// A downloaded video, served from the device in the ranges WebKit asks for.
+    var file: URL?
     private var pending: [ObjectIdentifier: Task<Void, Never>] = [:]
     func cancel() {
         for task in pending.values { task.cancel() }
@@ -1000,6 +1008,19 @@ final class BooruImageResourceHandler: NSObject, WKURLSchemeHandler {
     }
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         let id = ObjectIdentifier(urlSchemeTask)
+        if let file, let localURL = urlSchemeTask.request.url {
+            do {
+                let part = try Self.filePart(file, range: urlSchemeTask.request.value(forHTTPHeaderField: "Range"))
+                var headers = ["Content-Type": UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "video/mp4",
+                               "Content-Length": String(part.data.count), "Accept-Ranges": "bytes"]
+                if let range = part.range { headers["Content-Range"] = range }
+                guard let response = HTTPURLResponse(url: localURL, statusCode: part.range == nil ? 200 : 206, httpVersion: "HTTP/1.1", headerFields: headers) else { throw BooruError.invalidResponse }
+                urlSchemeTask.didReceive(response)
+                urlSchemeTask.didReceive(part.data)
+                urlSchemeTask.didFinish()
+            } catch { urlSchemeTask.didFailWithError(error) }
+            return
+        }
         guard let source, let server, let localURL = urlSchemeTask.request.url else {
             urlSchemeTask.didFailWithError(BooruError.invalidResponse); return
         }
@@ -1037,6 +1058,27 @@ final class BooruImageResourceHandler: NSObject, WKURLSchemeHandler {
     }
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
         pending.removeValue(forKey: ObjectIdentifier(urlSchemeTask))?.cancel()
+    }
+
+    /// The bytes of a file a `Range: bytes=a-b` header asks for, at most 4 MB at a time, with the
+    /// `Content-Range` to answer with; the whole file without a range.
+    nonisolated static func filePart(_ file: URL, range header: String?) throws -> (data: Data, range: String?) {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let size = Int(try handle.seekToEnd())
+        guard let header, header.hasPrefix("bytes="), size > 0 else {
+            try handle.seek(toOffset: 0)
+            return (try handle.readToEnd() ?? Data(), nil)
+        }
+        let bounds = header.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false).map { Int($0.trimmingCharacters(in: .whitespaces)) }
+        var start = bounds.first.flatMap { $0 } ?? 0, end = bounds.count > 1 ? bounds[1] ?? size - 1 : size - 1
+        // A suffix range ("bytes=-500") asks for the last bytes.
+        if bounds.first.flatMap({ $0 }) == nil, bounds.count > 1, let suffix = bounds[1] { start = max(0, size - suffix); end = size - 1 }
+        end = min(end, size - 1, start + 4 * 1024 * 1024 - 1)
+        guard start <= end else { throw BooruError.invalidResponse }
+        try handle.seek(toOffset: UInt64(start))
+        let data = try handle.read(upToCount: end - start + 1) ?? Data()
+        return (data, "bytes \(start)-\(start + data.count - 1)/\(size)")
     }
 }
 
@@ -1089,6 +1131,11 @@ actor BooruViewerImageCache {
     }
     func data(url: URL, server: BooruServer) async throws -> Data {
         try Task.checkCancellation()
+        // A downloaded image is read from the device; the server only when its file is gone.
+        if let file = DownloadedPosts.shared.file(for: url), let data = try? Data(contentsOf: file, options: .mappedIfSafe),
+           let image = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary), CGImageSourceGetCount(image) > 0 {
+            return data
+        }
         let key = server.canonicalAddress + ":" + server.id + ":" + url.absoluteString
         if let data = disk.read(key) {
             if let image = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary), CGImageSourceGetCount(image) > 0 { prepareDisplay(data, key: key); return data }

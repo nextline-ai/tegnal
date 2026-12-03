@@ -454,7 +454,15 @@ class BooruFolder {
 
   /// Kept from when each server had a folder of its own name, which is now its Uncategorized.
   static const uncategorizedPrefix = 'site:';
-  String get plainName => isUncategorized ? L10n.text('Uncategorized') : BooruServer.displayNameOf(name);
+  String get plainName => isUncategorized
+      ? L10n.text('Uncategorized')
+      : isDownloads
+      ? L10n.text('Downloads')
+      : BooruServer.displayNameOf(name);
+
+  /// Where downloaded images saved in no other folder are kept; global, so any server's fit.
+  static const downloadsID = 'downloads';
+  bool get isDownloads => id == downloadsID;
   String get displayName => FolderRule.markedName(plainName, isSmart: isSmart);
 
   /// Whether an image of a server may sit here.

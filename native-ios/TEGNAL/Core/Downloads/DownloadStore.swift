@@ -64,6 +64,10 @@ private struct DownloadSettings: Codable {
     @ObservationIgnored var comicDownloaded: ((NativeGallery) -> Void)?
     /// A comics download was deleted: its work leaves Downloads.
     @ObservationIgnored var comicDeleted: ((Int64) -> Void)?
+    /// An image-mode download finished: image Saved keeps it in Downloads when it is saved nowhere else.
+    @ObservationIgnored var postDownloaded: ((BooruPost) -> Void)?
+    /// An image-mode download was deleted: its image leaves Downloads.
+    @ObservationIgnored var postDeleted: ((BooruPost) -> Void)?
     /// Only the app's own store tells the library what is downloaded.
     @ObservationIgnored private var publishesDownloaded = false
     static let shared: DownloadStore = {
@@ -78,12 +82,17 @@ private struct DownloadSettings: Codable {
         #endif
         store.publishesDownloaded = true
         DownloadedWorks.shared.set(Set(store.downloadedComics.keys))
+        store.publishPosts()
         return store
     }()
     private(set) var items: [WorkDownload] = [] { didSet { indexComics() } }
     /// Each comics work whose download is complete, by its number (the same on every website), so
     /// Saved can mark it and the reader can open it from the device.
     private(set) var downloadedComics: [Int64: UUID] = [:]
+    /// Each image-mode post whose download is complete, by `serverID:postID`, so image Saved can mark
+    /// it and the viewer can show it from the device.
+    private(set) var downloadedPosts: [String: UUID] = [:]
+    @ObservationIgnored private var postFiles: [String: URL] = [:]
     @ObservationIgnored private var readers: [UUID: (source: DownloadFirstContent, images: PageImageStore)] = [:]
     private(set) var storageError: String?
     private(set) var transferProgress: [UUID: Double] = [:]
@@ -146,6 +155,49 @@ private struct DownloadSettings: Codable {
             if publishesDownloaded { DownloadedWorks.shared.set(Set(index.keys)) }
         }
         readers = readers.filter { index.values.contains($0.key) }
+        indexPosts()
+    }
+
+    private func indexPosts() {
+        var index: [String: UUID] = [:], files: [String: URL] = [:]
+        for item in items.reversed() where item.mode == .booru && item.status == .completed && !item.files.isEmpty {
+            guard let post = item.post, let file = urls(item).first else { continue }
+            index[post.id] = item.id
+            // The viewer asks for the sample or the original; either is the downloaded file.
+            for address in [post.fileURL, post.isVideo ? nil : post.sampleURL].compactMap({ $0 }) { files[address.absoluteString] = file }
+        }
+        guard index != downloadedPosts || files != postFiles else { return }
+        if index != downloadedPosts { downloadedPosts = index }
+        postFiles = files
+        if publishesDownloaded { publishPosts() }
+    }
+
+    /// Tells the library and the viewer's image cache which images are on the device, and where.
+    private func publishPosts() { DownloadedPosts.shared.set(Set(downloadedPosts.keys), files: postFiles) }
+
+    func isDownloaded(_ post: BooruPost) -> Bool { downloadedPosts[post.id] != nil }
+    /// A downloaded image's post as its download resolved it, and the file it is kept in.
+    func downloadedMedia(_ post: BooruPost) -> (post: BooruPost, file: URL)? {
+        guard let id = downloadedPosts[post.id], let item = items.first(where: { $0.id == id }),
+              let file = urls(item).first, FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return (item.post ?? post, file)
+    }
+    /// How much of an image's unfinished download is on the device, 0...1; nil when none is under way.
+    func postProgress(_ post: BooruPost) -> Double? {
+        guard let item = items.first(where: { $0.mode == .booru && $0.post?.id == post.id && $0.status != .completed }) else { return nil }
+        return transferProgress[item.id] ?? Double(item.files.count) / Double(max(1, item.total))
+    }
+    /// Whether an image's unfinished download stopped (paused or failed) rather than running.
+    func isPostStalled(_ post: BooruPost) -> Bool {
+        items.contains { $0.mode == .booru && $0.post?.id == post.id && [.paused, .failed].contains($0.status) }
+    }
+    /// Starts a paused or failed image download again; one already running is left going.
+    func resumePost(_ post: BooruPost) {
+        for item in items where item.mode == .booru && item.post?.id == post.id { resume(item.id) }
+    }
+    /// Deletes an image's downloads, as Delete Download does.
+    func removePost(_ id: String) {
+        for item in items where item.mode == .booru && item.post?.id == id { remove(item.id) }
     }
 
     func isDownloaded(_ galleryID: Int64) -> Bool { downloadedComics[galleryID] != nil }
@@ -213,6 +265,7 @@ private struct DownloadSettings: Codable {
             if FileManager.default.fileExists(atPath: folder(item).path) { try FileManager.default.removeItem(at: folder(item)) }
             items.removeAll { $0.id == id }; persist()
             if let gallery = item.gallery, item.mode == .manga, !isDownloaded(gallery.id) { comicDeleted?(gallery.id) }
+            if let post = item.post, item.mode == .booru, !isDownloaded(post) { postDeleted?(post) }
         } catch { storageError = error.localizedDescription }
     }
     /// Deletes a comics work's downloads, as Delete Download does.
@@ -432,6 +485,7 @@ private struct DownloadSettings: Codable {
             } else { throw ContentError.invalidResponse }
             try update(item.id) { $0.status = .completed }
             if let gallery = item.gallery, isDownloaded(gallery.id) { comicDownloaded?(gallery) }
+            if item.mode == .booru, let post = items.first(where: { $0.id == item.id })?.post, isDownloaded(post) { postDownloaded?(post) }
         } catch {
             if !Task.isCancelled, let index = items.firstIndex(where: { $0.id == item.id }) {
                 items[index].status = .failed; items[index].error = error.localizedDescription; persist()

@@ -504,27 +504,34 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
   Set<String> get favoriteIDs {
     final version = _snapshotVersion, cached = _cachedFavoriteIDs;
     if (cached != null && cached.$1 == version) return cached.$2;
-    final value = database.read((db) => {for (final row in db.rows('SELECT server_id, post_id FROM favorites')) '${row['server_id']}:${row['post_id']}'});
+    // An image kept only for its download is not a favorite.
+    final value = database.read(
+      (db) => {
+        for (final row in db.rows('SELECT server_id, post_id FROM favorites WHERE folder_id != ?', [BooruFolder.downloadsID]))
+          '${row['server_id']}:${row['post_id']}',
+      },
+    );
     _cachedFavoriteIDs = (version, value);
     return value;
   }
 
   bool isFavorite(BooruPost post) => favoriteIDs.contains(post.id);
 
+  /// An image kept only in Downloads is not a favorite: adding it moves it to where favorites go.
+  /// A downloaded favorite removed goes back to Downloads instead of leaving the library.
   void toggleFavorite(BooruPost post, {DiscoveryContext? context}) {
     var adding = false;
     database.write((db) {
-      db.execute('DELETE FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
-      adding = db.changesCount == 0;
+      final existing = db.value<String>('SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
+      adding = existing == null || existing == BooruFolder.downloadsID;
       if (adding) {
         final folder = BooruStoreFolderRules.smartDestination(post, defaultFolder(post.serverID, db), db, preferences.defaults);
-        db.execute('INSERT INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?)', [
-          post.serverID,
-          post.postID,
-          encodeSwiftJson(post.toJson()),
-          unixSeconds(),
-          folder,
-        ]);
+        db.execute(
+          'INSERT INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT(server_id, post_id) DO UPDATE SET folder_id = excluded.folder_id, saved_at = excluded.saved_at',
+          [post.serverID, post.postID, encodeSwiftJson(post.toJson()), unixSeconds(), folder],
+        );
+      } else if (!BooruStoreDownloads.keepInDownloads(post.serverID, post.postID, db)) {
+        db.execute('DELETE FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
       }
       TasteStore.record(adding ? TasteEventKind.save : TasteEventKind.remove, tasteItem(post, db), db, context: context);
     });
@@ -675,7 +682,7 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
   /// a server's folder again, it stays in each server it holds images of, with the same name and
   /// color; a global folder holding nothing goes to [emptyServer].
   void setGlobal(String id, bool global, {String? emptyServer}) {
-    if (BooruFolder.isUncategorizedID(id)) return;
+    if (BooruFolder.isUncategorizedID(id) || id == BooruFolder.downloadsID) return;
     database.write((db) {
       if (global) {
         db.execute('UPDATE folders SET server_id = NULL WHERE id = ?', [id]);
@@ -698,6 +705,10 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
     database.write((db) {
       final owner = db.value<String>('SELECT server_id FROM folders WHERE id = ?', [id]);
       if (BooruFolder.isUncategorizedID(id) && owner != null && _server(owner, db) != null) throw const FolderDeletionError();
+      // Like Unfiled, Downloads goes only once it is empty.
+      if (id == BooruFolder.downloadsID && db.exists('SELECT EXISTS(SELECT 1 FROM favorites WHERE folder_id = ?)', [id])) {
+        throw const FolderDeletionError.downloadsContainsWorks();
+      }
       moveImagesOutOf(id, db);
       db.execute('DELETE FROM folders WHERE id = ?', [id]);
       db.execute('DELETE FROM settings WHERE key = ?', [FolderRule.keyPrefix + id]);
@@ -710,7 +721,9 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
 
   void saveFavorite(BooruPost post, {String? folderID, DiscoveryContext? context}) {
     database.write((db) {
-      final existing = db.value<String>('SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
+      // Kept only in Downloads, it is saved as a new favorite would be.
+      final stored = db.value<String>('SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
+      final existing = stored == BooruFolder.downloadsID ? null : stored;
       final target = folderID ?? existing ?? BooruStoreFolderRules.smartDestination(post, defaultFolder(post.serverID, db), db, preferences.defaults);
       // Another server's folder never takes it; global folders take any image.
       if (!folderHolds(target, post.serverID, db)) throw const BooruError(BooruErrorKind.invalidResponse);
@@ -916,7 +929,8 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
       addresses.putIfAbsent(server.id, () => server.canonicalAddress);
     }
     for (final id in db.column<String>('SELECT id FROM folders ORDER BY position, name')) {
-      if (id == 'unsorted' || !(only?.contains(id) ?? true)) continue;
+      // Downloads stays global: it holds every server's downloaded images.
+      if (id == 'unsorted' || id == BooruFolder.downloadsID || !(only?.contains(id) ?? true)) continue;
       final owner = id.startsWith(BooruFolder.uncategorizedPrefix) ? byAddress[id.substring(BooruFolder.uncategorizedPrefix.length)] : null;
       if (owner != null) {
         db.execute('UPDATE folders SET server_id = ? WHERE id = ?', [owner, id]);
@@ -1130,9 +1144,14 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
     refresh();
   }
 
+  /// Downloaded images deleted from other folders move to Downloads; ones deleted from Downloads
+  /// take their downloads with them.
   void removeFavorites(List<BooruPost> posts) {
+    final deleted = <String>{};
     database.write((db) {
       for (final post in posts) {
+        if (BooruStoreDownloads.keepInDownloads(post.serverID, post.postID, db)) continue;
+        deleted.add(post.id);
         TasteStore.record(TasteEventKind.remove, tasteItem(post, db), db);
         db.execute('DELETE FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
       }
@@ -1141,6 +1160,7 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
       releaseSavedPreview?.call(post);
     }
     refresh();
+    BooruStoreDownloads.announceDeleted(deleted);
   }
 
   /// Moves the images the folder may hold: any into a global folder, a server's own into its folders.

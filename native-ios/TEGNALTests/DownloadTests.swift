@@ -263,4 +263,55 @@ private actor DownloadFixture: ContentProviding {
         XCTAssertEqual(DownloadStore.fileName(" / ", limit: 60), "Download")
         XCTAssertEqual(DownloadStore.fileName(String(repeating: "가", count: 100), limit: 60).count, 60)
     }
+
+    /// Image Saved marks a downloaded image, the viewer shows it from the device (the server only for
+    /// a file that is gone), and deleting the download tells image Saved.
+    func testCompletedImageDownloadIsMarkedAndReadFromTheDeviceFirst() async throws {
+        let (_, data, directory) = fixture()
+        defer { try? FileManager.default.removeItem(at: directory); DownloadedPosts.shared.set([]) }
+        let server = BooruServer.presets[0]
+        let post = BooruFixtureSource.post(77, server: server), running = BooruFixtureSource.post(78, server: server)
+        var item = WorkDownload(key: "\(server.canonicalAddress):77", mode: .booru, title: "#77", origin: server.canonicalAddress, server: server, post: post)
+        item.status = .completed; item.files = ["77.png"]
+        var stalled = WorkDownload(key: "\(server.canonicalAddress):78", mode: .booru, title: "#78", origin: server.canonicalAddress, server: server, post: running)
+        stalled.status = .failed
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent(item.id.uuidString), withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(item.id.uuidString).appendingPathComponent("77.png")
+        try data.write(to: file)
+        try JSONEncoder().encode([item, stalled]).write(to: DownloadStore.manifestURL(in: directory))
+        let store = DownloadStore(directory: directory)
+        XCTAssertTrue(store.isDownloaded(post))
+        XCTAssertFalse(store.isDownloaded(running), "Only a finished download counts")
+        XCTAssertEqual(store.downloadedMedia(post)?.file.standardizedFileURL, file.standardizedFileURL)
+        XCTAssertNil(store.postProgress(post))
+        XCTAssertEqual(store.postProgress(running), 0)
+        XCTAssertTrue(store.isPostStalled(running))
+
+        // The viewer's image cache reads the downloaded file instead of the server.
+        let loader = DownloadImageLoader(data: data)
+        let cache = BooruViewerImageCache(directory: directory.appendingPathComponent("viewer"), loadData: { url, _ in try await loader.load(url) })
+        DownloadedPosts.shared.set([post.id], files: [post.fileURL!.absoluteString: file, post.sampleURL!.absoluteString: file])
+        let local = try await cache.data(url: post.sampleURL!, server: server)
+        XCTAssertEqual(local, data)
+        let untouched = await loader.calls
+        XCTAssertEqual(untouched, 0, "A downloaded image never asks the server")
+        try FileManager.default.removeItem(at: file)
+        _ = try await cache.data(url: post.fileURL!, server: server)
+        let fellBack = await loader.calls
+        XCTAssertEqual(fellBack, 1, "A missing file falls back to the server")
+
+        var deleted: [String] = []
+        store.postDeleted = { deleted.append($0.id) }
+        store.removePost(post.id)
+        XCTAssertFalse(store.isDownloaded(post))
+        XCTAssertNil(store.downloadedMedia(post))
+        XCTAssertEqual(deleted, [post.id])
+    }
+}
+
+private actor DownloadImageLoader {
+    private(set) var calls = 0
+    let data: Data
+    init(data: Data) { self.data = data }
+    func load(_ url: URL) throws -> Data { calls += 1; return data }
 }

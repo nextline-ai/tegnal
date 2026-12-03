@@ -176,6 +176,7 @@ class AppServices {
         downloads.removeComic(id);
       }
     };
+    _connectImageDownloadsFolder();
     const adopted = 'library.downloadsFolderAdopted';
     if (preferences.defaults.boolean(adopted) == true) return;
     // After the pages on disk are checked, so a download missing pages is not taken for finished.
@@ -193,6 +194,42 @@ class AppServices {
       }
       preferences.defaults.set(adopted, true);
       if (added) coverQueue.start();
+    });
+  }
+
+  /// The same for image mode: a finished image download saved nowhere is kept in the global
+  /// Downloads folder of image Saved, and an image deleted there takes its download along.
+  void _connectImageDownloadsFolder() {
+    downloads.postDownloaded = (post) {
+      try {
+        booru.saveToDownloads(post);
+      } on Object {
+        // The download stays on the device; Saved just does not show it.
+      }
+    };
+    downloads.postDeleted = (post) {
+      try {
+        booru.leaveDownloads(post);
+      } on Object {
+        // Left as it was.
+      }
+    };
+    DownloadedPosts.deleted = (ids) {
+      for (final id in ids) {
+        downloads.removePost(id);
+      }
+    };
+    const adopted = 'library.imageDownloadsFolderAdopted';
+    if (preferences.defaults.boolean(adopted) == true) return;
+    downloads.filesChecked.then((_) {
+      for (final item in [...downloads.downloadedPosts.values]) {
+        try {
+          booru.saveToDownloads(item.post!);
+        } on Object {
+          // That one stays out of Downloads; it can still be saved by hand.
+        }
+      }
+      preferences.defaults.set(adopted, true);
     });
   }
 
@@ -568,6 +605,11 @@ class _RootState extends State<_Root> {
     booruDefaults: services.preferences.booruDefaults,
     downloads: _downloads,
     fixture: services.isTesting,
+    refreshSaved: services.isTesting
+        ? null
+        : () async {
+            await Future.wait([services.booruAccounts.refresh(), if (AppPlatform.hasDriveSync) services.sync.synchronize()]);
+          },
   );
 
   late final _imports = ImportContext(
