@@ -547,10 +547,22 @@ enum ChatCapability {
   images,
   videos,
   choices,
-  /// §13: changes Image Mode's censor.
-  censor;
 
-  static final known = {for (final value in values) value.name};
+  /// §13: changes Image Mode's censor.
+  censor,
+
+  /// §13.2: the simpler censor tool, by preset.
+  censorPreset;
+
+  /// The tool's name on the wire.
+  String get wire => this == censorPreset ? 'censor_preset' : name;
+
+  /// Either censor tool.
+  bool get changesCensor => this == censor || this == censorPreset;
+
+  static ChatCapability? named(String wire) => values.where((value) => value.wire == wire).firstOrNull;
+
+  static final known = {for (final value in values) value.wire};
 }
 
 /// §11.2: what this app tells the server it can do right now, with every chat request. `videos` only while video mode is
@@ -561,8 +573,10 @@ abstract final class ChatSupports {
 
   /// §13: this app can change Image Mode's censor (Android since the censor's port).
   static const censor = 'censor';
-  static List<String> current({required bool safeMode, required int videoSites}) =>
-      [if (videoUsable(safeMode: safeMode, videoSites: videoSites)) videos, censor];
+  static List<String> current({required bool safeMode, required int videoSites}) => [
+    if (videoUsable(safeMode: safeMode, videoSites: videoSites)) videos,
+    censor,
+  ];
   static bool videoUsable({required bool safeMode, required int videoSites}) => !safeMode && videoSites > 0;
 }
 
@@ -680,7 +694,9 @@ class ChatExerciseOutcome {
 /// One tool call in an assistant message. `result` is what happened on this device (§3.1): `completed`, `skipped`, a chosen
 /// option, or null for `shown`.
 class ChatToolCall {
-  ChatToolCall({String? id, required this.name, required Object? input, this.result, this.outcome, this.censor}) : id = id ?? uuidString(), input = chatJson(input);
+  ChatToolCall({String? id, required this.name, required Object? input, this.result, this.outcome, this.censor})
+    : id = id ?? uuidString(),
+      input = chatJson(input);
   final String id;
   final String name;
 
@@ -853,6 +869,7 @@ class ChatWireRequest {
     this.effort,
     this.supports,
     this.summary,
+    this.censorState,
     required this.messages,
   });
   final String bot;
@@ -873,11 +890,15 @@ class ChatWireRequest {
 
   /// §12: the summary of the messages before these, or null (left out of the body).
   final String? summary;
+
+  /// §13.3: one line saying how the censor is set now, for a bot with a censor tool; null (left out) otherwise.
+  final String? censorState;
   final List<ChatWireMessage> messages;
 
   static const maximumBytes = 64 * 1024;
   static const maximumUserText = 2000;
   static const maximumResultText = 600;
+  static const maximumCensorState = 300;
 
   Map<String, Object?> toJson() => {
     'bot': bot,
@@ -888,6 +909,7 @@ class ChatWireRequest {
     'effort': ?effort,
     'supports': ?supports,
     if (summary case final summary?) 'summary': {'text': summary},
+    'censorState': ?censorState,
     'messages': [for (final message in messages) message.toJson()],
   };
 
@@ -926,8 +948,10 @@ class ChatWireRequest {
     String? effort,
     List<String> supports = const [],
     String? summary,
+    String? censorState,
     required List<ChatMessage> history,
   }) {
+    final censorLine = censorState?.characters.take(maximumCensorState).toString();
     final offered = supports.isEmpty ? null : supports;
     final name = userName(user);
     final told = summary == null || _trim(summary).isEmpty ? null : summary.characters.take(ChatSummary.maximumText).toString();
@@ -952,6 +976,7 @@ class ChatWireRequest {
           effort: effort,
           supports: offered,
           summary: told,
+          censorState: censorLine,
           messages: [opening, for (final message in history.skip(first)) wire(message)],
         );
         if (fits(request)) return request;
@@ -967,6 +992,7 @@ class ChatWireRequest {
         effort: effort,
         supports: offered,
         summary: told,
+        censorState: censorLine,
         messages: messages,
       );
       if (fits(request)) return request;

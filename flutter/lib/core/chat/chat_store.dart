@@ -347,9 +347,12 @@ class ChatStore extends ChangeNotifier {
   /// §11.2: what the app can do right now, sent with every chat request ([ChatSupports]). Set by the chatbot area.
   List<String> Function() supports = () => const [];
 
-  /// §13: makes a `censor` tool's change on this device; its result for the model and the record for the card. Set by the
+  /// §13: makes a censor tool's (`censor`, `censor_preset`) change on this device; its result for the model and the record for the card. Set by the
   /// chat area; without it the tool's result says it could not be made.
-  ({String result, ChatCensorRecord record})? Function(Object? input)? censor;
+  ({String result, ChatCensorRecord record})? Function(String tool, Object? input)? censor;
+
+  /// §13.3: how the censor is set now, sent with requests to bots that have a censor tool.
+  String? Function() censorState = () => null;
 
   static ChatStore? _shared;
 
@@ -985,6 +988,7 @@ class ChatStore extends ChangeNotifier {
       effort: pick.effort,
       supports: supports(),
       summary: sent.summary?.text,
+      censorState: bot != null && bot.capabilities.any((name) => ChatCapability.named(name)?.changesCensor == true) ? censorState() : null,
       history: sent.history,
     );
     if (request == null) {
@@ -1146,8 +1150,8 @@ class ChatStore extends ChangeNotifier {
         if (cancelled) answer.tools = [];
         // §13: a censor change is made once, as the answer is kept; its result is the settings after it.
         for (final tool in answer.tools) {
-          if (tool.name != ChatCapability.censor.name) continue;
-          final made = censor?.call(tool.input);
+          if (ChatCapability.named(tool.name)?.changesCensor != true) continue;
+          final made = censor?.call(tool.name, tool.input);
           tool.result = (made?.result ?? 'Not changed: this app could not read the change.').characters.take(ChatWireRequest.maximumResultText).toString();
           tool.censor = made?.record;
         }

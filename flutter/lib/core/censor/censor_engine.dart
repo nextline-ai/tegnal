@@ -8,7 +8,7 @@ import 'censor_models.dart';
 import 'censor_renderer.dart';
 import 'censor_settings.dart';
 
-/// Checks Image Mode's originals with the installed models and covers what they find (`CensorEngine`). One image is checked
+/// Checks Image Mode's originals with the installed models and covers what the recipe asks for (`CensorEngine`). One image is checked
 /// at a time, which bounds memory on large originals; the last few results are kept for going back and forth.
 class CensorEngine {
   CensorEngine._();
@@ -55,15 +55,26 @@ class CensorEngine {
     return made;
   }
 
-  /// Everything every installed model finds, by model id, nothing left out: for the Settings preview, which applies each
-  /// layer's parts itself as they change.
-  Future<Map<String, List<CensorDetection>>> previewFinds(Uint8List image) => _serial(() async {
+  /// Everything every installed model finds, nothing left out: for the Settings preview, which applies each layer's blocks
+  /// itself as they change.
+  Future<List<CensorDetection>> previewFinds(Uint8List image) => _serial(() async {
     final store = CensorModelStore.shared;
     if (store == null || store.installed.isEmpty) throw CensorError.modelMissing;
-    return {
-      for (final listing in store.installed) listing.id: await CensorDetector.detect(listing, store.files.modelFile(listing).path, image),
-    };
+    return [for (final listing in store.installed) ...await CensorDetector.detect(listing, store.files.modelFile(listing).path, image)];
   });
+
+  /// Each enabled layer with blocks, top first, with the finds of its own blocks.
+  static List<(CensorLayer, List<CensorDetection>)> assign(List<CensorDetection> finds, List<CensorLayer> layers) => [
+    for (final layer in layers)
+      if (layer.enabled && layer.blocks.isNotEmpty)
+        (
+          layer,
+          [
+            for (final find in finds)
+              if (layer.classNames.contains(find.className)) find,
+          ],
+        ),
+  ];
 
   Future<T> _serial<T>(Future<T> Function() work) {
     final next = _queue.then((_) => work());
@@ -73,21 +84,37 @@ class CensorEngine {
 
   Future<Uint8List> _check(Uint8List original, CensorSettings settings, CensorModelStore? store, List<CensorModelListing> installed) async {
     if (store == null || installed.isEmpty) throw CensorError.modelMissing;
-    // Each enabled layer with an installed model, top first, with what its model finds. A model that fails stops the
-    // whole check: a partial check could show a part the failed model would have found.
-    final layers = <(CensorLayer, List<CensorDetection>)>[];
-    for (final layer in settings.layersFor([for (final listing in installed) listing.id])) {
-      if (!layer.enabled) continue;
-      final listing = installed.firstWhere((listing) => listing.id == layer.modelID);
-      layers.add((layer, await CensorDetector.detect(listing, store.files.modelFile(listing).path, original, excluding: layer.excludedClassNames)));
+    // Each model runs once, looking only for the classes some enabled layer uses; a model none of the blocks needs does not run.
+    // A model that fails stops the whole check: a partial check could show a part the failed model would have found.
+    final used = [
+      for (final layer in settings.layers)
+        if (layer.enabled && layer.blocks.isNotEmpty) layer,
+    ];
+    final needed = {for (final layer in used) ...layer.classNames};
+    final finds = <CensorDetection>[];
+    for (final listing in installed) {
+      final classes = listing.classes.toSet();
+      if (!classes.any(needed.contains)) continue;
+      finds.addAll(await CensorDetector.detect(listing, store.files.modelFile(listing).path, original, excluding: classes.difference(needed)));
     }
+    final layers = assign(finds, used);
     if (layers.every((entry) => entry.$2.isEmpty && entry.$1.mode == CensorMode.cover)) return original;
     final image = await _decode(original);
     try {
       final scale = image.scale;
       final scaled = [
         for (final (layer, finds) in layers)
-          (layer, [for (final find in finds) CensorDetection(className: find.className, score: find.score, box: Rect.fromLTRB(find.box.left * scale, find.box.top * scale, find.box.right * scale, find.box.bottom * scale))]),
+          (
+            layer,
+            [
+              for (final find in finds)
+                CensorDetection(
+                  className: find.className,
+                  score: find.score,
+                  box: Rect.fromLTRB(find.box.left * scale, find.box.top * scale, find.box.right * scale, find.box.bottom * scale),
+                ),
+            ],
+          ),
       ];
       final covered = await CensorRenderer.compose(image.image, scaled);
       if (covered == null) return original;
