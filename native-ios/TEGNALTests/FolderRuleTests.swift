@@ -123,6 +123,8 @@ import GRDB
         try database.addWork(galleryId: 7, folderID: other.id!)
         try database.deleteWork(galleryId: 7)
         XCTAssertEqual(try database.galleryIDs(inFolder: downloads), [7])
+        // Like Unfiled, Downloads cannot be deleted while it holds works.
+        XCTAssertThrowsError(try database.deleteFolder(id: downloads)) { XCTAssertEqual($0 as? FolderDeletionError, .downloadsContainsWorks) }
         // Deleted from Downloads, it leaves the library and its download is deleted.
         try database.deleteWork(galleryId: 7)
         XCTAssertNil(try database.getWork(galleryId: 7))
@@ -135,6 +137,8 @@ import GRDB
         try database.saveToDownloads(gallery(9), site: nil)
         try database.leaveDownloads(galleryId: 9)
         XCTAssertNil(try database.getWork(galleryId: 9))
+        try database.deleteFolder(id: downloads)
+        XCTAssertNil(try database.downloadsFolderID(), "An empty one can go")
     }
 
     func testRemovingAWorkFromItsOnlyFolderTakesItOutOfTheLibrary() throws {

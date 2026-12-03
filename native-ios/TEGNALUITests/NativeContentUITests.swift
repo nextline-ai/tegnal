@@ -98,37 +98,27 @@ final class NativeContentUITests: XCTestCase {
         }
     }
 
-    func testDownloadOpensInOfflineReader() {
+    func testDownloadRunsInTheQuickMenuAndCanBeDeleted() {
         let app = launchReader()
         menu(app)
         let download = element(app, "reader.download")
         XCTAssertTrue(download.waitForExistence(timeout: 5))
         download.tap()
-        XCTAssertTrue(element(app, "manga.downloads").waitForExistence(timeout: 5))
-        let open = element(app, "download.open")
-        XCTAssertTrue(open.waitForExistence(timeout: 15))
-        let search = element(app, "downloads.search")
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
-        search.typeText("sample")
-        XCTAssertTrue(open.exists)
-        capture(app, "Downloaded comic grid with tag search")
-        search.typeText("_missing")
-        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: open)
-        waitForExpectations(timeout: 5)
-        element(app, "manga.downloads").buttons["검색 지우기"].tap()
-        search.typeText("900000001")
-        XCTAssertTrue(open.waitForExistence(timeout: 5))
-        search.typeText("\n")
-        open.tap()
-        XCTAssertTrue(element(app, "reader.image").waitForExistence(timeout: 10))
-        menu(app)
-        XCTAssertTrue(element(app, "reader.download.offline").waitForExistence(timeout: 5))
+        // The download shows in the quick menu's icon instead of opening the Downloads page.
+        XCTAssertFalse(element(app, "manga.downloads").waitForExistence(timeout: 2))
+        let downloaded = element(app, "reader.download.offline")
+        XCTAssertTrue(downloaded.waitForExistence(timeout: 20))
+        capture(app, "Downloaded comic in the quick menu")
         // Downloaded: tapping the filled icon asks before deleting the download.
-        element(app, "reader.download.offline").tap()
+        downloaded.tap()
         XCTAssertTrue(app.buttons["reader.download.delete"].waitForExistence(timeout: 5))
         app.alerts.buttons["취소"].tap()
-        capture(app, "Offline comic reader")
+        XCTAssertTrue(downloaded.exists)
+        downloaded.tap()
+        let delete = app.alerts.buttons.matching(identifier: "reader.download.delete").firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        XCTAssertTrue(element(app, "reader.download").waitForExistence(timeout: 5))
     }
 
     func testSettingsSwitchExploreBetweenNativeAndBuiltInBrowser() {

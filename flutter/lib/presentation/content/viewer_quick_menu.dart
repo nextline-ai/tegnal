@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -76,10 +77,13 @@ const _buttonFill = Color(0x1FFFFFFF);
 
 /// One tool of the quick menu: a round button with its name underneath.
 class ViewerQuickMenuButton extends StatefulWidget {
-  const ViewerQuickMenuButton({super.key, required this.title, required this.icon, this.onTap});
+  const ViewerQuickMenuButton({super.key, required this.title, required this.icon, this.onTap, this.progress});
   final String title;
   final Widget icon;
   final VoidCallback? onTap;
+
+  /// A download under way, 0...1: a turning ring around the circle shows how far it is.
+  final double? progress;
 
   @override
   State<ViewerQuickMenuButton> createState() => _ViewerQuickMenuButtonState();
@@ -94,6 +98,7 @@ class _ViewerQuickMenuButtonState extends State<ViewerQuickMenuButton> {
     return Semantics(
       button: true,
       label: widget.title,
+      value: widget.progress == null ? null : downloadProgressValue(widget.progress!),
       enabled: enabled,
       excludeSemantics: true,
       child: GestureDetector(
@@ -114,7 +119,14 @@ class _ViewerQuickMenuButtonState extends State<ViewerQuickMenuButton> {
                   width: 64,
                   height: 64,
                   decoration: const ShapeDecoration(color: _buttonFill, shape: CircleBorder()),
-                  child: Center(child: widget.icon),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Center(child: widget.icon),
+                      if (widget.progress case final progress?)
+                        Padding(padding: const EdgeInsets.all(1.5), child: DownloadProgressRing(progress: progress, lineWidth: 3)),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -130,6 +142,85 @@ class _ViewerQuickMenuButtonState extends State<ViewerQuickMenuButton> {
       ),
     );
   }
+}
+
+/// A download's progress read out: the share of pages on the device as a percentage.
+String downloadProgressValue(double progress) => '${(progress.clamp(0, 1) * 100).round()}%';
+
+/// A download in progress: a ring that keeps turning, its bright arc as long as the share of pages
+/// already on the device (a short arc before the first page, so it reads as working).
+class DownloadProgressRing extends StatefulWidget {
+  const DownloadProgressRing({super.key, required this.progress, this.lineWidth = 3});
+  final double progress;
+  final double lineWidth;
+
+  @override
+  State<DownloadProgressRing> createState() => _DownloadProgressRingState();
+}
+
+class _DownloadProgressRingState extends State<DownloadProgressRing> with SingleTickerProviderStateMixin {
+  /// One turn every 1.4 seconds.
+  late final _turn = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce Motion holds the ring still, its arc starting at the top.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _turn.stop();
+      _turn.value = 0;
+    } else if (!_turn.isAnimating) {
+      _turn.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _turn.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: ExcludeSemantics(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: math.max(0.12, math.min(1, widget.progress))),
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+        builder: (context, trim, _) => AnimatedBuilder(
+          animation: _turn,
+          builder: (context, _) => CustomPaint(painter: _RingPainter(trim: trim, turn: _turn.value, lineWidth: widget.lineWidth)),
+        ),
+      ),
+    ),
+  );
+}
+
+class _RingPainter extends CustomPainter {
+  const _RingPainter({required this.trim, required this.turn, required this.lineWidth});
+  final double trim;
+  final double turn;
+  final double lineWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Stroked on the circle's edge, half inside and half outside, as SwiftUI strokes a shape.
+    final rect = Rect.fromCircle(center: size.center(Offset.zero), radius: math.min(size.width, size.height) / 2);
+    final track = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = lineWidth
+      ..color = _white.withValues(alpha: 0.2);
+    canvas.drawOval(rect, track);
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = lineWidth
+      ..strokeCap = StrokeCap.round
+      ..color = _white;
+    canvas.drawArc(rect, (turn - 0.25) * 2 * math.pi, trim * 2 * math.pi, false, arc);
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => old.trim != trim || old.turn != turn || old.lineWidth != lineWidth;
 }
 
 /// A round glass control in the quick menu's top row.

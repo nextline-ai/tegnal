@@ -12,6 +12,8 @@ public struct FoldersView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var folders: [Folder] = []
+    /// The Downloads folder, which like Unfiled is kept while it holds works.
+    @State private var downloadsFolder: Int64?
     @State private var reloadGeneration = 0
     @State private var previews: [Int64: [Work]] = [:]
     @State private var showCreateAlert = false
@@ -76,7 +78,7 @@ public struct FoldersView: View {
                                 }
 
                                 Button(L10n.text("Reorder Folders"), systemImage: "arrow.up.arrow.down") { reordering = true }
-                                if folder.name != "미분류" {
+                                if folder.name != "미분류" && folder.id != downloadsFolder {
                                     Button(L10n.text("Rename Folder"), systemImage: "pencil") {
                                         renamingFolder = folder; renameDraft = folder.name; showRename = true
                                     }
@@ -87,7 +89,8 @@ public struct FoldersView: View {
                                 }
                                 Button(role: .destructive) {
                                     if let id = folder.id, env.isSiteFavoritesFolder(id) { syncedFolder = folder }
-                                    else if folder.name == "미분류", let id = folder.id { deleteFolder(id) }
+                                    // Unfiled and Downloads go only when empty; deleting says so otherwise.
+                                    else if folder.name == "미분류" || folder.id == downloadsFolder, let id = folder.id { deleteFolder(id) }
                                     else { folderPendingDelete = folder }
                                 } label: { Label(L10n.text("Delete Folder"), systemImage: "trash") }
                             }
@@ -200,12 +203,13 @@ public struct FoldersView: View {
             let observation = ValueObservation.tracking { db -> FolderSnapshot in
                 let folders = try AppDatabase.fetchFolders(db)
                 let previews = try AppDatabase.fetchFolderPreviews(db)
-                return FolderSnapshot(folders: folders, previews: previews)
+                return FolderSnapshot(folders: folders, previews: previews, downloads: try AppDatabase.downloadsFolderID(db, creating: false))
             }.removeDuplicates()
             for try await snapshot in observation.values(in: env.database.dbWriter, bufferingPolicy: .bufferingNewest(1)) {
                 try Task.checkCancellation()
                 if folders != snapshot.folders { folders = snapshot.folders }
                 previews = snapshot.previews
+                downloadsFolder = snapshot.downloads
             }
         } catch is CancellationError { }
         catch { editError = error.localizedDescription }
@@ -214,6 +218,7 @@ public struct FoldersView: View {
     private struct FolderSnapshot: Equatable {
         let folders: [Folder]
         let previews: [Int64: [Work]]
+        let downloads: Int64?
     }
 
     private func loadFolders() {

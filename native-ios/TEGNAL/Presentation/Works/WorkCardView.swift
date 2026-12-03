@@ -235,6 +235,8 @@ extension GalleryCategory {
 
 public struct WorkCardView: View {
     @Environment(\.artworkCellStyle) private var style
+    @ScaledMetric(relativeTo: .caption2) private var badgeSize: CGFloat = 11
+    @Environment(\.dynamicTypeSize) private var typeSize
     public let work: Work
     public init(work: Work) { self.work = work }
     public var body: some View {
@@ -243,12 +245,14 @@ public struct WorkCardView: View {
             .overlay(alignment: .topLeading) {
                 // A work downloaded to this device opens from it; the mark says so before it is opened.
                 if downloaded {
-                    // A black check on a white disc, at the corner selection mode's check does not use.
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: style.fontSize(20, minimum: 12), weight: .semibold))
-                        .symbolRenderingMode(.palette).foregroundStyle(.black, .white)
-                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
-                        .padding(style.inset(8) + 2)
+                    // A black check on white, shaped and spaced like the page and language badge at
+                    // the bottom so it follows the cover's corner; the corner selection mode's check does not use.
+                    let size = typeSize >= .xxLarge ? badgeSize : style.fontSize(badgeSize, minimum: 8)
+                    Text(Image(systemName: "checkmark")).font(.system(size: size, weight: .bold)).foregroundStyle(.black)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, style.inset(5)).padding(.vertical, style.inset(2))
+                        .background(.white, in: Capsule())
+                        .padding(style.inset(6))
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }

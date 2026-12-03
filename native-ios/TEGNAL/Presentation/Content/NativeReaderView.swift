@@ -462,11 +462,15 @@ struct NativeReaderView: View {
         let columns = Array(repeating: GridItem(.flexible()), count: compact ? 6 : 3)
         return LazyVGrid(columns: columns, spacing: compact ? 18 : 20) {
             // A downloaded work shows a filled icon; tapping it again offers to delete the download.
+            // While it downloads, a ring turns around the icon and fills as pages arrive, in place of the Downloads page.
             let downloaded = offline || DownloadStore.shared.isDownloaded(galleryID)
-            menuButton(L10n.text(downloaded ? "Downloaded" : "Download Work"), icon: downloaded ? "arrow.down.circle.fill" : "arrow.down.circle",
-                       id: downloaded ? "download.offline" : "download", compact: compact) {
+            let progress = downloaded ? nil : DownloadStore.shared.comicProgress(galleryID)
+            menuButton(L10n.text(downloaded ? "Downloaded" : progress != nil ? "Downloading" : "Download Work"),
+                       icon: downloaded ? "arrow.down.circle.fill" : progress != nil ? "arrow.down" : "arrow.down.circle",
+                       id: downloaded ? "download.offline" : progress != nil ? "download.progress" : "download", compact: compact, progress: progress) {
                 if downloaded { confirmingDownloadDelete = true }
-                else if let gallery { DownloadStore.shared.enqueue(gallery); sheet = .downloads }
+                else if progress != nil { DownloadStore.shared.resumeComic(galleryID) }
+                else if let gallery { DownloadStore.shared.enqueue(gallery) }
             }.disabled(gallery == nil)
             menuButton(L10n.text(saved ? "Remove Bookmark" : "Bookmark"), icon: saved ? "bookmark.fill" : "bookmark", id: "bookmark", compact: compact,
                        color: saved ? WorkSaveResult.added(.comics).color : nil, action: bookmark)
@@ -480,12 +484,14 @@ struct NativeReaderView: View {
     }
 
     /// Each button is one plain type, so the grid of six is not six nested conditional types.
-    private func menuButton(_ title: String, icon: String, id: String, compact: Bool, color: Color? = nil, action: @escaping () -> Void) -> AnyView {
+    private func menuButton(_ title: String, icon: String, id: String, compact: Bool, color: Color? = nil, progress: Double? = nil, action: @escaping () -> Void) -> AnyView {
         Group {
             if compact {
                 Button(action: action) {
                     VStack(spacing: 6) {
-                        Image(systemName: icon).font(.system(size: 21)).foregroundStyle(color ?? .white)
+                        Image(systemName: icon).font(.system(size: progress == nil ? 21 : 13, weight: .semibold)).foregroundStyle(color ?? .white)
+                            .frame(width: 26, height: 26)
+                            .overlay { if let progress { DownloadProgressRing(progress: progress, lineWidth: 2.5) } }
                         Text(title).font(.system(size: 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                     }.frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -494,9 +500,10 @@ struct NativeReaderView: View {
                 // A bar of small captions that cannot grow: a long press shows the one under the finger large.
                 .accessibilityShowsLargeContentViewer { Label(title, systemImage: icon) }
             } else {
-                ViewerQuickMenuButton(title: title, icon: icon, color: color, action: action)
+                ViewerQuickMenuButton(title: title, icon: icon, color: color, progress: progress, action: action)
             }
         }
+        .accessibilityValue(progress.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "")
         .disabled(gallery == nil && id != "settings")
         .accessibilityIdentifier("reader.\(id)")
         .typeErased()
@@ -581,7 +588,8 @@ struct NativeReaderView: View {
         case .bookmark, .favorite: bookmark()
         case .download:
             guard let gallery, !offline, !DownloadStore.shared.isDownloaded(galleryID) else { return }
-            DownloadStore.shared.enqueue(gallery); sheet = .downloads
+            DownloadStore.shared.enqueue(gallery)
+            toast = L10n.text("Downloading")
         case .share:
             let address = MangaUrls.galleryUrl(for: galleryID)
             if let url = URL(string: address), !address.isEmpty { ViewerGestureFeedback.share(url) }
@@ -788,9 +796,10 @@ struct ViewerQuickMenuButton: View {
     let title: String
     let icon: String
     var color: Color? = nil
+    var progress: Double? = nil
     let action: () -> Void
     var body: some View {
-        Button(action: action) { ViewerQuickMenuLabel(title: title, icon: icon, color: color) }
+        Button(action: action) { ViewerQuickMenuLabel(title: title, icon: icon, color: color, progress: progress) }
             .buttonStyle(ViewerQuickMenuButtonStyle())
             .accessibilityLabel(title)
     }
@@ -800,17 +809,39 @@ struct ViewerQuickMenuLabel: View {
     let title: String
     let icon: String
     var color: Color? = nil
+    var progress: Double? = nil
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: icon).font(.system(size: 24, weight: .medium))
                 .foregroundStyle(color ?? .white)
                 .frame(width: 64, height: 64)
                 .background(Circle().fill(.white.opacity(0.12)))
+                .overlay { if let progress { DownloadProgressRing(progress: progress, lineWidth: 3).padding(1.5) } }
             Text(title).font(.subheadline).foregroundStyle(.white.opacity(0.9))
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity)
         .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+/// A download in progress: a ring that keeps turning, its bright arc as long as the share of pages
+/// already on the device (a short arc before the first page, so it reads as working).
+struct DownloadProgressRing: View {
+    let progress: Double
+    var lineWidth: CGFloat = 3
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+            ZStack {
+                Circle().stroke(.white.opacity(0.2), lineWidth: lineWidth)
+                Circle().trim(from: 0, to: max(0.12, min(1, progress)))
+                    .stroke(.white, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .rotationEffect(.degrees(reduceMotion ? -90 : turn * 360 - 90))
+                    .animation(.easeOut(duration: 0.3), value: progress)
+            }
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 private struct ViewerQuickMenuButtonStyle: ButtonStyle {
