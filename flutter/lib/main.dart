@@ -477,7 +477,7 @@ void _attachVideo(BooruStore booru, {required Directory caches, required Directo
     ..releasePicture = pictures.release
     ..attach(booru.database);
   // Offline videos: their own folder, left out of backups and sync.
-  VideoDownloads.shared = VideoDownloads(database: booru.database, directory: Directory('${support.path}/VideoDownloads'));
+  VideoDownloads.shared = VideoDownloads(database: booru.database, directory: Directory('${support.path}/VideoDownloads'))..connect(store);
   var revision = booru.revision;
   booru.addListener(() {
     if (booru.revision == revision) return;

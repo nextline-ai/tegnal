@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart' as vp;
 import '../../core/content/gallery_content.dart' show PageJump;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
+import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
 import '../../core/video/video_store.dart';
@@ -262,11 +263,22 @@ class VideoPicture extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = VideoStore.shared;
     final previewer = VideoPreviewer.shared;
+    final downloads = VideoDownloads.shared;
     return ListenableBuilder(
-      listenable: Listenable.merge([store, if (previews) previewer]),
+      listenable: Listenable.merge([store, downloads, if (previews) previewer]),
       builder: (context, _) {
         final controller = previews && previewer.playing == item.id ? previewer.controller : null;
         final parts = [if (item.isHD) 'HD', if (item.duration > 0) VideoFormat.duration(item.duration)];
+        // Kept on this device: it plays from here.
+        final downloaded = downloads.isDownloaded(item);
+        // The mark comics wear once bookmarked.
+        final bookmark = Glass.circle(
+          child: Padding(
+            padding: EdgeInsets.all(style.inset(8)),
+            child: Icon(CupertinoIcons.bookmark_fill, size: style.fontSize(13), color: SystemColors.yellow.resolveFrom(context)),
+          ),
+        );
+        final saved = showsSaved && store.isSaved(item);
         return ClipRSuperellipse(
           borderRadius: BorderRadius.circular(style.radius(12)),
           child: AspectRatio(
@@ -292,18 +304,24 @@ class VideoPicture extends StatelessWidget {
                     bottom: style.inset(6),
                     child: VideoBadge(parts: parts, scale: style.scale),
                   ),
-                if (showsSaved && store.isSaved(item))
+                if (downloaded)
                   Positioned(
-                    left: style.inset(8),
-                    top: style.inset(8),
-                    // The mark comics wear once bookmarked.
-                    child: Glass.circle(
-                      child: Padding(
-                        padding: EdgeInsets.all(style.inset(8)),
-                        child: Icon(CupertinoIcons.bookmark_fill, size: style.fontSize(13), color: SystemColors.yellow.resolveFrom(context)),
+                    left: style.inset(6),
+                    top: style.inset(6),
+                    child: Semantics(
+                      value: L10n.text('Downloaded'),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          VideoDownloadedBadge(scale: style.scale),
+                          if (saved) Padding(padding: EdgeInsets.only(left: style.inset(2)), child: bookmark),
+                        ],
                       ),
                     ),
-                  ),
+                  )
+                else if (saved)
+                  Positioned(left: style.inset(8), top: style.inset(8), child: bookmark),
                 Positioned(left: 0, right: 0, bottom: 0, child: VideoWatchedBar(watch: store.watch(item))),
               ],
             ),

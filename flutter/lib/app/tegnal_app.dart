@@ -676,6 +676,7 @@ class _RootState extends State<_Root> {
     booru: services.booru,
     importLinks: () => WebsiteImportLinks(imports: _imports),
     taste: _taste,
+    syncLibrary: AppPlatform.hasDriveSync ? services.sync.synchronize : null,
   );
 
   late final _downloads = DownloadsContext(

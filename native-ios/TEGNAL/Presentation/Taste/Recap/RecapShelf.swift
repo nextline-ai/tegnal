@@ -47,7 +47,7 @@ final class RecapShelf {
     func loadVideo(env: AppEnvironment, key: String, now: Date = Date()) async {
         if loadedKey != key { loaded = false; failed = false }
         let store = VideoStore.shared
-        let index = VideoRecapIndex(saved: store.saved, history: store.history, timeZone: RecapFormat.zone(env))
+        let index = VideoRecapIndex(saved: store.saved.filter { $0.folderID != VideoFolder.downloadsID }, history: store.history, timeZone: RecapFormat.zone(env))
         let zone = env.taste.control.timeZone
         let built = await Task.detached(priority: .userInitiated) {
             let issues = index.issues(period: .month, now: now)

@@ -40,7 +40,18 @@ import '../../core/taste/taste_models.dart';
 
 /// Video mode: the tabs every library has, with the player over them (`VideoRootView`).
 class VideoRootPages {
-  VideoRootPages({required this.state, required this.settings, required this.safeMode, required this.content, this.booru, this.importLinks, this.taste}) {
+  VideoRootPages({
+    required this.state,
+    required this.settings,
+    required this.safeMode,
+    required this.content,
+    this.booru,
+    this.importLinks,
+    this.taste,
+    Future<void> Function()? syncLibrary,
+  }) {
+    // Saved's pull to refresh syncs the library too, where the app syncs it.
+    VideoSavedView.syncLibrary = syncLibrary;
     final router = VideoRouter.shared;
     router.state = state;
     router.feedBuilder = (title, request) => VideoFeedView(title: title, request: request, isActive: () => _active);

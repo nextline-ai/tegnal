@@ -3224,5 +3224,7 @@
   "Download canceled": "ダウンロードをキャンセルしました",
   "Pages downloaded so far are deleted.": "これまでにダウンロードしたページも削除されます。",
   "The part downloaded so far is deleted.": "これまでにダウンロードした分も削除されます。",
-  "Images in Downloads are deleted with their downloaded files.": "ダウンロードフォルダの画像は、ダウンロードしたファイルも一緒に削除されます。"
+  "Images in Downloads are deleted with their downloaded files.": "ダウンロードフォルダの画像は、ダウンロードしたファイルも一緒に削除されます。",
+  "Videos in Downloads are deleted with their downloaded files.": "ダウンロードフォルダの動画は、ダウンロードしたファイルも一緒に削除されます。",
+  "What was downloaded so far is deleted.": "これまでにダウンロードした分も削除されます。"
 }
