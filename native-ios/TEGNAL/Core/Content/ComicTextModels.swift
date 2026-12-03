@@ -10,8 +10,8 @@ import os
 /// (detector, recognizer encoder, recognizer decoder) and the recognizer's vocabulary.
 struct ComicTextModelListing: Codable, Hashable, Identifiable, Sendable {
     static let packages = ["detector", "ocr-encoder", "ocr-decoder"]
-    /// Version 2 brought the comic-text-detector; this app reads no older set.
-    static let minimumVersion = 2
+    /// Version 3 brought the text mask that sets translations in place; this app reads no older set.
+    static let minimumVersion = 3
 
     let id: String
     let version: Int

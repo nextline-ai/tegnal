@@ -4,26 +4,52 @@ import UIKit
 import FoundationModels
 #endif
 
+/// A picture of the page with one block's lettering painted out, laid over the page where the
+/// translation goes. `area` uses Vision's normalized coordinates; `png` is transparent outside
+/// the erased lettering.
+struct ReaderTranslationPatch: Equatable, Sendable {
+    let area: CGRect
+    let png: Data
+}
+
 struct ReaderTranslationPlacement: Equatable, Sendable {
     let bounds: CGRect
     let background: UInt32?
     var erase: CGRect? = nil
+    /// The original lettering's color, used for the translation when it reads well on the paper.
+    var ink: UInt32? = nil
+    /// The original lettering painted out (comic text models): the translation is set straight on
+    /// the page, without a backing box.
+    var patches: [ReaderTranslationPatch] = []
+    /// Lettering on the art rather than in a balloon: the translation gets an outline in the paper
+    /// color so it reads on the drawing.
+    var outlined = false
+    /// The original characters' height as a share of the page's height: the translation is set no
+    /// larger than it.
+    var characterHeight: CGFloat? = nil
 
     func placed(in crop: CGRect) -> Self {
         func move(_ rect: CGRect) -> CGRect {
             CGRect(x: crop.minX + rect.minX * crop.width, y: 1 - crop.maxY + rect.minY * crop.height,
                    width: rect.width * crop.width, height: rect.height * crop.height)
         }
-        return Self(bounds: move(bounds), background: background, erase: erase.map(move))
+        return Self(bounds: move(bounds), background: background, erase: erase.map(move), ink: ink,
+                    patches: patches.map { ReaderTranslationPatch(area: move($0.area), png: $0.png) },
+                    outlined: outlined, characterHeight: characterHeight.map { $0 * crop.height })
     }
 
     @MainActor func colors(style: ReaderTranslationStyle) -> (fill: UIColor, text: UIColor) {
         guard let background else { return (style.fill, style.textColor) }
-        let red = CGFloat((background >> 16) & 255) / 255
-        let green = CGFloat((background >> 8) & 255) / 255
-        let blue = CGFloat(background & 255) / 255
-        return (UIColor(red: red, green: green, blue: blue, alpha: style.opacity),
-                Self.luminance(background) >= 0.53 ? .black : .white)
+        func color(_ value: UInt32, alpha: CGFloat) -> UIColor {
+            UIColor(red: CGFloat((value >> 16) & 255) / 255, green: CGFloat((value >> 8) & 255) / 255,
+                    blue: CGFloat(value & 255) / 255, alpha: alpha)
+        }
+        let paper = Self.luminance(background)
+        // The original ink is kept when it stands out from the paper (red lettering, white on black).
+        if let ink, abs(Self.luminance(ink) - paper) >= 0.4 {
+            return (color(background, alpha: style.opacity), color(ink, alpha: 1))
+        }
+        return (color(background, alpha: style.opacity), paper >= 0.53 ? .black : .white)
     }
 
     static func luminance(_ color: UInt32) -> Double {
@@ -323,8 +349,13 @@ enum ImprovedReaderOCR {
             let label = members.dropFirst().reduce(box(members[0])) { $0.union(box($1)) }
             let erases = members.compactMap { $0.placement?.erase }
             let background = members.lazy.compactMap { $0.placement?.background }.first
+            let placements = members.compactMap(\.placement)
             let placement = ReaderTranslationPlacement(bounds: label, background: background,
-                                                       erase: erases.isEmpty ? nil : erases.dropFirst().reduce(erases[0]) { $0.union($1) })
+                                                       erase: erases.isEmpty ? nil : erases.dropFirst().reduce(erases[0]) { $0.union($1) },
+                                                       ink: placements.lazy.compactMap(\.ink).first,
+                                                       patches: placements.flatMap(\.patches),
+                                                       outlined: !placements.isEmpty && placements.allSatisfy(\.outlined),
+                                                       characterHeight: placements.compactMap(\.characterHeight).max())
             return ReaderTextRegion(text: members.map(\.text).joined(separator: cjk ? "" : " "), bounds: bounds,
                                     lines: members.reduce(0) { $0 + $1.lines }, vertical: members.contains { $0.vertical },
                                     placement: placement)

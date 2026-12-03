@@ -26,19 +26,54 @@ class ComicTextReaderTest {
         return Triple(read.invoke(image, 0, 0, width, height, null, 0, width) as IntArray, width, height)
     }
 
-    @Test fun samplePagesReadAsTheReferenceDoes() {
+    /** The Android model files copied to a temporary folder, or the test is skipped. */
+    private fun modelFolder(): File {
         val models = root?.let { File(it, "publish/comic-text/android") }
         assumeTrue("The comic text model files are not on this computer.", models != null && File(models, "detector.onnx").isFile)
         val folder = java.nio.file.Files.createTempDirectory("comic-text").toFile()
         for (name in listOf("detector.onnx", "ocr-encoder.onnx", "ocr-decoder.onnx")) File(models!!, name).copyTo(File(folder, name), overwrite = true)
         File(root, "publish/comic-text/vocab.txt").copyTo(File(folder, "vocab.txt"), overwrite = true)
+        return folder
+    }
+
+    private fun luminance(color: Int) = (((color shr 16) and 255) * 0.213 + ((color shr 8) and 255) * 0.715 + (color and 255) * 0.072) / 255
+
+    /** The coloured sample: three balloons (white, black with white lettering, grey with red) and two lines on the art. */
+    @Test fun translationsAreSetWhereTheLetteringWas() {
+        val folder = modelFolder()
+        try {
+            val (argb, width, height) = pixels(File(root, "samples/colors.png"))
+            val read = ComicTextReader.readTypeset(argb, width, height, ComicTextReader.models(folder, 3))
+            println(read.map { (piece, layout) -> "${piece.text} enclosed=${layout?.enclosed} label=${layout?.label} paper=${layout?.paper?.toString(16)} ink=${layout?.ink?.toString(16)}" })
+            assertTrue("${read.size} blocks", read.size == 5)
+            val layouts = read.map { it.second!! }
+            assertTrue(layouts.all { it.patch != null && it.patchWidth > 0 && it.patch!!.size == it.patchWidth * it.patchHeight })
+            val balloons = read.filter { it.second!!.enclosed }
+            assertTrue("${balloons.size} balloons", balloons.size == 3)
+            for ((piece, layout) in balloons) assertTrue(layout!!.label.width * width > piece.box.width * 1.5)
+            assertTrue(balloons.any { luminance(it.second!!.paper) < 0.2 && it.second!!.ink?.let(::luminance)?.let { ink -> ink > 0.8 } == true })
+            assertTrue(balloons.any { it.second!!.ink?.let { ink -> (ink shr 16) and 255 > 150 && (ink shr 8) and 255 < 100 } == true })
+        } finally {
+            ComicTextReader.forget()
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun dilateGrowsLetteringByTheRadius() {
+        val input = BooleanArray(81).also { it[40] = true }
+        val grown = ComicTextTypesetting.dilate(input, 9, 9, 2)
+        assertTrue(grown.count { it } == 25 && grown[20] && grown[60] && !grown[19])
+    }
+
+    @Test fun samplePagesReadAsTheReferenceDoes() {
+        val folder = modelFolder()
         val expected = Regex("\"(page\\d\\.png)\"\\s*:\\s*\\[(.*?)\\n \\]", RegexOption.DOT_MATCHES_ALL)
             .findAll(File(root, "samples/expected.json").readText())
             .associate { match -> match.groupValues[1] to Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").findAll(match.groupValues[2]).map { it.groupValues[1] }.toList() }
         var hits = 0
         var total = 0
         try {
-            val loaded = ComicTextReader.models(folder, 2)
+            val loaded = ComicTextReader.models(folder, 3)
             for ((page, lines) in expected.toSortedMap()) {
                 val (argb, width, height) = pixels(File(root, "samples/$page"))
                 val started = System.nanoTime()

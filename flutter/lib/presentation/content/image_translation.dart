@@ -15,6 +15,14 @@ import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
 import 'feed_title_translation.dart';
 
+/// The page with the original lettering painted out (`ReaderTranslationPatch`): a PNG over
+/// [area], a fraction of the image, transparent outside the lettering.
+class TranslationPatch {
+  const TranslationPatch({required this.area, required this.png});
+  final Rect area;
+  final Uint8List png;
+}
+
 /// One piece of translated text and where it sits, as fractions of the image.
 class TranslatedRegion {
   const TranslatedRegion({
@@ -30,12 +38,48 @@ class TranslatedRegion {
     this.erase,
     this.background,
     this.leaveEffectOriginal = false,
+    this.ink,
+    this.patches = const [],
+    this.outlined = false,
+    this.characterHeight,
   });
   final String text;
   final Rect? placement;
   final Rect? erase;
   final Color? background;
   final bool leaveEffectOriginal;
+
+  /// The original lettering's colour, used for the translation when it reads well on the paper.
+  final Color? ink;
+
+  /// The original lettering painted out (comic text models): the translation is set straight on
+  /// the page, without a backing box.
+  final List<TranslationPatch> patches;
+
+  /// Lettering on the art rather than in a balloon: the translation is outlined in the paper
+  /// colour so it reads on the drawing.
+  final bool outlined;
+
+  /// The original characters' height as a fraction of the image's height: the translation is set
+  /// no larger than it.
+  final double? characterHeight;
+
+  /// Set from the comic text models' mask, over its painted-out lettering.
+  bool get typeset => patches.isNotEmpty;
+
+  /// The text and backing colours for [style] (`ReaderTranslationPlacement.colors`): the page's
+  /// own paper, and its ink when that stands out from the paper (red lettering, white on black),
+  /// otherwise black or white.
+  ({Color fill, Color text}) colors(TranslationStyle style) {
+    final paper = background;
+    if (paper == null) return (fill: style.fill, text: style.text);
+    double luminance(Color color) => color.r * 0.213 + color.g * 0.715 + color.b * 0.072;
+    final fill = paper.withValues(alpha: style.opacity);
+    final ink = this.ink;
+    if (ink != null && (luminance(ink) - luminance(paper)).abs() >= 0.4) return (fill: fill, text: ink);
+    if (typeset) return (fill: fill, text: luminance(paper) >= 0.53 ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+    return (fill: fill, text: paper.computeLuminance() > 0.25 ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+  }
 
   /// The same balloon with another translation in it.
   TranslatedRegion withText(String text) => TranslatedRegion(
@@ -51,6 +95,10 @@ class TranslatedRegion {
     erase: erase,
     background: background,
     leaveEffectOriginal: leaveEffectOriginal,
+    ink: ink,
+    patches: patches,
+    outlined: outlined,
+    characterHeight: characterHeight,
   );
 
   /// Lettering of one to three letters (`ImprovedReaderOCR.isShortLettering`).
@@ -111,6 +159,10 @@ class TranslatedRegion {
               erase: erases.isEmpty ? null : erases.reduce((a, b) => a.expandToInclude(b)),
               background: members.map((member) => member.background).nonNulls.firstOrNull,
               leaveEffectOriginal: members.every((member) => member.leaveEffectOriginal),
+              ink: members.map((member) => member.ink).nonNulls.firstOrNull,
+              patches: [for (final member in members) ...member.patches],
+              outlined: members.every((member) => member.outlined),
+              characterHeight: members.map((member) => member.characterHeight).nonNulls.fold<double?>(null, (a, b) => a == null ? b : math.max(a, b)),
             );
           }(),
     ];
@@ -151,6 +203,10 @@ class TranslatedRegion {
       erase: erase == null ? null : project(erase!),
       background: background,
       leaveEffectOriginal: leaveEffectOriginal,
+      ink: ink,
+      patches: [for (final patch in patches) TranslationPatch(area: project(patch.area), png: patch.png)],
+      outlined: outlined,
+      characterHeight: characterHeight == null ? null : characterHeight! * area.height,
     );
   }
 
@@ -313,6 +369,13 @@ abstract final class ImageTranslation {
               erase: _placement(item['erase']),
               leaveEffectOriginal: item['leaveEffectOriginal'] == true,
               background: item['background'] is int ? Color((item['background'] as int) & 0xffffffff) : null,
+              ink: item['ink'] is int ? Color((item['ink'] as int) & 0xffffffff) : null,
+              patches: [
+                if (item['patch'] is Uint8List && _placement(item['patchArea']) != null)
+                  TranslationPatch(area: _placement(item['patchArea'])!, png: item['patch'] as Uint8List),
+              ],
+              outlined: item['outlined'] == true,
+              characterHeight: (item['characterHeight'] as num?)?.toDouble(),
             ),
       ];
     } on PlatformException catch (error) {
@@ -651,10 +714,76 @@ class TranslatedRegionsLayer extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final size = constraints.biggest;
-        return Stack(children: [for (final region in regions) _label(region, size)]);
+        return Stack(
+          children: [
+            // The painted-out lettering first, so no label sits under another balloon's patch.
+            for (final region in regions)
+              for (final patch in region.patches) _patch(patch, size),
+            for (final region in regions) _label(region, size),
+          ],
+        );
       },
     ),
   );
+
+  Widget _patch(TranslationPatch patch, Size box) => Positioned(
+    left: patch.area.left * box.width,
+    top: patch.area.top * box.height,
+    width: patch.area.width * box.width,
+    height: patch.area.height * box.height,
+    child: Opacity(
+      opacity: style.opacity,
+      child: Image.memory(patch.png, fit: BoxFit.fill, gaplessPlayback: true, filterQuality: FilterQuality.medium, excludeFromSemantics: true),
+    ),
+  );
+
+  /// A translation set where the comic text models found the lettering: no backing box, the
+  /// page's own colours, no larger than the original characters, outlined on the art.
+  Widget _typeset(TranslatedRegion region, Rect bounded, Size box) {
+    final colors = region.colors(style);
+    final base = TegnalType.style(14, weight: FontWeight.w600, color: colors.text).copyWith(height: 1.1);
+    final largest = region.characterHeight == null ? null : math.max(9.0, region.characterHeight! * box.height * 1.1);
+    final label = TranslationLabelFit.place(region.text, bounded, page: box, style: base, largest: largest);
+    final fontSize = label.fontSize;
+    final center = label.frame.center;
+    final width = label.size.width + 2, height = label.size.height + 2;
+    Widget text(TextStyle style) => Text(
+      label.text,
+      textAlign: TextAlign.center,
+      textScaler: TextScaler.noScaling,
+      textWidthBasis: TextWidthBasis.longestLine,
+      overflow: TextOverflow.visible,
+      style: style,
+    );
+    final sized = base.copyWith(fontSize: fontSize);
+    return Positioned(
+      left: center.dx - width / 2,
+      top: center.dy - height / 2,
+      width: width,
+      height: height,
+      child: Semantics(
+        label: region.text,
+        excludeSemantics: true,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (region.outlined)
+              text(
+                sized.copyWith(
+                  color: null,
+                  foreground: Paint()
+                    ..style = PaintingStyle.stroke
+                    ..strokeWidth = math.max(2.0, fontSize * 0.2)
+                    ..strokeJoin = StrokeJoin.round
+                    ..color = colors.fill.withValues(alpha: 1),
+                ),
+              ),
+            text(sized),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _label(TranslatedRegion region, Size box) {
     final original = Rect.fromLTWH(region.left * box.width, region.top * box.height, region.width * box.width, region.height * box.height);
@@ -664,6 +793,7 @@ class TranslatedRegionsLayer extends StatelessWidget {
         : Rect.fromLTWH(placement.left * box.width, placement.top * box.height, placement.width * box.width, placement.height * box.height);
     final bounded = frame.intersect(Offset.zero & box);
     if (bounded.width <= 0 || bounded.height <= 0) return const SizedBox.shrink();
+    if (region.typeset) return _typeset(region, bounded, box);
     final background = region.background;
     final fill = background?.withValues(alpha: style.opacity) ?? style.fill;
     final textColor = background == null
@@ -724,8 +854,11 @@ abstract final class TranslationLabelFit {
     required Size page,
     required TextStyle style,
     bool placed = true,
+    double? largest,
   }) {
-    final maximum = placed ? math.max(minimum, math.min(25.0, frame.height * 0.77)) : 22.0;
+    // [largest] (the original characters' size) replaces the usual 25 point cap.
+    final cap = largest ?? 25.0;
+    final maximum = placed ? math.max(minimum, math.min(cap, frame.height * 0.77)) : 22.0;
     var best = fitted(text, frame.deflate(1).size, style: style, maximum: maximum);
     // A tall, narrow area (a vertical column) gets a wider one around its centre when the text
     // would otherwise be too small to read: translations read across, not down.
@@ -733,7 +866,7 @@ abstract final class TranslationLabelFit {
       final width = math.min(page.width, math.max(frame.width, math.min(frame.height * 0.8, page.width * 0.45)));
       final left = (frame.center.dx - width / 2).clamp(0.0, page.width - width);
       final wide = Rect.fromLTWH(left, frame.top, width, frame.height);
-      final across = fitted(text, wide.deflate(1).size, style: style, maximum: math.min(25.0, wide.height * 0.77));
+      final across = fitted(text, wide.deflate(1).size, style: style, maximum: math.min(cap, wide.height * 0.77));
       if (across != null && (best == null || across.fontSize > best.fontSize)) {
         return (fontSize: across.fontSize, text: across.text, size: across.size, frame: wide);
       }
