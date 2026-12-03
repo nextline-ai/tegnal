@@ -97,6 +97,7 @@ class LibrarySyncAdapter {
     'app.language',
     'app_theme',
     'booru.app_theme',
+    'video.app_theme',
     'manga.defaultTags',
     'manga.defaultExcludedTags',
     'manga.artistLanguage',

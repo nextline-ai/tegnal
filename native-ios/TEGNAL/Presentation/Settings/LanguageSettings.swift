@@ -3,6 +3,8 @@ import Translation
 
 struct LanguageSettingsSection: View {
     var booru = false
+    /// Video mode's page: its own translation language and title switch, apart from image mode's.
+    var video = false
     @Environment(AppEnvironment.self) private var env
     @SwiftUI.AppStorage(ArtistBrowsing.preferenceKey, store: ReaderPreferences.defaults) private var artistLanguage = "all"
     @SwiftUI.AppStorage(TagBrowsing.preferenceKey, store: ReaderPreferences.defaults) private var tagLanguage = "all"
@@ -30,9 +32,13 @@ struct LanguageSettingsSection: View {
                 languagePicker("Artist Works Language", help: Self.artistHelp, selection: $artistLanguage, identifier: "settings.artistLanguage")
                 languagePicker("Tag Works Language", help: Self.tagHelp, selection: $tagLanguage, identifier: "settings.tagLanguage")
             }
-            NavigationLink { TranslationLanguageSettings(booru: booru) } label: {
+            NavigationLink { TranslationLanguageSettings(booru: booru, video: video) } label: {
                 Label(L10n.text("Translation Language"), systemImage: "character.bubble")
             }.accessibilityIdentifier("settings.translationLanguage")
+        }
+        // Comics and video lists can show their titles translated; image mode's posts have none.
+        if !booru || video {
+            FeedTitleTranslationSettings(video: video)
         }
     }
 
@@ -67,15 +73,17 @@ enum ReaderTranslationLanguage {
 struct TranslationLanguageSettings: View {
     @SwiftUI.AppStorage private var language: String
     @State private var languages: [String] = []
-    init(booru: Bool) {
-        _language = SwiftUI.AppStorage(wrappedValue: "system", "reader.translationLanguage", store: booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults)
+    init(booru: Bool, video: Bool = false) {
+        _language = video
+            ? SwiftUI.AppStorage(wrappedValue: "system", FeedTitleTranslation.languageKey(video: true), store: FeedTitleTranslation.store(video: true))
+            : SwiftUI.AppStorage(wrappedValue: "system", "reader.translationLanguage", store: booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults)
     }
     var body: some View {
         List {
             Section {
                 HStack {
                     option("system", title: L10n.text("System Language"))
-                    SettingsInfoButton(title: "Translation Language", message: "Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices.")
+                    SettingsInfoButton(title: "Translation Language", message: "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.")
                 }
             }
             if #available(iOS 18.0, *) {

@@ -262,6 +262,7 @@
 		A8DEA1F1E17A02BB561A1CD2 /* TEGNAL/Core/Taste/TasteStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D4B0A3B25EB92FE1EB817A6 /* TEGNAL/Core/Taste/TasteStore.swift */; };
 		A98D1BE5CD53F4CFE2AF73A7 /* AppDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = A015BE1F0830B18B98744C46 /* AppDatabase.swift */; };
 		AB58DA9CBA6579F5C1230574 /* TEGNAL/Presentation/Taste/Recap/RecapPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AD1BAAD861E421DCA238EA1 /* TEGNAL/Presentation/Taste/Recap/RecapPages.swift */; };
+		F7E1D0A1B2C3D4E5F6A7B8C9 /* FeedTitleTranslation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E1D0A1B2C3D4E5F6A7B8CA /* FeedTitleTranslation.swift */; };
 		AC66C1A66E68133540CA4AA5 /* TargetedTranslationCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2911B6D719B08FEB43BDE39 /* TargetedTranslationCanvas.swift */; };
 		ACC0A6E09E8E55E7DFDDE533 /* TEGNAL/Presentation/Challenge/ChallengeLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B77DB6A93FDC53717A941BDF /* TEGNAL/Presentation/Challenge/ChallengeLibraryView.swift */; };
 		ACF09107ABCD100000000001 /* TEGNAL/Core/Taste/VisualSimilarity.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF09107ABCD200000000001 /* TEGNAL/Core/Taste/VisualSimilarity.swift */; };
@@ -616,6 +617,7 @@
 		9C28345455B47C17788E823A /* TEGNALTests/TasteRecapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/TasteRecapTests.swift; sourceTree = SOURCE_ROOT; };
 		A015BE1F0830B18B98744C46 /* AppDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDatabase.swift; sourceTree = "<group>"; };
 		A22D8647630A782E540D7EF8 /* BooruBackupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BooruBackupView.swift; sourceTree = "<group>"; };
+		F7E1D0A1B2C3D4E5F6A7B8CA /* FeedTitleTranslation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedTitleTranslation.swift; sourceTree = "<group>"; };
 		A2911B6D719B08FEB43BDE39 /* TargetedTranslationCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetedTranslationCanvas.swift; sourceTree = "<group>"; };
 		A2AEBBC430CBD47CA751B02A /* ShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
 		A32843587F8341CD1016F667 /* BooruEmbeddedBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BooruEmbeddedBrowserView.swift; sourceTree = "<group>"; };
@@ -1018,6 +1020,7 @@
 				5A1E0C7D2B9F4E6A8C3D1F06 /* RecentWorks.swift */,
 				A7C4E2B19D3F4A6E8B2C5D02 /* AuthorRuns.swift */,
 				681E53F114874A3FE23909EF /* SearchHistorySection.swift */,
+				F7E1D0A1B2C3D4E5F6A7B8CA /* FeedTitleTranslation.swift */,
 				A2911B6D719B08FEB43BDE39 /* TargetedTranslationCanvas.swift */,
 			);
 			path = Content;
@@ -1848,6 +1851,7 @@
 				522B1CD77F3A9AC3EC37E13A /* SearchLibrary.swift in Sources */,
 				D8819E7F99F42BFA09CA0D7E /* SettingsSections.swift in Sources */,
 				1BD03E8E869F045D4923249E /* SettingsView.swift in Sources */,
+				F7E1D0A1B2C3D4E5F6A7B8C9 /* FeedTitleTranslation.swift in Sources */,
 				AC66C1A66E68133540CA4AA5 /* TargetedTranslationCanvas.swift in Sources */,
 				E1BD068B22E9A786A6E25819 /* MangaViewerImportService.swift in Sources */,
 				D4AA86091F7945049D14BCCB /* OtherAppImport.swift in Sources */,

@@ -283,7 +283,7 @@ enum LabPlaceAppEnum: String, AppEnum {
 
 /// The pages of Settings.
 enum SettingsPageAppEnum: String, AppEnum {
-    case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, network, help
+    case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, network, help, playback
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Settings Page")
     static let caseDisplayRepresentations: [SettingsPageAppEnum: DisplayRepresentation] = [
         .browsing: DisplayRepresentation(title: "Explore & Search", image: .init(systemName: "magnifyingglass")),
@@ -298,6 +298,7 @@ enum SettingsPageAppEnum: String, AppEnum {
         .privacy: DisplayRepresentation(title: "Privacy & Security", image: .init(systemName: "hand.raised.fill")),
         .network: DisplayRepresentation(title: "Network", image: .init(systemName: "globe")),
         .help: DisplayRepresentation(title: "Help & About", image: .init(systemName: "questionmark")),
+        .playback: DisplayRepresentation(title: "Video Playback", image: .init(systemName: "play.rectangle.fill")),
     ]
     var category: SettingsCategory { SettingsCategory(rawValue: rawValue) ?? .help }
 }

@@ -339,6 +339,7 @@ public final class AppEnvironment: @unchecked Sendable {
 
     private var mangaTheme: AppTheme
     private var booruTheme: AppTheme
+    private var videoTheme: AppTheme
     private var mangaColumns: Int
     private var booruColumns: Int
     private var mangaPreviewColumnCount: Int
@@ -386,10 +387,10 @@ public final class AppEnvironment: @unchecked Sendable {
     private var videoRemovesGridPadding: Bool
 
     public var appTheme: AppTheme {
-        get { mode == .manga ? mangaTheme : booruTheme }
+        get { mode == .manga ? mangaTheme : mode == .video ? videoTheme : booruTheme }
         set {
-            if mode == .manga { mangaTheme = newValue } else { booruTheme = newValue }
-            browserPreferences.set(newValue.rawValue, forKey: mode == .manga ? "app_theme" : "booru.app_theme")
+            if mode == .manga { mangaTheme = newValue } else if mode == .video { videoTheme = newValue } else { booruTheme = newValue }
+            browserPreferences.set(newValue.rawValue, forKey: Self.themeKey(mode))
         }
     }
 
@@ -609,6 +610,24 @@ public final class AppEnvironment: @unchecked Sendable {
     }
     @ObservationIgnored private var launchFeedsStorage: LaunchFeedWarmup?
 
+    /// Each library keeps its own appearance.
+    static func themeKey(_ mode: AppMode) -> String { mode == .manga ? "app_theme" : mode == .video ? "video.app_theme" : "booru.app_theme" }
+    /// Video mode's theme until it is chosen there: image mode's, which video mode shared before.
+    private static func storedVideoTheme(_ preferences: UserDefaults) -> AppTheme {
+        AppTheme(rawValue: preferences.string(forKey: "video.app_theme") ?? preferences.string(forKey: "booru.app_theme") ?? "") ?? .dark
+    }
+
+    /// Video mode's Reset Settings to Defaults: its appearance, title translation and playback
+    /// options. Image mode's settings, Safe Mode and the websites stay as they are.
+    @MainActor func resetVideoSettings() {
+        videoTheme = .dark; videoColumns = 0; videoFolderColumns = 0; videoRemovesGridPadding = false
+        browserPreferences.set(AppTheme.dark.rawValue, forKey: "video.app_theme")
+        for key in ["video.grid_columns", "video.folder_columns", "video.grid.noPadding"] { browserPreferences.removeObject(forKey: key) }
+        let video = ContentPreferences.defaults
+        for key in VideoPreferences.resetKeys { video.removeObject(forKey: key) }
+        VideoPlayback.shared.isMuted = true
+    }
+
     @MainActor func resetModeSettings(booru: Bool) {
         if booru {
             booruTheme = .dark; booruColumns = 0; booruFolderColumns = 0; booruRemovesGridPadding = false
@@ -673,6 +692,8 @@ public final class AppEnvironment: @unchecked Sendable {
         if mangaTheme != comicsTheme { mangaTheme = comicsTheme }
         let imageTheme = AppTheme(rawValue: browserPreferences.string(forKey: "booru.app_theme") ?? "") ?? .dark
         if booruTheme != imageTheme { booruTheme = imageTheme }
+        let movieTheme = Self.storedVideoTheme(browserPreferences)
+        if videoTheme != movieTheme { videoTheme = movieTheme }
         let tags = browserPreferences.string(forKey: "manga.defaultTags") ?? ""
         if defaultTags != tags { defaultTags = tags }
         let exclusions = browserPreferences.string(forKey: "manga.defaultExcludedTags") ?? ""
@@ -803,6 +824,7 @@ public final class AppEnvironment: @unchecked Sendable {
 
         self.mangaTheme = AppTheme(rawValue: browserPreferences.string(forKey: "app_theme") ?? "") ?? .dark
         self.booruTheme = AppTheme(rawValue: browserPreferences.string(forKey: "booru.app_theme") ?? "") ?? .dark
+        self.videoTheme = Self.storedVideoTheme(browserPreferences)
         let mangaColumns = browserPreferences.integer(forKey: "grid_columns")
         let booruColumns = browserPreferences.integer(forKey: "booru.grid_columns")
         self.mangaColumns = min(5, max(0, mangaColumns))

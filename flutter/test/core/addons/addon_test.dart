@@ -464,6 +464,7 @@ void main() {
     expect(effects.enabledCount(AddonMode.comics), 1);
     expect(effects.enabledCount(AddonMode.images), 1);
     expect(AddonMode.fromApp(AppMode.manga), AddonMode.comics);
+    expect(AddonMode.fromApp(AppMode.video), isNull, reason: 'image add-ons do not rename video tags');
     expect(AddonMode.fromTaste(TasteMode.booru), AddonMode.images);
     expect(const AddonError.otherMode(AddonMode.comics).errorDescription, contains('Comics Mode'));
     expect(const AddonError.otherMode(AddonMode.images).errorDescription, contains('Image Mode'));

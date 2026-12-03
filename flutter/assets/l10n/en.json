@@ -2156,7 +2156,7 @@
  "Uses Almost No iCloud Storage": "Uses Almost No iCloud Storage",
  "Uses smaller compressed images when available. Load Original Images takes priority over this setting.": "Uses smaller compressed images when available. Load Original Images takes priority over this setting.",
  "Uses the works you view and save to find recommendations and build your statistics. Turn off to pause new analysis without deleting your library.": "Uses the works you view and save to find recommendations and build your statistics. Turn off to pause new analysis without deleting your library.",
- "Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices.": "Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices.",
+ "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.": "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.",
  "Validate Client": "Validate Client",
  "Verification is taking longer than expected. Reload, or reset this website’s cookies and try again.": "Verification is taking longer than expected. Reload, or reset this website’s cookies and try again.",
  "Version": "Version",
@@ -3349,5 +3349,10 @@
  "I understand everything TEGNAL keeps in Google Drive, backups included, will be deleted for good.": "I understand everything TEGNAL keeps in Google Drive, backups included, will be deleted for good.",
  "I understand Google Drive Sync will be turned off on this device.": "I understand Google Drive Sync will be turned off on this device.",
  "Google Drive Data Deleted": "Google Drive Data Deleted",
- "Everything TEGNAL kept in Google Drive was deleted. Google Drive may take a while to free the space. Your data on this device is unchanged, and Google Drive Sync is off.": "Everything TEGNAL kept in Google Drive was deleted. Google Drive may take a while to free the space. Your data on this device is unchanged, and Google Drive Sync is off."
+ "Everything TEGNAL kept in Google Drive was deleted. Google Drive may take a while to free the space. Your data on this device is unchanged, and Google Drive Sync is off.": "Everything TEGNAL kept in Google Drive was deleted. Google Drive may take a while to free the space. Your data on this device is unchanged, and Google Drive Sync is off.",
+ "Translate Titles in Lists": "Translate Titles in Lists",
+ "feed.titleTranslation.footer.comics": "Work titles in Explore, search and Saved are translated into the translation language on this device. It is quick rather than exact. Titles in a language not downloaded on this device stay as they are.",
+ "feed.titleTranslation.footer.video": "Video titles in Explore, search and Saved are translated into the translation language on this device. It is quick rather than exact. Titles in a language not downloaded on this device stay as they are.",
+ "Show Original Title": "Show Original Title",
+ "Show Translated Title": "Show Translated Title"
 }

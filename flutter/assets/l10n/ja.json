@@ -2156,7 +2156,7 @@
  "Uses Almost No iCloud Storage": "iCloudの容量はほとんど使いません",
  "Uses smaller compressed images when available. Load Original Images takes priority over this setting.": "サイトに用意されている小さな圧縮画像を使います。「元の画像を読み込む」がオンの場合は原本が優先されます。",
  "Uses the works you view and save to find recommendations and build your statistics. Turn off to pause new analysis without deleting your library.": "閲覧や保存した作品をもとに、おすすめと統計を作成します。オフにすると新しい分析だけを停止し、ライブラリは残ります。",
- "Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices.": "選択しない場合は端末の言語に翻訳します。マンガと画像モードでそれぞれ別の言語を記憶します。",
+ "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.": "選択しない場合は端末の言語に翻訳します。モードごとに別の言語を記憶します。",
  "Validate Client": "クライアント認証",
  "Verification is taking longer than expected. Reload, or reset this website’s cookies and try again.": "サイトの確認に時間がかかっています。再読み込みするか、このサイトのCookieをリセットして再試行してください。",
  "Version": "バージョン",
@@ -3349,5 +3349,10 @@
  "I understand everything TEGNAL keeps in Google Drive, backups included, will be deleted for good.": "バックアップを含め、TEGNALがGoogle ドライブに保管しているものがすべて完全に削除されることを理解しました。",
  "I understand Google Drive Sync will be turned off on this device.": "このデバイスでGoogle ドライブ同期がオフになることを理解しました。",
  "Google Drive Data Deleted": "Google ドライブのデータを削除しました",
- "Everything TEGNAL kept in Google Drive was deleted. Google Drive may take a while to free the space. Your data on this device is unchanged, and Google Drive Sync is off.": "TEGNALがGoogle ドライブに保管していたものをすべて削除しました。Google ドライブの空き容量に反映されるまで時間がかかることがあります。このデバイスのデータはそのままで、Google ドライブ同期はオフです。"
+ "Everything TEGNAL kept in Google Drive was deleted. Google Drive may take a while to free the space. Your data on this device is unchanged, and Google Drive Sync is off.": "TEGNALがGoogle ドライブに保管していたものをすべて削除しました。Google ドライブの空き容量に反映されるまで時間がかかることがあります。このデバイスのデータはそのままで、Google ドライブ同期はオフです。",
+ "Translate Titles in Lists": "一覧のタイトルを翻訳",
+ "feed.titleTranslation.footer.comics": "探索・検索・保存の作品タイトルを、このデバイス上で翻訳先の言語に翻訳します。正確さより速さを優先します。このデバイスにダウンロードされていない言語のタイトルはそのままです。",
+ "feed.titleTranslation.footer.video": "探索・検索・保存の動画タイトルを、このデバイス上で翻訳先の言語に翻訳します。正確さより速さを優先します。このデバイスにダウンロードされていない言語のタイトルはそのままです。",
+ "Show Original Title": "原文のタイトルを表示",
+ "Show Translated Title": "翻訳したタイトルを表示"
 }

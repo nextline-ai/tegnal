@@ -108,7 +108,7 @@ struct VideoRootView: View {
                 explore: NavigationStack(path: $router.explore) { tab("Explore") { VideoFeedView.exploring() } },
                 collections: NavigationStack(path: $router.tags) { tab("Tags") { VideoTagsView() } },
                 settings: NavigationStack {
-                    SettingsHome(booru: true) {
+                    SettingsHome(booru: true, video: true) {
                         // The website comes first, as in the other libraries' settings; each website's sign-in is inside it.
                         NavigationLink { VideoSitesView() } label: {
                             LabeledContent { Text(VideoStore.shared.selectedSite?.name ?? "").lineLimit(1) } label: {

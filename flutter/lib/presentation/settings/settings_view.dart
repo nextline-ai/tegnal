@@ -33,6 +33,7 @@ import 'settings_home.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
 import 'website_setup.dart';
+import '../content/feed_title_translation.dart';
 import '../content/image_translation.dart';
 import '../../core/content/recent_works.dart';
 import 'recent_works_page.dart';
@@ -456,6 +457,20 @@ class _SettingsViewState extends State<SettingsView> {
               ),
           ],
         ),
+        if (AppPlatform.hasImageTranslation) ...[
+          settingsSectionGap,
+          section(
+            footer: L10n.text('feed.titleTranslation.footer.comics'),
+            children: [
+              SettingsToggleRow(
+                title: L10n.text('Translate Titles in Lists'),
+                icon: CupertinoIcons.text_bubble,
+                value: FeedTitleTranslation.isOn(video: false),
+                onChanged: (value) => setState(() => FeedTitleTranslation.setOn(value, video: false)),
+              ),
+            ],
+          ),
+        ],
       ],
       SettingsCategory.library => [
         section(
@@ -546,7 +561,7 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
       ],
-      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData => const [],
+      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData || SettingsCategory.playback => const [],
     };
     if (category == SettingsCategory.viewer) {
       return ReaderSettingsView(preferences: ReaderPreferences.defaults, page: true);

@@ -179,6 +179,8 @@ struct GalleryCardLayout<Cover: View>: View {
     @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var badgeSize: CGFloat = 11
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.feedTitleTarget) private var titleTarget
+    @State private var titleState = FeedTitleState()
     let title: String
     let artists: String
     let language: String
@@ -199,9 +201,15 @@ struct GalleryCardLayout<Cover: View>: View {
             if style.listsTags { row(chips) } else { card }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([title, artists, category, pageText, language] + chips.map(\.name))
+        .accessibilityLabel(([shownTitle, artists, category, pageText, language] + chips.map(\.name))
             .filter { !$0.isEmpty }.joined(separator: " · "))
+        // Titles translate only while they are shown, and only where the library turned it on.
+        .task(id: FeedTitleState.id(title, target: style.showsTitle ? titleTarget : nil)) {
+            if let loaded = await FeedTitleState.load(title, target: style.showsTitle ? titleTarget : nil) { titleState = loaded }
+        }
     }
+
+    private var shownTitle: String { titleState.shown(title, target: titleTarget) }
 
     /// Cover on the left, everything that tells works apart beside it.
     private func row(_ chips: [ComicsTagRow.Chip]) -> some View {
@@ -212,7 +220,7 @@ struct GalleryCardLayout<Cover: View>: View {
                 .overlay { cover() }.clipped()
             VStack(alignment: .leading, spacing: 4) {
                 if style.showsTitle {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(2).foregroundStyle(.primary).padding(.trailing, rowMarked ? 26 : 0)
+                    Text(shownTitle).font(.subheadline.weight(.semibold)).lineLimit(2).foregroundStyle(.primary).padding(.trailing, rowMarked ? 26 : 0)
                 }
                 if style.showsArtists && !artists.isEmpty { Text(artists).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 let badge = style.showsCategory ? category : ""
@@ -258,7 +266,7 @@ struct GalleryCardLayout<Cover: View>: View {
                 VStack(alignment: .leading, spacing: style.inset(2)) {
                     // One line, so cards side by side are all one height: a two-line title made its
                     // card taller than its neighbours and the covers in a strip no longer matched.
-                    if style.showsTitle { Text(title).font(.system(size: textSize(titleSize, minimum: 10), weight: .medium)).lineLimit(1).foregroundStyle(.primary) }
+                    if style.showsTitle { Text(shownTitle).font(.system(size: textSize(titleSize, minimum: 10), weight: .medium)).lineLimit(1).foregroundStyle(.primary) }
                     if let recommendationTag {
                         Label(recommendationTag, systemImage: "number").font(.system(size: textSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(style.width < 110 ? 1 : 2)
                     }
@@ -409,7 +417,7 @@ struct GridColumnsButton: View {
         .accessibilityIdentifier("grid.columns")
         .appSheet(isPresented: $showsSettings) {
             NavigationStack {
-                SettingsCategoryPage(category: .appearance, booru: env.mode != .manga)
+                SettingsCategoryPage(category: .appearance, booru: env.mode != .manga, video: env.mode == .video)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { showsSettings = false } }
                     }
