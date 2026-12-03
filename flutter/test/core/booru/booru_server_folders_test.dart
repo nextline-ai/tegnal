@@ -3,10 +3,12 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/booru/booru_account.dart' show BooruStoreAccounts;
 import 'package:tegnal/core/booru/booru_backup.dart';
 import 'package:tegnal/core/booru/booru_models.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/storage/folder_palette.dart';
+import 'package:tegnal/core/storage/app_database.dart' show FolderDeletionError;
 import 'package:tegnal/core/storage/folder_rules.dart';
 import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
@@ -235,5 +237,72 @@ void main() {
       again.folder('mixed@${gelbooru.canonicalAddress}')?.serverID,
       again.servers.firstWhere((server) => server.canonicalAddress == gelbooru.canonicalAddress).id,
     );
+  });
+
+  // testDownloadedImageIsKeptInDownloadsUntilDeletedThere
+  test('a downloaded image is kept in Downloads until it is deleted there', () {
+    final downloaded = <String>{};
+    final deleted = <Set<String>>[];
+    DownloadedPosts.contains = downloaded.contains;
+    DownloadedPosts.deleted = deleted.add;
+    addTearDown(() {
+      DownloadedPosts.contains = (_) => false;
+      DownloadedPosts.deleted = null;
+    });
+    final store = BooruStore.inMemory();
+    store.saveServer(danbooru);
+    final image = post(7, danbooru), other = post(8, danbooru);
+    downloaded.add(image.id);
+    // A finished download saved nowhere lands in Downloads, and is not a favorite.
+    expect(store.saveToDownloads(image), isTrue);
+    expect(store.saveToDownloads(image), isFalse, reason: 'Saved once');
+    expect(store.folderIDFor(image), BooruFolder.downloadsID);
+    expect(store.isOnlyInDownloads(image), isTrue);
+    expect(store.isFavorite(image), isFalse);
+    expect(store.favoriteFolders(danbooru.id), isEmpty, reason: "Never sent to the server's favorites");
+    final downloads = store.folder(BooruFolder.downloadsID)!;
+    expect(downloads.isGlobal, isTrue);
+    expect(downloads.plainName, L10n.text('Downloads'));
+    expect(store.visibleFavorites(folderID: BooruFolder.downloadsID).map((post) => post.id), [image.id]);
+    // Put in another folder, it leaves Downloads and is a favorite.
+    final folder = store.saveFolder(name: 'Other', serverID: danbooru.id);
+    store.moveFavorites([image], folder);
+    expect(store.isFavorite(image), isTrue);
+    expect(store.visibleFavorites(folderID: BooruFolder.downloadsID), isEmpty);
+    // Unfavorited or deleted there, it comes back to Downloads; favorited again, it leaves.
+    store.toggleFavorite(image);
+    expect(store.folderIDFor(image), BooruFolder.downloadsID);
+    expect(store.isFavorite(image), isFalse);
+    store.toggleFavorite(image);
+    expect(store.isFavorite(image), isTrue);
+    store.removeFavorites([image]);
+    expect(store.folderIDFor(image), BooruFolder.downloadsID);
+    store.saveFavorite(image);
+    expect(store.folderIDFor(image), isNot(BooruFolder.downloadsID), reason: 'Saving without a folder files it where favorites go');
+    store.removeFavorites([image]);
+    // Like Uncategorized, Downloads cannot be deleted while it holds images, and it stays global.
+    expect(() => store.deleteFolder(BooruFolder.downloadsID), throwsA(isA<FolderDeletionError>().having((error) => error.downloads, 'downloads', isTrue)));
+    store.adoptFolderStyle(BooruFolderStyle.byServer);
+    expect(store.folder(BooruFolder.downloadsID)?.isGlobal, isTrue);
+    expect(deleted, isEmpty);
+    // Deleted from Downloads, it leaves the library and its download is deleted.
+    store.removeFavorites([image]);
+    expect(store.folderIDFor(image), isNull);
+    expect(deleted, [
+      {image.id},
+    ]);
+    // An image that is not downloaded is deleted as before.
+    store.saveFavorite(other);
+    store.removeFavorites([other]);
+    expect(store.folderIDFor(other), isNull);
+    // A download deleted elsewhere takes its image out of Downloads; a favorite stays.
+    store.saveToDownloads(other);
+    store.leaveDownloads(other);
+    expect(store.folderIDFor(other), isNull);
+    store.saveFavorite(other);
+    store.leaveDownloads(other);
+    expect(store.folderIDFor(other), isNotNull);
+    store.deleteFolder(BooruFolder.downloadsID);
+    expect(store.folder(BooruFolder.downloadsID), isNull, reason: 'An empty one can go');
   });
 }

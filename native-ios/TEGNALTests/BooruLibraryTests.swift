@@ -579,4 +579,61 @@ final class BooruServerFolderTests: XCTestCase {
         try again.restoreBackup(BooruBackup.decode(store.exportBackup().encoded()))
         XCTAssertEqual(again.folder("mixed@" + gelbooru.canonicalAddress)?.serverID, again.servers.first { $0.canonicalAddress == gelbooru.canonicalAddress }?.id)
     }
+
+    func testDownloadedImageIsKeptInDownloadsUntilDeletedThere() throws {
+        defer { DownloadedPosts.shared.set([]) }
+        let store = try BooruStore(), server = BooruServer.presets[0]
+        try store.saveServer(server)
+        let post = BooruFixtureSource.post(7, server: server), other = BooruFixtureSource.post(8, server: server)
+        DownloadedPosts.shared.set([post.id])
+        let deleted = expectation(forNotification: .downloadedPostsDeleted, object: nil) { ($0.object as? Set<String>) == [post.id] }
+        // A finished download saved nowhere lands in Downloads, and is not a favorite.
+        XCTAssertTrue(try store.saveToDownloads(post))
+        XCTAssertFalse(try store.saveToDownloads(post), "Saved once")
+        XCTAssertEqual(store.folderID(for: post), BooruFolder.downloadsID)
+        XCTAssertTrue(store.isOnlyInDownloads(post))
+        XCTAssertFalse(store.isFavorite(post))
+        XCTAssertTrue(try store.favoriteFolders(serverID: server.id).isEmpty, "Never sent to the server's favorites")
+        let downloads = try XCTUnwrap(store.folder(BooruFolder.downloadsID))
+        XCTAssertTrue(downloads.isGlobal)
+        XCTAssertEqual(downloads.plainName, L10n.text("Downloads"))
+        XCTAssertEqual(store.visibleFavorites(folderID: BooruFolder.downloadsID).map(\.id), [post.id])
+        // Put in another folder, it leaves Downloads and is a favorite.
+        let folder = try store.saveFolder(name: "Other", serverID: server.id)
+        try store.moveFavorites([post], folderID: folder)
+        XCTAssertTrue(store.isFavorite(post))
+        XCTAssertTrue(store.visibleFavorites(folderID: BooruFolder.downloadsID).isEmpty)
+        // Unfavorited or deleted there, it comes back to Downloads; favorited again, it leaves.
+        try store.toggleFavorite(post)
+        XCTAssertEqual(store.folderID(for: post), BooruFolder.downloadsID)
+        XCTAssertFalse(store.isFavorite(post))
+        try store.toggleFavorite(post)
+        XCTAssertTrue(store.isFavorite(post))
+        try store.removeFavorites([post])
+        XCTAssertEqual(store.folderID(for: post), BooruFolder.downloadsID)
+        try store.saveFavorite(post)
+        XCTAssertNotEqual(store.folderID(for: post), BooruFolder.downloadsID, "Saving without a folder files it where favorites go")
+        try store.removeFavorites([post])
+        // Like Uncategorized, Downloads cannot be deleted while it holds images, and it stays global.
+        XCTAssertThrowsError(try store.deleteFolder(BooruFolder.downloadsID)) { XCTAssertEqual($0 as? FolderDeletionError, .downloadsContainsWorks) }
+        try store.adoptFolderStyle(.byServer)
+        XCTAssertEqual(store.folder(BooruFolder.downloadsID)?.isGlobal, true)
+        // Deleted from Downloads, it leaves the library and its download is deleted.
+        try store.removeFavorites([post])
+        XCTAssertNil(store.folderID(for: post))
+        wait(for: [deleted], timeout: 2)
+        // An image that is not downloaded is deleted as before.
+        try store.saveFavorite(other)
+        try store.removeFavorites([other])
+        XCTAssertNil(store.folderID(for: other))
+        // A download deleted elsewhere takes its image out of Downloads; a favorite stays.
+        try store.saveToDownloads(other)
+        try store.leaveDownloads(other)
+        XCTAssertNil(store.folderID(for: other))
+        try store.saveFavorite(other)
+        try store.leaveDownloads(other)
+        XCTAssertNotNil(store.folderID(for: other))
+        try store.deleteFolder(BooruFolder.downloadsID)
+        XCTAssertNil(store.folder(BooruFolder.downloadsID), "An empty one can go")
+    }
 }

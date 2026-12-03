@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension AppEnvironment {
+    /// Pull to refresh in image Saved: each signed-in server's favorites, and the library on iCloud.
+    @MainActor func refreshImageSaved() async {
+        async let servers: Void = booruAccounts.refresh()
+        if sync.enabled { await sync.synchronize(env: self) }
+        await servers
+    }
+}
+
 private struct BooruFavoritesSearch: Identifiable, Hashable {
     let query: String
     var id: String { query }
@@ -59,6 +68,8 @@ struct BooruFavoritesView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        // Reads the signed-in servers' favorites and the iCloud library again now.
+        .refreshable { await env.refreshImageSaved() }
         .navigationDestination(item: $searchResults) { BooruFolderContentsView(source: source, initialQuery: $0.query) }
         .toolbar { ToolbarItem(placement: .topBarTrailing) {
             AppToolbarActions {
@@ -114,13 +125,19 @@ struct BooruFavoritesView: View {
     @ViewBuilder private func menu(for folder: BooruFolder) -> some View {
         Button(L10n.text("Change Color"), systemImage: "paintpalette") { editing = .init(folder: folder) }
         Button(L10n.text("Reorder Folders"), systemImage: "arrow.up.arrow.down") { reordering = true }
-        if !folder.isUncategorized {
+        // Downloads keeps its name and stays global; it goes only once empty, as Unfiled does in comics.
+        if folder.isDownloads {
+            Button(L10n.text("Delete Folder"), systemImage: "trash", role: .destructive) {
+                do { try store.deleteFolder(folder.id) } catch { folderMessage = error.localizedDescription }
+            }
+        }
+        if !folder.isUncategorized && !folder.isDownloads {
             Button(L10n.text("Rename Folder"), systemImage: "pencil") { renaming = folder; renameDraft = folder.plainName; showRename = true }
         }
         // Uncategorized can be a smart folder like any other.
-        Button(L10n.text("Smart Folder"), systemImage: "sparkles") { smartFolder = .init(id: folder.id) }
+        if !folder.isDownloads { Button(L10n.text("Smart Folder"), systemImage: "sparkles") { smartFolder = .init(id: folder.id) } }
         // Each server keeps its own Uncategorized.
-        if !folder.isUncategorized {
+        if !folder.isUncategorized && !folder.isDownloads {
             Toggle(isOn: Binding(get: { folder.isGlobal }, set: { global in
                 store.perform { try store.setGlobal(folder.id, global, emptyServer: store.selectedServerID.isEmpty ? nil : store.selectedServerID) }
             })) { Label(L10n.text("Global Folder"), systemImage: "globe") }
@@ -200,6 +217,7 @@ struct BooruFolderContentsView: View {
                 }
         }
         .scrollDismissesKeyboard(.interactively)
+        .refreshable { if !recents { await env.refreshImageSaved() } }
         .onAppear { if !queryLoaded { queryLoaded = true; query = initialQuery } }
         .workSaveFeedback($saveFeedback, identifier: "booru.saveStatus")
         .navigationTitle(recents ? L10n.text("Recently Opened Images") : store.folders().first(where: { $0.id == folderID })?.displayName ?? L10n.text("All Favorites"))
@@ -264,7 +282,10 @@ struct BooruFolderContentsView: View {
     private var chosenPosts: [BooruPost] { posts.filter { selection.contains($0.id) } }
 
     private var deleteMessage: String {
+        // Deleting from Downloads deletes the downloaded files as well.
+        let inDownloads = chosenPosts.contains { DownloadStore.shared.isDownloaded($0) && store.isOnlyInDownloads($0) }
         let count = L10n.text("%@ images will be deleted.", selection.count.formatted())
+            + (inDownloads ? "\n" + L10n.text("Images in Downloads are deleted with their downloaded files.") : "")
         guard env.booruAccounts.syncsAny(chosenPosts) else { return count }
         return count + "\n" + L10n.text("Some of them are favorites on a website synced with your folders.")
     }

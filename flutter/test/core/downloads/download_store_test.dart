@@ -14,6 +14,7 @@ import 'package:tegnal/core/content/content_errors.dart';
 import 'package:tegnal/core/content/fixture_content_source.dart';
 import 'package:tegnal/core/content/gallery_content.dart';
 import 'package:tegnal/core/downloads/download_store.dart';
+import 'package:tegnal/core/storage/folder_rules.dart' show DownloadedPosts;
 import 'package:tegnal/core/support/swift_json.dart';
 
 import '../../support/fixtures.dart';
@@ -380,4 +381,60 @@ void main() {
     expect(DownloadStore.fileName(' / ', 60), 'Download');
     expect(DownloadStore.fileName('가' * 100, 60).runes.length, 60);
   });
+
+  // testCompletedImageDownloadIsMarkedAndReadFromTheDeviceFirst
+  test('a completed image download is marked, told to the library and read from the device first', () async {
+    final directory = temporaryDirectory(addTearDown);
+    final media = _ImageDownloader(data);
+    DownloadStore open() =>
+        DownloadStore(directory: directory, manga: DownloadFixture(_gallery, data), booru: media, configuredHost: () => 'comics.example', pageDelay: Duration.zero);
+    final downloads = open();
+    DownloadStore.shared = downloads;
+    addTearDown(() => DownloadStore.shared = null);
+    final images = server('images');
+    final image = post(7, images);
+    final finished = <String>[], deleted = <String>[];
+    downloads.postDownloaded = (post) => finished.add(post.id);
+    downloads.postDeleted = (post) => deleted.add(post.id);
+    expect(downloads.isPostDownloaded(image), isFalse);
+    expect(downloads.postProgress(image), isNull);
+    downloads.enqueuePost(image, images);
+    expect(downloads.postProgress(image), isNotNull, reason: 'An unfinished download shows its progress');
+    expect(downloads.isPostDownloaded(image), isFalse, reason: 'Only a finished download counts');
+    await finish(downloads, WorkDownloadStatus.completed);
+    expect(downloads.isPostDownloaded(image), isTrue);
+    expect(downloads.postProgress(image), isNull);
+    expect(finished, [image.id]);
+    expect(open().isPostDownloaded(image), isTrue, reason: 'Known again after a restart');
+    // The library and the viewer's image cache learn it from the shared store.
+    expect(DownloadedPosts.contains(image.id), isTrue);
+    final original = DownloadedPosts.file(Uri.parse(image.fileURL!));
+    expect(original, isNotNull);
+    expect(File(original!).readAsBytesSync(), data);
+    expect(DownloadedPosts.file(Uri.parse(image.sampleURL!)), original, reason: 'The sample the viewer asks for is the downloaded file');
+    expect(downloads.downloadedMedia(image)?.$2.path, original);
+    // A missing file is not offered, so the viewer goes to the website.
+    File(original).deleteSync();
+    expect(downloads.downloadedMedia(image), isNull);
+    downloads.removePost(image.id);
+    expect(deleted, [image.id]);
+    expect(downloads.isPostDownloaded(image), isFalse);
+    expect(DownloadedPosts.contains(image.id), isFalse);
+  });
+}
+
+/// Saves the fixture image as the downloaded file, as the booru client does.
+class _ImageDownloader implements BooruMediaDownloading {
+  _ImageDownloader(this.data);
+  final Uint8List data;
+
+  @override
+  Future<BooruPost> details(BooruServer server, BooruPost post) async => post;
+
+  @override
+  Future<String> download(Uri url, {required BooruServer server, required BooruPost post, required Directory folder, void Function(double fraction)? progress}) async {
+    folder.createSync(recursive: true);
+    File('${folder.path}/${post.postID}.png').writeAsBytesSync(data);
+    return '${post.postID}.png';
+  }
 }

@@ -336,6 +336,68 @@ final class BooruAccountTests: XCTestCase {
         XCTAssertNil(accounts.identity(serverID: gel.id))
         XCTAssertTrue(try BooruKeychain.read(serverID: gel.id).isEmpty, "Signing out forgets the saved key too")
     }
+
+    @MainActor func testASyncAskedForDuringOneRunsAfterItAndDownloadsAreNotFavorites() async throws {
+        let store = try BooruStore()
+        try store.saveServer(dan)
+        let suite = "booru-account-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let accounts = BooruAccounts(defaults: defaults)
+        accounts.setIdentity(BooruAccountIdentity(userID: 42, name: "me"), serverID: dan.id)
+        let log = RequestLog()
+        let favorites = RequestLog()
+        favorites.append(#"[{"post_id":1}]"#)
+        BooruAccountURLProtocol.handler = { request in
+            let url = request.url!
+            log.append("\(request.httpMethod ?? "GET") \(url.path.replacingOccurrences(of: "/booru/", with: "")) \(url.query ?? "")")
+            switch url.path {
+            case "/booru/favorites.json" where request.httpMethod == "GET": return (200, favorites.entries.last ?? "[]")
+            case "/booru/favorites.json":
+                // Slow enough that the app saves another image while the sync sends.
+                Thread.sleep(forTimeInterval: 0.4)
+                return (200, "{}")
+            case "/booru/favorite_groups.json": return (200, "[]")
+            case "/booru/posts.json":
+                let ids = (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "tags" }?.value ?? "")
+                    .replacingOccurrences(of: "id:", with: "").split(separator: ",")
+                // Post 40 is never looked up: the library already describes it from Downloads.
+                return (200, "[" + ids.filter { $0 != "40" }.map { #"{"id":\#($0),"file_url":"https://cdn.example.com/\#($0).jpg"}"# }.joined(separator: ",") + "]")
+            case "/booru/profile": return (200, #"<html><head><meta name="csrf-token" content="tok"></head></html>"#)
+            default: return (200, "{}")
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BooruAccountURLProtocol.self]
+        let sync = BooruAccountSync(store: store, accounts: accounts, client: BooruAccountClient(session: URLSession(configuration: config)))
+        await sync.setUp(dan)
+        await sync.answerSetup(.bringIn)
+        XCTAssertEqual(Set(try store.favoriteFolders(serverID: dan.id).keys), [1])
+
+        // Saved while a sync sends: the sync asked for then runs once that one ends.
+        log.removeAll()
+        try store.saveFavorite(try BooruDecoder.post(["id": 30, "file_url": "https://cdn.example.com/30.jpg"], server: dan))
+        let running = Task { try await sync.sync(dan, pull: false) }
+        try await Task.sleep(for: .milliseconds(200))
+        try store.saveFavorite(try BooruDecoder.post(["id": 31, "file_url": "https://cdn.example.com/31.jpg"], server: dan))
+        let queued = try await sync.sync(dan, pull: false)
+        XCTAssertNil(queued, "It waits for the running sync")
+        _ = try await running.value
+        XCTAssertTrue(log.entries.contains("POST favorites.json post_id=30"))
+        XCTAssertTrue(log.entries.contains("POST favorites.json post_id=31"), "The save made during the sync is not dropped")
+        favorites.append(#"[{"post_id":1},{"post_id":30},{"post_id":31}]"#)
+
+        // An image kept only in Downloads is never sent; once the server has it, it is a favorite.
+        let kept = try BooruDecoder.post(["id": 40, "file_url": "https://cdn.example.com/40.jpg"], server: dan)
+        try store.saveToDownloads(kept)
+        log.removeAll()
+        _ = try await sync.sync(dan, pull: false)
+        XCTAssertFalse(log.entries.contains { $0.contains("post_id=40") })
+        favorites.append(#"[{"post_id":1},{"post_id":30},{"post_id":31},{"post_id":40}]"#)
+        _ = try await sync.sync(dan)
+        XCTAssertTrue(store.isFavorite(kept))
+        XCTAssertNotEqual(store.folderID(for: kept), BooruFolder.downloadsID)
+    }
 }
 
 private final class RequestLog: @unchecked Sendable {

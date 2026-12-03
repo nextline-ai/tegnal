@@ -468,7 +468,8 @@ extension BooruStoreFolderRules on BooruStore {
   };
 
   static bool _reads(FolderRule rule, String folder, Set<String> landing) {
-    if (folder == rule.folder) return false;
+    // Images kept only for their downloads are not favorites a rule files.
+    if (folder == rule.folder || folder == BooruFolder.downloadsID) return false;
     if (rule.includesOtherFolders == true) return true;
     return rule.sources?.contains(folder) ?? landing.contains(folder);
   }
@@ -692,4 +693,91 @@ extension AppDatabaseDownloads on AppDatabase {
     db.execute('DELETE FROM folder_works WHERE work_id IN (SELECT id FROM works WHERE gallery_id = ?)', [galleryId]);
     db.execute('DELETE FROM works WHERE gallery_id = ?', [galleryId]);
   });
+}
+
+/// Image-mode posts whose download is complete on this device, by `serverID:postID`, and the file
+/// each one's address is kept in. The app's DownloadStore answers; the library asks when an image
+/// leaves, and the viewer's image cache reads a downloaded image from it.
+abstract final class DownloadedPosts {
+  static bool Function(String postID) contains = _none;
+
+  /// The downloaded file of the image at this address, when it is on the device.
+  static String? Function(Uri address) file = _noFile;
+
+  /// Images deleted from the Downloads folder, whose downloads go with them.
+  static void Function(Set<String> postIDs)? deleted;
+
+  static bool _none(String postID) => false;
+  static String? _noFile(Uri address) => null;
+}
+
+/// Downloads in image mode: a downloaded image saved in no other folder is kept in the global
+/// Downloads folder, so Saved shows it. An image is in one folder, so putting it in another takes it
+/// out of Downloads; deleting it from another folder brings it back here; deleting it here deletes
+/// the download too. An image only in Downloads is not a favorite: it is not counted as one and
+/// never sent to a server's favorites. Its stored name is the comics folder's sentinel.
+extension BooruStoreDownloads on BooruStore {
+  static String? folderIn(SqlDatabase db, {required bool creating}) {
+    if (db.exists('SELECT EXISTS(SELECT 1 FROM folders WHERE id = ?)', [BooruFolder.downloadsID])) return BooruFolder.downloadsID;
+    if (!creating) return null;
+    db.execute('INSERT INTO folders (id, name, color, position, server_id) VALUES (?, ?, ?, (SELECT COUNT(*) FROM folders), NULL)', [
+      BooruFolder.downloadsID,
+      AppDatabaseDownloads.name,
+      FolderPalette.gray,
+    ]);
+    return BooruFolder.downloadsID;
+  }
+
+  static bool onlyInDownloads(String serverID, int postID, SqlDatabase db) =>
+      db.value<String>('SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?', [serverID, postID]) == BooruFolder.downloadsID;
+
+  /// Whether a saved image is kept only for its download, not as a favorite.
+  bool isOnlyInDownloads(BooruPost post) => database.read((db) => onlyInDownloads(post.serverID, post.postID, db));
+
+  /// A downloaded image deleted from another folder goes to Downloads instead of leaving the
+  /// library. True when it was moved; false when it should be deleted.
+  static bool keepInDownloads(String serverID, int postID, SqlDatabase db) {
+    if (!DownloadedPosts.contains('$serverID:$postID')) return false;
+    final folder = db.value<String>('SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?', [serverID, postID]);
+    if (folder == null || folder == BooruFolder.downloadsID) return false;
+    final downloads = folderIn(db, creating: true);
+    db.execute('UPDATE favorites SET folder_id = ? WHERE server_id = ? AND post_id = ?', [downloads, serverID, postID]);
+    return true;
+  }
+
+  /// Tells the downloads that these deleted images' files go too.
+  static void announceDeleted(Set<String> ids) {
+    final downloaded = {for (final id in ids) if (DownloadedPosts.contains(id)) id};
+    if (downloaded.isNotEmpty) DownloadedPosts.deleted?.call(downloaded);
+  }
+
+  /// A finished download saved nowhere is kept in Downloads. Returns whether it was added.
+  bool saveToDownloads(BooruPost post) {
+    final added = database.write((db) {
+      if (db.exists('SELECT EXISTS(SELECT 1 FROM favorites WHERE server_id = ? AND post_id = ?)', [post.serverID, post.postID])) return false;
+      if (!db.exists('SELECT EXISTS(SELECT 1 FROM servers WHERE id = ?)', [post.serverID])) return false;
+      final folder = folderIn(db, creating: true);
+      db.execute('INSERT INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?)', [
+        post.serverID,
+        post.postID,
+        encodeSwiftJson(post.toJson()),
+        unixSeconds(),
+        folder,
+      ]);
+      return true;
+    });
+    if (added) refresh();
+    return added;
+  }
+
+  /// A download deleted elsewhere: an image kept only in Downloads leaves the library; a favorite stays.
+  void leaveDownloads(BooruPost post) {
+    final removed = database.write((db) {
+      if (!onlyInDownloads(post.serverID, post.postID, db)) return false;
+      TasteStore.record(TasteEventKind.remove, BooruStore.tasteItem(post, db), db);
+      db.execute('DELETE FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
+      return true;
+    });
+    if (removed) refresh();
+  }
 }
