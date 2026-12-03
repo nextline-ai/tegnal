@@ -8,6 +8,7 @@ environment:
 dependencies:
   characters: ^1.4.0
   collection: ^1.19.1
+  cronet_http: ^1.10.2
   crypto: ^3.0.7
   cupertino_icons: ^2.0.0
   cupertino_ui: 1.1.7

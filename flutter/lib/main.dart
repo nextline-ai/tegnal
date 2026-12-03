@@ -69,6 +69,7 @@ import 'core/study/study_models.dart';
 import 'core/study/study_path.dart';
 import 'core/support/app_platform.dart';
 import 'core/support/network_bypass.dart';
+import 'core/support/web_client.dart';
 import 'core/support/privacy_settings.dart';
 import 'presentation/settings/site_account_section.dart';
 import 'presentation/study_mode/study_kit.dart';
@@ -302,8 +303,12 @@ Future<AppServices> _launch() async {
   // A site whose name a network filters is reached with Encrypted Client Hello after its first
   // cut connection, and the hidden browser page of the site is the last resort.
   // The split route comes first because it works on every Android version; ECH follows on Android 14 and later.
+  // The plain route runs on Chromium's own network stack (Cronet) where the device has it, so a
+  // request's TLS and HTTP/2 match the Chrome it claims to be; WebClient fills in that claim.
+  unawaited(WebClient.start());
   final filtered = FilteredNetworkFetcher(primary: SplitHelloFetcher(), fallback: EncryptedHelloFetcher());
-  final network = FilteredNetworkFetcher.routed = FilteredNetworkFetcher(primary: IoHttpFetcher(), fallback: filtered, preferences: preferences.defaults);
+  final routed = FilteredNetworkFetcher.routed = FilteredNetworkFetcher(primary: WebClient.plain, fallback: filtered, preferences: preferences.defaults);
+  final network = WebClient.website(routed);
   unawaited(NetworkBypass.applyStored());
   ContentTransport.defaultFetcher = () => network;
   if (AppPlatform.hasWebView) {

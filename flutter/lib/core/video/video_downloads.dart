@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../content/manga_urls.dart' show ContentPreferences;
-import '../support/privacy_settings.dart' show NetworkPrivacy;
+import '../support/web_client.dart';
 import '../support/sql_database.dart';
 import '../support/swift_json.dart';
 import 'tube_client.dart';
@@ -330,34 +330,40 @@ class VideoDownloads extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The connection of the file being fetched, closed when that download is taken away, so a new one
-  /// never runs beside it.
-  static HttpClient? _active;
+  /// Cancels the file being fetched, called when that download is taken away, so a new one never
+  /// runs beside it.
+  static void Function()? _active;
 
   static void _cancelActive() {
-    _active?.close(force: true);
+    _active?.call();
     _active = null;
   }
 
-  /// One plain download over one connection, moved into place when whole.
+  /// One plain download, moved into place when whole. It goes out on the app's website stack
+  /// (`WebClient`: Cronet where the device has it), claiming the desktop browser the pages were read with.
   static Future<int> _fetchFile(Uri url, Map<String, String> headers, File destination, void Function(double progress) report) async {
-    final client = HttpClient()..maxConnectionsPerHost = 1;
-    _active = client;
-    NetworkPrivacy.configure(client);
+    var cancelled = false;
+    void Function()? abort;
+    void cancel() {
+      cancelled = true;
+      abort?.call();
+    }
+
+    _active = cancel;
     final partial = File('${destination.path}.part');
     try {
-      final request = await client.getUrl(url);
-      headers.forEach((name, value) => request.headers.set(name, value, preserveHeaderCase: true));
-      final response = await request.close();
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        await response.drain<void>();
-        throw VideoError(VideoErrorKind.http, response.statusCode);
+      final reply = await WebClient.open(url, headers: {'Sec-Fetch-Dest': 'video', ...headers}, layout: WebLayout.desktop);
+      abort = reply.abort;
+      if (cancelled || reply.statusCode < 200 || reply.statusCode >= 300) {
+        reply.abort?.call();
+        throw VideoError(VideoErrorKind.http, reply.statusCode);
       }
-      final total = response.contentLength;
+      final length = reply.headers.entries.where((entry) => entry.key.toLowerCase() == 'content-length').firstOrNull?.value.firstOrNull;
+      final total = int.tryParse(length ?? '') ?? -1;
       final sink = partial.openWrite();
       var received = 0;
       try {
-        await for (final chunk in response) {
+        await for (final chunk in reply.body) {
           sink.add(chunk);
           received += chunk.length;
           if (total > 0) report(received / total);
@@ -365,6 +371,8 @@ class VideoDownloads extends ChangeNotifier {
       } finally {
         await sink.close();
       }
+      // A cancelled download's body just ends; only a whole file is kept.
+      if (cancelled || (total > 0 && received < total)) throw const VideoError(VideoErrorKind.http);
       if (destination.existsSync()) destination.deleteSync();
       await partial.rename(destination.path);
       return destination.lengthSync();
@@ -372,8 +380,8 @@ class VideoDownloads extends ChangeNotifier {
       _delete(partial);
       rethrow;
     } finally {
-      client.close(force: true);
-      if (_active == client) _active = null;
+      abort?.call();
+      if (_active == cancel) _active = null;
     }
   }
 }

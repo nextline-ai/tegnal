@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
+import '../support/web_client.dart';
 import 'tube_parser.dart';
 import 'video_account.dart';
 import 'video_models.dart';
@@ -50,8 +51,9 @@ class TubeClient extends VideoProviding {
 
   static TubeClient shared = TubeClient();
 
-  /// The desktop pages carry the most for each video, so that is the layout asked for.
-  static const userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15';
+  /// The desktop pages carry the most for each video, so that is the layout asked for: desktop
+  /// Chrome of the Chromium the requests run on (`WebClient`).
+  static String get userAgent => WebClient.identity(WebLayout.desktop).userAgent;
 
   @override
   Map<String, String> get playbackHeaders => TubeParser.playbackHeaders;
