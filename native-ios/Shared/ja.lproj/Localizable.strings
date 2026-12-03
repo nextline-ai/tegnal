@@ -3654,3 +3654,7 @@
 "What was downloaded so far is deleted." = "これまでにダウンロードした分も削除されます。";
 "video.download.hls" = "HLSでダウンロード";
 "video.download.hls.footer" = "通常のファイルの代わりに、ウェブサイトのHLSストリームを端末に保存します。通常のファイルが低画質だったり受け取れなかったりするウェブサイトでは、この方式で元の画質のまま保存できます。";
+"Tag List" = "タグ一覧";
+"Use Legacy 1 Column" = "従来の1列を使う";
+"1 Column shows one large cover in each row, as before, instead of the tag list." = "1列でタグ一覧の代わりに、以前のように大きな表紙を1行に1つ表示します。";
+"1 Column is the tag list: a small cover with the work's tags beside it, and your saved tags first." = "1列はタグ一覧です。小さな表紙の横に作品のタグを表示し、保存したタグを先に並べます。";

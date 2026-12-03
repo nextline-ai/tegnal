@@ -19,6 +19,9 @@ import '../library/works_grid_view.dart' show SelectionMark;
 import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
+import '../works/comics_tag_row.dart';
+import '../../core/content/content_environment.dart';
+import '../../core/storage/app_database.dart';
 import '../works/search_controls.dart';
 import '../content/explore_view.dart' show ComicSiteMenu;
 import 'settings_rows.dart';
@@ -121,7 +124,12 @@ class RecentWorksPage extends StatefulWidget {
   State<RecentWorksPage> createState() => _RecentWorksPageState();
 }
 
-class _RecentWorksPageState extends State<RecentWorksPage> {
+class _RecentWorksPageState extends State<RecentWorksPage> with ComicsListLayout {
+  @override
+  ContentEnvironment get layoutContent => widget.routes.content;
+  @override
+  AppDatabase get layoutDatabase => widget.routes.database;
+
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
@@ -307,7 +315,7 @@ class _RecentWorksPageState extends State<RecentWorksPage> {
                 else
                   ArtworkGridSliver(
                     itemCount: shown.length,
-                    preferences: widget.routes.worksGrid,
+                    preferences: widget.routes.worksGrid.tagList(listsTags, savedTagKeys),
                     itemBuilder: (context, index, style) {
                       final entry = shown[index];
                       return Builder(
@@ -329,6 +337,7 @@ class _RecentWorksPageState extends State<RecentWorksPage> {
                                 saved: _saved[entry.id],
                                 cover: _recents.cover(entry.id),
                                 style: style,
+                                marked: _selecting,
                                 recover: () => _recents.recoverCover(entry.id),
                               ),
                               if (_selecting)
@@ -368,7 +377,8 @@ class _RecentWorksPageState extends State<RecentWorksPage> {
 
 /// A recently opened work drawn as a folder's work card.
 class RecentWorkCard extends StatelessWidget {
-  const RecentWorkCard({super.key, required this.entry, required this.saved, required this.cover, required this.style, this.recover});
+  const RecentWorkCard({super.key, required this.entry, required this.saved, required this.cover, required this.style, this.recover, this.marked = false});
+  final bool marked;
   final RecentWork entry;
   final Work? saved;
   final Uint8List? cover;
@@ -416,6 +426,8 @@ class RecentWorkCard extends StatelessWidget {
       artists: entry.item.artists,
       language: entry.language ?? '',
       pages: entry.item.pages ?? saved?.pageCount,
+      tags: saved?.tags?.split(', ') ?? const [],
+      marked: marked,
       category: type.isEmpty ? '' : GalleryCategory.title(type),
       categoryColor: galleryCategoryColor(type),
       cover: art,

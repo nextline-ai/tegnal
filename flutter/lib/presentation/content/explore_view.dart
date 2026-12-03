@@ -28,6 +28,7 @@ import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
+import '../works/comics_tag_row.dart';
 import '../works/library_site_menu.dart';
 import '../works/search_controls.dart';
 import 'author_runs.dart';
@@ -81,7 +82,12 @@ class ExploreView extends StatefulWidget {
   State<ExploreView> createState() => _ExploreViewState();
 }
 
-class _ExploreViewState extends State<ExploreView> {
+class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
+  @override
+  ContentEnvironment get layoutContent => widget.content;
+  @override
+  AppDatabase get layoutDatabase => widget.database;
+
   late final GalleryFeedLoader _loader = GalleryFeedLoader(source: widget.source, images: widget.images);
   late final bool _browsesArtist = ArtistBrowsing.matches(widget.initialQuery);
   late final bool _browsesTag = !_browsesArtist && TagBrowsing.matches(widget.initialQuery);
@@ -470,6 +476,8 @@ class _ExploreViewState extends State<ExploreView> {
                   showsTitles: widget.content.showsMangaTitles,
                   showsArtists: widget.content.showsMangaArtists,
                   showsCategories: widget.content.showsMangaCategories,
+                  listsTags: listsTags,
+                  savedTags: savedTagKeys,
                 ),
                 // Part of the grid, so it coming with a trim leaves the lines on screen where they are.
                 leading: (_loader.firstPage > 1 || _loader.startsMidPage) && !_picksNoSite
@@ -650,20 +658,24 @@ class _ExploreViewState extends State<ExploreView> {
       selected: _availableSort,
       onSelected: (value) => _changeQuery(_query.copyWith(sort: value)),
     );
+    final layout = ComicsLayoutButton(content: widget.content);
     // `ViewThatFits`: one row when it fits, otherwise category moves below.
     return LayoutBuilder(
       builder: (context, constraints) => _FitsInRow(
         width: constraints.maxWidth,
-        wide: Row(children: [language, const SizedBox(width: 8), category, const Spacer(), sort]),
+        wide: Row(children: [language, const SizedBox(width: 8), category, const Spacer(), sort, const SizedBox(width: 8), layout]),
         narrow: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [language, const Spacer(), sort]),
+            Row(children: [language, const Spacer(), sort, const SizedBox(width: 8), layout]),
             const SizedBox(height: 8),
             category,
           ],
         ),
-        measure: Row(mainAxisSize: MainAxisSize.min, children: [language, const SizedBox(width: 8), category, const SizedBox(width: 8), sort]),
+        measure: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [language, const SizedBox(width: 8), category, const SizedBox(width: 8), sort, const SizedBox(width: 48)],
+        ),
       ),
     );
   }
@@ -948,6 +960,8 @@ class _GalleryGridCardState extends State<_GalleryGridCard> {
           artists: display?.artists ?? '',
           language: display?.language ?? '',
           pages: display?.pages,
+          tags: widget.preview?.gallery?.tags ?? const [],
+          marked: queued,
           category: type.isEmpty ? '' : GalleryCategory.title(type),
           categoryColor: galleryCategoryColor(type),
           cover: image != null

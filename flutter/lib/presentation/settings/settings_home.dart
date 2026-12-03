@@ -165,7 +165,8 @@ abstract final class SettingsCatalog {
         SettingsItem('reader.reducedData', 'Reduce Image Data Further', v, keywords: 'data cellular'),
       ],
       if (AppPlatform.hasImageTranslation && !booru) const SettingsItem('reader.aiTranslation', 'Translation Method', v, keywords: 'translate ai'),
-      if (AppPlatform.hasImageTranslation) const SettingsItem('reader.translationEffects', 'Leave Sound Effects Untranslated', v, keywords: 'translate effect onomatopoeia'),
+      if (AppPlatform.hasImageTranslation)
+        const SettingsItem('reader.translationEffects', 'Leave Sound Effects Untranslated', v, keywords: 'translate effect onomatopoeia'),
       const SettingsItem('reader.bottomMenu', 'Show Quick Menu at Bottom', v),
       const SettingsItem('reader.pageNumber', 'Show Page Number', v),
       if (!booru) const SettingsItem('reader.versionBanner', 'Preferred Language Version Banner', v),
@@ -186,6 +187,7 @@ abstract final class SettingsCatalog {
         SettingsItem('appearance.titles', 'Show Work Titles', a),
         SettingsItem('appearance.artists', 'Show Work Artists', a),
         SettingsItem('appearance.categories', 'Show Work Categories', a),
+        SettingsItem('appearance.legacySingleColumn', 'Use Legacy 1 Column', a, keywords: 'single column tags list'),
       ],
       // Language & Translation
       const SettingsItem('language.app', 'App Language', l),
@@ -204,7 +206,12 @@ abstract final class SettingsCatalog {
       const SettingsItem('library.classify', 'Classify into Folders', lib, keywords: 'folder organize'),
       SettingsItem('library.cache', booru ? 'Clear Image Cache' : 'Image Cache', lib, keywords: 'cache storage space'),
       if (AppPlatform.hasDriveSync) const SettingsItem('library.sync', 'Google Drive', lib, keywords: 'sync backup cloud'),
-      const SettingsItem('import.data', 'Import Data', SettingsCategory.importData, keywords: 'import migrate move other app another viewer comics image backup file'),
+      const SettingsItem(
+        'import.data',
+        'Import Data',
+        SettingsCategory.importData,
+        keywords: 'import migrate move other app another viewer comics image backup file',
+      ),
       const SettingsItem('taste', 'Taste Analysis', SettingsCategory.taste, keywords: 'recommendation'),
       const SettingsItem('addons', 'Add-ons', SettingsCategory.addons, keywords: 'addon plugin extension'),
       // Start & Safe Mode

@@ -163,6 +163,8 @@ struct AuthorRunCard<Card: View>: View {
         // artist, so each card repeating it is noise.
         var strip = style
         strip.showsArtists = showsArtists
+        strip.width = style.stripWidth
+        strip.listsTags = false
         return VStack(alignment: .leading, spacing: 10) {
             Button(action: openArtist) {
                 HStack(spacing: 10) {

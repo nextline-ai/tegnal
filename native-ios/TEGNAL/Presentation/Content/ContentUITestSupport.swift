@@ -121,6 +121,7 @@ enum ContentUITestSupport {
                     type: FixtureContentSource.categories[Int(id % 5)], tags: "tag:example")
             }
         }
+        env.mangaListsTags = ProcessInfo.processInfo.arguments.contains("--comics-tag-list")
         if ProcessInfo.processInfo.arguments.contains("--show-categories") { env.showsMangaCategories = true }
         if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--feed-keeps-works"), ProcessInfo.processInfo.arguments.indices.contains(index + 1),
            let kept = Int(ProcessInfo.processInfo.arguments[index + 1]) { GalleryFeedLoader.keptWorks = kept }
@@ -244,7 +245,9 @@ actor FixtureContentSource: ContentProviding {
         let versions = [GalleryVersion(id: 900000001, language: "english", localName: "English"), GalleryVersion(id: 900000002, language: "korean", localName: "한국어"), GalleryVersion(id: 900000003, language: "japanese", localName: "日本語")]
         let version = linked ? versions.first { $0.id == id } : nil
         return NativeGallery(id: id, title: linked ? "Work \(id)" : "네이티브 읽기 테스트", artists: Self.artists(id, scrolling: scrolling), language: version?.language ?? (ProcessInfo.processInfo.arguments.contains("--reader-japanese-test") ? "japanese" : "english"), type: Self.categories[Int(id % 5)],
-                      tags: ["group:sample circle", "female:sample", "tag:example"], pages: (1...3).map { index in
+                      tags: ProcessInfo.processInfo.arguments.contains("--comics-tag-list")
+                          ? ["series:sample series", "character:sample hero", "group:sample circle", "female:sample", "female:long hair", "female:school uniform", "male:glasses", "tag:example", "tag:full color", "tag:story arc", "tag:slice of life", "tag:comedy", "tag:a rather long sample tag name", "tag:romance", "tag:fantasy"]
+                          : ["group:sample circle", "female:sample", "tag:example"], pages: (1...3).map { index in
                           GalleryPage(hash: scrolling || linked ? String(format: "%064llx", id * 10 + Int64(index)) : String(repeating: "a", count: 63) + String(index), name: "\(index).png", width: 800, height: 1200, hasAVIF: false)
                       }, versions: version == nil ? nil : versions, relatedIDs: version == nil ? nil : [900000002, 900000011, 900000012])
     }

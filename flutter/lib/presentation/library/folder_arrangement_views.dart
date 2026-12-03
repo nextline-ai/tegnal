@@ -9,6 +9,7 @@ import '../content/author_runs.dart';
 import '../design/tegnal_theme.dart';
 import '../settings/automatic_backups_view.dart' show AutomaticBackupText;
 import '../works/artwork_grid.dart';
+import '../works/comics_tag_row.dart';
 import '../works/search_controls.dart';
 
 extension FolderSortWords on FolderSort {
@@ -193,18 +194,46 @@ class _WorksSkeletonSliverState extends State<WorksSkeletonSliver> with SingleTi
           itemCount: 8,
           preferences: widget.preferences,
           itemBuilder: (context, index, style) {
-            final cell = Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ClipRSuperellipse(
-                  borderRadius: BorderRadius.circular(style.radius(12)),
-                  child: AspectRatio(aspectRatio: 0.72, child: ColoredBox(color: fill)),
-                ),
-                if (style.showsTitle) ...[SizedBox(height: style.inset(6) + 2), bar(style.width * 0.7, style.fontSize(13, minimum: 9))],
-                if (style.showsArtists) ...[SizedBox(height: style.inset(4) + 2), bar(style.width * 0.4, style.fontSize(10, minimum: 8))],
-              ],
-            );
+            final coverWidth = ArtworkGridGeometry.accessibilityText(MediaQuery.textScalerOf(context).scale(1))
+                ? ComicsTagRow.accessibilityCoverWidth
+                : ComicsTagRow.coverWidth;
+            final cell = style.listsTags
+                // A row's shape: the cover, then bars where its title, artist and tags will be.
+                ? ClipRSuperellipse(
+                    borderRadius: BorderRadius.circular(12),
+                    child: ColoredBox(
+                      color: TegnalColors.secondaryBackground.resolveFrom(context),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: coverWidth,
+                            height: (coverWidth / 0.72).roundToDouble(),
+                            child: ColoredBox(color: fill),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(0, 10, 10, 8),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 10, children: [bar(150, 13), bar(90, 10), bar(120, 10)]),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipRSuperellipse(
+                        borderRadius: BorderRadius.circular(style.radius(12)),
+                        child: AspectRatio(aspectRatio: 0.72, child: ColoredBox(color: fill)),
+                      ),
+                      if (style.showsTitle) ...[SizedBox(height: style.inset(6) + 2), bar(style.width * 0.7, style.fontSize(13, minimum: 9))],
+                      if (style.showsArtists) ...[SizedBox(height: style.inset(4) + 2), bar(style.width * 0.4, style.fontSize(10, minimum: 8))],
+                    ],
+                  );
             // The whole skeleton reads as one "Loading".
             return index == 0
                 ? Semantics(label: L10n.text('Loading'), identifier: 'works.loading', excludeSemantics: true, child: cell)

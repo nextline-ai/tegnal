@@ -35,7 +35,7 @@ struct GalleryDetailPreviews: View {
     let select: (Int) -> Void
     var body: some View {
         let fullWidth = width + 40
-        let columns = GalleryPreviewLayout.columns(width: fullWidth, artworkColumns: env.gridColumns(for: .manga),
+        let columns = GalleryPreviewLayout.columns(width: fullWidth, artworkColumns: env.thumbnailColumns(for: .manga),
             previewColumns: env.mangaPreviewColumns, removesArtworkPadding: env.removesGridPadding(for: .manga))
         let rows = env.mangaPreviewRows
         let pageCount = GalleryPreviewLayout.pageCount(total: gallery.pages.count, columns: columns, rows: rows)
@@ -162,7 +162,7 @@ struct GalleryPagePreviewGrid: View {
     var pageRange: Range<Int>? = nil
     let select: (Int) -> Void
     var body: some View {
-        let columns = GalleryPreviewLayout.columns(width: width, artworkColumns: env.gridColumns(for: .manga),
+        let columns = GalleryPreviewLayout.columns(width: width, artworkColumns: env.thumbnailColumns(for: .manga),
             previewColumns: env.mangaPreviewColumns, removesArtworkPadding: env.removesGridPadding(for: .manga))
         let removesPadding = env.removesGridPadding(for: .manga)
         let geometry = ArtworkGridGeometry(width: width, columns: columns, removesPadding: removesPadding,

@@ -25,6 +25,9 @@ import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
+import '../works/comics_tag_row.dart';
+import '../../core/content/content_environment.dart';
+import '../../core/storage/app_database.dart';
 import '../study/study_home_view.dart' show StudyReviewCard;
 import 'recap/recap_home_view.dart';
 import 'taste_context.dart';
@@ -54,7 +57,12 @@ class TasteDashboard extends StatefulWidget {
   State<TasteDashboard> createState() => _TasteDashboardState();
 }
 
-class _TasteDashboardState extends State<TasteDashboard> {
+class _TasteDashboardState extends State<TasteDashboard> with ComicsListLayout {
+  @override
+  ContentEnvironment get layoutContent => widget.taste.comics.content;
+  @override
+  AppDatabase get layoutDatabase => widget.taste.comics.database;
+
   final _scroll = ScrollController();
   Set<int> _bookmarks = {};
   StreamSubscription<int>? _libraryChanges;
@@ -197,11 +205,13 @@ class _TasteDashboardState extends State<TasteDashboard> {
     if (_mode == TasteMode.booru) return _taste.booru.gridPreferences;
     final content = _taste.comics.content;
     return ArtworkGridPreferences(
-      columns: content.mangaColumns,
+      columns: content.mangaThumbnailColumns,
       removesPadding: content.mangaRemovesGridPadding,
       showsTitles: content.showsMangaTitles,
       showsArtists: content.showsMangaArtists,
       showsCategories: content.showsMangaCategories,
+      listsTags: listsTags,
+      savedTags: savedTagKeys,
     );
   }
 
@@ -274,13 +284,15 @@ class _TasteDashboardState extends State<TasteDashboard> {
     }
     final width = media.size.width;
     final accessibility = ArtworkGridGeometry.accessibilityText(MediaQuery.textScalerOf(context).scale(1));
-    final geometry = ArtworkGridGeometry(
-      width: width,
-      columns: accessibility ? 1 : ArtworkGridGeometry.columnsFor(chosen: _grid.columns, width: width),
-      minimum: ArtworkGridGeometry.artworkMinimum(width),
-      removesPadding: _grid.removesPadding,
-      maximumColumns: 12,
-    );
+    final geometry = _grid.listsTags
+        ? ArtworkGridGeometry.rows(width: width, accessibility: accessibility)
+        : ArtworkGridGeometry(
+            width: width,
+            columns: accessibility ? 1 : ArtworkGridGeometry.columnsFor(chosen: _grid.columns, width: width),
+            minimum: ArtworkGridGeometry.artworkMinimum(width),
+            removesPadding: _grid.removesPadding,
+            maximumColumns: 12,
+          );
     final lenses = _lenses;
     Widget padded(Widget child, {double bottom = SmartSpacing.section}) => Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, bottom), child: child);
     // A few rows, then a shelf (or the Recap), so the feed starts on the first screen.
@@ -977,11 +989,7 @@ class _ShelfHeading extends StatelessWidget {
           style: TegnalType.style(20, weight: FontWeight.w700, color: TegnalColors.label.resolveFrom(context)),
         ),
       ),
-      Text(
-        subtitle,
-        maxLines: 2,
-        style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
-      ),
+      Text(subtitle, maxLines: 2, style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context))),
     ],
   );
 }

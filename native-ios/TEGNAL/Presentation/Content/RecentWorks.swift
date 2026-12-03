@@ -366,6 +366,7 @@ struct RecentWorksView: View {
                                             if selection.contains(entry.id) { selection.remove(entry.id) } else { selection.insert(entry.id) }
                                         } else { opened = entry }
                                     }
+                                    .environment(\.artworkRowMarked, selecting)
                                     .overlay(alignment: .topTrailing) {
                                         if selecting { Image(systemName: selection.contains(entry.id) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false).accessibilityHidden(true) }
                                     }
@@ -458,7 +459,8 @@ private struct RecentWorkCard: View {
     var revision = 0
     var body: some View {
         GalleryCardLayout(title: entry.item.title.isEmpty ? String(entry.id) : entry.item.title, artists: entry.item.artists,
-                          language: entry.language ?? "", type: entry.type ?? "", pages: entry.item.pages ?? saved?.pageCount) {
+                          language: entry.language ?? "", type: entry.type ?? "", pages: entry.item.pages ?? saved?.pageCount,
+                          tags: saved?.tags?.components(separatedBy: ", ") ?? []) {
             if let saved, saved.thumbStatus == "ready" {
                 LocalThumbnailView(path: saved.thumbPath, revision: String(saved.thumbPage ?? 1)) { image in
                     if let image { Image(uiImage: image).resizable().scaledToFill() } else { placeholder }

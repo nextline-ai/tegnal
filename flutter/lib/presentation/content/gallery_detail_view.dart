@@ -1089,7 +1089,11 @@ class _GalleryDetailMetadata extends StatelessWidget {
   void _exclude(BuildContext context, String tag) {
     final excluded = content.toggleExcludedMangaTag(tag);
     HapticFeedback.mediumImpact();
-    SemanticsService.sendAnnouncement(View.of(context), L10n.text(excluded ? 'Added to Default Excluded Tags' : 'Removed from Default Excluded Tags'), Directionality.of(context));
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      L10n.text(excluded ? 'Added to Default Excluded Tags' : 'Removed from Default Excluded Tags'),
+      Directionality.of(context),
+    );
   }
 
   /// Each tag keeps its own category's color, so tags gathered in one section stay apart.
@@ -1270,7 +1274,7 @@ class _GalleryDetailPreviewsState extends State<GalleryDetailPreviews> {
         final fullWidth = constraints.maxWidth + 40;
         final columns = GalleryPreviewLayout.columns(
           width: fullWidth,
-          artworkColumns: content.mangaColumns,
+          artworkColumns: content.mangaThumbnailColumns,
           previewColumns: content.mangaPreviewColumns,
           removesArtworkPadding: content.mangaRemovesGridPadding,
         );
@@ -1521,7 +1525,7 @@ class _GalleryAllPagesGridState extends State<GalleryAllPagesGrid> {
       final content = widget.content;
       final columns = GalleryPreviewLayout.columns(
         width: constraints.maxWidth,
-        artworkColumns: content.mangaColumns,
+        artworkColumns: content.mangaThumbnailColumns,
         previewColumns: content.mangaPreviewColumns,
         removesArtworkPadding: content.mangaRemovesGridPadding,
       );

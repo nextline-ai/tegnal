@@ -319,9 +319,9 @@ enum SettingsCatalog {
         let columns = [(0, L10n.text("Automatic"))] + (1...5).map { ($0, String($0)) }
         // The model reads column counts as sizes, which "bigger" and "smaller" map to more reliably.
         let sizes = ["0": "automatic", "1": "1 column (largest)", "2": "2 columns (large)", "3": "3 columns (medium)", "4": "4 columns (small)", "5": "5 columns (smallest)"]
-        func sized(_ control: SettingsControl) -> SettingsControl { var control = control; control.modelNames = sizes; return control }
+        func sized(_ control: SettingsControl, _ names: [String: String]? = nil) -> SettingsControl { var control = control; control.modelNames = names ?? sizes; return control }
         add(.init(id: "appearance.thumbnailSize", titleKey: "Grid Columns", category: .appearance, hint: "how many thumbnails per row", keywords: "size thumbnail bigger smaller", modelTitle: "Thumbnail Size (Grid Columns)",
-                  control: sized(.intChoice(\.gridColumns, columns))))
+                  control: sized(.intChoice(\.gridColumns, columns), booru ? sizes : sizes.merging(["1": "1 column (tag list)"]) { _, new in new })))
         add(.init(id: "appearance.folderSize", titleKey: "Folder Columns", category: .appearance, hint: "how many folders per row", modelTitle: "Folder Size (Folder Columns)", control: sized(.intChoice(\.folderColumns, columns))))
         add(.init(id: "appearance.noSpacing", titleKey: "Show Without Spacing", category: .appearance, hint: "no gaps between thumbnails", keywords: "padding gap margin",
                   control: .toggle(\.removesGridPadding)))
@@ -336,6 +336,8 @@ enum SettingsCatalog {
             add(.init(id: "appearance.titles", titleKey: "Show Work Titles", category: .appearance, control: .toggle(\.showsMangaTitles)))
             add(.init(id: "appearance.artists", titleKey: "Show Work Artists", category: .appearance, control: .toggle(\.showsMangaArtists)))
             add(.init(id: "appearance.categories", titleKey: "Show Work Categories", category: .appearance, control: .toggle(\.showsMangaCategories)))
+            add(.init(id: "appearance.legacySingleColumn", titleKey: "Use Legacy 1 Column", category: .appearance, hint: "one column shows large covers instead of the tag list", keywords: "single column tags list",
+                      control: .toggle(\.mangaUsesLegacySingleColumn)))
         }
 
         // Language & Translation

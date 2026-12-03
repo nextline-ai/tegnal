@@ -511,7 +511,7 @@ struct WorkGroupStrip<Card: View>: View {
         let shown = group.works.prefix(Self.shownLimit)
         AuthorRunCard(artist: group.title, count: group.works.count, openArtist: open, icon: group.grouping.icon, caption: caption,
                       hint: L10n.text("folder.group.openHint"), showsArtists: group.grouping == .series) {
-            ForEach(shown) { work in card(work).frame(width: style.width) }
+            ForEach(shown) { work in card(work).frame(width: style.stripWidth) }
             if group.works.count > shown.count {
                 Button(action: open) {
                     VStack(spacing: 6) {
@@ -519,7 +519,7 @@ struct WorkGroupStrip<Card: View>: View {
                         Text(L10n.text("folder.group.more")).font(.subheadline.weight(.semibold))
                         Text(L10n.text("folder.group.moreCount", (group.works.count - shown.count).formatted())).font(.caption).foregroundStyle(.secondary)
                     }
-                    .frame(width: style.width).frame(maxHeight: .infinity)
+                    .frame(width: style.stripWidth).frame(maxHeight: .infinity)
                     .aspectRatio(0.72, contentMode: .fit)
                     .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: max(8, style.radius(12)), style: .continuous))
                 }

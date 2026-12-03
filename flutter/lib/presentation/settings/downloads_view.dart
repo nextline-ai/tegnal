@@ -19,6 +19,7 @@ import '../library/local_thumbnail.dart';
 import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
+import '../works/comics_tag_row.dart';
 import '../works/search_controls.dart';
 import 'download_location_view.dart';
 import 'download_preview.dart';
@@ -48,7 +49,12 @@ class DownloadsView extends StatefulWidget {
   State<DownloadsView> createState() => _DownloadsViewState();
 }
 
-class _DownloadsViewState extends State<DownloadsView> {
+class _DownloadsViewState extends State<DownloadsView> with ComicsListLayout {
+  @override
+  ContentEnvironment get layoutContent => widget.downloads.content;
+  @override
+  AppDatabase get layoutDatabase => widget.downloads.database;
+
   final _query = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
@@ -148,12 +154,14 @@ class _DownloadsViewState extends State<DownloadsView> {
             artists: item.artists.join(', '),
             language: gallery?.language ?? '',
             pages: gallery?.displayedPageCount,
+            tags: item.tags,
             category: gallery == null || gallery.type.isEmpty ? '' : GalleryCategory.title(gallery.type),
             categoryColor: galleryCategoryColor(gallery?.type ?? ''),
             cover: LocalThumbnail(path: cover?.path, placeholder: placeholder),
           ),
         ),
-        if (item.tags.isNotEmpty) ...[
+        // The tag list's rows already show a work's tags.
+        if (item.tags.isNotEmpty && !(style.listsTags && gallery != null)) ...[
           SizedBox(height: style.inset(4)),
           Text(item.tags.take(4).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: caption),
         ],
@@ -219,6 +227,8 @@ class _DownloadsViewState extends State<DownloadsView> {
             showsTitles: widget.downloads.content.showsMangaTitles,
             showsArtists: widget.downloads.content.showsMangaArtists,
             showsCategories: widget.downloads.content.showsMangaCategories,
+            listsTags: listsTags,
+            savedTags: savedTagKeys,
           );
     return ColoredBox(
       color: TegnalColors.background.resolveFrom(context),

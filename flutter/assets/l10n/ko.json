@@ -3228,5 +3228,9 @@
   "The part downloaded so far is deleted.": "지금까지 받은 부분도 삭제돼요.",
   "Images in Downloads are deleted with their downloaded files.": "다운로드 폴더의 이미지는 다운로드한 파일도 함께 삭제돼요.",
   "Videos in Downloads are deleted with their downloaded files.": "다운로드 폴더의 동영상은 다운로드한 파일도 함께 삭제돼요.",
-  "What was downloaded so far is deleted.": "지금까지 받은 부분도 삭제돼요."
+  "What was downloaded so far is deleted.": "지금까지 받은 부분도 삭제돼요.",
+  "Tag List": "태그 목록",
+  "Use Legacy 1 Column": "레거시 1열 사용",
+  "1 Column shows one large cover in each row, as before, instead of the tag list.": "1열에서 태그 목록 대신 예전처럼 큰 표지를 한 줄에 하나씩 보여 줍니다.",
+  "1 Column is the tag list: a small cover with the work's tags beside it, and your saved tags first.": "1열은 태그 목록입니다. 작은 표지 옆에 작품의 태그가 나오고, 저장한 태그가 먼저 표시됩니다."
 }

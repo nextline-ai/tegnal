@@ -103,6 +103,7 @@ abstract final class ModeSettingsReset {
       content.showsMangaTitles = true;
       content.showsMangaArtists = true;
       content.showsMangaCategories = false;
+      content.mangaUsesLegacySingleColumn = false;
       content.allowsMangaLanguageExceptions = false;
       content.defaultTags = '';
       content.defaultExcludedTags = '';

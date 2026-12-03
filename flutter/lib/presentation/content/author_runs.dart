@@ -209,7 +209,7 @@ class AuthorRunCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Strip cards are the grid's cards, sized and lettered alike; the header names the artist,
     // so each card repeating it is noise.
-    final strip = style.copyWith(showsArtists: showsArtists);
+    final strip = style.copyWith(width: style.stripWidth, showsArtists: showsArtists, listsTags: false);
     final shown = cardCount ?? count;
     final gap = style.spacing;
     return Container(

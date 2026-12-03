@@ -18,6 +18,12 @@ struct ArtworkCellStyle: Equatable {
     var columns = 1
     /// The gap between cards in the grid.
     var spacing: CGFloat = 14
+    /// A comics list drawn as rows: a small cover with the work's tags beside it.
+    var listsTags = false
+    /// Saved tags, as `category:name`, which a row puts first.
+    var savedTags: Set<String> = []
+    /// A card in a sideways strip, which stays a cover card when the list shows rows.
+    var stripWidth: CGFloat { listsTags ? ComicsTagRow.stripWidth : width }
     var scale: CGFloat { min(1, max(0.2, width / 160)) }
     func inset(_ value: CGFloat) -> CGFloat { removesPadding ? 0 : value * scale }
     func radius(_ value: CGFloat) -> CGFloat { inset(value) }
@@ -39,6 +45,17 @@ struct ArtworkGridGeometry: Equatable {
         let scale = min(1, cellWidth / 160)
         spacing = removesPadding ? 0 : 14 * scale
         margin = removesPadding ? 0 : 16 * scale
+    }
+
+    /// The tag list's rows: one on a phone, side by side where each keeps room for its tags.
+    static func rows(width: CGFloat, accessibility: Bool) -> ArtworkGridGeometry {
+        let margin: CGFloat = 16, spacing: CGFloat = 10
+        let count = accessibility ? 1 : max(1, Int((width - margin * 2 + spacing) / (ComicsTagRow.minimumWidth + spacing)))
+        let cell = (width - margin * 2 - spacing * CGFloat(count - 1)) / CGFloat(count)
+        return ArtworkGridGeometry(count: count, cellWidth: max(1, cell), spacing: spacing, margin: margin)
+    }
+    private init(count: Int, cellWidth: CGFloat, spacing: CGFloat, margin: CGFloat) {
+        self.count = count; self.cellWidth = cellWidth; self.spacing = spacing; self.margin = margin
     }
 
     /// The narrowest an artwork card may be before Automatic drops a column. Phones and an
@@ -76,6 +93,15 @@ struct ArtworkGridGeometry: Equatable {
     var folderTile: CGSize { CGSize(width: cellWidth, height: cellWidth) }
 }
 
+private struct ArtworkRowMarkedKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// A mark sits on this row's top corner, so its title leaves room for it.
+    var artworkRowMarked: Bool {
+        get { self[ArtworkRowMarkedKey.self] }
+        set { self[ArtworkRowMarkedKey.self] = newValue }
+    }
+}
+
 private struct ArtworkCellStyleKey: EnvironmentKey { static let defaultValue = ArtworkCellStyle() }
 extension EnvironmentValues {
     var artworkCellStyle: ArtworkCellStyle {
@@ -99,12 +125,17 @@ struct ArtworkGrid<Content: View>: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 390
+    private var listsTags: Bool { mode == .manga && kind == .artwork && env.mangaListsTags }
+    @State private var savedTags: Set<String> = []
+
     var body: some View {
         let geometry = resolvedGeometry
-        let style = ArtworkCellStyle(width: geometry.cellWidth, removesPadding: env.removesGridPadding(for: mode),
+        var style = ArtworkCellStyle(width: geometry.cellWidth, removesPadding: env.removesGridPadding(for: mode),
             showsTitle: mode != .manga || env.showsMangaTitles, showsArtists: mode != .manga || env.showsMangaArtists,
             showsCategory: mode == .manga && env.showsMangaCategories, columns: geometry.count, spacing: geometry.spacing)
-        Group {
+        style.listsTags = listsTags
+        style.savedTags = savedTags
+        return Group {
             if rows {
                 LazyVStack(alignment: .leading, spacing: geometry.spacing) { content(style) }
             } else {
@@ -120,6 +151,10 @@ struct ArtworkGrid<Content: View>: View {
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs(width - $0) > 0.5 { width = $0 } }
         .padding(.horizontal, -surroundingPadding)
+        .task(id: listsTags) {
+            guard listsTags else { return }
+            savedTags = ComicsTagRow.savedKeys((try? env.database.listArtists()) ?? [])
+        }
     }
 
     private var resolvedGeometry: ArtworkGridGeometry {
@@ -127,6 +162,7 @@ struct ArtworkGrid<Content: View>: View {
             return .folders(width: width, chosen: env.folderColumns(for: mode), regular: sizeClass == .regular,
                             accessibility: typeSize.isAccessibilitySize, removesPadding: env.removesGridPadding(for: mode))
         }
+        if listsTags { return .rows(width: width, accessibility: typeSize.isAccessibilitySize) }
         let wide = mode == .video
         let minimum = wide ? ArtworkGridGeometry.videoMinimum : ArtworkGridGeometry.artworkMinimum(width: width)
         let columns = typeSize.isAccessibilitySize ? 1 : ArtworkGridGeometry.columns(chosen: env.gridColumns(for: mode), width: width, minimum: minimum, phoneAutomatic: wide ? 1 : 2)
@@ -138,6 +174,7 @@ struct ArtworkGrid<Content: View>: View {
 /// Shared cover ratio, language badge and typography for local and remote galleries.
 struct GalleryCardLayout<Cover: View>: View {
     @Environment(\.artworkCellStyle) private var style
+    @Environment(\.artworkRowMarked) private var rowMarked
     @ScaledMetric(relativeTo: .subheadline) private var titleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var badgeSize: CGFloat = 11
@@ -150,11 +187,61 @@ struct GalleryCardLayout<Cover: View>: View {
     var pages: Int? = nil
     var showsLanguage = true
     var recommendationTag: String? = nil
+    /// The work's tags, shown only by the tag list.
+    var tags: [String] = []
     @ViewBuilder let cover: () -> Cover
     private var category: String { type.isEmpty ? "" : GalleryCategory.title(type) }
     /// Words shrink with a narrow card, except at the larger text sizes someone chose to read them by.
     private func textSize(_ value: CGFloat, minimum: CGFloat = 8) -> CGFloat { typeSize >= .xxLarge ? value : style.fontSize(value, minimum: minimum) }
     var body: some View {
+        let chips = style.listsTags ? ComicsTagRow.chips(tags, saved: style.savedTags) : []
+        Group {
+            if style.listsTags { row(chips) } else { card }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(([title, artists, category, pageText, language] + chips.map(\.name))
+            .filter { !$0.isEmpty }.joined(separator: " · "))
+    }
+
+    /// Cover on the left, everything that tells works apart beside it.
+    private func row(_ chips: [ComicsTagRow.Chip]) -> some View {
+        let coverWidth: CGFloat = typeSize.isAccessibilitySize ? 88 : ComicsTagRow.coverWidth
+        let details = [pageText, showsLanguage ? language : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        return HStack(alignment: .top, spacing: 12) {
+            Color.clear.frame(width: coverWidth, height: (coverWidth / 0.72).rounded())
+                .overlay { cover() }.clipped()
+            VStack(alignment: .leading, spacing: 4) {
+                if style.showsTitle {
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(2).foregroundStyle(.primary).padding(.trailing, rowMarked ? 26 : 0)
+                }
+                if style.showsArtists && !artists.isEmpty { Text(artists).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if !category.isEmpty || !details.isEmpty {
+                    // Large text puts the pages and language under the category instead of cutting them off.
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+                    layout {
+                        if !category.isEmpty {
+                            Text(category).font(.caption2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
+                                .padding(.horizontal, 6).padding(.vertical, 2).background(GalleryCategory.color(type), in: Capsule())
+                        }
+                        if !details.isEmpty { Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1) }
+                    }
+                }
+                if let recommendationTag {
+                    Label(recommendationTag, systemImage: "number").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if !chips.isEmpty {
+                    ComicsTagChips(chips: chips, width: style.width - coverWidth - 22).padding(.top, 2)
+                }
+            }
+            .padding(.vertical, 8).padding(.trailing, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color(uiColor: .secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: style.inset(6)) {
             ZStack(alignment: .bottom) {
                 Color.clear.aspectRatio(0.72, contentMode: .fit).overlay { cover() }.clipped()
@@ -178,8 +265,6 @@ struct GalleryCardLayout<Cover: View>: View {
                 }.padding(.horizontal, style.inset(2))
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel([title, artists, category, pageText, language].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 
     private func badges(category: String) -> some View {
@@ -211,6 +296,124 @@ struct GalleryCardLayout<Cover: View>: View {
     private func badge(_ text: String) -> some View {
         Text(text).font(.system(size: textSize(badgeSize), weight: .bold)).lineLimit(1).fixedSize()
             .padding(.horizontal, style.inset(6)).padding(.vertical, style.inset(2))
+    }
+}
+
+/// What the tag list's rows measure and choose.
+enum ComicsTagRow {
+    static let minimumWidth: CGFloat = 340
+    static let coverWidth: CGFloat = 116
+    static let stripWidth: CGFloat = 130
+    static let lines = 3
+
+    struct Chip: Equatable, Identifiable {
+        let id: String
+        let name: String
+        let category: ArtworkTagCategory
+        let saved: Bool
+        var text: String { (saved ? "★ " : "") + name }
+    }
+
+    static func key(_ kind: Int, _ name: String) -> String { String(kind) + ":" + SavedCollectionKind.identity(name) }
+
+    static func savedKeys(_ values: [ArtistMemo]) -> Set<String> { Set(values.map { key($0.kind, $0.name) }) }
+
+    /// Saved tags first, then what the work is from and about. Artists, language and type already
+    /// have their own places in the row.
+    static func chips(_ tags: [String], saved: Set<String>) -> [Chip] {
+        guard !tags.isEmpty else { return [] }
+        let groups = ArtworkTagGroup.make(tags: tags, mode: .comics)
+        let order: [ArtworkTagCategory] = [.series, .character, .female, .male, .general, .group, .metadata]
+        let all = order.flatMap { category in groups.first { $0.category == category }?.tags ?? [] }.map { tag in
+            let name = tag.query.split(separator: ":", maxSplits: 1).last.map(String.init) ?? tag.query
+            let kind = SavedCollectionKind(category: tag.category).mangaKind
+            return Chip(id: tag.category.rawValue + ":" + tag.query, name: tag.name, category: tag.category,
+                        saved: kind.map { saved.contains(key($0, name)) } ?? false)
+        }
+        return all.filter(\.saved) + all.filter { !$0.saved }
+    }
+
+    /// How many chips of these widths go into `lines` lines, leaving room for the "+N" that
+    /// stands for the rest.
+    static func shown(widths: [CGFloat], available: CGFloat, spacing: CGFloat, more: CGFloat, lines: Int) -> Int {
+        func fits(_ items: [CGFloat]) -> Bool {
+            var line = 1, x: CGFloat = 0
+            for width in items.map({ min($0, available) }) {
+                if x > 0 && x + spacing + width > available { line += 1; x = width }
+                else { x += (x > 0 ? spacing : 0) + width }
+            }
+            return line <= lines
+        }
+        if fits(widths) { return widths.count }
+        var count = 0
+        while count < widths.count, fits(Array(widths.prefix(count + 1)) + [more]) { count += 1 }
+        return count
+    }
+}
+
+/// A row's tags: as many as fit, then how many more there are. They are read, not pressed, so
+/// a tap anywhere on the row opens the work.
+private struct ComicsTagChips: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let chips: [ComicsTagRow.Chip]
+    let width: CGFloat
+
+    var body: some View {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let font = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits)
+        func measure(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) + 14 }
+        let available = max(1, width)
+        // No row shows more than this, however short its tags.
+        let candidates = Array(chips.prefix(30))
+        var count = ComicsTagRow.shown(widths: candidates.map { measure($0.text) }, available: available, spacing: 4,
+                                       more: measure("+999"), lines: typeSize.isAccessibilitySize ? 2 : ComicsTagRow.lines)
+        if chips.count > candidates.count { count = min(count, candidates.count - 1) }
+        return FlowLayout(spacing: 4) {
+            ForEach(candidates.prefix(count)) { chip in
+                pill(chip.text, color: chip.category == .general ? .secondary : chip.category.color, font: font, saved: chip.saved)
+            }
+            if chips.count > count { pill("+\(chips.count - count)", color: .secondary, font: font, saved: false) }
+        }
+        .frame(width: available, alignment: .leading)
+    }
+
+    private func pill(_ text: String, color: Color, font: UIFont, saved: Bool) -> some View {
+        Text(text).font(Font(font)).lineLimit(1).foregroundStyle(color)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .frame(maxWidth: max(1, width))
+            .fixedSize(horizontal: true, vertical: false)
+            .background(color.opacity(saved ? 0.28 : 0.12), in: Capsule())
+    }
+}
+
+/// The comics lists' columns, chosen without leaving the list. One column is the tag list.
+struct ComicsLayoutButton: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var showsSettings = false
+    var body: some View {
+        BrowseFilterMenu(title: L10n.text("Grid Columns"), icon: "square.grid.2x2", iconOnly: true) {
+            Picker(L10n.text("Grid Columns"), selection: Binding(get: { env.gridColumns(for: .manga) }, set: { env.gridColumns = $0 })) {
+                Text(L10n.text("Automatic")).tag(0)
+                VStack {
+                    Text(L10n.text("1 Column"))
+                    if !env.mangaUsesLegacySingleColumn { Text(L10n.text("Tag List")) }
+                }.tag(1)
+                Text(L10n.text("2 Columns")).tag(2)
+                Text(L10n.text("3 Columns")).tag(3)
+            }
+            Divider()
+            Button { showsSettings = true } label: { Label(L10n.text("Appearance & Layout"), systemImage: "gearshape") }
+                .accessibilityIdentifier("comics.layout.settings")
+        }
+        .accessibilityIdentifier("comics.layout")
+        .appSheet(isPresented: $showsSettings) {
+            NavigationStack {
+                SettingsCategoryPage(category: .appearance, booru: false)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { showsSettings = false } }
+                    }
+            }
+        }
     }
 }
 
@@ -259,7 +462,7 @@ public struct WorkCardView: View {
             .accessibilityValue(downloaded ? L10n.text("Downloaded") : "")
     }
     private var layout: some View {
-        GalleryCardLayout(title: work.hasTitle ? work.title ?? "" : String(work.galleryId), artists: work.artists ?? "", language: work.language ?? "", type: work.type ?? "", pages: work.pageCount) {
+        GalleryCardLayout(title: work.hasTitle ? work.title ?? "" : String(work.galleryId), artists: work.artists ?? "", language: work.language ?? "", type: work.type ?? "", pages: work.pageCount, tags: work.tags?.components(separatedBy: ", ") ?? []) {
             LocalThumbnailView(path: work.thumbStatus == "ready" ? work.thumbPath : nil, revision: String(work.thumbPage ?? 1)) { image in
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()

@@ -4,6 +4,42 @@ import GRDB
 @testable import TEGNAL
 
 final class GridLayoutTests: XCTestCase {
+    @MainActor func testTagListRowsAndTagFit() {
+        XCTAssertEqual(ArtworkGridGeometry.rows(width: 390, accessibility: false).count, 1)
+        XCTAssertEqual(ArtworkGridGeometry.rows(width: 390, accessibility: false).cellWidth, 358)
+        XCTAssertEqual(ArtworkGridGeometry.rows(width: 834, accessibility: false).count, 2)
+        XCTAssertEqual(ArtworkGridGeometry.rows(width: 834, accessibility: true).count, 1)
+        XCTAssertEqual(ComicsTagRow.shown(widths: [40, 40, 40], available: 100, spacing: 4, more: 30, lines: 2), 3)
+        // The "+N" takes a place of its own.
+        XCTAssertEqual(ComicsTagRow.shown(widths: [60, 60, 60, 60], available: 100, spacing: 4, more: 30, lines: 2), 2)
+        XCTAssertEqual(ComicsTagRow.shown(widths: [300], available: 100, spacing: 4, more: 30, lines: 1), 1)
+        let saved = Set([ComicsTagRow.key(2, "full color")])
+        let chips = ComicsTagRow.chips(["female:long_hair", "tag:full_color", "artist:someone", "language:korean", "series:story"], saved: saved)
+        XCTAssertEqual(chips.map(\.name), ["full color", "story", "long hair"])
+        XCTAssertEqual(chips.map(\.saved), [true, false, false])
+        XCTAssertEqual(chips[2].text, "long hair")
+    }
+
+    @MainActor func testOneComicsColumnIsTheTagListUnlessLegacy() throws {
+        let suite = "single-column-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let database = try AppDatabase.inMemory(), store = try BooruStore()
+        let env = AppEnvironment(database: database, browserPreferences: defaults, booru: store)
+        env.mode = .manga
+        XCTAssertFalse(env.mangaListsTags)
+        env.gridColumns = 1
+        XCTAssertTrue(env.mangaListsTags)
+        XCTAssertEqual(env.thumbnailColumns(for: .manga), 0)
+        env.mangaUsesLegacySingleColumn = true
+        XCTAssertFalse(env.mangaListsTags)
+        XCTAssertEqual(env.thumbnailColumns(for: .manga), 1)
+        env.mangaListsTags = true
+        XCTAssertFalse(env.mangaUsesLegacySingleColumn)
+        env.gridColumns = 2
+        XCTAssertFalse(env.mangaListsTags)
+    }
+
     func testShortWorksOnlyTakeTheRowsTheyFill() {
         XCTAssertEqual(GalleryPreviewLayout.filledRows(total: 3, columns: 4, rows: 5), 1)
         XCTAssertEqual(GalleryPreviewLayout.filledRows(total: 9, columns: 4, rows: 5), 3)
