@@ -118,7 +118,7 @@ enum ServerType: Hashable, Identifiable, Sendable {
         guard labels.count >= 2 else { return nil }
         let digest = SHA256.hash(data: Data(labels.suffix(2).joined(separator: ".").utf8)).map { String(format: "%02x", $0) }.joined()
         if knownComics[digest] != nil { return .comics }
-        if knownVideo.contains(digest) { return .video(.tube) }
+        if let engine = knownVideo[digest] { return .video(engine) }
         return nil
     }
     private static let knownComics: [String: MangaUrls.Backend] = [
@@ -137,8 +137,23 @@ enum ServerType: Hashable, Identifiable, Sendable {
         let digest = SHA256.hash(data: Data(labels.suffix(2).joined(separator: ".").utf8)).map { String(format: "%02x", $0) }.joined()
         return knownComics[digest]
     }
-    private static let knownVideo: Set<String> = [
-        "f451a0ce975dbd22a62bd8204a25038ba485ac621a6f2fe2c605d7f3025c7a29",
+    private static let knownVideo: [String: VideoEngine] = [
+        "f451a0ce975dbd22a62bd8204a25038ba485ac621a6f2fe2c605d7f3025c7a29": .tube,
+        "fa5a46404fb6405a5107dd41215b6531cbf0c156c3c8d09aef8460453d5101b9": .scripted,
+        "91d6c40c6b45af31b73ab898e989b57d98885fd160622ef8c6ac07ecf05f933a": .scripted,
+        "240da92e5f738b73a4bc617e1617e5b380b804d65ba0ba4772c9bf232a337166": .scripted,
+        "cef4047af2dc900f3108b9981dd383b62c885bf18d29d7a9c173b7509a81595b": .scripted,
+        "6eba6edf984bf767ab88553aed11872a8842cc576daee425e12fb16f6722ad06": .hydrated,
+        "7150cb10cf043d85e7381b17d0bbac237aba804d792abd76c30229f7db0d4fb6": .hydrated,
+        "ded954c9461dc3b29a570fca219187973b68f1a76d4f15dc4d6fa4eb7e88cab0": .hydrated,
+        "4b828231e17ec514c2bda3ff9bab6a9aa8702bd0c8e974f71708507a386676ed": .hydrated,
+        "02a847654295a66c76a18a34fac66089cb8ea27306cae80cdd5b3210fa75674c": .hydrated,
+        "b41d32862854b90ed90dd9c613c3e8e884812cf2d6ab43b615b06208a1f92897": .hydrated,
+        "b2c11c3654848f5350f071678c9ede9142621e1010f633958a9e61b61e71c9f2": .hydrated,
+        "09d5f175da2e8baf366b34e8c21bd010df7078af74b969c7af43894e10c75e89": .hydrated,
+        "0b383673b7150e88626ce18ba619bfe35e93440d15e10cee343269f4ca9d0322": .hydrated,
+        "e63dd75bbec48ccdeffd1d10da70e9c82e3c9ab5da374827beaeec4435ad1d42": .hydrated,
+        "446d98a86986f9b1199580b7bf942e85b50ab2f3c2b686cbffbc6ff953409acd": .hydrated,
     ]
 
     /// A page that stands in front of the website: a browser check, or a sign-in form. The website's

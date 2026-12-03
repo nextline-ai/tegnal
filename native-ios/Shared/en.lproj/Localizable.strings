@@ -3652,3 +3652,5 @@
 "Videos in Downloads are deleted with their downloaded files." = "Videos in Downloads are deleted with their downloaded files.";
 
 "What was downloaded so far is deleted." = "What was downloaded so far is deleted.";
+"video.download.hls" = "Keep Downloads as HLS";
+"video.download.hls.footer" = "Downloads keep the website's HLS stream on the device instead of a plain file. Needed for full quality on some websites, whose plain files are small or refused.";

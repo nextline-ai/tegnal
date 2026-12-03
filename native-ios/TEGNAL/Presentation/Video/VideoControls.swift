@@ -701,7 +701,7 @@ struct VideoOptionsMenu<Label: View>: View {
             if let item = playback.item {
                 // Sharing lives here, not beside Save (2026-11-30, owner).
                 Section {
-                    ShareLink(item: TubeParser.videoURL(key: item.key)) { SwiftUI.Label(L10n.text("Share"), systemImage: "square.and.arrow.up") }
+                    ShareLink(item: VideoSources.current.shareURL(key: item.key)) { SwiftUI.Label(L10n.text("Share"), systemImage: "square.and.arrow.up") }
                         .accessibilityIdentifier("video.options.share")
                 }
             }

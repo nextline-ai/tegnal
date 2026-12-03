@@ -21,13 +21,26 @@ struct VideoPerson: Codable, Hashable, Identifiable, Sendable {
 /// How a video website is read. Websites are connected by their address and recognized by what
 /// their pages are made of, never by name; more kinds join here as they are supported.
 enum VideoEngine: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Cards with a video key, the player's variables in one object (`TubeParser`).
     case tube
+    /// The player set up by a row of script calls, cards with an encoded id (`ScriptedParser`).
+    case scripted
+    /// The whole page state in one JSON object, stream addresses hidden as hex (`HydratedParser`).
+    case hydrated
     var id: String { rawValue }
     /// The short name the connection sheet's type list uses.
-    var shortTitle: String { "Tube" }
+    var shortTitle: String {
+        switch self {
+        case .tube: "Tube"
+        case .scripted: "Script"
+        case .hydrated: "State"
+        }
+    }
 
     /// The kind of video website a home page belongs to, by its structure.
     static func recognizing(_ html: String) -> VideoEngine? {
+        if HydratedParser.isPage(html) { return .hydrated }
+        if ScriptedParser.isPage(html) { return .scripted }
         // Lists of cards that carry a video key, a category list by number, and the player's variables.
         let marks = ["data-video-vkey", "pcVideoListItem", "videoCategory", "flashvars_", "data-mediabook"]
         if marks.filter(html.contains).count >= 2 { return .tube }
@@ -47,6 +60,11 @@ struct VideoSite: Codable, Hashable, Identifiable, Sendable {
     static func domain(of url: URL) -> String {
         let host = url.host?.lowercased() ?? ""
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+    /// Whether a host is the website's own (its address or one under it).
+    static func owns(_ host: String?, domain: String) -> Bool {
+        guard let host = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")), !domain.isEmpty else { return false }
+        return host == domain || host.hasSuffix("." + domain)
     }
     /// The home address a typed address stands for.
     static func home(_ url: URL) -> URL? {
