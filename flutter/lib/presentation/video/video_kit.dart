@@ -7,7 +7,7 @@ import '../../core/support/load_gate.dart';
 import '../../core/support/network_bypass.dart' show SiteCooldown;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
-import '../../core/video/tube_parser.dart';
+import '../../core/video/video_sources.dart';
 import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
@@ -368,7 +368,7 @@ abstract final class VideoActions {
   }
 
   static void share(String key) {
-    unawaited(const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': TubeParser.videoURL(key)}).catchError((Object _) {}));
+    unawaited(const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': VideoSources.current.shareURL(key)}).catchError((Object _) {}));
   }
 }
 

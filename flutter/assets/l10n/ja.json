@@ -2995,6 +2995,8 @@
  "video.download.storage": "使用中の容量",
  "video.download.deleteAll": "ダウンロードをすべて削除",
  "video.download.footer": "サイトに負担をかけないよう、1本ずつ間隔をあけてダウンロードします。ダウンロードしたファイルはバックアップとiCloudには含まれません。",
+ "video.download.hls": "HLSでダウンロード",
+ "video.download.hls.footer": "通常のファイルの代わりに、ウェブサイトのHLSストリームを端末に保存します。通常のファイルが低画質だったり受け取れなかったりするウェブサイトでは、この方式で元の画質のまま保存できます。",
  "video.account": "ウェブサイトのアカウント",
  "video.account.signedIn": "サインイン済み",
  "video.account.footer": "ウェブサイトのサインインページで直接サインインします。パスワードはアプリに保存されず、サインイン状態（Cookie）のみがこのデバイスのキーチェーンに保管されます。サインインすると、アカウントで視聴できる動画が開きます。",

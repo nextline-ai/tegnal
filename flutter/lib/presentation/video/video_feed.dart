@@ -10,6 +10,7 @@ import '../../core/support/l10n.dart';
 import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
+import '../../core/video/video_sources.dart';
 import '../../core/video/video_store.dart';
 import '../content/reading_queue_views.dart' show WorkHold, WorkCarry;
 import '../design/context_menu.dart';
@@ -315,7 +316,11 @@ class VideoPicture extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           VideoDownloadedBadge(scale: style.scale),
-                          if (saved) Padding(padding: EdgeInsets.only(left: style.inset(2)), child: bookmark),
+                          if (saved)
+                            Padding(
+                              padding: EdgeInsets.only(left: style.inset(2)),
+                              child: bookmark,
+                            ),
                         ],
                       ),
                     ),
@@ -787,6 +792,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
         }
       }();
     }
+    _request = _settled(_request);
     _load();
   }
 
@@ -802,7 +808,15 @@ class _VideoFeedViewState extends State<VideoFeedView> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // Another website chosen: a sort or filter it does not offer becomes one it does.
+    final settled = _settled(_request);
+    if (settled != _request) {
+      setState(() => _request = settled);
+      _load();
+      return;
+    }
+    setState(() {});
   }
 
   void _load({bool keeps = false}) {
@@ -835,7 +849,8 @@ class _VideoFeedViewState extends State<VideoFeedView> {
     if (page != null && mounted) _jump(page);
   }
 
-  void _setRequest(VideoFeedRequest next) {
+  void _setRequest(VideoFeedRequest wanted) {
+    final next = _settled(wanted);
     if (next == _request) return;
     HapticFeedback.selectionClick();
     setState(() => _request = next);
@@ -885,49 +900,77 @@ class _VideoFeedViewState extends State<VideoFeedView> {
 
   // MARK: Filters
 
-  List<VideoSort> get _sorts {
-    if (_query != null) return const [VideoSort.featured, VideoSort.newest, VideoSort.mostViewed, VideoSort.topRated, VideoSort.longest];
-    if (_isPerson) return const [VideoSort.newest, VideoSort.mostViewed, VideoSort.topRated, VideoSort.longest];
-    return VideoSort.values;
+  /// What the chosen kind of website offers its lists.
+  VideoCapabilities get _capabilities => (_store.selectedSite?.engine ?? VideoEngine.tube).capabilities;
+
+  List<VideoSort> get _sorts => _sortsFor(_request);
+
+  List<VideoSort> _sortsFor(VideoFeedRequest request) {
+    if (request.scope is VideoSearchScope) return _capabilities.searchSorts;
+    if (request.scope is VideoPersonScope) return _capabilities.personSorts;
+    return _capabilities.browseSorts;
+  }
+
+  /// Filters apply where the website takes them: some take them on searches only.
+  bool get _filtersApply => !_isPerson && (_query != null || !_capabilities.filtersOnlySearch);
+
+  bool _periodApplies(VideoFeedRequest request) =>
+      _capabilities.periodSorts.contains(request.sort) &&
+      (request.scope is VideoSearchScope || !_capabilities.filtersOnlySearch || request.sort != VideoSort.featured);
+
+  /// A sort, period or filter the chosen website does not offer becomes one it does (the first offered).
+  VideoFeedRequest _settled(VideoFeedRequest request) {
+    final capabilities = _capabilities;
+    final sorts = _sortsFor(request);
+    var settled = request;
+    if (sorts.isNotEmpty && !sorts.contains(settled.sort)) settled = settled.copyWith(sort: sorts.first);
+    if (_periodApplies(settled) && !capabilities.periods.contains(settled.period)) {
+      settled = settled.copyWith(period: capabilities.periods.lastOrNull ?? VideoPeriod.all);
+    }
+    if (!capabilities.productions && settled.production != VideoProduction.any) settled = settled.copyWith(production: VideoProduction.any);
+    return settled;
   }
 
   String _sortTitle(VideoSort sort) => sort == VideoSort.featured && _query != null ? L10n.text('Most Relevant') : VideoText.sort(sort);
   int get _activeFilters => (_request.length != VideoLength.any ? 1 : 0) + (_request.production != VideoProduction.any ? 1 : 0) + (_request.hdOnly ? 1 : 0);
-  bool get _usesPeriod => _request.sort == VideoSort.mostViewed || _request.sort == VideoSort.topRated;
+  bool get _usesPeriod => _periodApplies(_request);
 
   void _filtersMenu(BuildContext context) => showActionMenu(
     context,
     anchor: anchorOf(context),
     actions: [
-      ContextMenuAction(
-        title: L10n.text('Length'),
-        subtitle: VideoText.length(_request.length),
-        children: [
-          for (final length in VideoLength.values)
-            ContextMenuAction(
-              title: VideoText.length(length),
-              checked: length == _request.length,
-              onSelected: () => _setRequest(_request.copyWith(length: length)),
-            ),
-        ],
-      ),
-      ContextMenuAction(
-        title: L10n.text('Production'),
-        subtitle: VideoText.production(_request.production),
-        children: [
-          for (final production in VideoProduction.values)
-            ContextMenuAction(
-              title: VideoText.production(production),
-              checked: production == _request.production,
-              onSelected: () => _setRequest(_request.copyWith(production: production)),
-            ),
-        ],
-      ),
-      ContextMenuAction(
-        title: L10n.text('HD Only'),
-        checked: _request.hdOnly,
-        onSelected: () => _setRequest(_request.copyWith(hdOnly: !_request.hdOnly)),
-      ),
+      if (_capabilities.lengths)
+        ContextMenuAction(
+          title: L10n.text('Length'),
+          subtitle: VideoText.length(_request.length),
+          children: [
+            for (final length in VideoLength.values)
+              ContextMenuAction(
+                title: VideoText.length(length),
+                checked: length == _request.length,
+                onSelected: () => _setRequest(_request.copyWith(length: length)),
+              ),
+          ],
+        ),
+      if (_capabilities.productions)
+        ContextMenuAction(
+          title: L10n.text('Production'),
+          subtitle: VideoText.production(_request.production),
+          children: [
+            for (final production in VideoProduction.values)
+              ContextMenuAction(
+                title: VideoText.production(production),
+                checked: production == _request.production,
+                onSelected: () => _setRequest(_request.copyWith(production: production)),
+              ),
+          ],
+        ),
+      if (_capabilities.hdOnly)
+        ContextMenuAction(
+          title: L10n.text('HD Only'),
+          checked: _request.hdOnly,
+          onSelected: () => _setRequest(_request.copyWith(hdOnly: !_request.hdOnly)),
+        ),
     ],
   );
 
@@ -947,7 +990,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
           subtitle: VideoText.period(_request.period),
           startsSection: true,
           children: [
-            for (final period in VideoPeriod.values)
+            for (final period in _capabilities.periods)
               ContextMenuAction(
                 title: VideoText.period(period),
                 checked: period == _request.period,
@@ -1001,7 +1044,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                if (!_isPerson)
+                if (_filtersApply)
                   _pill(
                     _activeFilters == 0 ? L10n.text('Filters') : '${L10n.text('Filters')} $_activeFilters',
                     CupertinoIcons.line_horizontal_3_decrease,

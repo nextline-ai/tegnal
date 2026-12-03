@@ -47,7 +47,9 @@ abstract final class BotCheckAutoPass {
   static final _attempts = <String, DateTime>{};
   static final _running = <String, Future<bool>>{};
 
-  static Future<bool> attempt(Uri url) {
+  /// [userAgent] makes the hidden browser claim the same browser the app's requests to the website claim
+  /// (video websites tie a passed check to it); without one it is the web view's own.
+  static Future<bool> attempt(Uri url, {String? userAgent}) {
     if (url.scheme != 'https' || url.host.isEmpty) return Future.value(false);
     final host = url.host.toLowerCase();
     final running = _running[host];
@@ -56,14 +58,15 @@ abstract final class BotCheckAutoPass {
     final last = _attempts[host];
     if (last != null && DateTime.now().difference(last) < const Duration(minutes: 2)) return Future.value(false);
     _attempts[host] = DateTime.now();
-    final task = _run(url, host).whenComplete(() => _running.remove(host));
+    final task = _run(url, host, userAgent).whenComplete(() => _running.remove(host));
     _running[host] = task;
     return task;
   }
 
-  static Future<bool> _run(Uri url, String host) async {
+  static Future<bool> _run(Uri url, String host, String? userAgent) async {
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setUserAgent(userAgent)
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (request) => SiteAccountActions.allowsSignInNavigation(Uri.parse(request.url), mainFrame: request.isMainFrame)
@@ -80,7 +83,7 @@ abstract final class BotCheckAutoPass {
         if (page == null || page.host.isEmpty) continue;
         final cookies = SiteAccountActions.parseCookieHeader(await WebCookies.header(page));
         if (!cookies.any((cookie) => cookie.name == 'cf_clearance')) continue;
-        final agent = await controller.getUserAgent();
+        final agent = userAgent ?? await controller.getUserAgent();
         if (agent == null || !SiteClearance.save(cookies, userAgent: agent, host: host)) continue;
         ContentTransport.clearChallenge(host);
         return true;
