@@ -301,9 +301,9 @@ struct ChatCensor: Codable, Equatable, Sendable {
             if !one.overlayText.isEmpty { parts.append("words \"\(one.overlayText)\"") }
             return parts.joined(separator: ", ")
         }.joined(separator: "; ") + "."
-        let covered = Set(layers.filter { $0.enabled && $0.mode == .cover }.flatMap(\.blocks))
-        let off = Self.parts.filter { part in part.ids.allSatisfy { !covered.contains($0) } }.map(\.name)
-        if !off.isEmpty { text += " Parts not covered: " + off.joined(separator: ", ") + "." }
+        let used = Set(layers.filter(\.enabled).flatMap(\.blocks))
+        let off = Self.parts.filter { part in part.ids.allSatisfy { !used.contains($0) } }.map(\.name)
+        if !off.isEmpty { text += " Parts in no layer: " + off.joined(separator: ", ") + "." }
         return text
     }
 }
