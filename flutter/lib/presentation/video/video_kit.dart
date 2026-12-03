@@ -199,7 +199,14 @@ enum VideoCardAction {
 class VideoRouter extends ChangeNotifier {
   static final shared = VideoRouter();
 
-  VideoProviding get source => VideoPlayback.shared.source;
+  /// The chosen website's reader, asked for each time: the player keeps the reader of a video still playing
+  /// from another screen, and a list must never read with the website chosen before. A made-up source
+  /// (fixtures, tests) is no website's reader and is used as it is.
+  VideoProviding get source {
+    final given = VideoPlayback.shared.source;
+    return given is VideoSiteClient ? VideoSources.current : given;
+  }
+
   AppState? state;
   final explore = GlobalKey<NavigatorState>();
   final library = GlobalKey<NavigatorState>();
