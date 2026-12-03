@@ -610,7 +610,8 @@ public final class AppEnvironment: @unchecked Sendable {
         let value = ChatStore.live(); chatStorage = value
         // §11.2: videos only while video mode itself would show (Safe Mode off, a video website connected).
         value.supports = { [weak self] in ChatSupports.current(safeMode: self?.adultModesClosed ?? true, videoSites: VideoStore.shared.sites.count) }
-        value.censor = { input in ChatCensorTool.apply(input) }
+        value.censor = { tool, input in ChatCensorTool.apply(tool, input) }
+        value.censorState = { ChatCensorTool.state() }
         return value
     }
     /// §11.2: video mode can be used now, so a chat may show videos (`ChatSupports.videoUsable`).

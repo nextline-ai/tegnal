@@ -147,12 +147,35 @@ struct CensorPart: Identifiable, Hashable, Sendable {
     static func parts(for classNames: Set<String>) -> [CensorPart] {
         catalog.filter { !Set($0.classNames).isDisjoint(with: classNames) }
     }
+
+    static func named(_ id: String) -> CensorPart? { catalog.first { $0.id == id } }
+
+    /// The classes of the published models, so presets and blocks are known before the model list loads.
+    static let publishedClasses: [String: [String]] = [
+        "deepghs-eye-v1-n": ["eye"],
+        "booru-yolo-aa22": ["head", "bust", "boob", "shld", "sideb", "belly", "nopan", "butt", "ass", "split", "sprd", "vsplt", "vsprd",
+                            "hip", "wing", "feral", "hdrago", "hpony", "hfox", "hrabb", "hcat", "hbear", "jacko", "jackx", "hhorse", "hbird"],
+        "deepghs-censor-v1-n": ["nipple_f", "penis", "pussy"],
+        "foot-anime-v3": ["foot"],
+    ]
+
+    /// The models (by id) that find this part, among these listings or, before they load, the published ones.
+    func models(in classes: [String: [String]]) -> [String] {
+        classes.filter { !Set($0.value).isDisjoint(with: classNames) }.keys.sorted()
+    }
 }
 
-/// One model's settings. Each model is a layer: layers are drawn from the bottom up, so a
-/// higher layer's effect lies over a lower one's.
+/// One step of covering, like one action in a shortcut: the blocks (parts) it acts on and how it covers them.
+/// A layer is not tied to a model: every installed model that finds one of its blocks looks for it. Layers are
+/// drawn from the bottom up, so a higher layer's effect lies over a lower one's.
 struct CensorLayer: Codable, Equatable, Identifiable, Sendable {
-    let modelID: String
+    var id: String
+    /// What a built-in layer is for (`eyes`, `body`, `exposed`, `feet`), so the chatbots' tool can name it; nil for layers a person made.
+    var kind: String?
+    /// A person's own name for the layer; empty names it after its blocks.
+    var title = ""
+    /// `CensorPart` ids, in the order they were added.
+    var blocks: [String]
     var enabled = true
     var mode = CensorMode.cover
     var effect = CensorEffect.mosaic
@@ -162,69 +185,139 @@ struct CensorLayer: Codable, Equatable, Identifiable, Sendable {
     /// How far each find reaches past the part, as a share of the image's longer side. In Keep mode
     /// it widens what stays visible.
     var margin = CensorSettings.defaultMargin
-    /// Parts switched off. Covering: not covered. Keeping: not kept. Everything else, including
-    /// classes no part names, counts.
-    var disabledParts: Set<String> = []
     /// Words repeated in rows over the covered area (along each bar with the band); empty for none.
     var text = ""
     /// The words' height, as a share of the image's longer side. The band fits them to its bar instead.
     var textSize = CensorSettings.defaultTextSize
-    var id: String { modelID }
 
-    init(modelID: String, effect: CensorEffect = .mosaic, shape: CensorShape = .box, margin: Double = CensorSettings.defaultMargin) {
-        self.modelID = modelID; self.effect = effect; self.shape = shape; self.margin = margin
+    init(id: String = UUID().uuidString, kind: String? = nil, blocks: [String], effect: CensorEffect = .mosaic, shape: CensorShape = .box,
+         margin: Double = CensorSettings.defaultMargin, strength: Double = CensorSettings.defaultStrength) {
+        self.id = id; self.kind = kind; self.blocks = blocks; self.effect = effect; self.shape = shape; self.margin = margin; self.strength = strength
     }
 
-    /// Model classes this layer leaves out.
-    var excludedClassNames: Set<String> {
-        Set(CensorPart.catalog.filter { disabledParts.contains($0.id) }.flatMap(\.classNames))
-    }
+    /// Every model class this layer's blocks find.
+    var classNames: Set<String> { Set(blocks.compactMap(CensorPart.named).flatMap(\.classNames)) }
     /// Whole Image has no meaning when keeping parts; such a layer keeps boxes. The band draws its own bars.
     var effectiveShape: CensorShape { mode == .keep && shape == .whole ? .box : shape }
     /// The repeated words, trimmed and kept to one line.
     var overlayText: String {
         String(text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces).prefix(CensorSettings.maximumText))
     }
+    /// The person's name, or the first blocks' names.
+    var displayTitle: String {
+        let own = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !own.isEmpty { return own }
+        if let kind, CensorLayer.kinds.contains(kind) { return L10n.text("censor.layer." + kind) }
+        let names = blocks.compactMap(CensorPart.named).map(\.title)
+        guard let first = names.first else { return L10n.text("censor.layer.empty") }
+        return names.count == 1 ? first : L10n.text("censor.layer.titleMore", first, String(names.count - 1))
+    }
+    static let kinds = ["eyes", "body", "exposed", "feet"]
 
     // Missing keys keep their defaults, so layers saved by an older build still read.
-    enum CodingKeys: String, CodingKey { case modelID, enabled, mode, effect, shape, strength, margin, disabledParts, text, textSize }
+    enum CodingKeys: String, CodingKey { case id, kind, title, blocks, enabled, mode, effect, shape, strength, margin, text, textSize }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(modelID: try values.decode(String.self, forKey: .modelID))
+        self.init(id: (try? values.decode(String.self, forKey: .id)) ?? UUID().uuidString,
+                  blocks: (try? values.decode([String].self, forKey: .blocks)) ?? [])
+        kind = try? values.decode(String.self, forKey: .kind)
+        title = String(((try? values.decode(String.self, forKey: .title)) ?? "").prefix(CensorSettings.maximumText))
         enabled = (try? values.decode(Bool.self, forKey: .enabled)) ?? true
         mode = (try? values.decode(CensorMode.self, forKey: .mode)) ?? .cover
         effect = (try? values.decode(CensorEffect.self, forKey: .effect)) ?? .mosaic
         shape = (try? values.decode(CensorShape.self, forKey: .shape)) ?? .box
-        strength = min(max((try? values.decode(Double.self, forKey: .strength)) ?? CensorSettings.defaultStrength,
-                           CensorSettings.strengthRange.lowerBound), CensorSettings.strengthRange.upperBound)
-        margin = min(max((try? values.decode(Double.self, forKey: .margin)) ?? CensorSettings.defaultMargin,
-                         CensorSettings.marginRange.lowerBound), CensorSettings.marginRange.upperBound)
-        disabledParts = (try? values.decode(Set<String>.self, forKey: .disabledParts)) ?? []
+        strength = Self.clamp((try? values.decode(Double.self, forKey: .strength)) ?? CensorSettings.defaultStrength, CensorSettings.strengthRange)
+        margin = Self.clamp((try? values.decode(Double.self, forKey: .margin)) ?? CensorSettings.defaultMargin, CensorSettings.marginRange)
         text = String(((try? values.decode(String.self, forKey: .text)) ?? "").prefix(CensorSettings.maximumText))
-        textSize = min(max((try? values.decode(Double.self, forKey: .textSize)) ?? CensorSettings.defaultTextSize,
-                           CensorSettings.textSizeRange.lowerBound), CensorSettings.textSizeRange.upperBound)
+        textSize = Self.clamp((try? values.decode(Double.self, forKey: .textSize)) ?? CensorSettings.defaultTextSize, CensorSettings.textSizeRange)
     }
+    static func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double { min(max(value, range.lowerBound), range.upperBound) }
 
-    /// Changes whenever this layer would draw differently.
+    /// Changes whenever this layer would draw differently. The id and name do not draw.
     var signature: String {
-        guard enabled else { return "\(modelID):off" }
+        guard enabled, !blocks.isEmpty else { return "off" }
         let strength = effect.hasStrength ? (strength * 1000).rounded() : 0
         let shape = effect == .band ? "band" : effectiveShape.rawValue
         let words = overlayText.isEmpty ? "" : ":\(Data(overlayText.utf8).base64EncodedString()):\(effect == .band ? 0 : (textSize * 1000).rounded())"
-        return "\(modelID):\(mode.rawValue):\(effect.rawValue):\(shape):\(strength):\((margin * 1000).rounded()):\(disabledParts.sorted().joined(separator: ","))\(words)"
+        return "\(mode.rawValue):\(effect.rawValue):\(shape):\(strength):\((margin * 1000).rounded()):\(classNames.sorted().joined(separator: ","))\(words)"
     }
+
+    /// The same layer under a new id, for copying.
+    func copy() -> CensorLayer { var made = self; made.id = UUID().uuidString; return made }
 }
 
-/// Image Mode's censor choices, kept with Image Mode's other preferences on this device.
-struct CensorSettings: Equatable, Sendable {
+/// Layers, top first: one preset's, or the one a person assembles in Advanced.
+struct CensorRecipe: Codable, Equatable, Sendable {
+    var layers: [CensorLayer]
+    var signature: String { layers.map(\.signature).joined(separator: "|") }
+    /// Every block some enabled layer uses.
+    var usedBlocks: Set<String> { Set(layers.filter(\.enabled).flatMap(\.blocks)) }
+}
+
+/// A ready-made recipe, chosen with one tap. Its layers can be changed on its own page and put back.
+struct CensorPreset: Identifiable, Sendable {
+    let id: String
+    let symbol: String
+    let recipe: CensorRecipe
+    var title: String { L10n.text("censor.preset." + id) }
+    var summary: String { L10n.text("censor.preset." + id + ".summary") }
+
+    static let standardID = "standard"
+    /// The Advanced recipe a person assembles from blocks.
+    static let customID = "custom"
+
+    // Blocks by group, from the published models.
+    static let exposed = ["nipples", "vulva", "penis"]
+    static let bare = ["bareBreasts", "bareSideBreast", "bareCrotch", "bareButtocks"]
+    static let poses = ["legsApart", "legsApartBare", "standingSplit", "standingSplitBare", "jackO", "jackOBehind"]
+    static let clothed = ["chest", "shoulder", "belly", "buttocks", "hip"]
+    static let heads = ["head", "catHead", "foxHead", "rabbitHead", "bearHead", "ponyHead", "horseHead", "dragonHead", "birdHead"]
+    static let others = ["wings", "animalBody"]
+    /// Every block of the body model, in its class order.
+    static let body = CensorPart.parts(for: Set(CensorPart.publishedClasses["booru-yolo-aa22"] ?? [])).map(\.id)
+
+    static let all: [CensorPreset] = [
+        CensorPreset(id: "eyes", symbol: "eye.slash.fill", recipe: CensorRecipe(layers: [
+            CensorLayer(id: "eyes.eyes", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
+        ])),
+        CensorPreset(id: "light", symbol: "circle.dashed", recipe: CensorRecipe(layers: [
+            CensorLayer(id: "light.exposed", kind: "exposed", blocks: exposed, shape: .circle, margin: 0.03),
+        ])),
+        CensorPreset(id: standardID, symbol: "checkerboard.rectangle", recipe: CensorRecipe(layers: [
+            CensorLayer(id: "standard.eyes", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
+            CensorLayer(id: "standard.body", kind: "body", blocks: body, margin: 0.02),
+            CensorLayer(id: "standard.exposed", kind: "exposed", blocks: exposed, shape: .circle, margin: 0.03),
+            CensorLayer(id: "standard.feet", kind: "feet", blocks: ["feet"], margin: 0.02),
+        ])),
+        CensorPreset(id: "strong", symbol: "square.fill", recipe: CensorRecipe(layers: [
+            CensorLayer(id: "strong.eyes", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.03),
+            CensorLayer(id: "strong.exposed", kind: "exposed", blocks: exposed + bare + poses, effect: .black, margin: 0.05),
+            CensorLayer(id: "strong.body", kind: "body", blocks: clothed + heads + others, effect: .blur, margin: 0.04, strength: 0.08),
+            CensorLayer(id: "strong.feet", kind: "feet", blocks: ["feet"], effect: .blur, margin: 0.04, strength: 0.08),
+        ])),
+        CensorPreset(id: "whole", symbol: "rectangle.fill", recipe: CensorRecipe(layers: [
+            CensorLayer(id: "whole.exposed", kind: "exposed", blocks: exposed + bare + poses, effect: .blur, shape: .whole, strength: 0.12),
+        ])),
+    ]
+
+    static func named(_ id: String) -> CensorPreset? { all.first { $0.id == id } }
+}
+
+/// The censor choices, kept with Image Mode's other preferences on this device and used by every mode: on or off,
+/// the chosen preset or Advanced, each preset's own changes, and the Advanced recipe.
+struct CensorSettings: Codable, Equatable, Sendable {
     static let enabledKey = "censor.enabled"
-    static let layersKey = "censor.layers"
+    static let recipesKey = "censor.recipes.v2"
+    /// Per-model layers saved before blocks; read once into the new form.
+    static let legacyLayersKey = "censor.layers"
 
     static let strengthRange = 0.01...0.12, defaultStrength = 0.03
     static let marginRange = 0.0...0.25, defaultMargin = 0.03
     static let textSizeRange = 0.015...0.1, defaultTextSize = 0.035
     /// The longest repeated words a layer keeps.
     static let maximumText = 40
+    /// The most layers a recipe holds.
+    static let maximumLayers = 12
     /// A part counts as found from this score up, unless a model's listing sets its own. Far below the
     /// 0.5–0.8 model authors suggest for inpainting: here a missed part shows what should be covered,
     /// while a false find only covers a little more.
@@ -232,63 +325,114 @@ struct CensorSettings: Equatable, Sendable {
     /// Overlapping finds of the same part above this overlap are one find.
     static let overlap: Float = 0.7
 
-    /// The published models' layers as they start, top first: a band across the eyes over a mosaic of body areas
-    /// over round mosaics of exposed parts, with feet mosaicked at the bottom.
-    static let defaultLayers: [CensorLayer] = [
-        CensorLayer(modelID: "deepghs-eye-v1-n", effect: .band, shape: .box, margin: 0.01),
-        CensorLayer(modelID: "booru-yolo-aa22", effect: .mosaic, shape: .box, margin: 0.02),
-        CensorLayer(modelID: "deepghs-censor-v1-n", effect: .mosaic, shape: .circle, margin: 0.03),
-        CensorLayer(modelID: "foot-anime-v3", effect: .mosaic, shape: .box, margin: 0.02),
-    ]
-
     var enabled = false
-    /// Top first. Models without a saved layer get one in `layers(for:)`.
-    var layers: [CensorLayer] = defaultLayers
+    /// A preset id, or `CensorPreset.customID` for Advanced.
+    var selection = CensorPreset.standardID
+    /// Presets changed on their own page, by id.
+    var edits: [String: CensorRecipe] = [:]
+    /// The Advanced recipe; it starts as the standard preset.
+    var custom = CensorPreset.named(CensorPreset.standardID)!.recipe
+
+    /// The recipe of a preset (with its changes) or of Advanced.
+    func recipe(for id: String) -> CensorRecipe {
+        if id == CensorPreset.customID { return custom }
+        return edits[id] ?? CensorPreset.named(id)?.recipe ?? custom
+    }
+    mutating func setRecipe(_ recipe: CensorRecipe, for id: String) {
+        if id == CensorPreset.customID { custom = recipe; return }
+        let original = CensorPreset.named(id)?.recipe
+        edits[id] = recipe == original ? nil : recipe
+    }
+    func isEdited(_ presetID: String) -> Bool { edits[presetID] != nil }
+
+    /// The recipe in use.
+    var recipe: CensorRecipe {
+        get { recipe(for: selection) }
+        set { setRecipe(newValue, for: selection) }
+    }
+    /// The layers in use, top first.
+    var layers: [CensorLayer] {
+        get { recipe.layers }
+        set { recipe.layers = newValue }
+    }
+
+    /// Changes whenever the covered picture would change, so cached results are not reused across it.
+    var signature: String { recipe.signature }
+
+    private struct Stored: Codable { var selection: String; var edits: [String: CensorRecipe]; var custom: CensorRecipe }
 
     static func load(_ defaults: UserDefaults = ReaderPreferences.booruDefaults) -> CensorSettings {
         var settings = CensorSettings()
         settings.enabled = defaults.bool(forKey: enabledKey)
-        if let data = defaults.data(forKey: layersKey), let saved = try? JSONDecoder().decode([CensorLayer].self, from: data) {
-            settings.layers = saved
+        if let data = defaults.data(forKey: recipesKey), let stored = try? JSONDecoder().decode(Stored.self, from: data) {
+            settings.selection = stored.selection == CensorPreset.customID || CensorPreset.named(stored.selection) != nil ? stored.selection : CensorPreset.standardID
+            settings.edits = stored.edits.filter { CensorPreset.named($0.key) != nil }
+            settings.custom = stored.custom
+        } else if let data = defaults.data(forKey: legacyLayersKey), let legacy = try? JSONDecoder().decode([LegacyLayer].self, from: data) {
+            settings.adopt(legacy)
         }
         return settings
     }
 
     func save(_ defaults: UserDefaults = ReaderPreferences.booruDefaults) {
         defaults.set(enabled, forKey: Self.enabledKey)
-        if let data = try? JSONEncoder().encode(layers) { defaults.set(data, forKey: Self.layersKey) }
+        if let data = try? JSONEncoder().encode(Stored(selection: selection, edits: edits, custom: custom)) { defaults.set(data, forKey: Self.recipesKey) }
     }
 
-    /// The layers for these models, top first: saved ones in their order, then any model without one,
-    /// at its default place when it has one.
-    func layers(for modelIDs: [String]) -> [CensorLayer] {
-        var result = layers.filter { modelIDs.contains($0.modelID) }
-        for id in modelIDs where !result.contains(where: { $0.modelID == id }) {
-            let layer = Self.defaultLayers.first { $0.modelID == id } ?? CensorLayer(modelID: id)
-            // Before the first saved layer that comes after it by default; otherwise last.
-            let order = Self.defaultLayers.map(\.modelID)
-            let rank = order.firstIndex(of: id) ?? order.count
-            let index = result.firstIndex { (order.firstIndex(of: $0.modelID) ?? order.count) > rank } ?? result.count
-            result.insert(layer, at: index)
+    /// One model's layer as builds before blocks saved it.
+    struct LegacyLayer: Decodable {
+        var modelID: String
+        var enabled: Bool?
+        var mode: CensorMode?
+        var effect: CensorEffect?
+        var shape: CensorShape?
+        var strength: Double?
+        var margin: Double?
+        var disabledParts: Set<String>?
+        var text: String?
+        var textSize: Double?
+    }
+
+    /// The old per-model layers as blocks: the standard preset when they were never changed, Advanced otherwise.
+    mutating func adopt(_ legacy: [LegacyLayer]) {
+        let kinds = ["deepghs-eye-v1-n": "eyes", "booru-yolo-aa22": "body", "deepghs-censor-v1-n": "exposed", "foot-anime-v3": "feet"]
+        let standard = CensorPreset.named(CensorPreset.standardID)!.recipe
+        var layers: [CensorLayer] = []
+        for old in legacy {
+            guard let classes = CensorPart.publishedClasses[old.modelID] else { continue }
+            let kind = kinds[old.modelID]
+            var layer = standard.layers.first { $0.kind == kind }.map { $0.copy() } ?? CensorLayer(blocks: [])
+            layer.kind = kind
+            layer.blocks = CensorPart.parts(for: Set(classes)).map(\.id).filter { !(old.disabledParts ?? []).contains($0) }
+            layer.enabled = old.enabled ?? true
+            layer.mode = old.mode ?? .cover
+            layer.effect = old.effect ?? layer.effect
+            layer.shape = old.shape ?? layer.shape
+            layer.strength = CensorLayer.clamp(old.strength ?? layer.strength, Self.strengthRange)
+            layer.margin = CensorLayer.clamp(old.margin ?? layer.margin, Self.marginRange)
+            layer.text = String((old.text ?? "").prefix(Self.maximumText))
+            layer.textSize = CensorLayer.clamp(old.textSize ?? layer.textSize, Self.textSizeRange)
+            layers.append(layer)
         }
-        return result
+        // Models a person never had a layer for keep the standard one, in its place.
+        for layer in standard.layers where !layers.contains(where: { $0.kind == layer.kind }) {
+            let rank = standard.layers.firstIndex(of: layer) ?? 0
+            let index = layers.firstIndex { other in (standard.layers.firstIndex { $0.kind == other.kind } ?? .max) > rank } ?? layers.count
+            layers.insert(layer.copy(), at: index)
+        }
+        let adopted = CensorRecipe(layers: layers)
+        if adopted.signature == standard.signature {
+            selection = CensorPreset.standardID
+        } else {
+            custom = adopted
+            selection = CensorPreset.customID
+        }
     }
-
-    func layer(_ modelID: String) -> CensorLayer {
-        layers.first { $0.modelID == modelID } ?? Self.defaultLayers.first { $0.modelID == modelID } ?? CensorLayer(modelID: modelID)
-    }
-
-    mutating func update(_ layer: CensorLayer) {
-        if let index = layers.firstIndex(where: { $0.modelID == layer.modelID }) { layers[index] = layer } else { layers.append(layer) }
-    }
-
-    /// Changes whenever the covered picture would change, so cached results are not reused across it.
-    var signature: String { layers.map(\.signature).joined(separator: "|") }
 }
 
 
-/// The censor settings everyone on this device reads and changes: Settings, the AI chatbots' censor tool, and the
-/// environment that closes Comics and Video Mode while censor is on. Saved on every change.
+/// The censor settings everyone on this device reads and changes: Settings in every mode, the AI chatbots' censor tools,
+/// and each mode's pictures. Saved on every change.
 @MainActor @Observable
 final class CensorState {
     static let shared = CensorState()
