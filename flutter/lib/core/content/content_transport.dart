@@ -10,6 +10,7 @@ import 'paged_catalog_source.dart';
 import 'site_account.dart';
 import '../support/perf_trace.dart';
 import '../support/privacy_settings.dart';
+import '../support/web_client.dart';
 
 /// A received response. Header names are lower case.
 class ContentResponse {
@@ -87,8 +88,9 @@ class ContentTransport {
   final _browserOrigins = <String>{};
   final _foreignRedirects = <String, Uri>{};
 
-  static const userAgent =
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+  /// The browser the comics readers claim: mobile Chrome of the Chromium the requests run on, as
+  /// the iPhone app claims mobile Safari on Apple's own stack. Both get the sites' mobile pages.
+  static String get userAgent => WebClient.identity(WebLayout.mobile).userAgent;
 
   static String? cookieHeader({String? account, ClearanceEntry? clearance}) {
     final parts = <String>[

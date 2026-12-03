@@ -206,6 +206,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // Requests to sites a network filters by name, through Android's own network stack with ECH.
         EncryptedHelloTransport.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Which Chromium the website requests run on, so they name the browser they really are.
+        WebStackInfo.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // On-device image translation for the reader and the image viewer.
         ImageTranslator.register(this, flutterEngine.dartExecutor.binaryMessenger)
         CensorDetector.register(flutterEngine.dartExecutor.binaryMessenger)
