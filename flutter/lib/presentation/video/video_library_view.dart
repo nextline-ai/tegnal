@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
+import '../../core/storage/media_arrangement.dart';
 import '../../core/support/l10n.dart';
 import '../../core/video/video_sources.dart';
 import '../../core/video/video_account.dart';
@@ -20,6 +21,7 @@ import '../design/grouped_form.dart';
 import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
+import '../library/folder_arrangement_views.dart' show MediaArrangementMenus, MediaGroupStrip;
 import '../library/folder_color_sheet.dart';
 import '../library/folder_name_prompt.dart';
 import '../library/folder_order_view.dart';
@@ -512,10 +514,13 @@ enum VideoContentsKind { folder, history, search, downloads }
 /// A folder's videos, what was watched lately, or a search of everything saved: the same screen
 /// the other libraries show for a folder, with its search field, Select and the grid.
 class VideoFolderContentsView extends StatefulWidget {
-  const VideoFolderContentsView({super.key, required this.kind, this.folder, this.query = ''});
+  const VideoFolderContentsView({super.key, required this.kind, this.folder, this.query = '', this.groupPage});
   final VideoContentsKind kind;
   final VideoFolder? folder;
   final String query;
+
+  /// One group of the folder, opened from its strip.
+  final MediaGroupPage? groupPage;
 
   /// The Downloads folder's entries, set where downloads are kept.
   static List<({VideoItem item, String? caption})> Function(String query)? downloads;
@@ -535,6 +540,40 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
   VideoStore get _store => VideoStore.shared;
   bool get _isHistory => widget.kind == VideoContentsKind.history;
   bool get _isDownloads => widget.kind == VideoContentsKind.downloads;
+
+  /// A folder's videos, Downloads included, can be ordered and grouped; Recent Videos and search cannot.
+  bool get _showsArrangement => widget.groupPage == null && (widget.kind == VideoContentsKind.folder || widget.kind == VideoContentsKind.downloads);
+
+  /// The folder the choice is kept for.
+  String? get _arrangementFolder => switch (widget.kind) {
+    VideoContentsKind.folder => widget.folder?.id,
+    VideoContentsKind.downloads => VideoFolder.downloadsID,
+    VideoContentsKind.history || VideoContentsKind.search => null,
+  };
+
+  late MediaArrangement _arrangement = _showsArrangement || widget.groupPage != null
+      ? MediaArrangement.stored(ContentPreferences.defaults, MediaLibrary.videos, _arrangementFolder)
+      : const MediaArrangement();
+  final _arranged = MediaArrangedCache<({VideoItem item, String? caption})>();
+
+  ({List<({VideoItem item, String? caption})> items, List<MediaLine<({VideoItem item, String? caption})>> lines}) get _layout {
+    final base = _listedEntries;
+    if (!_showsArrangement && widget.groupPage == null) return (items: base, lines: const []);
+    return _arranged.value(base, arrangement: _arrangement, page: widget.groupPage, facts: (entry) => entry.item.arrangementFacts, id: _entryID);
+  }
+
+  static String _entryID(({VideoItem item, String? caption}) entry) => entry.item.id;
+
+  void _arrange(MediaArrangement next) {
+    setState(() => _arrangement = next);
+    MediaArrangement.store(ContentPreferences.defaults, next, MediaLibrary.videos, _arrangementFolder);
+  }
+
+  void _openGroup(MediaGroupPage page) => Navigator.of(context).push(
+    CupertinoPageRoute<void>(
+      builder: (context) => VideoFolderContentsView(kind: widget.kind, folder: widget.folder, groupPage: page),
+    ),
+  );
 
   @override
   void initState() {
@@ -560,7 +599,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
     if (mounted) setState(() {});
   }
 
-  List<({VideoItem item, String? caption})> get _entries {
+  List<({VideoItem item, String? caption})> get _listedEntries {
     final query = _search.text;
     if (_isDownloads) return VideoFolderContentsView.downloads?.call(query) ?? const [];
     if (_isHistory) {
@@ -575,6 +614,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
   }
 
   String get _title => switch (widget.kind) {
+    VideoContentsKind.folder || VideoContentsKind.downloads when widget.groupPage != null => widget.groupPage!.title,
     VideoContentsKind.folder => _store.folders.where((folder) => folder.id == widget.folder?.id).firstOrNull?.name ?? widget.folder?.name ?? '',
     VideoContentsKind.history => L10n.text('Recent Videos'),
     VideoContentsKind.search => L10n.text('Saved'),
@@ -695,11 +735,37 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
     ],
   );
 
+  Widget _cell(({VideoItem item, String? caption}) entry, ArtworkCellStyle style) => VideoLibraryCell(
+    item: entry.item,
+    style: style,
+    caption: entry.caption,
+    showsSaved: _isHistory,
+    selected: _selecting ? _selection.contains(entry.item.id) : null,
+    toggle: () => setState(() => _selection.contains(entry.item.id) ? _selection.remove(entry.item.id) : _selection.add(entry.item.id)),
+    menu: (context) => videoItemMenu(
+      context,
+      entry.item,
+      extra: [
+        if (_isHistory)
+          ContextMenuAction(
+            title: L10n.text('Remove from History'),
+            icon: CupertinoIcons.clock,
+            destructive: true,
+            onSelected: () => _store.forget(entry.item),
+          ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final barBottom = MediaQuery.paddingOf(context).top + rootBarHeight;
-    final entries = _entries;
+    final layout = _layout;
+    final entries = layout.items;
     final query = _search.text;
+    final rowsByColumns = <int, List<MediaRow<({VideoItem item, String? caption})>>>{};
+    List<MediaRow<({VideoItem item, String? caption})>> rows(int columns) =>
+        rowsByColumns.putIfAbsent(columns, () => MediaRow.rows(layout.lines, columns, id: _entryID));
     Widget empty() {
       if (query.isNotEmpty) {
         return ContentUnavailable(icon: CupertinoIcons.search, title: L10n.text('No Results'), description: L10n.text("No results for '%@'", [query]));
@@ -738,9 +804,19 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
               prompt: L10n.text(_isHistory || _isDownloads ? 'Search videos' : 'Search saved videos'),
               controls: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: GridColumnsButton.video(preferences: ContentPreferences.defaults),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _showsArrangement
+                          ? SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: MediaArrangementMenus(library: MediaLibrary.videos, arrangement: _arrangement, change: _arrange),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    const SizedBox(width: 8),
+                    GridColumnsButton.video(preferences: ContentPreferences.defaults),
+                  ],
                 ),
               ),
               slivers: [
@@ -748,35 +824,43 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
                   SliverToBoxAdapter(
                     child: Padding(padding: const EdgeInsets.only(top: 48), child: empty()),
                   )
+                else if (layout.lines.isNotEmpty)
+                  ArtworkGridSliver.lines(
+                    wide: true,
+                    preferences: VideoGrid.preferences,
+                    lineCount: (style) => rows(style.columns).length,
+                    lineBuilder: (context, index, style) {
+                      final row = rows(style.columns)[index];
+                      if (row.group case final group?) {
+                        return MediaGroupStrip<({VideoItem item, String? caption})>(
+                          key: ValueKey(('group', group.id)),
+                          group: group,
+                          library: MediaLibrary.videos,
+                          ratio: 16 / 9,
+                          style: style,
+                          open: () => _openGroup(group.page),
+                          card: _cell,
+                        );
+                      }
+                      final cards = row.cards!;
+                      return Row(
+                        key: ValueKey(row.id),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var column = 0; column < style.columns; column++) ...[
+                            if (column > 0) SizedBox(width: style.spacing),
+                            Expanded(child: column < cards.length ? _cell(cards[column], style) : const SizedBox.shrink()),
+                          ],
+                        ],
+                      );
+                    },
+                  )
                 else
                   ArtworkGridSliver(
                     wide: true,
                     preferences: VideoGrid.preferences,
                     itemCount: entries.length,
-                    itemBuilder: (context, index, style) {
-                      final entry = entries[index];
-                      return VideoLibraryCell(
-                        item: entry.item,
-                        style: style,
-                        caption: entry.caption,
-                        showsSaved: _isHistory,
-                        selected: _selecting ? _selection.contains(entry.item.id) : null,
-                        toggle: () => setState(() => _selection.contains(entry.item.id) ? _selection.remove(entry.item.id) : _selection.add(entry.item.id)),
-                        menu: (context) => videoItemMenu(
-                          context,
-                          entry.item,
-                          extra: [
-                            if (_isHistory)
-                              ContextMenuAction(
-                                title: L10n.text('Remove from History'),
-                                icon: CupertinoIcons.clock,
-                                destructive: true,
-                                onSelected: () => _store.forget(entry.item),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
+                    itemBuilder: (context, index, style) => _cell(entries[index], style),
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: VideoClearance.bottom(context))),
               ],

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/content/fixture_content_source.dart';
 import 'package:tegnal/core/content/gallery_content.dart';
+import 'package:tegnal/core/storage/folder_arrangement.dart';
 import 'package:tegnal/presentation/content/author_runs.dart';
 import 'package:tegnal/presentation/content/gallery_feed_loader.dart';
 import 'package:tegnal/presentation/content/page_image_store.dart';
@@ -54,6 +55,31 @@ void main() {
       ]),
       isEmpty,
     );
+  });
+
+  // testWorksWithoutAnArtistRunTogether.
+  test('a search for one artist never runs', () {
+    final artists = <List<String>?>[['Some Artist'], ['Some Artist', 'Other'], null, ['some_tag_artist']];
+    expect(AuthorRuns.searchesOneArtist('artist:some_artist', const []), isTrue);
+    expect(AuthorRuns.searchesOneArtist('artist:some_artist language:korean', const []), isTrue);
+    expect(AuthorRuns.searchesOneArtist('some artist', artists), isTrue);
+    expect(AuthorRuns.searchesOneArtist('Some_Artist language:korean', artists), isTrue);
+    expect(AuthorRuns.searchesOneArtist('some_tag_artist', artists), isTrue);
+    expect(AuthorRuns.searchesOneArtist('', artists), isFalse);
+    expect(AuthorRuns.searchesOneArtist('female:glasses', artists), isFalse);
+    expect(AuthorRuns.searchesOneArtist('artist:a artist:b', artists), isFalse);
+    expect(AuthorRuns.searchesOneArtist('summer', artists), isFalse);
+  });
+
+  test('works without an artist run together; works not loaded yet never do', () {
+    final artists = <List<String>?>[
+      [], ['A'], [' '], null, [], null, [], //
+    ];
+    final runs = AuthorRuns.runs(artists);
+    expect(runs, [
+      AuthorRun(FolderArrangement.unknownArtistName, const [0, 2, 4, 6], unknown: true),
+    ]);
+    expect(AuthorRuns.lines(7, runs, 2).first, AuthorRunLine.run(runs[0]));
   });
 
   test('works not loaded yet count as works between, and each work joins one run', () {

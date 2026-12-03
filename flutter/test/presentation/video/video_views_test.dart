@@ -482,6 +482,28 @@ void main() {
       expect(find.text('Alpha Clip'), findsOneWidget);
     });
 
+    testWidgets("a folder groups one uploader's videos into a strip that opens their page", (tester) async {
+      final folder = store.addFolder('Favourites')!;
+      final uploader = VideoPerson(kind: VideoPersonKind.user, slug: 'sample-uploader', name: 'Sample Uploader');
+      store.save(video('a', title: 'Alpha Clip', uploader: uploader), folderID: folder.id);
+      store.save(video('b', title: 'Beta Clip'), folderID: folder.id);
+      store.save(video('c', title: 'Gamma Clip', uploader: uploader), folderID: folder.id);
+      await pump(tester, VideoFolderContentsView(kind: VideoContentsKind.folder, folder: folder));
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('videos.sort')), findsOneWidget);
+      expect(find.byKey(const ValueKey('videos.group')), findsOneWidget);
+      expect(find.text('Sample Uploader'), findsOneWidget);
+      expect(find.text('2 videos'), findsOneWidget);
+      await tester.tap(find.text('Sample Uploader'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // The group's own page: its videos as a plain grid, with no menus of its own.
+      expect(find.byKey(const ValueKey('videos.sort')), findsNothing);
+      expect(find.text('Alpha Clip'), findsOneWidget);
+      expect(find.text('Gamma Clip'), findsOneWidget);
+      expect(find.text('Beta Clip'), findsNothing);
+    });
+
     testWidgets('Tags shows follows, saved topics and searches', (tester) async {
       store.toggleFollow(VideoPerson(kind: VideoPersonKind.pornstar, slug: 'sample-person', name: 'Sample Person'));
       store.toggleTopic(const VideoTopic(kind: VideoTopicKind.tag, name: 'sampletag'));

@@ -24,11 +24,20 @@ actor BooruFixtureSource: BooruProviding {
     static func post(_ id: Int64, server: BooruServer, tags: [String] = ["scenery", "mountain"]) -> BooruPost {
         .init(serverID: server.id, postID: id, previewURL: URL(string: "https://fixture.invalid/preview.png"),
               sampleURL: URL(string: "https://fixture.invalid/sample.png"), fileURL: URL(string: "https://fixture.invalid/original.png"),
-              width: 1600, height: 1200, tags: tags, artists: ["sample_artist"], rating: "g", score: 42,
+              width: 1600, height: 1200, tags: tags, artists: [artist(id)], rating: "g", score: 42,
               fileExtension: id == 104 ? "gif" : id == 105 ? "mp4" : "png", poolIDs: [77])
+    }
+    /// Each fixture image by an artist of its own, so Explore lists them as cards; with
+    /// `--booru-author-run-test` most of the first page is one artist's, which Explore puts in one strip.
+    static func artist(_ id: Int64) -> String {
+        if ProcessInfo.processInfo.arguments.contains("--booru-author-run-test"), (201...205).contains(id) { return "serial_artist" }
+        return "sample_artist_\(id % 7)"
     }
     func posts(server: BooruServer, query: String, page: Int) async throws -> BooruBatch {
         try await Task.sleep(for: .milliseconds(100))
+        if ProcessInfo.processInfo.arguments.contains("--booru-author-run-test"), query.isEmpty {
+            return .init(posts: page == 0 ? (200...209).map { Self.post(Int64($0), server: server) } : [], hasMore: false)
+        }
         if ProcessInfo.processInfo.arguments.contains("--booru-initial-error") && !failed { failed = true; throw URLError(.notConnectedToInternet) }
         if ProcessInfo.processInfo.arguments.contains("--booru-tag-limit-test") && query.contains("mountain") { throw BooruError.unavailable(422) }
         if query == "empty" { return .init(posts: [], hasMore: false) }

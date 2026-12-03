@@ -92,6 +92,12 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   late final GalleryFeedLoader _loader = GalleryFeedLoader(source: widget.source, images: widget.images);
   late final bool _browsesArtist = ArtistBrowsing.matches(widget.initialQuery);
   late final bool _browsesTag = !_browsesArtist && TagBrowsing.matches(widget.initialQuery);
+  /// An artist's feed, or a search for one artist, lists their works as cards, not as one run.
+  bool _groupsRuns(List<List<String>?> artists) {
+    if (_browsesArtist || _query.artist != null) return false;
+    return !AuthorRuns.searchesOneArtist(_query.text, artists);
+  }
+
   late GalleryQuery _query = GalleryQuery(
     language: _browsesArtist
         ? ArtistBrowsing.language
@@ -225,7 +231,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final kept = entries.indexWhere((index) => index >= appeared);
     if (kept < 0 || kept - GalleryFeedLoader.keptAbove < _loader.pageSize) return;
     final artists = [for (final index in entries) _loader.previews[_loader.items[index]]?.display?.artistNames];
-    final groups = !_browsesArtist;
+    final groups = _groupsRuns(artists);
     final lines = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: _columns) : const [], _columns);
     final cut = AuthorRuns.cut(lines, artists, columns: _columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove);
     if (cut == null || cut > kept) return;
@@ -426,12 +432,13 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
         for (final item in _loader.items)
           if (!hidden.contains(item.id)) item,
     ];
-    // A feed of one artist's works lists them all as cards.
+    // A feed of one artist's works, or a search for one artist, lists them all as cards.
     final artists = [for (final item in entries) _loader.previews[item]?.display?.artistNames];
+    final groups = _groupsRuns(artists);
     final linesByColumns = <int, List<AuthorRunLine>>{};
     List<AuthorRunLine> lines(int columns) => linesByColumns.putIfAbsent(
       columns,
-      () => AuthorRuns.lines(entries.length, _browsesArtist ? const [] : AuthorRuns.runs(artists, columns: columns), columns),
+      () => AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: columns) : const [], columns),
     );
     final lineIndicesByColumns = <int, Map<Key, int>>{};
     Map<Key, int> lineIndices(int columns) => lineIndicesByColumns.putIfAbsent(columns, () {
@@ -508,7 +515,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
                         artist: run.artist,
                         count: run.members.length,
                         style: style,
-                        openArtist: widget.search == null ? null : () => widget.search!(GalleryDetailMetadata.artistSearch(run.artist)),
+                        openArtist: widget.search == null || run.unknown ? null : () => widget.search!(GalleryDetailMetadata.artistSearch(run.artist)),
                         card: (member, strip) => _card(entries[run.members[member]], strip),
                       ),
                     );

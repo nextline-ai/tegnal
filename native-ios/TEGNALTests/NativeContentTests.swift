@@ -51,6 +51,27 @@ final class NativeContentTests: XCTestCase {
                                                           AuthorRuns.Run(artist: "B", members: [3, 4, 6])])
     }
 
+    func testWorksWithoutAnArtistRunTogether() {
+        // Loaded with no artist named: they run together; not loaded yet: never.
+        let artists: [[String]?] = [[], ["A"], [" "], nil, [], nil, []]
+        let runs = AuthorRuns.runs(artists: artists)
+        XCTAssertEqual(runs, [AuthorRuns.Run(artist: FolderArrangement.unknownArtistName, members: [0, 2, 4, 6], unknown: true)])
+        XCTAssertEqual(AuthorRuns.rows(count: 7, runs: runs, columns: 2).first, .run(runs[0]))
+    }
+
+    func testASearchForOneArtistNeverRuns() {
+        let artists: [[String]?] = [["Some Artist"], ["Some Artist", "Other"], nil, ["some_tag_artist"]]
+        XCTAssertTrue(AuthorRuns.searchesOneArtist("artist:some_artist", artists: []))
+        XCTAssertTrue(AuthorRuns.searchesOneArtist("artist:some_artist language:korean", artists: []))
+        XCTAssertTrue(AuthorRuns.searchesOneArtist("some artist", artists: artists))
+        XCTAssertTrue(AuthorRuns.searchesOneArtist("Some_Artist language:korean", artists: artists))
+        XCTAssertTrue(AuthorRuns.searchesOneArtist("some_tag_artist", artists: artists))
+        XCTAssertFalse(AuthorRuns.searchesOneArtist("", artists: artists))
+        XCTAssertFalse(AuthorRuns.searchesOneArtist("female:glasses", artists: artists))
+        XCTAssertFalse(AuthorRuns.searchesOneArtist("artist:a artist:b", artists: artists))
+        XCTAssertFalse(AuthorRuns.searchesOneArtist("summer", artists: artists))
+    }
+
     func testARunHoldsMoreWorksThanARowFourInThreeColumns() {
         let artists: [[String]?] = [["A"], ["B"], ["A"], ["A"], ["C"], ["D"], ["A"]]
         XCTAssertEqual([1, 2, 3].map { AuthorRuns.minimum(columns: $0) }, [3, 3, 4])

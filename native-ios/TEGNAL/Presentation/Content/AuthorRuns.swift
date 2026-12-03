@@ -14,6 +14,8 @@ enum AuthorRuns {
     struct Run: Equatable {
         let artist: String
         let members: [Int]
+        /// Works whose artist nobody named: their run has no artist page to open.
+        var unknown = false
     }
 
     /// A line of the feed: a row of cards, or one artist's run.
@@ -40,20 +42,26 @@ enum AuthorRuns {
         func shifted(by amount: Int) -> Row {
             switch self {
             case .works(let positions): .works(positions.map { $0 + amount })
-            case .run(let run): .run(Run(artist: run.artist, members: run.members.map { $0 + amount }))
+            case .run(let run): .run(Run(artist: run.artist, members: run.members.map { $0 + amount }, unknown: run.unknown))
             }
         }
     }
 
     /// Runs among works whose artists are known; nil is a work not loaded yet, which never
-    /// joins a run but counts as a work between two of one. A work by several artists can join
-    /// a run for any of them, and joins one run at most: the longer one wins, then the earlier.
+    /// joins a run but counts as a work between two of one. A loaded work that names no artist
+    /// runs with the others that name none. A work by several artists can join a run for any of
+    /// them, and joins one run at most: the longer one wins, then the earlier.
     static func runs(artists: [[String]?], columns: Int = 2) -> [Run] {
         let least = minimum(columns: columns)
         var positions: [String: [Int]] = [:]
         var names: [String: String] = [:]
+        let unknownKey = FolderArrangement.unknownArtistKey
         for (index, artists) in artists.enumerated() {
             var seen = Set<String>()
+            if let artists, !artists.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                positions[unknownKey, default: []].append(index)
+                continue
+            }
             for name in artists ?? [] {
                 let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 let key = trimmed.lowercased()
@@ -76,10 +84,30 @@ enum AuthorRuns {
         for candidate in candidates {
             for chain in chains(candidate.members.filter { !taken.contains($0) }, minimum: least) {
                 taken.formUnion(chain)
-                accepted.append(Run(artist: names[candidate.key] ?? candidate.key, members: chain))
+                let unknown = candidate.key == unknownKey
+                accepted.append(Run(artist: unknown ? FolderArrangement.unknownArtistName : names[candidate.key] ?? candidate.key, members: chain, unknown: unknown))
             }
         }
         return accepted.sorted { $0.members[0] < $1.members[0] }
+    }
+
+    /// A search for one artist lists that artist's works, which are never folded into a run of
+    /// theirs: an `artist:` term, or words that are the name of an artist of the first works found
+    /// ("Some Artist", "some_artist" and "artist:some_artist" all count).
+    static func searchesOneArtist(_ text: String, artists: [[String]?]) -> Bool {
+        let terms = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !terms.isEmpty else { return false }
+        if terms.filter({ $0.lowercased().hasPrefix("artist:") }).count == 1 { return true }
+        // Other namespaced terms (a language, a tag) narrow the search; the free words must name the artist.
+        let words = terms.filter { !$0.contains(":") }
+        guard !words.isEmpty else { return false }
+        let wanted = name(words.joined(separator: " "))
+        return artists.prefix(24).contains { $0?.contains { name($0) == wanted } ?? false }
+    }
+
+    private static func name(_ text: String) -> String {
+        text.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")).lowercased()
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// Ascending positions split where too many works lie between two, keeping long enough parts.
@@ -150,13 +178,28 @@ struct AuthorRunCard<Card: View>: View {
     @Environment(\.artworkCellStyle) private var style
     let artist: String
     let count: Int
-    let openArtist: () -> Void
+    /// Nil for a run of works without an artist: there is no page of theirs to open.
+    let openArtist: (() -> Void)?
     /// A folder's groups use the same card for a story or a series, with their own icon and words.
     var icon = "person.crop.rectangle.stack"
     var caption: String? = nil
     var hint: String? = nil
     var showsArtists = false
     @ViewBuilder let cards: () -> Card
+
+    private var heading: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(artist).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                Text(caption ?? L10n.text("%@ works in a row", String(count))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if openArtist != nil {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }.contentShape(Rectangle())
+    }
 
     var body: some View {
         // Strip cards are the grid's cards, sized and lettered alike; the header names the
@@ -166,21 +209,16 @@ struct AuthorRunCard<Card: View>: View {
         strip.width = style.stripWidth
         strip.listsTags = false
         return VStack(alignment: .leading, spacing: 10) {
-            Button(action: openArtist) {
-                HStack(spacing: 10) {
-                    Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(.tint)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(artist).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                        Text(caption ?? L10n.text("%@ works in a row", String(count))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                }.contentShape(Rectangle())
+            Group {
+                if let openArtist {
+                    Button(action: openArtist) { heading }.buttonStyle(.plain)
+                        .accessibilityHint(hint ?? L10n.text("Shows all works by this artist"))
+                } else {
+                    heading
+                }
             }
-            .buttonStyle(.plain)
             .padding(.horizontal, 12)
             .accessibilityElement(children: .combine)
-            .accessibilityHint(hint ?? L10n.text("Shows all works by this artist"))
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: style.spacing) { cards() }
                     .padding(.horizontal, 12)

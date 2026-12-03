@@ -33,6 +33,7 @@ import 'booru_post_view.dart';
 import 'booru_settings_views.dart';
 import 'booru_favorites_view.dart';
 import '../../core/support/app_platform.dart';
+import '../content/author_runs.dart';
 
 /// `BooruFeedView`: the selected servers' posts merged into one grid, with tag search,
 /// suggestions from every server, a sort menu and each server's failure on its own card.
@@ -443,8 +444,16 @@ class _BooruFeedViewState extends State<BooruFeedView> {
 
   List<String> get _savedSearches => [for (final server in _servers) ..._booru.store.savedTags(server.id, kind: 'search')];
 
-  Future<void> _open(BooruPost post) async {
+  final _gridColumns = GridColumnsMemo();
+
+  /// The viewer steps through the images in the order the list shows them, a strip's images together.
+  List<BooruPost> get _viewerPosts {
     final posts = _loader.visiblePosts;
+    return _groupsArtists(posts, widget.pool) ? BooruPostGridSliver.displayOrder(posts, _gridColumns.value) : posts;
+  }
+
+  Future<void> _open(BooruPost post) async {
+    final posts = _viewerPosts;
     String? viewed;
     widget.challenge?.select(post);
     await BooruPostView.open(
@@ -461,7 +470,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
           await _load(reset: false);
           if (_loader.visiblePosts.length > count || !_loader.hasMore) break;
         }
-        return BooruViewerBatch(posts: _loader.visiblePosts, hasMore: _loader.hasMore, failure: _loader.error);
+        return BooruViewerBatch(posts: _viewerPosts, hasMore: _loader.hasMore, failure: _loader.error);
       },
       willClose: (post) => viewed = post.id,
     );
@@ -570,6 +579,13 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     );
   }
 
+  /// As the comics feed does, one artist's images close together become one strip, except in a
+  /// pool, a challenge, or a search for one artist, whose images are all theirs.
+  bool _groupsArtists(List<BooruPost> posts, BooruPool? pool) {
+    if (pool != null || widget.challenge != null) return false;
+    return !AuthorRuns.searchesOneArtist(_query, [for (final post in posts.take(24)) post.artists]);
+  }
+
   /// The grid and its footer, under the filters.
   List<Widget> _feedSlivers(BuildContext context, List<BooruPost> posts, BooruPool? pool) => [
     SliverToBoxAdapter(child: SizedBox(height: pool == null ? 8 : 0)),
@@ -586,6 +602,13 @@ class _BooruFeedViewState extends State<BooruFeedView> {
         hold: _hold,
         holdSaves: true,
         fileIntoFolder: (context, post) => showBooruFolderPicker(context, booru: _booru, post: post, discovery: _discovery),
+        columnsMemo: _gridColumns,
+        openArtist: _groupsArtists(posts, pool)
+            ? (artist) {
+                _search.text = artist;
+                _submit(artist);
+              }
+            : null,
       ),
     ),
     SliverPadding(

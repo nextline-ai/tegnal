@@ -3611,6 +3611,12 @@
 "folder.group.openHint" = "Shows every work in this group";
 "folder.group.more" = "More";
 "folder.group.moreCount" = "%@ more";
+"folder.group.unknownArtist" = "Unknown Artist";
+"folder.sort.uploader" = "Uploader";
+"folder.group.uploader" = "By Uploader";
+"folder.sort.score" = "Highest Score";
+"folder.sort.longest" = "Longest First";
+"%@ images" = "%@ images";
 "network.cooldown.title" = "%@ paused picture downloads";
 "network.cooldown.detail" = "Pictures load again on their own in %@ s. Scrolling slower helps.";
 "network.cooldown.retry" = "Try Again";
