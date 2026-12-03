@@ -397,12 +397,13 @@ class GalleryCardLayout extends StatelessWidget {
   int? get _pageCount => pages != null && pages! > 0 ? pages : null;
   String get _pageText => _pageCount == null ? '' : L10n.text('%@ pages', ['$_pageCount']);
 
+  /// The cover badges' lettering, drawn with `TextScaler.noScaling`: bold, sized for the cell
+  /// and the reader's text size. The downloaded check on saved works matches it.
+  static TextStyle badgeTextStyle(BuildContext context, ArtworkCellStyle style, {required Color color}) =>
+      TegnalType.style(style.fontSize(MediaQuery.textScalerOf(context).scale(11)), weight: FontWeight.w700, color: color);
+
   Widget _badge(BuildContext context, String text, {Color? background, Color? foreground, bool material = false, int? pages}) {
-    final textStyle = TegnalType.style(
-      style.fontSize(MediaQuery.textScalerOf(context).scale(11)),
-      weight: FontWeight.w700,
-      color: foreground ?? TegnalColors.label.resolveFrom(context),
-    );
+    final textStyle = badgeTextStyle(context, style, color: foreground ?? TegnalColors.label.resolveFrom(context));
     Widget words(String value) => Text(value, maxLines: 1, overflow: TextOverflow.clip, softWrap: false, style: textStyle, textScaler: TextScaler.noScaling);
     // The page count and the language share one badge, split by a thin line.
     final label = pages == null

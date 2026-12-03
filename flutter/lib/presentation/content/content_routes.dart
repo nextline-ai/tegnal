@@ -11,7 +11,6 @@ import '../browser/in_app_manga_browser_view.dart';
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import 'content_bookmark.dart';
-import '../design/app_sheet.dart';
 import '../settings/downloads_view.dart';
 import 'explore_view.dart';
 import 'gallery_detail_view.dart';
@@ -114,16 +113,9 @@ class ContentRoutes {
     bookmark: (gallery) async => toggleBookmark(context, gallery.id, gallery),
     saveQueued: (sheetContext, item) => toggleBookmark(sheetContext, item.id, null, site: item.site, known: item),
     search: (text) => search(context, text),
-    download: downloads == null
-        ? null
-        : (readerContext, gallery) {
-            downloads!.store.enqueue(gallery);
-            _showDownloads(readerContext);
-          },
+    // The download runs in the quick menu's icon, without opening the Downloads page.
+    download: downloads == null ? null : (_, gallery) => downloads!.store.enqueue(gallery),
   );
-
-  void _showDownloads(BuildContext context) =>
-      showAppSheet<void>(context, builder: (context, controller) => DownloadsView(downloads: downloads!, inSheet: true));
 
   /// [site] is the website the work is listed from, when it is not the checked one.
   void toggleBookmark(
