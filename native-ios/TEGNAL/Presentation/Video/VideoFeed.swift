@@ -2,13 +2,26 @@ import AVFoundation
 import SwiftUI
 
 private struct VideoSourceKey: EnvironmentKey {
-    static let defaultValue: any VideoProviding = VideoSources.current
+    static let defaultValue: (any VideoProviding)? = nil
 }
 extension EnvironmentValues {
-    /// The website video mode reads from; a fixture in UI tests.
+    /// The website video mode reads from: the chosen website's reader, looked up each time it is asked for,
+    /// so a list never reads with the reader of the website chosen before (a fixture in UI tests).
     var videoSource: any VideoProviding {
-        get { self[VideoSourceKey.self] }
+        get {
+            self[VideoSourceKey.self] ?? VideoSources.currentReader
+        }
         set { self[VideoSourceKey.self] = newValue }
+    }
+}
+
+extension VideoSources {
+    /// The chosen website's reader as the screens use it (a fixture in UI tests).
+    nonisolated static var currentReader: any VideoProviding {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--video-ui-test") { return MainActor.assumeIsolated { VideoUITestSupport.source } }
+        #endif
+        return current
     }
 }
 
@@ -512,7 +525,8 @@ struct VideoFeedView: View {
                 ContentPreferences.defaults.set(request.period.rawValue, forKey: "video.explore.period")
             }
             // Returning to the tab keeps the list and its place.
-            if loader.request == request, loader.phase == .loaded { return }
+            // A list already read, or being read (another website chosen starts it at once), is not asked for twice.
+            if loader.request == request, loader.phase == .loaded || loader.phase == .loading { return }
             await loader.load(request, source: source, startPage: startPage)
         }
         .task {
@@ -529,7 +543,7 @@ struct VideoFeedView: View {
         }
         .videoMiniClearance()
         // Another website chosen: its own list, from the top.
-        .onChange(of: VideoStore.shared.selectedSite?.id) { _, _ in jumped = nil; Task { await loader.load(request, source: source) } }
+        .onChange(of: VideoStore.shared.selectedSite?.id) { _, _ in switchedSite() }
         .modifier(VideoFeedTitle(title: title))
         .accessibilityIdentifier(isRoot ? "video.explore" : "video.feedScreen")
     }
@@ -675,12 +689,28 @@ struct VideoFeedView: View {
     }
 
     /// A sort, period or filter the chosen website does not offer becomes one it does (the first offered).
+    /// Another website chosen: its own list, from the top, with only the sorts and filters it offers.
+    /// The reader is the chosen website's, asked for now rather than taken from the screen's last drawing.
+    private func switchedSite() {
+        jumped = nil
+        var settled = request
+        settle(&settled)
+        if settled != request { request = settled }
+        let request = settled, source = VideoSources.currentReader
+        Task { await loader.load(request, source: source) }
+    }
+
     private func settleFilters() {
         var settled = request
+        settle(&settled)
+        if settled != request { request = settled }
+    }
+
+    private func settle(_ settled: inout VideoFeedRequest) {
         if !sorts.isEmpty, !sorts.contains(settled.sort) { settled.sort = sorts[0] }
+        let usesPeriod = capabilities.periodSorts.contains(settled.sort) && (query != nil || !capabilities.filtersOnlySearch || settled.sort != .featured)
         if usesPeriod, !capabilities.periods.contains(settled.period) { settled.period = capabilities.periods.last ?? .all }
         if !capabilities.productions { settled.production = .any }
-        if settled != request { request = settled }
     }
 }
 
