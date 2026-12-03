@@ -1,4 +1,5 @@
 import '../../core/chat/chat_capabilities.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -52,7 +53,8 @@ class _ChatAreaState extends State<ChatArea> {
   // §11.2: every chat request says whether video mode can be used now.
   late final ChatStore chat = (widget.chat ?? ChatStore.shared)
     ..supports = (() => ChatVideoSupport.supports(widget.booru))
-    ..censor = ((input) => ChatCensorTool.apply(input));
+    ..censor = ((tool, input) => ChatCensorTool.apply(tool, input))
+    ..censorState = (() => ChatCensorTool.state());
   ChatAreaTab _tab = ChatAreaTab.characters;
   final _opened = <ChatAreaTab>{ChatAreaTab.characters};
   final _navigators = {for (final tab in ChatAreaTab.values) tab: GlobalKey<NavigatorState>()};

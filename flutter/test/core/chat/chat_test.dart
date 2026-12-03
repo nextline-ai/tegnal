@@ -1246,6 +1246,54 @@ void main() {
       expect(ChatVideos.parse({'caption': 'c'}), isNull);
       expect(ChatCapability.known, contains('videos'), reason: 'A bot with videos does not ask for an update');
       expect(ChatCapability.known, contains('censor'), reason: 'A bot with the censor tool does not ask for an update either');
+      expect(ChatCapability.known, contains('censor_preset'), reason: 'Nor one with the preset censor tool');
+      expect(ChatCapability.known, isNot(contains('censorPreset')));
+      expect(ChatCapability.named('censor_preset')?.changesCensor, isTrue);
+      expect(ChatCapability.named('choices')?.changesCensor, isFalse);
+    });
+
+    test('the censor state line goes only to bots with a censor tool, and both tools change the censor once', () async {
+      final history = [ChatMessage(role: ChatRole.user, text: 'hi')];
+      expect(ChatWireRequest.make(bot: 'b', locale: 'ko', history: history)!.toJson().containsKey('censorState'), isFalse);
+      expect(ChatWireRequest.make(bot: 'b', locale: 'ko', censorState: 'x' * 400, history: history)!.toJson()['censorState'], 'x' * 300);
+
+      final (store, transport, _, _) = makeStore();
+      transport.respond = (_) => (
+        200,
+        '{"access":"code","tier":"","credits":{"weekly":100,"weeklyLeft":12,"bonus":0},"notice":"",'
+            '"bots":[{"id":"guard","name":"Guard","capabilities":["censor_preset"]},{"id":"croquis-coach","name":"Coach","capabilities":["exercise"]}]}',
+      );
+      await store.refreshBots();
+      final sent = <Object?>[];
+      transport.sse = (request) {
+        sent.add(_body(request)['censorState']);
+        return (
+          200,
+          [
+            'event: tool\ndata: {"name":"censor_preset","input":{"preset":"strong","effect":"same","strength":"same","words":"same"}}\n\n',
+            'event: tool\ndata: {"name":"censor","input":{"censor":"on"}}\n\n',
+            'event: done\ndata: {}\n\n',
+          ],
+        );
+      };
+      final calls = <String>[];
+      store.censor = (tool, input) {
+        calls.add(tool);
+        return tool == 'censor_preset' ? (result: 'Image censor on, preset strong.', record: ChatCensorRecord(before: null, needsModels: false)) : null;
+      };
+      store.censorState = () => 'Image censor off, preset standard.';
+      final guard = store.newThread('guard');
+      store.send('cover more', thread: guard);
+      await store.idle();
+      final coach = store.newThread('croquis-coach');
+      store.send('hi', thread: coach);
+      await store.idle();
+      expect(sent, ['Image censor off, preset standard.', null], reason: 'Only the bot with a censor tool is told');
+      expect(calls, ['censor_preset', 'censor', 'censor_preset', 'censor'], reason: 'Each answer\'s censor tools run once, by name');
+      final tools = store.messages(guard).last.tools;
+      expect(tools[0].result, 'Image censor on, preset strong.');
+      expect(tools[0].censor, isNotNull);
+      expect(tools[1].result, startsWith('Not changed'));
     });
 
     test('videos are offered only while video mode is usable, read at each send', () async {
