@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../../core/content/comic_text_models.dart';
 import '../../core/content/content_errors.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/support/l10n.dart';
@@ -304,6 +305,13 @@ class ReaderTranslationSession extends ChangeNotifier {
     final index = job.index;
     bool current() => generation == _generation && _on;
     if (!current()) return [];
+    // AI translation of a Japanese work reads it with the comic text models only (the reader asks to download them first).
+    if (_ai && ComicTextPreferences.neededForAI(language, target) && ComicTextModelStore.shared?.installed == null) {
+      throw TranslationError(
+        L10n.text('AI translation of Japanese works needs the comic text models. Download them in Translation settings.'),
+        code: 'comicTextMissing',
+      );
+    }
     final input = area == null ? bytes : await ImageTranslation.crop(bytes, area);
     if (!current()) return [];
     final quick = await ImageTranslation.translate(input, target, language: language, improved: true, rtl: rtl, keepEffects: _keepsEffects);

@@ -10,6 +10,8 @@ import os
 /// (detector, recognizer encoder, recognizer decoder) and the recognizer's vocabulary.
 struct ComicTextModelListing: Codable, Hashable, Identifiable, Sendable {
     static let packages = ["detector", "ocr-encoder", "ocr-decoder"]
+    /// Version 2 brought the comic-text-detector; this app reads no older set.
+    static let minimumVersion = 2
 
     let id: String
     let version: Int
@@ -23,7 +25,7 @@ struct ComicTextModelListing: Codable, Hashable, Identifiable, Sendable {
 
     var size: Int { files.reduce(0) { $0 + $1.size } }
     var valid: Bool {
-        !id.isEmpty && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } && version > 0
+        !id.isEmpty && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } && version >= Self.minimumVersion
             && files.allSatisfy(\.valid) && Set(files.map(\.name)).count == files.count
             && files.contains { $0.name == "vocab.txt" }
             && Self.packages.allSatisfy { package in files.contains { $0.name.hasPrefix(package + ".mlpackage/") } }
@@ -59,7 +61,7 @@ enum ComicTextError: LocalizedError, Equatable {
         case .offline: L10n.text("The model server could not be reached. Check your connection and try again.")
         case .unsigned: L10n.text("The list of models could not be confirmed as TEGNAL’s, so it is not shown. Try again later.")
         case .damaged: L10n.text("The downloaded model did not match the official copy, so it was not installed.")
-        case .modelMissing: L10n.text("Download the comic text models in Translation settings first.")
+        case .modelMissing: L10n.text("AI translation of Japanese works needs the comic text models. Download them in Translation settings.")
         case .unreadableImage: L10n.text("This image could not be read for translation.")
         case .modelFailed: L10n.text("The comic text models could not read this image.")
         }
@@ -92,6 +94,7 @@ enum ComicTextModelFiles {
     private static func readInstalled() -> ComicTextModelListing? {
         guard let data = try? Data(contentsOf: current.appending(path: "installed.json")),
               let listing = try? JSONDecoder().decode(ComicTextModelListing.self, from: data),
+              listing.version >= ComicTextModelListing.minimumVersion,
               ComicTextModelListing.packages.allSatisfy({ FileManager.default.fileExists(atPath: compiled($0, of: listing).path) }),
               FileManager.default.fileExists(atPath: current.appending(path: "vocab.txt").path) else { return nil }
         return listing
