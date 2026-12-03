@@ -150,7 +150,8 @@ class _BooruFavoritesViewState extends State<BooruFavoritesView> {
   bool get _showsServerNames => _booru.store.selectedServerIDs.length > 1;
 
   void _openMenu(BuildContext cardContext, BooruFolder folder) {
-    final uncategorized = folder.isUncategorized;
+    // Downloads keeps its name and stays global; it is deleted only once empty, as comics' is.
+    final uncategorized = folder.isUncategorized || folder.isDownloads;
     showContextMenu(
       cardContext,
       anchor: anchorOf(cardContext),
@@ -195,21 +196,29 @@ class _BooruFavoritesViewState extends State<BooruFavoritesView> {
           ),
         ),
         if (!uncategorized) ContextMenuAction(title: L10n.text('Rename Folder'), icon: CupertinoIcons.pencil, onSelected: () => _rename(folder)),
-        // Uncategorized can be a smart folder like any other.
-        ContextMenuAction(
-          title: L10n.text('Smart Folder'),
-          icon: CupertinoIcons.sparkles,
-          onSelected: () => showAppSheet<void>(
-            context,
-            // An image folder sees its own server's folders and the global ones.
-            builder: (context, controller) => FolderRuleEditor.existing(
-              library: BooruServerFolders(_booru.store, folder.serverID),
-              booru: true,
-              folder: folder.id,
-              scrollController: controller,
+        // Uncategorized can be a smart folder like any other; Downloads holds only downloads.
+        if (!folder.isDownloads)
+          ContextMenuAction(
+            title: L10n.text('Smart Folder'),
+            icon: CupertinoIcons.sparkles,
+            onSelected: () => showAppSheet<void>(
+              context,
+              // An image folder sees its own server's folders and the global ones.
+              builder: (context, controller) => FolderRuleEditor.existing(
+                library: BooruServerFolders(_booru.store, folder.serverID),
+                booru: true,
+                folder: folder.id,
+                scrollController: controller,
+              ),
             ),
           ),
-        ),
+        if (folder.isDownloads)
+          ContextMenuAction(
+            title: L10n.text('Delete Folder'),
+            icon: CupertinoIcons.trash,
+            destructive: true,
+            onSelected: () => _perform(() => _booru.store.deleteFolder(folder.id)),
+          ),
         // Each server keeps its own Uncategorized.
         if (!uncategorized) ...[
           ContextMenuAction(
@@ -288,6 +297,7 @@ class _BooruFavoritesViewState extends State<BooruFavoritesView> {
                 focusNode: _searchFocus,
                 prompt: L10n.text('Search Favorites'),
                 onSubmitted: _submitSearch,
+                onRefresh: _booru.refreshSaved,
                 slivers: [
                   if (noSelection)
                     const SliverToBoxAdapter(
@@ -566,6 +576,8 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
     final chosen = _posts.where((post) => _selection.contains(post.id)).toList();
     final accounts = BooruAccountSync.shared;
     final synced = !widget.recents && (accounts?.syncsAny(chosen) ?? false);
+    // Deleting from Downloads deletes the downloaded files as well.
+    final inDownloads = !widget.recents && chosen.any((post) => DownloadedPosts.contains(post.id) && _booru.store.isOnlyInDownloads(post));
     // The dialog answers whether to keep the images on the website; null cancels.
     final keepOnServer = await showCupertinoDialog<bool>(
       context: context,
@@ -576,6 +588,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
               ? L10n.text('They leave Recently Opened Images. Favorites stay saved.')
               : [
                   L10n.text('%@ images will be deleted.', ['${_selection.length}']),
+                  if (inDownloads) L10n.text('Images in Downloads are deleted with their downloaded files.'),
                   if (synced) L10n.text('Some of them are favorites on a website synced with your folders.'),
                 ].join('\n'),
         ),
@@ -665,6 +678,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
               text: _search,
               focusNode: _searchFocus,
               prompt: L10n.text(widget.recents ? 'Search tags' : 'Search Favorites'),
+              onRefresh: widget.recents ? null : _booru.refreshSaved,
               slivers: [
                 if (posts.isEmpty)
                   SliverToBoxAdapter(

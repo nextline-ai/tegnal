@@ -610,6 +610,36 @@ class VideoBadge extends StatelessWidget {
   }
 }
 
+/// A video kept on this device: a black check on white at the picture's top left, shaped and spaced like
+/// the length badge at the bottom (same type size, padding and inset from the corner), so it follows the
+/// picture's rounded corner, as comics' downloaded mark follows the page badge.
+class VideoDownloadedBadge extends StatelessWidget {
+  const VideoDownloadedBadge({super.key, this.scale = 1});
+  final double scale;
+
+  @override
+  Widget build(BuildContext context) {
+    const black = Color(0xFF000000);
+    final style = TegnalType.style(11 * scale, weight: FontWeight.w700, color: black);
+    return ExcludeSemantics(
+      child: DecoratedBox(
+        decoration: const ShapeDecoration(color: Color(0xFFFFFFFF), shape: StadiumBorder()),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 6 * scale < 4 ? 4 : 6 * scale, vertical: 2 * scale < 2 ? 2 : 2 * scale),
+          // As tall as a line of the length badge's lettering, so both capsules are the same height.
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Opacity(opacity: 0, child: Text('0', maxLines: 1, style: style, textScaler: TextScaler.noScaling)),
+              Icon(CupertinoIcons.checkmark_alt, size: 11 * scale, color: black),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// How far a video was watched, along the bottom edge of its picture.
 class VideoWatchedBar extends StatelessWidget {
   const VideoWatchedBar({super.key, required this.watch});

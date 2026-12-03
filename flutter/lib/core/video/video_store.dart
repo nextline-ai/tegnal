@@ -30,6 +30,10 @@ class VideoFolder {
 
   /// Saved videos filed nowhere: shown as a folder, as the other libraries show theirs.
   static const unfiledID = '';
+
+  /// Downloaded videos saved nowhere else: shown as a folder while it holds any, as comics keeps its
+  /// Downloads folder. It has no row of its own; a video is in it by this folder id.
+  static const downloadsID = 'downloads';
   final String id;
   String name;
   int position;
@@ -39,6 +43,7 @@ class VideoFolder {
   String site;
   bool get isGlobal => site.isEmpty;
   bool get isUnfiled => id == unfiledID;
+  bool get isDownloads => id == downloadsID;
   VideoFolder recolored(int color) => VideoFolder(id: id, name: name, position: position, color: color, site: site);
 }
 
@@ -150,8 +155,19 @@ class VideoStore extends ChangeNotifier {
 
   /// The color of the folder for videos filed nowhere; it has no row of its own.
   int unfiledColor = FolderPalette.blue;
+  /// Saved videos, leaving out the ones kept only in Downloads: those are not bookmarked.
   Set<String> _savedIDs = {};
+
+  /// Everything in the saved table, Downloads included.
+  Set<String> _keptIDs = {};
   Map<String, VideoWatch> _watchByID = {};
+
+  /// Whether a video is whole on this device. Set where the downloads are known; tests set their own.
+  bool Function(VideoItem item) isDownloaded = _never;
+  static bool _never(VideoItem item) => false;
+
+  /// Deletes a video's download, when the video is deleted from Downloads.
+  void Function(VideoItem item)? deleteDownload;
 
   /// A video's picture is kept while the library shows it, and let go when it no longer does.
   void Function(VideoItem item)? keepPicture;
@@ -272,7 +288,8 @@ class VideoStore extends ChangeNotifier {
   }
 
   void _index() {
-    _savedIDs = {for (final entry in allSaved) entry.id};
+    _savedIDs = {for (final entry in allSaved) if (entry.folderID != VideoFolder.downloadsID) entry.id};
+    _keptIDs = {for (final entry in allSaved) entry.id};
     _watchByID = {};
     for (final watch in allHistory) {
       _watchByID.putIfAbsent(watch.id, () => watch);
@@ -367,7 +384,14 @@ class VideoStore extends ChangeNotifier {
 
   // MARK: Saved
 
+  /// Saved in a folder; a video kept only in Downloads is not.
   bool isSaved(VideoItem item) => _savedIDs.contains(item.id);
+
+  /// Kept only for its download, in Downloads and nowhere else.
+  bool isOnlyInDownloads(VideoItem item) => _keptIDs.contains(item.id) && !_savedIDs.contains(item.id);
+
+  /// Saved in a folder or kept in Downloads.
+  bool isKept(VideoItem item) => _keptIDs.contains(item.id);
   String? folderID(VideoItem item) => allSaved.where((entry) => entry.id == item.id).firstOrNull?.folderID;
   List<VideoSaved> savedIn(String? folderID) => folderID == null ? saved : saved.where((entry) => entry.folderID == folderID).toList();
 
@@ -420,11 +444,45 @@ class VideoStore extends ChangeNotifier {
     _write((db) => db.execute('UPDATE video_saved SET payload = ? WHERE id = ?', [payload(item.toJson()), item.id]));
   }
 
+  /// Takes a video out of Saved. A downloaded one moves to Downloads instead, keeping what is known of
+  /// it; one deleted from Downloads leaves the library and its download is deleted with it.
   void unsave(VideoItem item) {
+    final onlyInDownloads = isOnlyInDownloads(item);
+    if (!onlyInDownloads && isKept(item) && isDownloaded(item)) return move(item, VideoFolder.downloadsID);
+    _forgetSaved(item);
+    if (onlyInDownloads) deleteDownload?.call(item);
+  }
+
+  void _forgetSaved(VideoItem item) {
     allSaved.removeWhere((entry) => entry.id == item.id);
     _index();
     _write((db) => db.execute('DELETE FROM video_saved WHERE id = ?', [item.id]));
     _releasePicture(item);
+  }
+
+  // MARK: Downloads folder
+
+  /// A finished download saved nowhere is kept in Downloads. True when it was added.
+  bool keepDownloaded(VideoItem item) {
+    if (isKept(item)) return false;
+    save(item, folderID: VideoFolder.downloadsID, readsPage: false);
+    return true;
+  }
+
+  /// A download deleted elsewhere takes its video out of Downloads, and so out of the library; a video
+  /// saved in another folder stays there.
+  void leaveDownloads(VideoItem item) {
+    if (isOnlyInDownloads(item)) _forgetSaved(item);
+  }
+
+  /// Downloads finished before the folder existed are brought in, once.
+  void adoptDownloads(Iterable<VideoItem> items) {
+    const key = 'video.downloadsFolderAdopted';
+    if (ContentPreferences.defaults.boolean(key) ?? false) return;
+    for (final item in items) {
+      keepDownloaded(item);
+    }
+    ContentPreferences.defaults.set(key, true);
   }
 
   /// Saves it, or takes it out of the library; true when it is saved afterwards.
@@ -441,7 +499,7 @@ class VideoStore extends ChangeNotifier {
     final index = allSaved.indexWhere((entry) => entry.id == item.id);
     if (index < 0) return save(item, folderID: folderID);
     allSaved[index].folderID = folderID;
-    notifyListeners();
+    _index();
     _write((db) => db.execute('UPDATE video_saved SET folder_id = ? WHERE id = ?', [folderID, item.id]));
   }
 
@@ -468,9 +526,12 @@ class VideoStore extends ChangeNotifier {
     return folder;
   }
 
-  /// The folders Saved shows: the one for videos filed nowhere, then the person's own in their order.
-  List<VideoFolder> shownFolders(String unfiledName) => [
+  /// The folders Saved shows: the one for videos filed nowhere, Downloads while it holds anything
+  /// ([downloads]: what it holds besides the videos kept there), then the person's own in their order.
+  List<VideoFolder> shownFolders(String unfiledName, {String? downloadsName, int downloads = 0}) => [
     VideoFolder(id: VideoFolder.unfiledID, name: unfiledName, position: -1, color: unfiledColor),
+    if (downloadsName != null && (downloads > 0 || savedIn(VideoFolder.downloadsID).isNotEmpty))
+      VideoFolder(id: VideoFolder.downloadsID, name: downloadsName, position: -1, color: FolderPalette.gray),
     ...folders,
   ];
 
@@ -836,7 +897,7 @@ class VideoStore extends ChangeNotifier {
   }
 
   /// Whether the library shows the video anywhere: saved, watched or waiting.
-  bool holds(VideoItem item) => _savedIDs.contains(item.id) || _watchByID.containsKey(item.id) || isQueued(item);
+  bool holds(VideoItem item) => _keptIDs.contains(item.id) || _watchByID.containsKey(item.id) || isQueued(item);
 
   /// A kept picture is let go once nothing in the library shows the video any more.
   void _releasePicture(VideoItem item) {
@@ -985,7 +1046,8 @@ class VideoStore extends ChangeNotifier {
       }
     }
     // A video filed in a folder the backup did not carry is filed nowhere.
-    db.execute("UPDATE video_saved SET folder_id = '' WHERE folder_id != '' AND folder_id NOT IN (SELECT id FROM video_folders)");
+    // Downloads has no row of its own and is kept.
+    db.execute("UPDATE video_saved SET folder_id = '' WHERE folder_id NOT IN ('', ?) AND folder_id NOT IN (SELECT id FROM video_folders)", [VideoFolder.downloadsID]);
   }
 
   /// Backup JSON (`BooruBackup.video`): `{table: [{column: SyncValue}]}`.

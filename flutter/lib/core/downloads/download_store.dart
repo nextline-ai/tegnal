@@ -389,6 +389,8 @@ class DownloadStore extends ChangeNotifier {
   static set shared(DownloadStore? store) {
     _shared = store;
     DownloadedWorks.contains = store == null ? ((_) => false) : store.isDownloaded;
+    DownloadedPosts.contains = store == null ? ((_) => false) : (id) => store.downloadedPosts.containsKey(id);
+    DownloadedPosts.file = store == null ? ((_) => null) : (address) => store._downloadedFiles['$address'];
   }
 
   static DownloadStore? _shared;
@@ -419,6 +421,14 @@ class DownloadStore extends ChangeNotifier {
     return item == null ? null : item.files.length / math.max(1, item.total);
   }
 
+  /// Whether a comics work's unfinished download stopped (paused or failed) rather than running.
+  bool isComicStalled(int galleryID) => items.any(
+    (item) =>
+        item.mode == WorkDownloadMode.manga &&
+        item.gallery?.id == galleryID &&
+        (item.status == WorkDownloadStatus.paused || item.status == WorkDownloadStatus.failed),
+  );
+
   /// Starts a paused or failed comics download again; one already running is left going.
   void resumeComic(int galleryID) {
     for (final item in [...items]) {
@@ -433,9 +443,73 @@ class DownloadStore extends ChangeNotifier {
     return item == null ? null : DownloadFirstContent(item: item, folder: folder(item), fallback: fallback);
   }
 
+  /// An image download finished: Saved keeps it in Downloads when it is saved nowhere else.
+  void Function(BooruPost post)? postDownloaded;
+
+  /// An image download was deleted: its image leaves Downloads.
+  void Function(BooruPost post)? postDeleted;
+
+  Map<String, WorkDownload>? _posts;
+  Map<String, String>? _postFiles;
+
+  /// Each image whose download is complete, by its id (server and number).
+  Map<String, WorkDownload> get downloadedPosts => _posts ??= {
+    for (final item in items.reversed)
+      if (item.mode == WorkDownloadMode.booru && item.status == WorkDownloadStatus.completed && item.files.isNotEmpty && item.post != null)
+        item.post!.id: item,
+  };
+
+  /// The downloaded file of each image address the viewer may ask for: the sample or the original.
+  Map<String, String> get _downloadedFiles => _postFiles ??= {
+    for (final item in downloadedPosts.values)
+      for (final address in [item.post!.fileURL, item.post!.isVideo ? null : item.post!.sampleURL].nonNulls) address: urls(item).first.path,
+  };
+
+  bool isPostDownloaded(BooruPost post) => downloadedPosts.containsKey(post.id);
+
+  /// A downloaded image's post as its download resolved it, and the file it is kept in.
+  (BooruPost, File)? downloadedMedia(BooruPost post) {
+    final item = downloadedPosts[post.id];
+    if (item == null) return null;
+    final file = urls(item).first;
+    return file.existsSync() ? (item.post ?? post, file) : null;
+  }
+
+  /// How much of an image's unfinished download is on the device, 0...1; null when none is under way.
+  double? postProgress(BooruPost post) {
+    final item = items
+        .where((item) => item.mode == WorkDownloadMode.booru && item.post?.id == post.id && item.status != WorkDownloadStatus.completed)
+        .firstOrNull;
+    return item == null ? null : transferProgress[item.id] ?? item.files.length / math.max(1, item.total);
+  }
+
+  /// Whether an image's unfinished download stopped (paused or failed) rather than running.
+  bool isPostStalled(BooruPost post) => items.any(
+    (item) =>
+        item.mode == WorkDownloadMode.booru &&
+        item.post?.id == post.id &&
+        (item.status == WorkDownloadStatus.paused || item.status == WorkDownloadStatus.failed),
+  );
+
+  /// Starts a paused or failed image download again; one already running is left going.
+  void resumePost(BooruPost post) {
+    for (final item in [...items]) {
+      if (item.mode == WorkDownloadMode.booru && item.post?.id == post.id) resume(item.id);
+    }
+  }
+
+  /// Deletes an image's downloads, as Delete Download does.
+  void removePost(String id) {
+    for (final item in [...items]) {
+      if (item.mode == WorkDownloadMode.booru && item.post?.id == id) remove(item.id);
+    }
+  }
+
   @override
   void notifyListeners() {
     _comics = null;
+    _posts = null;
+    _postFiles = null;
     super.notifyListeners();
   }
   final Map<String, double> transferProgress = {};
@@ -546,6 +620,8 @@ class DownloadStore extends ChangeNotifier {
       notifyListeners();
       final gallery = item.gallery;
       if (gallery != null && item.mode == WorkDownloadMode.manga && !isDownloaded(gallery.id)) comicDeleted?.call(gallery.id);
+      final post = item.post;
+      if (post != null && item.mode == WorkDownloadMode.booru && !isPostDownloaded(post)) postDeleted?.call(post);
       return;
     } on Object catch (error) {
       storageError = '$error';
@@ -830,6 +906,8 @@ class DownloadStore extends ChangeNotifier {
       }
       _update(item.id, run, (item) => item.status = WorkDownloadStatus.completed);
       if (gallery != null && isDownloaded(gallery.id)) comicDownloaded?.call(gallery);
+      final finished = _item(item.id)?.post;
+      if (item.mode == WorkDownloadMode.booru && finished != null && isPostDownloaded(finished)) postDownloaded?.call(finished);
     } on Object catch (error) {
       final current = _item(item.id);
       if (!run.cancelled && current != null) {

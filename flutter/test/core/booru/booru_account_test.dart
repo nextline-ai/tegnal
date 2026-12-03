@@ -12,6 +12,7 @@ import 'package:tegnal/core/booru/booru_models.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/content/content_transport.dart';
 import 'package:tegnal/core/content/site_favorites_sync.dart';
+import 'package:tegnal/core/storage/folder_rules.dart' show BooruStoreDownloads;
 import 'package:tegnal/core/support/preferences.dart';
 
 import '../content/content_test_support.dart';
@@ -449,5 +450,64 @@ void main() {
     await sync.signOut(gel);
     expect(accounts.identity(gel.id), isNull);
     expect(credentials.read(gel.id).isEmpty, isTrue, reason: 'Signing out forgets the saved key too');
+  });
+
+  // testASyncAskedForDuringOneRunsAfterItAndDownloadsAreNotFavorites
+  test('a sync asked for during one runs after it, and downloads are not favorites', () async {
+    final store = BooruStore.inMemory();
+    store.saveServer(dan);
+    final accounts = BooruAccounts(MemoryPreferences());
+    accounts.setIdentity(const BooruAccountIdentity(userID: 42, name: 'me'), dan.id);
+    final log = <String>[];
+    var favorites = '[{"post_id":1}]';
+    final client = BooruAccountClient(
+      fetcher: FixtureFetcher((request) async {
+        final path = request.url.path.replaceFirst('/booru/', '');
+        log.add('${request.method} $path ${request.url.query}');
+        return FixtureReply.text(200, switch (path) {
+          'favorites.json' when request.method == 'GET' => favorites,
+          // Slow enough that the app saves another image while the sync sends.
+          'favorites.json' => await Future<String>.delayed(const Duration(milliseconds: 400), () => '{}'),
+          'favorite_groups.json' => '[]',
+          'posts.json' => () {
+            final ids = (request.url.queryParameters['tags'] ?? '').replaceFirst('id:', '').split(',');
+            // Post 40 is never looked up: the library already describes it from Downloads.
+            return '[${ids.where((id) => id != '40').map((id) => '{"id":$id,"file_url":"https://cdn.example.com/$id.jpg"}').join(',')}]';
+          }(),
+          'profile' => '<html><head><meta name="csrf-token" content="tok"></head></html>',
+          _ => '{}',
+        });
+      }),
+      credentials: MemoryCredentialStore(),
+      session: BooruBrowserSession(),
+      pause: Duration.zero,
+    );
+    final sync = BooruAccountSync(store: store, accounts: accounts, client: client)..sendGap = Duration.zero;
+    await sync.setUp(dan);
+    await sync.answerSetup(SiteFavoritesSetupChoice.bringIn);
+    expect(store.favoriteFolders(dan.id).keys.toSet(), {1});
+
+    // Saved while a sync sends: the sync asked for then runs once that one ends.
+    log.clear();
+    store.saveFavorite(BooruDecoder.post({'id': 30, 'file_url': 'https://cdn.example.com/30.jpg'}, dan));
+    final running = sync.sync(dan, pull: false);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    store.saveFavorite(BooruDecoder.post({'id': 31, 'file_url': 'https://cdn.example.com/31.jpg'}, dan));
+    expect(await sync.sync(dan, pull: false), isNull, reason: 'It waits for the running sync');
+    await running;
+    expect(log, contains('POST favorites.json post_id=30'));
+    expect(log, contains('POST favorites.json post_id=31'), reason: 'The save made during the sync is not dropped');
+    favorites = '[{"post_id":1},{"post_id":30},{"post_id":31}]';
+
+    // An image kept only in Downloads is never sent; once the server has it, it is a favorite.
+    final kept = BooruDecoder.post({'id': 40, 'file_url': 'https://cdn.example.com/40.jpg'}, dan);
+    store.saveToDownloads(kept);
+    log.clear();
+    await sync.sync(dan, pull: false);
+    expect(log.where((entry) => entry.contains('post_id=40')), isEmpty);
+    favorites = '[{"post_id":1},{"post_id":30},{"post_id":31},{"post_id":40}]';
+    await sync.sync(dan);
+    expect(store.isFavorite(kept), isTrue);
+    expect(store.folderIDFor(kept), isNot(BooruFolder.downloadsID));
   });
 }

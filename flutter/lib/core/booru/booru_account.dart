@@ -976,10 +976,11 @@ class BooruCommentProvider implements WorkExtrasProviding {
 }
 
 extension BooruStoreAccounts on BooruStore {
-  /// Which folder each saved image of a server sits in.
+  /// Which folder each saved image of a server sits in. An image kept only for its download is not
+  /// a favorite, so it is left out.
   Map<int, String> favoriteFolders(String serverID) => database.read(
     (db) => {
-      for (final row in db.rows('SELECT post_id, folder_id FROM favorites WHERE server_id = ?', [serverID]))
+      for (final row in db.rows('SELECT post_id, folder_id FROM favorites WHERE server_id = ? AND folder_id != ?', [serverID, BooruFolder.downloadsID]))
         (row['post_id'] as num).toInt(): row['folder_id'] as String,
     },
   );
@@ -1006,6 +1007,8 @@ extension BooruStoreAccounts on BooruStore {
       for (final id in removals) {
         final data = db.value<Uint8List>('SELECT payload FROM favorites WHERE server_id = ? AND post_id = ?', [serverID, id]);
         if (data == null) continue;
+        // A downloaded image the server no longer keeps stays in Downloads.
+        if (BooruStoreDownloads.keepInDownloads(serverID, id, db)) continue;
         TasteStore.record(TasteEventKind.remove, BooruStore.tasteItem(BooruPost.fromJson(decodeJsonObject(data)), db), db);
         db.execute('DELETE FROM favorites WHERE server_id = ? AND post_id = ?', [serverID, id]);
       }
@@ -1016,14 +1019,13 @@ extension BooruStoreAccounts on BooruStore {
       for (final (index, (post, folder)) in additions.indexed) {
         if (post.serverID != serverID) continue;
         final target = folder ?? BooruStoreFolderRules.smartDestination(post, landing, db, preferences.defaults);
-        // Each keeps its own moment, so the order they came in stays.
-        db.execute('INSERT OR IGNORE INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?)', [
-          serverID,
-          post.postID,
-          encodeSwiftJson(post.toJson()),
-          now - index * 0.001,
-          target,
-        ]);
+        // Each keeps its own moment, so the order they came in stays. An image kept only in
+        // Downloads becomes a favorite.
+        db.execute(
+          'INSERT INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?) '
+          'ON CONFLICT(server_id, post_id) DO UPDATE SET folder_id = excluded.folder_id WHERE favorites.folder_id = ?',
+          [serverID, post.postID, encodeSwiftJson(post.toJson()), now - index * 0.001, target, BooruFolder.downloadsID],
+        );
         if (db.changesCount > 0) TasteStore.record(TasteEventKind.imported, BooruStore.tasteItem(post, db), db);
       }
     });
@@ -1051,6 +1053,13 @@ class BooruAccountSync extends ChangeNotifier {
   /// The names of each server's favorites lists, as last read.
   final listNames = <String, Map<int, String>>{};
   final _syncing = <String>{};
+
+  /// A sync asked for while one was running, run again once it ends (true when it reads the
+  /// server), so an image saved during a sync is not left until the next change.
+  final _syncAgain = <String, bool>{};
+
+  /// When each server's favorites were last read because the person pulled to refresh.
+  final _refreshedAt = <String, DateTime>{};
   StreamSubscription<int>? _changes;
   Timer? _settle;
 
@@ -1392,156 +1401,203 @@ class BooruAccountSync extends ChangeNotifier {
   }
 
   /// Brings a server's favorites and the folders into step. [pull] reads the server again; without
-  /// it only changes made in the app are sent.
+  /// it only changes made in the app are sent. A sync asked for while one runs is not dropped: it
+  /// runs once that one ends.
   Future<FavoriteSyncPlan?> sync(BooruServer server, {bool pull = true, BooruAccountFavorites? remote}) async {
-    final favoritesStore = accounts.favorites;
-    final state = favoritesStore.state(server.id);
-    final identity = accounts.identity(server.id);
-    if (state == null || identity == null || !_syncing.add(server.id)) return null;
+    if (accounts.favorites.state(server.id) == null || accounts.identity(server.id) == null) return null;
+    if (!_syncing.add(server.id)) {
+      _syncAgain[server.id] = (_syncAgain[server.id] ?? false) || pull || remote != null;
+      return null;
+    }
     try {
-      final folders = store.folderIDs();
-      var missing = false;
-      for (final MapEntry(key: list, value: folder) in {...state.folders}.entries) {
-        if (!folders.contains(folder)) {
-          state.folders.remove(list);
-          missing = true;
-        }
+      var plan = await _syncOnce(server, pull: pull, remote: remote);
+      while (_syncAgain.containsKey(server.id)) {
+        final again = _syncAgain.remove(server.id)!;
+        plan = await _syncOnce(server, pull: again) ?? plan;
       }
-      var read = remote;
-      if (read == null && (pull || missing || state.baseline == null)) {
-        try {
-          read = await client.favorites(server, identity);
-        } on BooruError catch (error) {
-          if (error.kind == BooruErrorKind.authentication) {
-            expired.add(server.id);
-            notifyListeners();
-          }
-          rethrow;
-        }
-      }
-      expired.remove(server.id);
-      final Map<int, Set<int>> remoteMembers;
-      if (read != null) {
-        _remember(read, server);
-        remoteMembers = read.favorites.members;
-        state.lastPull = DateTime.now();
-        final existing = {for (final list in read.favorites.categories) list.id};
-        state.folders.removeWhere((list, _) => !existing.contains(list));
-        final linked = _linkListFolders(read.favorites, server, state);
-        if (linked.isNotEmpty && state.baseline != null) {
-          state.baseline = {for (final MapEntry(:key, :value) in state.baseline!.entries) key: value.difference(linked)};
-        }
-      } else {
-        remoteMembers = state.baseline ?? {};
-      }
-      // Images deleted in the app only while the server was read are left alone too.
-      state.ignored.addAll(favoritesStore.state(server.id)?.ignored ?? const {});
-      final plan = FavoriteSyncPlan.make(
-        local: places(store.favoriteFolders(server.id), state),
-        remote: remoteMembers,
-        base: state.baseline,
-        folders: state.folders.keys.toSet(),
-        unassigned: state.unassigned,
-        localOnly: state.localOnly,
-        exclusive: false,
-        ignored: state.ignored,
-      );
-      final settled = {...plan.settled};
-      state.localOnly
-        ..addAll(plan.keepLocal)
-        ..removeAll(plan.stopKeepingLocal);
-      state.ignored.removeAll(plan.stopIgnoring);
-      state.baseline = {...settled};
-      favoritesStore.setState(state, server.id);
-
-      // Images new to the app: the answers' own descriptions, or a lookup by number.
-      final described = {...?read?.posts};
-      final saved = store.favoriteFolders(server.id);
-      final unknown = [
-        for (final MapEntry(key: id, value: places) in plan.local.entries)
-          if (places.isNotEmpty && !saved.containsKey(id) && !described.containsKey(id)) id,
-      ];
-      if (unknown.isNotEmpty) {
-        try {
-          for (final post in await client.posts(server, unknown.take(lookupsPerSync).toList())) {
-            described[post.postID] = post;
-          }
-        } on Object {
-          // Left for the next sync.
-        }
-      }
-      final listFolders = state.folders.values.toSet();
-      final removals = <int>[];
-      final moves = <int, String>{};
-      final additions = <(BooruPost, String?)>[];
-      for (final MapEntry(key: id, value: places) in plan.local.entries) {
-        if (places.isEmpty) {
-          removals.add(id);
-          continue;
-        }
-        final targets = [
-          for (final list in ([for (final place in places) ?place.category]..sort())) ?state.folders[list],
-        ];
-        final current = saved[id];
-        if (current != null) {
-          if (targets.isNotEmpty && !targets.contains(current)) {
-            moves[id] = targets.first;
-          } else if (targets.isEmpty && listFolders.contains(current)) {
-            moves[id] = '';
-          }
-        } else if (described[id] case final post?) {
-          additions.add((post, targets.firstOrNull));
-        } else {
-          // Not described yet: it comes again with the next sync instead of counting as removed here.
-          settled.remove(id);
-        }
-      }
-      store.applySyncedFavorites(server.id, removals: removals, moves: moves, additions: additions);
-      var sent = 0;
-      // Without a sign-in that can change things, changes wait until there is one.
-      var failed = plan.site.isNotEmpty && !client.canChange(server);
-      final refused = <int>{};
-      for (final change in plan.site) {
-        if (failed || sent >= sendsPerSync || refused.contains(change.id)) {
-          if (!refused.contains(change.id)) _settle1(settled, change.id, remoteMembers);
-          continue;
-        }
-        if (sent > 0) await Future<void>.delayed(sendGap);
-        sent += 1;
-        try {
-          await client.setFavorite(server, change.id, change.category, adds: change.adds);
-        } on BooruError catch (error) {
-          if (change.adds && error.kind == BooruErrorKind.unavailable && [404, 410, 422].contains(error.status)) {
-            refused.add(change.id);
-          } else {
-            failed = true;
-            _settle1(settled, change.id, remoteMembers);
-          }
-        } on SiteMessage {
-          if (change.adds) {
-            refused.add(change.id);
-          } else {
-            failed = true;
-            _settle1(settled, change.id, remoteMembers);
-          }
-        } on Object {
-          failed = true;
-          _settle1(settled, change.id, remoteMembers);
-        }
-      }
-      for (final id in refused) {
-        state.localOnly.add(id);
-        _settle1(settled, id, remoteMembers);
-      }
-      if (read != null) _dropEmptiedListFolders(state, settled);
-      state.baseline = settled;
-      state.ignored.addAll((favoritesStore.state(server.id)?.ignored ?? const <int>{}).difference(plan.stopIgnoring.toSet()));
-      favoritesStore.setState(state, server.id);
-      notifyListeners();
       return plan;
     } finally {
       _syncing.remove(server.id);
     }
+  }
+
+  /// Whether a server's favorites sync is running now.
+  bool isSyncing(BooruServer server) => _syncing.contains(server.id);
+
+  /// Pull to refresh in image Saved: reads each signed-in server's favorites again now and sends
+  /// what changed in the app, waiting for a sync already running. A server read in the last half
+  /// minute is not read again, so pulling repeatedly does not hammer it.
+  Future<void> refresh() async {
+    for (final server in [...store.servers]) {
+      if (accounts.identity(server.id) == null) continue;
+      try {
+        if (accounts.favorites.state(server.id) == null) {
+          await setUp(server);
+          continue;
+        }
+        final last = _refreshedAt[server.id];
+        final recent = last != null && DateTime.now().difference(last) < const Duration(seconds: 30);
+        if (!recent) _refreshedAt[server.id] = DateTime.now();
+        await sync(server, pull: !recent);
+        while (_syncing.contains(server.id)) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+      } on Object {
+        // Pulling again tries again.
+      }
+    }
+  }
+
+  Future<FavoriteSyncPlan?> _syncOnce(BooruServer server, {bool pull = true, BooruAccountFavorites? remote}) async {
+    final favoritesStore = accounts.favorites;
+    final state = favoritesStore.state(server.id);
+    final identity = accounts.identity(server.id);
+    if (state == null || identity == null) return null;
+    final folders = store.folderIDs();
+    var missing = false;
+    for (final MapEntry(key: list, value: folder) in {...state.folders}.entries) {
+      if (!folders.contains(folder)) {
+        state.folders.remove(list);
+        missing = true;
+      }
+    }
+    var read = remote;
+    if (read == null && (pull || missing || state.baseline == null)) {
+      try {
+        read = await client.favorites(server, identity);
+      } on BooruError catch (error) {
+        if (error.kind == BooruErrorKind.authentication) {
+          expired.add(server.id);
+          notifyListeners();
+        }
+        rethrow;
+      }
+    }
+    expired.remove(server.id);
+    final Map<int, Set<int>> remoteMembers;
+    if (read != null) {
+      _remember(read, server);
+      remoteMembers = read.favorites.members;
+      state.lastPull = DateTime.now();
+      final existing = {for (final list in read.favorites.categories) list.id};
+      state.folders.removeWhere((list, _) => !existing.contains(list));
+      final linked = _linkListFolders(read.favorites, server, state);
+      if (linked.isNotEmpty && state.baseline != null) {
+        state.baseline = {for (final MapEntry(:key, :value) in state.baseline!.entries) key: value.difference(linked)};
+      }
+    } else {
+      remoteMembers = state.baseline ?? {};
+    }
+    // Images deleted in the app only while the server was read are left alone too.
+    state.ignored.addAll(favoritesStore.state(server.id)?.ignored ?? const {});
+    final plan = FavoriteSyncPlan.make(
+      local: places(store.favoriteFolders(server.id), state),
+      remote: remoteMembers,
+      base: state.baseline,
+      folders: state.folders.keys.toSet(),
+      unassigned: state.unassigned,
+      localOnly: state.localOnly,
+      exclusive: false,
+      ignored: state.ignored,
+    );
+    final settled = {...plan.settled};
+    state.localOnly
+      ..addAll(plan.keepLocal)
+      ..removeAll(plan.stopKeepingLocal);
+    state.ignored.removeAll(plan.stopIgnoring);
+    state.baseline = {...settled};
+    favoritesStore.setState(state, server.id);
+
+    // Images new to the app: the answers' own descriptions, or a lookup by number.
+    final described = {...?read?.posts};
+    final saved = store.favoriteFolders(server.id);
+    // Kept only in Downloads: the library already describes it.
+    for (final MapEntry(key: id, value: places) in plan.local.entries) {
+      if (places.isEmpty || saved.containsKey(id) || described.containsKey(id)) continue;
+      if (store.savedPost(server.id, id) case final kept?) described[id] = kept;
+    }
+    final unknown = [
+      for (final MapEntry(key: id, value: places) in plan.local.entries)
+        if (places.isNotEmpty && !saved.containsKey(id) && !described.containsKey(id)) id,
+    ];
+    if (unknown.isNotEmpty) {
+      try {
+        for (final post in await client.posts(server, unknown.take(lookupsPerSync).toList())) {
+          described[post.postID] = post;
+        }
+      } on Object {
+        // Left for the next sync.
+      }
+    }
+    final listFolders = state.folders.values.toSet();
+    final removals = <int>[];
+    final moves = <int, String>{};
+    final additions = <(BooruPost, String?)>[];
+    for (final MapEntry(key: id, value: places) in plan.local.entries) {
+      if (places.isEmpty) {
+        removals.add(id);
+        continue;
+      }
+      final targets = [
+        for (final list in ([for (final place in places) ?place.category]..sort())) ?state.folders[list],
+      ];
+      final current = saved[id];
+      if (current != null) {
+        if (targets.isNotEmpty && !targets.contains(current)) {
+          moves[id] = targets.first;
+        } else if (targets.isEmpty && listFolders.contains(current)) {
+          moves[id] = '';
+        }
+      } else if (described[id] case final post?) {
+        additions.add((post, targets.firstOrNull));
+      } else {
+        // Not described yet: it comes again with the next sync instead of counting as removed here.
+        settled.remove(id);
+      }
+    }
+    store.applySyncedFavorites(server.id, removals: removals, moves: moves, additions: additions);
+    var sent = 0;
+    // Without a sign-in that can change things, changes wait until there is one.
+    var failed = plan.site.isNotEmpty && !client.canChange(server);
+    final refused = <int>{};
+    for (final change in plan.site) {
+      if (failed || sent >= sendsPerSync || refused.contains(change.id)) {
+        if (!refused.contains(change.id)) _settle1(settled, change.id, remoteMembers);
+        continue;
+      }
+      if (sent > 0) await Future<void>.delayed(sendGap);
+      sent += 1;
+      try {
+        await client.setFavorite(server, change.id, change.category, adds: change.adds);
+      } on BooruError catch (error) {
+        if (change.adds && error.kind == BooruErrorKind.unavailable && [404, 410, 422].contains(error.status)) {
+          refused.add(change.id);
+        } else {
+          failed = true;
+          _settle1(settled, change.id, remoteMembers);
+        }
+      } on SiteMessage {
+        if (change.adds) {
+          refused.add(change.id);
+        } else {
+          failed = true;
+          _settle1(settled, change.id, remoteMembers);
+        }
+      } on Object {
+        failed = true;
+        _settle1(settled, change.id, remoteMembers);
+      }
+    }
+    for (final id in refused) {
+      state.localOnly.add(id);
+      _settle1(settled, id, remoteMembers);
+    }
+    if (read != null) _dropEmptiedListFolders(state, settled);
+    state.baseline = settled;
+    state.ignored.addAll((favoritesStore.state(server.id)?.ignored ?? const <int>{}).difference(plan.stopIgnoring.toSet()));
+    favoritesStore.setState(state, server.id);
+    notifyListeners();
+    return plan;
   }
 
   /// `settled[id] = remote[id]`, where a missing value removes the entry.
