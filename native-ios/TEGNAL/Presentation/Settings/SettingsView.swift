@@ -227,6 +227,7 @@ struct MangaLibraryToolsView: View {
                 }
             }
             CloudSyncSection()
+            DeleteAllDataSection()
         }
         .listStyle(.insetGrouped)
         .navigationTitle(L10n.text("Library Management"))

@@ -12,6 +12,7 @@ import '../../core/storage/library_backup.dart';
 import '../../core/storage/library_backup_actions.dart';
 import '../../core/storage/library_maintenance.dart';
 import '../../core/support/l10n.dart';
+import '../../core/sync/library_drive_sync.dart';
 import '../../domain/models.dart';
 import '../design/grouped_form.dart';
 import '../design/system_colors.dart';
@@ -21,13 +22,22 @@ import 'backup_reminder.dart';
 import 'duplicate_cleanup_view.dart';
 import '../booru/booru_folder_style.dart';
 import 'cover_fill_warning.dart';
+import 'delete_all_data_view.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
 import '../design/alert_dialog.dart';
 
 /// What library management works on.
 class LibraryManagementContext {
-  const LibraryManagementContext({required this.database, required this.images, required this.content, required this.coverQueue, required this.backups, this.restored});
+  const LibraryManagementContext({
+    required this.database,
+    required this.images,
+    required this.content,
+    required this.coverQueue,
+    required this.backups,
+    this.restored,
+    this.sync,
+  });
   final AppDatabase database;
   final BooruStore images;
   final ContentEnvironment content;
@@ -38,6 +48,9 @@ class LibraryManagementContext {
 
   /// After a restore: refill covers and publish the merged library to sync.
   final VoidCallback? restored;
+
+  /// Library sync on Google Drive, for Delete All Data; null where this build has none.
+  final LibraryDriveSync? sync;
 }
 
 /// `LibraryMaintenanceLinks`: the Library & Storage page's links to sorting saved works into
@@ -462,6 +475,8 @@ class _LibraryManagementViewState extends State<LibraryManagementView> {
             ],
           ),
         ],
+        settingsSectionGap,
+        DeleteAllDataSection(backups: widget.library.backups, sync: widget.library.sync),
       ],
     );
   }

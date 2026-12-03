@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/backup/automatic_backups.dart';
+import '../../core/backup/backup_retention.dart';
 import '../../core/backup/backup_container.dart';
 import '../../core/backup/update_backup.dart';
 import '../../core/downloads/download_store.dart';
@@ -160,17 +161,17 @@ class _AutomaticBackupsViewState extends State<AutomaticBackupsView> {
 
   Future<void> _delete(BackupItem item) async {
     final delete = await _confirm(
-      title: item.isProtected ? L10n.text('Delete an Always-Kept Backup?') : L10n.text('Delete This Backup?'),
-      message: item.isProtected
+      title: item.keep == BackupKeep.always ? L10n.text('Delete an Always-Kept Backup?') : L10n.text('Delete This Backup?'),
+      message: item.keep == BackupKeep.always
           ? L10n.text(
-              'TEGNAL keeps this backup whatever the total size, so you can go back after an update. Once it is deleted, you can no longer go back to this version of your data. This can’t be undone.',
+              'You chose to always keep this backup, so TEGNAL never removes it. Once it is deleted, you can no longer go back to this point. This can’t be undone.',
             )
           : L10n.text(
               widget.hasDrive
                   ? 'This backup is deleted from this device and from Google Drive. This can’t be undone.'
                   : 'This backup is deleted from this device. This can’t be undone.',
             ),
-      action: item.isProtected ? L10n.text('Delete Anyway') : L10n.text('Delete'),
+      action: item.keep == BackupKeep.always ? L10n.text('Delete Anyway') : L10n.text('Delete'),
     );
     if (delete) await _run(() => _backups.delete(item));
   }
@@ -193,6 +194,23 @@ class _AutomaticBackupsViewState extends State<AutomaticBackupsView> {
 
   List<ContextMenuAction> _actions(BackupItem item) => [
     ContextMenuAction(title: L10n.text('Restore…'), icon: CupertinoIcons.arrow_counterclockwise, onSelected: () => _restore(item)),
+    ContextMenuAction(
+      title: L10n.text('Keeping'),
+      icon: CupertinoIcons.pin,
+      subtitle: switch (item.choice) {
+        BackupKeepChoice.automatic => L10n.text('Keep Automatically'),
+        BackupKeepChoice.long => L10n.text('Keep Longer'),
+        BackupKeepChoice.always => L10n.text('Always Keep'),
+      },
+      children: [
+        for (final (choice, title, icon) in [
+          (BackupKeepChoice.automatic, L10n.text('Keep Automatically'), CupertinoIcons.wand_stars),
+          (BackupKeepChoice.long, L10n.text('Keep Longer'), CupertinoIcons.clock),
+          (BackupKeepChoice.always, L10n.text('Always Keep'), CupertinoIcons.pin),
+        ])
+          ContextMenuAction(title: title, icon: icon, checked: item.choice == choice, onSelected: () => _run(() => _backups.setKeep(item, choice))),
+      ],
+    ),
     ContextMenuAction(title: L10n.text('Export to File'), icon: CupertinoIcons.square_arrow_up, onSelected: () => _run(() => _backups.exportToFile(item))),
     ContextMenuAction(title: L10n.text('Delete…'), icon: CupertinoIcons.trash, destructive: true, onSelected: () => _delete(item)),
   ];
@@ -249,6 +267,7 @@ class _AutomaticBackupsViewState extends State<AutomaticBackupsView> {
   }
 
   String _restoredNotice(BackupRestoreReport report) {
+    if (report.isFreshStart) return L10n.text('TEGNAL started fresh. Your earlier data is in a backup kept longer.');
     final made = BackupName.tryParse(report.backup)?.createdAt;
     return made == null
         ? L10n.text('Your library was restored from a backup.')
@@ -309,6 +328,11 @@ class _AutomaticBackupsViewState extends State<AutomaticBackupsView> {
             value: L10n.text('%@ of %@', [AutomaticBackupText.size(_backups.totalSize), AutomaticBackupText.size(AutomaticBackups.limit)]),
           ),
         ),
+        if (_backups.items.any((item) => item.keep == BackupKeep.always))
+          Semantics(
+            identifier: 'backups.alwaysSize',
+            child: SettingsValueRow(title: L10n.text('Always Kept, Outside the Limit'), value: AutomaticBackupText.size(_backups.alwaysKeptSize)),
+          ),
         Semantics(
           identifier: 'backups.backUpNow',
           child: FormRow(
@@ -355,44 +379,80 @@ class _AutomaticBackupsViewState extends State<AutomaticBackupsView> {
   Widget _list(BuildContext context, bool blocked) {
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     final items = _backups.items;
-    return FormSection(
-      prominentHeader: true,
-      rowColor: FormColors.listRow.resolveFrom(context),
-      header: Text(L10n.text('Backups')),
-      footer: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            L10n.text(
-              'Restore any backup to bring TEGNAL back to how it was at that time. Your data as it is now is backed up first.',
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            L10n.text(
-              'Automatic backups are all kept for two weeks. After that they are spaced further apart as they age: one every two weeks, then one every eight weeks after three months, then one every six months after a year.',
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            L10n.text(
-              'Backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing. The newest backup of each kind, the two newest made before updates and the newest made before a restore are always kept.',
-              [AutomaticBackupText.size(AutomaticBackups.limit)],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(L10n.text('A backup holds your libraries, folders and settings. It does not hold passwords, sign-ins, downloaded files or covers.')),
-        ],
-      ),
+    final always = items.where((item) => item.keep == BackupKeep.always).toList();
+    final rest = items.where((item) => item.keep != BackupKeep.always).toList();
+    final limit = AutomaticBackupText.size(AutomaticBackups.limit);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (items.isEmpty)
-          FormRow(
-            child: Semantics(
-              identifier: 'backups.empty',
-              child: Text(L10n.text('No backups yet. One is made automatically every 3 days and before each update.'), style: TegnalType.style(17, color: secondary)),
+        if (always.isNotEmpty)
+          Semantics(
+            identifier: 'backups.alwaysSection',
+            container: true,
+            child: FormSection(
+              prominentHeader: true,
+              rowColor: FormColors.listRow.resolveFrom(context),
+              header: Text(L10n.text('Always Kept')),
+              footer: Text(
+                L10n.text(
+                  'Backups you always keep are outside the %@ limit and are never removed by TEGNAL. Only you can delete them. Together they take %@.',
+                  [limit, AutomaticBackupText.size(_backups.alwaysKeptSize)],
+                ),
+              ),
+              children: [
+                for (final item in always) _BackupRow(key: ValueKey(item.id), item: item, blocked: blocked, actions: _actions(item)),
+              ],
             ),
           ),
-        for (final item in items) _BackupRow(key: ValueKey(item.id), item: item, blocked: blocked, actions: _actions(item)),
+        if (always.isNotEmpty) settingsSectionGap,
+        FormSection(
+          prominentHeader: true,
+          rowColor: FormColors.listRow.resolveFrom(context),
+          header: Text(L10n.text('Backups')),
+          footer: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                L10n.text(
+                  'Restore any backup to bring TEGNAL back to how it was at that time. Your data as it is now is backed up first.',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                L10n.text(
+                  'Automatic backups are all kept for two weeks. After that they are spaced further apart as they age: one every two weeks, then one every eight weeks after three months, then one every six months after a year.',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                L10n.text(
+                  'These backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing.',
+                  [limit],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                L10n.text(
+                  'Some are kept longer: the newest backup, the newest made before an update, the newest made by hand, the newest made before a restore for a month, and any you choose. They count toward the limit but are removed only after all others, oldest first.',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(L10n.text('To keep a backup longer or always, choose it from the backup’s menu. Always-kept backups are outside the limit.')),
+              const SizedBox(height: 8),
+              Text(L10n.text('A backup holds your libraries, folders and settings. It does not hold passwords, sign-ins, downloaded files or covers.')),
+            ],
+          ),
+          children: [
+            if (items.isEmpty)
+              FormRow(
+                child: Semantics(
+                  identifier: 'backups.empty',
+                  child: Text(L10n.text('No backups yet. One is made automatically every 3 days and before each update.'), style: TegnalType.style(17, color: secondary)),
+                ),
+              ),
+            for (final item in rest) _BackupRow(key: ValueKey(item.id), item: item, blocked: blocked, actions: _actions(item)),
+          ],
+        ),
       ],
     );
   }
@@ -443,8 +503,8 @@ class _BackupRow extends StatelessWidget {
   final List<ContextMenuAction> actions;
 
   /// A small icon and its text on one line.
-  Widget _mark(BuildContext context, String text, IconData icon) {
-    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+  Widget _mark(BuildContext context, String text, IconData icon, {Color? tint}) {
+    final secondary = tint ?? TegnalColors.secondaryLabel.resolveFrom(context);
     return Padding(
       padding: const EdgeInsets.only(top: 3),
       child: Row(
@@ -500,7 +560,20 @@ class _BackupRow extends StatelessWidget {
                             item.deviceName == null ? L10n.text('From another device') : L10n.text('From %@', [item.deviceName!]),
                             CupertinoIcons.device_phone_portrait,
                           ),
-                        if (item.isProtected) _mark(context, L10n.text('Always kept'), CupertinoIcons.pin_fill),
+                        switch (item.keep) {
+                          BackupKeep.always => _mark(
+                            context,
+                            L10n.text('Always kept'),
+                            CupertinoIcons.pin_fill,
+                            tint: CupertinoColors.systemOrange.resolveFrom(context),
+                          ),
+                          BackupKeep.long => _mark(
+                            context,
+                            item.choice == BackupKeepChoice.long ? L10n.text('Kept longer, by your choice') : L10n.text('Kept longer'),
+                            CupertinoIcons.clock,
+                          ),
+                          BackupKeep.ordinary => const SizedBox.shrink(),
+                        },
                         switch (item.download) {
                           BackupDownload.onDevice => const SizedBox.shrink(),
                           BackupDownload.inCloud => _mark(context, L10n.text('In Google Drive, not on this device yet'), CupertinoIcons.cloud_download),
@@ -563,6 +636,7 @@ class PendingRestoreCover extends StatelessWidget {
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     final red = SystemColors.red.resolveFrom(context);
     final pending = backups.pendingRestore;
+    final fresh = pending?.isFreshStart ?? false;
     return ColoredBox(
       color: FormColors.listBackground.resolveFrom(context),
       child: SafeArea(
@@ -581,12 +655,19 @@ class PendingRestoreCover extends StatelessWidget {
                     Semantics(
                       identifier: 'backups.pending.title',
                       child: Text(
-                        L10n.text('Restore Is Ready'),
+                        L10n.text(fresh ? 'Ready to Start Fresh' : 'Restore Is Ready'),
                         textAlign: TextAlign.center,
                         style: TegnalType.style(28, weight: FontWeight.w700, color: label),
                       ),
                     ),
-                    if (pending != null) ...[
+                    if (fresh) ...[
+                      const SizedBox(height: 18),
+                      Text(
+                        L10n.text('Your data as it is now was backed up and kept longer.'),
+                        textAlign: TextAlign.center,
+                        style: TegnalType.style(15, color: secondary),
+                      ),
+                    ] else if (pending != null) ...[
                       const SizedBox(height: 18),
                       Text(
                         AutomaticBackupText.date(pending.createdAt),
@@ -602,13 +683,21 @@ class PendingRestoreCover extends StatelessWidget {
                     ],
                     const SizedBox(height: 18),
                     Text(
-                      L10n.text('Close TEGNAL completely, then open it again. The restore finishes while it starts.'),
+                      L10n.text(
+                        fresh
+                            ? 'Close TEGNAL completely, then open it again. It starts with an empty library.'
+                            : 'Close TEGNAL completely, then open it again. The restore finishes while it starts.',
+                      ),
                       textAlign: TextAlign.center,
                       style: TegnalType.style(17, color: label),
                     ),
                     const SizedBox(height: 18),
                     Text(
-                      L10n.text('Until then nothing has changed. Cancel the restore to keep using TEGNAL as it is.'),
+                      L10n.text(
+                        fresh
+                            ? 'Until then nothing has changed. Cancel to keep using TEGNAL as it is.'
+                            : 'Until then nothing has changed. Cancel the restore to keep using TEGNAL as it is.',
+                      ),
                       textAlign: TextAlign.center,
                       style: TegnalType.style(13, color: secondary),
                     ),
@@ -632,7 +721,7 @@ class PendingRestoreCover extends StatelessWidget {
                       alignment: Alignment.center,
                       decoration: ShapeDecoration(color: red.withValues(alpha: 0.15), shape: const StadiumBorder()),
                       child: Text(
-                        L10n.text('Cancel Restore'),
+                        L10n.text(fresh ? 'Cancel' : 'Cancel Restore'),
                         style: TegnalType.style(17, weight: FontWeight.w600, color: red),
                       ),
                     ),

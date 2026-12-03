@@ -82,14 +82,14 @@ struct AutomaticBackupsView: View {
         } message: { item in
             Text(restoreMessage(item))
         }
-        .alert(deleting?.isProtected == true ? L10n.text("Delete an Always-Kept Backup?") : L10n.text("Delete This Backup?"),
+        .alert(deleting?.keep == .always ? L10n.text("Delete an Always-Kept Backup?") : L10n.text("Delete This Backup?"),
                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { item in
             Button(L10n.text("Cancel"), role: .cancel) {}
-            Button(item.isProtected ? L10n.text("Delete Anyway") : L10n.text("Delete"), role: .destructive) { run { try await backups.delete(item) } }
+            Button(item.keep == .always ? L10n.text("Delete Anyway") : L10n.text("Delete"), role: .destructive) { run { try await backups.delete(item) } }
                 .accessibilityIdentifier("backups.deleteConfirm")
         } message: { item in
-            Text(item.isProtected
-                 ? L10n.text("TEGNAL keeps this backup whatever the total size, so you can go back after an update. Once it is deleted, you can no longer go back to this version of your data. This can’t be undone.")
+            Text(item.keep == .always
+                 ? L10n.text("You chose to always keep this backup, so TEGNAL never removes it. Once it is deleted, you can no longer go back to this point. It is deleted from this device and from iCloud. This can’t be undone.")
                  : L10n.text("This backup is deleted from this device and from iCloud. This can’t be undone."))
         }
     }
@@ -138,6 +138,7 @@ struct AutomaticBackupsView: View {
     }
 
     private func restoredNotice(_ report: BackupRestoreReport) -> String {
+        if report.isFreshStart { return L10n.text("TEGNAL started fresh. Your earlier data is in a backup kept longer.") }
         guard let made = BackupName(fileName: report.backup)?.createdAt else { return L10n.text("Your library was restored from a backup.") }
         return L10n.text("Your library was restored from the backup of %@.", AutomaticBackupText.date(made))
     }
@@ -158,6 +159,10 @@ struct AutomaticBackupsView: View {
             .accessibilityIdentifier("backups.periodic")
             LabeledContent(L10n.text("Space Used"), value: L10n.text("%@ of %@", AutomaticBackupText.size(backups.totalSize), AutomaticBackupText.size(backups.limit)))
                 .accessibilityIdentifier("backups.size")
+            if backups.items.contains(where: { $0.keep == .always }) {
+                LabeledContent(L10n.text("Always Kept, Outside the Limit"), value: AutomaticBackupText.size(backups.alwaysKeptSize))
+                    .accessibilityIdentifier("backups.alwaysSize")
+            }
             Button {
                 run { try await backups.backUpNow() }
             } label: {
@@ -184,29 +189,54 @@ struct AutomaticBackupsView: View {
 
     // MARK: List
 
-    private func listSection(_ backups: AutomaticBackups, blocked: Bool) -> some View {
+    @ViewBuilder private func listSection(_ backups: AutomaticBackups, blocked: Bool) -> some View {
+        let always = backups.items.filter { $0.keep == .always }
+        if !always.isEmpty {
+            Section {
+                ForEach(always) { row($0, backups, blocked: blocked) }
+            } header: {
+                Text(L10n.text("Always Kept"))
+            } footer: {
+                Text(L10n.text("Backups you always keep are outside the %@ limit and are never removed by TEGNAL. Only you can delete them. Together they take %@.",
+                               AutomaticBackupText.size(backups.limit), AutomaticBackupText.size(backups.alwaysKeptSize)))
+            }
+        }
         Section {
             if backups.items.isEmpty {
                 Text(L10n.text("No backups yet. One is made automatically every 3 days and before each update.")).foregroundStyle(.secondary)
                     .accessibilityIdentifier("backups.empty")
             }
-            ForEach(backups.items) { item in
-                AutomaticBackupRow(item: item, blocked: blocked, restore: { restoring = item }, export: { export(item, backups) }, delete: { deleting = item })
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(L10n.text("Delete"), role: .destructive) { deleting = item }.disabled(blocked)
-                        Button(L10n.text("Restore")) { restoring = item }.tint(.accentColor).disabled(blocked)
-                    }
-            }
+            ForEach(backups.items.filter { $0.keep != .always }) { row($0, backups, blocked: blocked) }
         } header: {
             Text(L10n.text("Backups"))
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 Text(L10n.text("Restore any backup to bring TEGNAL back to how it was at that time. Your data as it is now is backed up first."))
                 Text(L10n.text("Automatic backups are all kept for two weeks. After that they are spaced further apart as they age: one every two weeks, then one every eight weeks after three months, then one every six months after a year."))
-                Text(L10n.text("Backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing. The newest backup of each kind, the two newest made before updates and the newest made before a restore are always kept.", AutomaticBackupText.size(backups.limit)))
+                Text(L10n.text("These backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing.", AutomaticBackupText.size(backups.limit)))
+                Text(L10n.text("Some are kept longer: the newest backup, the newest made before an update, the newest made by hand, the newest made before a restore for a month, and any you choose. They count toward the limit but are removed only after all others, oldest first."))
+                Text(L10n.text("To keep a backup longer or always, choose it from the backup’s menu. Always-kept backups are outside the limit."))
                 Text(L10n.text("A backup holds your libraries, folders and settings. It does not hold passwords, sign-ins, downloaded files or covers."))
             }
         }
+    }
+
+    private func row(_ item: AutomaticBackups.Item, _ backups: AutomaticBackups, blocked: Bool) -> some View {
+        AutomaticBackupRow(item: item, blocked: blocked, restore: { restoring = item }, export: { export(item, backups) }, delete: { deleting = item },
+                           setKeep: { choice in run { try await backups.setKeep(item, choice) } })
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button(L10n.text("Delete"), role: .destructive) { deleting = item }.disabled(blocked)
+                Button(L10n.text("Restore")) { restoring = item }.tint(.accentColor).disabled(blocked)
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                if item.keep == .always {
+                    Button(L10n.text("Stop Always Keeping"), systemImage: "pin.slash") { run { try await backups.setKeep(item, .automatic) } }
+                        .tint(.gray).disabled(blocked)
+                } else {
+                    Button(L10n.text("Always Keep"), systemImage: "pin") { run { try await backups.setKeep(item, .always) } }
+                        .tint(.orange).disabled(blocked)
+                }
+            }
     }
 
     private func restoreMessage(_ item: AutomaticBackups.Item) -> String {
@@ -238,6 +268,7 @@ private struct AutomaticBackupRow: View {
     let restore: () -> Void
     let export: () -> Void
     let delete: () -> Void
+    let setKeep: (BackupKeepChoice) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -249,8 +280,10 @@ private struct AutomaticBackupRow: View {
                 if !item.isThisDevice {
                     mark(item.deviceName.map { L10n.text("From %@", $0) } ?? L10n.text("From another device"), "iphone.gen3")
                 }
-                if item.isProtected {
-                    mark(L10n.text("Always kept"), "pin.fill")
+                switch item.keep {
+                case .always: mark(L10n.text("Always kept"), "pin.fill", tint: .orange)
+                case .long: mark(item.choice == .long ? L10n.text("Kept longer, by your choice") : L10n.text("Kept longer"), "clock.badge.checkmark")
+                case .ordinary: EmptyView()
                 }
                 switch item.download {
                 case .onDevice: EmptyView()
@@ -275,16 +308,25 @@ private struct AutomaticBackupRow: View {
     }
 
     /// A small icon and its text on one line; a Label in a list row would indent the text like a row title.
-    private func mark(_ text: String, _ icon: String) -> some View {
+    private func mark(_ text: String, _ icon: String, tint: Color? = nil) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon).imageScale(.small)
             Text(text)
         }
-        .font(.footnote).foregroundStyle(.secondary)
+        .font(.footnote).foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
     }
 
     @ViewBuilder private var actions: some View {
         Button(L10n.text("Restore…"), systemImage: "arrow.counterclockwise", action: restore).accessibilityIdentifier("backups.restore")
+        Picker(selection: Binding(get: { item.choice }, set: setKeep)) {
+            Label(L10n.text("Keep Automatically"), systemImage: "wand.and.stars").tag(BackupKeepChoice.automatic)
+            Label(L10n.text("Keep Longer"), systemImage: "clock.badge.checkmark").tag(BackupKeepChoice.long)
+            Label(L10n.text("Always Keep"), systemImage: "pin").tag(BackupKeepChoice.always)
+        } label: {
+            Label(L10n.text("Keeping"), systemImage: "pin")
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("backups.keep")
         Button(L10n.text("Export to File"), systemImage: "square.and.arrow.up", action: export).accessibilityIdentifier("backups.export")
         Button(L10n.text("Delete…"), systemImage: "trash", role: .destructive, action: delete).accessibilityIdentifier("backups.delete")
     }
@@ -309,17 +351,24 @@ struct PendingRestoreCover: View {
             Spacer(minLength: 24)
             VStack(spacing: 18) {
                 Image(systemName: "arrow.triangle.2.circlepath.circle.fill").font(.system(size: 64)).foregroundStyle(Color.accentColor)
-                Text(L10n.text("Restore Is Ready")).font(.title.bold()).multilineTextAlignment(.center)
+                Text(L10n.text(pending?.isFreshStart == true ? "Ready to Start Fresh" : "Restore Is Ready")).font(.title.bold()).multilineTextAlignment(.center)
                     .accessibilityIdentifier("backups.pending.title")
-                if let pending {
+                if let pending, pending.isFreshStart {
+                    Text(L10n.text("Your data as it is now was backed up and kept longer.")).font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                } else if let pending {
                     VStack(spacing: 4) {
                         Text(AutomaticBackupText.date(pending.createdAt)).font(.headline)
                         Text(AutomaticBackupText.dataVersion(pending.dataVersion)).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                Text(L10n.text("Close TEGNAL completely, then open it again. The restore finishes while it starts."))
+                Text(L10n.text(pending?.isFreshStart == true
+                               ? "Close TEGNAL completely, then open it again. It starts with an empty library."
+                               : "Close TEGNAL completely, then open it again. The restore finishes while it starts."))
                     .multilineTextAlignment(.center)
-                Text(L10n.text("Until then nothing has changed. Cancel the restore to keep using TEGNAL as it is."))
+                Text(L10n.text(pending?.isFreshStart == true
+                               ? "Until then nothing has changed. Cancel to keep using TEGNAL as it is."
+                               : "Until then nothing has changed. Cancel the restore to keep using TEGNAL as it is."))
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .frame(maxWidth: 480).padding(.horizontal, 28)
@@ -327,7 +376,7 @@ struct PendingRestoreCover: View {
             Button(role: .destructive) {
                 do { try env.backups.cancelPendingRestore() } catch { failure = error.localizedDescription }
             } label: {
-                Text(L10n.text("Cancel Restore")).font(.headline).frame(maxWidth: 480).padding(.vertical, 10)
+                Text(L10n.text(pending?.isFreshStart == true ? "Cancel" : "Cancel Restore")).font(.headline).frame(maxWidth: 480).padding(.vertical, 10)
             }
             .buttonStyle(.bordered).controlSize(.large)
             .padding(.horizontal, 28).padding(.bottom, 32)

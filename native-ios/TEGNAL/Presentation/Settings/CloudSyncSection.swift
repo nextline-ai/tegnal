@@ -442,6 +442,9 @@ struct CloudSyncFootprint {
 private struct HoldToConfirmButton: View {
     let title: String
     let duration: Double
+    /// The destructive button of the alert used instead of holding (VoiceOver and the like).
+    var confirmTitle = "Turn Off"
+    var identifier = "icloudOff.hold"
     let action: () -> Void
     @State private var progress: CGFloat = 0
     @State private var pressing = false
@@ -474,10 +477,318 @@ private struct HoldToConfirmButton: View {
             .accessibilityLabel(L10n.text(title))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { confirming = true }
-            .accessibilityIdentifier("icloudOff.hold")
+            .accessibilityIdentifier(identifier)
             .alert(L10n.text(title), isPresented: $confirming) {
-                Button(L10n.text("Turn Off"), role: .destructive) { action() }
+                Button(L10n.text(confirmTitle), role: .destructive) { action() }
                 Button(L10n.text("Cancel"), role: .cancel) {}
             }
+    }
+}
+
+// MARK: - Delete All Data
+
+/// The last row of both Library Management screens: start fresh, or remove everything in iCloud.
+struct DeleteAllDataSection: View {
+    @State private var presenting = false
+    var body: some View {
+        Section {
+            Button(role: .destructive) { presenting = true } label: {
+                Label(L10n.text("Delete All Data"), systemImage: "trash")
+            }
+            .accessibilityIdentifier("settings.deleteAllData")
+            .appSheet(isPresented: $presenting) { DeleteAllDataView() }
+        } footer: {
+            Text(L10n.text("Start over with an empty library, or delete everything TEGNAL keeps in iCloud."))
+        }
+    }
+}
+
+/// Two ways to delete, each behind the same deliberate steps as turning iCloud Sync off: choose, read and
+/// acknowledge what happens, then hold a button. Keeping everything is the main button throughout.
+struct DeleteAllDataView: View {
+    static let holdSeconds = 5.0
+
+    enum Choice: String, CaseIterable, Identifiable {
+        /// Back up, keep that backup longer, empty the libraries and settings here, and restart sync from them.
+        case startFresh
+        /// Remove the synced library, taste history and every backup from iCloud.
+        case eraseICloud
+        var id: String { rawValue }
+    }
+
+    private enum Step: Int, CaseIterable { case choose, confirm }
+
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    @State private var step = Step.choose
+    @State private var choice: Choice?
+    @State private var acknowledged: Set<String> = []
+    @State private var working = false
+    @State private var failure: String?
+    @State private var erased = false
+    @State private var done = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if erased { erasedPage }
+                    else {
+                        switch step {
+                        case .choose: choosePage
+                        case .confirm: confirmPage
+                        }
+                    }
+                }
+                .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .animation(.snappy, value: step)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .safeAreaInset(edge: .bottom) {
+                Button { dismiss() } label: {
+                    Text(L10n.text(erased ? "Done" : "Keep My Data")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large).disabled(working)
+                .accessibilityIdentifier("deleteAll.keep")
+                .padding(.horizontal, 24).padding(.vertical, 12).background(.bar)
+            }
+            .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if step != .choose && !erased && !working {
+                        Button { step = .choose; acknowledged = [] } label: { Image(systemName: "chevron.left") }
+                            .accessibilityLabel(L10n.text("Back"))
+                    }
+                }
+                ToolbarItem(placement: .principal) {
+                    if !erased {
+                        HStack(spacing: 6) {
+                            ForEach(Step.allCases, id: \.self) { item in
+                                Capsule().fill(item.rawValue <= step.rawValue ? Color.red : Color.secondary.opacity(0.25)).frame(width: 28, height: 4)
+                            }
+                        }.accessibilityHidden(true)
+                    }
+                }
+            }
+            .alert(L10n.text("Unable to Delete"), isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button(L10n.text("OK"), role: .cancel) {}
+            } message: { Text(failure ?? "") }
+            .sensoryFeedback(.warning, trigger: done)
+        }
+        .interactiveDismissDisabled(working)
+        .accessibilityIdentifier("deleteAll")
+    }
+
+    // MARK: Step 1 — choose
+
+    private var choosePage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Image(systemName: "trash.circle.fill")
+                .font(.system(size: 56)).symbolRenderingMode(.hierarchical).foregroundStyle(.red)
+                .accessibilityHidden(true)
+            Text(L10n.text("Delete All Data")).font(.largeTitle.bold())
+            Text(L10n.text("Choose what to delete. Nothing is deleted until you confirm on the next page."))
+                .foregroundStyle(.secondary)
+            option(.startFresh, symbol: "arrow.counterclockwise", tint: .orange, title: "Start Fresh",
+                   summary: "Empties your libraries, folders and settings on this device and starts iCloud Sync again from the empty library. Your data as it is now is saved first as a backup kept longer.")
+            option(.eraseICloud, symbol: "icloud.slash.fill", tint: .red, title: "Delete All iCloud Data",
+                   summary: "Deletes everything TEGNAL keeps in iCloud: the synced library, taste history and the automatic backups of every device. The data on this device stays.")
+            Text(L10n.text("Downloaded works, covers and caches are not part of either. Delete them in Downloads and Image Cache."))
+                .font(.footnote).foregroundStyle(.secondary)
+            forwardLink(L10n.text("Continue"), enabled: choice != nil) { step = .confirm }
+        }
+    }
+
+    private func option(_ value: Choice, symbol: String, tint: Color, title: String, summary: String) -> some View {
+        let selected = choice == value
+        return Button { choice = value; acknowledged = [] } label: {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30).background(tint.gradient, in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.text(title)).font(.headline).foregroundStyle(.primary)
+                    Text(L10n.text(summary)).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.title3)
+                    .foregroundStyle(selected ? tint : Color.secondary)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(selected ? tint : .clear, lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("deleteAll." + value.rawValue)
+    }
+
+    // MARK: Step 2 — what happens, acknowledge, hold
+
+    private var confirmPage: some View {
+        let fresh = choice == .startFresh
+        let items = rows(for: choice ?? .startFresh)
+        return VStack(alignment: .leading, spacing: 20) {
+            Image(systemName: fresh ? "arrow.counterclockwise.circle.fill" : "icloud.slash.fill")
+                .font(.system(size: 52)).symbolRenderingMode(.hierarchical).foregroundStyle(fresh ? .orange : .red)
+                .accessibilityHidden(true)
+            Text(L10n.text(fresh ? "Start Fresh?" : "Delete All iCloud Data?")).font(.largeTitle.bold())
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(items.indices, id: \.self) { index in
+                    let item = items[index]
+                    effectRow(item.symbol, item.tint, item.title, item.detail)
+                    if index < items.count - 1 { Divider().padding(.leading, 56) }
+                }
+            }
+            .padding(.vertical, 4)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            Text(L10n.text("Check each item to continue.")).font(.footnote).foregroundStyle(.secondary)
+            let checks = acknowledgments(for: choice ?? .startFresh)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(checks, id: \.self) { text in
+                    let checked = acknowledged.contains(text)
+                    Button {
+                        if checked { acknowledged.remove(text) } else { acknowledged.insert(text) }
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                .font(.title3).foregroundStyle(checked ? Color.red : Color.secondary)
+                                .contentTransition(.symbolEffect(.replace))
+                            Text(L10n.text(text)).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(checked ? .isSelected : [])
+                    .accessibilityIdentifier("deleteAll.ack")
+                    if text != checks.last { Divider().padding(.leading, 50) }
+                }
+            }
+            .padding(.vertical, 4)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+            if acknowledged.count == checks.count {
+                Text(L10n.text("Touch and hold the button for %@ seconds. Letting go early cancels.", String(Int(Self.holdSeconds))))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if working {
+                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 18)
+                } else {
+                    HoldToConfirmButton(title: fresh ? "Hold to Start Fresh" : "Hold to Delete", duration: Self.holdSeconds,
+                                        confirmTitle: fresh ? "Start Fresh" : "Delete", identifier: "deleteAll.hold") { run() }
+                }
+            }
+        }
+    }
+
+    private struct Effect { let symbol: String; let tint: Color; let title: String; let detail: String }
+
+    private func rows(for choice: Choice) -> [Effect] {
+        switch choice {
+        case .startFresh:
+            var rows = [
+                Effect(symbol: "clock.badge.checkmark", tint: .green, title: "Your Data Is Backed Up First",
+                       detail: "A backup of everything as it is now is made and kept longer. Restore it from Automatic Backups any time."),
+                Effect(symbol: "tray.fill", tint: .orange, title: "This Device Starts Empty",
+                       detail: "Saved works and images, folders, notes, challenges, taste history and settings are emptied. Sign-ins, downloaded works, covers and caches stay."),
+            ]
+            if env.sync.enabled {
+                rows.append(Effect(symbol: "ipad.and.iphone", tint: .red, title: "Your Other Devices Start Empty Too",
+                                   detail: "iCloud Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in iCloud is deleted."))
+            }
+            rows.append(Effect(symbol: "icloud.fill", tint: .blue, title: "Backups in iCloud Stay",
+                               detail: "Automatic backups in iCloud Drive are not deleted."))
+            rows.append(Effect(symbol: "arrow.clockwise", tint: .gray, title: "TEGNAL Opens Again to Finish",
+                               detail: "Nothing changes until you close TEGNAL completely and open it again. Until then you can cancel."))
+            return rows
+        case .eraseICloud:
+            return [
+                Effect(symbol: "icloud.slash.fill", tint: .red, title: "Everything in iCloud Is Deleted",
+                       detail: "The synced library, taste history and the automatic backups of every device on this Apple account. This can’t be undone."),
+                Effect(symbol: "iphone", tint: .green, title: "This Device Keeps Its Data",
+                       detail: "Your libraries, settings and the backups on this device stay as they are."),
+                Effect(symbol: "arrow.triangle.2.circlepath", tint: .orange, title: "iCloud Sync Turns Off",
+                       detail: "iCloud Sync and Keep in iCloud are turned off on this device, so nothing is sent to iCloud again until you turn them on."),
+                Effect(symbol: "ipad.and.iphone", tint: .orange, title: "Turn It Off on Other Devices First",
+                       detail: "A device that still syncs sends its library back to iCloud. Turn iCloud Sync off there before deleting."),
+            ]
+        }
+    }
+
+    private func acknowledgments(for choice: Choice) -> [String] {
+        switch choice {
+        case .startFresh:
+            return ["I understand the libraries and settings on this device will be emptied.",
+                    env.sync.enabled ? "I understand my other devices syncing with iCloud will be emptied too." : nil,
+                    "I understand I can restore the backup kept longer from Automatic Backups."].compactMap { $0 }
+        case .eraseICloud:
+            return ["I understand everything TEGNAL keeps in iCloud, backups included, will be deleted for good.",
+                    "I understand iCloud Sync will be turned off on this device."]
+        }
+    }
+
+    private func effectRow(_ symbol: String, _ tint: Color, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 30, height: 30).background(tint.gradient, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.text(title)).font(.headline)
+                Text(L10n.text(detail)).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var erasedPage: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Image(systemName: "checkmark.icloud.fill")
+                .font(.system(size: 56)).symbolRenderingMode(.hierarchical).foregroundStyle(.green)
+                .accessibilityHidden(true)
+            Text(L10n.text("iCloud Data Deleted")).font(.largeTitle.bold())
+            Text(L10n.text("Everything TEGNAL kept in iCloud was deleted. iCloud may take a while to free the space. Your data on this device is unchanged, and iCloud Sync is off."))
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("deleteAll.erased")
+        }
+    }
+
+    private func forwardLink(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.footnote)
+                .foregroundStyle(enabled ? Color.secondary : Color.secondary.opacity(0.5))
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
+        }
+        .buttonStyle(.plain).disabled(!enabled)
+        .padding(.top, 12)
+        .accessibilityIdentifier("deleteAll.continue")
+    }
+
+    private func run() {
+        guard let choice else { return }
+        working = true
+        let env = env
+        Task {
+            defer { working = false }
+            do {
+                switch choice {
+                case .startFresh:
+                    try await env.backups.startFresh()
+                    done = true
+                    // The cover asking to reopen TEGNAL takes over from here.
+                    dismiss()
+                case .eraseICloud:
+                    env.sync.enabled = false
+                    try await env.backups.eraseICloud()
+                    done = true
+                    erased = true
+                }
+            } catch { failure = error.localizedDescription }
+        }
     }
 }

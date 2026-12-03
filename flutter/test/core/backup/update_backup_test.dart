@@ -233,66 +233,72 @@ void main() {
     expect(BackupRetention.expired(items), isEmpty);
   });
 
-  test('retention deletes unprotected backups until the rest fit, the oldest of all last', () {
+  test('backups kept longer are the newest of each purpose, per device', () {
+    final now = DateTime.fromMillisecondsSinceEpoch(400 * 86400 * 1000, isUtc: true);
     final items = [
-      item('s0', BackupKind.safety, day: 0, mb: 30),
-      item('p1', BackupKind.patch, day: 1, mb: 30),
-      item('m2', BackupKind.manual, day: 2, mb: 30),
-      item('s3', BackupKind.safety, day: 3, mb: 30),
-      item('m4', BackupKind.manual, day: 4, mb: 30),
-      item('p5', BackupKind.patch, day: 5, mb: 30),
-      item('min6', BackupKind.minor, day: 6, mb: 30),
+      item('p1', BackupKind.patch, day: 100, mb: 1),
+      item('p2', BackupKind.patch, day: 200, mb: 1),
+      item('min3', BackupKind.minor, day: 150, mb: 1),
+      item('m1', BackupKind.manual, day: 50, mb: 1),
+      item('m2', BackupKind.manual, day: 60, mb: 1),
+      item('s-old', BackupKind.safety, day: 300, mb: 1),
+      item('a', BackupKind.periodic, day: 390, mb: 1),
+      item('other-p', BackupKind.patch, day: 10, mb: 1, device: 'other'),
+      item('other-s', BackupKind.safety, day: 380, mb: 1, device: 'other'),
     ];
-    // 210 MB: p1 is one of the two newest patches, s3 and m4 the newest safety and manual backups; the older ones go.
-    expect(BackupRetention.expired(items), ['m2', 's0']);
-    final more = [...items, item('p7', BackupKind.patch, day: 7, mb: 1)];
-    expect(BackupRetention.expired(more), [
-      'p1',
-      'm2',
-      's0',
-    ], reason: 'A third patch is no longer protected, and deleting stops when nothing unprotected is left');
+    expect(BackupRetention.longKept(items, now: now), {'p2', 'm2', 'a', 'other-p', 'other-s'});
+    final chosen = BackupRetention.longKept(items, choices: {'p1': BackupKeepChoice.long, 'a': BackupKeepChoice.always}, now: now);
+    expect(chosen, contains('p1'));
+    expect(chosen, isNot(contains('a')));
+    expect(BackupRetention.keep(items, choices: {'a': BackupKeepChoice.always}, now: now)['a'], BackupKeep.always);
+    expect(BackupRetention.keep(items, now: now)['p1'], BackupKeep.ordinary, reason: 'Older update backups are ordinary now');
   });
 
-  test('retention keeps protected backups even when they alone exceed the limit', () {
-    final items = [
-      item('p1', BackupKind.patch, day: 1, mb: 60),
-      item('p2', BackupKind.patch, day: 2, mb: 60),
-      item('min0', BackupKind.minor, day: 0, mb: 60),
-      item('min3', BackupKind.minor, day: 3, mb: 60),
-      item('m-old', BackupKind.manual, day: 0, mb: 1),
-      item('m4', BackupKind.manual, day: 4, mb: 1),
-      item('other-p', BackupKind.patch, day: 1, mb: 60, device: 'other'),
-      item('other-min', BackupKind.minor, day: 1, mb: 60, device: 'other'),
-    ];
-    expect(BackupRetention.expired(items), [
-      'min0',
-      'm-old',
-    ], reason: 'Only the older minor and the older manual one may go; each device keeps its own protected backups');
-    expect(BackupRetention.protected(items), {'p1', 'p2', 'min3', 'm4', 'other-p', 'other-min'});
+  test('always-kept backups are outside the limit and never go', () {
+    final items = [item('big', BackupKind.manual, day: 1, mb: 300), item('b', BackupKind.periodic, day: 2, mb: 30), item('c', BackupKind.periodic, day: 3, mb: 30)];
+    const pinned = {'big': BackupKeepChoice.always};
+    expect(BackupRetention.expired(items, choices: pinned), isEmpty, reason: 'Only 60 MB count');
+    expect(BackupRetention.expired([...items, item('d', BackupKind.patch, day: 4, mb: 50)], choices: pinned), hasLength(1));
+    expect(BackupRetention.thinned(items, now: DateTime.utc(2030), choices: pinned), isNot(contains('big')));
   });
 
-  test('the newest safety and manual backups of a device survive every later pass', () {
+  test('backups kept longer go only after every ordinary one, oldest first', () {
+    final now = DateTime.fromMillisecondsSinceEpoch(400 * 86400 * 1000, isUtc: true);
     final items = [
-      item('old', BackupKind.manual, day: 1, mb: 90),
-      item('safety', BackupKind.safety, day: 2, mb: 60),
-      item('manual', BackupKind.manual, day: 3, mb: 60),
-      item('other-safety', BackupKind.safety, day: 1, mb: 60, device: 'other'),
-      item('other-manual', BackupKind.manual, day: 1, mb: 60, device: 'other'),
+      item('u1', BackupKind.patch, day: 100, mb: 40),
+      item('u2', BackupKind.patch, day: 200, mb: 40),
+      item('u3', BackupKind.minor, day: 300, mb: 40),
+      item('m', BackupKind.manual, day: 150, mb: 10),
+      item('o1', BackupKind.periodic, day: 250, mb: 10),
+      item('o2', BackupKind.periodic, day: 260, mb: 10),
+      item('latest', BackupKind.periodic, day: 390, mb: 10),
     ];
-    for (final keeping in [
-      <String>{},
-      {'something-else'},
-    ]) {
-      final expired = BackupRetention.expired(items, keeping: keeping);
-      expect(expired, ['old'], reason: 'passes with keeping $keeping');
-      expect(expired, isNot(contains('safety')));
-      expect(expired, isNot(contains('manual')));
-    }
-    expect(BackupRetention.protected(items), {'safety', 'manual', 'other-safety', 'other-manual'});
-    // Newer ones replace them as the protected ones, and the former newest becomes ordinary.
-    final newer = [...items, item('safety-2', BackupKind.safety, day: 4, mb: 1)];
-    expect(BackupRetention.protected(newer), contains('safety-2'));
-    expect(BackupRetention.protected(newer), isNot(contains('safety')));
+    expect(BackupRetention.expired(items, now: now).toSet().difference({'u1', 'u2', 'o1', 'o2'}), isEmpty);
+    expect(BackupRetention.expired(items, limit: 50 * 1024 * 1024, now: now).last, 'm');
+    expect(BackupRetention.expired(items, limit: 1, now: now).toSet(), {'u1', 'u2', 'o1', 'o2', 'm', 'u3'});
+  });
+
+  test('keep choices merge by the newest of any device, in the same JSON as iOS', () {
+    final a = BackupKeepList(
+      device: 'a',
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(10000, isUtc: true),
+      marks: {
+        'x': BackupKeepMark(keep: BackupKeepChoice.always, at: DateTime.fromMillisecondsSinceEpoch(5000, isUtc: true)),
+        'y': BackupKeepMark(keep: BackupKeepChoice.long, at: DateTime.fromMillisecondsSinceEpoch(9000, isUtc: true)),
+      },
+    );
+    final b = BackupKeepList(
+      device: 'b',
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(20000, isUtc: true),
+      marks: {'x': BackupKeepMark(keep: BackupKeepChoice.automatic, at: DateTime.fromMillisecondsSinceEpoch(7000, isUtc: true))},
+    );
+    expect(BackupKeepList.merged([a, b]), {'y': BackupKeepChoice.long});
+    final decoded = BackupKeepList.decode(a.encode())!;
+    expect(decoded.marks, a.marks);
+    expect(decoded.updatedAt, a.updatedAt);
+    expect(BackupKeepList.decode('{"device":"a","marks":{"x":{"at":5,"keep":"always"}},"updatedAt":10}')!.marks['x']!.keep, BackupKeepChoice.always);
+    expect(BackupKeepList.deviceOf(BackupKeepList.fileName('a1b2')), 'a1b2');
+    expect(BackupName.tryParse(BackupKeepList.fileName('a1b2')), isNull);
   });
 
   test('retention counts a backup in two vaults once', () {

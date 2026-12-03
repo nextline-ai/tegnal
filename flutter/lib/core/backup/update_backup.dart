@@ -133,6 +133,9 @@ class BackupRestoreReport {
   final bool succeeded;
   final String? message;
 
+  /// A fresh start rather than a backup put back.
+  bool get isFreshStart => backup == UpdateBackup.freshStartName;
+
   String encode() => jsonEncode({'backup': backup, 'date': backupDateText(date), 'message': message, 'succeeded': succeeded});
 
   static BackupRestoreReport? decode(Object? text) {
@@ -171,6 +174,9 @@ class PendingBackupRestore {
   /// How many launches started applying this restore. A launch that finishes removes the marker, so a marker
   /// with attempts left behind means the app was killed while applying.
   final int attempts;
+
+  /// A fresh start (empty libraries and settings) rather than a backup put back.
+  bool get isFreshStart => name == UpdateBackup.freshStartName;
 
   PendingBackupRestore attempted() =>
       PendingBackupRestore(name: name, id: id, kind: kind, createdAt: createdAt, dataVersion: dataVersion, stagedAt: stagedAt, attempts: attempts + 1);
@@ -241,6 +247,17 @@ abstract final class UpdateBackup {
   /// The Google Drive twin of iOS "Keep in iCloud".
   static const keepInDriveKey = 'backup.keepInDrive';
   static const periodicKey = 'backup.periodicEnabled';
+
+  /// Backups this device has seen in Drive or sent there, so one deleted from Drive on another device
+  /// is not sent back from this device's copy.
+  static const inDriveKey = 'backup.inDrive';
+
+  /// The name a staged fresh start goes by in place of a backup's file name.
+  static const freshStartName = 'fresh-start';
+
+  /// Set when a fresh start was applied with library sync on: the taste history in Drive is removed once
+  /// Drive can be reached, so the other devices' history does not come back.
+  static const cloudTasteResetKey = 'backup.cloudTasteReset';
 
   /// Set by a restore; the library sync sends the restored library as the newest state.
   static const libraryReplacedKey = 'backup.libraryReplacedAt';
@@ -539,8 +556,50 @@ abstract final class UpdateBackup {
     }
   }
 
-  /// Moves a prepared folder into place and writes the marker the next launch looks for.
-  static Future<void> stageRestore(Directory folder, {required BackupManifest manifest, required BackupSetup setup}) async {
+  /// Stages empty libraries and settings, applied at the next launch like a restore: the databases a new
+  /// install starts with, and a preferences store holding nothing, so only the kept keys remain. Files the
+  /// restore writes only when missing (download records and the like) stay as they are, and so does
+  /// everything outside a backup.
+  static Future<void> stageFreshStart(BackupSetup setup) async {
+    final folder = Directory('${setup.restore.path}/incoming-${_uuid()}');
+    final databases = Directory('${folder.path}/db')..createSync(recursive: true);
+    Directory('${folder.path}/prefs').createSync(recursive: true);
+    try {
+      final path = databases.path;
+      await Isolate.run(() {
+        final preferences = AppPreferences.memory();
+        AppDatabase.open(path: '$path/memo.sqlite', preferences: preferences).dbWriter.close();
+        BooruStore(path: '$path/booru.sqlite', preferences: preferences).database.close();
+        checkDatabases(Directory(path));
+      });
+      File('${folder.path}/${BackupEntry.preferences}').writeAsBytesSync(BackupPreferences.encode(const {}), flush: true);
+    } on Object {
+      if (folder.existsSync()) folder.deleteSync(recursive: true);
+      rethrow;
+    }
+    final manifest = BackupManifest(
+      id: freshStartName,
+      kind: BackupKind.manual,
+      platform: setup.platform,
+      createdAt: setup.now(),
+      dataVersion: setup.appVersion,
+      dataBuild: setup.appBuild,
+      appVersion: setup.appVersion,
+      appBuild: setup.appBuild,
+      device: setup.device,
+      counts: const BackupCounts(works: 0, images: 0),
+    );
+    try {
+      await stageRestore(folder, manifest: manifest, setup: setup, name: freshStartName);
+    } on Object {
+      if (folder.existsSync()) folder.deleteSync(recursive: true);
+      rethrow;
+    }
+  }
+
+  /// Moves a prepared folder into place and writes the marker the next launch looks for. [name] stands in for
+  /// the backup's file name (a fresh start has none).
+  static Future<void> stageRestore(Directory folder, {required BackupManifest manifest, required BackupSetup setup, String? name}) async {
     // A restore the last launch could not finish still holds the only copy of the original databases.
     if (Directory('${setup.restore.path}/previous').existsSync()) throw BackupError.unavailable;
     cancelPendingRestore(setup);
@@ -548,7 +607,7 @@ abstract final class UpdateBackup {
     _writeMarker(
       setup,
       PendingBackupRestore(
-        name: manifest.fileName,
+        name: name ?? manifest.fileName,
         id: manifest.id,
         kind: manifest.kind,
         createdAt: manifest.createdAt,
@@ -628,7 +687,7 @@ abstract final class UpdateBackup {
         keepTasteDevice(previous, setup.dataFolder);
         verifyOpens(setup.dataFolder);
         _step('check');
-        await _applyPreferences(staged, previous, setup);
+        await _applyPreferences(staged, previous, setup, freshStart: pending.isFreshStart);
         _step('preferences');
         // The commit: from here the restore stands. A marker that cannot be removed undoes everything.
         _commit(setup, markerFile);
@@ -754,7 +813,7 @@ abstract final class UpdateBackup {
   /// The backup's keys replace the current ones, except the kept keys. No favorites sync runs again
   /// until the person answers the first-sync choice; accounts declined before or now stay declined.
   /// Returns the keys as they were, so a failure later in the restore can put them back.
-  static Future<Map<String, Object>> _applyPreferences(Directory staged, Directory previous, BackupSetup setup) async {
+  static Future<Map<String, Object>> _applyPreferences(Directory staged, Directory previous, BackupSetup setup, {bool freshStart = false}) async {
     final current = await setup.preferences.all();
     // Kept beside the original databases, so a rollback after a killed launch can put the preferences back too.
     File('${previous.path}/$_previousPreferences').writeAsBytesSync(BackupPreferences.encode(current), flush: true);
@@ -775,7 +834,11 @@ abstract final class UpdateBackup {
     // The next library sync sends the restored library as the newest state. Only where sync is on: with it off or
     // signed out the signal would wait for months and stamp the library with this time. A normal capture handles it.
     next.remove(libraryReplacedKey);
-    if (current[driveSyncEnabledKey] == true) next[libraryReplacedKey] = setup.now().millisecondsSinceEpoch / 1000;
+    if (current[driveSyncEnabledKey] == true) {
+      next[libraryReplacedKey] = setup.now().millisecondsSinceEpoch / 1000;
+      // After a fresh start the other devices' taste history in Drive goes too (`AutomaticBackups.afterLaunch`).
+      if (freshStart) next[cloudTasteResetKey] = true;
+    }
     try {
       await setup.preferences.replaceAll(next);
     } on Object {

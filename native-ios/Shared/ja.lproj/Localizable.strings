@@ -2507,7 +2507,6 @@
 "Delete an Always-Kept Backup?" = "常に保管されるバックアップを削除しますか？";
 "Delete This Backup?" = "このバックアップを削除しますか？";
 "Delete Anyway" = "それでも削除";
-"TEGNAL keeps this backup whatever the total size, so you can go back after an update. Once it is deleted, you can no longer go back to this version of your data. This can’t be undone." = "TEGNALは合計サイズに関係なくこのバックアップを常に保管し、アップデート後でも元に戻せるようにしています。削除すると、このバージョンのデータには戻せなくなります。この操作は取り消せません。";
 "This backup is deleted from this device and from iCloud. This can’t be undone." = "このバックアップをこのデバイスとiCloudから削除します。この操作は取り消せません。";
 "The last restore did not finish, so your library was left as it was." = "前回の復元は完了しなかったため、ライブラリはそのままです。";
 "Dismiss" = "閉じる";
@@ -2530,6 +2529,20 @@
 "From %@" = "%@で作成";
 "From another device" = "別のデバイスで作成";
 "Always kept" = "常に保管";
+"You chose to always keep this backup, so TEGNAL never removes it. Once it is deleted, you can no longer go back to this point. It is deleted from this device and from iCloud. This can’t be undone." = "常に保管するよう指定したバックアップのため、TEGNALが削除することはありません。削除すると、この時点には戻れなくなります。このデバイスとiCloudの両方から削除され、元に戻せません。";
+"Always Kept, Outside the Limit" = "常に保管（上限の対象外）";
+"Always Kept" = "常に保管";
+"Backups you always keep are outside the %@ limit and are never removed by TEGNAL. Only you can delete them. Together they take %@." = "常に保管するバックアップは%@の上限に含まれず、TEGNALが削除することはありません。削除できるのはあなただけです。合計%@です。";
+"These backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing." = "これらのバックアップは合計%@まで保管します。上限を超えると、近い時点の別のバックアップがあるものから削除するため、古いバックアップは消えずに間隔が広がります。";
+"Some are kept longer: the newest backup, the newest made before an update, the newest made by hand, the newest made before a restore for a month, and any you choose. They count toward the limit but are removed only after all others, oldest first." = "一部は長期保管します：最新のバックアップ、アップデート前の最新のバックアップ、手動で作成した最新のバックアップ、復元前の最新のバックアップ（1か月間）、そしてあなたが指定したものです。上限には含まれますが、ほかのバックアップがすべて削除されてから、古いものから削除されます。";
+"To keep a backup longer or always, choose it from the backup’s menu. Always-kept backups are outside the limit." = "バックアップを長期保管または常に保管するには、バックアップのメニューから選んでください。常に保管するバックアップは上限の対象外です。";
+"Stop Always Keeping" = "常に保管を解除";
+"Always Keep" = "常に保管";
+"Kept longer, by your choice" = "長期保管（指定済み）";
+"Kept longer" = "長期保管";
+"Keep Automatically" = "自動";
+"Keep Longer" = "長期保管";
+"Keeping" = "保管方法";
 "In iCloud, not on this device yet" = "iCloudにあり、このデバイスにはまだありません";
 "Downloading from iCloud…" = "iCloudからダウンロード中…";
 "Backup Actions" = "バックアップのメニュー";
@@ -2555,7 +2568,6 @@
 "No backups yet. One is made automatically every 3 days and before each update." = "まだバックアップはありません。3日ごとと、アップデートの前に自動で作成されます。";
 "Restore any backup to bring TEGNAL back to how it was at that time. Your data as it is now is backed up first." = "バックアップを復元すると、TEGNALはその時点の状態に戻ります。復元の前に現在のデータをバックアップします。";
 "Automatic backups are all kept for two weeks. After that they are spaced further apart as they age: one every two weeks, then one every eight weeks after three months, then one every six months after a year." = "自動バックアップは2週間はすべて保管します。その後は古くなるほど間隔を空けて残します：2週間に1件、3か月を過ぎると8週間に1件、1年を過ぎると6か月に1件。";
-"Backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing. The newest backup of each kind, the two newest made before updates and the newest made before a restore are always kept." = "バックアップは合計で最大%@まで保管します。上限を超えると、近い時点の別のバックアップと間隔の狭いものから削除するため、古いバックアップは消えるのではなく間隔が広がります。種類ごとの最新のバックアップ、アップデート前に作られた新しい2件、復元前に作られた最新の1件は常に保管します。";
 
 /* AI Lab */
 "lab.title" = "AIラボ";
@@ -3711,3 +3723,49 @@
 "censor.video.soundOnly" = "検閲中は音声のみ";
 "censor.browser.title" = "検閲中は隠れています";
 "censor.browser.message" = "Webページは検査できないため、内蔵ブラウザは隠しています。見るには設定で検閲をオフにしてください。";
+
+/* Delete All Data */
+"Delete All Data" = "すべてのデータを削除";
+"Start over with an empty library, or delete everything TEGNAL keeps in iCloud." = "空のライブラリでやり直すか、TEGNALがiCloudに保管しているものをすべて削除します。";
+"Keep My Data" = "データを残す";
+"Unable to Delete" = "削除できません";
+"Choose what to delete. Nothing is deleted until you confirm on the next page." = "削除する内容を選んでください。次のページで確認するまで何も削除されません。";
+"Start Fresh" = "新しく始める";
+"Empties your libraries, folders and settings on this device and starts iCloud Sync again from the empty library. Your data as it is now is saved first as a backup kept longer." = "このデバイスのライブラリ、フォルダ、設定を空にし、空のライブラリからiCloud同期をやり直します。現在のデータは先に長期保管のバックアップとして残します。";
+"Delete All iCloud Data" = "iCloudのデータをすべて削除";
+"Deletes everything TEGNAL keeps in iCloud: the synced library, taste history and the automatic backups of every device. The data on this device stays." = "TEGNALがiCloudに保管しているものをすべて削除します：同期されたライブラリ、好み分析の履歴、すべてのデバイスの自動バックアップ。このデバイスのデータはそのまま残ります。";
+"Downloaded works, covers and caches are not part of either. Delete them in Downloads and Image Cache." = "ダウンロードした作品、表紙、キャッシュはどちらにも含まれません。ダウンロードと画像キャッシュから削除してください。";
+"Start Fresh?" = "新しく始めますか？";
+"Delete All iCloud Data?" = "iCloudのデータをすべて削除しますか？";
+"Hold to Start Fresh" = "長押しで新しく始める";
+"Hold to Delete" = "長押しで削除";
+"Your Data Is Backed Up First" = "先に現在のデータをバックアップします";
+"A backup of everything as it is now is made and kept longer. Restore it from Automatic Backups any time." = "現在の状態のバックアップを作成し、長期保管します。いつでも自動バックアップから復元できます。";
+"This Device Starts Empty" = "このデバイスは空の状態から始まります";
+"Saved works and images, folders, notes, challenges, taste history and settings are emptied. Sign-ins, downloaded works, covers and caches stay." = "保存した作品と画像、フォルダ、メモ、チャレンジ、好み分析の履歴、設定が空になります。サインイン情報、ダウンロードした作品、表紙、キャッシュは残ります。";
+"Your Other Devices Start Empty Too" = "ほかのデバイスも空になります";
+"iCloud Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in iCloud is deleted." = "iCloud同期が空のライブラリからやり直すため、同期しているデバイスも空になります。iCloudの好み分析の履歴は削除されます。";
+"Backups in iCloud Stay" = "iCloudのバックアップは残ります";
+"Automatic backups in iCloud Drive are not deleted." = "iCloud Driveの自動バックアップは削除されません。";
+"TEGNAL Opens Again to Finish" = "TEGNALを開き直すと完了します";
+"Nothing changes until you close TEGNAL completely and open it again. Until then you can cancel." = "TEGNALを完全に閉じて開き直すまで何も変わりません。それまではキャンセルできます。";
+"Everything in iCloud Is Deleted" = "iCloudのすべてが削除されます";
+"The synced library, taste history and the automatic backups of every device on this Apple account. This can’t be undone." = "このAppleアカウントのすべてのデバイスの、同期されたライブラリ、好み分析の履歴、自動バックアップが削除されます。元に戻せません。";
+"This Device Keeps Its Data" = "このデバイスのデータはそのままです";
+"Your libraries, settings and the backups on this device stay as they are." = "このデバイスのライブラリ、設定、バックアップはそのまま残ります。";
+"iCloud Sync Turns Off" = "iCloud同期がオフになります";
+"iCloud Sync and Keep in iCloud are turned off on this device, so nothing is sent to iCloud again until you turn them on." = "このデバイスでiCloud同期とiCloudに保管がオフになり、再びオンにするまでiCloudには何も送られません。";
+"Turn It Off on Other Devices First" = "先にほかのデバイスでオフにしてください";
+"A device that still syncs sends its library back to iCloud. Turn iCloud Sync off there before deleting." = "同期がオンのデバイスは、自分のライブラリをiCloudに送り直します。削除する前に、そのデバイスでiCloud同期をオフにしてください。";
+"I understand the libraries and settings on this device will be emptied." = "このデバイスのライブラリと設定が空になることを理解しました。";
+"I understand my other devices syncing with iCloud will be emptied too." = "iCloudで同期しているほかのデバイスも空になることを理解しました。";
+"I understand I can restore the backup kept longer from Automatic Backups." = "長期保管のバックアップは自動バックアップから復元できることを理解しました。";
+"I understand everything TEGNAL keeps in iCloud, backups included, will be deleted for good." = "バックアップを含め、TEGNALがiCloudに保管しているものがすべて完全に削除されることを理解しました。";
+"I understand iCloud Sync will be turned off on this device." = "このデバイスでiCloud同期がオフになることを理解しました。";
+"iCloud Data Deleted" = "iCloudのデータを削除しました";
+"Everything TEGNAL kept in iCloud was deleted. iCloud may take a while to free the space. Your data on this device is unchanged, and iCloud Sync is off." = "TEGNALがiCloudに保管していたものをすべて削除しました。iCloudの空き容量に反映されるまで時間がかかることがあります。このデバイスのデータはそのままで、iCloud同期はオフです。";
+"Ready to Start Fresh" = "新しく始める準備ができました";
+"Your data as it is now was backed up and kept longer." = "現在のデータはバックアップされ、長期保管されます。";
+"Close TEGNAL completely, then open it again. It starts with an empty library." = "TEGNALを完全に閉じてから、もう一度開いてください。空のライブラリで始まります。";
+"Until then nothing has changed. Cancel to keep using TEGNAL as it is." = "それまでは何も変わっていません。キャンセルすると、今のままTEGNALを使い続けられます。";
+"TEGNAL started fresh. Your earlier data is in a backup kept longer." = "TEGNALを新しく始めました。以前のデータは長期保管のバックアップにあります。";
