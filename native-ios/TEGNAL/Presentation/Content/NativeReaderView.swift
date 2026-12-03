@@ -62,6 +62,7 @@ struct NativeReaderView: View {
     @State private var viewports: [Int: CGRect] = [:]
     @State private var toast: String?
     @State private var confirmingDownloadDelete = false
+    @State private var confirmingDownloadCancel = false
     @State private var saveFeedback: WorkSaveFeedback?
     /// Whether the work is bookmarked, read again each time the quick menu opens.
     @State private var saved = false
@@ -267,6 +268,18 @@ struct NativeReaderView: View {
         } message: {
             Text(L10n.text("Continue from page %@?", String(describing: opening.page)))
         }
+        // Tapped while it downloads: cancel it, or (when it stopped) start it again.
+        .alert(L10n.text("Cancel Download?"), isPresented: $confirmingDownloadCancel) {
+            Button(L10n.text("Cancel Download"), role: .destructive) {
+                DownloadStore.shared.removeComic(galleryID); toast = L10n.text("Download canceled")
+            }.accessibilityIdentifier("reader.download.cancel")
+            if DownloadStore.shared.isComicStalled(galleryID) {
+                Button(L10n.text("Resume")) { DownloadStore.shared.resumeComic(galleryID) }
+            }
+            Button(L10n.text("Keep Downloading"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("Pages downloaded so far are deleted."))
+        }
         .alert(L10n.text("Delete Download?"), isPresented: $confirmingDownloadDelete) {
             Button(L10n.text("Delete"), role: .destructive) { deleteDownload() }
                 .accessibilityIdentifier("reader.download.delete")
@@ -469,7 +482,7 @@ struct NativeReaderView: View {
                        icon: downloaded ? "arrow.down.circle.fill" : progress != nil ? "arrow.down" : "arrow.down.circle",
                        id: downloaded ? "download.offline" : progress != nil ? "download.progress" : "download", compact: compact, progress: progress) {
                 if downloaded { confirmingDownloadDelete = true }
-                else if progress != nil { DownloadStore.shared.resumeComic(galleryID) }
+                else if progress != nil { confirmingDownloadCancel = true }
                 else if let gallery { DownloadStore.shared.enqueue(gallery) }
             }.disabled(gallery == nil)
             menuButton(L10n.text(saved ? "Remove Bookmark" : "Bookmark"), icon: saved ? "bookmark.fill" : "bookmark", id: "bookmark", compact: compact,

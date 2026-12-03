@@ -154,6 +154,10 @@ private struct DownloadSettings: Codable {
         guard let item = items.first(where: { $0.mode == .manga && $0.gallery?.id == galleryID && $0.status != .completed }) else { return nil }
         return Double(item.files.count) / Double(max(1, item.total))
     }
+    /// Whether a comics work's unfinished download stopped (paused or failed) rather than running.
+    func isComicStalled(_ galleryID: Int64) -> Bool {
+        items.contains { $0.mode == .manga && $0.gallery?.id == galleryID && [.paused, .failed].contains($0.status) }
+    }
     /// Starts a paused or failed comics download again; one already running is left going.
     func resumeComic(_ galleryID: Int64) {
         for item in items where item.mode == .manga && item.gallery?.id == galleryID { resume(item.id) }
