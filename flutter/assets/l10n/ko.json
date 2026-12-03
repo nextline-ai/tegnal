@@ -2156,7 +2156,7 @@
  "Uses Almost No iCloud Storage": "iCloud 용량은 거의 쓰지 않습니다",
  "Uses smaller compressed images when available. Load Original Images takes priority over this setting.": "사이트에서 제공하는 더 작은 압축 이미지를 사용합니다. 원본 이미지 불러오기가 켜져 있으면 원본을 우선합니다.",
  "Uses the works you view and save to find recommendations and build your statistics. Turn off to pause new analysis without deleting your library.": "열어본 작품과 보관한 작품을 바탕으로 추천과 통계를 만듭니다. 끄면 새 분석만 멈추며 보관함은 유지됩니다.",
- "Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices.": "따로 선택하지 않으면 기기의 언어로 번역합니다. 번역 언어는 만화 모드와 이미지 모드에서 각각 기억합니다.",
+ "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.": "따로 선택하지 않으면 기기의 언어로 번역합니다. 번역 언어는 모드마다 따로 기억합니다.",
  "Validate Client": "클라이언트 확인",
  "Verification is taking longer than expected. Reload, or reset this website’s cookies and try again.": "사이트 확인이 지연되고 있습니다. 새로고침하거나 이 사이트의 쿠키를 초기화한 뒤 다시 시도하세요.",
  "Version": "버전",
@@ -3349,5 +3349,10 @@
  "I understand everything TEGNAL keeps in Google Drive, backups included, will be deleted for good.": "백업을 포함해 TEGNAL이 Google 드라이브에 보관한 모든 것이 영구히 삭제된다는 것을 이해했습니다.",
  "I understand Google Drive Sync will be turned off on this device.": "이 기기에서 Google 드라이브 동기화가 꺼진다는 것을 이해했습니다.",
  "Google Drive Data Deleted": "Google 드라이브 데이터를 삭제했습니다",
- "Everything TEGNAL kept in Google Drive was deleted. Google Drive may take a while to free the space. Your data on this device is unchanged, and Google Drive Sync is off.": "TEGNAL이 Google 드라이브에 보관한 모든 것을 삭제했습니다. Google 드라이브 공간이 비워지기까지 시간이 걸릴 수 있습니다. 이 기기의 데이터는 그대로이며, Google 드라이브 동기화는 꺼져 있습니다."
+ "Everything TEGNAL kept in Google Drive was deleted. Google Drive may take a while to free the space. Your data on this device is unchanged, and Google Drive Sync is off.": "TEGNAL이 Google 드라이브에 보관한 모든 것을 삭제했습니다. Google 드라이브 공간이 비워지기까지 시간이 걸릴 수 있습니다. 이 기기의 데이터는 그대로이며, Google 드라이브 동기화는 꺼져 있습니다.",
+ "Translate Titles in Lists": "목록 제목 번역",
+ "feed.titleTranslation.footer.comics": "탐색, 검색, 저장의 작품 제목을 이 기기에서 번역 언어로 번역합니다. 정확도보다 속도를 우선합니다. 이 기기에 내려받지 않은 언어의 제목은 그대로 둡니다.",
+ "feed.titleTranslation.footer.video": "탐색, 검색, 저장의 동영상 제목을 이 기기에서 번역 언어로 번역합니다. 정확도보다 속도를 우선합니다. 이 기기에 내려받지 않은 언어의 제목은 그대로 둡니다.",
+ "Show Original Title": "원문 제목 보기",
+ "Show Translated Title": "번역된 제목 보기"
 }

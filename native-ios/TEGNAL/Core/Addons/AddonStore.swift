@@ -129,11 +129,11 @@ final class AddonRuntime: @unchecked Sendable {
     static let shared = AddonRuntime()
     @ObservationIgnored private let lock = NSLock()
     @ObservationIgnored private var state = AddonEffects()
-    @ObservationIgnored private var shownMode = AddonMode.comics
+    @ObservationIgnored private var shownMode: AddonMode? = .comics
 
     /// The mode on screen, for tag names drawn where the mode is not passed along (taste and recap texts,
     /// which always belong to the mode shown). Set by `AppEnvironment.mode`.
-    var displayedMode: AddonMode {
+    var displayedMode: AddonMode? {
         get { lock.withLock { shownMode } }
         set { lock.withLock { shownMode = newValue } }
     }

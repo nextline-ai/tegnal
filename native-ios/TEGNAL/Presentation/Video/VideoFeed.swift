@@ -265,12 +265,15 @@ struct VideoCard: View {
     @Environment(\.artworkCellStyle) private var style
     @ScaledMetric(relativeTo: .subheadline) private var titleSize: CGFloat = 15
     @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
+    @Environment(\.feedTitleTarget) private var titleTarget
+    @State private var titleState = FeedTitleState()
+    private var shownTitle: String { titleState.shown(item.title, target: titleTarget) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: style.inset(6)) {
             VideoPicture(item: item, previews: previews, showsSaved: showsSaved)
             VStack(alignment: .leading, spacing: style.inset(2)) {
-                Text(item.title).font(.system(size: style.fontSize(titleSize, minimum: 10), weight: .medium))
+                Text(shownTitle).font(.system(size: style.fontSize(titleSize, minimum: 10), weight: .medium))
                     .foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
                 let line = caption ?? VideoText.byline(item, showsUploader: showsUploader)
                 if !line.isEmpty {
@@ -281,9 +284,13 @@ struct VideoCard: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.title)
+        .accessibilityLabel(shownTitle)
         .accessibilityValue([VideoFormat.duration(item.duration), caption ?? VideoText.byline(item),
                              VideoDownloads.shared.isDownloaded(item) ? L10n.text("Downloaded") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+        // Titles translate only while they are shown, and only where video mode turned it on.
+        .task(id: FeedTitleState.id(item.title, target: titleTarget)) {
+            if let loaded = await FeedTitleState.load(item.title, target: titleTarget) { titleState = loaded }
+        }
     }
 }
 

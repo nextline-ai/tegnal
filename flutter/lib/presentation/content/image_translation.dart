@@ -13,6 +13,7 @@ import '../../core/support/preferences.dart';
 import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
+import 'feed_title_translation.dart';
 
 /// One piece of translated text and where it sits, as fractions of the image.
 class TranslatedRegion {
@@ -71,7 +72,10 @@ class TranslatedRegion {
 
     final groups = <List<TranslatedRegion>>[];
     for (final region in regions) {
-      final joined = [for (final (index, group) in groups.indexed) if (group.any((member) => touches(box(member), box(region)))) index];
+      final joined = [
+        for (final (index, group) in groups.indexed)
+          if (group.any((member) => touches(box(member), box(region)))) index,
+      ];
       if (joined.isEmpty) {
         groups.add([region]);
         continue;
@@ -491,8 +495,11 @@ abstract final class TranslationLanguage {
 
 /// `TranslationLanguageSettings`.
 class TranslationLanguagePage extends StatefulWidget {
-  const TranslationLanguagePage({super.key, required this.preferences});
+  const TranslationLanguagePage({super.key, required this.preferences, this.languageKey = TranslationLanguage.key});
   final Preferences preferences;
+
+  /// Video mode keeps its own language under its own key.
+  final String languageKey;
 
   @override
   State<TranslationLanguagePage> createState() => _TranslationLanguagePageState();
@@ -509,10 +516,14 @@ class _TranslationLanguagePageState extends State<TranslationLanguagePage> {
     });
   }
 
-  String get _selected => TranslationLanguage.preference(widget.preferences);
+  String get _selected => widget.preferences.string(widget.languageKey) ?? 'system';
 
   Widget _option(String value, String title, {Widget? help}) => FormRow(
-    onTap: () => setState(() => widget.preferences.set(TranslationLanguage.key, value)),
+    onTap: () => setState(() {
+      widget.preferences.set(widget.languageKey, value);
+      // Titles in lists follow the new language.
+      FeedTitleTranslation.changed();
+    }),
     child: Row(
       children: [
         Text(title, style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context))),
@@ -539,7 +550,7 @@ class _TranslationLanguagePageState extends State<TranslationLanguagePage> {
                 padding: const EdgeInsets.only(left: 4),
                 child: FormHelpButton(
                   title: L10n.text('Translation Language'),
-                  message: L10n.text('Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices.'),
+                  message: L10n.text('Uses your device’s language unless you choose another language below. Each mode remembers its own choice.'),
                 ),
               ),
             ),

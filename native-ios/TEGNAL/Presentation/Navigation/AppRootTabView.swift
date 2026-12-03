@@ -68,9 +68,9 @@ public struct AppRootTabView: View {
 
     private var library: some View {
         RetainedModeContainer(mode: env.mode,
-            manga: AnyView(mangaTabs.environment(\.displayedAppMode, .manga).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()),
+            manga: AnyView(mangaTabs.feedTitleTranslation(video: false).environment(\.displayedAppMode, .manga).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()),
             booru: AnyView(BooruRootView(selectedTab: $selectedTab).environment(\.displayedAppMode, .booru).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()),
-            video: AnyView(VideoRootView(selectedTab: $selectedTab).environment(\.displayedAppMode, .video).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()))
+            video: AnyView(VideoRootView(selectedTab: $selectedTab).feedTitleTranslation(video: true).environment(\.displayedAppMode, .video).environment(env).environment(env.booru).environment(\.locale, Locale(identifier: L10n.language)).clearTopScrollEdge()))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .clearTopScrollEdge()

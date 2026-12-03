@@ -29,6 +29,7 @@ import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../works/artwork_grid.dart';
+import 'feed_title_translation.dart' show FeedTitleBuilder;
 import 'gallery_preview_models.dart';
 import 'page_image_store.dart';
 import '../design/alert_dialog.dart';
@@ -653,13 +654,34 @@ class WorkDetailCover extends StatelessWidget {
 }
 
 /// `GalleryDetailHeading`: a two-line bold title that opens in full when tapped, and its summary.
-class GalleryDetailHeading extends StatelessWidget {
+/// With list titles translated, the translation shows first and a tap shows the original (a tap
+/// again, the translation); the full title then opens on a long press.
+class GalleryDetailHeading extends StatefulWidget {
   const GalleryDetailHeading({super.key, required this.title, required this.metadata});
   final String title;
   final String metadata;
 
   @override
+  State<GalleryDetailHeading> createState() => _GalleryDetailHeadingState();
+}
+
+class _GalleryDetailHeadingState extends State<GalleryDetailHeading> {
+  bool _showsOriginal = false;
+
+  @override
+  void didUpdateWidget(GalleryDetailHeading oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.title != widget.title) _showsOriginal = false;
+  }
+
+  void _showFull(String? translation) => showAppSheet<void>(
+    context,
+    builder: (context, controller) => _FullTitle(title: widget.title, translation: translation, controller: controller),
+  );
+
+  @override
   Widget build(BuildContext context) {
+    final title = widget.title, metadata = widget.metadata;
     final titleStyle = TegnalType.style(22, weight: FontWeight.w700, color: TegnalColors.label.resolveFrom(context)).copyWith(height: 1.27);
     final metadataStyle = TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context));
     // Reserve two title lines so the actions sit at the same height for every work,
@@ -679,12 +701,18 @@ class GalleryDetailHeading extends StatelessWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            GestureDetector(
-              onTap: () => showAppSheet<void>(
-                context,
-                builder: (context, controller) => _FullTitle(title: title, controller: controller),
-              ),
-              child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: titleStyle),
+            FeedTitleBuilder(
+              title: title,
+              video: false,
+              builder: (context, translated) {
+                final translation = translated == title ? null : translated;
+                return GestureDetector(
+                  key: const Key('content.detail.title'),
+                  onTap: () => translation == null ? _showFull(null) : setState(() => _showsOriginal = !_showsOriginal),
+                  onLongPress: translation == null ? null : () => _showFull(translation),
+                  child: Text(translation != null && !_showsOriginal ? translation : title, maxLines: 2, overflow: TextOverflow.ellipsis, style: titleStyle),
+                );
+              },
             ),
             Text(metadata, style: metadataStyle),
           ],
@@ -695,8 +723,9 @@ class GalleryDetailHeading extends StatelessWidget {
 }
 
 class _FullTitle extends StatelessWidget {
-  const _FullTitle({required this.title, required this.controller});
+  const _FullTitle({required this.title, this.translation, required this.controller});
   final String title;
+  final String? translation;
   final ScrollController controller;
 
   @override
@@ -712,9 +741,19 @@ class _FullTitle extends StatelessWidget {
           child: SingleChildScrollView(
             controller: controller,
             padding: const EdgeInsets.all(20),
-            child: Text(
-              title,
-              style: TegnalType.style(22, weight: FontWeight.w700, color: TegnalColors.label.resolveFrom(context)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TegnalType.style(22, weight: FontWeight.w700, color: TegnalColors.label.resolveFrom(context)),
+                ),
+                // The translation under the original, as the details showed it.
+                if (translation case final translation?) ...[
+                  const SizedBox(height: 12),
+                  Text(translation, style: TegnalType.style(20, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+                ],
+              ],
             ),
           ),
         ),

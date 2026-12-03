@@ -4,6 +4,8 @@ import SwiftUI
 /// lists only these, the ones that change the most first.
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, network, help
+    /// Video mode's own page, a row at the top of its Settings.
+    case playback
     var id: String { rawValue }
 
     var titleKey: String {
@@ -20,6 +22,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .privacy: "Privacy & Security"
         case .network: "Network"
         case .help: "Help & About"
+        case .playback: "Video Playback"
         }
     }
     var title: String { L10n.text(titleKey) }
@@ -38,6 +41,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .privacy: "hand.raised.fill"
         case .network: "globe"
         case .help: "questionmark"
+        case .playback: "play.rectangle.fill"
         }
     }
 
@@ -56,6 +60,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .privacy: .blue
         case .network: .purple
         case .help: .gray
+        case .playback: .orange
         }
     }
 
@@ -68,6 +73,19 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         [.start, .privacy, .network],
         [.help],
     ]
+
+    /// Video mode's pages: only its own and those for the whole app. Image mode's browsing, viewer,
+    /// library, taste and add-on pages are not video mode's, so they are not there.
+    static let videoGroups: [[SettingsCategory]] = [
+        [.appearance, .language],
+        [.start, .privacy, .network],
+        [.help],
+    ]
+
+    static func groups(video: Bool) -> [[SettingsCategory]] { video ? videoGroups : groups }
+
+    /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) on top.
+    static func shown(video: Bool) -> [SettingsCategory] { groups(video: video).flatMap { $0 } + [video ? .playback : .addons] }
 }
 
 /// How the assistant may change a setting. Every value is text: "on"/"off", an option, a number or tags.
@@ -187,7 +205,8 @@ struct SettingsItem: Identifiable {
 
 /// Every setting search and the assistant know about, for one mode.
 enum SettingsCatalog {
-    @MainActor static func items(booru: Bool) -> [SettingsItem] {
+    @MainActor static func items(booru: Bool, video: Bool = false) -> [SettingsItem] {
+        if video { return videoItems() }
         let reader = { booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults }
         let comics = { ReaderPreferences.defaults }
         let privacy = { ContentPreferences.defaults }
@@ -353,6 +372,10 @@ enum SettingsCatalog {
                       control: .choice(comics, TagBrowsing.preferenceKey, default: "all", languages)))
         }
         add(.init(id: "language.translation", titleKey: "Translation Language", category: .language, keywords: "translate"))
+        if !booru && FeedTitleTranslation.isSupported {
+            add(.init(id: "language.feedTitles", titleKey: "Translate Titles in Lists", category: .language, hint: "translates work titles in Explore, search and Saved on this device",
+                      keywords: "translate title feed list", control: .toggle(comics, FeedTitleTranslation.comicsKey, default: false)))
+        }
 
         // Library & Storage
         add(.init(id: "library.downloads", titleKey: "Downloads", category: .library, keywords: "download offline"))
@@ -367,6 +390,77 @@ enum SettingsCatalog {
         add(.init(id: "taste", titleKey: "Taste Analysis", category: .taste, keywords: "recommendation"))
         add(.init(id: "addons", titleKey: "Add-ons", category: .addons, keywords: "addon plugin extension"))
 
+        items += appItems()
+        return items
+    }
+
+    /// Video mode's own list: its playback page, its appearance and language, and the pages for the
+    /// whole app. Nothing of image mode's is in it, so searching or asking in video mode changes
+    /// only video mode and the app.
+    @MainActor static func videoItems() -> [SettingsItem] {
+        let video = { ContentPreferences.defaults }
+        var items: [SettingsItem] = []
+        func add(_ item: SettingsItem) { items.append(item) }
+        let qualities = [1080, 720, 480, 240].map { ($0, "\($0)p") }
+
+        // Video Playback
+        add(.init(id: "playback.muted", titleKey: "Start Without Sound", category: .playback, keywords: "mute sound audio",
+                  control: .init(kind: .toggle, get: { _ in VideoPlayback.shared.isMuted ? "on" : "off" }, set: { _, value in VideoPlayback.shared.isMuted = value == "on" })))
+        add(.init(id: "playback.quality", titleKey: "Picture Quality", category: .playback, hint: "0 is automatic", keywords: "resolution data",
+                  control: .intChoice(video, "video.quality", default: 0, [(0, L10n.text("Automatic"))] + qualities)))
+        add(.init(id: "playback.skip", titleKey: "Double-Tap Skips", category: .playback, hint: "seconds", keywords: "seek forward back",
+                  control: .intChoice(video, "video.skip", default: 10, [5, 10, 15, 30].map { ($0, L10n.text("%@ seconds", String($0))) })))
+        add(.init(id: "playback.next", titleKey: "Play the Next Video", category: .playback, keywords: "autoplay continue",
+                  control: .toggle(video, "video.autoplayNext", default: true)))
+        add(.init(id: "playback.pip", titleKey: "Picture in Picture", category: .playback, keywords: "pip floating window",
+                  control: .toggle(video, "video.pip", default: false)))
+        add(.init(id: "playback.controls", titleKey: "Keep Controls Visible", category: .playback,
+                  control: .toggle(video, VideoPreferences.keepsControlsKey, default: false)))
+        add(.init(id: "playback.previews", titleKey: "Preview Clips", category: .playback, keywords: "preview autoplay data",
+                  control: .choice(video, "video.previews", default: VideoPreferences.Previews.always.rawValue,
+                                   [(VideoPreferences.Previews.always.rawValue, L10n.text("video.always")), (VideoPreferences.Previews.wifi.rawValue, L10n.text("Wi-Fi Only")), (VideoPreferences.Previews.never.rawValue, L10n.text("Never"))])))
+        add(.init(id: "playback.recent", titleKey: "Show Recent Videos in Saved", category: .playback, keywords: "recent history",
+                  control: .toggle(video, "video.showsRecentInSaved", default: true)))
+        add(.init(id: "playback.gestures", titleKey: "Thumbnail Gestures", category: .playback, keywords: "double tap hold"))
+        add(.init(id: "playback.downloadQuality", titleKey: "video.download.quality", category: .playback, keywords: "download offline", modelTitle: "Download Quality",
+                  control: .intChoice(video, "video.download.quality", default: 720, qualities)))
+        add(.init(id: "playback.downloadWiFi", titleKey: "video.download.wifi", category: .playback, keywords: "download wifi cellular", modelTitle: "Download Only on Wi-Fi",
+                  control: .init(kind: .toggle, get: { _ in (video().object(forKey: "video.download.wifi") as? Bool ?? true) ? "on" : "off" },
+                                 set: { _, value in video().set(value == "on", forKey: "video.download.wifi"); VideoDownloads.shared.run() })))
+
+        // Appearance & Layout: env's values follow the mode on screen, video mode's own.
+        add(.init(id: "appearance.theme", titleKey: "Appearance", category: .appearance, keywords: "theme dark light mode color",
+                  control: .init(kind: .choice(AppTheme.allCases.map { ($0.rawValue, $0.title) }), get: { $0.appTheme.rawValue },
+                                 set: { env, value in if let theme = AppTheme(rawValue: value) { env.appTheme = theme } })))
+        let columns = [(0, L10n.text("Automatic"))] + (1...5).map { ($0, String($0)) }
+        let sizes = ["0": "automatic", "1": "1 column (largest)", "2": "2 columns (large)", "3": "3 columns (medium)", "4": "4 columns (small)", "5": "5 columns (smallest)"]
+        func sized(_ control: SettingsControl) -> SettingsControl { var control = control; control.modelNames = sizes; return control }
+        add(.init(id: "appearance.thumbnailSize", titleKey: "Grid Columns", category: .appearance, hint: "how many videos per row", keywords: "size thumbnail bigger smaller", modelTitle: "Thumbnail Size (Grid Columns)",
+                  control: sized(.intChoice(\.gridColumns, columns))))
+        add(.init(id: "appearance.folderSize", titleKey: "Folder Columns", category: .appearance, hint: "how many folders per row", modelTitle: "Folder Size (Folder Columns)", control: sized(.intChoice(\.folderColumns, columns))))
+        add(.init(id: "appearance.noSpacing", titleKey: "Show Without Spacing", category: .appearance, hint: "no gaps between thumbnails", keywords: "padding gap margin",
+                  control: .toggle(\.removesGridPadding)))
+
+        // Language & Translation
+        add(.init(id: "language.app", titleKey: "App Language", category: .language,
+                  control: .init(kind: .choice([("system", L10n.text("System Language")), ("en", "English"), ("ko", "한국어"), ("ja", "日本語")]),
+                                 get: { $0.appLanguage }, set: { env, value in env.appLanguage = value })))
+        add(.init(id: "language.translation", titleKey: "Translation Language", category: .language, keywords: "translate"))
+        if FeedTitleTranslation.isSupported {
+            add(.init(id: "language.feedTitles", titleKey: "Translate Titles in Lists", category: .language, hint: "translates video titles in Explore, search and Saved on this device",
+                      keywords: "translate title feed list", control: .toggle(video, FeedTitleTranslation.videoKey, default: true)))
+        }
+
+        items += appItems()
+        return items
+    }
+
+    /// The pages every mode shares, since they belong to the whole app.
+    @MainActor private static func appItems() -> [SettingsItem] {
+        let privacy = { ContentPreferences.defaults }
+        let onOff: (Bool) -> String = { $0 ? "on" : "off" }
+        var items: [SettingsItem] = []
+        func add(_ item: SettingsItem) { items.append(item) }
         // Start & Safe Mode
         add(.init(id: "start.safeMode", titleKey: "Safe Mode", category: .start, hint: "shows only all-ages images from Safebooru and hides the library", keywords: "safe kids sfw",
                   control: .toggle(\.booruSafeMode)))

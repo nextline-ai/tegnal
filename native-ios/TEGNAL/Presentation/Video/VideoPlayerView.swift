@@ -332,24 +332,41 @@ private struct VideoMiniProgress: View {
 }
 
 /// The details' heading: the title (two lines, all of it on a tap) and the line of counts under it.
+/// With list titles translated, the translation shows first and a tap shows the original, in full.
 struct VideoDetailsHeading: View {
     let item: VideoItem
     @State private var expanded = false
+    @State private var showsOriginal = false
+    @State private var titleState = FeedTitleState()
+    @Environment(\.feedTitleTarget) private var titleTarget
     private var playback: VideoPlayback { .shared }
+    private var translated: String? {
+        let text = titleState.shown(item.title, target: titleTarget)
+        return text == item.title ? nil : text
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(item.title).font(.title3.weight(.bold)).lineLimit(expanded ? nil : 2)
+            Text(showsOriginal ? item.title : translated ?? item.title).font(.title3.weight(.bold)).lineLimit(expanded ? nil : 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture { withAnimation(.snappy) { expanded.toggle() } }
+                .onTapGesture {
+                    withAnimation(.snappy) {
+                        if translated != nil { showsOriginal.toggle() }
+                        expanded.toggle()
+                    }
+                }
+                .accessibilityHint(translated == nil ? "" : L10n.text(showsOriginal ? "Show Translated Title" : "Show Original Title"))
                 .accessibilityIdentifier("video.title")
             Text(meta(playback.detail)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(.horizontal, GalleryDetailInset.label)
         .frame(maxWidth: 760, alignment: .leading)
         .frame(maxWidth: .infinity)
-        .onChange(of: item.id) { _, _ in expanded = false }
+        .onChange(of: item.id) { _, _ in expanded = false; showsOriginal = false }
+        .task(id: FeedTitleState.id(item.title, target: titleTarget)) {
+            if let loaded = await FeedTitleState.load(item.title, target: titleTarget) { titleState = loaded }
+        }
     }
 
     private func meta(_ detail: VideoDetail?) -> String {

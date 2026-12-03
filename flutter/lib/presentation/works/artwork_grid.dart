@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart' show RenderProxySliver, RenderSliverMult
 import '../../core/content/gallery_content.dart';
 import '../../core/support/l10n.dart';
 import '../design/tegnal_theme.dart';
+import '../content/feed_title_translation.dart';
 import 'comics_tag_row.dart';
 
 /// `ArtworkCellStyle`: everything scales with the cell against a 160 pt reference.
@@ -368,6 +369,11 @@ class GalleryCardLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return FeedTitleBuilder(title: title, video: false, enabled: style.showsTitle, builder: _layout);
+  }
+
+  /// [title] is the one shown: translated where comics mode turned it on.
+  Widget _layout(BuildContext context, String title) {
     final textScale = MediaQuery.textScalerOf(context);
     final radius = style.radius(12);
     final chips = style.listsTags ? ComicsTagRow.chips(tags, style.savedTags) : const <ComicsTagChip>[];
@@ -376,7 +382,7 @@ class GalleryCardLayout extends StatelessWidget {
       label: [title, artists, category, _pageText, language, for (final chip in chips) chip.name].where((part) => part.isNotEmpty).join(' · '),
       excludeSemantics: true,
       child: style.listsTags
-          ? _row(context, chips)
+          ? _row(context, chips, title)
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -435,7 +441,7 @@ class GalleryCardLayout extends StatelessWidget {
   }
 
   /// Cover on the left, everything that tells works apart beside it.
-  Widget _row(BuildContext context, List<ComicsTagChip> chips) {
+  Widget _row(BuildContext context, List<ComicsTagChip> chips, String title) {
     final accessibility = ArtworkGridGeometry.accessibilityText(MediaQuery.textScalerOf(context).scale(1));
     final coverWidth = accessibility ? ComicsTagRow.accessibilityCoverWidth : ComicsTagRow.coverWidth;
     final label = TegnalColors.label.resolveFrom(context);

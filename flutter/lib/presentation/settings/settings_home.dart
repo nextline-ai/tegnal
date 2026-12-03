@@ -24,7 +24,10 @@ enum SettingsCategory {
   start('Start & Safe Mode', SystemColors.green),
   privacy('Privacy & Security', SystemColors.blue),
   network('Network', SystemColors.purple),
-  help('Help & About', SystemColors.gray);
+  help('Help & About', SystemColors.gray),
+
+  /// Video mode's own page, a row at the top of its Settings.
+  playback('Video Playback', SystemColors.orange);
 
   const SettingsCategory(this.titleKey, this.tint);
   final String titleKey;
@@ -46,6 +49,7 @@ enum SettingsCategory {
     SettingsCategory.privacy => Icon(CupertinoIcons.hand_raised_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.network => Icon(CupertinoIcons.globe, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.help => Icon(CupertinoIcons.question, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.playback => Icon(CupertinoIcons.play_rectangle_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
   };
 
   /// Top-level groups, in order: what changes every visit first, help last.
@@ -57,6 +61,19 @@ enum SettingsCategory {
     [start, privacy, network],
     [help],
   ];
+
+  /// Video mode's pages: only its own and those for the whole app. Image mode's browsing, viewer,
+  /// library, taste and add-on pages are not video mode's, so they are not there.
+  static const videoGroups = [
+    [appearance, language],
+    [start, privacy, network],
+    [help],
+  ];
+
+  static List<List<SettingsCategory>> groupsFor({required bool video}) => video ? videoGroups : groups;
+
+  /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) on top.
+  static List<SettingsCategory> shown({required bool video}) => [...groupsFor(video: video).expand((group) => group), video ? playback : addons];
 }
 
 /// A row that leads with a tile, as the top level of Settings lists its pages.
@@ -131,9 +148,10 @@ class SettingsItem {
 
 /// `SettingsCatalog`: every setting search knows about, for one mode, and the search itself.
 abstract final class SettingsCatalog {
-  static List<SettingsItem> items({required bool booru}) {
+  static List<SettingsItem> items({required bool booru, bool video = false}) {
+    if (video) return videoItems();
     const b = SettingsCategory.browsing, v = SettingsCategory.viewer, a = SettingsCategory.appearance, l = SettingsCategory.language;
-    const lib = SettingsCategory.library, s = SettingsCategory.start, p = SettingsCategory.privacy, n = SettingsCategory.network, h = SettingsCategory.help;
+    const lib = SettingsCategory.library;
     return [
       // Explore & Search
       if (AppPlatform.hasWebView) const SettingsItem('browse.embeddedBrowser', 'Use Embedded Browser', b),
@@ -197,6 +215,8 @@ abstract final class SettingsCatalog {
         SettingsItem('language.tagWorks', 'Tag Works Language', l),
       ],
       if (AppPlatform.hasImageTranslation) const SettingsItem('language.translation', 'Translation Language', l, keywords: 'translate'),
+      if (!booru && AppPlatform.hasImageTranslation)
+        const SettingsItem('language.feedTitles', 'Translate Titles in Lists', l, keywords: 'translate title feed list'),
       // Library & Storage
       const SettingsItem('library.downloads', 'Downloads', lib, keywords: 'download offline'),
       if (!booru) const SettingsItem('library.defaultFolder', 'Default Save Folder', lib, keywords: 'folder save'),
@@ -214,6 +234,45 @@ abstract final class SettingsCatalog {
       ),
       const SettingsItem('taste', 'Taste Analysis', SettingsCategory.taste, keywords: 'recommendation'),
       const SettingsItem('addons', 'Add-ons', SettingsCategory.addons, keywords: 'addon plugin extension'),
+      ..._appItems(),
+    ];
+  }
+
+  /// Video mode's own list: its playback page, its appearance and language, and the pages for the
+  /// whole app. Nothing of image mode's is in it.
+  static List<SettingsItem> videoItems() {
+    const p = SettingsCategory.playback, a = SettingsCategory.appearance, l = SettingsCategory.language;
+    return [
+      // Video Playback
+      const SettingsItem('playback.muted', 'Start Without Sound', p, keywords: 'mute sound audio'),
+      const SettingsItem('playback.quality', 'Picture Quality', p, keywords: 'resolution data'),
+      const SettingsItem('playback.skip', 'Double-Tap Skips', p, keywords: 'seek forward back'),
+      const SettingsItem('playback.next', 'Play the Next Video', p, keywords: 'autoplay continue'),
+      const SettingsItem('playback.pip', 'Picture in Picture', p, keywords: 'pip floating window'),
+      const SettingsItem('playback.previews', 'Preview Clips', p, keywords: 'preview autoplay data'),
+      const SettingsItem('playback.recent', 'Show Recent Videos in Saved', p, keywords: 'recent history'),
+      const SettingsItem('playback.gestures', 'Thumbnail Gestures', p, keywords: 'double tap hold'),
+      const SettingsItem('playback.downloadQuality', 'video.download.quality', p, keywords: 'download offline'),
+      const SettingsItem('playback.downloadWiFi', 'video.download.wifi', p, keywords: 'download wifi cellular'),
+      // Appearance & Layout
+      const SettingsItem('appearance.theme', 'Appearance', a, keywords: 'theme dark light mode color'),
+      const SettingsItem('appearance.thumbnailSize', 'Grid Columns', a, keywords: 'size thumbnail bigger smaller'),
+      const SettingsItem('appearance.folderSize', 'Folder Columns', a),
+      const SettingsItem('appearance.noSpacing', 'Show Without Spacing', a, keywords: 'padding gap margin'),
+      // Language & Translation
+      const SettingsItem('language.app', 'App Language', l),
+      if (AppPlatform.hasImageTranslation) ...const [
+        SettingsItem('language.translation', 'Translation Language', l, keywords: 'translate'),
+        SettingsItem('language.feedTitles', 'Translate Titles in Lists', l, keywords: 'translate title feed list'),
+      ],
+      ..._appItems(),
+    ];
+  }
+
+  /// The pages every mode shares, since they belong to the whole app.
+  static List<SettingsItem> _appItems() {
+    const s = SettingsCategory.start, p = SettingsCategory.privacy, n = SettingsCategory.network, h = SettingsCategory.help;
+    return [
       // Start & Safe Mode
       const SettingsItem('start.safeMode', 'Safe Mode', s, keywords: 'safe kids sfw'),
       // One Censor covers every mode, so every mode's search finds it.
@@ -269,6 +328,7 @@ class SettingsHome extends StatefulWidget {
   const SettingsHome({
     super.key,
     required this.booru,
+    this.video = false,
     required this.top,
     required this.open,
     this.leading = const [],
@@ -276,6 +336,9 @@ class SettingsHome extends StatefulWidget {
     this.addonsCount,
   });
   final bool booru;
+
+  /// Video mode's Settings: its own pages and search list, apart from image mode's.
+  final bool video;
 
   /// The website or server rows, first as an account is in the system Settings app.
   final List<Widget> top;
@@ -335,7 +398,7 @@ class _SettingsHomeState extends State<SettingsHome> {
   Widget build(BuildContext context) {
     final row = FormColors.listRow.resolveFrom(context);
     final query = _query.text.trim();
-    final found = query.isEmpty ? const <SettingsItem>[] : SettingsCatalog.search(query, SettingsCatalog.items(booru: widget.booru));
+    final found = query.isEmpty ? const <SettingsItem>[] : SettingsCatalog.search(query, SettingsCatalog.items(booru: widget.booru, video: widget.video));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -365,8 +428,8 @@ class _SettingsHomeState extends State<SettingsHome> {
             ],
           )
         else ...[
-          FormSection(rowColor: row, children: [...widget.top, _pageRow(SettingsCategory.addons)]),
-          for (final group in SettingsCategory.groups) ...[
+          FormSection(rowColor: row, children: [...widget.top, if (!widget.video) _pageRow(SettingsCategory.addons)]),
+          for (final group in SettingsCategory.groupsFor(video: widget.video)) ...[
             const SizedBox(height: 28),
             FormSection(
               rowColor: row,
