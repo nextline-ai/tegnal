@@ -9,6 +9,7 @@ import '../booru/booru_thumbnail_disk_cache.dart';
 import '../content/content_transport.dart';
 import '../support/load_gate.dart';
 import '../support/network_bypass.dart' show SiteGuardedFetcher;
+import 'tube_client.dart';
 import 'tube_parser.dart';
 import 'video_models.dart';
 
@@ -51,7 +52,7 @@ class VideoThumbnailCache {
     return (url, cancel) async {
       cancel.check();
       final reply = await fetcher.send(
-        HttpExchange(method: 'GET', url: Uri.parse(url), headers: {'Referer': TubeParser.playbackHeaders['Referer']!}, timeout: const Duration(seconds: 20)),
+        HttpExchange(method: 'GET', url: Uri.parse(url), headers: {'User-Agent': TubeClient.userAgent, 'Referer': TubeParser.playbackHeaders['Referer']!}, timeout: const Duration(seconds: 20)),
       );
       if (reply.statusCode < 200 || reply.statusCode >= 300 || cancel.isCancelled) {
         reply.abort?.call();
