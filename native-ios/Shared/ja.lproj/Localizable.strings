@@ -3633,3 +3633,5 @@
 "Download deleted" = "ダウンロードを削除しました";
 
 "Works in Downloads are deleted with their downloaded files." = "ダウンロードフォルダの作品は、ダウンロードしたファイルも一緒に削除されます。";
+
+"Move or remove the works in Downloads before deleting it." = "ダウンロードフォルダに作品があります。作品を移動または削除してからフォルダを削除してください。";

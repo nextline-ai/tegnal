@@ -770,26 +770,33 @@ class WorkCard extends StatelessWidget {
       builder: (context, card) {
         if (!downloads.isDownloaded(work.galleryId)) return card!;
         // A work downloaded to this device opens from it; the mark says so before it is opened.
-        final size = style.fontSize(20, minimum: 12);
+        // A black check on white, shaped and spaced like the page and language badge at the bottom so it
+        // follows the cover's corner; the corner selection mode's check does not use.
+        const black = Color(0xFF000000);
+        final text = GalleryCardLayout.badgeTextStyle(context, style, color: black);
+        final size = text.fontSize ?? 11;
         return Semantics(
           value: L10n.text('Downloaded'),
           child: Stack(
             children: [
               card!,
               Positioned(
-                top: style.inset(8) + 2,
-                left: style.inset(8) + 2,
+                top: style.inset(6),
+                left: style.inset(6),
                 child: ExcludeSemantics(
-                  child: Container(
-                    width: size,
-                    height: size,
-                    decoration: const BoxDecoration(
-                      // A black check on a white disc, at the corner selection mode's check does not use.
-                      color: Color(0xFFFFFFFF),
-                      shape: BoxShape.circle,
-                      boxShadow: [BoxShadow(color: Color(0x40000000), blurRadius: 2, offset: Offset(0, 1))],
+                  child: DecoratedBox(
+                    decoration: const ShapeDecoration(color: Color(0xFFFFFFFF), shape: StadiumBorder()),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: style.inset(5), vertical: style.inset(2)),
+                      // As tall as a line of the badge's lettering, so both capsules are the same height.
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Opacity(opacity: 0, child: Text('0', maxLines: 1, style: text, textScaler: TextScaler.noScaling)),
+                          Icon(CupertinoIcons.checkmark_alt, size: size, color: black),
+                        ],
+                      ),
                     ),
-                    child: Icon(CupertinoIcons.checkmark_alt, size: size * 0.62, color: const Color(0xFF000000)),
                   ),
                 ),
               ),

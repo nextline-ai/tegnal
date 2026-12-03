@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -409,6 +410,21 @@ class DownloadStore extends ChangeNotifier {
   };
 
   bool isDownloaded(int galleryID) => downloadedComics.containsKey(galleryID);
+
+  /// How much of a comics work's unfinished download is on the device, 0...1; null when none is under way.
+  double? comicProgress(int galleryID) {
+    final item = items
+        .where((item) => item.mode == WorkDownloadMode.manga && item.gallery?.id == galleryID && item.status != WorkDownloadStatus.completed)
+        .firstOrNull;
+    return item == null ? null : item.files.length / math.max(1, item.total);
+  }
+
+  /// Starts a paused or failed comics download again; one already running is left going.
+  void resumeComic(int galleryID) {
+    for (final item in [...items]) {
+      if (item.mode == WorkDownloadMode.manga && item.gallery?.id == galleryID) resume(item.id);
+    }
+  }
 
   /// What the reader reads a downloaded comics work from: its pages on this device, the website
   /// only for a page whose file has gone missing. Null when the work is not downloaded.

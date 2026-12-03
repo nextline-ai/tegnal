@@ -128,6 +128,23 @@ void main() {
     expect(downloads.items, isEmpty);
   });
 
+  test('an unfinished comics download reports its progress and resumes', () async {
+    final directory = temporaryDirectory(addTearDown);
+    final source = DownloadFixture(_gallery, data)..shouldFail = true;
+    final downloads = store(directory, source);
+    expect(downloads.comicProgress(42), isNull);
+    downloads.enqueue(_gallery);
+    expect(downloads.comicProgress(42), 0);
+    await finish(downloads, WorkDownloadStatus.failed);
+    expect(downloads.comicProgress(42), 0, reason: 'A failed download is still under way');
+    source.shouldFail = false;
+    downloads.resumeComic(42);
+    expect(downloads.items.single.status, isNot(WorkDownloadStatus.failed));
+    await finish(downloads, WorkDownloadStatus.completed);
+    expect(downloads.comicProgress(42), isNull, reason: 'Finished, it is downloaded instead');
+    expect(downloads.isDownloaded(42), isTrue);
+  });
+
   test('pausing before the start persists, and resuming downloads', () async {
     final directory = temporaryDirectory(addTearDown);
     final source = DownloadFixture(_gallery, data);

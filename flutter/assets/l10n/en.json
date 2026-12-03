@@ -3216,5 +3216,6 @@
  "The downloaded model did not match the official copy, so it was not installed.": "The downloaded model did not match the official copy, so it was not installed.",
  "Downloaded": "Downloaded",
  "Download deleted": "Download deleted",
- "Works in Downloads are deleted with their downloaded files.": "Works in Downloads are deleted with their downloaded files."
+ "Works in Downloads are deleted with their downloaded files.": "Works in Downloads are deleted with their downloaded files.",
+ "Move or remove the works in Downloads before deleting it.": "Move or remove the works in Downloads before deleting it."
 }

@@ -3216,5 +3216,6 @@
  "The downloaded model did not match the official copy, so it was not installed.": "ダウンロードしたモデルが公式のファイルと一致しないため、インストールしませんでした。",
  "Downloaded": "ダウンロード済み",
  "Download deleted": "ダウンロードを削除しました",
- "Works in Downloads are deleted with their downloaded files.": "ダウンロードフォルダの作品は、ダウンロードしたファイルも一緒に削除されます。"
+ "Works in Downloads are deleted with their downloaded files.": "ダウンロードフォルダの作品は、ダウンロードしたファイルも一緒に削除されます。",
+ "Move or remove the works in Downloads before deleting it.": "ダウンロードフォルダに作品があります。作品を移動または削除してからフォルダを削除してください。"
 }

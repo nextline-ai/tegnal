@@ -2,8 +2,13 @@ import Foundation
 import GRDB
 
 enum FolderDeletionError: LocalizedError {
-    case containsWorks
-    var errorDescription: String? { L10n.text("Move or remove the works in Uncategorized before deleting it.") }
+    case containsWorks, downloadsContainsWorks
+    var errorDescription: String? {
+        switch self {
+        case .containsWorks: L10n.text("Move or remove the works in Uncategorized before deleting it.")
+        case .downloadsContainsWorks: L10n.text("Move or remove the works in Downloads before deleting it.")
+        }
+    }
 }
 
 public final class AppDatabase: Sendable {
@@ -453,6 +458,7 @@ public final class AppDatabase: Sendable {
             guard let folder = try Folder.fetchOne(db, key: id) else { return }
             let hasWorks = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM folder_works WHERE folder_id = ?)", arguments: [id]) == true
             if folder.name == "미분류", hasWorks { throw FolderDeletionError.containsWorks }
+            if hasWorks, try Self.downloadsFolderID(db, creating: false) == id { throw FolderDeletionError.downloadsContainsWorks }
             if let identity = try String.fetchOne(db, sql: "SELECT sync_id FROM folders WHERE id = ?", arguments: [id]) {
                 try db.execute(sql: "DELETE FROM library_order WHERE key IN (?, ?)", arguments: [FolderRule.keyPrefix + identity, FolderArrangement.keyPrefix + identity])
             }
