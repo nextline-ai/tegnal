@@ -3222,5 +3222,7 @@
   "Cancel Download": "Cancel Download",
   "Keep Downloading": "Keep Downloading",
   "Download canceled": "Download canceled",
-  "Pages downloaded so far are deleted.": "Pages downloaded so far are deleted."
+  "Pages downloaded so far are deleted.": "Pages downloaded so far are deleted.",
+  "The part downloaded so far is deleted.": "The part downloaded so far is deleted.",
+  "Images in Downloads are deleted with their downloaded files.": "Images in Downloads are deleted with their downloaded files."
 }

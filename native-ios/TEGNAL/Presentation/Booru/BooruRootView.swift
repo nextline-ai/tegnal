@@ -914,12 +914,23 @@ struct BooruThumbnailCardLayout<Cover: View>: View {
                 }
             }
             .overlay(alignment: .topLeading) {
-                if showsFavoriteIndicator && isFavorite {
-                    Image(systemName: "heart.fill").font(.system(size: style.fontSize(badgeSize + 3))).foregroundStyle(.pink).padding(style.inset(8))
-                        .background(.ultraThinMaterial, in: Circle()).padding(style.inset(8))
-                        .accessibilityIdentifier("booru.favoriteBadge.\(post.postID)")
-                }
+                let downloaded = DownloadStore.shared.isDownloaded(post)
+                HStack(alignment: .center, spacing: style.inset(4)) {
+                    if showsFavoriteIndicator && isFavorite {
+                        Image(systemName: "heart.fill").font(.system(size: style.fontSize(badgeSize + 3))).foregroundStyle(.pink).padding(style.inset(8))
+                            .background(.ultraThinMaterial, in: Circle())
+                            .accessibilityIdentifier("booru.favoriteBadge.\(post.postID)")
+                    }
+                    // An image downloaded to this device opens from it; the mark says so before it is
+                    // opened. A black check on white, shaped and spaced like the video badge opposite.
+                    if downloaded {
+                        Image(systemName: "checkmark").font(.system(size: style.fontSize(badgeSize), weight: .bold)).foregroundStyle(.black)
+                            .padding(style.inset(6)).background(.white, in: Capsule())
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }.padding(style.inset(8))
             }
+            .accessibilityValue(DownloadStore.shared.isDownloaded(post) ? L10n.text("Downloaded") : "")
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: style.radius(16)))
             .clipShape(RoundedRectangle(cornerRadius: style.radius(16)))
             .contentShape(Rectangle())

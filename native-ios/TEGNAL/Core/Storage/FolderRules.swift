@@ -387,7 +387,8 @@ extension BooruStore: SmartFolderLibrary {
     }
 
     private static func rule(_ rule: FolderRule, reads folder: String, landing: Set<String>) -> Bool {
-        guard folder != rule.folder else { return false }
+        // Images kept only for their downloads are not favorites a rule files.
+        guard folder != rule.folder, folder != BooruFolder.downloadsID else { return false }
         if rule.includesOtherFolders == true { return true }
         return rule.sources?.contains(folder) ?? landing.contains(folder)
     }
