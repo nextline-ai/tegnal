@@ -22,6 +22,8 @@ struct ChatToolView: View {
             if let videos = ChatVideos(tool.input) { ChatVideosStrip(videos: videos, chat: chat, tint: tint) }
         case ChatCapability.censor.rawValue:
             if ChatCensor(tool.input) != nil { ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint) }
+        case ChatCapability.censorPreset.rawValue:
+            if ChatCensorPreset(tool.input) != nil { ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint) }
         case ChatCapability.choices.rawValue:
             if let choices = ChatChoices(tool.input) {
                 ChatChoicesView(choices: choices, chosen: tool.result, enabled: latest && !chat.isSending(thread) && !chat.closed, tint: tint) { option in
@@ -968,7 +970,7 @@ struct ChatCensorCard: View {
     var body: some View {
         let settings = state.settings
         let record = tool.censor
-        let layers = settings.layers(for: models.models.isEmpty ? CensorSettings.defaultLayers.map(\.modelID) : models.models.map(\.id))
+        let layers = settings.layers
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "checkerboard.rectangle").foregroundStyle(tint)
@@ -981,16 +983,17 @@ struct ChatCensorCard: View {
                     .background((settings.enabled ? Color.green : Color.secondary).opacity(0.18), in: Capsule())
                     .foregroundStyle(settings.enabled ? Color.green : Color.secondary)
             }
+            Text(CensorStyle.selectionTitle(settings.selection) + (settings.isEdited(settings.selection) ? " · " + L10n.text("censor.edited") : ""))
+                .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             ForEach(layers) { layer in
-                let listing = models.models.first { $0.id == layer.modelID }
                 HStack(spacing: 10) {
-                    Image(systemName: CensorLayerStyle.symbol(layer.modelID))
+                    Image(systemName: CensorStyle.symbol(layer.effect))
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 24, height: 24)
-                        .background(CensorLayerStyle.tint(layer.modelID).gradient, in: RoundedRectangle(cornerRadius: 6))
+                        .background(CensorStyle.tint(layer.effect).gradient, in: RoundedRectangle(cornerRadius: 6))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(CensorLayerStyle.title(layer.modelID, listing: listing)).font(.footnote.weight(.semibold))
-                        Text(CensorLayerStyle.summary(layer, classes: listing?.classes ?? [])).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(layer.displayTitle).font(.footnote.weight(.semibold))
+                        Text(CensorStyle.summary(layer)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -1009,7 +1012,7 @@ struct ChatCensorCard: View {
                 if case .failed(let message) = models.phase { Text(message).font(.caption).foregroundStyle(.secondary) }
             }
             HStack(spacing: 8) {
-                if let record, !record.undone {
+                if let record, !record.undone, record.before != nil {
                     Button(L10n.text("chat.censor.undo"), systemImage: "arrow.uturn.backward") {
                         chat.undoCensor(ChatCensorTool.undo(record), tool: tool.id, in: messageID, thread: thread)
                     }

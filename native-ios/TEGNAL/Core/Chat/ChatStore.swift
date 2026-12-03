@@ -163,7 +163,9 @@ final class ChatStore {
     @ObservationIgnored var supports: () -> [String] = { [] }
     /// §13: makes a `censor` tool's change on this device; its result for the model and the record for the card. Set by the
     /// app's environment; without it the tool's result says it could not be made.
-    @ObservationIgnored var censor: ((ChatJSON) -> (result: String, record: ChatCensorRecord)?)?
+    @ObservationIgnored var censor: ((_ tool: String, _ input: ChatJSON) -> (result: String, record: ChatCensorRecord)?)?
+    /// §13.3: how the censor is set now, sent with requests to bots that have a censor tool.
+    @ObservationIgnored var censorState: () -> String? = { nil }
 
     /// The server gave this device a token (it registers itself, without a code).
     private(set) var registered: Bool
@@ -668,7 +670,9 @@ final class ChatStore {
         // §12: with a summary, only the messages after it go, and the summary with them.
         let sent = Self.sent(messages(thread), summary: summary(of: thread))
         guard let request = ChatWireRequest.make(bot: botID, locale: locale(), start: start, user: user, model: pick.model, effort: pick.effort,
-                                                 supports: supports(), summary: sent.summary?.text, history: sent.history) else {
+                                                 supports: supports(), summary: sent.summary?.text,
+                                                 censorState: bot.map { $0.capabilities.contains { ChatCapability(rawValue: $0)?.changesCensor == true } } == true ? censorState() : nil,
+                                                 history: sent.history) else {
             failures[thread] = .request; return
         }
         failures[thread] = nil
@@ -796,8 +800,8 @@ final class ChatStore {
             guard !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         }
         // §13: a censor change is made once, as the answer is kept; its result is the settings after it.
-        for index in answer.tools.indices where answer.tools[index].name == ChatCapability.censor.rawValue {
-            if let made = censor?(answer.tools[index].input) {
+        for index in answer.tools.indices where ChatCapability(rawValue: answer.tools[index].name)?.changesCensor == true {
+            if let made = censor?(answer.tools[index].name, answer.tools[index].input) {
                 answer.tools[index].result = String(made.result.prefix(ChatWireRequest.maximumResultText))
                 answer.tools[index].censor = made.record
             } else {
