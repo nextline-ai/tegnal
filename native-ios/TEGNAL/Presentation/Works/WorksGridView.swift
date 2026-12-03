@@ -85,7 +85,7 @@ public struct WorksGridView: View {
                         if showsArrangement { FolderArrangementMenus(arrangement: arrangement, change: arrange) }
                     }
                 }
-                ComicsLayoutButton()
+                GridColumnsButton()
             }.padding(.horizontal, 16).padding(.bottom, 8)
         } content: {
 

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../../app/localization.dart';
 import '../../core/booru/booru_account.dart';
 import '../../core/booru/booru_browser.dart';
@@ -90,7 +91,11 @@ class BooruSettingsDependencies {
 
 /// `BooruMoreView`: image mode's settings, with each selected server's filters and connection.
 class BooruMoreView extends StatefulWidget {
-  const BooruMoreView({super.key, required this.dependencies, this.category, this.video});
+  const BooruMoreView({super.key, required this.dependencies, this.category, this.video, this.sheet = false, this.scrollController});
+
+  /// A page opened on its own in a sheet, closed with Done.
+  final bool sheet;
+  final ScrollController? scrollController;
   final BooruSettingsDependencies dependencies;
 
   /// Video mode's Settings: image mode's pages, with its own Video Playback page on top and its own grid density.
@@ -113,10 +118,12 @@ class _BooruMoreViewState extends State<BooruMoreView> {
   void initState() {
     super.initState();
     _booru.store.addListener(_changed);
+    GridColumnsButton.changes.addListener(_changed);
   }
 
   @override
   void dispose() {
+    GridColumnsButton.changes.removeListener(_changed);
     _booru.store.removeListener(_changed);
     super.dispose();
   }
@@ -125,7 +132,12 @@ class _BooruMoreViewState extends State<BooruMoreView> {
     if (mounted) setState(() {});
   }
 
-  void _setBrowser(String key, Object? value) => setState(() => _booru.preferences.set(key, value));
+  void _setBrowser(String key, Object? value) {
+    setState(() => _booru.preferences.set(key, value));
+    // Open lists take the new grid at once.
+    GridColumnsButton.changes.value++;
+  }
+
   void _setViewer(String key, Object? value) => setState(() => _booru.booruDefaults.set(key, value));
 
   void _push(Widget Function(BuildContext context) builder) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: builder));
@@ -195,7 +207,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
 
   @override
   Widget build(BuildContext context) {
-    final row = FormColors.listRow.resolveFrom(context);
+    final row = (widget.sheet ? FormColors.row : FormColors.listRow).resolveFrom(context);
     final preferences = _booru.preferences;
     final viewer = _booru.booruDefaults;
     final store = _booru.store;
@@ -469,7 +481,15 @@ class _BooruMoreViewState extends State<BooruMoreView> {
       SettingsCategory.network ||
       SettingsCategory.importData => const [],
     };
-    return SettingsPage(title: category.title, children: children);
+    return SettingsPage(
+      title: category.title,
+      sheet: widget.sheet,
+      controller: widget.scrollController,
+      // The sheet's only page has Done, not a way back.
+      leading: widget.sheet ? const SizedBox.shrink() : null,
+      trailing: widget.sheet ? GlassTextButton(label: L10n.text('Done'), prominent: true, onPressed: () => Navigator.of(context).pop()) : null,
+      children: children,
+    );
   }
 }
 

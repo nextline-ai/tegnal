@@ -215,12 +215,13 @@ struct GalleryCardLayout<Cover: View>: View {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(2).foregroundStyle(.primary).padding(.trailing, rowMarked ? 26 : 0)
                 }
                 if style.showsArtists && !artists.isEmpty { Text(artists).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                if !category.isEmpty || !details.isEmpty {
+                let badge = style.showsCategory ? category : ""
+                if !badge.isEmpty || !details.isEmpty {
                     // Large text puts the pages and language under the category instead of cutting them off.
                     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
                     layout {
-                        if !category.isEmpty {
-                            Text(category).font(.caption2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
+                        if !badge.isEmpty {
+                            Text(badge).font(.caption2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
                                 .padding(.horizontal, 6).padding(.vertical, 2).background(GalleryCategory.color(type), in: Capsule())
                         }
                         if !details.isEmpty { Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1) }
@@ -386,29 +387,29 @@ private struct ComicsTagChips: View {
     }
 }
 
-/// The comics lists' columns, chosen without leaving the list. One column is the tag list.
-struct ComicsLayoutButton: View {
+/// A mode's list columns, chosen without leaving the list. In comics one column is the tag list.
+struct GridColumnsButton: View {
     @Environment(AppEnvironment.self) private var env
     @State private var showsSettings = false
     var body: some View {
         BrowseFilterMenu(title: L10n.text("Grid Columns"), icon: "square.grid.2x2", iconOnly: true) {
-            Picker(L10n.text("Grid Columns"), selection: Binding(get: { env.gridColumns(for: .manga) }, set: { env.gridColumns = $0 })) {
+            Picker(L10n.text("Grid Columns"), selection: Binding(get: { env.gridColumns }, set: { env.gridColumns = $0 })) {
                 Text(L10n.text("Automatic")).tag(0)
                 VStack {
                     Text(L10n.text("1 Column"))
-                    if !env.mangaUsesLegacySingleColumn { Text(L10n.text("Tag List")) }
+                    if env.mode == .manga && !env.mangaUsesLegacySingleColumn { Text(L10n.text("Tag List")) }
                 }.tag(1)
                 Text(L10n.text("2 Columns")).tag(2)
                 Text(L10n.text("3 Columns")).tag(3)
             }
             Divider()
             Button { showsSettings = true } label: { Label(L10n.text("Appearance & Layout"), systemImage: "gearshape") }
-                .accessibilityIdentifier("comics.layout.settings")
+                .accessibilityIdentifier("grid.columns.settings")
         }
-        .accessibilityIdentifier("comics.layout")
+        .accessibilityIdentifier("grid.columns")
         .appSheet(isPresented: $showsSettings) {
             NavigationStack {
-                SettingsCategoryPage(category: .appearance, booru: false)
+                SettingsCategoryPage(category: .appearance, booru: env.mode != .manga)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { showsSettings = false } }
                     }

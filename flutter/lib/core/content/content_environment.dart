@@ -30,7 +30,8 @@ class ContentEnvironment extends ChangeNotifier {
       _hiddenMangaGalleryIDs = _ids(browserPreferences.object('manga.hiddenGalleryIDs')),
       _showsMangaTitles = browserPreferences.boolean('manga.grid.showTitles') ?? true,
       _showsMangaArtists = browserPreferences.boolean('manga.grid.showArtists') ?? true,
-      _showsMangaCategories = browserPreferences.boolean('manga.grid.showCategories') ?? false,
+      _mangaGridShowsCategories = browserPreferences.boolean('manga.grid.showCategories') ?? false,
+      _mangaListShowsCategories = browserPreferences.boolean('manga.list.showCategories') ?? true,
       _mangaUsesLegacySingleColumn = browserPreferences.boolean('manga.grid.legacySingleColumn') ?? false,
       _mangaColumns = browserPreferences.integer('grid_columns').clamp(0, 5),
       _mangaFolderColumns = browserPreferences.integer('folder_columns').clamp(0, 5),
@@ -285,9 +286,26 @@ class ContentEnvironment extends ChangeNotifier {
   bool get showsMangaArtists => _showsMangaArtists;
   set showsMangaArtists(bool value) => _showsMangaArtists = _store('manga.grid.showArtists', value);
 
-  bool _showsMangaCategories;
-  bool get showsMangaCategories => _showsMangaCategories;
-  set showsMangaCategories(bool value) => _showsMangaCategories = _store('manga.grid.showCategories', value);
+  /// Thumbnails and the tag list each keep their own choice: off on covers, on in rows.
+  bool get showsMangaCategories => mangaListsTags ? _mangaListShowsCategories : _mangaGridShowsCategories;
+  set showsMangaCategories(bool value) {
+    if (mangaListsTags) {
+      _mangaListShowsCategories = _store('manga.list.showCategories', value);
+    } else {
+      _mangaGridShowsCategories = _store('manga.grid.showCategories', value);
+    }
+  }
+
+  bool _mangaGridShowsCategories;
+  bool _mangaListShowsCategories;
+
+  /// Both layouts' category choices back to their defaults.
+  void resetMangaCategories() {
+    _mangaGridShowsCategories = _store('manga.grid.showCategories', false);
+    _mangaListShowsCategories = true;
+    browserPreferences.remove('manga.list.showCategories');
+    notifyListeners();
+  }
 
   /// Zero follows the screen width.
   int _mangaColumns;

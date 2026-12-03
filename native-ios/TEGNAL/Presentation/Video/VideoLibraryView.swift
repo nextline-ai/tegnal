@@ -287,7 +287,7 @@ struct VideoFolderContentsView: View {
         let entries = entries
         ScrollViewReader { proxy in
             SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch", topID: "video.folder.top") {
-                EmptyView()
+                HStack { Spacer(); GridColumnsButton() }.padding(.horizontal, 16).padding(.bottom, 8)
             } content: {
                     Group {
                         if entries.isEmpty, !query.isEmpty {

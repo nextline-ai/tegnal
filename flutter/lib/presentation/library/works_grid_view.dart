@@ -646,7 +646,7 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    ComicsLayoutButton(content: widget.routes.content),
+                    GridColumnsButton.comics(content: widget.routes.content),
                   ],
                 ),
               ),

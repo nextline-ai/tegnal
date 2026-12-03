@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../../core/booru/booru_account.dart';
 import '../../core/booru/booru_models.dart';
 import '../../core/booru/booru_store.dart';
@@ -470,10 +471,12 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
     _booru.store.addListener(_changed);
     _recents?.addListener(_changed);
     _search.addListener(_changed);
+    GridColumnsButton.changes.addListener(_changed);
   }
 
   @override
   void dispose() {
+    GridColumnsButton.changes.removeListener(_changed);
     _booru.store.removeListener(_changed);
     _recents?.removeListener(_changed);
     _search.dispose();
@@ -679,6 +682,13 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
               focusNode: _searchFocus,
               prompt: L10n.text(widget.recents ? 'Search tags' : 'Search Favorites'),
               onRefresh: widget.recents ? null : _booru.refreshSaved,
+              controls: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: GridColumnsButton.images(preferences: _booru.preferences),
+                ),
+              ),
               slivers: [
                 if (posts.isEmpty)
                   SliverToBoxAdapter(

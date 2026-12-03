@@ -670,6 +670,7 @@ struct BooruFeedView: View {
             BrowseFilterMenu(title: sort.title, icon: "arrow.up.arrow.down") {
                 Picker(L10n.text("Sort"), selection: $sort) { ForEach(sortOptions) { Text($0.title).tag($0) } }
             }.accessibilityIdentifier("booru.sort")
+            GridColumnsButton()
         }
     }
     @ViewBuilder private var searchSuggestions: some View {

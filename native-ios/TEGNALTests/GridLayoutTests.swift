@@ -38,6 +38,15 @@ final class GridLayoutTests: XCTestCase {
         XCTAssertFalse(env.mangaUsesLegacySingleColumn)
         env.gridColumns = 2
         XCTAssertFalse(env.mangaListsTags)
+        XCTAssertFalse(env.showsMangaCategories)
+        env.gridColumns = 1
+        XCTAssertTrue(env.showsMangaCategories)
+        env.showsMangaCategories = false
+        XCTAssertFalse(env.showsMangaCategories)
+        env.gridColumns = 0
+        env.showsMangaCategories = true
+        env.gridColumns = 1
+        XCTAssertFalse(env.showsMangaCategories)
     }
 
     func testShortWorksOnlyTakeTheRowsTheyFill() {

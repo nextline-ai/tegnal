@@ -659,7 +659,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
       selected: _availableSort,
       onSelected: (value) => _changeQuery(_query.copyWith(sort: value)),
     );
-    final layout = ComicsLayoutButton(content: widget.content);
+    final layout = GridColumnsButton.comics(content: widget.content);
     // `ViewThatFits`: one row when it fits, otherwise category moves below.
     return LayoutBuilder(
       builder: (context, constraints) => _FitsInRow(
