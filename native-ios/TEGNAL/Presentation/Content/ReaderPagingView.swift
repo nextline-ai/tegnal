@@ -4,14 +4,25 @@ struct ReaderPageImage {
     let hash: String
     let image: UIImage
     let fullResolution: Bool
+    /// Censor's key when the page is covered (or, until it is, veiled); nil for the page as it is, with Censor off.
+    var censor: String? = nil
 
-    static func cached(hash: String, images: PageImageStore) -> Self? {
+    static func cached(hash: String, galleryID: Int64 = 0, images: PageImageStore, censor: CensorSettings? = nil) -> Self? {
+        if let censor, censor.enabled {
+            let key = PageImageStore.censorKey(hash: hash, galleryID: galleryID, settings: censor)
+            if let covered = images.cachedCensored(hash: hash, galleryID: galleryID, settings: censor) {
+                return .init(hash: hash, image: covered, fullResolution: true, censor: key)
+            }
+            // Until the covered page is ready only a strong blur of it shows, never the page itself.
+            let original = images.cachedImage(hash: hash) ?? images.cachedImage(hash: hash, thumbnail: true)
+            return original.flatMap(CensorVeil.shared.veilSized).map { .init(hash: hash, image: $0, fullResolution: false, censor: key) }
+        }
         if let image = images.cachedImage(hash: hash) { return .init(hash: hash, image: image, fullResolution: true) }
         if let image = images.cachedImage(hash: hash, thumbnail: true) { return .init(hash: hash, image: image, fullResolution: false) }
         return nil
     }
 
-    func satisfies(_ hash: String) -> Bool { self.hash == hash && fullResolution }
+    func satisfies(_ hash: String, censor: String? = nil) -> Bool { self.hash == hash && fullResolution && self.censor == censor }
 }
 
 /// A zoom the page asks of the strip it sits in, for Continuous Scroll, where the whole strip zooms.
@@ -53,12 +64,19 @@ struct ReaderPageView: View {
         self.gesture = gesture
         self.viewport = viewport
         self.isActive = isActive
-        _loadedImage = State(initialValue: ReaderPageImage.cached(hash: page.hash, images: images))
+        _loadedImage = State(initialValue: ReaderPageImage.cached(hash: page.hash, galleryID: galleryID, images: images, censor: CensorState.shared.settings))
+    }
+
+    /// Censor's key for this page while Censor is on: the page shown must have been covered under it.
+    private var censorKey: String? {
+        let censor = CensorState.shared.settings
+        return censor.enabled ? PageImageStore.censorKey(hash: page.hash, galleryID: galleryID, settings: censor) : nil
     }
 
     var body: some View {
+        let censorKey = censorKey
         Group {
-            if let shown = loadedImage, shown.hash == page.hash {
+            if let shown = loadedImage, shown.hash == page.hash, censorKey == nil || shown.censor != nil {
                 ZoomablePageView(image: shown.image, tap: tap, gesture: gesture, viewport: viewport, contentID: page.hash,
                                  translation: translation?.balloons(for: page.hash) ?? [], translationStyle: translation?.style ?? ReaderTranslationStyle(),
                                  paging: paging, sharedZoom: sharedZoom, sharedScale: sharedScale)
@@ -92,17 +110,30 @@ struct ReaderPageView: View {
             }
         }
         .background(.black)
-        .task(id: "\(page.hash):\(retry):\(isActive)", priority: .userInitiated) {
-            guard isActive, loadedImage?.satisfies(page.hash) != true else { return }
+        .task(id: "\(page.hash):\(retry):\(isActive):\(censorKey ?? "")", priority: .userInitiated) {
+            guard isActive, loadedImage?.satisfies(page.hash, censor: censorKey) != true else { return }
             error = nil
-            if loadedImage?.hash != page.hash { loadedImage = ReaderPageImage.cached(hash: page.hash, images: images) }
-            if loadedImage?.satisfies(page.hash) == true { return }
+            let censor = CensorState.shared.settings
+            if loadedImage?.hash != page.hash || loadedImage?.censor != censorKey {
+                loadedImage = ReaderPageImage.cached(hash: page.hash, galleryID: galleryID, images: images, censor: censor)
+            }
+            if loadedImage?.satisfies(page.hash, censor: censorKey) == true { return }
             do {
                 let loaded = try await images.load(page, galleryID: galleryID)
                 try Task.checkCancellation()
-                loadedImage = .init(hash: page.hash, image: loaded, fullResolution: true)
+                guard let censorKey else { loadedImage = .init(hash: page.hash, image: loaded, fullResolution: true); return }
+                // Censor on: a strong blur while the page is checked, then the covered page. A failed check stays blurred.
+                if loadedImage?.hash != page.hash || loadedImage?.censor != censorKey, let veiled = CensorVeil.shared.veilSized(loaded) {
+                    loadedImage = .init(hash: page.hash, image: veiled, fullResolution: false, censor: censorKey)
+                }
+                let covered = try await images.censored(page, galleryID: galleryID, settings: censor)
+                try Task.checkCancellation()
+                loadedImage = .init(hash: page.hash, image: covered, fullResolution: true, censor: censorKey)
             }
-            catch { if !Task.isCancelled { self.error = ContentError.message(error) } }
+            catch {
+                guard !Task.isCancelled else { return }
+                self.error = (error as? CensorError)?.errorDescription ?? ContentError.message(error)
+            }
         }
         .onChange(of: loadedImage?.hash == page.hash ? loadedImage?.image.size : nil, initial: true) { _, size in
             if let size { measured(size) }

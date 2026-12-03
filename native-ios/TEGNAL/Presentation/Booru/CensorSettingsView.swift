@@ -23,6 +23,44 @@ final class CensorVeil: @unchecked Sendable {
         if let done = cache.object(forKey: image) { return done }
         return await Task.detached(priority: .userInitiated) { self.veilNow(image) }.value
     }
+
+    /// A finished veil, without making one.
+    func cachedVeil(_ image: UIImage) -> UIImage? { cache.object(forKey: image) }
+
+    /// The veil at about the size of the picture it stands for, so a page laid out by its picture's size keeps its place.
+    func veilSized(_ image: UIImage) -> UIImage? {
+        guard let veiled = veilNow(image)?.cgImage, image.size.width > 0 else { return nil }
+        return UIImage(cgImage: veiled, scale: CGFloat(veiled.width) / image.size.width, orientation: .up)
+    }
+}
+
+/// A picture from any mode as grids, cards and covers show it: the picture itself, or while Censor is on only a strong
+/// blur of it (nothing is checked). `content` gets nil until the blur is ready, so the picture never shows uncovered.
+struct CensorVeiled<Content: View>: View {
+    let image: UIImage?
+    @ViewBuilder let content: (UIImage?) -> Content
+    @SwiftUI.AppStorage(CensorSettings.enabledKey, store: ReaderPreferences.booruDefaults) private var censored = false
+    @State private var veiled: (source: UIImage, veil: UIImage)?
+
+    init(_ image: UIImage?, @ViewBuilder content: @escaping (UIImage?) -> Content) {
+        self.image = image
+        self.content = content
+    }
+
+    var body: some View {
+        content(shown)
+            .task(id: censored ? image.map(ObjectIdentifier.init) : nil) {
+                guard censored, let image, shown == nil else { return }
+                if let made = await CensorVeil.shared.veil(image), !Task.isCancelled { veiled = (image, made) }
+            }
+    }
+
+    private var shown: UIImage? {
+        guard censored else { return image }
+        guard let image else { return nil }
+        if let veiled, veiled.source === image { return veiled.veil }
+        return CensorVeil.shared.cachedVeil(image)
+    }
 }
 
 /// The Censor row in every mode's Start & Safe Mode page. One setting covers every mode.

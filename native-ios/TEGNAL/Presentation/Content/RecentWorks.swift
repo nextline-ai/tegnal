@@ -310,8 +310,10 @@ struct RecentWorksFolderCard: View {
         FolderBentoFrame(color: RecentFolderStyle.color, title: L10n.text("Recent Works"), count: recents.entries.count) { index in
             Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).overlay {
                 if entries.indices.contains(index) {
-                    if let cover = recents.cover(entries[index].id) { Image(uiImage: cover).resizable().scaledToFill() }
-                    else { FolderBentoPlaceholder(galleryID: entries[index].id, color: text) }
+                    CensorVeiled(recents.cover(entries[index].id)) { cover in
+                        if let cover { Image(uiImage: cover).resizable().scaledToFill() }
+                        else { FolderBentoPlaceholder(galleryID: entries[index].id, color: text) }
+                    }
                 } else {
                     RoundedRectangle(cornerRadius: style.radius(FolderBentoMetrics.cellRadius), style: .continuous).fill(text.opacity(0.08))
                 }
@@ -464,7 +466,7 @@ private struct RecentWorkCard: View {
                     if let image { Image(uiImage: image).resizable().scaledToFill() } else { placeholder }
                 }
             } else if let cover {
-                Image(uiImage: cover).resizable().scaledToFill()
+                CensorVeiled(cover) { cover in if let cover { Image(uiImage: cover).resizable().scaledToFill() } else { placeholder } }
             } else { placeholder }
         }
         .task(id: entry.id) { if saved == nil, cover == nil { await env.recentWorks.recoverCover(entry.id) } }

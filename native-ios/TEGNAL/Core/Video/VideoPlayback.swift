@@ -179,6 +179,10 @@ final class VideoPlayback: NSObject {
     private static let frameStep = 4.0
     /// When playback stops by itself, if a sleep timer is set.
     private(set) var sleepsAt: Date?
+    /// Censor is on: no frame of the video is drawn anywhere (the surface shows a strong blur of its picture instead),
+    /// stills are blurred and the picture never floats; the sound, the controls and Up Next work as usual.
+    private(set) var soundOnly = false
+    @ObservationIgnored private var posterTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -194,6 +198,36 @@ final class VideoPlayback: NSObject {
                 Task { @MainActor in self?.isBuffering = status == .waitingToPlayAtSpecifiedRate }
             }
         ]
+        followCensor()
+    }
+
+    // MARK: Censor
+
+    /// Applies Censor now and again whenever it is turned on or off.
+    private func followCensor() {
+        let on = withObservationTracking { CensorState.shared.settings.enabled } onChange: {
+            Task { @MainActor [weak self] in self?.followCensor() }
+        }
+        guard on != soundOnly || surface.soundOnly != on else { return }
+        soundOnly = on
+        surface.soundOnly = on
+        if on, pictureInPicture?.isPictureInPictureActive == true { pictureInPicture?.stopPictureInPicture() }
+        updatePictureInPicture()
+        updatePoster()
+    }
+
+    /// The strong blur the surface shows for the current video while Censor is on.
+    private func updatePoster() {
+        posterTask?.cancel()
+        guard soundOnly, let item else { surface.poster = nil; return }
+        if let cached = VideoThumbnailCache.shared.cached(item) { surface.poster = CensorVeil.shared.veilNow(cached); return }
+        surface.poster = nil
+        posterTask = Task { [weak self] in
+            guard let image = await VideoThumbnailCache.shared.image(for: item), !Task.isCancelled else { return }
+            let veiled = await CensorVeil.shared.veil(image)
+            guard let self, !Task.isCancelled, self.soundOnly, self.item?.id == item.id else { return }
+            self.surface.poster = veiled
+        }
     }
 
     // MARK: What plays
@@ -247,6 +281,7 @@ final class VideoPlayback: NSObject {
         rate = 1
         stage = .full
         store.dequeue(item)
+        updatePoster()
         load(item, at: nil)
     }
 
@@ -569,21 +604,22 @@ final class VideoPlayback: NSObject {
     // MARK: Picture in Picture
 
     /// Off unless turned on in Settings: the menu item and leaving the app both follow the switch.
-    var canPictureInPicture: Bool { VideoPreferences.pictureInPicture && AVPictureInPictureController.isPictureInPictureSupported() }
+    /// With Censor on it never floats: the floating window would show the frames the player hides.
+    var canPictureInPicture: Bool { VideoPreferences.pictureInPicture && !soundOnly && AVPictureInPictureController.isPictureInPictureSupported() }
 
     private func updatePictureInPicture() {
-        pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = VideoPreferences.pictureInPicture
+        pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = VideoPreferences.pictureInPicture && !soundOnly
         guard canPictureInPicture else { return }
         if pictureInPicture == nil {
             pictureInPicture = AVPictureInPictureController(playerLayer: surface.playerLayer)
             pictureInPicture?.delegate = self
         }
-        pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = VideoPreferences.pictureInPicture
+        pictureInPicture?.canStartPictureInPictureAutomaticallyFromInline = VideoPreferences.pictureInPicture && !soundOnly
     }
 
     func togglePictureInPicture() {
         updatePictureInPicture()
-        guard let pictureInPicture else { return }
+        guard let pictureInPicture, canPictureInPicture || pictureInPicture.isPictureInPictureActive else { return }
         if pictureInPicture.isPictureInPictureActive { pictureInPicture.stopPictureInPicture(); return }
         floating = true
         configureAudio()
@@ -631,8 +667,13 @@ final class VideoPlayback: NSObject {
         }
     }
 
-    /// A still of the video at a moment, for the seek bar and the moment tiles.
+    /// A still of the video at a moment, for the seek bar and the moment tiles; with Censor on, only a strong blur of it.
     func previewTile(at seconds: Double) async -> UIImage? {
+        guard let still = await rawPreviewTile(at: seconds) else { return nil }
+        return soundOnly ? await CensorVeil.shared.veil(still) : still
+    }
+
+    private func rawPreviewTile(at seconds: Double) async -> UIImage? {
         guard seconds.isFinite else { return nil }
         if let frames {
             let slot = (max(0, seconds) / Self.frameStep).rounded(.down)
@@ -682,13 +723,75 @@ final class VideoSurfaceView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     var fills = false { didSet { playerLayer.videoGravity = fills ? .resizeAspectFill : .resizeAspect } }
+    private let player: AVPlayer
+    private let cover = VideoSoundOnlyCover()
+
+    /// With Censor on the layer lets go of the player, so no frame is ever drawn while its sound plays on,
+    /// and a strong blur of the video's picture covers the surface with a small notice.
+    var soundOnly = false {
+        didSet {
+            guard soundOnly != oldValue else { return }
+            playerLayer.player = soundOnly ? nil : player
+            cover.isHidden = !soundOnly
+        }
+    }
+    var poster: UIImage? {
+        get { cover.poster.image }
+        set { cover.poster.image = newValue }
+    }
 
     init(player: AVPlayer) {
+        self.player = player
         super.init(frame: .zero)
         backgroundColor = .black
         playerLayer.player = player
         playerLayer.videoGravity = .resizeAspect
         isUserInteractionEnabled = false
+        cover.frame = bounds
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.isHidden = true
+        addSubview(cover)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+/// What the video surface shows with Censor on: the strongly blurred picture and "Sound only".
+private final class VideoSoundOnlyCover: UIView {
+    let poster = UIImageView()
+    private let notice = UILabel()
+    private let badge = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        clipsToBounds = true
+        poster.contentMode = .scaleAspectFill
+        poster.clipsToBounds = true
+        addSubview(poster)
+        let text = NSMutableAttributedString(attachment: NSTextAttachment(image: UIImage(systemName: "speaker.wave.2.fill") ?? UIImage()))
+        text.append(NSAttributedString(string: " " + L10n.text("censor.video.soundOnly")))
+        notice.attributedText = text
+        notice.font = .preferredFont(forTextStyle: .footnote)
+        notice.adjustsFontForContentSizeCategory = true
+        notice.textColor = .white
+        notice.textAlignment = .center
+        badge.layer.cornerRadius = 14
+        badge.clipsToBounds = true
+        badge.contentView.addSubview(notice)
+        addSubview(badge)
+        isAccessibilityElement = true
+        accessibilityLabel = L10n.text("censor.video.soundOnly")
+        accessibilityIdentifier = "video.censor.soundOnly"
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        poster.frame = bounds
+        let size = notice.sizeThatFits(CGSize(width: bounds.width - 48, height: 60))
+        let badgeSize = CGSize(width: min(bounds.width - 24, size.width + 24), height: size.height + 12)
+        badge.frame = CGRect(x: (bounds.width - badgeSize.width) / 2, y: bounds.midY + 44, width: badgeSize.width, height: badgeSize.height)
+        notice.frame = badge.bounds
+        // The small player is too short for words; its blur says enough.
+        badge.isHidden = bounds.height < 160
+    }
 }

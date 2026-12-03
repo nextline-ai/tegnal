@@ -197,8 +197,10 @@ struct ReaderThumbnail: View {
     @State private var image: UIImage?
     var body: some View {
         Color.secondary.opacity(0.1).overlay {
-            if let image = image ?? images.cachedImage(hash: page.hash, thumbnail: true) { Image(uiImage: image).resizable().scaledToFill() }
-            else { Image(systemName: "photo").foregroundStyle(.secondary) }
+            CensorVeiled(image ?? images.cachedImage(hash: page.hash, thumbnail: true)) { image in
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                else { Image(systemName: "photo").foregroundStyle(.secondary) }
+            }
         }.task(id: "\(page.hash):\(scenePhase)") {
             guard scenePhase == .active, image == nil else { return }
             do {

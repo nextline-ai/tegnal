@@ -113,7 +113,11 @@ struct SmartArtwork: View {
         ZStack {
             if let post = item.post, let server = env.booru.servers.first(where: { $0.id == post.serverID }) {
                 BooruThumbnail(post: post, server: server)
-                if let sample { GeometryReader { geometry in Image(uiImage: sample).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).clipped() }.transition(.opacity) }
+                if let sample {
+                    CensorVeiled(sample) { sample in
+                        if let sample { GeometryReader { geometry in Image(uiImage: sample).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).clipped() } }
+                    }.transition(.opacity)
+                }
             } else if let gallery = item.gallery { TasteArtwork(gallery: gallery) }
             else { Color.secondary.opacity(0.12) }
         }

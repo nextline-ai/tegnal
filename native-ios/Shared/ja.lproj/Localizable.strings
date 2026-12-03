@@ -3572,10 +3572,6 @@
 "Band: finds side by side, such as a pair of eyes, are covered by one long black bar along them." = "帯：両目のように並んだ部分を、その向きに沿った1本の長い黒い帯で隠します。";
 "Repeated Words: shown again and again over the covered area. Leave empty for none." = "繰り返す文字：隠した部分の上に文字を続けて繰り返し表示します。空欄なら入れません。";
 "Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode." = "この端末で画像の露出部分を隠します。オンの間は、セーフモードと同じくマンガモードと動画モードが閉じます。";
-"Hidden While Censor Is On" = "検閲中は非表示";
-"Censor covers only Image Mode's images, so Video Mode is closed while it is on. It comes back when you turn Censor off in Image Mode's Settings." = "検閲は画像モードの画像だけを隠すため、オンの間は動画モードが閉じます。画像モードの設定で検閲をオフにすると戻ります。";
-"Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings." = "検閲は画像モードの画像だけを隠すため、オンの間はマンガモードが閉じます。画像モードの設定で検閲をオフにすると、保存したマンガが戻ります。";
-"Censor is on, so the comics library is closed." = "検閲がオンのため、マンガのライブラリは開けません。";
 "chat.censor.title" = "検閲の設定";
 "chat.censor.changed" = "検閲の設定を変えました";
 "chat.censor.undone" = "変更を元に戻しました";
@@ -3706,3 +3702,8 @@
 "censor.preset.strong.summary" = "露出部位とポーズは広い黒い箱で、モデルが見つける残りは強いぼかしで隠します。";
 "censor.preset.whole" = "絵全体";
 "censor.preset.whole.summary" = "露出部位やポーズが一つでも見つかると絵全体をぼかします。";
+
+/* Censor in every mode (2026-12-03) */
+"censor.video.soundOnly" = "検閲中は音声のみ";
+"censor.browser.title" = "検閲中は隠れています";
+"censor.browser.message" = "Webページは検査できないため、内蔵ブラウザは隠しています。見るには設定で検閲をオフにしてください。";
