@@ -460,15 +460,18 @@ sealed class ServerType {
     },
     knownAs: (kind) => kind == 'comics'
         ? (type: comics, kind: WebsiteDetection.knownComicsKind(url.host))
-        : (type: const VideoServerType(VideoEngine.tube), kind: null),
-    probe: (html) => VideoEngine.recognizing(html) == null ? null : (type: const VideoServerType(VideoEngine.tube), kind: null),
+        : (type: VideoServerType(WebsiteDetection.knownVideoEngine(url.host) ?? VideoEngine.tube), kind: null),
+    probe: (html) => switch (VideoEngine.recognizing(html)) {
+      final engine? => (type: VideoServerType(engine), kind: null),
+      null => null,
+    },
     wait: wait,
   );
 
   /// `ServerType.known(host:)`: a website known beforehand by the digest of its domain.
   static ServerType? known(String? host) => switch (WebsiteDetection.known(host)) {
     'comics' => comics,
-    'video' => const VideoServerType(VideoEngine.tube),
+    'video' => VideoServerType(WebsiteDetection.knownVideoEngine(host) ?? VideoEngine.tube),
     _ => null,
   };
 

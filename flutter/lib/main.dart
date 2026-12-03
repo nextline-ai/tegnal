@@ -16,6 +16,7 @@ import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'core/video/video_account.dart';
 import 'core/video/video_downloads.dart';
 import 'core/video/video_store.dart';
+import 'core/video/video_transport.dart';
 import 'core/video/video_thumbnail_cache.dart';
 
 import 'app/localization.dart';
@@ -314,6 +315,8 @@ Future<AppServices> _launch() async {
   if (AppPlatform.hasWebView) {
     ContentTransport.shared = ContentTransport(browserFetch: ContentBrowserTransport.get, browserPost: ContentBrowserTransport.post);
     if (AppPlatform.hasWebView) ContentTransport.botCheckSolver = BotCheckAutoPass.attempt;
+    // Video websites' checks are passed claiming the browser their pages are read with.
+    VideoTransport.solver = (url, agent) => BotCheckAutoPass.attempt(url, userAgent: agent);
     SiteAccount.listeners.add(ContentBrowserTransport.reset);
   }
   // Image servers' API keys and validated cookies stay in the same keystore.

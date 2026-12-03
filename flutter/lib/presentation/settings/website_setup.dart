@@ -60,8 +60,11 @@ sealed class ServerType {
         },
         knownAs: (kind) => kind == 'comics'
             ? (type: comics, kind: WebsiteDetection.knownComicsKind(url.host))
-            : (type: const VideoServerType(VideoEngine.tube), kind: null),
-        probe: (html) => VideoEngine.recognizing(html) == null ? null : (type: const VideoServerType(VideoEngine.tube), kind: null),
+            : (type: VideoServerType(WebsiteDetection.knownVideoEngine(url.host) ?? VideoEngine.tube), kind: null),
+        probe: (html) => switch (VideoEngine.recognizing(html)) {
+      final engine? => (type: VideoServerType(engine), kind: null),
+      null => null,
+    },
         // The offline run answers at once.
         wait: ContentPreferences.isIsolated ? Duration.zero : wait,
       );

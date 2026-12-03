@@ -2995,6 +2995,8 @@
  "video.download.storage": "사용 중인 용량",
  "video.download.deleteAll": "다운로드 모두 삭제",
  "video.download.footer": "사이트에 무리를 주지 않도록 한 번에 하나씩, 사이사이 잠시 쉬어 가며 받습니다. 다운로드한 파일은 백업과 iCloud에 포함되지 않습니다.",
+ "video.download.hls": "HLS로 다운로드",
+ "video.download.hls.footer": "일반 파일 대신 웹사이트의 HLS 스트림을 기기에 보관합니다. 일반 파일이 저화질이거나 받을 수 없는 웹사이트에서는 이 방식이어야 원래 화질로 받을 수 있습니다.",
  "video.account": "웹사이트 계정",
  "video.account.signedIn": "로그인됨",
  "video.account.footer": "웹사이트의 로그인 페이지에서 직접 로그인합니다. 비밀번호는 앱에 저장되지 않고, 로그인 상태(쿠키)만 이 기기의 키체인에 보관됩니다. 로그인하면 계정으로 볼 수 있는 동영상이 열립니다.",

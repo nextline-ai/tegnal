@@ -13,7 +13,7 @@ import '../../core/content/site_favorites_sync.dart';
 import '../../core/migration/other_app_file.dart';
 import '../../core/support/document_files.dart';
 import '../../core/support/l10n.dart';
-import '../../core/video/tube_client.dart';
+import '../../core/video/video_sources.dart';
 import '../../core/video/video_account.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_store.dart';
@@ -1321,19 +1321,14 @@ class _VideoSiteImportRowState extends State<_VideoSiteImportRow> {
 
   Future<void> _import() async {
     final client = VideoRouter.shared.source;
-    if (client is! TubeClient) return;
+    if (client is! VideoSiteClient) return;
     setState(() {
       _importing = true;
       _message = null;
       _failed = false;
     });
     try {
-      final result = await VideoAccountImport.run(
-        store: VideoStore.shared,
-        folderName: L10n.text('video.account.favoritesFolder'),
-        favorites: client.accountFavorites,
-        subscriptions: client.accountSubscriptions,
-      );
+      final result = await VideoAccountImport.run(store: VideoStore.shared, folderName: L10n.text('video.account.favoritesFolder'), client: client);
       _message = L10n.text('video.account.imported', ['${result.videos}', '${result.people}']);
     } on Object catch (error) {
       _message = VideoText.message(error is VideoError ? error : VideoError.blocked).detail;
