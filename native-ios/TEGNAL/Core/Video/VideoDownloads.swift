@@ -38,6 +38,10 @@ final class VideoDownloads {
     @ObservationIgnored private let fetch: Fetch
     /// The wait between two files; tests wait no time.
     @ObservationIgnored var pause: Duration = .seconds(2)
+    /// A download finished (with the page's tags): Saved keeps it in Downloads when it is saved nowhere else.
+    @ObservationIgnored var finishedDownload: ((VideoItem) -> Void)?
+    /// A download was deleted or cancelled: its video leaves Downloads.
+    @ObservationIgnored var deletedDownload: ((VideoItem) -> Void)?
 
     nonisolated static func migrate(_ db: Database) throws {
         try db.execute(sql: "CREATE TABLE video_downloads(id TEXT PRIMARY KEY, payload BLOB NOT NULL, state TEXT NOT NULL, height INTEGER NOT NULL, bytes INTEGER NOT NULL, added_at REAL NOT NULL)")
@@ -93,6 +97,29 @@ final class VideoDownloads {
         let url = file(for: item)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
+    /// Whether the video is whole on the device: Saved marks it, and it plays from the device.
+    func isDownloaded(_ item: VideoItem) -> Bool { download(for: item)?.state == .done }
+    /// How much of an unfinished download has come, 0...1; nil when none is under way.
+    func unfinishedProgress(_ item: VideoItem) -> Double? {
+        switch download(for: item)?.state {
+        case .loading?: progress
+        case .waiting?, .failed?: 0
+        case .done?, nil: nil
+        }
+    }
+    /// Whether an unfinished download stopped (failed) rather than running or waiting its turn.
+    func isStalled(_ item: VideoItem) -> Bool { download(for: item)?.state == .failed }
+
+    /// Ties the downloads to the library's Downloads folder: a finished download saved nowhere goes
+    /// in, a deleted download comes out, and a video deleted from Downloads takes its download along.
+    /// Downloads finished before the folder existed are brought in once.
+    func connect(to store: VideoStore, defaults: UserDefaults = ContentPreferences.defaults) {
+        store.isDownloaded = { [weak self] in self?.isDownloaded($0) ?? false }
+        store.deleteDownload = { [weak self] in self?.remove($0) }
+        finishedDownload = { [weak store] in store?.keepDownloaded($0) }
+        deletedDownload = { [weak store] in store?.leaveDownloads($0) }
+        store.adoptDownloads(finished.map(\.item), defaults: defaults)
+    }
 
     // MARK: Changing
 
@@ -109,16 +136,20 @@ final class VideoDownloads {
     }
 
     func remove(_ item: VideoItem) {
-        let wasLoading = download(for: item)?.state == .loading
+        guard let existing = download(for: item) else { return }
+        let wasLoading = existing.state == .loading
         entries.removeAll { $0.id == item.id }
         index()
         try? database?.write { try $0.execute(sql: "DELETE FROM video_downloads WHERE id = ?", arguments: [item.id]) }
         try? FileManager.default.removeItem(at: file(for: item))
         if wasLoading { worker?.cancel(); worker = nil; progress = 0; run() }
+        deletedDownload?(existing.item)
     }
 
     func removeAll() {
         worker?.cancel(); worker = nil; progress = 0
+        let removed = entries.map(\.item)
+        defer { for item in removed { deletedDownload?(item) } }
         entries = []
         index()
         try? database?.write { try $0.execute(sql: "DELETE FROM video_downloads") }
@@ -177,6 +208,10 @@ final class VideoDownloads {
             }
             guard byID[item.id] != nil else { try? FileManager.default.removeItem(at: file(for: item)); return }
             set(item.id) { $0.state = .done; $0.height = stream.height; $0.bytes = bytes }
+            // Kept with the page's tags, so a search of Saved finds it in Downloads.
+            var kept = download(for: item)?.item ?? item
+            if kept.tags == nil { kept.tags = detail.tags; kept.categories = detail.categories.map(\.name) }
+            finishedDownload?(kept)
         } catch {
             if Task.isCancelled { return }
             set(item.id) { $0.state = .failed }

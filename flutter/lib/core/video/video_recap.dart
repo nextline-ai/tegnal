@@ -160,5 +160,7 @@ class VideoRecapIndex {
 
 /// `VideoStore.saved`/`history` read for the chosen website, as the native recap reads them.
 extension VideoStoreRecap on VideoStore {
-  VideoRecapIndex recapIndex(String timeZone) => VideoRecapIndex(saved: saved, history: history, timeZone: timeZone);
+  /// A video kept only in Downloads is not a save.
+  VideoRecapIndex recapIndex(String timeZone) =>
+      VideoRecapIndex(saved: [for (final entry in saved) if (entry.folderID != VideoFolder.downloadsID) entry], history: history, timeZone: timeZone);
 }

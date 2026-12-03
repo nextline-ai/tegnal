@@ -13,6 +13,9 @@ struct VideoSaved: Identifiable, Hashable, Sendable {
 struct VideoFolder: Identifiable, Hashable, Sendable {
     /// Saved videos filed nowhere: shown as a folder, as the other libraries show theirs.
     static let unfiledID = ""
+    /// Downloaded videos saved nowhere else: shown as a folder while it holds any, as comics keeps
+    /// its Downloads folder. It has no row of its own; a video is in it by this folder id.
+    static let downloadsID = "downloads"
     var id: String
     var name: String
     var position: Int
@@ -21,6 +24,7 @@ struct VideoFolder: Identifiable, Hashable, Sendable {
     var site = ""
     var isGlobal: Bool { site.isEmpty }
     var isUnfiled: Bool { id == Self.unfiledID }
+    var isDownloads: Bool { id == Self.downloadsID }
     func recolored(_ color: Int64) -> VideoFolder {
         var folder = self
         folder.color = color
@@ -102,7 +106,14 @@ final class VideoStore {
     /// The color of the folder for videos filed nowhere; it has no row of its own.
     private(set) var unfiledColor: Int64 = FolderPalette.blue
     // Observed, so a card redraws its saved mark and its watched bar when they change.
+    /// Saved videos, leaving out the ones kept only in Downloads: those are not bookmarked.
     private var savedIDs: Set<String> = []
+    /// Everything in the saved table, Downloads included.
+    private var keptIDs: Set<String> = []
+    /// Whether a video is whole on this device. Set where the downloads are known; tests set their own.
+    @ObservationIgnored var isDownloaded: (VideoItem) -> Bool = { _ in false }
+    /// Deletes a video's download, when the video is deleted from Downloads.
+    @ObservationIgnored var deleteDownload: ((VideoItem) -> Void)?
     private var watchByID: [String: VideoWatch] = [:]
 
     nonisolated static func migrate(_ db: Database) throws {
@@ -255,7 +266,8 @@ final class VideoStore {
     }
 
     private func index() {
-        savedIDs = Set(allSaved.map(\.id))
+        savedIDs = Set(allSaved.filter { $0.folderID != VideoFolder.downloadsID }.map(\.id))
+        keptIDs = Set(allSaved.map(\.id))
         watchByID = Dictionary(allHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -267,7 +279,10 @@ final class VideoStore {
 
     // MARK: Saved
 
+    /// Saved in a folder; a video kept only in Downloads is not.
     func isSaved(_ item: VideoItem) -> Bool { savedIDs.contains(item.id) }
+    /// Kept only for its download, in Downloads and nowhere else.
+    func isOnlyInDownloads(_ item: VideoItem) -> Bool { keptIDs.contains(item.id) && !savedIDs.contains(item.id) }
     func folderID(of item: VideoItem) -> String? { allSaved.first { $0.id == item.id }?.folderID }
     func saved(in folderID: String?) -> [VideoSaved] { folderID.map { id in saved.filter { $0.folderID == id } } ?? saved }
 
@@ -302,11 +317,44 @@ final class VideoStore {
         write { try $0.execute(sql: "UPDATE video_saved SET payload = ? WHERE id = ?", arguments: [Self.payload(item), item.id]) }
     }
 
+    /// Takes a video out of Saved. A downloaded one moves to Downloads instead, keeping what is known
+    /// of it; one deleted from Downloads leaves the library and its download is deleted with it.
     func unsave(_ item: VideoItem) {
+        let onlyInDownloads = isOnlyInDownloads(item)
+        if !onlyInDownloads, keptIDs.contains(item.id), isDownloaded(item) { move(item, to: VideoFolder.downloadsID); return }
+        forgetSaved(item)
+        if onlyInDownloads { deleteDownload?(item) }
+    }
+
+    private func forgetSaved(_ item: VideoItem) {
         allSaved.removeAll { $0.id == item.id }
         index()
         write { try $0.execute(sql: "DELETE FROM video_saved WHERE id = ?", arguments: [item.id]) }
         releasePicture(item)
+    }
+
+    // MARK: Downloads folder
+
+    /// A finished download saved nowhere is kept in Downloads. True when it was added.
+    @discardableResult func keepDownloaded(_ item: VideoItem) -> Bool {
+        guard !keptIDs.contains(item.id) else { return false }
+        save(item, folderID: VideoFolder.downloadsID, readsPage: false)
+        return true
+    }
+
+    /// A download deleted elsewhere takes its video out of Downloads, and so out of the library;
+    /// a video saved in another folder stays there.
+    func leaveDownloads(_ item: VideoItem) {
+        guard isOnlyInDownloads(item) else { return }
+        forgetSaved(item)
+    }
+
+    /// Downloads finished before the folder existed are brought in, once.
+    func adoptDownloads(_ items: [VideoItem], defaults: UserDefaults = ContentPreferences.defaults) {
+        let key = "video.downloadsFolderAdopted"
+        guard !defaults.bool(forKey: key) else { return }
+        for item in items { keepDownloaded(item) }
+        defaults.set(true, forKey: key)
     }
 
     /// Saves it, or takes it out of the library; true when it is saved afterwards.
@@ -318,6 +366,7 @@ final class VideoStore {
     func move(_ item: VideoItem, to folderID: String) {
         guard let index = allSaved.firstIndex(where: { $0.id == item.id }) else { save(item, folderID: folderID); return }
         allSaved[index].folderID = folderID
+        self.index()
         write { try $0.execute(sql: "UPDATE video_saved SET folder_id = ? WHERE id = ?", arguments: [folderID, item.id]) }
     }
 
@@ -335,10 +384,18 @@ final class VideoStore {
         return folder
     }
 
-    /// The folders Saved shows: the one for videos filed nowhere, then the person's own in their order.
-    func shownFolders(unfiledName: String) -> [VideoFolder] {
-        [VideoFolder(id: VideoFolder.unfiledID, name: unfiledName, position: -1, color: unfiledColor)] + folders
+    /// The folders Saved shows: the one for videos filed nowhere, Downloads while it holds anything
+    /// (`downloads`: what it holds besides the videos kept there), then the person's own in their order.
+    func shownFolders(unfiledName: String, downloadsName: String? = nil, downloads: Int = 0) -> [VideoFolder] {
+        var shown = [VideoFolder(id: VideoFolder.unfiledID, name: unfiledName, position: -1, color: unfiledColor)]
+        if let downloadsName, downloads > 0 || !saved(in: VideoFolder.downloadsID).isEmpty {
+            shown.append(VideoFolder(id: VideoFolder.downloadsID, name: downloadsName, position: -1, color: FolderPalette.gray))
+        }
+        return shown + folders
     }
+
+    /// Saved in a folder or kept in Downloads.
+    func isKept(_ item: VideoItem) -> Bool { keptIDs.contains(item.id) }
 
     func recolor(_ folder: VideoFolder, to color: Int64) {
         if folder.isUnfiled {
@@ -628,14 +685,14 @@ final class VideoStore {
 
     /// Whether the library shows the video anywhere: saved, watched or waiting.
     func holds(_ item: VideoItem) -> Bool {
-        savedIDs.contains(item.id) || watchByID[item.id] != nil || allQueue.contains { $0.id == item.id }
+        keptIDs.contains(item.id) || watchByID[item.id] != nil || allQueue.contains { $0.id == item.id }
     }
 
     // MARK: Pictures
 
     /// A kept picture is let go once nothing in the library shows the video any more.
     private func releasePicture(_ item: VideoItem) {
-        guard !savedIDs.contains(item.id), watchByID[item.id] == nil, !allQueue.contains(where: { $0.id == item.id }) else { return }
+        guard !keptIDs.contains(item.id), watchByID[item.id] == nil, !allQueue.contains(where: { $0.id == item.id }) else { return }
         VideoThumbnailCache.shared.release(item)
     }
 }
@@ -704,6 +761,8 @@ extension VideoStore {
             }
         }
         // A video filed in a folder the backup did not carry is filed nowhere.
-        try db.execute(sql: "UPDATE video_saved SET folder_id = '' WHERE folder_id != '' AND folder_id NOT IN (SELECT id FROM video_folders)")
+        // Downloads has no row of its own and is kept.
+        try db.execute(sql: "UPDATE video_saved SET folder_id = '' WHERE folder_id NOT IN ('', ?) AND folder_id NOT IN (SELECT id FROM video_folders)",
+                       arguments: [VideoFolder.downloadsID])
     }
 }

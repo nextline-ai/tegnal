@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
@@ -13,11 +12,12 @@ import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_store.dart';
 import '../design/app_sheet.dart';
-import '../design/context_menu.dart';
 import '../design/grouped_form.dart';
-import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
-import '../library/folders_view.dart' show ContentUnavailable, PressableCard, anchorOf, recentFolderColor;
+import '../content/viewer_quick_menu.dart' show DownloadProgressRing, downloadProgressValue;
+import '../content/work_save_feedback.dart' show HapticFeedbackKind, showCapsuleNotice;
+import '../design/alert_dialog.dart';
+import '../library/folders_view.dart' show ContentUnavailable;
 import '../settings/settings_rows.dart';
 import '../settings/site_account_section.dart' show WebCookies;
 import 'video_kit.dart';
@@ -26,35 +26,26 @@ import 'video_player_view.dart';
 import '../design/announce.dart';
 
 /// Puts downloads and the website account into the screens that show them: the button under the
-/// player, the Downloads folder in Saved and its contents, and the sections of Video Playback.
+/// player, the Downloads folder's contents in Saved, and the sections of Video Playback.
 void installVideoDownloadsAndAccount() {
   final downloads = VideoDownloads.shared;
   VideoPlayerDetails.extraActions = (context, item) => [VideoDownloadButton(item: item)];
-  videoLibraryExtraFolders = (context, push) => [
-    if (downloads.shown.isNotEmpty)
-      (style) => PressableCard(
-        onTap: () => push(() => const VideoFolderContentsView(kind: VideoContentsKind.downloads)),
-        onLongPress: () {},
-        child: ListenableBuilder(
-          listenable: downloads,
-          builder: (context, _) => VideoFolderCard(
-            title: L10n.text('video.downloads'),
-            color: recentFolderColor,
-            items: [for (final entry in downloads.shown.take(4)) entry.item],
-            count: downloads.shown.length,
-            style: style,
-          ),
-        ),
-      ),
-  ];
+  // Downloads is one of Saved's folders (`VideoDownloadsFolder`): its videos, and the downloads still coming.
   VideoFolderContentsView.downloads = (query) {
     final words = query.toLowerCase().split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
     return [
-      for (final entry in downloads.shown)
-        if (words.every(entry.item.title.toLowerCase().contains)) (item: entry.item, caption: VideoText.downloadState(entry, downloads.progress)),
+      for (final item in VideoDownloadsFolder.items(VideoStore.shared, downloads))
+        if (words.every([item.title, item.uploader?.name ?? '', ...?item.tags, ...?item.categories].join(' ').toLowerCase().contains))
+          (item: item, caption: VideoText.downloadState(downloads.download(item), downloads.progress)),
     ];
   };
-  VideoFolderContentsView.removeDownloads = (items) => items.forEach(downloads.remove);
+  // In Downloads a video goes with its file; a download still coming is cancelled.
+  VideoFolderContentsView.removeDownloads = (items) {
+    final store = VideoStore.shared;
+    for (final item in items) {
+      store.isKept(item) ? store.unsave(item) : downloads.remove(item);
+    }
+  };
   VideoSettingsView.bottom = (context, changed) => [const _DownloadsSection()];
   VideoAccount.changes.addListener(() {
     final client = VideoRouter.shared.source;
@@ -62,10 +53,64 @@ void installVideoDownloadsAndAccount() {
   });
 }
 
-/// Keeps a video on the device, and shows how that is going: a ring while it comes, a tick once it is whole.
+/// Keeps a video on the device, as comics' viewer keeps a work: a ring turns around the icon and fills
+/// while the file comes ("Downloading"), the icon is filled once it is whole ("Downloaded"). Tapping a
+/// finished one asks before deleting it; tapping one still coming asks before cancelling it, and offers
+/// to try again when it stopped.
 class VideoDownloadButton extends StatelessWidget {
   const VideoDownloadButton({super.key, required this.item});
   final VideoItem item;
+
+  Future<void> _confirmDelete(BuildContext context) async {
+    final delete = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('Delete Download?')),
+        content: Text(L10n.text('This removes the downloaded files from this device.')),
+        actions: [
+          CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('Delete'))),
+          CupertinoDialogAction(onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Cancel'))),
+        ],
+      ),
+    );
+    if (delete != true || !context.mounted) return;
+    VideoDownloads.shared.remove(item);
+    _notice(context, CupertinoIcons.trash, L10n.text('Download deleted'));
+  }
+
+  /// Tapped while it downloads: cancel it, or (when it stopped) start it again.
+  Future<void> _confirmCancel(BuildContext context) async {
+    final downloads = VideoDownloads.shared;
+    final stalled = downloads.isStalled(item);
+    final choice = await showCupertinoDialog<String>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('Cancel Download?')),
+        content: Text(L10n.text('What was downloaded so far is deleted.')),
+        actions: [
+          CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, 'cancel'), child: Text(L10n.text('Cancel Download'))),
+          if (stalled) CupertinoDialogAction(onPressed: () => Navigator.pop(context, 'resume'), child: Text(L10n.text('Resume'))),
+          CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('Keep Downloading'))),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+    if (choice == 'cancel') {
+      downloads.remove(item);
+      _notice(context, CupertinoIcons.xmark_circle, L10n.text('Download canceled'));
+    } else if (choice == 'resume') {
+      downloads.add(item);
+    }
+  }
+
+  void _notice(BuildContext context, IconData icon, String message) => showCapsuleNotice(
+    context,
+    icon: icon,
+    color: TegnalColors.secondaryLabel.resolveFrom(context),
+    message: message,
+    bottom: VideoBar.noticeBottom(context),
+    haptic: HapticFeedbackKind.selection,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -73,61 +118,46 @@ class VideoDownloadButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: downloads,
       builder: (context, _) {
-        final entry = downloads.download(item);
+        final downloaded = downloads.isDownloaded(item);
+        final progress = downloads.unfinishedProgress(item);
         final tint = TegnalColors.tint.resolveFrom(context);
         // Drawn as tall as Save's bookmark beside it (a circle at the bookmark's size reads smaller).
         const glyph = 19.0;
-        final Widget icon;
-        Color color = tint;
-        switch (entry?.state) {
-          case null:
-            icon = Icon(CupertinoIcons.arrow_down_circle, size: glyph, color: tint);
-          case VideoDownloadState.failed:
-            color = SystemColors.orange.resolveFrom(context);
-            icon = Icon(CupertinoIcons.exclamationmark_circle, size: glyph, color: color);
-          case VideoDownloadState.done:
-            color = SystemColors.green.resolveFrom(context);
-            icon = Icon(CupertinoIcons.checkmark_circle_fill, size: glyph, color: color);
-          case VideoDownloadState.waiting || VideoDownloadState.loading:
-            final progress = entry!.state == VideoDownloadState.loading ? math.max(0.03, downloads.progress) : 0.0;
-            icon = SizedBox.square(
-              dimension: glyph + 1,
-              child: CustomPaint(painter: _DownloadRing(progress, tint, TegnalColors.tertiaryLabel.resolveFrom(context))),
-            );
-        }
+        final Widget icon = progress != null
+            ? SizedBox.square(
+                dimension: glyph + 1,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Center(child: Icon(CupertinoIcons.arrow_down, size: 10, color: tint)),
+                    DownloadProgressRing(progress: progress, lineWidth: 2.5),
+                  ],
+                ),
+              )
+            : Icon(downloaded ? CupertinoIcons.arrow_down_circle_fill : CupertinoIcons.arrow_down_circle, size: glyph, color: tint);
         return Semantics(
           button: true,
-          label: L10n.text(entry == null ? 'video.download' : 'video.removeDownload'),
-          value: VideoText.downloadState(entry, downloads.progress) ?? '',
+          label: L10n.text(downloaded ? 'Downloaded' : (progress != null ? 'Downloading' : 'video.download')),
+          value: progress == null ? null : downloadProgressValue(progress),
           excludeSemantics: true,
           child: Builder(
             builder: (buttonContext) => VideoPress(
               onTap: () {
-                switch (entry?.state) {
-                  case null || VideoDownloadState.failed:
-                    HapticFeedback.selectionClick();
-                    downloads.add(item);
-                    announce(buttonContext, L10n.text('video.download.waiting'));
-                  case _:
-                    showActionMenu(
-                      buttonContext,
-                      anchor: anchorOf(buttonContext),
-                      actions: [
-                        ContextMenuAction(
-                          title: L10n.text(entry!.state == VideoDownloadState.done ? 'video.removeDownload' : 'Cancel'),
-                          icon: entry.state == VideoDownloadState.done ? CupertinoIcons.trash : CupertinoIcons.xmark,
-                          destructive: true,
-                          onSelected: () => downloads.remove(item),
-                        ),
-                      ],
-                    );
+                if (downloaded) {
+                  _confirmDelete(buttonContext);
+                } else if (progress != null) {
+                  _confirmCancel(buttonContext);
+                } else {
+                  HapticFeedback.selectionClick();
+                  downloads.add(item);
+                  announce(buttonContext, L10n.text('Downloading'));
                 }
               },
               child: Container(
                 height: 50,
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 decoration: ShapeDecoration(
-                  color: color.withValues(alpha: 0.15),
+                  color: tint.withValues(alpha: 0.15),
                   shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(14)),
                 ),
                 alignment: Alignment.center,
@@ -139,27 +169,6 @@ class VideoDownloadButton extends StatelessWidget {
       },
     );
   }
-}
-
-class _DownloadRing extends CustomPainter {
-  _DownloadRing(this.progress, this.color, this.track);
-  final double progress;
-  final Color color;
-  final Color track;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(1.25);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round;
-    canvas.drawArc(rect, 0, 2 * math.pi, false, paint..color = track);
-    if (progress > 0) canvas.drawArc(rect, -math.pi / 2, 2 * math.pi * progress, false, paint..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_DownloadRing old) => old.progress != progress || old.color != color;
 }
 
 /// A connected website's account, on that website's own settings page.

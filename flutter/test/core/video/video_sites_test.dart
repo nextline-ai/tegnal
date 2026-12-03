@@ -81,6 +81,90 @@ void main() {
     expect(again, (videos: 0, people: 0), reason: 'A second import adds nothing');
   });
 
+  test('a favorite kept only in Downloads is saved by an account import', () async {
+    final store = VideoStore(database: newDatabase());
+    store.isDownloaded = (_) => true;
+    store.keepDownloaded(item('a'));
+    expect(store.isSaved(item('a')), isFalse);
+    final result = await VideoAccountImport.run(
+      store: store,
+      folderName: 'From the Website',
+      pause: Duration.zero,
+      favorites: (_) async => VideoPage(items: [item('a')], hasMore: false),
+      subscriptions: () async => [],
+    );
+    expect(result.videos, 1);
+    expect(store.isSaved(item('a')), isTrue);
+    expect(store.folderID(item('a')), store.folders.firstWhere((folder) => folder.name == 'From the Website').id);
+  });
+
+  // An import asked for while one runs is not dropped: it waits, then runs, and the two never read at once.
+  test('an account import asked for during one runs after it', () async {
+    final store = VideoStore(database: newDatabase());
+    final events = <String>[];
+    final first = VideoAccountImport.run(
+      site: 's',
+      store: store,
+      folderName: 'F',
+      pause: Duration.zero,
+      favorites: (_) async {
+        events.add('first');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        events.add('first done');
+        return VideoPage(items: [item('a')], hasMore: false);
+      },
+      subscriptions: () async => [],
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final second = await VideoAccountImport.run(
+      site: 's',
+      store: store,
+      folderName: 'F',
+      pause: Duration.zero,
+      favorites: (_) async {
+        events.add('second');
+        return VideoPage(items: [item('b')], hasMore: false);
+      },
+      subscriptions: () async => [],
+    );
+    expect((await first).videos, 1);
+    expect(events, ['first', 'first done', 'second']);
+    expect(second.videos, 1, reason: 'The second request ran, rather than being dropped');
+    expect(store.isSaved(item('b')), isTrue);
+  });
+
+  // Pull to refresh reads only what is new, and a website at most once in half a minute.
+  test('refresh reads new favorites at most every half minute', () async {
+    final refresh = VideoLibraryRefresh();
+    final now = DateTime(2026, 12, 3, 12);
+    expect(refresh.mayRead('s', now: now), isTrue);
+    expect(refresh.mayRead('s', now: now.add(const Duration(seconds: 10))), isFalse, reason: 'Pulled again soon: not read');
+    expect(refresh.mayRead('t', now: now.add(const Duration(seconds: 10))), isTrue, reason: 'Each website on its own');
+    expect(refresh.mayRead('s', now: now.add(const Duration(seconds: 31))), isTrue);
+
+    final store = VideoStore(database: newDatabase());
+    store.save(item('old'));
+    final asked = <int>[];
+    var subscriptions = 0;
+    final result = await VideoAccountImport.run(
+      newOnly: true,
+      store: store,
+      folderName: 'F',
+      pause: Duration.zero,
+      favorites: (page) async {
+        asked.add(page);
+        return page == 1 ? VideoPage(items: [item('new'), item('old')], hasMore: true) : VideoPage(items: [item('old')], hasMore: true);
+      },
+      subscriptions: () async {
+        subscriptions++;
+        return [];
+      },
+    );
+    expect(asked, [1, 2], reason: 'Reading stops at the first page that brings nothing new');
+    expect(result.videos, 1);
+    expect(subscriptions, 0, reason: 'A refresh leaves subscriptions alone');
+  });
+
   test('connected sites are chosen by address and old videos keep their place', () {
     final database = SqlDatabase.inMemory();
     VideoStore.migrate(database);
