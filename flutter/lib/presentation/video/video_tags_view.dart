@@ -692,7 +692,7 @@ class _VideoSmartViewState extends State<VideoSmartView> {
           CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
             slivers: [
-              CupertinoSliverRefreshControl(onRefresh: () => _loader.load(_request, VideoRouter.shared.source, keeps: true)),
+              CupertinoSliverRefreshControl(onRefresh: () => _loader.refresh(_request, VideoRouter.shared.source)),
               SliverToBoxAdapter(child: SizedBox(height: top + 16)),
               if (widget.recap case final recap?)
                 SliverToBoxAdapter(

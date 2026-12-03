@@ -104,6 +104,9 @@ actor VideoTransport {
 
     func forget(_ url: URL) { cache[url] = nil }
 
+    /// Everything remembered for a while (lists, suggestions, profiles), for a pull to refresh.
+    func forgetAll() { cache = [:] }
+
     // MARK: Requests
 
     /// A page's text. `cacheFor` keeps the answer that long; requests for the same address on the way are joined.

@@ -44,7 +44,10 @@ actor TubeClient: VideoSiteClient {
 
     func feed(_ request: VideoFeedRequest, page: Int) async throws -> VideoPage {
         let html = try await html(TubeParser.feedURL(request, page: page))
-        return try TubeParser.page(html, scope: request.scope)
+        // The main feed starts on the front page, whose list has its own name, and goes on as the featured list.
+        let front = TubeParser.isFrontPage(request)
+        let scope: VideoFeedRequest.Scope = front ? (page == 1 ? .home : .browse) : request.scope
+        return try TubeParser.page(html, scope: scope)
     }
 
     func categories() async throws -> [VideoCategory] {

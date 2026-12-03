@@ -143,7 +143,10 @@ class WebIdentity {
       'user-agent': userAgent,
       'accept': switch (kind) {
         WebRequestKind.document => 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-        WebRequestKind.image => 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+        // Chrome offers AVIF too, but Flutter cannot draw it, and picture hosts that see it offered
+        // answer with it (a video website's thumbnails came back as AVIF and showed nothing). WebP is
+        // the best both can do.
+        WebRequestKind.image => 'image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
         WebRequestKind.fetch || WebRequestKind.media => '*/*',
       },
       'sec-fetch-site': site,

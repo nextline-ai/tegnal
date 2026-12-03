@@ -16,10 +16,12 @@ import 'package:tegnal/core/video/video_account.dart';
 import 'package:tegnal/core/video/video_downloads.dart';
 import 'package:tegnal/core/video/video_hls_download.dart';
 import 'package:tegnal/core/video/video_markup.dart';
+import 'package:tegnal/core/video/video_site_clients.dart';
 import 'package:tegnal/core/video/video_models.dart';
 import 'package:tegnal/core/video/video_sources.dart';
 import 'package:tegnal/core/video/video_store.dart';
 import 'package:tegnal/core/video/video_transport.dart';
+import 'package:tegnal/presentation/video/video_feed.dart' show VideoFeedLoader;
 
 /// The scripted and hydrated video engines, the polite transport, list-aware favorites import and HLS
 /// downloads (`VideoEngineTests.swift`). Pages here are made up in the shape the websites write; the
@@ -417,6 +419,27 @@ https://media.example/x/480p.h264.mp4.m3u8
     final before = calls;
     await expectLater(transport.text('$_hydratedBase/other'), throwsA(isA<SiteRefusing>()), reason: 'Nothing is asked while it is paused');
     expect(calls, before);
+  });
+
+  test('a pull to refresh asks the website again', () async {
+    var sent = 0;
+    final client = ScriptedClient(
+      base: _scriptedBase,
+      account: () => const {},
+      send: (url, headers) async {
+        sent++;
+        const card = '<div id="video_1" class="thumb-block" data-id="1" data-eid="e1"><p class="title"><a href="/video.e1/one" title="One">One</a></p></div>';
+        return VideoReply(status: 200, headers: const {}, body: utf8.encode('<html><div class="mozaique">$card</div></html>'), url: url);
+      },
+    );
+    const request = VideoFeedRequest();
+    await client.feed(request, 1);
+    await client.feed(request, 1);
+    expect(sent, 1, reason: 'going back to a list within a few minutes reads it from memory');
+    final loader = VideoFeedLoader();
+    await loader.load(request, client);
+    await loader.refresh(request, client);
+    expect(sent, 2, reason: "a pull to refresh reads the website's page again");
   });
 
   test('the transport speaks as one browser and remembers shortly', () async {
