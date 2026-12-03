@@ -241,6 +241,11 @@ private struct VideoContinueCard: View {
 struct VideoFolderContentsView: View {
     enum Kind: Hashable { case folder(VideoFolder), history, search(String), downloads }
     let kind: Kind
+    /// One group of the folder, opened from its strip.
+    var groupPage: MediaGroupPage? = nil
+    @State private var arrangement = MediaArrangement()
+    @State private var openedGroup: MediaGroupPage?
+    @State private var arranged = MediaArrangedCache<Entry>()
     @State private var query = ""
     @State private var queryLoaded = false
     @State private var selecting = false
@@ -253,8 +258,27 @@ struct VideoFolderContentsView: View {
     private var isDownloads: Bool { kind == .downloads }
     private var downloads: VideoDownloads { .shared }
     private var folder: VideoFolder? { if case .folder(let folder) = kind { return folder }; return nil }
-    private struct Entry: Identifiable { let item: VideoItem; let caption: String?; var id: String { item.id } }
-    private var entries: [Entry] {
+    private struct Entry: Identifiable, Sendable { let item: VideoItem; let caption: String?; var id: String { item.id } }
+    /// A folder's videos, Downloads included, can be ordered and grouped; Recent Videos and search cannot.
+    private var showsArrangement: Bool {
+        guard groupPage == nil else { return false }
+        switch kind { case .folder, .downloads: return true; case .history, .search: return false }
+    }
+    /// The folder the choice is kept for.
+    private var arrangementFolder: String? {
+        switch kind {
+        case .folder(let folder): folder.id
+        case .downloads: "downloads"
+        case .history, .search: nil
+        }
+    }
+    private var layout: (items: [Entry], lines: [MediaLine<Entry>]) {
+        let base = listedEntries
+        guard showsArrangement || groupPage != nil else { return (base, []) }
+        return arranged.value(base, arrangement: arrangement, page: groupPage) { $0.item.arrangementFacts }
+    }
+    private var entries: [Entry] { layout.items }
+    private var listedEntries: [Entry] {
         if isDownloads {
             let words = query.lowercased().split(whereSeparator: \.isWhitespace)
             return VideoDownloadsFolder.items().filter { item in
@@ -276,18 +300,33 @@ struct VideoFolderContentsView: View {
     }
     private var title: String {
         switch kind {
-        case .folder(let folder): store.folders.first { $0.id == folder.id }?.name ?? folder.name
+        case .folder(let folder): groupPage?.title ?? store.folders.first { $0.id == folder.id }?.name ?? folder.name
         case .history: L10n.text("Recent Videos")
-        case .downloads: L10n.text("Downloads")
+        case .downloads: groupPage?.title ?? L10n.text("Downloads")
         case .search: L10n.text("Saved")
         }
     }
 
     var body: some View {
-        let entries = entries
+        let layout = layout
+        let entries = layout.items
         ScrollViewReader { proxy in
             SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch", topID: "video.folder.top") {
-                HStack { Spacer(); GridColumnsButton() }.padding(.horizontal, 16).padding(.bottom, 8)
+            EmptyView()
+        } controls: {
+                HStack {
+                    if showsArrangement {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            MediaArrangementMenus(library: .videos, arrangement: arrangement) { next in
+                                arrangement = next
+                                MediaArrangement.store(next, .videos, folder: arrangementFolder)
+                            }
+                        }
+                    } else {
+                        Spacer()
+                    }
+                    GridColumnsButton()
+                }.padding(.horizontal, 16).padding(.bottom, 8)
             } content: {
                     Group {
                         if entries.isEmpty, !query.isEmpty {
@@ -298,26 +337,37 @@ struct VideoFolderContentsView: View {
                             ContentUnavailableView(L10n.text("video.downloads.empty"), systemImage: "arrow.down.circle", description: Text(L10n.text("video.downloads.emptyHint"))).padding(.top, 48)
                         } else if entries.isEmpty {
                             ContentUnavailableView(L10n.text("No Videos"), systemImage: "bookmark", description: Text(L10n.text("Hold a video to save it, or choose Save to Folder from its menu."))).padding(.top, 48)
+                        } else if !layout.lines.isEmpty {
+                            ArtworkGrid(mode: .video, rows: true) { style in
+                                ForEach(MediaRow.rows(layout.lines, columns: style.columns)) { row in
+                                    Group {
+                                        switch row {
+                                        case .cards(let cards):
+                                            HStack(alignment: .top, spacing: style.spacing) {
+                                                ForEach(cards) { cell($0).frame(width: style.width) }
+                                            }.frame(maxWidth: .infinity, alignment: .leading)
+                                        case .group(let group):
+                                            MediaGroupStrip(group: group, library: .videos, ratio: 16 / 9, open: { openedGroup = group.page }) { cell($0) }
+                                        }
+                                    }.id(row.id)
+                                }
+                            }
                         } else {
                             ArtworkGrid(mode: .video) { _ in
-                                ForEach(entries) { entry in
-                                    VideoLibraryCell(item: entry.item, caption: entry.caption, selection: selecting ? $selection : nil, showsSaved: isHistory) {
-                                        VideoItemMenu(item: entry.item, openUploader: { VideoRouter.shared.open($0) })
-                                        if isHistory {
-                                            Button(role: .destructive) { store.forget(entry.item) } label: { Label(L10n.text("Remove from History"), systemImage: "clock.badge.xmark") }
-                                        }
-                                    }
-                                }
+                                ForEach(entries) { cell($0) }
                             }
                         }
                     }
+                    Color.clear.frame(height: 1).id("video.folder.bottom")
             }
             .scrollDismissesKeyboard(.interactively)
             .onAppear {
                 guard !queryLoaded else { return }
                 queryLoaded = true
                 if case .search(let text) = kind { query = text }
+                if showsArrangement || groupPage != nil { arrangement = MediaArrangement.stored(.videos, folder: arrangementFolder) }
             }
+            .navigationDestination(item: $openedGroup) { VideoFolderContentsView(kind: kind, groupPage: $0) }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -341,7 +391,7 @@ struct VideoFolderContentsView: View {
                         } else {
                             Menu {
                                 Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { proxy.scrollTo("video.folder.top", anchor: .top) }
-                                Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { if let last = entries.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+                                Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { proxy.scrollTo("video.folder.bottom", anchor: .bottom) }
                             } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(entries.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
                             VideoSiteMenu(compact: true)
                         }
@@ -367,6 +417,15 @@ struct VideoFolderContentsView: View {
     }
 
     private func chosen(_ entries: [Entry]) -> [VideoItem] { entries.filter { selection.contains($0.id) }.map(\.item) }
+
+    private func cell(_ entry: Entry) -> some View {
+        VideoLibraryCell(item: entry.item, caption: entry.caption, selection: selecting ? $selection : nil, showsSaved: isHistory) {
+            VideoItemMenu(item: entry.item, openUploader: { VideoRouter.shared.open($0) })
+            if isHistory {
+                Button(role: .destructive) { store.forget(entry.item) } label: { Label(L10n.text("Remove from History"), systemImage: "clock.badge.xmark") }
+            }
+        }
+    }
 }
 
 /// The folder list a saved video is filed from, the same sheet the other libraries show.

@@ -15,9 +15,11 @@ import '../../core/booru/booru_store.dart';
 import '../../core/booru/booru_image_cache.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/storage/folder_rules.dart' show DownloadedPosts;
+import '../../core/storage/media_arrangement.dart';
 import '../../core/taste/taste_models.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
+import '../content/author_runs.dart';
 import '../content/content_bookmark.dart';
 import '../content/explore_view.dart' show ContentUnavailable;
 import '../content/reader_models.dart' show ThumbnailAction, ThumbnailGesture;
@@ -28,6 +30,7 @@ import '../navigation/app_state.dart';
 import '../settings/downloads_view.dart';
 import '../works/artwork_grid.dart';
 import '../works/library_site_menu.dart';
+import '../library/folder_arrangement_views.dart' show MediaGroupStrip;
 import '../content/reading_queue_views.dart';
 import '../../core/support/app_platform.dart';
 
@@ -405,6 +408,11 @@ class _Badge extends StatelessWidget {
 
 /// `BooruPostGrid`: posts in the shared artwork grid. Feeds hold a card to favorite it;
 /// a selection marks cards instead of opening them.
+/// The columns a grid last laid out, read where the grid's order is needed outside it.
+class GridColumnsMemo {
+  int value = 2;
+}
+
 class BooruPostGridSliver extends StatelessWidget {
   const BooruPostGridSliver({
     super.key,
@@ -420,6 +428,10 @@ class BooruPostGridSliver extends StatelessWidget {
     this.prefetch,
     this.topMarginScale = 1,
     this.itemKey,
+    this.lines,
+    this.openGroup,
+    this.openArtist,
+    this.columnsMemo,
   });
 
   final BooruContext booru;
@@ -444,72 +456,166 @@ class BooruPostGridSliver extends StatelessWidget {
   /// Lets a feed scroll back to the post a viewer ended on.
   final GlobalKey Function(String id)? itemKey;
 
+  /// A Saved folder's groups, each one strip; null lists the images as they come.
+  final List<MediaLine<BooruPost>>? lines;
+  final ValueChanged<MediaGroupPage>? openGroup;
+
+  /// Explore puts one artist's images close together into one strip, as the comics feed does;
+  /// the strip's heading searches the artist. Null never groups.
+  final ValueChanged<String>? openArtist;
+
+  /// Told the columns the grid lays out, so the viewer can step through the images as shown.
+  final GridColumnsMemo? columnsMemo;
+
+  /// The images in the order Explore shows them: a run's images together where its strip is.
+  static List<BooruPost> displayOrder(List<BooruPost> posts, int columns) {
+    final runs = AuthorRuns.runs([for (final post in posts) post.runArtists], columns: columns);
+    return [
+      for (final line in AuthorRuns.lines(posts.length, runs, columns))
+        for (final position in line.positions) posts[position],
+    ];
+  }
+
+  static String _id(BooruPost post) => post.id;
+
   @override
   Widget build(BuildContext context) {
     final favorites = booru.store.favoriteIDs;
     final threshold = posts.length - 8;
-    return ArtworkGridSliver(
-      itemCount: posts.length,
-      topMarginScale: topMarginScale,
-      preferences: booru.gridPreferences,
-      itemBuilder: (context, index, style) {
-        final post = posts[index];
-        final server = booru.server(post.serverID);
-        if (server == null) return const SizedBox.shrink();
-        if (index >= threshold) prefetch?.call();
-        final selection = this.selection;
-        final card = BooruThumbnailCard(
-          post: post,
-          style: style,
-          showsFavorite: showsFavorite,
-          isFavorite: favorites.contains(post.id),
-          cover: BooruThumbnail(post: post, server: server, booru: booru),
-        );
-        return Semantics(
-          key: itemKey?.call(post.id),
-          button: true,
-          label: '${server.displayName} · ${post.postID}',
-          value: selection != null
-              ? (selection.contains(post.id) ? L10n.text('Selected') : '')
-              : showsFavorite
-              ? WorkSaveResult.accessibilityValue(saved: favorites.contains(post.id), mode: TasteMode.booru)
-              : '',
-          child: Builder(
-            // A hold that saves presses the image as comics do; one that opens a menu does not.
-            builder: (cardContext) => selection == null && hold != null && holdSaves
-                ? ValueListenableBuilder<int>(
-                    valueListenable: ThumbnailGesture.changes,
-                    builder: (_, _, _) {
-                      void perform(ThumbnailGesture gesture) => switch (gesture.action(booru: true)) {
-                        ThumbnailAction.open => open(post),
-                        ThumbnailAction.favorite => hold!(cardContext, post),
-                        ThumbnailAction.folder => fileIntoFolder?.call(cardContext, post),
-                        _ => null,
-                      };
-                      return WorkHold(
-                        onTap: () => perform(ThumbnailGesture.tap),
-                        onDoubleTap: ThumbnailGesture.doubleTap.action(booru: true) == ThumbnailAction.none ? null : () => perform(ThumbnailGesture.doubleTap),
-                        bookmark: () => perform(ThumbnailGesture.hold),
-                        child: card,
-                      );
-                    },
-                  )
-                : GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => selection != null ? toggleSelection?.call(post) : open(post),
-                    onLongPress: selection != null || hold == null ? null : () => hold!(cardContext, post),
-                    child: selection == null
-                        ? card
-                        : Stack(
-                            children: [
-                              card,
-                              Positioned(right: 10, top: 10, child: _SelectionMark(selected: selection.contains(post.id))),
-                            ],
-                          ),
-                  ),
-          ),
-        );
-      },
+    Widget cell(BuildContext context, int index, ArtworkCellStyle style) {
+      if (index >= threshold) prefetch?.call();
+      return _cell(context, posts[index], style, favorites);
+    }
+
+    Widget row(List<int> positions, ArtworkCellStyle style, Key key) => Row(
+      key: key,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var column = 0; column < style.columns; column++) ...[
+          if (column > 0) SizedBox(width: style.spacing),
+          Expanded(child: column < positions.length ? cell(context, positions[column], style) : const SizedBox.shrink()),
+        ],
+      ],
+    );
+
+    final lines = this.lines;
+    if (lines != null && lines.isNotEmpty) {
+      final positions = <String, int>{};
+      for (var index = 0; index < posts.length; index++) {
+        positions.putIfAbsent(posts[index].id, () => index);
+      }
+      final rowsByColumns = <int, List<MediaRow<BooruPost>>>{};
+      List<MediaRow<BooruPost>> rows(int columns) => rowsByColumns.putIfAbsent(columns, () => MediaRow.rows(lines, columns, id: _id));
+      return ArtworkGridSliver.lines(
+        topMarginScale: topMarginScale,
+        preferences: booru.gridPreferences,
+        lineCount: (style) => rows(style.columns).length,
+        lineBuilder: (context, index, style) {
+          final line = rows(style.columns)[index];
+          if (line.group case final group?) {
+            return MediaGroupStrip<BooruPost>(
+              key: ValueKey(('group', group.id)),
+              group: group,
+              library: MediaLibrary.images,
+              ratio: 0.78,
+              style: style,
+              open: () => openGroup?.call(group.page),
+              card: (post, strip) => cell(context, positions[post.id] ?? 0, strip),
+            );
+          }
+          return row([for (final post in line.cards!) positions[post.id] ?? 0], style, ValueKey(line.id));
+        },
+      );
+    }
+    final openArtist = this.openArtist;
+    if (openArtist != null) {
+      final linesByColumns = <int, List<AuthorRunLine>>{};
+      List<AuthorRunLine> runLines(int columns) => linesByColumns.putIfAbsent(columns, () {
+        columnsMemo?.value = columns;
+        return AuthorRuns.lines(posts.length, AuthorRuns.runs([for (final post in posts) post.runArtists], columns: columns), columns);
+      });
+      return ArtworkGridSliver.lines(
+        topMarginScale: topMarginScale,
+        preferences: booru.gridPreferences,
+        lineCount: (style) => runLines(style.columns).length,
+        lineBuilder: (context, index, style) {
+          final line = runLines(style.columns)[index];
+          final run = line.run;
+          if (run != null) {
+            return Semantics(
+              key: ValueKey(('run', posts[run.members.first].id)),
+              container: true,
+              identifier: 'booru.authorRun.${posts[run.members.first].postID}',
+              child: AuthorRunCard(
+                artist: BooruPostArrangement.readableTag(run.artist),
+                count: run.members.length,
+                style: style,
+                openArtist: run.unknown ? null : () => openArtist(run.artist),
+                card: (member, strip) => cell(context, run.members[member], strip),
+              ),
+            );
+          }
+          return row(line.positions, style, ValueKey(posts[line.first].id));
+        },
+      );
+    }
+    return ArtworkGridSliver(itemCount: posts.length, topMarginScale: topMarginScale, preferences: booru.gridPreferences, itemBuilder: cell);
+  }
+
+  Widget _cell(BuildContext context, BooruPost post, ArtworkCellStyle style, Set<String> favorites) {
+    final server = booru.server(post.serverID);
+    if (server == null) return const SizedBox.shrink();
+    final selection = this.selection;
+    final card = BooruThumbnailCard(
+      post: post,
+      style: style,
+      showsFavorite: showsFavorite,
+      isFavorite: favorites.contains(post.id),
+      cover: BooruThumbnail(post: post, server: server, booru: booru),
+    );
+    return Semantics(
+      key: itemKey?.call(post.id),
+      button: true,
+      label: '${server.displayName} · ${post.postID}',
+      value: selection != null
+          ? (selection.contains(post.id) ? L10n.text('Selected') : '')
+          : showsFavorite
+          ? WorkSaveResult.accessibilityValue(saved: favorites.contains(post.id), mode: TasteMode.booru)
+          : '',
+      child: Builder(
+        // A hold that saves presses the image as comics do; one that opens a menu does not.
+        builder: (cardContext) => selection == null && hold != null && holdSaves
+            ? ValueListenableBuilder<int>(
+                valueListenable: ThumbnailGesture.changes,
+                builder: (_, _, _) {
+                  void perform(ThumbnailGesture gesture) => switch (gesture.action(booru: true)) {
+                    ThumbnailAction.open => open(post),
+                    ThumbnailAction.favorite => hold!(cardContext, post),
+                    ThumbnailAction.folder => fileIntoFolder?.call(cardContext, post),
+                    _ => null,
+                  };
+                  return WorkHold(
+                    onTap: () => perform(ThumbnailGesture.tap),
+                    onDoubleTap: ThumbnailGesture.doubleTap.action(booru: true) == ThumbnailAction.none ? null : () => perform(ThumbnailGesture.doubleTap),
+                    bookmark: () => perform(ThumbnailGesture.hold),
+                    child: card,
+                  );
+                },
+              )
+            : GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => selection != null ? toggleSelection?.call(post) : open(post),
+                onLongPress: selection != null || hold == null ? null : () => hold!(cardContext, post),
+                child: selection == null
+                    ? card
+                    : Stack(
+                        children: [
+                          card,
+                          Positioned(right: 10, top: 10, child: _SelectionMark(selected: selection.contains(post.id))),
+                        ],
+                      ),
+              ),
+      ),
     );
   }
 }

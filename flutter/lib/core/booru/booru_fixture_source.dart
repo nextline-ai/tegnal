@@ -74,7 +74,8 @@ class BooruFixtureSource implements BooruProviding {
     width: 1600,
     height: 1200,
     tags: [...tags],
-    artists: ['sample_artist'],
+    // Each fixture image by an artist of its own, so Explore lists them as cards, not one artist's strip.
+    artists: ['sample_artist_${id % 7}'],
     rating: 'g',
     score: 42,
     fileExtension: id == 104

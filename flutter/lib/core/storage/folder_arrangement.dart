@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/models.dart';
 import '../content/gallery_content.dart' show GalleryCategory;
+import '../support/l10n.dart';
 import '../support/sql_database.dart';
 import '../support/swift_json.dart';
 import 'app_database.dart';
@@ -23,15 +24,24 @@ import 'folder_rules.dart';
 /// for the rest rather than every card at once.
 @immutable
 class FolderArrangement {
-  const FolderArrangement({this.sort = FolderSort.saved, this.grouping = FolderGrouping.none});
+  const FolderArrangement({this.sort = FolderSort.saved, this.grouping = FolderGrouping.artist});
 
   final FolderSort sort;
+
+  /// One artist's works together unless the folder chose otherwise.
   final FolderGrouping grouping;
 
   static const keyPrefix = 'folder_view.';
   static const allKey = 'all';
 
   bool get isDefault => this == const FolderArrangement();
+
+  /// The order the library reads, with nothing grouped: nothing to work out.
+  bool get isPlain => sort == FolderSort.saved && grouping == FolderGrouping.none;
+
+  /// The group of works whose artist nobody named. Not a name a work can have.
+  static const unknownArtistKey = '\u0000unknown';
+  static String get unknownArtistName => L10n.text('folder.group.unknownArtist');
 
   FolderArrangement copyWith({FolderSort? sort, FolderGrouping? grouping}) => FolderArrangement(sort: sort ?? this.sort, grouping: grouping ?? this.grouping);
 
@@ -167,7 +177,9 @@ class FolderArrangement {
       case FolderGrouping.none:
         return List.filled(works.length, null);
       case FolderGrouping.artist:
-        return primaryNames(works, (work) => work.artistNames);
+        // Works nobody named an artist for make one group of their own.
+        final unknown = unknownArtistName;
+        return [for (final name in primaryNames(works, (work) => work.artistNames)) name ?? (key: unknownArtistKey, name: unknown)];
       case FolderGrouping.series:
         return primaryNames(works, (work) => work.seriesNames);
       case FolderGrouping.story:
@@ -187,13 +199,17 @@ class FolderArrangement {
 
   /// Each work's name for a list of names, such as its artists: of a work's names, the one most
   /// works in the list share, then the one it lists first.
-  static List<({String key, String name})?> primaryNames(List<Work> works, List<String> Function(Work work) names) {
+  static List<({String key, String name})?> primaryNames(List<Work> works, List<String> Function(Work work) names) =>
+      primaryNamesOf([for (final work in works) names(work)]);
+
+  /// The same for lists of names already read, as image and video mode give them.
+  static List<({String key, String name})?> primaryNamesOf(List<List<String>> names) {
     final lists = [
-      for (final work in works)
+      for (final list in names)
         () {
           final seen = <String>{};
           return [
-            for (final name in names(work))
+            for (final name in list)
               if (fold(name) case final key when key.isNotEmpty && !anonymous.contains(key) && seen.add(key)) (key: key, name: name),
           ];
         }(),
@@ -415,7 +431,7 @@ enum FolderGrouping {
   const FolderGrouping(this.raw);
   final String raw;
 
-  static FolderGrouping parse(Object? raw) => values.where((grouping) => grouping.raw == raw).firstOrNull ?? none;
+  static FolderGrouping parse(Object? raw) => values.where((grouping) => grouping.raw == raw).firstOrNull ?? artist;
 }
 
 /// A run of loose works, or one group's works.
@@ -516,7 +532,7 @@ class WorksLayout {
     var shown = scope;
     if (page != null) shown = FolderArrangement.members(page, scope, arrangement?.sort ?? FolderSort.saved);
     if (category.isNotEmpty) shown = shown.where((work) => GalleryCategory.key(work.type ?? '') == category).toList();
-    if (page != null || arrangement == null || arrangement.isDefault) return WorksLayout(categories: categories, works: shown);
+    if (page != null || arrangement == null || arrangement.isPlain) return WorksLayout(categories: categories, works: shown);
     final lines = arrangement.lines(shown);
     return WorksLayout(
       categories: categories,
@@ -560,7 +576,16 @@ class _IndexedLayout {
       lines: [
         for (final line in lines)
           if (line.grouping case final grouping?)
-            ArrangementLine.group(WorkGroup(id: line.id, grouping: grouping, key: line.key, title: line.title, works: picked(line.works)))
+            ArrangementLine.group(
+              WorkGroup(
+                id: line.id,
+                grouping: grouping,
+                key: line.key,
+                // Another isolate has no wording loaded, so the unknown artist is named here.
+                title: grouping == FolderGrouping.artist && line.key == FolderArrangement.unknownArtistKey ? FolderArrangement.unknownArtistName : line.title,
+                works: picked(line.works),
+              ),
+            )
           else
             ArrangementLine.loose(line.id, picked(line.works)),
       ],
