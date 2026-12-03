@@ -4,6 +4,7 @@ import CoreImage
 import CoreML
 import UIKit
 import ImageIO
+import AVFoundation
 @testable import TEGNAL
 
 final class CensorTests: XCTestCase {
@@ -587,4 +588,92 @@ final class CensorTests: XCTestCase {
         let old = try JSONDecoder().decode(ChatCensorRecord.self, from: Data(#"{"enabled":false,"layers":[{"modelID":"m"}],"needsModels":true}"#.utf8))
         XCTAssertNil(old.before); XCTAssertTrue(old.needsModels)
     }
+}
+
+// MARK: - Censor in every mode
+
+/// Comics pages are covered, every other picture is veiled and videos play sound only while Censor is on.
+final class CensorModesTests: XCTestCase {
+    private let page = GalleryPage(hash: "censor-page", name: "1.png", width: 40, height: 60, hasAVIF: false)
+
+    func testPageKeyFollowsThePageTheWorkAndTheRecipe() {
+        var settings = CensorSettings(); settings.enabled = true
+        let key = PageImageStore.censorKey(hash: "a", galleryID: 1, settings: settings)
+        XCTAssertEqual(key, PageImageStore.censorKey(hash: "a", galleryID: 1, settings: settings))
+        XCTAssertNotEqual(key, PageImageStore.censorKey(hash: "b", galleryID: 1, settings: settings))
+        XCTAssertNotEqual(key, PageImageStore.censorKey(hash: "a", galleryID: 2, settings: settings))
+        var other = settings
+        other.selection = CensorPreset.customID
+        other.custom = CensorRecipe(layers: [])
+        XCTAssertNotEqual(key, PageImageStore.censorKey(hash: "a", galleryID: 1, settings: other), "a new recipe covers the page again")
+    }
+
+    @MainActor func testReaderNeverHandsOutTheOriginalPageWhileCensorIsOn() async throws {
+        let store = PageImageStore(source: CensorPixelSource(data: Self.pixels()), diskCapacity: 0)
+        let original = try await store.load(page, galleryID: 7)
+        var censor = CensorSettings(); censor.enabled = true
+        let key = PageImageStore.censorKey(hash: page.hash, galleryID: 7, settings: censor)
+
+        let shown = try XCTUnwrap(ReaderPageImage.cached(hash: page.hash, galleryID: 7, images: store, censor: censor))
+        XCTAssertFalse(shown.image === original, "only a veil shows until the page is covered")
+        XCTAssertFalse(shown.fullResolution)
+        XCTAssertEqual(shown.censor, key)
+        XCTAssertFalse(shown.satisfies(page.hash, censor: key), "the veil waits for the covered page")
+        XCTAssertEqual(shown.image.size.width, original.size.width, accuracy: 1, "the veil keeps the page's size")
+        XCTAssertEqual(shown.image.size.height, original.size.height, accuracy: 3)
+
+        let plain = try XCTUnwrap(ReaderPageImage.cached(hash: page.hash, galleryID: 7, images: store))
+        XCTAssertTrue(plain.image === original)
+        XCTAssertTrue(plain.satisfies(page.hash))
+        XCTAssertFalse(plain.satisfies(page.hash, censor: key), "an original never counts as covered")
+        censor.enabled = false
+        XCTAssertTrue(ReaderPageImage.cached(hash: page.hash, galleryID: 7, images: store, censor: censor)?.image === original)
+
+        // Without a model nothing can be checked: the page stays veiled, never shown as it is.
+        if CensorModelFiles.installed().isEmpty {
+            censor.enabled = true
+            do { _ = try await store.censored(page, galleryID: 7, settings: censor); XCTFail("checked without a model") }
+            catch { XCTAssertEqual(error as? CensorError, .modelMissing) }
+            XCTAssertNil(store.cachedCensored(hash: page.hash, galleryID: 7, settings: censor))
+        }
+    }
+
+    @MainActor func testVideoPreviewsNeverPlayWithCensorOn() {
+        let defaults = ReaderPreferences.booruDefaults
+        let saved = defaults.object(forKey: CensorSettings.enabledKey)
+        defer { defaults.set(saved, forKey: CensorSettings.enabledKey) }
+        defaults.set(true, forKey: CensorSettings.enabledKey)
+        XCTAssertFalse(VideoPreviewer.allowed)
+    }
+
+    @MainActor func testVideoSurfaceDrawsNoFramesWhileSoundOnly() {
+        let player = AVPlayer()
+        let surface = VideoSurfaceView(player: player)
+        XCTAssertTrue(surface.playerLayer.player === player)
+        surface.soundOnly = true
+        XCTAssertNil(surface.playerLayer.player, "no frame reaches the screen; the player keeps its sound")
+        surface.soundOnly = false
+        XCTAssertTrue(surface.playerLayer.player === player)
+    }
+
+    @MainActor func testCensorSettingsAreInEveryModesSettings() {
+        for booru in [true, false] {
+            XCTAssertTrue(SettingsCatalog.items(booru: booru).contains { $0.id == "start.censor" }, "booru: \(booru)")
+        }
+    }
+
+    @MainActor private static func pixels() -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 40, height: 60)).image { context in
+            UIColor.systemPink.setFill(); context.fill(CGRect(x: 0, y: 0, width: 40, height: 60))
+        }.pngData()!
+    }
+}
+
+private actor CensorPixelSource: ContentProviding {
+    let data: Data
+    init(data: Data) { self.data = data }
+    func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch { GalleryBatch(ids: [], hasMore: false) }
+    func gallery(_ id: Int64) async throws -> NativeGallery { throw URLError(.fileDoesNotExist) }
+    func image(_ page: GalleryPage, galleryID: Int64, thumbnail: Bool) async throws -> Data { data }
+    func suggestions(for token: String) async throws -> [TagSuggestion] { [] }
 }
