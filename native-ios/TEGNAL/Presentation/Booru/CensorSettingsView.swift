@@ -330,11 +330,7 @@ private struct CensorLayerHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: CensorStyle.symbol(layer.effect)).foregroundStyle(CensorStyle.tint(layer.effect))
-            Text(layer.displayTitle).textCase(nil)
-            Spacer()
-            Toggle("", isOn: $layer.enabled).labelsHidden().controlSize(.mini)
-                .accessibilityLabel(layer.displayTitle)
-                .accessibilityIdentifier("censor.layerEnabled")
+            Text(layer.displayTitle)
         }
     }
 }
@@ -351,6 +347,7 @@ private struct CensorLayerFields: View {
 
     var body: some View {
         let keep = layer.mode == .keep
+        Toggle(L10n.text("Use This Layer"), isOn: $layer.enabled).accessibilityIdentifier("censor.layerEnabled")
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.text(keep ? "Parts to Keep" : "Parts to Cover")).font(.footnote).foregroundStyle(.secondary)
             CensorBlockPills(model: model, layer: $layer, original: original, structural: structural, add: { picking = true })
@@ -422,7 +419,7 @@ private struct CensorBlockPills: View {
                             Image(systemName: CensorStyle.symbol(part)).font(.caption2.weight(.bold))
                             Text(part.title).font(.footnote.weight(.semibold)).lineLimit(1)
                             if structural { Image(systemName: "xmark").font(.caption2.weight(.bold)).opacity(0.7) }
-                            if on && model.waitsForModel(part) { Circle().fill(.orange).frame(width: 6, height: 6) }
+                            if on && model.waitsForModel(part) { Image(systemName: "arrow.down.circle.fill").font(.caption2).accessibilityLabel(L10n.text("Model not downloaded")) }
                         }
                         .padding(.horizontal, 9).padding(.vertical, 5)
                         .foregroundStyle(on ? Color.white : Color.secondary)
