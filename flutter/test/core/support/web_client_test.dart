@@ -125,7 +125,13 @@ void main() {
 
     test('pictures, script requests and video ask the way a browser does', () {
       final image = WebClient.headersFor(Uri.parse('https://cdn.site.example/a.webp'), const {'Referer': 'https://site.example/'});
-      expect(image['accept'], startsWith('image/avif'));
+      // No AVIF: Flutter cannot draw it, and hosts send it to anyone who offers to take it.
+      expect(image['accept'], startsWith('image/webp'));
+      expect(image['accept'], isNot(contains('avif')));
+      // A picture address that ends in resize steps rather than a file name is a picture when it says so.
+      final resized = WebClient.headersFor(Uri.parse('https://pix.site.example/v/1.mp4/plain/rs:fit:320:180'), const {'Sec-Fetch-Dest': 'image'});
+      expect(resized['accept'], isNot(contains('avif')));
+      expect(resized['sec-fetch-dest'], 'image');
       expect(image['sec-fetch-mode'], 'no-cors');
       expect(image['sec-fetch-dest'], 'image');
       expect(image['sec-fetch-site'], 'same-site');

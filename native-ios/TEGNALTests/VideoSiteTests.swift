@@ -215,7 +215,9 @@ final class VideoSiteTests: XCTestCase {
             """
         let front = try TubeParser.page(home, scope: .home)
         XCTAssertEqual(front.items.map(\.key), ["home1", "home2"])
-        XCTAssertFalse(front.hasMore, "the front page's Next leads to the browse list, not to more of itself")
+        XCTAssertFalse(front.hasMore, "a front page with no link to the featured list's second page ends there")
+        let continuing = home.replacingOccurrences(of: "href=\"/video\"", with: "href=\"/video?page=2\"")
+        XCTAssertTrue(try TubeParser.page(continuing, scope: .home).hasMore, "the front page goes on as the featured list, as its own link does")
 
         let channel = VideoPerson(kind: .channel, slug: "sample-channel", name: "Sample Channel")
         let profile = """
@@ -240,11 +242,14 @@ final class VideoSiteTests: XCTestCase {
     func testFeedAddresses() {
         func address(_ request: VideoFeedRequest, _ page: Int = 1) -> String { TubeParser.feedURL(request, page: page).absoluteString }
         let site = "https://www.tube.example"
+        // The main feed: the front page, then the featured list from its page 2, as the website's own link goes.
         var request = VideoFeedRequest()
-        XCTAssertEqual(address(request), site + "/video")
+        XCTAssertEqual(address(request), TubeParser.base.absoluteString)
         XCTAssertEqual(address(request, 3), site + "/video?page=3")
         request.scope = .home
-        XCTAssertEqual(address(request, 2), site)
+        XCTAssertEqual(address(request), TubeParser.base.absoluteString)
+        XCTAssertEqual(address(request, 2), site + "/video?page=2")
+        XCTAssertEqual(address(VideoFeedRequest(scope: .browse, hdOnly: true)), site + "/video?hd=1", "a filtered list is the browse list, not the front page")
 
         request.scope = .browse
         let browse: [(VideoSort, String)] = [(.hot, "o=ht"), (.newest, "o=cm"), (.longest, "o=lg"), (.mostViewed, "o=mv&t=a"), (.topRated, "o=tr&t=a")]

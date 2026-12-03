@@ -288,15 +288,15 @@ void main() {
         return (status: 200, cookies: ['ss=visit1; Path=/'], body: utf8.encode('<html><body><ul id="videoCategory"></ul></body></html>'));
       },
     );
-    await client.feed(const VideoFeedRequest(), 1);
-    await client.feed(const VideoFeedRequest(), 2);
+    await client.feed(const VideoFeedRequest(sort: VideoSort.hot), 1);
+    await client.feed(const VideoFeedRequest(sort: VideoSort.hot), 2);
     expect(cookies[0], contains('il=session'));
     expect(cookies[0], contains('ss=old'), reason: 'Before the website answers, the account\'s own value goes');
     expect(cookies[1], contains('ss=visit1'), reason: 'The website\'s newer answer to the same name wins');
     expect(cookies[1], isNot(contains('ss=old')));
     account = {};
     client.accountChanged();
-    await client.feed(const VideoFeedRequest(), 1);
+    await client.feed(const VideoFeedRequest(sort: VideoSort.hot), 1);
     expect(cookies[2], isNot(contains('il=')));
     expect(cookies[2], isNot(contains('ss=')), reason: 'Signing out drops the visit\'s own cookies too');
     expect(cookies[2], contains('age_verified=1'));

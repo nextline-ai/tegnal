@@ -547,6 +547,9 @@ abstract class VideoProviding {
   /// Drops what is remembered of a video's page, whose stream addresses stopped working.
   Future<void> forget(String key) async {}
 
+  /// Drops the lists remembered for a short while, so a pull to refresh asks the website again.
+  Future<void> forgetLists() async {}
+
   /// More videos like one, from the address its page gave.
   Future<List<VideoItem>> related(VideoDetail detail);
 

@@ -98,7 +98,13 @@ class TubeClient extends VideoSiteClient {
   // MARK: Lists
 
   @override
-  Future<VideoPage> feed(VideoFeedRequest request, int page) async => TubeParser.page(await _html(TubeParser.feedURL(request, page)), request.scope);
+  Future<VideoPage> feed(VideoFeedRequest request, int page) async {
+    final html = await _html(TubeParser.feedURL(request, page));
+    // The main feed starts on the front page, whose list has its own name, and goes on as the featured list.
+    final front = TubeParser.isFrontPage(request);
+    final scope = front ? (page == 1 ? const VideoHomeScope() : const VideoBrowseScope()) : request.scope;
+    return TubeParser.page(html, scope);
+  }
 
   @override
   Future<List<VideoCategory>> categories() async {
