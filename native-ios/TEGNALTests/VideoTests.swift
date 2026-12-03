@@ -345,7 +345,152 @@ final class VideoTests: XCTestCase {
         XCTAssertNil(VideoDownloads.pick([files[4]], limit: 720), "A stream alone cannot be kept as a file")
     }
 
+    /// As comics keeps its Downloads folder: a finished download saved nowhere lands in Downloads (not
+    /// counted as saved), another folder takes it out, deleting it elsewhere brings it back with what is
+    /// known of it, and deleting it from Downloads deletes the file too.
+    func testDownloadedVideoIsKeptInDownloadsUntilDeletedThere() async throws {
+        let database = try DatabaseQueue()
+        try await database.write { db in
+            try VideoStore.migrate(db); try VideoStore.migrateLibrary(db); try VideoStore.migrateSites(db); try VideoStore.migrateFolderSites(db)
+            try VideoDownloads.migrate(db)
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("video-downloads-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "video-downloads-folder-" + UUID().uuidString))
+        ContentPreferences.defaults.set(false, forKey: "video.download.wifi")
+        defer { ContentPreferences.defaults.removeObject(forKey: "video.download.wifi") }
+        let store = VideoStore(database: database)
+        let downloads = VideoDownloads(database: database, directory: directory) { _, destination, _ in
+            try Data(repeating: 7, count: 10).write(to: destination); return 10
+        }
+        downloads.pause = .zero
+        downloads.source = VideoFixtureSource()
+        func finish(_ count: Int) async throws {
+            for _ in 0..<300 where downloads.finished.count < count { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(downloads.finished.count, count)
+        }
+        let one = VideoFixtureSource.item(1), two = VideoFixtureSource.item(2), three = VideoFixtureSource.item(3), four = VideoFixtureSource.item(4)
+        // A download finished before the folder existed is brought in once.
+        downloads.add(one)
+        try await finish(1)
+        XCTAssertFalse(store.isKept(one))
+        downloads.connect(to: store, defaults: defaults)
+        XCTAssertTrue(store.isOnlyInDownloads(one))
+        XCTAssertFalse(store.isSaved(one), "Kept only for its download, it is not saved")
+        XCTAssertEqual(store.shownFolders(unfiledName: "Unfiled", downloadsName: "Downloads").map(\.id), [VideoFolder.unfiledID, VideoFolder.downloadsID])
+        XCTAssertEqual(store.shownFolders(unfiledName: "Unfiled").map(\.id), [VideoFolder.unfiledID], "Only where Downloads is asked for")
+        // A finished download saved nowhere lands in Downloads with its page's tags; a saved one stays where it is.
+        store.save(three)
+        downloads.add(two); downloads.add(three)
+        try await finish(3)
+        XCTAssertTrue(store.isOnlyInDownloads(two))
+        XCTAssertEqual(store.saved(in: VideoFolder.downloadsID).first { $0.id == two.id }?.item.tags?.contains("harbor"), true)
+        XCTAssertEqual(store.folderID(of: three), VideoFolder.unfiledID)
+        // Put in another folder, it leaves Downloads and counts as saved.
+        let other = try XCTUnwrap(store.addFolder("Other"))
+        store.move(two, to: other.id)
+        XCTAssertTrue(store.isSaved(two))
+        XCTAssertFalse(store.isOnlyInDownloads(two))
+        // Deleted from there, it comes back to Downloads with what is known of it.
+        store.unsave(two)
+        XCTAssertTrue(store.isOnlyInDownloads(two))
+        XCTAssertNotNil(store.saved(in: VideoFolder.downloadsID).first { $0.id == two.id }?.item.tags)
+        XCTAssertTrue(downloads.isDownloaded(two))
+        // Saving it again files it out of Downloads.
+        XCTAssertTrue(store.toggleSaved(two))
+        XCTAssertEqual(store.folderID(of: two), VideoFolder.unfiledID)
+        store.unsave(two)
+        // Deleted from Downloads, it leaves the library and its file goes too.
+        store.unsave(two)
+        XCTAssertFalse(store.isKept(two))
+        XCTAssertNil(downloads.download(for: two))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: downloads.file(for: two).path))
+        // A download deleted elsewhere takes its video out of Downloads; a saved one stays saved.
+        downloads.remove(one)
+        XCTAssertFalse(store.isKept(one))
+        downloads.remove(three)
+        XCTAssertTrue(store.isSaved(three))
+        // A video that is not downloaded is deleted as before.
+        store.save(four)
+        store.unsave(four)
+        XCTAssertFalse(store.isKept(four))
+        XCTAssertFalse(store.shownFolders(unfiledName: "Unfiled", downloadsName: "Downloads").contains(where: \.isDownloads), "Empty, it goes away")
+        XCTAssertTrue(store.shownFolders(unfiledName: "Unfiled", downloadsName: "Downloads", downloads: 1).contains(where: \.isDownloads),
+                      "Shown while a download of a video saved nowhere is still coming")
+        // Downloads finished before are brought in once only.
+        downloads.finishedDownload = nil
+        downloads.add(one)
+        try await finish(1)
+        downloads.connect(to: store, defaults: defaults)
+        XCTAssertFalse(store.isKept(one), "Not brought in a second time")
+        // Kept across a restart, and a restored backup keeps Downloads as it is.
+        store.keepDownloaded(one)
+        XCTAssertTrue(VideoStore(database: database).isOnlyInDownloads(one))
+        try await database.write { try VideoStore.restoreBackup([:], db: $0) }
+        XCTAssertTrue(VideoStore(database: database).isOnlyInDownloads(one))
+    }
+
+    /// Downloads finished, and one from an account import: a favorite kept only in Downloads becomes a saved one.
+    func testAccountFavoriteKeptOnlyInDownloadsIsSaved() async throws {
+        let store = try store()
+        store.isDownloaded = { _ in true }
+        store.keepDownloaded(item("a"))
+        XCTAssertFalse(store.isSaved(item("a")))
+        let result = try await VideoAccountImport.run(store: store, folderName: "From the Website", pause: .zero, favorites: { _ in
+            VideoPage(items: [self.item("a")], hasMore: false, total: nil)
+        }, subscriptions: { [] })
+        XCTAssertEqual(result.videos, 1)
+        XCTAssertTrue(store.isSaved(item("a")))
+        XCTAssertEqual(store.folderID(of: item("a")), store.folders.first { $0.name == "From the Website" }?.id)
+    }
+
     // MARK: Website account
+
+    /// An import asked for while one runs is not dropped: it waits, then runs, and the two never read at once.
+    func testAccountImportAskedForDuringOneRunsAfterIt() async throws {
+        let store = try store()
+        let log = ImportLog()
+        let a = item("a"), b = item("b")
+        let first = Task { @MainActor in
+            try await VideoAccountImport.run(site: "s", store: store, folderName: "F", pause: .zero, favorites: { _ in
+                log.events.append("first"); try await Task.sleep(for: .milliseconds(150)); log.events.append("first done")
+                return VideoPage(items: [a], hasMore: false, total: nil)
+            }, subscriptions: { [] })
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        let second = try await VideoAccountImport.run(site: "s", store: store, folderName: "F", pause: .zero, favorites: { _ in
+            log.events.append("second")
+            return VideoPage(items: [b], hasMore: false, total: nil)
+        }, subscriptions: { [] })
+        let firstResult = try await first.value
+        XCTAssertEqual(log.events, ["first", "first done", "second"])
+        XCTAssertEqual(firstResult.videos, 1)
+        XCTAssertEqual(second.videos, 1, "The second request ran, rather than being dropped")
+        XCTAssertTrue(store.isSaved(item("b")))
+    }
+
+    /// Pull to refresh reads only what is new, and a website at most once in half a minute.
+    func testRefreshReadsNewFavoritesAtMostEveryHalfMinute() async throws {
+        let refresh = VideoLibraryRefresh()
+        let now = Date()
+        XCTAssertTrue(refresh.mayRead("s", now: now))
+        XCTAssertFalse(refresh.mayRead("s", now: now.addingTimeInterval(10)), "Pulled again soon: not read")
+        XCTAssertTrue(refresh.mayRead("t", now: now.addingTimeInterval(10)), "Each website on its own")
+        XCTAssertTrue(refresh.mayRead("s", now: now.addingTimeInterval(31)))
+
+        let store = try store()
+        store.save(item("old"))
+        var asked: [Int] = []
+        var subscriptions = 0
+        let result = try await VideoAccountImport.run(newOnly: true, store: store, folderName: "F", pause: .zero, favorites: { page in
+            asked.append(page)
+            return page == 1 ? VideoPage(items: [self.item("new"), self.item("old")], hasMore: true, total: nil)
+                : VideoPage(items: [self.item("old")], hasMore: true, total: nil)
+        }, subscriptions: { subscriptions += 1; return [] })
+        XCTAssertEqual(asked, [1, 2], "Reading stops at the first page that brings nothing new")
+        XCTAssertEqual(result.videos, 1)
+        XCTAssertEqual(subscriptions, 0, "A refresh leaves subscriptions alone")
+    }
 
     func testAccountKeepsOnlyTheWebsitesOwnLiveCookies() {
         VideoAccount.usesKeychain = false
@@ -686,6 +831,10 @@ private actor PageRecordingVideoSource: VideoProviding {
     func suggestions(_ text: String) async throws -> VideoSuggestions { VideoSuggestions() }
     func trending() async throws -> [String] { [] }
     func profile(_ person: VideoPerson) async throws -> VideoPerson { person }
+}
+
+@MainActor private final class ImportLog {
+    var events: [String] = []
 }
 
 private actor Counter {

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
+import '../../core/video/tube_client.dart';
+import '../../core/video/video_account.dart';
 import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
@@ -53,6 +55,7 @@ class VideoRow extends StatelessWidget {
                 children: [
                   VideoThumbnail(item: item),
                   if (item.duration > 0) Positioned(right: 5, bottom: 5, child: VideoBadge(parts: [VideoFormat.duration(item.duration)])),
+                  if (VideoDownloads.shared.isDownloaded(item)) const Positioned(left: 5, top: 5, child: VideoDownloadedBadge()),
                   if (playing)
                     const ColoredBox(
                       color: Color(0x80000000),
@@ -135,6 +138,9 @@ class VideoFolderCard extends StatelessWidget {
 class VideoSavedView extends StatefulWidget {
   const VideoSavedView({super.key});
 
+  /// Syncs the library with the person's cloud copy, where the app has one; pull to refresh runs it.
+  static Future<void> Function()? syncLibrary;
+
   @override
   State<VideoSavedView> createState() => _VideoSavedViewState();
 }
@@ -169,16 +175,32 @@ class _VideoSavedViewState extends State<VideoSavedView> {
   void _push(Widget Function() builder) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => builder()));
 
   Widget _card(VideoFolder folder, ArtworkCellStyle style) {
-    final saved = _store.savedIn(folder.id);
+    final items = folder.isDownloads ? VideoDownloadsFolder.items(_store) : [for (final entry in _store.savedIn(folder.id)) entry.item];
     return VideoFolderCard(
       title: folder.name,
       color: folder.color,
-      items: [for (final entry in saved.take(4)) entry.item],
-      count: saved.length,
+      items: items.take(4).toList(),
+      count: items.length,
       style: style,
       // The globe tells folders apart only when there is more than one website to tell them apart from.
-      isGlobal: !folder.isUnfiled && folder.isGlobal && _store.sites.length > 1,
+      isGlobal: !folder.isUnfiled && !folder.isDownloads && folder.isGlobal && _store.sites.length > 1,
     );
+  }
+
+  /// Pull to refresh: the signed-in website's favorites read again for what is new, and the library
+  /// synced again, as comics' Saved does.
+  Future<void> _refresh() async {
+    final client = VideoRouter.shared.source;
+    await Future.wait([
+      if (client is TubeClient)
+        VideoLibraryRefresh.shared.refreshFavorites(
+          store: _store,
+          folderName: L10n.text('video.account.favoritesFolder'),
+          favorites: client.accountFavorites,
+          subscriptions: client.accountSubscriptions,
+        ),
+      if (VideoSavedView.syncLibrary case final sync?) sync(),
+    ]);
   }
 
   Future<void> _create() async {
@@ -191,20 +213,22 @@ class _VideoSavedViewState extends State<VideoSavedView> {
     anchor: anchorOf(cardContext),
     child: _card(folder, ArtworkCellStyle(width: anchorOf(cardContext).width)),
     actions: [
-      ContextMenuAction(
-        title: L10n.text('Change Color'),
-        symbol: (color) => PaletteSymbol(color: color),
-        onSelected: () => showAppSheet<void>(
-          context,
-          medium: true,
-          builder: (context, controller) => FolderColorSheet(
-            title: folder.name,
-            color: folder.color,
-            onSelected: (color) => _store.recolor(folder, color),
-            preview: (color) => _card(folder.recolored(color), const ArtworkCellStyle(width: 132)),
+      // Downloads keeps its name and color, and goes away by itself once empty, as comics' does.
+      if (!folder.isDownloads)
+        ContextMenuAction(
+          title: L10n.text('Change Color'),
+          symbol: (color) => PaletteSymbol(color: color),
+          onSelected: () => showAppSheet<void>(
+            context,
+            medium: true,
+            builder: (context, controller) => FolderColorSheet(
+              title: folder.name,
+              color: folder.color,
+              onSelected: (color) => _store.recolor(folder, color),
+              preview: (color) => _card(folder.recolored(color), const ArtworkCellStyle(width: 132)),
+            ),
           ),
         ),
-      ),
       if (_store.folders.length > 1)
         ContextMenuAction(
           title: L10n.text('Reorder Folders'),
@@ -215,7 +239,7 @@ class _VideoSavedViewState extends State<VideoSavedView> {
                 FolderOrderView<String>(folders: [for (final folder in _store.folders) (id: folder.id, name: folder.name)], save: _store.reorderFolders),
           ),
         ),
-      if (!folder.isUnfiled) ...[
+      if (!folder.isUnfiled && !folder.isDownloads) ...[
         ContextMenuAction(title: L10n.text('Rename Folder'), icon: CupertinoIcons.pencil, onSelected: () => _rename(folder)),
         // As image mode's: a global folder shows under every website, holding each one's own videos there.
         ContextMenuAction(
@@ -250,7 +274,7 @@ class _VideoSavedViewState extends State<VideoSavedView> {
   @override
   Widget build(BuildContext context) {
     final top = rootContentTop(context);
-    final folders = _store.shownFolders(L10n.text('Uncategorized'));
+    final folders = VideoDownloadsFolder.shownFolders(_store);
     final recent = VideoPreferences.showsRecentInSaved;
     final extra = videoLibraryExtraFolders(context, _push);
     final leading = (recent ? 1 : 0) + extra.length;
@@ -268,6 +292,7 @@ class _VideoSavedViewState extends State<VideoSavedView> {
                 text: _search,
                 focusNode: _searchFocus,
                 prompt: L10n.text('Search saved videos'),
+                onRefresh: _refresh,
                 onSubmitted: (text) {
                   final query = text.trim();
                   if (query.isNotEmpty) _push(() => VideoFolderContentsView(kind: VideoContentsKind.search, query: query));
@@ -325,8 +350,15 @@ class _VideoSavedViewState extends State<VideoSavedView> {
                       final folder = folders[shifted - extra.length];
                       return Builder(
                         builder: (cardContext) => PressableCard(
-                          onTap: () => _push(() => VideoFolderContentsView(kind: VideoContentsKind.folder, folder: folder)),
-                          onLongPress: () => _menu(cardContext, folder),
+                          // Downloads is a folder like the others, listing the downloads still coming too.
+                          onTap: () => _push(
+                            () => folder.isDownloads
+                                ? const VideoFolderContentsView(kind: VideoContentsKind.downloads)
+                                : VideoFolderContentsView(kind: VideoContentsKind.folder, folder: folder),
+                          ),
+                          onLongPress: () {
+                            if (!folder.isDownloads || _store.folders.length > 1) _menu(cardContext, folder);
+                          },
                           child: _card(folder, style),
                         ),
                       );
@@ -366,7 +398,24 @@ class _VideoSavedViewState extends State<VideoSavedView> {
   );
 }
 
-/// Folder cards Saved shows before the person's own, besides Recent Videos (the Downloads folder joins here).
+/// Saved's Downloads folder: downloaded videos saved nowhere else, after the downloads still coming of
+/// videos saved nowhere (which land there once whole).
+abstract final class VideoDownloadsFolder {
+  static List<VideoItem> coming(VideoStore store, [VideoDownloads? downloads]) => [
+    for (final entry in (downloads ?? VideoDownloads.shared).shown)
+      if (entry.state != VideoDownloadState.done && !store.isKept(entry.item)) entry.item,
+  ];
+  static List<VideoItem> items(VideoStore store, [VideoDownloads? downloads]) => [
+    ...coming(store, downloads),
+    for (final entry in store.savedIn(VideoFolder.downloadsID)) entry.item,
+  ];
+
+  /// Saved's folders, with Downloads after Uncategorized while it holds anything.
+  static List<VideoFolder> shownFolders(VideoStore store) =>
+      store.shownFolders(L10n.text('Uncategorized'), downloadsName: L10n.text('Downloads'), downloads: coming(store).length);
+}
+
+/// Folder cards Saved shows before the person's own, besides Recent Videos.
 List<Widget Function(ArtworkCellStyle style)> Function(BuildContext context, void Function(Widget Function() builder) push) videoLibraryExtraFolders = (
   context,
   push,
@@ -531,7 +580,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
     VideoContentsKind.folder => _store.folders.where((folder) => folder.id == widget.folder?.id).firstOrNull?.name ?? widget.folder?.name ?? '',
     VideoContentsKind.history => L10n.text('Recent Videos'),
     VideoContentsKind.search => L10n.text('Saved'),
-    VideoContentsKind.downloads => L10n.text('video.downloads'),
+    VideoContentsKind.downloads => L10n.text('Downloads'),
   };
 
   List<VideoItem> _chosen(List<({VideoItem item, String? caption})> entries) => [
@@ -553,7 +602,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
           _isHistory
               ? L10n.text('They leave Recent Videos, and the place you left each one is forgotten. Saved videos stay saved.')
               : _isDownloads
-              ? L10n.text('video.downloads.deleteNote')
+              ? L10n.text('Videos in Downloads are deleted with their downloaded files.')
               : L10n.text('%@ videos will be removed from Saved.', ['${_selection.length}']),
         ),
         actions: [
@@ -593,7 +642,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
           icon: CupertinoIcons.checkmark_circle_fill,
           onPressed: () => setState(() => _selection = {for (final entry in entries) entry.item.id}),
         ),
-        if (!_isHistory && !_isDownloads)
+        if (!_isHistory)
           Builder(
             builder: (buttonContext) => ToolbarIconButton(
               label: L10n.text('Move to Another Folder'),
@@ -705,7 +754,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
                         item: entry.item,
                         style: style,
                         caption: entry.caption,
-                        showsSaved: _isHistory || _isDownloads,
+                        showsSaved: _isHistory,
                         selected: _selecting ? _selection.contains(entry.item.id) : null,
                         toggle: () => setState(() => _selection.contains(entry.item.id) ? _selection.remove(entry.item.id) : _selection.add(entry.item.id)),
                         menu: (context) => videoItemMenu(

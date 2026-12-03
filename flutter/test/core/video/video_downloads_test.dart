@@ -11,6 +11,7 @@ import 'package:tegnal/core/video/video_account.dart';
 import 'package:tegnal/core/video/video_downloads.dart';
 import 'package:tegnal/core/video/tube_parser.dart';
 import 'package:tegnal/core/video/video_models.dart';
+import 'package:tegnal/core/video/video_store.dart';
 
 /// A website that offers one plain file per video, at 240p.
 class _Source extends VideoProviding {
@@ -109,6 +110,127 @@ void main() {
     reopened.remove(first);
     expect(reopened.localFile(first), isNull);
     expect(reopened.file(first).existsSync(), isFalse);
+  });
+
+  // As comics keeps its Downloads folder: a finished download saved nowhere lands in Downloads (not
+  // counted as saved), another folder takes it out, deleting it elsewhere brings it back with what is
+  // known of it, and deleting it from Downloads deletes the file too.
+  test('a downloaded video is kept in Downloads until deleted there', () async {
+    final database = _database();
+    VideoStore.migrate(database);
+    VideoStore.migrateLibrary(database);
+    VideoStore.migrateSites(database);
+    VideoStore.migrateFolderSites(database);
+    final store = VideoStore(database: database);
+    final downloads = VideoDownloads(
+      database: database,
+      directory: directory,
+      fetch: (url, sent, destination, report) async {
+        destination.writeAsBytesSync(List.filled(10, 7));
+        return 10;
+      },
+    );
+    downloads.pause = Duration.zero;
+    downloads.source = _Source();
+    Future<void> finish(int count) async {
+      for (var tries = 0; tries < 300 && downloads.finished.length < count; tries++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(downloads.finished.length, count);
+    }
+
+    bool showsDownloads({int coming = 0}) =>
+        store.shownFolders('Unfiled', downloadsName: 'Downloads', downloads: coming).any((folder) => folder.isDownloads);
+    final one = VideoItem(key: 'one', title: 'Sample one'), two = VideoItem(key: 'two', title: 'Sample two');
+    final three = VideoItem(key: 'three', title: 'Sample three'), four = VideoItem(key: 'four', title: 'Sample four');
+    // A download finished before the folder existed is brought in once.
+    downloads.add(one);
+    await finish(1);
+    expect(store.isKept(one), isFalse);
+    downloads.connect(store);
+    expect(store.isOnlyInDownloads(one), isTrue);
+    expect(store.isSaved(one), isFalse, reason: 'Kept only for its download, it is not saved');
+    expect([for (final folder in store.shownFolders('Unfiled', downloadsName: 'Downloads')) folder.id], [VideoFolder.unfiledID, VideoFolder.downloadsID]);
+    expect([for (final folder in store.shownFolders('Unfiled')) folder.id], [VideoFolder.unfiledID], reason: 'Only where Downloads is asked for');
+    // A finished download saved nowhere lands in Downloads; a saved one stays where it is.
+    store.save(three);
+    downloads.add(two);
+    downloads.add(three);
+    await finish(3);
+    expect(store.isOnlyInDownloads(two), isTrue);
+    expect(store.folderID(three), VideoFolder.unfiledID);
+    // Put in another folder, it leaves Downloads and counts as saved.
+    final other = store.addFolder('Other')!;
+    store.move(two, other.id);
+    expect(store.isSaved(two), isTrue);
+    expect(store.isOnlyInDownloads(two), isFalse);
+    // Deleted from there, it comes back to Downloads with what is known of it.
+    store.unsave(two);
+    expect(store.isOnlyInDownloads(two), isTrue);
+    expect(downloads.isDownloaded(two), isTrue);
+    // Saving it again files it out of Downloads.
+    expect(store.toggleSaved(two), isTrue);
+    expect(store.folderID(two), VideoFolder.unfiledID);
+    store.unsave(two);
+    // Deleted from Downloads, it leaves the library and its file goes too.
+    store.unsave(two);
+    expect(store.isKept(two), isFalse);
+    expect(downloads.download(two), isNull);
+    expect(downloads.file(two).existsSync(), isFalse);
+    // A download deleted elsewhere takes its video out of Downloads; a saved one stays saved.
+    downloads.remove(one);
+    expect(store.isKept(one), isFalse);
+    downloads.remove(three);
+    expect(store.isSaved(three), isTrue);
+    // A video that is not downloaded is deleted as before.
+    store.save(four);
+    store.unsave(four);
+    expect(store.isKept(four), isFalse);
+    expect(showsDownloads(), isFalse, reason: 'Empty, it goes away');
+    expect(showsDownloads(coming: 1), isTrue, reason: 'Shown while a download of a video saved nowhere is still coming');
+    // Downloads finished before are brought in once only.
+    downloads.finishedDownload = null;
+    downloads.add(one);
+    await finish(1);
+    downloads.connect(store);
+    expect(store.isKept(one), isFalse, reason: 'Not brought in a second time');
+    // Kept across a restart, and a restored backup keeps Downloads as it is.
+    store.keepDownloaded(one);
+    expect(VideoStore(database: database).isOnlyInDownloads(one), isTrue);
+    VideoStore.restoreBackup(const {}, database);
+    expect(VideoStore(database: database).isOnlyInDownloads(one), isTrue);
+  });
+
+  test('a download tapped while it runs can be cancelled or, once stopped, resumed', () async {
+    final database = _database();
+    var fail = true;
+    final downloads = VideoDownloads(
+      database: database,
+      directory: directory,
+      fetch: (url, sent, destination, report) async {
+        if (fail) throw const VideoError(VideoErrorKind.http, 500);
+        destination.writeAsBytesSync(List.filled(10, 7));
+        return 10;
+      },
+    );
+    downloads.pause = Duration.zero;
+    downloads.source = _Source();
+    final item = VideoItem(key: 'one', title: 'Sample one');
+    expect(downloads.unfinishedProgress(item), isNull);
+    downloads.add(item);
+    expect(downloads.unfinishedProgress(item), isNotNull, reason: 'Waiting or coming: the ring shows');
+    for (var tries = 0; tries < 200 && !downloads.isStalled(item); tries++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(downloads.isStalled(item), isTrue, reason: 'A failed download has stopped');
+    expect(downloads.unfinishedProgress(item), 0);
+    fail = false;
+    downloads.add(item);
+    for (var tries = 0; tries < 200 && !downloads.isDownloaded(item); tries++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(downloads.isDownloaded(item), isTrue, reason: 'Resumed, it finishes');
+    expect(downloads.unfinishedProgress(item), isNull);
   });
 
   test('a download picks the tallest file within the limit', () {

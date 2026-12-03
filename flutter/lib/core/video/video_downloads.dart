@@ -65,6 +65,12 @@ class VideoDownloads extends ChangeNotifier {
   /// The wait between two files; tests wait no time.
   Duration pause = const Duration(seconds: 2);
 
+  /// A download finished (with the page's tags): Saved keeps it in Downloads when it is saved nowhere else.
+  void Function(VideoItem item)? finishedDownload;
+
+  /// A download was deleted or cancelled: its video leaves Downloads.
+  void Function(VideoItem item)? deletedDownload;
+
   static void migrate(SqlDatabase db) => db.execute(
     'CREATE TABLE video_downloads(id TEXT PRIMARY KEY, payload BLOB NOT NULL, state TEXT NOT NULL, height INTEGER NOT NULL, bytes INTEGER NOT NULL, added_at REAL NOT NULL)',
   );
@@ -141,6 +147,30 @@ class VideoDownloads extends ChangeNotifier {
     return kept.existsSync() ? kept : null;
   }
 
+  /// Whether the video is whole on the device: Saved marks it, and it plays from the device.
+  bool isDownloaded(VideoItem item) => download(item)?.state == VideoDownloadState.done;
+
+  /// How much of an unfinished download has come, 0...1; null when none is under way.
+  double? unfinishedProgress(VideoItem item) => switch (download(item)?.state) {
+    VideoDownloadState.loading => progress,
+    VideoDownloadState.waiting || VideoDownloadState.failed => 0,
+    VideoDownloadState.done || null => null,
+  };
+
+  /// Whether an unfinished download stopped (failed) rather than running or waiting its turn.
+  bool isStalled(VideoItem item) => download(item)?.state == VideoDownloadState.failed;
+
+  /// Ties the downloads to the library's Downloads folder: a finished download saved nowhere goes in, a
+  /// deleted download comes out, and a video deleted from Downloads takes its download along. Downloads
+  /// finished before the folder existed are brought in once.
+  void connect(VideoStore store) {
+    store.isDownloaded = isDownloaded;
+    store.deleteDownload = remove;
+    finishedDownload = store.keepDownloaded;
+    deletedDownload = store.leaveDownloads;
+    store.adoptDownloads([for (final entry in finished) entry.item]);
+  }
+
   // MARK: Changing
 
   /// Queues a video. One already kept or waiting is left as it is; a failed one is tried again.
@@ -157,7 +187,9 @@ class VideoDownloads extends ChangeNotifier {
   }
 
   void remove(VideoItem item) {
-    final wasLoading = download(item)?.state == VideoDownloadState.loading;
+    final existing = download(item);
+    if (existing == null) return;
+    final wasLoading = existing.state == VideoDownloadState.loading;
     entries.removeWhere((entry) => entry.id == item.id);
     _index();
     _write((db) => db.execute('DELETE FROM video_downloads WHERE id = ?', [item.id]));
@@ -169,6 +201,7 @@ class VideoDownloads extends ChangeNotifier {
       progress = 0;
       run();
     }
+    deletedDownload?.call(existing.item);
   }
 
   void removeAll() {
@@ -176,6 +209,7 @@ class VideoDownloads extends ChangeNotifier {
     _generation++;
     _worker = null;
     progress = 0;
+    final removed = [for (final entry in entries) entry.item];
     entries = [];
     _index();
     _write((db) => db.execute('DELETE FROM video_downloads'));
@@ -183,6 +217,9 @@ class VideoDownloads extends ChangeNotifier {
       if (directory.existsSync()) directory.deleteSync(recursive: true);
     } on Object {
       // What could not be removed now is removed with the next delete.
+    }
+    for (final item in removed) {
+      deletedDownload?.call(item);
     }
   }
 
@@ -277,6 +314,14 @@ class VideoDownloads extends ChangeNotifier {
         entry.height = stream.height;
         entry.bytes = bytes;
       });
+      // Kept with the page's tags, so a search of Saved finds it in Downloads.
+      var kept = download(item)?.item ?? item;
+      if (kept.tags == null) {
+        kept = kept.copy()
+          ..tags = [...detail.tags]
+          ..categories = [for (final category in detail.categories) category.name];
+      }
+      finishedDownload?.call(kept);
     } on Object {
       if (generation != _generation) return;
       _set(item.id, (entry) => entry.state = VideoDownloadState.failed);
