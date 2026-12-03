@@ -3633,13 +3633,15 @@
 
 /* Comic text recognition */
 "Comic Text Recognition" = "Comic Text Recognition";
+"AI translation of Japanese works needs the comic text models. Download them in Translation settings." = "AI translation of Japanese works needs the comic text models. Download them in Translation settings.";
+"comicText.settings.footer" = "AI translation of a Japanese work reads its pages with these models: they find each balloon and caption, then read the lettering whole, vertical columns and furigana included. AI translation of Japanese works needs them. English and other languages keep Apple’s text recognition.";
+"comicText.delete.message" = "AI translation of Japanese works can’t be used until you download them again. Standard translation keeps working with Apple’s text recognition.";
+"Download the Model for AI Translation" = "Download the Model for AI Translation";
+"comicText.prompt.body" = "To translate a Japanese work with AI, TEGNAL first finds each balloon and reads its lettering with models made for comics, vertical columns and furigana included. Download them once to use AI translation. They run on this device, and pages are not sent anywhere.";
+"Download (%@)" = "Download (%@)";
+"Not Now" = "Not Now";
 "Not Downloaded" = "Not Downloaded";
-"Read Comics with the Comic Models" = "Read Comics with the Comic Models";
-"Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, Apple’s text recognition reads them as before. Other languages always use Apple’s." = "Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, Apple’s text recognition reads them as before. Other languages always use Apple’s.";
-"Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere." = "Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere.";
 "Delete the Comic Text Models?" = "Delete the Comic Text Models?";
-"Japanese pages are read with Apple’s text recognition until you download them again." = "Japanese pages are read with Apple’s text recognition until you download them again.";
-"Download the comic text models in Translation settings first." = "Download the comic text models in Translation settings first.";
 "This image could not be read for translation." = "This image could not be read for translation.";
 "The comic text models could not read this image." = "The comic text models could not read this image.";
 "Downloaded" = "Downloaded";

@@ -8,6 +8,11 @@ import FoundationModels
 #endif
 
 final class ReaderUXTests: XCTestCase {
+    // These tests follow the session's queueing and retries on Japanese pages read by Vision; AI translation of a
+    // Japanese work needs the comic text models (ComicTextTests covers that).
+    override func setUp() { super.setUp(); ComicTextReader.visionForTests = true }
+    override func tearDown() { ComicTextReader.visionForTests = false; super.tearDown() }
+
     func testContinuousPagesWithoutASizeTakeTheNearestKnownShapeAndTheirImageWinsOnceShown() {
         func page(_ index: Int, _ width: Int, _ height: Int) -> GalleryPage {
             GalleryPage(hash: "\(index)", name: "\(index).jpg", width: width, height: height, hasAVIF: false)

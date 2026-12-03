@@ -166,7 +166,6 @@ struct ReaderSettingsForm: View {
     @SwiftUI.AppStorage(ReaderTranslationStyle.opacityKey, store: ReaderPreferences.defaults) private var translationOpacity = 1.0
     @SwiftUI.AppStorage(ReaderTranslationStyle.effectsKey, store: ReaderPreferences.defaults) private var keepsEffects = true
     @SwiftUI.AppStorage("reader.translationLanguage", store: ReaderPreferences.defaults) private var translationLanguage = "system"
-    @SwiftUI.AppStorage(ComicTextPreferences.enabledKey) private var comicTextEnabled = true
     @State private var comicTextModels = ComicTextModelStore.shared
     @SwiftUI.AppStorage("reader.continuousBackSwipe", store: ReaderPreferences.defaults) private var continuousBackSwipe = false
     @SwiftUI.AppStorage("reader.continuousWorkSwipe", store: ReaderPreferences.defaults) private var continuousWorkSwipe = false
@@ -271,7 +270,7 @@ struct ReaderSettingsForm: View {
                         HStack {
                             Text(L10n.text("Comic Text Recognition"))
                             Spacer()
-                            Text(ComicTextSettingsView.status(installed: comicTextModels.installed != nil, enabled: comicTextEnabled))
+                            Text(ComicTextSettingsView.status(installed: comicTextModels.installed != nil))
                                 .foregroundStyle(.secondary)
                         }
                     }.accessibilityIdentifier("reader.settings.comicText")

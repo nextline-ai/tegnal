@@ -1015,6 +1015,13 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
 
   void _setTranslationMode(ReaderTranslationMode mode) {
     if (mode == _translationMode) return;
+    // AI translation reads a Japanese work with the comic text models only, so it waits for them.
+    if (mode == ReaderTranslationMode.ai && _needsComicTextModels) {
+      showComicTextDownloadPrompt(context).then((installed) {
+        if (installed && mounted && _showsTranslationBar) _setTranslationMode(ReaderTranslationMode.ai);
+      });
+      return;
+    }
     _translationScrollTimer?.cancel();
     if (_translation.isOn) _translation.stop();
     if (mode != ReaderTranslationMode.off) {
@@ -1025,6 +1032,12 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     }
     setState(() {});
     _scheduleAuto();
+  }
+
+  bool get _needsComicTextModels {
+    final store = ComicTextModelStore.shared;
+    final target = TranslationLanguage.resolved(TranslationLanguage.preference(_translation.preferences));
+    return store != null && store.installed == null && ComicTextPreferences.neededForAI(_gallery?.language, target);
   }
 
   void _followTranslation({bool retryCurrent = false}) {
@@ -1580,7 +1593,7 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
                     builder: (context, _) => SettingsLinkRow(
                       key: const ValueKey('reader.settings.comicText'),
                       title: L10n.text('Comic Text Recognition'),
-                      value: ComicTextPreferences.status(installed: comicText.installed != null, enabled: ComicTextPreferences.enabled()),
+                      value: ComicTextPreferences.status(installed: comicText.installed != null),
                       onTap: () async {
                         await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const ComicTextSettingsView()));
                         if (mounted) setState(() {});

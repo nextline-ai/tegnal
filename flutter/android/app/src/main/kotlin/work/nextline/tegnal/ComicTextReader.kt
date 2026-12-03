@@ -13,9 +13,10 @@ import java.nio.LongBuffer
  * for comics reads each block whole, vertical columns and furigana included. ML Kit reads printed
  * lines well but splits or misreads vertical balloon text; these models were trained on comic pages.
  *
- * The models: comic-text-and-bubble-detector (RT-DETR-v2, Apache-2.0, by ogkalu) and manga-ocr-base
- * (ViT encoder + BERT decoder, Apache-2.0, by kha-white), as int8 ONNX files the app downloads in
- * Translation settings (`ComicTextModelStore` in Dart). Nothing leaves the device.
+ * The models: comic-text-detector's text-block output (GPL-3.0, by dmMaze; its author's published
+ * ONNX weights, pruned to that output) and manga-ocr-base (ViT encoder + BERT decoder, Apache-2.0,
+ * by kha-white, int8), as ONNX files the app downloads in Translation settings
+ * (`ComicTextModelStore` in Dart). Only Japanese works use them. Nothing leaves the device.
  *
  * Uses no Android types, so a JVM test runs the whole pipeline on sample pages.
  */
@@ -38,11 +39,11 @@ object ComicTextReader {
             return FloatArray(buffer.remaining()).also { buffer.get(it) }
         }
 
-        /** The detector's raw logits [300 × 3] and boxes [300 × 4] for a [ComicTextPixels.detectorInput]. */
-        fun detect(input: FloatArray): Pair<FloatArray, FloatArray> {
+        /** The detector's rows [64512 × 7] for a [ComicTextPixels.detectorInput]. */
+        fun detect(input: FloatArray): FloatArray {
             val side = ComicTextDecoding.DETECTOR_SIDE.toLong()
             OnnxTensor.createTensor(environment, FloatBuffer.wrap(input), longArrayOf(1, 3, side, side)).use { pixels ->
-                detector.run(mapOf("pixels" to pixels)).use { result -> return floats(result, "logits") to floats(result, "boxes") }
+                detector.run(mapOf("images" to pixels)).use { result -> return floats(result, "blk") }
             }
         }
 
@@ -99,10 +100,10 @@ object ComicTextReader {
      * [scale] page pixels per given pixel, when the page was decoded smaller.
      */
     fun read(argb: IntArray, width: Int, height: Int, models: Models, scale: Double = 1.0): List<PageText.Piece> {
-        val (logits, boxes) = models.detect(ComicTextPixels.detectorInput(argb, width, height))
+        val rows = models.detect(ComicTextPixels.detectorInput(argb, width, height))
+        val (drawnWidth, drawnHeight) = ComicTextDecoding.drawnSize(width, height)
         val pieces = mutableListOf<PageText.Piece>()
-        for (block in ComicTextDecoding.blocks(logits, boxes)) {
-            if (block.kind == ComicTextDecoding.Kind.BUBBLE) continue
+        for (block in ComicTextDecoding.blocks(rows, drawnWidth.toDouble(), drawnHeight.toDouble())) {
             val crop = ComicTextDecoding.pixels(block, width, height)
             val input = ComicTextPixels.recognizerInput(argb, width, crop) ?: continue
             val text = ComicTextDecoding.text(models.recognize(input), models.vocabulary)

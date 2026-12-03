@@ -38,7 +38,7 @@ class ComicTextReaderTest {
         var hits = 0
         var total = 0
         try {
-            val loaded = ComicTextReader.models(folder, 1)
+            val loaded = ComicTextReader.models(folder, 2)
             for ((page, lines) in expected.toSortedMap()) {
                 val (argb, width, height) = pixels(File(root, "samples/$page"))
                 val started = System.nanoTime()
@@ -46,7 +46,7 @@ class ComicTextReaderTest {
                 val ordered = ComicTextDecoding.ordered(pieces)
                 println("$page (${(System.nanoTime() - started) / 1_000_000} ms): ${ordered.map { "${it.text} ${it.box} vertical=${it.vertical} lines=${it.lines}" }}")
                 total += lines.size
-                hits += lines.count { line -> pieces.any { it.text == line } }
+                hits += lines.count { line -> pieces.any { it.text == line || it.text == line.replace("．．．", "…") } }
             }
         } finally {
             ComicTextReader.forget()

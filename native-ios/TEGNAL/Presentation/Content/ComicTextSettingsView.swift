@@ -1,29 +1,19 @@
 import SwiftUI
 
-/// Translation settings → Comic Text Recognition: downloads the models that read Japanese comic
-/// lettering, and switches between them and Apple's text recognition.
+/// Translation settings → Comic Text Recognition: downloads and deletes the models that read
+/// Japanese comic lettering. AI translation of a Japanese work needs them; other languages keep
+/// Apple's text recognition.
 struct ComicTextSettingsView: View {
     @State private var store = ComicTextModelStore.shared
-    @SwiftUI.AppStorage(ComicTextPreferences.enabledKey) private var enabled = true
     @State private var deleting = false
 
-    /// The settings row's value: off, on, or not downloaded.
-    static func status(installed: Bool, enabled: Bool) -> String {
-        L10n.text(!installed ? "Not Downloaded" : enabled ? "On" : "Off")
+    /// The settings row's value.
+    static func status(installed: Bool) -> String {
+        L10n.text(installed ? "Downloaded" : "Not Downloaded")
     }
 
     var body: some View {
         Form {
-            Section {
-                // Shown off until the models are here, whatever the saved choice.
-                Toggle(isOn: Binding(get: { enabled && store.installed != nil }, set: { enabled = $0 })) {
-                    SettingsHelpLabel("Read Comics with the Comic Models", help: "Japanese pages are read by models made for comic lettering: vertical balloons, furigana and stylized fonts. Off, Apple’s text recognition reads them as before. Other languages always use Apple’s.")
-                }
-                .disabled(store.installed == nil)
-                .accessibilityIdentifier("comicText.enabled")
-            } footer: {
-                Text(L10n.text("Finds each balloon and caption, then reads its lettering whole. Japanese only. The models run on this device; pages are not sent anywhere."))
-            }
             Section {
                 if let listing = store.installed ?? store.offered {
                     LabeledContent(L10n.text("Model"), value: listing.title)
@@ -53,8 +43,9 @@ struct ComicTextSettingsView: View {
                     Text(message).font(.footnote).foregroundStyle(.red)
                 }
             } header: { Text(L10n.text("Model")) } footer: {
-                if let listing = store.installed ?? store.offered {
-                    VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.text("comicText.settings.footer"))
+                    if let listing = store.installed ?? store.offered {
                         Text(L10n.text("Made by %@. It runs on this device; images are not sent anywhere.", listing.credit))
                         if let source = URL(string: listing.source) { Link(L10n.text("Model Page"), destination: source) }
                     }
@@ -66,7 +57,80 @@ struct ComicTextSettingsView: View {
         .confirmationDialog(L10n.text("Delete the Comic Text Models?"), isPresented: $deleting, titleVisibility: .visible) {
             Button(L10n.text("Delete"), role: .destructive) { store.remove() }
         } message: {
-            Text(L10n.text("Japanese pages are read with Apple’s text recognition until you download them again."))
+            Text(L10n.text("comicText.delete.message"))
         }
+    }
+}
+
+/// Shown when AI translation starts on a Japanese work before the comic text models are here:
+/// it cannot run without them, so this downloads them and then starts it.
+struct ComicTextDownloadPrompt: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var store = ComicTextModelStore.shared
+    /// Called once the models are installed, after the prompt closes.
+    let ready: () -> Void
+
+    private var busy: Bool { store.isBusy && store.phase != .loadingList }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "text.viewfinder")
+                .font(.system(size: 44, weight: .regular))
+                .foregroundStyle(.tint)
+                .padding(.top, 28)
+                .accessibilityHidden(true)
+            VStack(spacing: 8) {
+                Text(L10n.text("Download the Model for AI Translation"))
+                    .font(.title3.bold())
+                    .multilineTextAlignment(.center)
+                Text(L10n.text("comicText.prompt.body"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            VStack(spacing: 10) {
+                switch store.phase {
+                case .downloading(let done):
+                    ProgressView(value: done).accessibilityIdentifier("comicText.prompt.progress")
+                    Button(L10n.text("Cancel")) { store.cancel() }
+                case .installing:
+                    ProgressView { Text(L10n.text("Preparing the model…")).font(.footnote) }
+                default:
+                    if case .failed(let message) = store.phase {
+                        Text(message).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
+                    }
+                    Button { store.download() } label: {
+                        Text(downloadTitle).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(store.phase == .loadingList)
+                    .accessibilityIdentifier("comicText.prompt.download")
+                    Button(L10n.text("Not Now")) { dismiss() }
+                        .accessibilityIdentifier("comicText.prompt.later")
+                }
+            }
+            if let listing = store.offered {
+                Text(L10n.text("Made by %@. It runs on this device; images are not sent anywhere.", listing.credit))
+                    .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(busy)
+        .task { if store.offered == nil, store.installed == nil { store.loadList() } }
+        .onChange(of: store.installed) { _, installed in
+            guard installed != nil else { return }
+            dismiss()
+            ready()
+        }
+    }
+
+    private var downloadTitle: String {
+        guard let size = store.offered?.size else { return L10n.text("Download Model") }
+        return L10n.text("Download (%@)", ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
     }
 }
