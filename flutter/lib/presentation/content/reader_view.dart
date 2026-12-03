@@ -154,7 +154,7 @@ class NativeReaderView extends StatefulWidget {
   final Future<void> Function(NativeGallery gallery) bookmark;
   final ValueChanged<String>? search;
 
-  /// Queues the work for offline reading and shows the downloads, as the quick menu does.
+  /// Queues the work for offline reading; the quick menu's download button shows how far it is.
   final void Function(BuildContext context, NativeGallery gallery)? download;
 
   /// Switches the reader to another work, as a work from Up Next opens in place.
@@ -536,7 +536,10 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       case ViewerAction.bookmark || ViewerAction.favorite:
         _bookmark();
       case ViewerAction.download:
-        if (gallery != null && widget.download != null && !_downloaded) widget.download!(context, gallery);
+        if (gallery != null && widget.download != null && !_downloaded) {
+          widget.download!(context, gallery);
+          _showToast(L10n.text('Downloading'));
+        }
       case ViewerAction.share:
         final address = MangaUrls.galleryUrl(widget.galleryID);
         if (address.isNotEmpty) shareBrowserAddress(address);
@@ -1119,7 +1122,14 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     );
   }
 
+  /// Drawn again as a download moves on, so its ring fills without redrawing the pages.
   Widget _menuActions({required bool compact}) {
+    final downloads = DownloadStore.shared;
+    if (downloads == null) return _menuActionsNow(compact: compact);
+    return ListenableBuilder(listenable: downloads, builder: (context, _) => _menuActionsNow(compact: compact));
+  }
+
+  Widget _menuActionsNow({required bool compact}) {
     final gallery = _gallery;
     final hasGallery = gallery != null;
     // Read each time the menu draws, so a change from the details sheet shows too.
@@ -1127,16 +1137,28 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     final saved = gallery != null && widget.database.getWork(gallery.id) != null && !widget.database.isOnlyInDownloads(gallery.id);
     final savedColor = SystemColors.yellow.resolveFrom(context);
     // A downloaded work shows a filled icon; tapping it again offers to delete the download.
+    // While it downloads, a ring turns around the icon and fills as pages arrive, in place of the Downloads page.
     final downloaded = _downloaded;
+    final progress = downloaded ? null : DownloadStore.shared?.comicProgress(widget.galleryID);
     final items = <(String, Widget Function(Color), VoidCallback?)>[
       // Translation arrives with its own rebuild step.
       (
-        L10n.text(downloaded ? 'Downloaded' : 'Download Work'),
-        (color) => Icon(downloaded ? CupertinoIcons.arrow_down_circle_fill : CupertinoIcons.arrow_down_circle, size: 24, color: color),
+        L10n.text(downloaded ? 'Downloaded' : progress != null ? 'Downloading' : 'Download Work'),
+        (color) => Icon(
+          downloaded
+              ? CupertinoIcons.arrow_down_circle_fill
+              : progress != null
+              ? CupertinoIcons.arrow_down
+              : CupertinoIcons.arrow_down_circle,
+          size: progress != null && compact ? 13 : 24,
+          color: color,
+        ),
         !hasGallery
             ? null
             : downloaded
             ? _confirmDownloadDelete
+            : progress != null
+            ? () => DownloadStore.shared?.resumeComic(widget.galleryID)
             : widget.download == null
             ? null
             : () => widget.download!(context, _gallery!),
@@ -1160,11 +1182,12 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (!compact) {
       return ViewerQuickMenuGrid(
         children: [
-          for (final (title, icon, action) in items)
+          for (final (index, (title, icon, action)) in items.indexed)
             ViewerQuickMenuButton(
               title: title,
               icon: SizedBox(height: 26, child: Center(child: icon(white))),
               onTap: action,
+              progress: index == 0 ? progress : null,
             ),
         ],
       );
@@ -1176,11 +1199,12 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
           if (row > 0) const SizedBox(height: 20),
           Row(
             children: [
-              for (final (title, icon, action) in items.skip(row * columns).take(columns))
+              for (final (index, (title, icon, action)) in items.indexed.skip(row * columns).take(columns))
                 Expanded(
                   child: Semantics(
                     button: true,
                     label: title,
+                    value: index == 0 && progress != null ? downloadProgressValue(progress) : null,
                     enabled: action != null,
                     excludeSemantics: true,
                     child: GestureDetector(
@@ -1193,7 +1217,17 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              SizedBox(height: 24, child: Center(child: icon(white))),
+                              SizedBox(
+                                width: 26,
+                                height: 26,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    Center(child: icon(white)),
+                                    if (index == 0 && progress != null) DownloadProgressRing(progress: progress, lineWidth: 2.5),
+                                  ],
+                                ),
+                              ),
                               const SizedBox(height: 6),
                               Text(
                                 title,

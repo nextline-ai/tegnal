@@ -149,6 +149,15 @@ private struct DownloadSettings: Codable {
     }
 
     func isDownloaded(_ galleryID: Int64) -> Bool { downloadedComics[galleryID] != nil }
+    /// How much of a comics work's unfinished download is on the device, 0...1; nil when none is under way.
+    func comicProgress(_ galleryID: Int64) -> Double? {
+        guard let item = items.first(where: { $0.mode == .manga && $0.gallery?.id == galleryID && $0.status != .completed }) else { return nil }
+        return Double(item.files.count) / Double(max(1, item.total))
+    }
+    /// Starts a paused or failed comics download again; one already running is left going.
+    func resumeComic(_ galleryID: Int64) {
+        for item in items where item.mode == .manga && item.gallery?.id == galleryID { resume(item.id) }
+    }
 
     /// What the reader reads a downloaded comics work from: its pages on this device, the website
     /// only for a page whose file has gone missing. Nil when the work is not downloaded.

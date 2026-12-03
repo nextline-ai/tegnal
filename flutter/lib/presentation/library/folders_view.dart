@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../../core/content/recent_works.dart';
 import '../../core/content/site_favorites_sync.dart';
 import '../../core/storage/app_database.dart';
+import '../../core/storage/folder_rules.dart';
 import '../../core/support/l10n.dart';
 import '../../domain/models.dart';
 import '../design/context_menu.dart';
@@ -38,6 +39,9 @@ class _FoldersViewState extends State<FoldersView> {
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
   List<Folder> _folders = [];
+
+  /// The Downloads folder, which like Unfiled is kept while it holds works.
+  int? _downloadsFolder;
   Map<int, List<Work>> _previews = {};
 
   AppDatabase get _database => widget.routes.database;
@@ -80,6 +84,7 @@ class _FoldersViewState extends State<FoldersView> {
     setState(() {
       _folders = _database.listFolders();
       _previews = _database.folderPreviews();
+      _downloadsFolder = _database.downloadsFolderID();
     });
   }
 
@@ -97,6 +102,8 @@ class _FoldersViewState extends State<FoldersView> {
     final unfiled = folder.name == '미분류';
     final id = folder.id;
     if (id == null) return;
+    // Unfiled and Downloads go only when empty; deleting says so otherwise.
+    final keptWhileFull = unfiled || id == _downloadsFolder;
     showContextMenu(
       cardContext,
       anchor: anchorOf(cardContext),
@@ -116,7 +123,7 @@ class _FoldersViewState extends State<FoldersView> {
           icon: CupertinoIcons.arrow_up_arrow_down,
           onSelected: () => widget.routes.reorderFolders(context),
         ),
-        if (!unfiled) ContextMenuAction(title: L10n.text('Rename Folder'), icon: CupertinoIcons.pencil, onSelected: () => _rename(folder)),
+        if (!keptWhileFull) ContextMenuAction(title: L10n.text('Rename Folder'), icon: CupertinoIcons.pencil, onSelected: () => _rename(folder)),
         // Unfiled can be a smart folder like any other.
         ContextMenuAction(title: L10n.text('Smart Folder'), icon: CupertinoIcons.sparkles, onSelected: () => widget.routes.editSmartFolder(context, folder)),
         ContextMenuAction(
@@ -125,7 +132,7 @@ class _FoldersViewState extends State<FoldersView> {
           destructive: true,
           onSelected: () => SiteFavoritesSync.shared?.isSiteFavoritesFolder(id) ?? false
               ? _explainSyncedFolder()
-              : unfiled
+              : keptWhileFull
               ? _delete(id)
               : _confirmDelete(folder),
         ),

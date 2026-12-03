@@ -17,8 +17,18 @@ import 'work_query.dart';
 import '../support/privacy_settings.dart';
 
 class FolderDeletionError implements Exception {
-  const FolderDeletionError();
-  String get errorDescription => L10n.text('Move or remove the works in Uncategorized before deleting it.');
+  const FolderDeletionError() : downloads = false;
+
+  /// `downloadsContainsWorks`: Downloads, like Unfiled, goes only when empty.
+  const FolderDeletionError.downloadsContainsWorks() : downloads = true;
+  final bool downloads;
+
+  String get errorDescription =>
+      L10n.text(downloads ? 'Move or remove the works in Downloads before deleting it.' : 'Move or remove the works in Uncategorized before deleting it.');
+
+  /// What a screen shows when it prints the error.
+  @override
+  String toString() => errorDescription;
 }
 
 /// The comics library. Same tables, columns and migration names as the native `memo.sqlite`.
@@ -408,6 +418,7 @@ class AppDatabase implements SmartFolderLibrary {
       final folder = Folder.fromRow(row);
       final hasWorks = db.exists('SELECT EXISTS(SELECT 1 FROM folder_works WHERE folder_id = ?)', [id]);
       if (folder.name == '미분류' && hasWorks) throw const FolderDeletionError();
+      if (hasWorks && AppDatabaseDownloads.folderIDIn(db, creating: false) == id) throw const FolderDeletionError.downloadsContainsWorks();
       final identity = db.value<String>('SELECT sync_id FROM folders WHERE id = ?', [id]);
       if (identity != null) {
         db.execute('DELETE FROM library_order WHERE key IN (?, ?)', [FolderRule.keyPrefix + identity, FolderArrangement.keyPrefix + identity]);

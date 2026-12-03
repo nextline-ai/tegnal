@@ -3633,3 +3633,5 @@
 "Download deleted" = "다운로드를 삭제했어요";
 
 "Works in Downloads are deleted with their downloaded files." = "다운로드 폴더의 작품은 다운로드한 파일도 함께 삭제돼요.";
+
+"Move or remove the works in Downloads before deleting it." = "다운로드 폴더에 작품이 있습니다. 작품을 이동하거나 삭제한 후 폴더를 삭제해 주세요.";

@@ -137,6 +137,12 @@ void main() {
     database.deleteWork(7);
     expect(database.galleryIDsInFolder(downloads), [7]);
     expect(deleted, isEmpty);
+    // Like Unfiled, Downloads cannot be deleted while it holds works.
+    expect(
+      () => database.deleteFolder(downloads),
+      throwsA(isA<FolderDeletionError>().having((error) => error.downloads, 'downloads', isTrue)),
+    );
+    expect(database.galleryIDsInFolder(downloads), [7]);
     // Deleted from Downloads, it leaves the library and its download is deleted.
     database.deleteWork(7);
     expect(database.getWork(7), isNull);
@@ -151,6 +157,8 @@ void main() {
     database.saveToDownloads(gallery(9));
     database.leaveDownloads(9);
     expect(database.getWork(9), isNull);
+    database.deleteFolder(downloads);
+    expect(database.downloadsFolderID(), isNull, reason: 'An empty one can go');
   });
 
   test('the Downloads folder takes a free name', () {
