@@ -23,6 +23,10 @@ enum AppTheme {
       values.where((theme) => theme.rawValue == preferences.string(key(booru: booru))).firstOrNull ?? dark;
 
   void store(Preferences preferences, {required bool booru}) => preferences.set(key(booru: booru), rawValue);
+
+  /// Video mode's own appearance; image mode's, which it shared before, until one is chosen there.
+  static const videoKey = 'video.app_theme';
+  static String storedVideoValue(Preferences preferences) => preferences.string(videoKey) ?? preferences.string(key(booru: true)) ?? 'dark';
 }
 
 /// `appLanguage`: `system` follows the device; otherwise `en`, `ko` or `ja`.
@@ -90,6 +94,35 @@ class DiscordInvitation {
 /// `resetModeSettings(booru:)`: restores one mode's appearance, browsing and viewer options.
 /// Libraries, website connections, sign-in details and sync settings stay as they are.
 abstract final class ModeSettingsReset {
+  /// What video mode's Reset Settings to Defaults clears: its appearance, playback, list and title
+  /// options. Image mode's settings, Safe Mode and the websites stay as they are.
+  static const videoKeys = [
+    'video.grid_columns',
+    'video.folder_columns',
+    'video.grid.noPadding',
+    'video.previews',
+    'video.quality',
+    'video.autoplayNext',
+    'video.skip',
+    'video.pip',
+    'video.gesture.doubleTap',
+    'video.gesture.hold',
+    'video.showsRecentInSaved',
+    'video.download.quality',
+    'video.download.wifi',
+    'video.translatesTitles',
+    'video.translationLanguage',
+  ];
+
+  static void resetVideo({required Preferences browser, required Preferences video}) {
+    browser.set(AppTheme.videoKey, AppTheme.dark.rawValue);
+    for (final key in videoKeys) {
+      browser.remove(key);
+      video.remove(key);
+    }
+    video.remove('video.muted');
+  }
+
   static void reset({required bool booru, required ContentEnvironment content, required AppPreferences preferences}) {
     final browser = content.browserPreferences;
     if (booru) {

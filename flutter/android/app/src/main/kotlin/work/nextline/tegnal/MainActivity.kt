@@ -210,6 +210,8 @@ class MainActivity : FlutterActivity() {
         WebStackInfo.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // On-device image translation for the reader and the image viewer.
         ImageTranslator.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Titles in the comics and video lists.
+        TitleTranslator.register(flutterEngine.dartExecutor.binaryMessenger)
         CensorDetector.register(flutterEngine.dartExecutor.binaryMessenger)
         // Which way the phone is held, for video mode's full player.
         DeviceTurn.register(this, flutterEngine.dartExecutor.binaryMessenger)

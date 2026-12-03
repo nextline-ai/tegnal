@@ -5,6 +5,8 @@ import SwiftUI
 /// Apple Intelligence runs, the Settings Assistant comes first and fills most of the first screen.
 struct SettingsHome<Top: View>: View {
     let booru: Bool
+    /// Video mode's Settings: its own pages, search list and assistant, apart from image mode's.
+    var video = false
     @ViewBuilder var top: () -> Top
     @Environment(AppEnvironment.self) private var env
     @State private var query = ""
@@ -33,7 +35,7 @@ struct SettingsHome<Top: View>: View {
             if assistantAvailable {
                 Section {
                     SettingsAssistantHero(assistant: assistant, suggestions: suggestionKeys.map { L10n.text($0) }, minHeight: height * 0.7, ask: ask) { turn in
-                        assistant.undo(turn, env: env, booru: booru)
+                        assistant.undo(turn, env: env, booru: booru, video: video)
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
@@ -54,9 +56,9 @@ struct SettingsHome<Top: View>: View {
             if trimmedQuery.isEmpty {
                 Section {
                     top()
-                    SettingsCategoryRow(category: .addons, booru: booru)
+                    if !video { SettingsCategoryRow(category: .addons, booru: booru) }
                 }
-                ForEach(Array(SettingsCategory.groups.enumerated()), id: \.offset) { _, group in
+                ForEach(Array(SettingsCategory.groups(video: video).enumerated()), id: \.offset) { _, group in
                     Section {
                         ForEach(group) { SettingsCategoryRow(category: $0, booru: booru) }
                         // The pull down from the top bar has a button too, for VoiceOver, Voice Control and Switch Control.
@@ -74,13 +76,14 @@ struct SettingsHome<Top: View>: View {
         }
         .listStyle(.insetGrouped)
         .scrollDismissesKeyboard(.immediately)
-        .navigationDestination(for: SettingsCategory.self) { SettingsCategoryPage(category: $0, booru: booru) }
+        .navigationDestination(for: SettingsCategory.self) { SettingsCategoryPage(category: $0, booru: booru, video: video) }
         // A page Siri was asked for, in the viewing mode on screen.
-        .navigationDestination(item: $siriPage) { SettingsCategoryPage(category: $0, booru: booru) }
+        .navigationDestination(item: $siriPage) { SettingsCategoryPage(category: $0, booru: booru, video: video) }
         .onChange(of: SiriNavigator.shared.settings, initial: true) { _, page in
             guard let page, displayedAppMode == nil || displayedAppMode == env.mode else { return }
             SiriNavigator.shared.settings = nil
-            siriPage = page
+            // Each mode opens only its own pages: video mode has none of image mode's, and the others no Video Playback.
+            siriPage = SettingsCategory.shown(video: video).contains(page) ? page : nil
         }
         .background(GeometryReader { proxy in
             Color.clear.onAppear { height = proxy.size.height }.onChange(of: proxy.size.height) { _, value in height = value }
@@ -88,18 +91,19 @@ struct SettingsHome<Top: View>: View {
     }
 
     private var suggestionKeys: [String] {
-        booru ? ["Show thumbnails in two big columns", "Always load original images", "Use the light theme"]
+        video ? ["Show thumbnails in two big columns", "Use the light theme"]
+            : booru ? ["Show thumbnails in two big columns", "Always load original images", "Use the light theme"]
               : ["Read right to left like manga", "Scroll through works like a webtoon", "Show thumbnails in two big columns"]
     }
 
     private func ask(_ text: String) {
         let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard assistantAvailable, !request.isEmpty, !assistant.busy else { return }
-        Task { await assistant.ask(request, env: env, booru: booru) }
+        Task { await assistant.ask(request, env: env, booru: booru, video: video) }
     }
 
     @ViewBuilder private var results: some View {
-        let found = SettingsCatalog.search(trimmedQuery, in: SettingsCatalog.items(booru: booru))
+        let found = SettingsCatalog.search(trimmedQuery, in: SettingsCatalog.items(booru: booru, video: video))
         if assistantAvailable {
             Section {
                 Button { ask(trimmedQuery); query = "" } label: {
@@ -344,8 +348,10 @@ struct SettingsCategoryRow: View {
 struct SettingsCategoryPage: View {
     let category: SettingsCategory
     let booru: Bool
+    var video = false
     var body: some View {
         switch category {
+        case .playback: VideoSettingsView()
         case .viewer:
             ReaderSettingsForm(booru: booru).navigationTitle(category.title).navigationBarTitleDisplayMode(.inline)
         case .privacy: PrivacySecurityView()
@@ -365,14 +371,14 @@ struct SettingsCategoryPage: View {
         switch category {
         case .browsing: if booru { BooruBrowsingSettings() } else { ComicsBrowsingSettings() }
         case .appearance: ModeAppearanceSettings()
-        case .language: LanguageSettingsSection(booru: booru)
+        case .language: LanguageSettingsSection(booru: booru, video: video)
         case .library: if booru { BooruLibrarySettings() } else { ComicsLibrarySettings() }
         case .start:
             BooruSafeModeSettings()
             CensorSettingsLink()
             StudyModeSettings()
-        case .help: SettingsHelpPage(booru: booru)
-        case .viewer, .privacy, .network, .taste, .addons, .importData: EmptyView()
+        case .help: SettingsHelpPage(booru: booru, video: video)
+        case .viewer, .privacy, .network, .taste, .addons, .importData, .playback: EmptyView()
         }
     }
 }
@@ -471,10 +477,11 @@ private struct BooruLibrarySettings: View {
 
 private struct SettingsHelpPage: View {
     let booru: Bool
+    let video: Bool
     @Environment(AppEnvironment.self) private var env
     @State private var showOnboarding = false
     var body: some View {
-        SettingsSupportSection(showOnboarding: $showOnboarding, booru: booru)
+        SettingsSupportSection(showOnboarding: $showOnboarding, booru: booru, video: video)
             .appFullScreenCover(isPresented: $showOnboarding) { OnboardingView().environment(env) }
     }
 }

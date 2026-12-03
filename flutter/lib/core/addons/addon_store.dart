@@ -208,7 +208,7 @@ class AddonRuntime extends ChangeNotifier {
 
   /// The mode on screen, for tag names drawn where the mode is not passed along (taste and recap texts,
   /// which always belong to the mode shown). Set whenever the app's mode changes.
-  AddonMode displayedMode = AddonMode.comics;
+  AddonMode? displayedMode = AddonMode.comics;
   AddonEffects get effects => _effects;
 
   void apply(AddonEffects next) {

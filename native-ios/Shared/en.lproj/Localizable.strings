@@ -1239,7 +1239,7 @@
 "Turns pages at your chosen interval. Pauses while a menu, settings, translation or zoom is open, and stops at the last page." = "Turns pages at your chosen interval. Pauses while a menu, settings, translation or zoom is open, and stops at the last page.";
 "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only." = "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only.";
 "Keeps both libraries, folders and general settings in sync across your devices. Layout, viewer preferences, downloaded media and sign-in details stay on each device." = "Keeps both libraries, folders and general settings in sync across your devices. Layout, viewer preferences, downloaded media and sign-in details stay on each device.";
-"Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices." = "Uses your device’s language unless you choose another language below. Comics and Image modes remember separate choices.";
+"Uses your device’s language unless you choose another language below. Each mode remembers its own choice." = "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.";
 "Exports both libraries, folders, saved searches and other library data into one JSON file. Media and sign-in details are not included. Importing merges the file with your library." = "Exports both libraries, folders, saved searches and other library data into one JSON file. Media and sign-in details are not included. Importing merges the file with your library.";
 "Includes Game CG, Artist CG and Image Set even when their language differs from your filter. Turn off to apply the language filter to all works." = "Includes Game CG, Artist CG and Image Set even when their language differs from your filter. Turn off to apply the language filter to all works.";
 "Adds these tags to every comics search. Separate tags with spaces and use underscores inside a tag." = "Adds these tags to every comics search. Separate tags with spaces and use underscores inside a tag.";
@@ -3769,3 +3769,10 @@
 "Close TEGNAL completely, then open it again. It starts with an empty library." = "Close TEGNAL completely, then open it again. It starts with an empty library.";
 "Until then nothing has changed. Cancel to keep using TEGNAL as it is." = "Until then nothing has changed. Cancel to keep using TEGNAL as it is.";
 "TEGNAL started fresh. Your earlier data is in a backup kept longer." = "TEGNAL started fresh. Your earlier data is in a backup kept longer.";
+
+/* Feed title translation */
+"Translate Titles in Lists" = "Translate Titles in Lists";
+"feed.titleTranslation.footer.comics" = "Work titles in Explore, search and Saved are translated into the translation language on this device. It is quick rather than exact. Titles in a language not downloaded on this device stay as they are.";
+"feed.titleTranslation.footer.video" = "Video titles in Explore, search and Saved are translated into the translation language on this device. It is quick rather than exact. Titles in a language not downloaded on this device stay as they are.";
+"Show Original Title" = "Show Original Title";
+"Show Translated Title" = "Show Translated Title";

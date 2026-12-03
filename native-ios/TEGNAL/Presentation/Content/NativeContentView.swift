@@ -1708,38 +1708,66 @@ private struct MangaArtistTag: View {
     }
 }
 
+/// With list titles translated, the translation shows first and a tap shows the original (a tap again,
+/// the translation); the full title is then in the button's menu. Without one, a tap shows the full title.
 struct GalleryDetailHeading: View {
     let title: String
     let metadata: String
     @State private var showTitle = false
+    @State private var showsOriginal = false
+    @State private var titleState = FeedTitleState()
+    @Environment(\.feedTitleTarget) private var titleTarget
+    private var translated: String? {
+        let text = titleState.shown(title, target: titleTarget)
+        return text == title ? nil : text
+    }
+    private var shown: String { showsOriginal ? title : translated ?? title }
     var body: some View {
         ZStack(alignment: .topLeading) {
             // Reserve the same total height while keeping metadata immediately
             // below the actual title, including when it occupies just one line.
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.title2.bold()).lineLimit(2, reservesSpace: true)
+                Text(shown).font(.title2.bold()).lineLimit(2, reservesSpace: true)
                 Text(metadata).font(.subheadline)
             }.hidden().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Button { showTitle = true } label: {
-                    Text(title).font(.title2.bold()).lineLimit(2).truncationMode(.tail)
+                Button {
+                    if translated != nil { showsOriginal.toggle() } else { showTitle = true }
+                } label: {
+                    Text(shown).font(.title2.bold()).lineLimit(2).truncationMode(.tail)
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain).accessibilityIdentifier("content.detail.title")
-                    .accessibilityHint(L10n.text("Show Full Title"))
+                    .accessibilityHint(L10n.text(translated == nil ? "Show Full Title" : showsOriginal ? "Show Translated Title" : "Show Original Title"))
+                    .contextMenu {
+                        if translated != nil {
+                            Button(L10n.text("Show Full Title"), systemImage: "text.alignleft") { showTitle = true }
+                        }
+                    }
                 Text(metadata).font(.subheadline).foregroundStyle(.secondary)
                     .accessibilityIdentifier("content.detail.metadata")
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
-        .appSheet(isPresented: $showTitle) { GalleryFullTitle(title: title) }
+        .appSheet(isPresented: $showTitle) { GalleryFullTitle(title: title, translation: translated) }
+        .onChange(of: title) { _, _ in showsOriginal = false }
+        .task(id: FeedTitleState.id(title, target: titleTarget)) {
+            if let loaded = await FeedTitleState.load(title, target: titleTarget) { titleState = loaded }
+        }
     }
 }
 
 private struct GalleryFullTitle: View {
     let title: String
+    var translation: String? = nil
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            ScrollView { Text(title).font(.title2.bold()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(title).font(.title2.bold()).textSelection(.enabled)
+                    // The translation under the original, as the details showed it.
+                    if let translation { Text(translation).font(.title3).foregroundStyle(.secondary).textSelection(.enabled) }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            }
                 .navigationTitle(L10n.text("Title")).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { dismiss() } } }
         }.presentationDetents([.medium, .large])

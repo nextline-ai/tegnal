@@ -12,6 +12,11 @@ enum VideoPreferences {
     }
     private static var defaults: UserDefaults { ContentPreferences.defaults }
 
+    /// What video mode's Reset Settings to Defaults clears: its playback, list and title options.
+    static let resetKeys = ["video.previews", "video.quality", "video.autoplayNext", "video.skip", "video.pip", keepsControlsKey,
+                            VideoCardAction.doubleTapKey, VideoCardAction.holdKey, "video.showsRecentInSaved", "video.download.quality",
+                            "video.download.wifi", FeedTitleTranslation.videoKey, FeedTitleTranslation.videoLanguageKey]
+
     /// Videos start without sound until the person turns it on; the choice is then remembered.
     static var muted: Bool {
         get { defaults.object(forKey: "video.muted") as? Bool ?? true }

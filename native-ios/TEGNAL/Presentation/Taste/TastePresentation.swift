@@ -5,7 +5,7 @@ enum TastePresentation {
     static let accent = Color.indigo
     /// Taste screens always belong to the mode on screen, so its add-ons name the tags.
     static func name(_ tag: String) -> String {
-        AddonRuntime.shared.translation(tag, mode: AddonRuntime.shared.displayedMode) ?? tag.replacingOccurrences(of: "_", with: " ")
+        AddonRuntime.shared.displayedMode.flatMap { AddonRuntime.shared.translation(tag, mode: $0) } ?? tag.replacingOccurrences(of: "_", with: " ")
     }
     static func host(_ source: String) -> String { URL(string: source)?.host ?? source }
     static func category(_ tag: TasteTag) -> String {

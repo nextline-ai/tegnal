@@ -13,6 +13,7 @@ import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
 import '../../core/video/video_store.dart';
 import '../booru/censor_settings_view.dart';
+import '../content/feed_title_translation.dart' show FeedTitleBuilder;
 import '../content/gallery_detail_view.dart' show ArtworkTagPill, artworkTagMenu;
 import '../content/gallery_preview_models.dart' show ArtworkTagFold, galleryLabelInset;
 import '../content/reading_queue_views.dart' show ReadingQueuePlayButton, readingQueueBarHeight;
@@ -2064,6 +2065,9 @@ class VideoPlayerDetails extends StatefulWidget {
 
 class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
   bool _expanded = false;
+
+  /// The original title in place of its translation, after a tap on it.
+  bool _showsOriginal = false;
   bool _allTags = false;
   final _scroll = ScrollController();
   VideoStore get _store => VideoStore.shared;
@@ -2080,6 +2084,7 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
     super.didUpdateWidget(old);
     if (old.item.id != widget.item.id) {
       _expanded = false;
+      _showsOriginal = false;
       _allTags = false;
       if (_scroll.hasClients) _scroll.jumpTo(0);
     }
@@ -2364,14 +2369,26 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  GestureDetector(
-                    onTap: () => setState(() => _expanded = !_expanded),
-                    child: Text(
-                      item.title,
-                      maxLines: _expanded ? null : 2,
-                      overflow: _expanded ? null : TextOverflow.ellipsis,
-                      style: TegnalType.style(20, weight: FontWeight.w700),
-                    ),
+                  // With list titles translated, the translation shows first; a tap shows the original, in full.
+                  FeedTitleBuilder(
+                    title: item.title,
+                    video: true,
+                    builder: (context, translated) {
+                      final hasTranslation = translated != item.title;
+                      return GestureDetector(
+                        onTap: () => setState(() {
+                          if (hasTranslation) _showsOriginal = !_showsOriginal;
+                          _expanded = !_expanded;
+                        }),
+                        child: Text(
+                          hasTranslation && !_showsOriginal ? translated : item.title,
+                          key: const Key('video.title'),
+                          maxLines: _expanded ? null : 2,
+                          overflow: _expanded ? null : TextOverflow.ellipsis,
+                          style: TegnalType.style(20, weight: FontWeight.w700),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 6),
                   Text(_meta(detail), style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),

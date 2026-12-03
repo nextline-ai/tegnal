@@ -8,6 +8,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../../app/localization.dart';
 import '../../core/booru/booru_account.dart';
+import '../../core/content/manga_urls.dart' show ContentPreferences;
+import '../../core/video/video_playback.dart' show VideoPlayback, VideoPreferences;
+import '../video/video_library_view.dart' show VideoSettingsView;
 import '../../core/booru/booru_browser.dart';
 import '../../core/booru/booru_models.dart';
 import '../../core/content/content_environment.dart';
@@ -43,6 +46,8 @@ import '../chat/chat_area_views.dart';
 import '../chat/chat_views.dart';
 import 'booru_feed_view.dart';
 import '../design/alert_dialog.dart';
+import '../../core/support/mode_settings.dart' show AppTheme, ModeSettingsReset;
+import '../content/feed_title_translation.dart';
 import '../content/image_translation.dart';
 import '../../core/content/recent_works.dart';
 import '../settings/recent_works_page.dart';
@@ -98,7 +103,8 @@ class BooruMoreView extends StatefulWidget {
   final ScrollController? scrollController;
   final BooruSettingsDependencies dependencies;
 
-  /// Video mode's Settings: image mode's pages, with its own Video Playback page on top and its own grid density.
+  /// Video mode's Settings: its own rows on top, its own pages, search list, appearance, translation
+  /// language and reset. None of image mode's pages are there, and nothing there changes image mode.
   final List<Widget> Function(BuildContext context)? video;
 
   /// A page of Settings; null for its top level.
@@ -113,6 +119,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
 
   BooruSettingsDependencies get _deps => widget.dependencies;
   BooruContext get _booru => _deps.booru;
+  bool get _video => widget.video != null;
 
   @override
   void initState() {
@@ -182,14 +189,25 @@ class _BooruMoreViewState extends State<BooruMoreView> {
       ),
     );
     if (reset != true) return;
-    _deps.resetSettings?.call();
+    if (_video) {
+      ModeSettingsReset.resetVideo(browser: _booru.preferences, video: ContentPreferences.defaults);
+      VideoPlayback.shared.isMuted = VideoPreferences.muted;
+      GridColumnsButton.changes.value++;
+      FeedTitleTranslation.changed();
+    } else {
+      _deps.resetSettings?.call();
+    }
     _booru.state.appearanceChanged();
     if (mounted) setState(() {});
   }
 
   /// Opens a page of Settings; Taste Analysis, Add-ons and Privacy & Security are screens of their own.
   void _open(SettingsCategory category) {
+    // Video mode opens only its own pages.
+    if (!SettingsCategory.shown(video: _video).contains(category)) return;
     switch (category) {
+      case SettingsCategory.playback:
+        _push((_) => const VideoSettingsView());
       case SettingsCategory.taste:
         _deps.openTasteSettings?.call(context);
       case SettingsCategory.importData:
@@ -234,8 +252,9 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                     listenable: AddonRuntime.shared,
                     builder: (context, _) => SettingsHome(
                       booru: true,
+                      video: _video,
                       open: _open,
-                      addonsCount: AddonRuntime.shared.effects.enabledCount(AddonMode.images),
+                      addonsCount: _video ? null : AddonRuntime.shared.effects.enabledCount(AddonMode.images),
                       leading: [if (_deps.invitation != null) _deps.invitation!(context)],
                       bottom: const [MemberBadgeSection(), DeveloperSection()],
                       // The servers and the places they lead come first, as an account does in the system Settings app.
@@ -284,7 +303,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
       );
     }
     // Video mode keeps its own density: its cards are wide, where the others' are tall.
-    final grid = widget.video != null ? 'video.' : 'booru.';
+    final grid = _video ? 'video.' : 'booru.';
     if (category == SettingsCategory.viewer) return ReaderSettingsView(preferences: viewer, booru: true, page: true);
     const automatic = 0;
     final columnOptions = [(automatic, L10n.text('Automatic')), for (var count = 1; count <= 5; count++) (count, '$count')];
@@ -349,9 +368,9 @@ class _BooruMoreViewState extends State<BooruMoreView> {
           children: [
             SettingsSegmentedRow<String>(
               options: [('dark', L10n.text('Dark Mode')), ('light', L10n.text('Light Mode')), ('system', L10n.text('System Default'))],
-              selected: preferences.string('booru.app_theme') ?? 'dark',
+              selected: _video ? AppTheme.storedVideoValue(preferences) : preferences.string('booru.app_theme') ?? 'dark',
               onSelected: (value) {
-                _setBrowser('booru.app_theme', value);
+                _setBrowser(_video ? AppTheme.videoKey : 'booru.app_theme', value);
                 _booru.state.appearanceChanged();
               },
             ),
@@ -375,7 +394,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               value: preferences.boolean('${grid}grid.noPadding') ?? false,
               onChanged: (value) => _setBrowser('${grid}grid.noPadding', value),
             ),
-            if (widget.video == null)
+            if (!_video)
               SettingsToggleRow(
                 title: L10n.text('Fit Entire Thumbnails'),
                 help: L10n.text('Shows the whole image inside each thumbnail. When off, thumbnails fill the card and may crop the edges.'),
@@ -399,10 +418,29 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               SettingsLinkRow(
                 title: L10n.text('Translation Language'),
                 icon: CupertinoIcons.text_bubble,
-                onTap: () => _push((_) => TranslationLanguagePage(preferences: _booru.booruDefaults)),
+                onTap: () => _push(
+                  (_) => _video
+                      ? TranslationLanguagePage(preferences: FeedTitleTranslation.store(video: true), languageKey: FeedTitleTranslation.videoLanguageKey)
+                      : TranslationLanguagePage(preferences: _booru.booruDefaults),
+                ),
               ),
           ],
         ),
+        // Video titles can show translated; image mode's posts have none.
+        if (_video && AppPlatform.hasImageTranslation) ...[
+          settingsSectionGap,
+          section(
+            footer: L10n.text('feed.titleTranslation.footer.video'),
+            children: [
+              SettingsToggleRow(
+                title: L10n.text('Translate Titles in Lists'),
+                icon: CupertinoIcons.text_bubble,
+                value: FeedTitleTranslation.isOn(video: true),
+                onChanged: (value) => setState(() => FeedTitleTranslation.setOn(value, video: true)),
+              ),
+            ],
+          ),
+        ],
       ],
       SettingsCategory.library => [
         section(
@@ -479,7 +517,8 @@ class _BooruMoreViewState extends State<BooruMoreView> {
       SettingsCategory.addons ||
       SettingsCategory.privacy ||
       SettingsCategory.network ||
-      SettingsCategory.importData => const [],
+      SettingsCategory.importData ||
+      SettingsCategory.playback => const [],
     };
     return SettingsPage(
       title: category.title,

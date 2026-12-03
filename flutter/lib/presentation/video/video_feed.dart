@@ -15,6 +15,7 @@ import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
 import '../../core/video/video_sources.dart';
 import '../../core/video/video_store.dart';
+import '../content/feed_title_translation.dart';
 import '../content/reading_queue_views.dart' show WorkHold, WorkCarry;
 import '../design/context_menu.dart';
 import '../design/glass.dart';
@@ -346,6 +347,11 @@ class VideoPicture extends StatelessWidget {
 class VideoCard extends StatelessWidget {
   const VideoCard({super.key, required this.item, required this.style, this.showsUploader = true, this.caption, this.previews = true, this.showsSaved = true});
   final VideoItem item;
+
+  @override
+  Widget build(BuildContext context) =>
+      FeedTitleBuilder(title: item.title, video: true, builder: (context, title) => _card(context, title));
+
   final ArtworkCellStyle style;
   final bool showsUploader;
 
@@ -354,13 +360,12 @@ class VideoCard extends StatelessWidget {
   final bool previews;
   final bool showsSaved;
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _card(BuildContext context, String title) {
     final scaler = MediaQuery.textScalerOf(context);
     final line = caption ?? VideoText.byline(item, showsUploader: showsUploader);
     return Semantics(
       button: true,
-      label: item.title,
+      label: title,
       value: [if (item.duration > 0) VideoFormat.duration(item.duration), line].where((part) => part.isNotEmpty).join(', '),
       excludeSemantics: true,
       child: Column(
@@ -376,7 +381,7 @@ class VideoCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  item.title,
+                  title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TegnalType.style(
