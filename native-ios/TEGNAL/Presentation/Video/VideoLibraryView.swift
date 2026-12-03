@@ -632,6 +632,7 @@ struct VideoSiteSettingsView: View {
     @State private var signedIn = false
     @State private var importing = false
     @State private var importMessage: String?
+    @State private var downloadsHLS = false
     private var store: VideoStore { .shared }
     /// The account is the chosen website's; opening another website's settings shows it signed out until it is chosen.
     private var isChosen: Bool { store.selectedSite?.id == site.id }
@@ -646,6 +647,11 @@ struct VideoSiteSettingsView: View {
                             .accessibilityIdentifier("video.siteName")
                     }
                 }
+                Section {
+                    Toggle(L10n.text("video.download.hls"), isOn: $downloadsHLS)
+                        .onChange(of: downloadsHLS) { _, value in VideoPreferences.setDownloadsHLS(value, site: site.id) }
+                        .accessibilityIdentifier("video.download.hls")
+                } footer: { Text(L10n.text("video.download.hls.footer")) }
                 Section {
                     if signedIn {
                         LabeledContent(L10n.text("video.account"), value: VideoAccount.name ?? L10n.text("video.account.signedIn"))
@@ -679,10 +685,13 @@ struct VideoSiteSettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Save")) { store.rename(site, to: name); dismiss() } }
             }
             .appSheet(isPresented: $signingIn) { VideoSignInView { } }
-            .onAppear { name = site.name; signedIn = isChosen && VideoAccount.isSignedIn }
+            .onAppear {
+                name = site.name; signedIn = isChosen && VideoAccount.isSignedIn
+                downloadsHLS = VideoPreferences.downloadsHLS(site: site.id, engine: site.engine)
+            }
             .onReceive(NotificationCenter.default.publisher(for: VideoAccount.didChange)) { _ in
                 signedIn = isChosen && VideoAccount.isSignedIn
-                Task { await TubeClient.shared.accountChanged() }
+                Task { await VideoSources.client(for: site).accountChanged() }
             }
         }
         .accessibilityIdentifier("video.siteSettings")

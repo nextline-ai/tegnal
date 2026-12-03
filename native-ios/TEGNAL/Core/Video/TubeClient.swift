@@ -3,23 +3,22 @@ import Foundation
 /// Reads a tube website's public pages. The website has no list interface of its own for apps, so lists and
 /// videos are read from the same pages a browser gets; `TubeParser` turns them into models.
 /// Nothing is sent but page requests: no account, no votes, no viewing reports.
-actor TubeClient: VideoProviding {
+actor TubeClient: VideoSiteClient {
     static let shared = TubeClient()
 
-    typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    typealias Transport = VideoTransport.Send
 
     /// The desktop pages carry the most for each video, so that is the layout asked for.
-    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15"
+    static let userAgent = VideoTransport.userAgent
     nonisolated var playbackHeaders: [String: String] { TubeParser.playbackHeaders }
+    nonisolated var engine: VideoEngine { .tube }
 
-    private let transport: Transport
-    /// The signed-in account's cookies, read for every request so signing in or out takes effect at once.
-    private let account: @Sendable () -> [String: String]
+    /// The polite transport (identity, pace, retries, pauses, bot checks); the visit's cookies live there.
+    private let transport: VideoTransport
     /// How long to wait before asking again after the website's browser check; tests wait no time.
     private let challengeDelay: Duration
-    /// Kept by hand: the session is shared by nothing else, and the website's search needs the
-    /// same visit's cookies as the page that carried its token.
-    private var cookies: [String: String] = [
+    /// Answers the website's consent and age questions, on every visit.
+    static let visitCookies: [String: String] = [
         "platform": "pc", "accessAgeDisclaimerPH": "1", "accessAgeDisclaimerUK": "1", "accessPH": "1", "age_verified": "1",
         "cookiesBannerSeen": "1", "hasVisited": "1", "lang": "en"
     ]
@@ -31,20 +30,15 @@ actor TubeClient: VideoProviding {
     /// Stream addresses last two hours from an hour before the page was made; a page is reused for less.
     private static let detailLife: TimeInterval = 20 * 60
 
-    init(transport: Transport? = nil, challengeDelay: Duration = .milliseconds(1500), account: @escaping @Sendable () -> [String: String] = { VideoAccount.cookies }) {
-        self.account = account
-        if let transport { self.transport = transport }
-        else {
-            let config = URLSessionConfiguration.ephemeral
-            config.httpCookieStorage = nil
-            config.httpShouldSetCookies = false
-            config.timeoutIntervalForRequest = 25
-            config.httpMaximumConnectionsPerHost = 4
-            let sessions = RoutedSessions(configuration: config, delegate: nil)
-            self.transport = { try await sessions.data(for: $0) }
-        }
+    init(transport: Transport? = nil, challengeDelay: Duration = .milliseconds(1500), account: @escaping @Sendable () -> [String: String] = { VideoAccount.cookies(forDomain: TubeParser.domain) }) {
+        self.transport = VideoTransport(base: { TubeParser.base }, send: transport, cookies: Self.visitCookies, account: account)
         self.challengeDelay = challengeDelay
     }
+
+    nonisolated func shareURL(key: String) -> URL { TubeParser.videoURL(key: key) }
+    nonisolated var signInURL: URL { TubeParser.base.appendingPathComponent("login") }
+    nonisolated func isOwn(host: String?) -> Bool { TubeParser.isOwn(host: host) }
+    nonisolated func accountName(link: String) -> String? { TubeParser.accountName(link: link) }
 
     // MARK: Lists
 
@@ -81,9 +75,9 @@ actor TubeClient: VideoProviding {
     }
 
     /// Signing in or out changes what every page says: nothing read before is kept.
-    func accountChanged() {
+    func accountChanged() async {
         details = [:]; categoryList = nil; searchToken = nil
-        cookies = cookies.filter { ["platform", "accessAgeDisclaimerPH", "accessAgeDisclaimerUK", "accessPH", "age_verified", "cookiesBannerSeen", "hasVisited", "lang"].contains($0.key) }
+        await transport.reset()
     }
 
     /// Forgets a page whose stream addresses stopped working, so the next ask reads a fresh one.
@@ -129,6 +123,15 @@ actor TubeClient: VideoProviding {
         return name
     }
 
+    /// The website keeps one list of favorites per account.
+    func favoriteLists() async throws -> [VideoFavoriteList] {
+        let name = try await accountName()
+        return [VideoFavoriteList(id: "favorites", name: "", path: TubeParser.favoritesURL(account: name, page: 1).path, isDefault: true)]
+    }
+
+    func favorites(_ list: VideoFavoriteList, page: Int) async throws -> VideoPage { try await accountFavorites(page: page) }
+    func subscriptions() async throws -> [VideoPerson] { try await accountSubscriptions() }
+
     /// One page of the videos the account marked as favorites on the website.
     func accountFavorites(page: Int) async throws -> VideoPage {
         let name = try await accountName()
@@ -147,10 +150,10 @@ actor TubeClient: VideoProviding {
     /// A page of the website, past its browser check when it asks for one.
     private func html(_ url: URL) async throws -> String {
         for _ in 0..<4 {
-            let html = String(decoding: try await data(url, accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"), as: UTF8.self)
+            let html = try await transport.text(url)
             if let cookie = TubeParser.challengeCookie(html) {
                 // The website sends a small sum for a browser to work out; its answer is a cookie.
-                cookies[cookie.name] = cookie.value
+                await transport.setCookie(cookie.name, cookie.value)
                 try await Task.sleep(for: challengeDelay)
                 continue
             }
@@ -164,32 +167,6 @@ actor TubeClient: VideoProviding {
     }
 
     private func data(_ url: URL, accept: String) async throws -> Data {
-        var request = URLRequest(url: url)
-        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue(accept, forHTTPHeaderField: "Accept")
-        request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
-        request.setValue(playbackHeaders["Referer"], forHTTPHeaderField: "Referer")
-        // The account's cookies go with the visit's own; the website's newer answers to the same names win.
-        let sent = account().merging(cookies) { _, visit in visit }
-        request.setValue(sent.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
-        request.httpShouldHandleCookies = false
-        let (data, response) = try await transport(request)
-        guard let http = response as? HTTPURLResponse else { throw VideoError.unreadable }
-        store(http, for: url)
-        switch http.statusCode {
-        case 200..<300: return data
-        case 404: throw VideoError.removed
-        case 403, 410, 429: throw VideoError.blocked
-        default: throw VideoError.http(http.statusCode)
-        }
-    }
-
-    private func store(_ response: HTTPURLResponse, for url: URL) {
-        guard let fields = response.allHeaderFields as? [String: String] else { return }
-        for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) {
-            // The website clears its age cookie on every page; the app keeps answering it.
-            if cookie.value == "deleted" || cookie.value.isEmpty { continue }
-            cookies[cookie.name] = cookie.value
-        }
+        try await transport.data(url, kind: .xhr(requestedWith: false)).0
     }
 }
