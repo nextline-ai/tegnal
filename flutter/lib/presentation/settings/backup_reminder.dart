@@ -6,13 +6,16 @@ import '../../core/storage/app_database.dart';
 import '../../core/storage/library_backup_actions.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
+import '../../core/sync/library_drive_sync.dart';
 import '../design/alert_dialog.dart';
 import '../home/home_stage.dart';
+import 'drive_invitation.dart';
 import 'drive_suggestion.dart';
 import 'settings_rows.dart';
 
 /// `BackupReminder`: every seven days the app is opened, a library with something in it
-/// suggests saving a backup file. Only Settings turns the reminder off; the reminder itself
+/// suggests saving a backup file. While Google Drive is not connected, it shows the Google Drive
+/// page onboarding shows instead, since Drive keeps the library and its backups without a file. Only Settings turns the reminder off; the reminder itself
 /// offers no "don't show again".
 abstract final class BackupReminder {
   static const enabledKey = 'backup.reminder.enabled';
@@ -55,10 +58,23 @@ abstract final class BackupReminder {
 
 /// Shows the weekly reminder over the app when it comes to the front.
 class BackupReminderGate extends StatefulWidget {
-  const BackupReminderGate({super.key, required this.database, required this.images, required this.child, this.isTesting = false});
+  const BackupReminderGate({
+    super.key,
+    required this.database,
+    required this.images,
+    required this.child,
+    this.sync,
+    this.footprint,
+    this.isTesting = false,
+  });
   final AppDatabase database;
   final BooruStore images;
   final Widget child;
+
+  /// Google Drive, when this build can sync with it. While it is not connected, the reminder
+  /// shows the Google Drive page instead of asking for a file.
+  final LibraryDriveSync? sync;
+  final DriveFootprint Function()? footprint;
 
   /// The test fixture stays quiet unless the reminder is forced.
   final bool isTesting;
@@ -106,6 +122,12 @@ class _BackupReminderGateState extends State<BackupReminderGate> {
     if (!BackupReminder.forced && !BackupReminder.isDue()) return;
     BackupReminder.shown();
     _asking = true;
+    final drive = widget.sync;
+    if (drive != null && drive.isConfigured && !drive.hasConnected) {
+      await DriveInvitationPage.show(context, sync: drive, footprint: widget.footprint?.call());
+      _asking = false;
+      return;
+    }
     final save = await showCupertinoDialog<bool>(
       context: context,
       builder: (context) => TegnalAlertDialog(

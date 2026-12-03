@@ -146,15 +146,6 @@ final class UpdateBackupTests: XCTestCase {
         XCTAssertEqual(BackupRetention.expired(items), [])
     }
 
-    func testRetentionDeletesUnprotectedBackupsUntilTheRestFit() {
-        let items = [item("p1", .patch, day: 1, mb: 30), item("m2", .manual, day: 2, mb: 30), item("s3", .safety, day: 3, mb: 30),
-                     item("m4", .manual, day: 4, mb: 30), item("p5", .patch, day: 5, mb: 30), item("min6", .minor, day: 6, mb: 30)]
-        // 180 MB: only m2 is unprotected (the newest safety and manual backups are kept too), so it goes and the rest stays over.
-        XCTAssertEqual(BackupRetention.expired(items), ["m2"])
-        let more = items + [item("p7", .patch, day: 7, mb: 1)]
-        XCTAssertEqual(BackupRetention.expired(more), ["m2", "p1"], "A third patch is no longer protected; the oldest of all goes last")
-    }
-
     func testOverTheLimitTheSpacingWidensInsteadOfTheOldestGoing() {
         let now = Date(timeIntervalSince1970: 400 * 86_400)
         // Every three days for a year, 1 MB each, with the newest protected.
@@ -186,13 +177,51 @@ final class UpdateBackupTests: XCTestCase {
         XCTAssertTrue(BackupRetention.thinned(items + other, now: now).allSatisfy { $0.hasPrefix("a") }, "Only automatic backups are thinned")
     }
 
-    func testRetentionKeepsProtectedBackupsEvenWhenTheyAloneExceedTheLimit() {
-        let items = [item("p1", .patch, day: 1, mb: 60), item("p2", .patch, day: 2, mb: 60), item("min0", .minor, day: 0, mb: 60),
-                     item("min3", .minor, day: 3, mb: 60), item("m4", .manual, day: 4, mb: 1),
-                     item("other-p", .patch, day: 1, mb: 60, device: "other"), item("other-min", .minor, day: 1, mb: 60, device: "other")]
-        let expired = BackupRetention.expired(items)
-        XCTAssertEqual(expired, ["min0"], "Only the older minor may go; each device keeps its own protected backups")
-        XCTAssertEqual(BackupRetention.protected(items), ["p1", "p2", "min3", "m4", "other-p", "other-min"])
+    func testBackupsKeptLongerAreTheNewestOfEachPurpose() {
+        let now = Date(timeIntervalSince1970: 400 * 86_400)
+        let items = [item("p1", .patch, day: 100, mb: 1), item("p2", .patch, day: 200, mb: 1), item("min3", .minor, day: 150, mb: 1),
+                     item("m1", .manual, day: 50, mb: 1), item("m2", .manual, day: 60, mb: 1),
+                     item("s-old", .safety, day: 300, mb: 1), item("a", .periodic, day: 390, mb: 1),
+                     item("other-p", .patch, day: 10, mb: 1, device: "other"), item("other-s", .safety, day: 380, mb: 1, device: "other")]
+        XCTAssertEqual(BackupRetention.longKept(items, now: now), ["p2", "m2", "a", "other-p", "other-s"],
+                       "Per device: the newest backup, the newest before an update, the newest by hand, and the newest before a restore for a month")
+        let chosen = BackupRetention.longKept(items, choices: ["p1": .long, "a": .always], now: now)
+        XCTAssertTrue(chosen.contains("p1"), "A backup chosen to keep longer is kept longer")
+        XCTAssertFalse(chosen.contains("a"), "An always-kept backup is not counted among them")
+        XCTAssertEqual(BackupRetention.keep(items, choices: ["a": .always], now: now)["a"], .always)
+        XCTAssertEqual(BackupRetention.keep(items, now: now)["p1"], .ordinary, "Older update backups are ordinary now")
+    }
+
+    func testAlwaysKeptBackupsAreOutsideTheLimitAndNeverGo() {
+        let items = [item("big", .manual, day: 1, mb: 300), item("b", .periodic, day: 2, mb: 30), item("c", .periodic, day: 3, mb: 30)]
+        XCTAssertEqual(BackupRetention.expired(items, choices: ["big": .always]), [], "Only 60 MB count")
+        XCTAssertEqual(BackupRetention.expired(items + [item("d", .patch, day: 4, mb: 50)], choices: ["big": .always]).count, 1,
+                       "Over the limit an ordinary backup goes, never the always-kept one")
+        XCTAssertFalse(BackupRetention.thinned(items, now: Date(timeIntervalSince1970: 900 * 86_400), choices: ["big": .always]).contains("big"))
+    }
+
+    func testBackupsKeptLongerGoOnlyAfterEveryOrdinaryOneOldestFirst() {
+        let now = Date(timeIntervalSince1970: 400 * 86_400)
+        let items = [item("u1", .patch, day: 100, mb: 40), item("u2", .patch, day: 200, mb: 40), item("u3", .minor, day: 300, mb: 40),
+                     item("m", .manual, day: 150, mb: 10), item("o1", .periodic, day: 250, mb: 10), item("o2", .periodic, day: 260, mb: 10),
+                     item("latest", .periodic, day: 390, mb: 10)]
+        let fit = Set(BackupRetention.expired(items, now: now))
+        XCTAssertTrue(fit.isSubset(of: ["u1", "u2", "o1", "o2"]), "Under 100 MB again with ordinary backups only: \(fit)")
+        XCTAssertEqual(BackupRetention.expired(items, limit: 50 * 1024 * 1024, now: now).suffix(1), ["m"],
+                       "Then the oldest kept longer goes")
+        XCTAssertEqual(Set(BackupRetention.expired(items, limit: 1, now: now)), ["u1", "u2", "o1", "o2", "m", "u3"],
+                       "The newest backup of the device never goes")
+    }
+
+    func testKeepChoicesMergeByTheNewestOfAnyDevice() {
+        let a = BackupKeepList(device: "a", updatedAt: Date(timeIntervalSince1970: 10),
+                               marks: ["x": .init(keep: .always, at: Date(timeIntervalSince1970: 5)), "y": .init(keep: .long, at: Date(timeIntervalSince1970: 9))])
+        let b = BackupKeepList(device: "b", updatedAt: Date(timeIntervalSince1970: 20),
+                               marks: ["x": .init(keep: .automatic, at: Date(timeIntervalSince1970: 7))])
+        XCTAssertEqual(BackupKeepList.merged([a, b]), ["y": .long], "The later automatic choice on b undoes a's always")
+        XCTAssertEqual(BackupKeepList.decode(try XCTUnwrap(try? a.encoded())), a)
+        XCTAssertEqual(BackupKeepList.device(fileName: BackupKeepList.fileName(device: "a1b2")), "a1b2")
+        XCTAssertNil(BackupName(fileName: BackupKeepList.fileName(device: "a1b2")), "A keep list is never taken for a backup")
     }
 
     func testRetentionCountsABackupInTwoVaultsOnce() {
@@ -686,16 +715,6 @@ final class UpdateBackupTests: XCTestCase {
         }
     }
 
-    func testNewestSafetyAndManualBackupsSurviveLaterPasses() {
-        // The protected update backups alone are over the limit.
-        let items = [item("p1", .patch, day: 1, mb: 40), item("p2", .patch, day: 2, mb: 40), item("min3", .minor, day: 3, mb: 40),
-                     item("s0", .safety, day: 0, mb: 10), item("s4", .safety, day: 4, mb: 10),
-                     item("m1", .manual, day: 1, mb: 10), item("m5", .manual, day: 5, mb: 10)]
-        XCTAssertEqual(BackupRetention.expired(items, keeping: ["s4"]), ["m1", "s0"])
-        let later = items.filter { !["s0", "m1"].contains($0.name) }
-        XCTAssertEqual(BackupRetention.expired(later), [], "A pass that did not make them still keeps them")
-    }
-
     // MARK: Library sync after a restore
 
     func testReplacementOnADeviceThatNeverSyncedSendsNoDeletions() throws {
@@ -759,7 +778,7 @@ final class UpdateBackupTests: XCTestCase {
         XCTAssertEqual(item.deviceName, "Test iPhone"); XCTAssertTrue(item.isThisDevice)
         XCTAssertEqual(item.places, [.local]); XCTAssertEqual(item.download, .onDevice)
         XCTAssertGreaterThan(item.size, 0); XCTAssertEqual(model.totalSize, item.size)
-        XCTAssertTrue(item.isProtected, "The newest backup made by hand is always kept")
+        XCTAssertEqual(item.keep, .long, "The newest backup is kept longer"); XCTAssertEqual(item.choice, .automatic)
 
         let exported = try await model.export(item)
         XCTAssertEqual(try BackupArchive.open(exported).manifest.fileName, item.id)
@@ -791,7 +810,7 @@ final class UpdateBackupTests: XCTestCase {
 
         await model.afterLaunch()
         XCTAssertEqual(model.items.map(\.kind), [.periodic], "A device with a library and no backup yet is backed up")
-        XCTAssertTrue(model.items[0].isProtected)
+        XCTAssertEqual(model.items[0].keep, .long)
 
         clock.date += 2 * 86_400
         _ = try memo.upsertWork(galleryId: 2, title: "Two")
@@ -814,7 +833,192 @@ final class UpdateBackupTests: XCTestCase {
         try close(memo, booru)
     }
 
+    @MainActor func testEveryBackupStaysOnThisDeviceAndIsCopiedToICloud() async throws {
+        let setup = makeSetup()
+        let (memo, booru) = try openLibrary(setup)
+        _ = try memo.upsertWork(galleryId: 1, title: "One")
+        let cloud = FakeCloudVault(folder: setup.root.appendingPathComponent("FakeCloud", isDirectory: true))
+        let model = AutomaticBackups(setup: setup, databases: { .init(memo: memo.dbWriter, booru: booru.database) }, cloud: cloud)
+
+        try await model.backUpNow()
+        let made = try XCTUnwrap(model.items.first)
+        XCTAssertEqual(made.places, [.local, .iCloud], "A new backup is copied to iCloud and stays on this device")
+        XCTAssertEqual(made.download, .onDevice)
+
+        // A backup only in iCloud, not downloaded yet (another device, or moved there by an older version).
+        var other = try BackupArchive.open(setup.vault.appendingPathComponent(made.id)).manifest
+        other.id = "other"; other.createdAt = other.createdAt.addingTimeInterval(-86_400); other.device = .init(id: "e5f6a7b8", name: "iPad")
+        let otherName = other.fileName
+        try FileManager.default.copyItem(at: setup.vault.appendingPathComponent(made.id), to: cloud.folder.appendingPathComponent(otherName))
+        cloud.notDownloaded.insert(otherName)
+        await model.refresh()
+        XCTAssertEqual(model.items.first { $0.id == otherName }?.download, .inCloud)
+        XCTAssertEqual(cloud.downloadsStarted, [otherName], "Its download is started, not waited for")
+
+        cloud.notDownloaded.remove(otherName)
+        await model.refresh()
+        let pulled = try XCTUnwrap(model.items.first { $0.id == otherName })
+        XCTAssertEqual(pulled.places, [.local, .iCloud], "Once downloaded it is copied to this device")
+        XCTAssertEqual(pulled.download, .onDevice)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: setup.vault.appendingPathComponent(otherName).path))
+        XCTAssertTrue(cloud.released.contains(otherName), "The iCloud copy does not take room twice")
+
+        // Deleted from iCloud on another device: this device's copy is not sent back.
+        try FileManager.default.removeItem(at: cloud.folder.appendingPathComponent(otherName))
+        let uploads = cloud.adds
+        await model.refresh()
+        XCTAssertEqual(cloud.adds, uploads)
+        XCTAssertEqual(model.items.first { $0.id == otherName }?.places, [.local])
+
+        // Always keep: outside the limit, and another device sharing iCloud sees the choice.
+        try await model.setKeep(try XCTUnwrap(model.items.first { $0.id == made.id }), .always)
+        let pinned = try XCTUnwrap(model.items.first { $0.id == made.id })
+        XCTAssertEqual(pinned.keep, .always); XCTAssertEqual(pinned.choice, .always)
+        XCTAssertEqual(model.totalSize, try XCTUnwrap(model.items.first { $0.id == otherName }).size, "An always-kept backup does not count toward the limit")
+        XCTAssertEqual(model.alwaysKeptSize, pinned.size)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cloud.folder.appendingPathComponent(BackupKeepList.fileName(device: "a1b2c3d4")).path))
+        var otherSetup = makeSetup()
+        otherSetup.device = .init(id: "e5f6a7b8", name: "iPad")
+        let otherModel = AutomaticBackups(setup: otherSetup, databases: { .init(memo: memo.dbWriter, booru: booru.database) }, cloud: cloud)
+        await otherModel.refresh()
+        XCTAssertEqual(otherModel.items.first { $0.id == made.id }?.keep, .always, "The other device reads the choice from iCloud")
+        try await otherModel.setKeep(try XCTUnwrap(otherModel.items.first { $0.id == made.id }), .always)
+        try await otherModel.setKeep(try XCTUnwrap(otherModel.items.first { $0.id == made.id }), .automatic)
+        await model.refresh()
+        XCTAssertEqual(model.items.first { $0.id == made.id }?.choice, .automatic, "The newest choice of any device wins")
+
+        // Deleting here removes both copies.
+        try await model.delete(try XCTUnwrap(model.items.first { $0.id == made.id }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.folder.appendingPathComponent(made.id).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: setup.vault.appendingPathComponent(made.id).path))
+        try close(memo, booru)
+    }
+
+    // MARK: Delete All Data
+
+    @MainActor func testStartFreshBacksUpKeepsItLongerAndEmptiesTheLibraryAtTheNextLaunch() async throws {
+        let setup = makeSetup()
+        let standard = setup.markerDefaults
+        standard.set("dark", forKey: "app_theme")
+        standard.set(1, forKey: "privacy.incognito")
+        try write(Data("downloads".utf8), setup.files["files/downloads.json"]!.deletingLastPathComponent(), "downloads.json")
+        let cloud = FakeCloudVault(folder: setup.root.appendingPathComponent("FakeCloud", isDirectory: true))
+        do {
+            let (memo, booru) = try openLibrary(setup)
+            _ = try memo.upsertWork(galleryId: 1, title: "One")
+            _ = try memo.createFolder(name: "Mine")
+            let model = AutomaticBackups(setup: setup, databases: { .init(memo: memo.dbWriter, booru: booru.database) }, cloud: cloud)
+            try await model.startFresh()
+            XCTAssertEqual(model.pendingRestore?.isFreshStart, true, "Nothing changes until the next launch")
+            let saved = try XCTUnwrap(model.items.first)
+            XCTAssertEqual(saved.kind, .manual)
+            XCTAssertEqual(saved.choice, .long, "The data as it was is kept longer")
+            XCTAssertTrue(saved.places.contains(.iCloud))
+            XCTAssertNotNil(try memo.getWork(galleryId: 1))
+            try close(memo, booru)
+        }
+        XCTAssertEqual(UpdateBackup.runAtLaunch(setup).restored, true)
+        XCTAssertTrue(UpdateBackup.lastRestore(setup)?.isFreshStart == true && UpdateBackup.lastRestore(setup)?.succeeded == true)
+        let (memo, booru) = try openLibrary(setup)
+        XCTAssertNil(try memo.getWork(galleryId: 1), "The library is empty")
+        XCTAssertFalse(try memo.listFolders().contains { $0.name == "Mine" })
+        try close(memo, booru)
+        XCTAssertNil(standard.object(forKey: "app_theme"), "Settings start over")
+        XCTAssertEqual(standard.integer(forKey: "privacy.incognito"), 1, "Kept keys stay")
+        XCTAssertNotNil(standard.object(forKey: UpdateBackup.libraryReplacedKey), "Sync sends the empty library as the newest state")
+        XCTAssertTrue(standard.bool(forKey: UpdateBackup.cloudTasteResetKey))
+        XCTAssertEqual(try Data(contentsOf: setup.files["files/downloads.json"]!), Data("downloads".utf8), "Download records are not part of it")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: setup.vault.path).filter { $0.hasSuffix(BackupName.fileExtension) }.count, 1,
+                       "The backup stays")
+
+        let (memo2, booru2) = try openLibrary(setup)
+        let model = AutomaticBackups(setup: setup, databases: { .init(memo: memo2.dbWriter, booru: booru2.database) }, cloud: cloud)
+        await model.afterLaunch()
+        XCTAssertEqual(cloud.erased, ["TasteSync"], "The taste history in iCloud goes once iCloud is reached")
+        XCTAssertFalse(standard.bool(forKey: UpdateBackup.cloudTasteResetKey))
+        XCTAssertEqual(model.items.first { $0.kind == .manual }?.keep, .long)
+        try close(memo2, booru2)
+    }
+
+    @MainActor func testEraseICloudRemovesEverythingThereAndStopsSendingMore() async throws {
+        let setup = makeSetup()
+        let (memo, booru) = try openLibrary(setup)
+        _ = try memo.upsertWork(galleryId: 1, title: "One")
+        let cloud = FakeCloudVault(folder: setup.root.appendingPathComponent("FakeCloud", isDirectory: true))
+        let model = AutomaticBackups(setup: setup, databases: { .init(memo: memo.dbWriter, booru: booru.database) }, cloud: cloud)
+        try await model.backUpNow()
+        try await model.setKeep(try XCTUnwrap(model.items.first), .always)
+        try await model.eraseICloud()
+        XCTAssertEqual(cloud.erased, [nil])
+        XCTAssertFalse(model.keepInICloud)
+        XCTAssertEqual(model.items.first?.places, [.local], "The backup on this device stays")
+        try await model.backUpNow()
+        let afterErase = try await cloud.list()
+        XCTAssertTrue(afterErase.isEmpty, "Nothing new goes to iCloud")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cloud.folder.appendingPathComponent(BackupKeepList.fileName(device: "a1b2c3d4")).path))
+        try close(memo, booru)
+    }
+
     // MARK: Helpers
+
+    /// An iCloud folder on disk whose files can be marked as not downloaded yet.
+    @MainActor private final class FakeCloudVault: BackupVault {
+        let place = BackupPlace.iCloud
+        let folder: URL
+        var notDownloaded = Set<String>()
+        var downloadsStarted: [String] = []
+        var released = Set<String>()
+        var adds = 0
+        init(folder: URL) { self.folder = folder; try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        func available() async -> Bool { true }
+        func list() async throws -> [BackupVaultFile] {
+            try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { BackupName(fileName: $0) != nil }.map { name in
+                let size = (try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? NSNumber)?.int64Value ?? 0
+                return BackupVaultFile(name: name, size: size, place: .iCloud, downloaded: !notDownloaded.contains(name) && !released.contains(name))
+            }
+        }
+        func add(_ file: URL, name: String) async throws {
+            adds += 1
+            let destination = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
+            try FileManager.default.moveItem(at: file, to: destination)
+        }
+        func fetch(_ name: String, into target: URL) async throws -> URL {
+            guard !notDownloaded.contains(name) else { throw BackupError.notDownloaded }
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            let copy = target.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: folder.appendingPathComponent(name), to: copy)
+            return copy
+        }
+        func copyIfOnDevice(_ name: String, into target: URL) async throws -> URL? {
+            if notDownloaded.contains(name) { downloadsStarted.append(name); return nil }
+            return try await fetch(name, into: target)
+        }
+        func releaseFromDevice(_ name: String) async { released.insert(name) }
+        func delete(_ name: String) async throws {
+            let file = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        }
+        func manifest(_ name: String) async -> BackupManifest? { nil }
+        var keepListsIncomplete = false
+        var erased: [String?] = []
+        func eraseAppData(folder: String?) async throws {
+            erased.append(folder)
+            guard folder == nil else { return }
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: self.folder.path)) ?? [] {
+                try FileManager.default.removeItem(at: self.folder.appendingPathComponent(name))
+            }
+        }
+        func keepLists() async -> (lists: [BackupKeepList], complete: Bool) {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            let lists = names.filter { BackupKeepList.device(fileName: $0) != nil }
+                .compactMap { (try? Data(contentsOf: folder.appendingPathComponent($0))).flatMap(BackupKeepList.decode) }
+            return (lists, !keepListsIncomplete)
+        }
+        func writeKeepList(_ list: BackupKeepList) async throws {
+            try list.encoded().write(to: folder.appendingPathComponent(BackupKeepList.fileName(device: list.device)))
+        }
+    }
 
     private final class TestClock: @unchecked Sendable {
         var date: Date

@@ -86,6 +86,8 @@ struct BackupRestoreReport: Codable, Equatable, Sendable {
     var backup: String
     var succeeded: Bool
     var message: String?
+    /// A fresh start rather than a backup put back.
+    var isFreshStart: Bool { backup == UpdateBackup.freshStartName }
 }
 
 /// A restore that waits for the next launch.
@@ -98,6 +100,8 @@ struct PendingBackupRestore: Codable, Equatable, Sendable {
     var stagedAt: Date
     /// Launches that started applying it; one cut off twice (by the watchdog, say) is given up.
     var attempts: Int?
+    /// A fresh start (empty libraries and settings) rather than a backup put back.
+    var isFreshStart: Bool { name == UpdateBackup.freshStartName }
 }
 
 /// The steps of applying a restore, in order.
@@ -119,6 +123,14 @@ enum UpdateBackup {
     static let restoreReportKey = "backup.lastRestore"
     static let keepInICloudKey = "backup.keepInICloud"
     static let periodicKey = "backup.periodicEnabled"
+    /// Backups this device has seen in iCloud or sent there, so one deleted from iCloud on another
+    /// device is not sent back from this device's copy.
+    static let inCloudKey = "backup.inCloud"
+    /// The name a staged fresh start goes by in place of a backup's file name.
+    static let freshStartName = "fresh-start"
+    /// Set when a fresh start was applied with library sync on: the taste history in iCloud is removed
+    /// once iCloud can be reached, so the other devices' history does not come back.
+    static let cloudTasteResetKey = "backup.cloudTasteReset"
     /// Set by a restore; the library sync sends the restored library as the newest state.
     static let libraryReplacedKey = "backup.libraryReplacedAt"
     private static let pendingMarker = "pending.json"
@@ -371,13 +383,41 @@ enum UpdateBackup {
         } catch { throw BackupError.databaseUnreadable }
     }
 
+    /// Stages empty libraries and settings, applied at the next launch like a restore: the databases a new
+    /// install starts with, and preference domains holding only the kept keys. Files the restore writes only
+    /// when missing (download records and the like) stay as they are, and so does everything outside a backup.
+    static func stageFreshStart(_ setup: BackupSetup) throws {
+        let files = FileManager.default
+        let folder = setup.restore.appendingPathComponent("incoming-" + UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder.appendingPathComponent("db"), withIntermediateDirectories: true)
+        try files.createDirectory(at: folder.appendingPathComponent("prefs"), withIntermediateDirectories: true)
+        do {
+            let memo = try AppDatabase.open(at: folder.appendingPathComponent("db/memo.sqlite").path)
+            try memo.dbWriter.close()
+            let booru = try BooruStore(path: folder.appendingPathComponent("db/booru.sqlite").path)
+            try booru.database.close()
+            try checkDatabases(in: folder.appendingPathComponent("db"))
+            for entry in setup.preferences.keys {
+                try PropertyListSerialization.data(fromPropertyList: [String: Any](), format: .binary, options: 0)
+                    .write(to: folder.appendingPathComponent(entry), options: .atomic)
+            }
+        } catch {
+            try? files.removeItem(at: folder)
+            throw error
+        }
+        let manifest = BackupManifest(id: freshStartName, kind: .manual, platform: setup.platform, createdAt: setup.now(),
+                                      dataVersion: setup.appVersion, dataBuild: setup.appBuild, appVersion: setup.appVersion,
+                                      appBuild: setup.appBuild, device: setup.device, counts: .init(works: 0, images: 0))
+        try stageRestore(folder, manifest: manifest, setup: setup, name: freshStartName)
+    }
+
     /// Moves a prepared folder into place and writes the marker the next launch looks for.
-    static func stageRestore(_ folder: URL, manifest: BackupManifest, setup: BackupSetup) throws {
+    static func stageRestore(_ folder: URL, manifest: BackupManifest, setup: BackupSetup, name: String? = nil) throws {
         let files = FileManager.default
         settleCommitted(setup)
         try cancelPendingRestore(setup)
         try files.moveItem(at: folder, to: setup.restore.appendingPathComponent("pending", isDirectory: true))
-        let pending = PendingBackupRestore(name: manifest.fileName, id: manifest.id, kind: manifest.kind, createdAt: manifest.createdAt,
+        let pending = PendingBackupRestore(name: name ?? manifest.fileName, id: manifest.id, kind: manifest.kind, createdAt: manifest.createdAt,
                                            dataVersion: manifest.dataVersion, stagedAt: setup.now())
         try BackupManifest.encoder.encode(pending).write(to: setup.restore.appendingPathComponent(pendingMarker), options: .atomic)
     }
@@ -462,6 +502,7 @@ enum UpdateBackup {
             // Library sync off now would make this a stale stamp later; its ordinary capture handles the restore then.
             if setup.markerDefaults.object(forKey: LibraryCloudSync.enabledKey) as? Bool ?? true {
                 setup.markerDefaults.set(setup.now().timeIntervalSince1970, forKey: libraryReplacedKey)
+                if pending.isFreshStart { setup.markerDefaults.set(true, forKey: cloudTasteResetKey) }
             }
             try setup.restoreFault?(.commit)
             // The commit: from here the restore counts as done, and the old files may go.

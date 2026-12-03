@@ -1069,6 +1069,48 @@ final class NativeContentUITests: XCTestCase {
     }
 
     /// The Automatic Backups screen lists the backups, Back Up Now adds one, and Restore asks plainly first.
+    func testDeleteAllDataAsksForEveryCheckBeforeTheHoldButton() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--native-content-ui-test", "--native-content-tab-test", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "--automatic-backups-test"]
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        app.settingsRow("settings.libraryManagement").tap()
+        let entry = element(app, "settings.deleteAllData")
+        for _ in 0..<6 where !entry.isHittable { app.swipeUp() }
+        entry.tap()
+        let next = element(app, "deleteAll.continue")
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertFalse(next.isEnabled, "Nothing is chosen yet")
+        XCTAssertTrue(element(app, "deleteAll.startFresh").exists)
+        element(app, "deleteAll.eraseICloud").tap()
+        capture(app, "Delete all data choice")
+        XCTAssertTrue(next.isEnabled)
+        // The link sits under the bottom bar until the page scrolls; XCUITest counts it hittable there.
+        element(app, "deleteAll").swipeUp()
+        Thread.sleep(forTimeInterval: 1)
+        next.tap()
+        let checks = app.descendants(matching: .any).matching(identifier: "deleteAll.ack")
+        XCTAssertTrue(checks.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "deleteAll.hold").exists, "The hold button waits for every check")
+        // The checks sit under the bottom bar until the page scrolls to its end; XCUITest counts them hittable there.
+        element(app, "deleteAll").swipeUp()
+        element(app, "deleteAll").swipeUp()
+        // A tap while the page still coasts only stops it.
+        Thread.sleep(forTimeInterval: 1)
+        for index in 0..<checks.count {
+            let check = checks.element(boundBy: index)
+            check.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: check)
+            waitForExpectations(timeout: 3)
+        }
+        let hold = element(app, "deleteAll.hold")
+        for _ in 0..<4 where !hold.exists || !hold.isHittable { app.swipeUp() }
+        XCTAssertTrue(hold.waitForExistence(timeout: 3), "Every item checked shows the hold button")
+        capture(app, "Delete all data confirm")
+        element(app, "deleteAll.keep").tap()
+        XCTAssertFalse(element(app, "deleteAll").waitForExistence(timeout: 2), "Keep My Data closes the page and deletes nothing")
+    }
+
     func testAutomaticBackupsListBackUpNowAndTheRestoreQuestion() {
         let app = XCUIApplication()
         app.launchArguments = ["--native-content-ui-test", "--native-content-tab-test", "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "--automatic-backups-test"]
@@ -1086,7 +1128,8 @@ final class NativeContentUITests: XCTestCase {
         let labels = rows.allElementsBoundByIndex.map(\.label).joined(separator: "\n")
         XCTAssertTrue(labels.contains("Data from 1.5.1"), "The data version is shown")
         XCTAssertTrue(labels.contains("Manual backup"))
-        XCTAssertTrue(labels.contains("Always kept"), "The newest update backup is always kept")
+        XCTAssertTrue(labels.contains("Kept longer"), "The newest backups are kept longer")
+        XCTAssertFalse(labels.contains("Always kept"), "Nothing is always kept unless chosen")
         XCTAssertTrue(labels.contains(" ago"), "Each backup says how long ago it was made")
         XCTAssertTrue(element(app, "backups.periodic").exists, "The backup every 3 days can be turned off")
         capture(app, "Automatic backups")
@@ -1102,6 +1145,18 @@ final class NativeContentUITests: XCTestCase {
         capture(app, "Automatic backups restore question")
         alert.buttons["Cancel"].tap()
         XCTAssertFalse(alert.waitForExistence(timeout: 1), "Cancelling restores nothing")
+
+        // Always keep one: it moves to its own section, outside the limit.
+        menu.tap()
+        element(app, "backups.keep").tap()
+        app.buttons["Always Keep"].firstMatch.tap()
+        XCTAssertTrue(element(app, "backups.alwaysSize").waitForExistence(timeout: 10), "The status shows what is kept outside the limit")
+        let pinnedRow = rows.matching(NSPredicate(format: "label CONTAINS 'Always kept'")).firstMatch
+        XCTAssertTrue(pinnedRow.waitForExistence(timeout: 5), rows.allElementsBoundByIndex.map(\.label).joined(separator: " | "))
+        capture(app, "Automatic backups always kept")
+        let footer = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'are outside the'")).firstMatch
+        for _ in 0..<4 where !footer.exists { app.swipeUp() }
+        XCTAssertTrue(footer.exists, "The always-kept section says it is outside the limit")
     }
 
     /// Duplicates are found by title without brackets, cleaned up in one go with the chosen keeper, and undone.

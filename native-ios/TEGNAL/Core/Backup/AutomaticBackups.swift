@@ -22,8 +22,10 @@ final class AutomaticBackups {
         /// The making device's name; read from the file once it is on this device, else nil.
         let deviceName: String?
         let isThisDevice: Bool
-        /// Kept whatever the total size (the newest backups from before updates).
-        let isProtected: Bool
+        /// How it is kept now: always (outside the limit), longer, or ordinary.
+        let keep: BackupKeep
+        /// What the person chose for it, on any device; `automatic` leaves it to the rules.
+        let choice: BackupKeepChoice
         let places: Set<BackupPlace>
         let download: Download
     }
@@ -37,17 +39,20 @@ final class AutomaticBackups {
 
     /// Every backup, newest first.
     private(set) var items: [Item] = []
-    /// All backups together, each counted once.
-    var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }
+    /// All backups that count toward the limit, each counted once. Always-kept backups do not.
+    var totalSize: Int64 { items.filter { $0.keep != .always }.reduce(0) { $0 + $1.size } }
+    /// The backups kept always, outside the limit.
+    var alwaysKeptSize: Int64 { items.filter { $0.keep == .always }.reduce(0) { $0 + $1.size } }
     /// The size retention keeps all backups under.
     let limit = BackupRetention.limit
     /// Whether iCloud Drive can hold backups now.
     private(set) var iCloudAvailable = false
-    /// Moves new backups to iCloud when on (the default). Independent of library sync.
+    /// Copies new backups to iCloud when on (the default). Independent of library sync. Every backup
+    /// also stays on this device either way.
     var keepInICloud: Bool {
         didSet {
             setup.markerDefaults.set(keepInICloud, forKey: UpdateBackup.keepInICloudKey)
-            if keepInICloud { Task { try? await serial { await self.moveToCloud(); await self.reload() } } }
+            if keepInICloud { Task { try? await serial { await self.syncWithCloud(); await self.reload() } } }
         }
     }
     /// Backs up every few days while the app is used (the default), as well as before updates.
@@ -73,6 +78,11 @@ final class AutomaticBackups {
     @ObservationIgnored private let databases: () -> UpdateBackup.OpenDatabases
     @ObservationIgnored private var queue: Task<Void, Never>?
     @ObservationIgnored private var details: [String: BackupManifest] = [:]
+    /// The newest keep choice of any device for each backup; `automatic` left out.
+    @ObservationIgnored private var choices: [String: BackupKeepChoice] = [:]
+    /// Whether every device's keep list in iCloud could be read in the last pass. Without them, a backup
+    /// another device keeps always could look ordinary here, so nothing is deleted from iCloud.
+    @ObservationIgnored private var cloudChoicesKnown = false
     @ObservationIgnored private var reloadScheduled = false
     /// Set once the launch pass has packed what the launch step staged: an automatic backup
     /// before that would sit beside the update backup of the same moment.
@@ -96,7 +106,7 @@ final class AutomaticBackups {
 
     // MARK: Actions
 
-    /// Packs what the launch step staged, moves backups to iCloud and applies retention. Runs after launch.
+    /// Packs what the launch step staged, syncs backups with iCloud and applies retention. Runs after launch.
     func afterLaunch() async {
         try? await serial {
             let setup = self.setup
@@ -118,8 +128,13 @@ final class AutomaticBackups {
             }.value
             self.lastFailure = UpdateBackup.lastFailure(setup)
             self.launched = true
+            // After a fresh start, the taste history in iCloud goes too, once iCloud can be reached.
+            if setup.markerDefaults.bool(forKey: UpdateBackup.cloudTasteResetKey), let cloud = self.cloud, await cloud.available(),
+               (try? await cloud.eraseAppData(folder: "TasteSync")) != nil {
+                setup.markerDefaults.removeObject(forKey: UpdateBackup.cloudTasteResetKey)
+            }
             let periodic = await self.periodicBackupIfDue()
-            await self.moveToCloud()
+            await self.syncWithCloud()
             await self.applyRetention(keeping: Set(packed + [periodic].compactMap { $0 }))
             await self.reload()
         }
@@ -130,7 +145,7 @@ final class AutomaticBackups {
     func backUpIfDue() async {
         try? await serial {
             guard let name = await self.periodicBackupIfDue() else { return }
-            await self.moveToCloud()
+            await self.syncWithCloud()
             await self.applyRetention(keeping: [name])
             await self.reload()
         }
@@ -139,6 +154,7 @@ final class AutomaticBackups {
     /// Reads the list again and applies retention, as when the screen opens.
     func refresh() async {
         try? await serial {
+            await self.syncWithCloud()
             await self.applyRetention(keeping: [])
             await self.reload()
         }
@@ -148,7 +164,7 @@ final class AutomaticBackups {
     func backUpNow() async throws {
         try await serial {
             let name = try await self.backUp(.manual)
-            await self.moveToCloud()
+            await self.syncWithCloud()
             await self.applyRetention(keeping: [name])
             await self.reload()
         }
@@ -170,7 +186,7 @@ final class AutomaticBackups {
             }
             try await Task.detached(priority: .userInitiated) { try UpdateBackup.stageRestore(folder, manifest: manifest, setup: setup) }.value
             self.pendingRestore = UpdateBackup.pendingRestore(setup)
-            await self.moveToCloud()
+            await self.syncWithCloud()
             await self.applyRetention(keeping: [safety, item.id])
             await self.reload()
         }
@@ -189,6 +205,60 @@ final class AutomaticBackups {
             if item.places.contains(.iCloud) { try await self.cloud?.delete(item.id) }
             await self.reload()
         }
+    }
+
+    /// Sets how a backup is kept. The choice goes to this device's keep list, here and in iCloud, so
+    /// every device keeps the backup the same way; the newest choice of any device wins.
+    func setKeep(_ item: Item, _ choice: BackupKeepChoice) async throws {
+        try await serial {
+            try await self.mark(item.id, choice)
+            await self.applyRetention(keeping: [])
+            await self.reload()
+        }
+    }
+
+    /// Starts over with empty libraries and settings, applied at the next launch like a restore. The data
+    /// as it is now is backed up first and kept longer, so it can always be restored. With library sync on,
+    /// the first sync afterwards sends the empty library as the newest state, so the other devices follow,
+    /// and the taste history in iCloud is removed. Backups in iCloud stay.
+    func startFresh() async throws {
+        try await serial {
+            let setup = self.setup
+            let name = try await self.backUp(.manual)
+            try await self.mark(name, .long)
+            try await Task.detached(priority: .userInitiated) { try UpdateBackup.stageFreshStart(setup) }.value
+            self.pendingRestore = UpdateBackup.pendingRestore(setup)
+            await self.syncWithCloud()
+            await self.applyRetention(keeping: [name])
+            await self.reload()
+        }
+    }
+
+    /// Removes everything TEGNAL keeps in iCloud, for every device of the account: the synced library, taste
+    /// history and every backup. New backups stay on this device (Keep in iCloud goes off); the backups and
+    /// data on this device are not touched. The caller turns library sync off first.
+    func eraseICloud() async throws {
+        try await serial {
+            guard let cloud = self.cloud, await cloud.available() else { throw BackupError.unavailable }
+            self.keepInICloud = false
+            try await cloud.eraseAppData(folder: nil)
+            // The sync ledgers describe what iCloud held; a later start begins from nothing.
+            let shared = AppStorage.sharedContainerURL
+            for file in (try? FileManager.default.contentsOfDirectory(atPath: shared.path)) ?? [] where file.hasPrefix("sync-") && file.hasSuffix(".json") {
+                try? FileManager.default.removeItem(at: shared.appendingPathComponent(file))
+            }
+            await self.reload()
+        }
+    }
+
+    /// Writes a keep choice to this device's list, here and in iCloud. Runs inside `serial`.
+    private func mark(_ name: String, _ choice: BackupKeepChoice) async throws {
+        var own = await ownKeepList()
+        own.marks[name] = .init(keep: choice, at: setup.now())
+        own.updatedAt = setup.now()
+        try await local.writeKeepList(own)
+        if keepInICloud, let cloud, await cloud.available() { try? await cloud.writeKeepList(own) }
+        await syncKeepLists()
     }
 
     /// A local copy of the backup to share, downloading it first if needed.
@@ -238,7 +308,7 @@ final class AutomaticBackups {
                 self.details[name] = manifest
             }
             try? FileManager.default.removeItem(at: copy.deletingLastPathComponent())
-            await self.moveToCloud()
+            await self.syncWithCloud()
             await self.applyRetention(keeping: [name])
             await self.reload()
             return self.items.first { $0.id == name }
@@ -267,7 +337,8 @@ final class AutomaticBackups {
         Task {
             try? await Task.sleep(for: .seconds(1))
             reloadScheduled = false
-            try? await serial { await self.reload() }
+            // A download that finished is copied to this device now.
+            try? await serial { await self.syncWithCloud(); await self.reload() }
         }
     }
 
@@ -329,12 +400,81 @@ final class AutomaticBackups {
         return try await cloud.fetch(item.id, into: folder)
     }
 
-    /// Backups are written locally first and moved to iCloud when it is on and available.
-    private func moveToCloud() async {
-        guard keepInICloud, let cloud, await cloud.available() else { return }
-        for file in (try? await local.list()) ?? [] {
-            try? await cloud.add(local.folder.appendingPathComponent(file.name), name: file.name)
+    /// Every backup is kept on this device, and in iCloud too when Keep in iCloud is on. iCloud only
+    /// caches its files on a device and the system drops them when it needs room, so a backup kept
+    /// only there may be gone from the device when it is needed. So: a backup in iCloud that this
+    /// device lacks (from another device, from before a reinstall, or moved there by older versions)
+    /// is copied here once it has downloaded, and its iCloud copy is then released from the device so
+    /// it does not take room twice; a backup made here is copied to iCloud and stays here. A backup
+    /// this device once saw in iCloud is not sent back after it was deleted there.
+    private func syncWithCloud() async {
+        guard let cloud, await cloud.available(), let cloudFiles = try? await cloud.list() else {
+            await syncKeepLists()
+            return
         }
+        let defaults = setup.markerDefaults
+        var seen = Set(defaults.stringArray(forKey: UpdateBackup.inCloudKey) ?? []).union(cloudFiles.map(\.name))
+        var localNames = Set(((try? await local.list()) ?? []).map(\.name))
+        for file in cloudFiles where !localNames.contains(file.name) {
+            let folder = setup.work.appendingPathComponent("pull-" + UUID().uuidString, isDirectory: true)
+            if let copy = try? await cloud.copyIfOnDevice(file.name, into: folder), (try? await local.add(copy, name: file.name)) != nil {
+                localNames.insert(file.name)
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        for file in cloudFiles where localNames.contains(file.name) && file.downloaded {
+            await cloud.releaseFromDevice(file.name)
+        }
+        if keepInICloud {
+            for name in localNames where !seen.contains(name) {
+                let folder = setup.work.appendingPathComponent("push-" + UUID().uuidString, isDirectory: true)
+                let copy = try? await local.fetch(name, into: folder)
+                if let copy, (try? await cloud.add(copy, name: name)) != nil { seen.insert(name) }
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
+        // Names that are gone from both places need no memory.
+        let present = localNames.union(cloudFiles.map(\.name))
+        defaults.set(Array(seen.intersection(present)).sorted(), forKey: UpdateBackup.inCloudKey)
+        await syncKeepLists(present: present)
+    }
+
+    /// This device's keep list as it was last written here.
+    private func ownKeepList() async -> BackupKeepList {
+        await local.keepLists().lists.first { $0.device == setup.device.id }
+            ?? BackupKeepList(device: setup.device.id, updatedAt: .distantPast, marks: [:])
+    }
+
+    /// Every device's keep list is kept here and in iCloud, the newer of the two copies winning, and the
+    /// choices are merged from them. With `present` (every backup in either place), this device's choices
+    /// for backups that are gone are dropped.
+    private func syncKeepLists(present: Set<String>? = nil) async {
+        var lists = Dictionary(await local.keepLists().lists.map { ($0.device, $0) }, uniquingKeysWith: { $0.updatedAt >= $1.updatedAt ? $0 : $1 })
+        if let present, var own = lists[setup.device.id] {
+            let kept = own.marks.filter { present.contains($0.key) }
+            if kept.count != own.marks.count {
+                own.marks = kept; own.updatedAt = setup.now()
+                try? await local.writeKeepList(own)
+                lists[own.device] = own
+            }
+        }
+        cloudChoicesKnown = false
+        if let cloud, await cloud.available() {
+            let remote = await cloud.keepLists()
+            var remoteByDevice: [String: BackupKeepList] = [:]
+            for list in remote.lists where remoteByDevice[list.device].map({ list.updatedAt > $0.updatedAt }) ?? true { remoteByDevice[list.device] = list }
+            for (device, list) in remoteByDevice where lists[device].map({ list.updatedAt > $0.updatedAt }) ?? true {
+                try? await local.writeKeepList(list)
+                lists[device] = list
+            }
+            var sent = true
+            // With Keep in iCloud off nothing new goes to iCloud, keep lists included.
+            for (device, list) in lists where keepInICloud && (remoteByDevice[device].map({ list.updatedAt > $0.updatedAt }) ?? true) {
+                if (try? await cloud.writeKeepList(list)) == nil { sent = false }
+            }
+            cloudChoicesKnown = remote.complete && sent
+        }
+        choices = BackupKeepList.merged(Array(lists.values))
     }
 
     private func files() async -> [BackupVaultFile] {
@@ -350,10 +490,10 @@ final class AutomaticBackups {
         var candidates = files.compactMap { file in
             BackupName(fileName: file.name).map { BackupRetention.Item(name: file.name, size: file.size, device: $0.deviceID, kind: $0.kind, date: $0.createdAt) }
         }
-        let thinned = BackupRetention.thinned(candidates, now: now, keeping: keeping)
+        let thinned = BackupRetention.thinned(candidates, now: now, keeping: keeping, choices: choices)
         candidates.removeAll { thinned.contains($0.name) }
-        for name in thinned + BackupRetention.expired(candidates, keeping: keeping, now: now) {
-            for file in files where file.name == name {
+        for name in thinned + BackupRetention.expired(candidates, keeping: keeping, now: now, choices: choices) {
+            for file in files where file.name == name && (file.place == .local || cloudChoicesKnown) {
                 let vault: (any BackupVault)? = file.place == .local ? local : cloud
                 try? await vault?.delete(name)
             }
@@ -369,9 +509,9 @@ final class AutomaticBackups {
             details[file.name] = await vault?.manifest(file.name)
         }
         let byName = Dictionary(grouping: files, by: \.name)
-        let protected = BackupRetention.protected(files.compactMap { file in
+        let keep = BackupRetention.keep(files.compactMap { file in
             BackupName(fileName: file.name).map { BackupRetention.Item(name: file.name, size: file.size, device: $0.deviceID, kind: $0.kind, date: $0.createdAt) }
-        })
+        }, choices: choices, now: setup.now())
         items = byName.compactMap { name, copies -> Item? in
             guard let parsed = BackupName(fileName: name) else { return nil }
             let detail = details[name]
@@ -379,7 +519,7 @@ final class AutomaticBackups {
             return Item(id: name, kind: parsed.kind, createdAt: parsed.createdAt, dataVersion: parsed.dataVersion, dataBuild: parsed.dataBuild,
                         appVersion: detail?.appVersion, appBuild: detail?.appBuild, size: copies.map(\.size).max() ?? 0,
                         deviceID: parsed.deviceID, deviceName: detail?.device.name, isThisDevice: parsed.deviceID == setup.device.id,
-                        isProtected: protected.contains(name), places: Set(copies.map(\.place)), download: download)
+                        keep: keep[name] ?? .ordinary, choice: choices[name] ?? .automatic, places: Set(copies.map(\.place)), download: download)
         }.sorted { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }
         lastFailure = UpdateBackup.lastFailure(setup)
         lastRestore = UpdateBackup.lastRestore(setup)
