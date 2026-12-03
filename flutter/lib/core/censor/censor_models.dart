@@ -80,7 +80,10 @@ class CensorModelListing {
       source: json['source'] is String ? json['source'] as String : '',
       license: json['license'] is String ? json['license'] as String : '',
       inputSize: inputSize,
-      classes: [for (final name in classes) if (name is String) name],
+      classes: [
+        for (final name in classes)
+          if (name is String) name,
+      ],
       files: read,
       threshold: threshold is num ? threshold.toDouble() : null,
       masks: json['masks'] is bool ? json['masks'] as bool : null,
@@ -112,6 +115,9 @@ class CensorError implements Exception {
   String get description => switch (kind) {
     'offline' => L10n.text('The add-on server could not be reached. Check your connection and try again.'),
     'unsigned' => L10n.text('The list of official add-ons could not be confirmed as TEGNAL’s, so it is not shown. Try again later.'),
+    'modelMissing' => L10n.text('Download a detection model in Settings to view images with Censor on.'),
+    'unreadableImage' => L10n.text('This image could not be read for censoring.'),
+    'modelFailed' => L10n.text('The detection model could not check this image.'),
     _ => L10n.text('The model file was damaged on the way. Try again.'),
   };
 
@@ -234,7 +240,10 @@ class CensorModelStore extends ChangeNotifier {
     return mine != null && offered != null && offered.version > mine.version;
   }
 
-  List<CensorModelListing> get missing => [for (final offered in available) if (installedCopy(offered) == null) offered];
+  List<CensorModelListing> get missing => [
+    for (final offered in available)
+      if (installedCopy(offered) == null) offered,
+  ];
 
   bool get isBusy => _working;
 
@@ -284,7 +293,9 @@ class CensorModelStore extends ChangeNotifier {
         _set(CensorModelPhaseKind.loadingList);
         available = await _fetchList();
       }
-      final wanted = listings.isEmpty ? missing : [for (final listing in listings) available.where((offered) => offered.id == listing.id).firstOrNull ?? listing];
+      final wanted = listings.isEmpty
+          ? missing
+          : [for (final listing in listings) available.where((offered) => offered.id == listing.id).firstOrNull ?? listing];
       for (final listing in wanted) {
         if (_cancelled) break;
         await _install(listing);

@@ -4,6 +4,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart' as vp;
 
+import '../booru/censor_settings_view.dart';
+import '../../core/censor/censor_settings.dart';
 import '../../core/content/gallery_content.dart' show PageJump;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
@@ -136,6 +138,8 @@ class VideoPreviewer extends ChangeNotifier {
   }
 
   static bool get allowed {
+    // With Censor on no clip plays: lists show only a strong blur of each video's picture.
+    if (CensorVeiled.on) return false;
     // Off in Battery Saver and with animations turned off (Android's Reduce Motion).
     if (VideoNetwork.lowPower || WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations) return false;
     return switch (VideoPreferences.previews) {
@@ -266,9 +270,9 @@ class VideoPicture extends StatelessWidget {
     final previewer = VideoPreviewer.shared;
     final downloads = VideoDownloads.shared;
     return ListenableBuilder(
-      listenable: Listenable.merge([store, downloads, if (previews) previewer]),
+      listenable: Listenable.merge([store, downloads, if (previews) previewer, ?CensorState.shared]),
       builder: (context, _) {
-        final controller = previews && previewer.playing == item.id ? previewer.controller : null;
+        final controller = previews && !CensorVeiled.on && previewer.playing == item.id ? previewer.controller : null;
         final parts = [if (item.isHD) 'HD', if (item.duration > 0) VideoFormat.duration(item.duration)];
         // Kept on this device: it plays from here.
         final downloaded = downloads.isDownloaded(item);

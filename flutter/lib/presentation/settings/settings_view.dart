@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../booru/censor_settings_view.dart' show CensorSettingsLink;
 import '../../app/localization.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/gallery_content.dart';
@@ -476,6 +477,9 @@ class _SettingsViewState extends State<SettingsView> {
       ],
       SettingsCategory.start => [
         if (_deps.safeMode != null) ...[_deps.safeMode!(context), settingsSectionGap],
+        // One Censor covers every mode's pictures, so its row is in every mode's Start page.
+        CensorSettingsLink(rowColor: row),
+        settingsSectionGap,
         // `StudyModeSettings`: where the app opens, beside Safe Mode as on iOS.
         HomeStartSettings(rowColor: row),
       ],

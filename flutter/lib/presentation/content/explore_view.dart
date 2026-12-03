@@ -36,6 +36,7 @@ import 'gallery_preview_models.dart' show GalleryDetailMetadata;
 import 'page_image_store.dart';
 import 'reader_models.dart';
 import 'site_notice_banner.dart';
+import '../booru/censor_settings_view.dart';
 
 /// Explore: the connected site's latest works with language, category and sort
 /// filters, and the shared search field above them (`GalleryFeedView`).
@@ -951,7 +952,7 @@ class _GalleryGridCardState extends State<_GalleryGridCard> {
           category: type.isEmpty ? '' : GalleryCategory.title(type),
           categoryColor: galleryCategoryColor(type),
           cover: image != null
-              ? RawImage(image: image, fit: BoxFit.cover, filterQuality: ui.FilterQuality.medium)
+              ? CensorVeiled(RawImage(image: image, fit: BoxFit.cover, filterQuality: ui.FilterQuality.medium))
               : ColoredBox(
                   color: TegnalColors.coverPlaceholder.resolveFrom(context),
                   child: Center(child: Icon(Symbols.book, color: TegnalColors.secondaryLabel.resolveFrom(context))),

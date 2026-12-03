@@ -26,6 +26,7 @@ import '../works/artwork_grid.dart';
 import 'taste_context.dart';
 import 'taste_dashboard.dart';
 import '../booru/booru_favorites_view.dart';
+import '../booru/censor_settings_view.dart';
 
 /// Shared presentation values keep raw tags intact for queries and evidence.
 abstract final class TastePresentation {
@@ -228,7 +229,7 @@ class _TasteArtworkState extends State<TasteArtwork> {
     if (post != null && server != null) {
       content = BooruThumbnail(post: post, server: server, booru: widget.taste.booru);
     } else if (cover != null) {
-      content = RawImage(image: cover, fit: BoxFit.cover, filterQuality: ui.FilterQuality.medium);
+      content = CensorVeiled(RawImage(image: cover, fit: BoxFit.cover, filterQuality: ui.FilterQuality.medium));
     } else if (widget.gallery != null && !_failed) {
       content = const Center(child: CupertinoActivityIndicator());
     } else {

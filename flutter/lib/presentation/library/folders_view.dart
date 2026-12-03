@@ -23,6 +23,7 @@ import 'folder_name_prompt.dart';
 import 'library_routes.dart';
 import 'local_thumbnail.dart';
 import '../design/alert_dialog.dart';
+import '../booru/censor_settings_view.dart';
 
 /// `FoldersView`: the comics library's folders as bento cards, with the saved-works search.
 class FoldersView extends StatefulWidget {
@@ -391,7 +392,7 @@ class RecentWorksFolderCard extends StatelessWidget {
         final id = entries[index].id;
         final cover = recents.cover(id);
         final placeholder = FolderBentoFrame.placeholder(style, text, id);
-        return FolderBentoFrame.clip(style, cover == null ? placeholder : Image.memory(cover, fit: BoxFit.cover, gaplessPlayback: true));
+        return FolderBentoFrame.clip(style, cover == null ? placeholder : CensorVeiled(Image.memory(cover, fit: BoxFit.cover, gaplessPlayback: true)));
       },
     );
   }

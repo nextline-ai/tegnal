@@ -18,6 +18,7 @@ import '../library/local_thumbnail.dart';
 import '../navigation/root_tab_view.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
+import '../booru/censor_settings_view.dart';
 
 /// `DuplicateCleanupView`: finds duplicate works (or images) in the whole library and removes the
 /// extra copies in one go, keeping the copy the chosen rules prefer; any group can be skipped or
@@ -590,7 +591,8 @@ class _DuplicateCopyRow extends StatelessWidget {
                     color: secondary.withValues(alpha: 0.15),
                     child: path != null
                         ? LocalThumbnail(path: path, placeholder: placeholder)
-                        : preview != null
+                        // With Censor on, a cover from the website (never checked) is left out.
+                        : preview != null && !CensorVeiled.on
                         ? Image.network(preview, fit: BoxFit.cover, errorBuilder: (_, _, _) => placeholder)
                         : placeholder,
                   ),
