@@ -1,4 +1,6 @@
 // Ported from native-ios/TEGNALTests/CombinedCatalogTests.swift (favorites sync and website priority).
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/content/combined_catalog.dart';
 import 'package:tegnal/core/content/content_environment.dart';
@@ -25,9 +27,18 @@ class _Favorites extends SiteContent {
   final bool exclusive;
   int writes = 0;
   bool refuses = false;
+  int reads = 0;
+
+  /// While set, reading the favorites waits for it, as a slow website does.
+  Completer<void>? held;
+
+  /// While set, a change sent to the website waits for it.
+  Completer<void>? heldWrite;
 
   @override
   Future<AccountFavorites> accountFavoriteLists() async {
+    reads += 1;
+    await held?.future;
     if (refuses) throw ContentError.signInRequired;
     return AccountFavorites(
       categories: [
@@ -44,6 +55,7 @@ class _Favorites extends SiteContent {
   @override
   Future<void> changeAccountFavorite(int id, {required int category, required bool adds}) async {
     writes += 1;
+    await heldWrite?.future;
     if (exclusive) {
       adds ? members[id] = {category} : members.remove(id);
     } else if (adds) {
@@ -279,6 +291,36 @@ void main() {
     expect(site.writes, writes);
   });
 
+  test('a work saved while a sync runs is sent as soon as it ends', () async {
+    await bringIn();
+    final unfiled = database.unfiledFolderID();
+    // A sync that is sending a change to the website when the next work is saved.
+    database.upsertWork(galleryId: 4, folderId: unfiled);
+    site.heldWrite = Completer<void>();
+    final running = sync.sync(host, pull: false);
+    while (site.writes == 0) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    database.upsertWork(galleryId: 8, folderId: unfiled);
+    expect(await sync.sync(host, pull: false), isNull, reason: 'Waits for the running sync');
+    site.heldWrite!.complete();
+    site.heldWrite = null;
+    await running;
+    expect(site.members[4], {2});
+    expect(site.members[8], {2}, reason: 'Sent without waiting for another change');
+  });
+
+  test('pulling to refresh reads the website again, but not twice within half a minute', () async {
+    await bringIn();
+    final reads = site.reads;
+    site.members[6] = {0};
+    await sync.refresh();
+    expect(site.reads, reads + 1);
+    expect(worksIn('Favorites 0'), [1, 2, 6]);
+    await sync.refresh();
+    expect(site.reads, reads + 1, reason: 'A second pull right away only sends app changes');
+  });
+
   test('a website with lists keeps a work in each list folder it is in', () async {
     site = _Favorites(
       host,
@@ -456,6 +498,17 @@ void main() {
     database.deleteWork(1);
     await sync.sync(host, pull: false);
     expect(site.members[1], {0}, reason: 'A favorite left alone stays on the website when deleted here');
+  });
+
+  test('a work kept only in Downloads is not sent as a favorite', () async {
+    await bringIn();
+    const gallery = NativeGallery(id: 8, title: 'Kept', artists: [], language: '', type: '', tags: [], pages: []);
+    database.saveToDownloads(gallery);
+    await sync.sync(host, pull: false);
+    expect(site.members.containsKey(8), isFalse);
+    database.addWork(8, database.unfiledFolderID());
+    await sync.sync(host, pull: false);
+    expect(site.members.containsKey(8), isTrue, reason: 'Saved in a folder, it is a favorite');
   });
 
   test('deleting in the app only keeps the work on the website', () async {

@@ -60,7 +60,7 @@ abstract final class ContentBookmarkAction {
     final website = site ?? ComicSites.active;
     final database = session.database;
     final work = database.getWork(id);
-    if (work != null) {
+    if (work != null && !database.isOnlyInDownloads(id)) {
       final folders = database.folderIDs(id);
       database.deleteWork(id);
       session.removedBookmarks[id] = RemovedBookmark(folders: folders, note: work.note);
@@ -80,7 +80,16 @@ abstract final class ContentBookmarkAction {
   }) {
     final website = site ?? ComicSites.active;
     final database = session.database;
-    if (database.getWork(id) != null) return const WorkSaveResult.unchanged(TasteMode.comics);
+    if (database.getWork(id) != null) {
+      // Kept only for its download: bookmarking puts it in the save folder, out of Downloads.
+      if (!database.isOnlyInDownloads(id)) return const WorkSaveResult.unchanged(TasteMode.comics);
+      final folder = database.defaultSaveFolder().id;
+      if (folder != null) {
+        database.addWork(id, folder);
+        session.savedFolders[id] = folder;
+      }
+      return const WorkSaveResult.added(TasteMode.comics);
+    }
     final removed = session.removedBookmarks.remove(id);
     final existing = {for (final folder in database.listFolders()) ?folder.id};
     final restored = (removed?.folders ?? const <int>[]).where(existing.contains).toList();

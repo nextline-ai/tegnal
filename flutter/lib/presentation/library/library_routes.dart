@@ -23,7 +23,7 @@ import '../design/announce.dart';
 /// Where the comics library leads: its folders, saved works, sheets and works.
 /// Screens reload when [changes] fires, the stand-in for GRDB's value observation.
 class LibraryRoutes {
-  LibraryRoutes({required this.state, required this.database, required this.content, required this.contentRoutes, this.startCoverQueue});
+  LibraryRoutes({required this.state, required this.database, required this.content, required this.contentRoutes, this.startCoverQueue, this.refresh});
 
   final AppState state;
   final AppDatabase database;
@@ -32,6 +32,9 @@ class LibraryRoutes {
 
   /// Fills covers and information of newly saved works in the background.
   final void Function()? startCoverQueue;
+
+  /// Pull to refresh in Saved: reads the signed-in websites' favorites and the synced library again.
+  final Future<void> Function()? refresh;
 
   final changes = LibraryChanges();
 

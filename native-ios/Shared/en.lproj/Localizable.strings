@@ -3628,3 +3628,8 @@
 "Download the comic text models in Translation settings first." = "Download the comic text models in Translation settings first.";
 "This image could not be read for translation." = "This image could not be read for translation.";
 "The comic text models could not read this image." = "The comic text models could not read this image.";
+"Downloaded" = "Downloaded";
+
+"Download deleted" = "Download deleted";
+
+"Works in Downloads are deleted with their downloaded files." = "Works in Downloads are deleted with their downloaded files.";

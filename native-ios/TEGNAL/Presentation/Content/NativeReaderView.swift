@@ -61,6 +61,7 @@ struct NativeReaderView: View {
     @State private var pendingGuide = false
     @State private var viewports: [Int: CGRect] = [:]
     @State private var toast: String?
+    @State private var confirmingDownloadDelete = false
     @State private var saveFeedback: WorkSaveFeedback?
     /// Whether the work is bookmarked, read again each time the quick menu opens.
     @State private var saved = false
@@ -266,6 +267,14 @@ struct NativeReaderView: View {
         } message: {
             Text(L10n.text("Continue from page %@?", String(describing: opening.page)))
         }
+        .alert(L10n.text("Delete Download?"), isPresented: $confirmingDownloadDelete) {
+            Button(L10n.text("Delete"), role: .destructive) { deleteDownload() }
+                .accessibilityIdentifier("reader.download.delete")
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("This removes the downloaded files from this device."))
+        }
+        .typeErased()
         .typeErased()
         .task(id: "\(retry):\(opening.needsConfirmation)") {
             await loadGallery()
@@ -452,9 +461,13 @@ struct NativeReaderView: View {
     private func menuActions(compact: Bool) -> some View {
         let columns = Array(repeating: GridItem(.flexible()), count: compact ? 6 : 3)
         return LazyVGrid(columns: columns, spacing: compact ? 18 : 20) {
-            menuButton(L10n.text("Download Work"), icon: "arrow.down.circle", id: offline ? "download.offline" : "download", compact: compact) {
-                if let gallery { DownloadStore.shared.enqueue(gallery); sheet = .downloads }
-            }.disabled(gallery == nil || offline)
+            // A downloaded work shows a filled icon; tapping it again offers to delete the download.
+            let downloaded = offline || DownloadStore.shared.isDownloaded(galleryID)
+            menuButton(L10n.text(downloaded ? "Downloaded" : "Download Work"), icon: downloaded ? "arrow.down.circle.fill" : "arrow.down.circle",
+                       id: downloaded ? "download.offline" : "download", compact: compact) {
+                if downloaded { confirmingDownloadDelete = true }
+                else if let gallery { DownloadStore.shared.enqueue(gallery); sheet = .downloads }
+            }.disabled(gallery == nil)
             menuButton(L10n.text(saved ? "Remove Bookmark" : "Bookmark"), icon: saved ? "bookmark.fill" : "bookmark", id: "bookmark", compact: compact,
                        color: saved ? WorkSaveResult.added(.comics).color : nil, action: bookmark)
             menuButton(L10n.text("Preview"), icon: "square.grid.2x2", id: "previews", compact: compact) { sheet = .previews }
@@ -545,6 +558,13 @@ struct NativeReaderView: View {
         case nil: break
         }
     }
+    /// Deletes this work's download. Opened from Downloads, the viewer has nothing left to show and closes;
+    /// elsewhere it goes on reading from the website.
+    private func deleteDownload() {
+        DownloadStore.shared.removeComic(galleryID)
+        toast = L10n.text("Download deleted")
+        if source is DownloadedContentSource { closeReader() }
+    }
     private func finishGuide() { guide.finish(); helpHidden = true }
     private func closeReader() {
         guard !exiting else { return }
@@ -560,7 +580,7 @@ struct NativeReaderView: View {
         switch action {
         case .bookmark, .favorite: bookmark()
         case .download:
-            guard let gallery, !offline else { return }
+            guard let gallery, !offline, !DownloadStore.shared.isDownloaded(galleryID) else { return }
             DownloadStore.shared.enqueue(gallery); sheet = .downloads
         case .share:
             let address = MangaUrls.galleryUrl(for: galleryID)
@@ -576,7 +596,10 @@ struct NativeReaderView: View {
         saveFeedback = .perform(galleryID: galleryID) { try ContentBookmarkAction.toggle(id: galleryID, gallery: gallery, env: env, images: images, context: discovery) }
         readSaved()
     }
-    private func readSaved() { saved = (try? env.database.getWork(galleryId: galleryID)) != nil }
+    /// A work kept only in Downloads is not bookmarked.
+    private func readSaved() {
+        saved = (try? env.database.getWork(galleryId: galleryID)) != nil && (try? env.database.isOnlyInDownloads(galleryId: galleryID)) != true
+    }
     /// This work in the preferred language, when the site has it and the banner is on.
     private var versionSuggestion: GalleryVersion? {
         guard versionBanner, openWork != nil, let gallery, closedVersionBanner != gallery.id else { return nil }
@@ -851,8 +874,10 @@ struct MangaReaderSession: View {
     @State private var position: Int64?
     @State private var keptPage: Int?
     var body: some View {
-        NativeReaderView(galleryID: selected, initialPage: keptPage ?? (switched ? 1 : initialPage), source: source, images: images,
-                         savesProgress: savesProgress, resumesProgress: keptPage == nil && resumesProgress, search: { text in prepareClose(); search(text) }, exit: { prepareClose(); exit() }, changeWork: { delta in
+        // A downloaded work is read from this device, as from Downloads.
+        let downloaded = DownloadStore.shared.reader(for: selected, fallback: source)
+        NativeReaderView(galleryID: selected, initialPage: keptPage ?? (switched ? 1 : initialPage), source: downloaded?.source ?? source,
+                         images: downloaded?.images ?? images, savesProgress: savesProgress, offline: downloaded != nil, resumesProgress: keptPage == nil && resumesProgress, search: { text in prepareClose(); search(text) }, exit: { prepareClose(); exit() }, changeWork: { delta in
             guard let id = MangaReaderSequence.neighbor(position ?? selected, delta: delta, ids: sequence?.ids ?? []) else { return false }
             selected = id; switched = true; keptPage = nil; position = nil; return true
         }, openWork: { id, page in

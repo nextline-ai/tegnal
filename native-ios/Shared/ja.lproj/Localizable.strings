@@ -3628,3 +3628,8 @@
 "Download the comic text models in Translation settings first." = "先に翻訳設定で漫画の文字認識モデルをダウンロードしてください。";
 "This image could not be read for translation." = "翻訳のためにこの画像を読み取れませんでした。";
 "The comic text models could not read this image." = "漫画の文字認識モデルがこの画像を読み取れませんでした。";
+"Downloaded" = "ダウンロード済み";
+
+"Download deleted" = "ダウンロードを削除しました";
+
+"Works in Downloads are deleted with their downloaded files." = "ダウンロードフォルダの作品は、ダウンロードしたファイルも一緒に削除されます。";
