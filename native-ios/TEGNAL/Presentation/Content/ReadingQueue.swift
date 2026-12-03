@@ -511,7 +511,7 @@ struct GalleryContextPreview: View {
     }
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Group {
+            CensorVeiled(image) { image in
                 if let image { Image(uiImage: image).resizable().scaledToFill() }
                 else { Rectangle().fill(Color.secondary.opacity(0.12)).overlay { Image(systemName: AppMode.manga.icon).foregroundStyle(.secondary) } }
             }.frame(width: 104, height: 148).clipShape(RoundedRectangle(cornerRadius: 10))
@@ -602,7 +602,7 @@ struct ReadingQueueCover: View {
         // Read so a cover found again redraws the row.
         let _ = env.readingQueue.coverRevision
         let image = env.readingQueue.cover(id)
-        Group {
+        CensorVeiled(image) { image in
             if let image {
                 // Covers are tall; a shorter frame keeps their top, where titles and faces are.
                 Image(uiImage: image).resizable().scaledToFill()

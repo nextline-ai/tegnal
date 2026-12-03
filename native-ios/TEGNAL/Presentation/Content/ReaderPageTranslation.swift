@@ -406,7 +406,7 @@ struct ReaderTranslationJob {
             }
             return ReaderTranslationJob(index: position, key: page.hash, loadDetail: {
                 try await images.translationCrop(page, galleryID: id, rect: ReaderTranslationCrop.fullPage)
-            }) { try await images.load(page, galleryID: id) }
+            }) { try await images.displayed(page, galleryID: id) }
         }, language: gallery.language, rightToLeft: rightToLeft, retryCurrent: retryCurrent,
            visibleCount: visiblePages.count, prepareNext: prepareNext, aheadCount: max(1, wanted.count - visiblePages.count))
     }

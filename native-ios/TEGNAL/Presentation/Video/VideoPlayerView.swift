@@ -587,7 +587,7 @@ private struct VideoMomentTile: View {
             if playback.hasPreviews {
                 VStack(alignment: .leading, spacing: 5) {
                     Color(uiColor: .secondarySystemFill)
-                        .overlay { if let tile { Image(uiImage: tile).resizable().scaledToFill().transition(.opacity) } }
+                        .overlay { CensorVeiled(tile) { tile in if let tile { Image(uiImage: tile).resizable().scaledToFill().transition(.opacity) } } }
                         .frame(width: 132, height: 74)
                         .overlay(alignment: .bottomLeading) { VideoBadge(text: VideoFormat.duration(Int(seconds))).padding(5) }
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

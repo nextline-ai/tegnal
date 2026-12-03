@@ -84,7 +84,7 @@ struct OpenSavedWorkIntent: OpenIntent {
 
     @MainActor func perform() async throws -> some IntentResult {
         let env = try SiriBridge.env()
-        guard !env.adultModesClosed else { throw env.booruSafeMode ? SiriError.safeMode : SiriError.censor }
+        guard !env.adultModesClosed else { throw SiriError.safeMode }
         await SiriNavigator.shared.showLibrary(env: env, mode: .manga)
         SiriNavigator.shared.work = target.galleryID
         return .result()
@@ -101,7 +101,7 @@ struct ContinueReadingIntent: AppIntent {
 
     /// The comic read last: the top of the recently read list, else the saved work opened last.
     @MainActor static func lastRead(env: AppEnvironment) throws -> Int64? {
-        guard !env.adultModesClosed else { throw env.booruSafeMode ? SiriError.safeMode : SiriError.censor }
+        guard !env.adultModesClosed else { throw SiriError.safeMode }
         if let recent = env.recentWorks.entries.first { return recent.id }
         return try SiriBridge.library().lastOpened()?.galleryID
     }
@@ -131,7 +131,7 @@ struct FindSavedWorksIntent: AppIntent {
 
     func perform() async throws -> some ReturnsValue<[SavedWorkEntity]> & ProvidesDialog {
         let library = try await SiriBridge.library()
-        guard !library.safeMode else { throw library.closedReason }
+        guard !library.safeMode else { throw SiriError.safeMode }
         let found = try library.works(matching: text)
         // Only the count is said; the titles are in the result for the shortcut or Siri to show once asked.
         return .result(value: found, dialog: found.isEmpty ? siriDialog("siri.dialog.found.none") : siriDialog("siri.dialog.found", String(found.count)))
@@ -154,7 +154,7 @@ struct SearchLibraryIntent: ShowInAppSearchResultsIntent {
 
     @MainActor func perform() async throws -> some IntentResult {
         let env = try SiriBridge.env()
-        guard !env.adultModesClosed else { throw env.booruSafeMode ? SiriError.safeMode : SiriError.censor }
+        guard !env.adultModesClosed else { throw SiriError.safeMode }
         let term = criteria.term.trimmingCharacters(in: .whitespacesAndNewlines)
         if !term.isEmpty { SiriNavigator.shared.search = term }
         await SiriNavigator.shared.showLibrary(env: env, mode: .manga, tab: .folders)
@@ -227,7 +227,7 @@ struct DownloadWorkIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let env = try SiriBridge.env()
-        guard !env.adultModesClosed else { throw env.booruSafeMode ? SiriError.safeMode : SiriError.censor }
+        guard !env.adultModesClosed else { throw SiriError.safeMode }
         guard env.isSiteVerified else { throw SiriError.noSite }
         guard let id = GalleryIDParser.parse(link).first else { throw SiriError.noWork }
         let gallery = try await SiteFallbackContent.shared.gallery(id)
@@ -413,7 +413,7 @@ struct SystemSearchLibraryIntent: ShowInAppSearchResultsIntent {
 
     @MainActor func perform() async throws -> some IntentResult {
         let env = try SiriBridge.env()
-        guard !env.adultModesClosed else { throw env.booruSafeMode ? SiriError.safeMode : SiriError.censor }
+        guard !env.adultModesClosed else { throw SiriError.safeMode }
         let term = criteria.term.trimmingCharacters(in: .whitespacesAndNewlines)
         if !term.isEmpty { SiriNavigator.shared.search = term }
         await SiriNavigator.shared.showLibrary(env: env, mode: .manga, tab: .folders)
