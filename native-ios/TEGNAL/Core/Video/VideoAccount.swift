@@ -99,21 +99,45 @@ enum VideoAccount {
     /// Pages of favorites read in one import; each holds a few dozen videos.
     static let pageLimit = 15
 
-    static func run(client: TubeClient = .shared, store: VideoStore = .shared, folderName: String, pause: Duration = .milliseconds(1500),
-                    favorites: ((Int) async throws -> VideoPage)? = nil, subscriptions: (() async throws -> [VideoPerson])? = nil) async throws -> Result {
+    /// The import under way for each website (by its id). One asked for while another runs waits for
+    /// it and then runs, so a request is never dropped and the website is never read twice at once.
+    private static var running: [String: Task<Result, Error>] = [:]
+
+    /// `newOnly` (pull to refresh): reads favorites from the first page only until a page brings
+    /// nothing new, and leaves subscriptions alone.
+    static func run(site: String? = nil, newOnly: Bool = false, client: TubeClient = .shared, store: VideoStore = .shared, folderName: String,
+                    pause: Duration = .milliseconds(1500), favorites: ((Int) async throws -> VideoPage)? = nil,
+                    subscriptions: (() async throws -> [VideoPerson])? = nil) async throws -> Result {
+        let key = site ?? store.selectedSite?.id ?? ""
+        let previous = running[key]
+        let task = Task { @MainActor in
+            _ = try? await previous?.value
+            return try await importOnce(newOnly: newOnly, client: client, store: store, folderName: folderName, pause: pause,
+                                        favorites: favorites, subscriptions: subscriptions)
+        }
+        running[key] = task
+        defer { if running[key] == task { running[key] = nil } }
+        return try await task.value
+    }
+
+    private static func importOnce(newOnly: Bool, client: TubeClient, store: VideoStore, folderName: String, pause: Duration,
+                                   favorites: ((Int) async throws -> VideoPage)?, subscriptions: (() async throws -> [VideoPerson])?) async throws -> Result {
         var result = Result()
         var folder: VideoFolder?
         for page in 1...pageLimit {
             let listed: VideoPage
             if let favorites { listed = try await favorites(page) } else { listed = try await client.accountFavorites(page: page) }
+            var added = 0
+            // A favorite kept only in Downloads is not saved yet: it moves to the favorites' folder.
             for item in listed.items where !store.isSaved(item) {
                 if folder == nil { folder = store.addFolder(folderName) }
                 store.save(item, folderID: folder?.id ?? "", readsPage: false)
-                result.videos += 1
+                result.videos += 1; added += 1
             }
-            guard listed.hasMore, !listed.items.isEmpty else { break }
+            guard listed.hasMore, !listed.items.isEmpty, !newOnly || added > 0 else { break }
             try await Task.sleep(for: pause)
         }
+        if newOnly { return result }
         try await Task.sleep(for: pause)
         let people: [VideoPerson]
         if let subscriptions { people = try await subscriptions() } else { people = try await client.accountSubscriptions() }
@@ -122,5 +146,32 @@ enum VideoAccount {
             result.people += 1
         }
         return result
+    }
+}
+
+/// Pull to refresh in video mode's Saved: the signed-in website's favorites read again for what is
+/// new, and the library on iCloud. A website read in the last half minute is not read again, so
+/// pulling repeatedly does not hammer it.
+@MainActor final class VideoLibraryRefresh {
+    static let shared = VideoLibraryRefresh()
+    static let interval: TimeInterval = 30
+    private var readAt: [String: Date] = [:]
+
+    /// Whether a website's favorites may be read now; true notes the read.
+    func mayRead(_ site: String, now: Date = Date()) -> Bool {
+        if let last = readAt[site], now.timeIntervalSince(last) < Self.interval { return false }
+        readAt[site] = now
+        return true
+    }
+
+    func refresh(env: AppEnvironment, store: VideoStore = .shared) async {
+        async let favorites: Void = refreshFavorites(store: store)
+        if env.sync.enabled { await env.sync.synchronize(env: env) }
+        await favorites
+    }
+
+    private func refreshFavorites(store: VideoStore) async {
+        guard let site = store.selectedSite, VideoAccount.isSignedIn, mayRead(site.id) else { return }
+        _ = try? await VideoAccountImport.run(site: site.id, newOnly: true, store: store, folderName: L10n.text("video.account.favoritesFolder"))
     }
 }

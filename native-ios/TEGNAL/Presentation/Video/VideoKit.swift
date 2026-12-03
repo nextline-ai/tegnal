@@ -212,6 +212,24 @@ struct VideoBadge: View {
     }
 }
 
+/// A video kept on this device: a black check on white at the picture's top left, shaped and spaced
+/// like the length badge at the bottom (same type size, padding and inset from the corner), so it
+/// follows the picture's rounded corner, as comics' downloaded mark follows the page badge.
+struct VideoDownloadedBadge: View {
+    @Environment(\.artworkCellStyle) private var style
+    @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 11
+    /// The length badge's own inset where it is placed by hand (the list rows); nil uses the grid's.
+    var inset: CGFloat?
+    var body: some View {
+        Text(Image(systemName: "checkmark")).font(.system(size: style.fontSize(size), weight: .bold)).foregroundStyle(.black)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, max(4, style.inset(6))).padding(.vertical, max(2, style.inset(2)))
+            .background(.white, in: Capsule())
+            .padding(inset ?? style.inset(6))
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 /// How far a video was watched, along the bottom edge of its picture.
 struct VideoWatchedBar: View {
     let watch: VideoWatch?
@@ -423,7 +441,10 @@ struct VideoItemMenu: View {
     }
 }
 
-/// Keeps a video on the device, and shows how that is going: a ring while it comes, a tick once it is whole.
+/// Keeps a video on the device, as comics' viewer keeps a work: a ring turns around the icon and fills
+/// while the file comes ("Downloading"), the icon is filled once it is whole ("Downloaded"). Tapping
+/// a finished one asks before deleting it; tapping one still coming asks before cancelling it, and
+/// offers to try again when it stopped.
 struct VideoDownloadButton: View {
     let item: VideoItem
     /// The label's inside height (and least width), to stand as tall as a button beside it; nil keeps its own size.
@@ -431,38 +452,50 @@ struct VideoDownloadButton: View {
     /// A round glyph drawn at the headline size looks smaller than Save's bookmark (a tall glyph) at the same size: this one is
     /// drawn larger, in the same weight, so the two stand as tall as each other (2026-11-30, owner).
     @ScaledMetric(relativeTo: .headline) private var glyphSize: CGFloat = 18.5
+    @State private var confirmingDelete = false
+    @State private var confirmingCancel = false
     private var glyph: Font { side == nil ? .headline : .system(size: glyphSize, weight: .semibold) }
     private var downloads: VideoDownloads { .shared }
     var body: some View {
-        let entry = downloads.download(for: item)
-        Group {
-            switch entry?.state {
-            case nil:
-                Button { downloads.add(item); UISelectionFeedbackGenerator().selectionChanged() } label: { Image(systemName: "arrow.down.circle").font(glyph).frame(minWidth: side, minHeight: side) }
-            case .failed?:
-                Button { downloads.add(item) } label: { Image(systemName: "exclamationmark.arrow.circlepath").font(glyph).frame(minWidth: side, minHeight: side) }.tint(.orange)
-            case .done?:
-                Menu {
-                    Button(role: .destructive) { downloads.remove(item) } label: { Label(L10n.text("video.removeDownload"), systemImage: "trash") }
-                } label: { Image(systemName: "checkmark.circle.fill").font(glyph).frame(minWidth: side, minHeight: side) }.tint(.green)
-            case .waiting?, .loading?:
-                Menu {
-                    Button(role: .destructive) { downloads.remove(item) } label: { Label(L10n.text("Cancel"), systemImage: "xmark") }
-                } label: {
-                    ZStack {
-                        Circle().stroke(.tertiary, lineWidth: 2.5)
-                        Circle().trim(from: 0, to: entry?.state == .loading ? max(0.03, downloads.progress) : 0)
-                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
-                    }
-                    .frame(width: side == nil ? 20 : glyphSize + 2, height: side == nil ? 20 : glyphSize + 2)
-                    .frame(minWidth: side, minHeight: side)
-                    .animation(.linear(duration: 0.2), value: downloads.progress)
+        let downloaded = downloads.isDownloaded(item)
+        let progress = downloads.unfinishedProgress(item)
+        // The ring stands where the round glyph stood, as wide.
+        let ring = side == nil ? 20 : glyphSize + 2
+        Button {
+            if downloaded { confirmingDelete = true }
+            else if progress != nil { confirmingCancel = true }
+            else { downloads.add(item); UISelectionFeedbackGenerator().selectionChanged() }
+        } label: {
+            Group {
+                if let progress {
+                    Image(systemName: "arrow.down").font(.system(size: ring * 0.5, weight: .semibold))
+                        .frame(width: ring, height: ring)
+                        .overlay { DownloadProgressRing(progress: progress, lineWidth: 2.5) }
+                } else {
+                    Image(systemName: downloaded ? "arrow.down.circle.fill" : "arrow.down.circle").font(glyph)
                 }
             }
+            .frame(minWidth: side, minHeight: side)
         }
-        .accessibilityLabel(L10n.text(entry == nil ? "video.download" : "video.removeDownload"))
-        .accessibilityValue(VideoText.state(entry, progress: downloads.progress) ?? "")
-        .accessibilityIdentifier("video.download")
+        .alert(L10n.text("Cancel Download?"), isPresented: $confirmingCancel) {
+            Button(L10n.text("Cancel Download"), role: .destructive) {
+                downloads.remove(item)
+                VideoRouter.shared.notice = VideoNotice(symbol: "xmark.circle", tint: .secondary, message: L10n.text("Download canceled"))
+            }.accessibilityIdentifier("video.download.cancel")
+            // Stopped (it failed): start it again.
+            if downloads.isStalled(item) { Button(L10n.text("Resume")) { downloads.add(item) } }
+            Button(L10n.text("Keep Downloading"), role: .cancel) {}
+        } message: { Text(L10n.text("What was downloaded so far is deleted.")) }
+        .alert(L10n.text("Delete Download?"), isPresented: $confirmingDelete) {
+            Button(L10n.text("Delete"), role: .destructive) {
+                downloads.remove(item)
+                VideoRouter.shared.notice = VideoNotice(symbol: "trash", tint: .secondary, message: L10n.text("Download deleted"))
+            }.accessibilityIdentifier("video.download.delete")
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: { Text(L10n.text("This removes the downloaded files from this device.")) }
+        .accessibilityLabel(L10n.text(downloaded ? "Downloaded" : progress != nil ? "Downloading" : "video.download"))
+        .accessibilityValue(progress.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "")
+        .accessibilityIdentifier(downloaded ? "video.download.done" : progress != nil ? "video.download.progress" : "video.download")
     }
 }
 

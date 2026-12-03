@@ -3645,3 +3645,7 @@
 "Download canceled" = "다운로드를 취소했어요";
 
 "Pages downloaded so far are deleted." = "지금까지 받은 페이지도 삭제돼요.";
+
+"Videos in Downloads are deleted with their downloaded files." = "다운로드 폴더의 동영상은 다운로드한 파일도 함께 삭제돼요.";
+
+"What was downloaded so far is deleted." = "지금까지 받은 부분도 삭제돼요.";

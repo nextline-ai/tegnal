@@ -3645,3 +3645,7 @@
 "Download canceled" = "ダウンロードをキャンセルしました";
 
 "Pages downloaded so far are deleted." = "これまでにダウンロードしたページも削除されます。";
+
+"Videos in Downloads are deleted with their downloaded files." = "ダウンロードフォルダの動画は、ダウンロードしたファイルも一緒に削除されます。";
+
+"What was downloaded so far is deleted." = "これまでにダウンロードした分も削除されます。";

@@ -220,11 +220,16 @@ struct VideoPicture: View {
                 if !parts.isEmpty { VideoBadge(parts: parts).padding(style.inset(6)) }
             }
             .overlay(alignment: .topLeading) {
-                if showsSaved, store.isSaved(item) {
-                    // The mark comics wear once bookmarked.
-                    Image(systemName: "bookmark.fill").font(.system(size: style.fontSize(markSize))).foregroundStyle(.yellow)
-                        .padding(style.inset(8)).background(.ultraThinMaterial, in: Circle()).padding(style.inset(8))
-                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                let downloaded = VideoDownloads.shared.isDownloaded(item)
+                HStack(alignment: .top, spacing: 0) {
+                    // Kept on this device: it plays from here.
+                    if downloaded { VideoDownloadedBadge() }
+                    if showsSaved, store.isSaved(item) {
+                        // The mark comics wear once bookmarked.
+                        Image(systemName: "bookmark.fill").font(.system(size: style.fontSize(markSize))).foregroundStyle(.yellow)
+                            .padding(style.inset(8)).background(.ultraThinMaterial, in: Circle()).padding(style.inset(downloaded ? 2 : 8))
+                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    }
                 }
             }
             .overlay(alignment: .bottom) { VideoWatchedBar(watch: store.watch(for: item)) }
@@ -261,7 +266,8 @@ struct VideoCard: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
-        .accessibilityValue([VideoFormat.duration(item.duration), caption ?? VideoText.byline(item)].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityValue([VideoFormat.duration(item.duration), caption ?? VideoText.byline(item),
+                             VideoDownloads.shared.isDownloaded(item) ? L10n.text("Downloaded") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 
