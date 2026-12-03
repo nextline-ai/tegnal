@@ -301,10 +301,10 @@ public final class AppEnvironment: @unchecked Sendable {
             booruSearchRevision += 1
         }
     }
-    /// Image Mode's censor is on (`CensorState`).
+    /// Censor is on (`CensorState`): every mode stays open and covers its pictures instead.
     @MainActor var censorEnabled: Bool { CensorState.shared.settings.enabled }
-    /// Comics Mode and Video Mode are closed, as Safe Mode closes them: Safe Mode is on, or Image Mode's censor is.
-    @MainActor var adultModesClosed: Bool { booruSafeMode || censorEnabled }
+    /// Comics Mode and Video Mode are closed: only Safe Mode closes them. Censor covers their pictures instead.
+    var adultModesClosed: Bool { booruSafeMode }
     private(set) var discordInvitationVisible = false
     @ObservationIgnored private var discordInvitationRecorded = false
     // Separate the corrected cadence from the earlier prematurely consumed display date.

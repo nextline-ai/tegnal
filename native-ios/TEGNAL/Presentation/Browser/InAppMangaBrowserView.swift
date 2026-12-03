@@ -7,6 +7,8 @@ struct InAppMangaBrowserView: View {
     @Environment(\.dismiss) private var dismiss
     let embedded: Bool
     @State private var model: EmbeddedBrowserModel
+    /// A web page cannot be checked, so with Censor on the whole page stays covered.
+    @SwiftUI.AppStorage(CensorSettings.enabledKey, store: ReaderPreferences.booruDefaults) private var censored = false
 
     init(initialUrl: String = MangaUrls.home, embedded: Bool = false) {
         self.embedded = embedded
@@ -37,6 +39,18 @@ struct InAppMangaBrowserView: View {
                         ContentFailureView(message: error) { model.reload() }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color(uiColor: .systemBackground))
+                    }
+                }
+                .overlay {
+                    if censored {
+                        ContentUnavailableView {
+                            Label(L10n.text("censor.browser.title"), systemImage: "eye.slash")
+                        } description: {
+                            Text(L10n.text("censor.browser.message"))
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .systemBackground))
+                        .accessibilityIdentifier("browser.censor.covered")
                     }
                 }
             Divider()

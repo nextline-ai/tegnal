@@ -718,6 +718,7 @@ struct DuplicateCleanupView: View {
 
 /// One copy in a group: its cover, number, language, pages, save date and folders, and whether it stays.
 private struct DuplicateCopyRow: View {
+    @SwiftUI.AppStorage(CensorSettings.enabledKey, store: ReaderPreferences.booruDefaults) private var censored = false
     let copy: DuplicateCopy
     let keeps: Bool
     let skipped: Bool
@@ -759,8 +760,8 @@ private struct DuplicateCopyRow: View {
         if placement {
             Image(systemName: "folder").font(.title3).foregroundStyle(Color.accentColor)
         } else if let path = copy.thumbnailPath, let image = LocalThumbnailCache.shared.image(forPath: path) ?? UIImage(contentsOfFile: path) {
-            Image(uiImage: image).resizable().scaledToFill()
-        } else if let url = copy.previewURL {
+            CensorVeiled(image) { image in if let image { Image(uiImage: image).resizable().scaledToFill() } }
+        } else if !censored, let url = copy.previewURL {
             AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
         } else {
             Image(systemName: images ? "photo" : "book.closed").foregroundStyle(.secondary)

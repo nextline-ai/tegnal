@@ -656,8 +656,6 @@ private struct ComicsRootTabs: View {
     @ViewBuilder private var exploration: some View {
         // Safe Mode browses Safebooru's pools, as before a comics website is connected.
         if env.booruSafeMode { NavigationStack { ComicsPoolsView(connects: false).appRootHeader("Explore") } }
-        // Censor covers only Image Mode's viewer: the pools of the person's own servers would open uncovered here.
-        else if env.censorEnabled { NavigationStack { SafeModeComicsPlaceholder { }.appRootHeader("Explore") } }
         else if env.isSiteVerified { ContentEntryView(embedded: true) }
         else {
             NavigationStack {
@@ -729,29 +727,18 @@ private struct ReadingQueueInset: ViewModifier {
 
 /// What Comics Mode's library tabs show in Safe Mode. Saved comics come from comics websites, so
 /// they stay saved but out of sight, and Explore offers Safebooru's pools instead.
-/// With Image Mode's censor on (and Safe Mode off) every tab is closed: censor covers only Image Mode's viewer.
 struct SafeModeComicsPlaceholder: View {
-    @Environment(AppEnvironment.self) private var env
     let explore: () -> Void
     var body: some View {
-        if env.booruSafeMode {
-            ContentUnavailableView {
-                Label(L10n.text("Hidden in Safe Mode"), systemImage: "eye.slash")
-            } description: {
-                Text(L10n.text("Safe Mode shows only Safebooru. Your saved comics come back when you turn it off in Settings."))
-            } actions: {
-                Button(L10n.text("Browse Pools"), systemImage: "rectangle.stack", action: explore)
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("comics.safeMode.pools")
-            }
-            .accessibilityIdentifier("comics.safeMode.hidden")
-        } else {
-            ContentUnavailableView {
-                Label(L10n.text("Hidden While Censor Is On"), systemImage: "eye.slash")
-            } description: {
-                Text(L10n.text("Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings."))
-            }
-            .accessibilityIdentifier("comics.censor.hidden")
+        ContentUnavailableView {
+            Label(L10n.text("Hidden in Safe Mode"), systemImage: "eye.slash")
+        } description: {
+            Text(L10n.text("Safe Mode shows only Safebooru. Your saved comics come back when you turn it off in Settings."))
+        } actions: {
+            Button(L10n.text("Browse Pools"), systemImage: "rectangle.stack", action: explore)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("comics.safeMode.pools")
         }
+        .accessibilityIdentifier("comics.safeMode.hidden")
     }
 }
