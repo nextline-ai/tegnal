@@ -7,6 +7,7 @@ import '../../core/support/l10n.dart';
 import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
+import '../../core/video/video_sources.dart';
 import '../../core/video/video_store.dart';
 import '../../core/video/video_thumbnail_cache.dart';
 import '../booru/booru_settings_views.dart';
@@ -59,30 +60,11 @@ class VideoRootPages {
     router.connect = (context) =>
         (WebsiteConnect.open ?? (context) => showWebsiteConnectionEditor(context, content: content, state: state, booru: booru))(context);
     VideoCategoriesRoute.builder = () => const VideoCategoriesView();
-    VideoPreviewer.shared.headers = _playback.source.playbackHeaders;
-    VideoDownloads.shared.source = _playback.source;
     installVideoDownloadsAndAccount();
-    // A saved or watched video whose picture address has gone stale gets a fresh one from its page.
-    final store = VideoStore.shared, source = _playback.source;
-    VideoThumbnailCache.shared
-      ?..refresh = (item) async {
-        if (!store.holds(item)) return null;
-        try {
-          return (await source.detail(item.key)).item.thumbnailURL;
-        } on Object {
-          return null;
-        }
-      }
-      // A library video keeps its picture once it loads, even one that came from another device.
-      ..holds = store.holds;
-    // A video saved by hand without its tags has its own page read once, so search finds it by them.
-    store.readPage = (item) async {
-      try {
-        return await source.detail(item.key);
-      } on Object {
-        return null;
-      }
-    };
+    _wire();
+    // Another website chosen: its own reader takes over.
+    _siteID = VideoStore.shared.selectedSite?.id;
+    VideoStore.shared.addListener(_siteChanged);
     state.addListener(_stateChanged);
     _playback.addListener(_syncPreviews);
     _lifecycle = AppLifecycleListener(
@@ -115,7 +97,50 @@ class VideoRootPages {
   VideoPlayback get _playback => VideoPlayback.shared;
   bool get _active => state.mode == AppMode.video;
 
+  String? _siteID;
+
+  void _siteChanged() {
+    final id = VideoStore.shared.selectedSite?.id;
+    if (id == _siteID) return;
+    _siteID = id;
+    _wire();
+  }
+
+  /// Hands the chosen website's reader to the player, downloads, previews and picture refresh. A made-up
+  /// source (fixtures, tests) is no website's reader and stays as it is; a video still playing from another
+  /// screen keeps its reader until it closes.
+  void _wire() {
+    final current = _playback.source;
+    final source = current is VideoSiteClient ? VideoSources.current : current;
+    if (_playback.host == VideoHost.videoMode || _playback.item == null) _playback.source = source;
+    VideoDownloads.shared.source = source;
+    VideoPreviewer.shared.headers = source.playbackHeaders;
+    _syncPreviews();
+    // A saved or watched video whose picture address has gone stale gets a fresh one from its page.
+    final store = VideoStore.shared;
+    VideoThumbnailCache.shared
+      ?..refresh = (item) async {
+        if (!store.holds(item)) return null;
+        try {
+          return (await source.detail(item.key)).item.thumbnailURL;
+        } on Object {
+          return null;
+        }
+      }
+      // A library video keeps its picture once it loads, even one that came from another device.
+      ..holds = store.holds;
+    // A video saved by hand without its tags has its own page read once, so search finds it by them.
+    store.readPage = (item) async {
+      try {
+        return await source.detail(item.key);
+      } on Object {
+        return null;
+      }
+    };
+  }
+
   void dispose() {
+    VideoStore.shared.removeListener(_siteChanged);
     state.removeListener(_stateChanged);
     _playback.removeListener(_syncPreviews);
     _lifecycle.dispose();

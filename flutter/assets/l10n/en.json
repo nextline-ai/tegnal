@@ -2995,6 +2995,8 @@
  "video.download.storage": "Storage Used",
  "video.download.deleteAll": "Delete All Downloads",
  "video.download.footer": "Videos are fetched one at a time with a pause between them, so the website is never asked for much at once. Downloaded files are not part of backups or iCloud.",
+ "video.download.hls": "Keep Downloads as HLS",
+ "video.download.hls.footer": "Downloads keep the website's HLS stream on the device instead of a plain file. Needed for full quality on some websites, whose plain files are small or refused.",
  "video.account": "Website Account",
  "video.account.signedIn": "Signed In",
  "video.account.footer": "You sign in on the website's own page. The app does not keep your password; only the sign-in itself (its cookies) is kept in this device's keychain. Signed in, videos your account may watch open.",

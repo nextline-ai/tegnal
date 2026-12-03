@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import '../support/swift_json.dart';
+import 'hydrated_parser.dart';
+import 'scripted_parser.dart';
 import 'tube_parser.dart';
 
 // Video mode's models, ported from `VideoModels.swift`. Their JSON is the Swift `Codable` shape, so a
@@ -10,13 +12,26 @@ import 'tube_parser.dart';
 /// How a video website is read. Websites are connected by their address and recognized by what
 /// their pages are made of, never by name; more kinds join here as they are supported.
 enum VideoEngine {
-  tube;
+  /// Cards with a video key, the player's variables in one object ([TubeParser]).
+  tube,
+
+  /// The player set up by a row of script calls, cards with an encoded id ([ScriptedParser]).
+  scripted,
+
+  /// The whole page state in one JSON object, stream addresses hidden as hex ([HydratedParser]).
+  hydrated;
 
   /// The short name the connection sheet's type list uses.
-  String get shortTitle => 'Tube';
+  String get shortTitle => switch (this) {
+    VideoEngine.tube => 'Tube',
+    VideoEngine.scripted => 'Script',
+    VideoEngine.hydrated => 'State',
+  };
 
   /// The kind of video website a home page belongs to, by its structure.
   static VideoEngine? recognizing(String html) {
+    if (HydratedParser.isPage(html)) return VideoEngine.hydrated;
+    if (ScriptedParser.isPage(html)) return VideoEngine.scripted;
     // Lists of cards that carry a video key, a category list by number, and the player's variables.
     const marks = ['data-video-vkey', 'pcVideoListItem', 'videoCategory', 'flashvars_', 'data-mediabook'];
     if (marks.where(html.contains).length >= 2) return VideoEngine.tube;
@@ -40,6 +55,13 @@ class VideoSite {
   static String domainOf(String url) {
     final host = (Uri.tryParse(url)?.host ?? '').toLowerCase();
     return host.startsWith('www.') ? host.substring(4) : host;
+  }
+
+  /// Whether a host is the website's own (its address or one under it).
+  static bool owns(String? host, String domain) {
+    final bare = host?.toLowerCase().replaceAll(RegExp(r'^\.+|\.+$'), '');
+    if (bare == null || bare.isEmpty || domain.isEmpty) return false;
+    return bare == domain || bare.endsWith('.$domain');
   }
 
   /// The home address a typed address stands for.

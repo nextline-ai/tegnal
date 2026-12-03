@@ -9,7 +9,7 @@ import 'package:video_player/video_player.dart' as vp;
 
 import '../content/manga_urls.dart' show ContentPreferences;
 import '../support/privacy_settings.dart';
-import 'tube_client.dart';
+import 'video_sources.dart';
 import 'video_downloads.dart';
 import 'video_models.dart';
 import 'video_store.dart';
@@ -153,7 +153,7 @@ class VideoStill {
 /// where on screen it is shown. It outlives the screens that show it, so a video carries on from the full
 /// player to the small one.
 class VideoPlayback extends ChangeNotifier {
-  VideoPlayback({VideoProviding? source, VideoStore? store}) : source = source ?? TubeClient.shared, store = store ?? VideoStore.shared {
+  VideoPlayback({VideoProviding? source, VideoStore? store}) : source = source ?? VideoSources.current, store = store ?? VideoStore.shared {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'pictureInPictureChanged') {
         isPictureInPicture = call.arguments == true;

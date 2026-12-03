@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/support/l10n.dart';
 import '../../core/video/video_account.dart';
+import '../../core/video/video_downloads.dart' show VideoDownloadPreferences;
 import '../../core/video/video_models.dart';
 import '../../core/video/video_store.dart';
 import '../design/grouped_form.dart';
@@ -74,7 +75,10 @@ class VideoSitesView extends StatelessWidget {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text(site.name),
-                                  Text(Uri.tryParse(site.baseURL)?.host ?? site.baseURL, style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+                                  Text(
+                                    Uri.tryParse(site.baseURL)?.host ?? site.baseURL,
+                                    style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                                  ),
                                 ],
                               ),
                             ),
@@ -144,7 +148,11 @@ class _VideoSiteSettingsViewState extends State<VideoSiteSettingsView> {
           prominentHeader: true,
           rowColor: row,
           header: Text(L10n.text('Website Address')),
-          children: [FormRow(child: Text(_site.baseURL, style: TegnalType.style(17, color: secondary)))],
+          children: [
+            FormRow(
+              child: Text(_site.baseURL, style: TegnalType.style(17, color: secondary)),
+            ),
+          ],
         ),
         const SizedBox(height: 28),
         FormSection(
@@ -171,6 +179,20 @@ class _VideoSiteSettingsViewState extends State<VideoSiteSettingsView> {
           ],
         ),
         const SizedBox(height: 28),
+        // Downloads keep the website's HLS stream, on by default where the plain files are small or refused.
+        FormSection(
+          rowColor: row,
+          footer: Text(L10n.text('video.download.hls.footer')),
+          children: [
+            SettingsToggleRow(
+              key: const ValueKey('video.download.hls'),
+              title: L10n.text('video.download.hls'),
+              value: VideoDownloadPreferences.downloadsHLS(_site.id, _site.engine),
+              onChanged: (value) => setState(() => VideoDownloadPreferences.setDownloadsHLS(value, _site.id)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 28),
         // The account of this website: shown while it is the one browsed, as the sign-in is kept under its address.
         ListenableBuilder(
           listenable: Listenable.merge([VideoStore.shared, VideoAccount.changes]),
@@ -182,12 +204,7 @@ class _VideoSiteSettingsViewState extends State<VideoSiteSettingsView> {
                   header: Text(L10n.text('video.account')),
                   footer: Text(L10n.text('video.account.footer')),
                   children: [
-                    SettingsLinkRow(
-                      title: L10n.text('Sign In to Website'),
-                      tinted: true,
-                      chevron: false,
-                      onTap: () => VideoStore.shared.select(_site),
-                    ),
+                    SettingsLinkRow(title: L10n.text('Sign In to Website'), tinted: true, chevron: false, onTap: () => VideoStore.shared.select(_site)),
                   ],
                 ),
         ),

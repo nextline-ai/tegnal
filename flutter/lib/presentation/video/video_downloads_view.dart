@@ -5,12 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/support/l10n.dart';
-import '../../core/video/tube_client.dart';
-import '../../core/video/tube_parser.dart';
 import '../../core/video/video_account.dart';
 import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
+import '../../core/video/video_sources.dart';
 import '../../core/video/video_store.dart';
+import '../../core/video/video_transport.dart';
+import '../../core/content/site_account.dart' show SiteClearance;
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
@@ -49,7 +50,7 @@ void installVideoDownloadsAndAccount() {
   VideoSettingsView.bottom = (context, changed) => [const _DownloadsSection()];
   VideoAccount.changes.addListener(() {
     final client = VideoRouter.shared.source;
-    if (client is TubeClient) client.accountChanged();
+    if (client is VideoSiteClient) client.accountChanged();
   });
 }
 
@@ -220,19 +221,14 @@ class _ImportRowState extends State<_ImportRow> {
 
   Future<void> _import() async {
     final client = VideoRouter.shared.source;
-    if (client is! TubeClient) return;
+    if (client is! VideoSiteClient) return;
     setState(() {
       _importing = true;
       _message = null;
     });
     String message;
     try {
-      final result = await VideoAccountImport.run(
-        store: VideoStore.shared,
-        folderName: L10n.text('video.account.favoritesFolder'),
-        favorites: client.accountFavorites,
-        subscriptions: client.accountSubscriptions,
-      );
+      final result = await VideoAccountImport.run(store: VideoStore.shared, folderName: L10n.text('video.account.favoritesFolder'), client: client);
       message = L10n.text('video.account.imported', ['${result.videos}', '${result.people}']);
     } on Object catch (error) {
       message = VideoText.message(error is VideoError ? error : VideoError.blocked).detail;
@@ -253,7 +249,9 @@ class _ImportRowState extends State<_ImportRow> {
       children: [
         Row(
           children: [
-            Expanded(child: Text(L10n.text('video.account.import'), style: TegnalType.style(17, color: TegnalColors.tint.resolveFrom(context)))),
+            Expanded(
+              child: Text(L10n.text('video.account.import'), style: TegnalType.style(17, color: TegnalColors.tint.resolveFrom(context))),
+            ),
             if (_importing) const CupertinoActivityIndicator(),
           ],
         ),
@@ -340,7 +338,11 @@ class _DownloadsSectionState extends State<_DownloadsSection> {
 /// app's own request user agent and the website's age-gate cookies already answered. The web view's cookies
 /// are cleared before and after, so nothing of it stays behind but the cookies kept.
 class VideoSignInView extends StatefulWidget {
-  const VideoSignInView({super.key});
+  const VideoSignInView({super.key, this.client});
+
+  /// The website's reader: its sign-in page, its hosts, and how its pages name an account. The chosen
+  /// website's when none is given.
+  final VideoSiteClient? client;
 
   @override
   State<VideoSignInView> createState() => _VideoSignInViewState();
@@ -355,7 +357,9 @@ class _VideoSignInViewState extends State<VideoSignInView> {
   bool _sawForm = false;
   bool _done = false;
 
-  static bool _isSite(Uri url) => TubeParser.isOwn(url.host);
+  late final VideoSiteClient _client = widget.client ?? VideoSources.current;
+
+  bool _isSite(Uri url) => _client.isOwn(url.host);
 
   @override
   void initState() {
@@ -376,16 +380,25 @@ class _VideoSignInViewState extends State<VideoSignInView> {
     } on Object {
       // A web view without a cookie store of its own starts as it is.
     }
-    // The person passed the app's own age check long ago; the website's gate is answered as the app's requests answer it.
+    final home = Uri.parse(_client.signInURL);
+    final domain = VideoSite.domainOf(home.toString());
+    final clearance = SiteClearance.entryFor(home);
     final manager = WebViewCookieManager();
-    for (final name in ['accessAgeDisclaimerPH', 'age_verified', 'cookiesBannerSeen']) {
-      await manager.setCookie(WebViewCookie(name: name, value: '1', domain: '.${TubeParser.domain}'));
+    // The person passed the app's own age check long ago; the website's gate is answered as the app's requests answer it.
+    if (_client.engine == VideoEngine.tube) {
+      for (final name in ['accessAgeDisclaimerPH', 'age_verified', 'cookiesBannerSeen']) {
+        await manager.setCookie(WebViewCookie(name: name, value: '1', domain: '.$domain'));
+      }
+    }
+    // A bot check the app passed for this website lets its sign-in page through too.
+    for (final MapEntry(:key, :value) in (clearance?.cookies ?? const <String, String>{}).entries) {
+      await manager.setCookie(WebViewCookie(name: key, value: value, domain: '.$domain'));
     }
     late final WebViewController controller;
     controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      // The same browser the app's requests name, so the sign-in holds for them.
-      ..setUserAgent(TubeClient.userAgent)
+      // The same browser the app's requests name (the one that passed the website's check), so the sign-in holds for them.
+      ..setUserAgent(clearance?.userAgent ?? VideoTransport.userAgent)
       ..setNavigationDelegate(
         NavigationDelegate(
           // Only secure pages, and nothing opened in a window of its own.
@@ -413,10 +426,11 @@ class _VideoSignInViewState extends State<VideoSignInView> {
           },
         ),
       )
-      ..loadRequest(Uri.parse('${TubeParser.base}/login'));
+      ..loadRequest(home);
     _watcher?.cancel();
     // Signed in means: the page asked for a password, and now a page of the website no longer does and
-    // offers to sign out. Looked for twice a second, since the page signs in without loading anew.
+    // offers to sign out (or holds the cookie the website marks an account with). Looked for twice a
+    // second, since the page signs in without loading anew.
     _watcher = Timer.periodic(const Duration(milliseconds: 500), (_) => _check(controller));
     if (mounted) setState(() => _controller = controller);
   }
@@ -429,7 +443,7 @@ class _VideoSignInViewState extends State<VideoSignInView> {
     final Object? result;
     try {
       result = await controller.runJavaScriptReturningResult(
-        "JSON.stringify([!!document.querySelector('input[type=password]'), !!document.querySelector('a[href*=\"/user/logout\"], a[href*=\"logout\"]')])",
+        "JSON.stringify([!!document.querySelector('input[type=password]'), !!document.querySelector('a[href*=\"logout\"], a[href*=\"signout\"], a[href*=\"sign-out\"], a[href*=\"/account/logout\"]')])",
       );
     } on Object {
       return;
@@ -441,7 +455,12 @@ class _VideoSignInViewState extends State<VideoSignInView> {
       _sawForm = true;
       return;
     }
-    if (!_sawForm || state[2] != 'true' || _done) return;
+    if (!_sawForm || _done) return;
+    final origin = Uri.parse('${url.scheme}://${url.host}/');
+    final header = await WebCookies.header(origin);
+    final cookies = VideoAccount.fromHeader(header, domain: VideoSite.domainOf(origin.toString()));
+    final marked = cookies.any((cookie) => cookie.name == 'UID' && cookie.value.isNotEmpty && cookie.value != '0');
+    if (state[2] != 'true' && !marked || _done) return;
     _done = true;
     _watcher?.cancel();
     // The account's own page, for reading its favorites and subscriptions later.
@@ -450,12 +469,11 @@ class _VideoSignInViewState extends State<VideoSignInView> {
       final link = await controller.runJavaScriptReturningResult(
         "(function(){var a=document.querySelector('a[href*=\"/users/\"]');return a?a.getAttribute('href'):''})()",
       );
-      name = TubeParser.accountNameFromLink('$link');
+      name = _client.accountName('$link'.replaceAll('"', ''));
     } on Object {
       name = null;
     }
-    final header = await WebCookies.header(Uri.parse('${TubeParser.base}/'));
-    VideoAccount.signIn(VideoAccount.fromHeader(header), name: name);
+    VideoAccount.signIn(cookies, name: name);
     if (mounted) Navigator.of(context).pop();
   }
 

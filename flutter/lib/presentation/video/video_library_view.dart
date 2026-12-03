@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/support/l10n.dart';
-import '../../core/video/tube_client.dart';
+import '../../core/video/video_sources.dart';
 import '../../core/video/video_account.dart';
 import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
@@ -192,13 +192,8 @@ class _VideoSavedViewState extends State<VideoSavedView> {
   Future<void> _refresh() async {
     final client = VideoRouter.shared.source;
     await Future.wait([
-      if (client is TubeClient)
-        VideoLibraryRefresh.shared.refreshFavorites(
-          store: _store,
-          folderName: L10n.text('video.account.favoritesFolder'),
-          favorites: client.accountFavorites,
-          subscriptions: client.accountSubscriptions,
-        ),
+      if (client is VideoSiteClient)
+        VideoLibraryRefresh.shared.refreshFavorites(store: _store, folderName: L10n.text('video.account.favoritesFolder'), client: client),
       if (VideoSavedView.syncLibrary case final sync?) sync(),
     ]);
   }
