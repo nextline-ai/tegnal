@@ -3652,3 +3652,5 @@
 "Videos in Downloads are deleted with their downloaded files." = "ダウンロードフォルダの動画は、ダウンロードしたファイルも一緒に削除されます。";
 
 "What was downloaded so far is deleted." = "これまでにダウンロードした分も削除されます。";
+"video.download.hls" = "HLSでダウンロード";
+"video.download.hls.footer" = "通常のファイルの代わりに、ウェブサイトのHLSストリームを端末に保存します。通常のファイルが低画質だったり受け取れなかったりするウェブサイトでは、この方式で元の画質のまま保存できます。";

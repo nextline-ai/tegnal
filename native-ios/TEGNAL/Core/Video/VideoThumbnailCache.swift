@@ -39,7 +39,7 @@ actor VideoThumbnailCache {
             let sessions = RoutedSessions(configuration: config, delegate: nil, guarded: true)
             self.load = { url in
                 var request = URLRequest(url: url)
-                request.setValue(TubeParser.playbackHeaders["Referer"], forHTTPHeaderField: "Referer")
+                request.setValue(VideoSources.current.playbackHeaders["Referer"], forHTTPHeaderField: "Referer")
                 let (data, response) = try await sessions.data(for: request)
                 guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else { throw URLError(.badServerResponse) }
                 return data

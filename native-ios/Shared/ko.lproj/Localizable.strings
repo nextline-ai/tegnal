@@ -3652,3 +3652,5 @@
 "Videos in Downloads are deleted with their downloaded files." = "다운로드 폴더의 동영상은 다운로드한 파일도 함께 삭제돼요.";
 
 "What was downloaded so far is deleted." = "지금까지 받은 부분도 삭제돼요.";
+"video.download.hls" = "HLS로 다운로드";
+"video.download.hls.footer" = "일반 파일 대신 웹사이트의 HLS 스트림을 기기에 보관합니다. 일반 파일이 저화질이거나 받을 수 없는 웹사이트에서는 이 방식이어야 원래 화질로 받을 수 있습니다.";

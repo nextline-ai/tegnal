@@ -12,7 +12,7 @@ enum ChatVideoSupport {
         #if DEBUG
         if VideoUITestSupport.enabled { return VideoUITestSupport.source }
         #endif
-        return TubeClient.shared
+        return VideoSources.current
     }
 
     /// The reader while video mode can be used now, else nil.
