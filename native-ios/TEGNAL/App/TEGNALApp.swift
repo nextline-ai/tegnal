@@ -155,6 +155,8 @@ struct TEGNALApp: App {
         ReaderPreferences.applyDefaultChanges()
         _stage = State(initialValue: HomeStage.shared)
         #if DEBUG
+        // UI tests have no comic text models: Japanese pages are read with Vision, as before the models.
+        if ContentUITestSupport.enabled, !ProcessInfo.processInfo.arguments.contains("--comic-text-models-test") { ComicTextReader.visionForTests = true }
         let environment = ContentUITestSupport.enabled || ContentUITestSupport.unitTestsEnabled ? ContentUITestSupport.environment() : AppEnvironment.standard()
         #else
         let environment = AppEnvironment.standard()

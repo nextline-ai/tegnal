@@ -114,11 +114,13 @@ object ImageTranslator {
                     val keepEffects = call.argument<Boolean>("keepEffects") != false
                     // The comic text models' folder when they are downloaded and turned on (`ComicTextModelStore`).
                     val comicText = call.argument<String>("comicText")?.let { File(it) to (call.argument<Int>("comicTextVersion") ?: 0) }
+                    // AI translation translates the lines elsewhere (the chat server): ML Kit only reads them.
+                    val machine = call.argument<Boolean>("machine") != false
                     if (path == null || target == null) {
                         result.error("invalid", "An image and a target language are required.", null)
                     } else {
                         executor.execute {
-                            val outcome = runCatching { translate(File(path), target, language, improved, rtl, keepEffects, comicText) }
+                            val outcome = runCatching { translate(File(path), target, language, improved, rtl, keepEffects, comicText, machine) }
                             main.post {
                                 outcome.fold(
                                     onSuccess = { result.success(it) },
@@ -261,6 +263,7 @@ object ImageTranslator {
     private fun translate(
         file: File, target: String, languageTag: String?, improved: Boolean, rtl: Boolean, keepEffects: Boolean = true,
         comicText: Pair<File, Int>? = null,
+        machine: Boolean = true,
     ): Map<String, Any?> {
         val targetLanguage = TranslateLanguage.fromLanguageTag(target)
             ?: throw TranslationFailure("unsupportedLanguage", "This translation language is not available.")
@@ -316,7 +319,9 @@ object ImageTranslator {
         val foreign = blocks.filter { it.language != targetLanguage }
         if (foreign.isEmpty()) throw TranslationFailure("alreadyTarget", "This image is already in the translation language.")
         val translated = HashMap<PageText.Piece, String>()
-        for ((source, group) in foreign.groupBy { it.language }) {
+        // Without machine translation each block keeps its own text for the caller to translate.
+        if (!machine) for (block in foreign) translated[block] = block.text
+        for ((source, group) in if (machine) foreign.groupBy { it.language } else emptyMap()) {
             val pair = "$source>$targetLanguage"
             val translator = translators[pair] ?: Translation.getClient(
                 TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(targetLanguage).build(),
