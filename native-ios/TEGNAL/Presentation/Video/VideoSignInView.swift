@@ -22,7 +22,7 @@ struct VideoSignInView: View {
                 } else {
                     VStack(spacing: 0) {
                         if loading { ProgressView().progressViewStyle(.linear) }
-                        VideoSignInWebView(loading: $loading, failure: $failure) { cookies, name in
+                        VideoSignInWebView(client: VideoSources.current, loading: $loading, failure: $failure) { cookies, name in
                             guard VideoAccount.signIn(cookies, name: name) else { return }
                             finished()
                             dismiss()
@@ -40,6 +40,8 @@ struct VideoSignInView: View {
 }
 
 private struct VideoSignInWebView: UIViewRepresentable {
+    /// The chosen website's reader: its sign-in page, its hosts, and how its pages name an account.
+    let client: any VideoSiteClient
     @Binding var loading: Bool
     @Binding var failure: String?
     let signedIn: ([HTTPCookie], String?) -> Void
@@ -55,18 +57,27 @@ private struct VideoSignInWebView: UIViewRepresentable {
         NetworkBypass.apply(to: configuration.websiteDataStore)
         let view = WKWebView(frame: .zero, configuration: configuration)
         // The same browser the app's requests name, so the sign-in holds for them.
-        view.customUserAgent = TubeClient.userAgent
+        let home = client.signInURL
+        view.customUserAgent = SiteClearance.entry(for: home)?.userAgent ?? VideoTransport.userAgent
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.accessibilityIdentifier = "video.signIn.web"
         context.coordinator.watch(view)
         // The person passed the app's own age check long ago; the website's gate is answered as the app's requests answer it.
         let store = configuration.websiteDataStore.httpCookieStore
+        let domain = VideoSite.domain(of: home)
+        let engine = client.engine
         Task { @MainActor in
-            for name in ["accessAgeDisclaimerPH", "age_verified", "cookiesBannerSeen"] {
-                if let cookie = HTTPCookie(properties: [.name: name, .value: "1", .domain: "." + TubeParser.domain, .path: "/", .secure: true]) { await store.setCookie(cookie) }
+            if engine == .tube {
+                for name in ["accessAgeDisclaimerPH", "age_verified", "cookiesBannerSeen"] {
+                    if let cookie = HTTPCookie(properties: [.name: name, .value: "1", .domain: "." + domain, .path: "/", .secure: true]) { await store.setCookie(cookie) }
+                }
             }
-            view.load(URLRequest(url: TubeParser.base.appendingPathComponent("login")))
+            // A bot check the app passed for this website lets its sign-in page through too.
+            for (name, value) in SiteClearance.entry(for: home)?.cookies ?? [:] {
+                if let cookie = HTTPCookie(properties: [.name: name, .value: value, .domain: "." + domain, .path: "/", .secure: true]) { await store.setCookie(cookie) }
+            }
+            view.load(URLRequest(url: home))
         }
         return view
     }
@@ -106,23 +117,25 @@ private struct VideoSignInWebView: UIViewRepresentable {
         init(_ parent: VideoSignInWebView) { self.parent = parent }
 
         /// Signed in means: the page asked for a password, and now a page of the website no longer does
-        /// and offers to sign out. Looked for twice a second, since the page signs in without loading anew.
+        /// and offers to sign out (or holds the cookie the website marks an account with). Looked for
+        /// twice a second, since the page signs in without loading anew.
         func watch(_ view: WKWebView) {
             watcher = Task { [weak self, weak view] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
                     guard let self, let view, !self.done, !view.isLoading,
-                          TubeParser.isOwn(host: view.url?.host) else { continue }
-                    let script = "[!!document.querySelector('input[type=password]'), !!document.querySelector('a[href*=\"/user/logout\"], a[href*=\"logout\"]')]"
+                          self.parent.client.isOwn(host: view.url?.host) else { continue }
+                    let script = "[!!document.querySelector('input[type=password]'), !!document.querySelector('a[href*=\"logout\"], a[href*=\"signout\"], a[href*=\"sign-out\"], a[href*=\"/account/logout\"]')]"
                     guard let state = try? await view.evaluateJavaScript(script) as? [Bool], state.count == 2 else { continue }
                     if state[0] { self.sawForm = true; continue }
-                    guard self.sawForm, state[1] else { continue }
-                    self.done = true
                     let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+                    let marked = cookies.contains { $0.name == "UID" && !$0.value.isEmpty && $0.value != "0" && self.parent.client.isOwn(host: $0.domain) }
+                    guard self.sawForm, state[1] || marked else { continue }
+                    self.done = true
                     // The account's own page, for reading its favorites and subscriptions later.
                     let link = try? await view.evaluateJavaScript("(function(){var a=document.querySelector('a[href*=\"/users/\"]');return a?a.getAttribute('href'):''})()") as? String
                     self.stop()
-                    self.parent.signedIn(cookies, link.flatMap(TubeParser.accountName(link:)))
+                    self.parent.signedIn(cookies, link.flatMap(self.parent.client.accountName(link:)))
                 }
             }
         }

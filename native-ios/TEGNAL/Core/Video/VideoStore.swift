@@ -211,10 +211,16 @@ final class VideoStore {
 
     /// Points the reader at the chosen website; with none connected it points nowhere.
     private func applySelectedSite() {
-        let base = selectedSite?.baseURL ?? URL(string: "https://video.invalid")!
-        guard TubeParser.base != base else { return }
-        TubeParser.base = base
-        Task { await TubeClient.shared.accountChanged() }
+        let site = selectedSite
+        guard VideoSources.currentSite != site || site == nil && TubeParser.base.host != "video.invalid" else { return }
+        VideoSources.select(site)
+        // The tube reader is one for all tube websites: it follows the chosen one.
+        if site?.engine ?? .tube == .tube {
+            let base = site?.baseURL ?? URL(string: "https://video.invalid")!
+            guard TubeParser.base != base else { return }
+            TubeParser.base = base
+            Task { await TubeClient.shared.accountChanged() }
+        }
     }
 
     /// Connects a website, or returns the one already connected at that address.

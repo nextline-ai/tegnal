@@ -7,27 +7,30 @@ import Security
 enum VideoAccount {
     static let didChange = Notification.Name("videoAccountDidChange")
     private static let service = "work.nextline.tegnal.video-account"
-    /// One sign-in for each connected website, kept under its address.
-    private static var account: String { TubeParser.domain }
+    /// One sign-in for each connected website, kept under its address; the chosen website's unless named.
+    private static var account: String { VideoSources.currentDomain }
     private static let lock = NSLock()
     private nonisolated(unsafe) static var cached: [String: [String: String]] = [:]
     /// Tests keep their sign-in in memory.
     nonisolated(unsafe) static var usesKeychain = true
 
-    private static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    private static func query(_ site: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: site]
     }
 
-    /// What every request carries.
-    static var cookies: [String: String] { stored.filter { !$0.key.hasPrefix("@") } }
+    /// What every request to the chosen website carries.
+    static var cookies: [String: String] { cookies(forDomain: account) }
+    /// What every request to one website carries.
+    static func cookies(forDomain domain: String) -> [String: String] { stored(domain).filter { !$0.key.hasPrefix("@") } }
 
-    private static var stored: [String: String] {
+    private static var stored: [String: String] { stored(account) }
+
+    private static func stored(_ site: String) -> [String: String] {
         lock.lock(); defer { lock.unlock() }
-        let site = account
         if let known = cached[site] { return known }
         var value: [String: String] = [:]
         if usesKeychain, !ContentPreferences.isIsolated {
-            var read = query
+            var read = query(site)
             read[kSecReturnData as String] = true
             var result: CFTypeRef?
             if SecItemCopyMatching(read as CFDictionary, &result) == errSecSuccess, let data = result as? Data {
@@ -55,7 +58,7 @@ enum VideoAccount {
         var result: [String: String] = [:]
         for cookie in all {
             let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            guard TubeParser.isOwn(host: domain), !cookie.value.isEmpty, cookie.value != "deleted",
+            guard VideoSite.owns(domain, domain: account), !cookie.value.isEmpty, cookie.value != "deleted",
                   cookie.name.count <= 100, cookie.value.count <= 4096, cookie.expiresDate.map({ $0 > now }) ?? true else { continue }
             result[cookie.name] = cookie.value
         }
@@ -74,8 +77,10 @@ enum VideoAccount {
     static func signOut() { store([:]) }
 
     private static func store(_ value: [String: String]) {
+        let site = account
+        let query = query(site)
         lock.lock()
-        cached[account] = value
+        cached[site] = value
         if usesKeychain, !ContentPreferences.isIsolated {
             if value.isEmpty { SecItemDelete(query as CFDictionary) }
             else if let data = try? JSONEncoder().encode(value),
@@ -103,44 +108,66 @@ enum VideoAccount {
     /// it and then runs, so a request is never dropped and the website is never read twice at once.
     private static var running: [String: Task<Result, Error>] = [:]
 
-    /// `newOnly` (pull to refresh): reads favorites from the first page only until a page brings
-    /// nothing new, and leaves subscriptions alone.
-    static func run(site: String? = nil, newOnly: Bool = false, client: TubeClient = .shared, store: VideoStore = .shared, folderName: String,
+    /// `newOnly` (pull to refresh): reads each list from its first page only until a page brings
+    /// nothing new, and leaves subscriptions alone. Each of the account's favorite lists fills a folder
+    /// of its own, the same one on every import (the default list's is named `folderName`).
+    static func run(site: String? = nil, newOnly: Bool = false, client: (any VideoSiteClient)? = nil, store: VideoStore = .shared, folderName: String,
                     pause: Duration = .milliseconds(1500), favorites: ((Int) async throws -> VideoPage)? = nil,
-                    subscriptions: (() async throws -> [VideoPerson])? = nil) async throws -> Result {
+                    subscriptions: (() async throws -> [VideoPerson])? = nil, defaults: UserDefaults = ContentPreferences.defaults) async throws -> Result {
         let key = site ?? store.selectedSite?.id ?? ""
+        let reader = client ?? store.selectedSite.map(VideoSources.client(for:)) ?? VideoSources.current
         let previous = running[key]
         let task = Task { @MainActor in
             _ = try? await previous?.value
-            return try await importOnce(newOnly: newOnly, client: client, store: store, folderName: folderName, pause: pause,
-                                        favorites: favorites, subscriptions: subscriptions)
+            return try await importOnce(site: key, newOnly: newOnly, client: reader, store: store, folderName: folderName, pause: pause,
+                                        favorites: favorites, subscriptions: subscriptions, defaults: defaults)
         }
         running[key] = task
         defer { if running[key] == task { running[key] = nil } }
         return try await task.value
     }
 
-    private static func importOnce(newOnly: Bool, client: TubeClient, store: VideoStore, folderName: String, pause: Duration,
-                                   favorites: ((Int) async throws -> VideoPage)?, subscriptions: (() async throws -> [VideoPerson])?) async throws -> Result {
+    /// A pause between two pages, a little different each time, as a person's would be.
+    private static func rest(_ pause: Duration) async throws {
+        guard pause > .zero else { return }
+        let jitter = Double.random(in: 1...2)
+        try await Task.sleep(for: pause * jitter)
+    }
+
+    private static func importOnce(site: String, newOnly: Bool, client: any VideoSiteClient, store: VideoStore, folderName: String, pause: Duration,
+                                   favorites: ((Int) async throws -> VideoPage)?, subscriptions: (() async throws -> [VideoPerson])?,
+                                   defaults: UserDefaults) async throws -> Result {
         var result = Result()
-        var folder: VideoFolder?
-        for page in 1...pageLimit {
-            let listed: VideoPage
-            if let favorites { listed = try await favorites(page) } else { listed = try await client.accountFavorites(page: page) }
-            var added = 0
-            // A favorite kept only in Downloads is not saved yet: it moves to the favorites' folder.
-            for item in listed.items where !store.isSaved(item) {
-                if folder == nil { folder = store.addFolder(folderName) }
-                store.save(item, folderID: folder?.id ?? "", readsPage: false)
-                result.videos += 1; added += 1
+        let lists: [VideoFavoriteList]
+        if favorites != nil { lists = [VideoFavoriteList(id: "favorites", name: "", path: "", isDefault: true)] }
+        else { lists = try await client.favoriteLists() }
+        var folders = defaults.dictionary(forKey: "video.import.folders") as? [String: String] ?? [:]
+        for (number, list) in lists.enumerated() {
+            if number > 0 { try await rest(pause) }
+            let place = site + "|" + list.id
+            var folder = folders[place].flatMap { id in store.folders.first { $0.id == id } }
+            for page in 1...pageLimit {
+                let listed: VideoPage
+                if let favorites { listed = try await favorites(page) } else { listed = try await client.favorites(list, page: page) }
+                var added = 0
+                // A favorite kept only in Downloads is not saved yet: it moves to the favorites' folder.
+                for item in listed.items where !store.isSaved(item) {
+                    if folder == nil {
+                        let name = list.isDefault || list.name.isEmpty ? folderName : list.name
+                        folder = store.folders.first { $0.name == name } ?? store.addFolder(name)
+                        if let folder { folders[place] = folder.id; defaults.set(folders, forKey: "video.import.folders") }
+                    }
+                    store.save(item, folderID: folder?.id ?? "", readsPage: false)
+                    result.videos += 1; added += 1
+                }
+                guard listed.hasMore, !listed.items.isEmpty, !newOnly || added > 0 else { break }
+                try await rest(pause)
             }
-            guard listed.hasMore, !listed.items.isEmpty, !newOnly || added > 0 else { break }
-            try await Task.sleep(for: pause)
         }
         if newOnly { return result }
-        try await Task.sleep(for: pause)
+        try await rest(pause)
         let people: [VideoPerson]
-        if let subscriptions { people = try await subscriptions() } else { people = try await client.accountSubscriptions() }
+        if let subscriptions { people = try await subscriptions() } else { people = try await client.subscriptions() }
         for person in people where !store.isFollowing(person) {
             store.toggleFollow(person)
             result.people += 1

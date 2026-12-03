@@ -92,7 +92,8 @@ struct VideoRootView: View {
         #if DEBUG
         if VideoUITestSupport.enabled { return VideoUITestSupport.source }
         #endif
-        return TubeClient.shared
+        // The chosen website's own reader: each kind of website reads its pages its own way.
+        return VideoStore.shared.selectedSite.map(VideoSources.client(for:)) ?? TubeClient.shared
     }
     private var active: Bool { env.mode == .video }
 
@@ -139,22 +140,8 @@ struct VideoRootView: View {
         .appSheet(isPresented: $router.showsQueue) {
             VideoQueueView().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
         }
-        .onAppear {
-            playback.source = source
-            VideoDownloads.shared.source = source
-            VideoPreviewer.shared.headers = source.playbackHeaders
-            syncPreviews()
-            // A saved or watched video whose picture address has gone stale gets a fresh one from its page.
-            let source = source, store = VideoStore.shared
-            Task {
-                await VideoThumbnailCache.shared.setRefresh { item in
-                    guard await store.holds(item) else { return nil }
-                    return try? await source.detail(key: item.key).item.thumbnailURL
-                }
-                await VideoThumbnailCache.shared.setHolds { item in await store.holds(item) }
-                store.readPage = { item in try? await source.detail(key: item.key) }
-            }
-        }
+        .onAppear { wire() }
+        .onChange(of: VideoStore.shared.selectedSiteID) { _, _ in wire() }
         .onChange(of: router.wantsExplore) { _, wants in
             guard wants else { return }
             selectedTab = .works
@@ -169,6 +156,24 @@ struct VideoRootView: View {
         }
         .onChange(of: env.adultModesClosed) { _, closed in if closed { playback.close() } }
         .onChange(of: playback.stage) { _, _ in syncPreviews() }
+    }
+
+    /// Hands the chosen website's reader to the player, downloads, previews and picture refresh.
+    private func wire() {
+        if playback.host == .videoMode || playback.item == nil { playback.source = source }
+        VideoDownloads.shared.source = source
+        VideoPreviewer.shared.headers = source.playbackHeaders
+        syncPreviews()
+        // A saved or watched video whose picture address has gone stale gets a fresh one from its page.
+        let source = source, store = VideoStore.shared
+        Task {
+            await VideoThumbnailCache.shared.setRefresh { item in
+                guard await store.holds(item) else { return nil }
+                return try? await source.detail(key: item.key).item.thumbnailURL
+            }
+            await VideoThumbnailCache.shared.setHolds { item in await store.holds(item) }
+            store.readPage = { item in try? await source.detail(key: item.key) }
+        }
     }
 
     /// A tab's root, under the header every library's tabs wear. Safe Mode shows only all-ages images, so it hides the videos.

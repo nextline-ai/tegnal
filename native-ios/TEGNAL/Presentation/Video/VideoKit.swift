@@ -437,7 +437,7 @@ struct VideoItemMenu: View {
         if let uploader = item.uploader, let openUploader {
             Button { openUploader(uploader) } label: { Label(uploader.name, systemImage: "person.crop.circle") }
         }
-        ShareLink(item: TubeParser.videoURL(key: item.key)) { Label(L10n.text("Share"), systemImage: "square.and.arrow.up") }
+        ShareLink(item: VideoSources.current.shareURL(key: item.key)) { Label(L10n.text("Share"), systemImage: "square.and.arrow.up") }
     }
 }
 

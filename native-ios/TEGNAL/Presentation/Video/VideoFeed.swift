@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 
 private struct VideoSourceKey: EnvironmentKey {
-    static let defaultValue: any VideoProviding = TubeClient.shared
+    static let defaultValue: any VideoProviding = VideoSources.current
 }
 extension EnvironmentValues {
     /// The website video mode reads from; a fixture in UI tests.
@@ -618,26 +618,34 @@ struct VideoFeedView: View {
 
     // MARK: Filters
 
+    /// What the chosen kind of website offers its lists.
+    private var capabilities: VideoCapabilities { (VideoStore.shared.selectedSite?.engine ?? .tube).capabilities }
     private var sorts: [VideoSort] {
-        if query != nil { return [.featured, .newest, .mostViewed, .topRated, .longest] }
-        if isPerson { return [.newest, .mostViewed, .topRated, .longest] }
-        return [.featured, .hot, .mostViewed, .topRated, .newest, .longest]
+        if query != nil { return capabilities.searchSorts }
+        if isPerson { return capabilities.personSorts }
+        return capabilities.browseSorts
     }
+    /// Filters apply where the website takes them: some take them on searches only.
+    private var filtersApply: Bool { !isPerson && (query != nil || !capabilities.filtersOnlySearch) }
     private func title(_ sort: VideoSort) -> String { sort == .featured && query != nil ? L10n.text("Most Relevant") : VideoText.title(sort) }
     private var activeFilters: Int { (request.length != .any ? 1 : 0) + (request.production != .any ? 1 : 0) + (request.hdOnly ? 1 : 0) }
-    private var usesPeriod: Bool { request.sort == .mostViewed || request.sort == .topRated }
+    private var usesPeriod: Bool { capabilities.periodSorts.contains(request.sort) && (query != nil || !capabilities.filtersOnlySearch || request.sort != .featured) }
 
     private var filters: some View {
         HStack(spacing: 8) {
-            if !isPerson {
+            if filtersApply {
                 BrowseFilterMenu(title: activeFilters == 0 ? L10n.text("Filters") : L10n.text("Filters") + " \(activeFilters)", icon: "line.3.horizontal.decrease") {
-                    Picker(L10n.text("Length"), selection: $request.length) {
-                        ForEach(VideoLength.allCases) { Text(VideoText.title($0)).tag($0) }
+                    if capabilities.lengths {
+                        Picker(L10n.text("Length"), selection: $request.length) {
+                            ForEach(VideoLength.allCases) { Text(VideoText.title($0)).tag($0) }
+                        }
                     }
-                    Picker(L10n.text("Production"), selection: $request.production) {
-                        ForEach(VideoProduction.allCases) { Text(VideoText.title($0)).tag($0) }
+                    if capabilities.productions {
+                        Picker(L10n.text("Production"), selection: $request.production) {
+                            ForEach(VideoProduction.allCases) { Text(VideoText.title($0)).tag($0) }
+                        }
                     }
-                    Toggle(L10n.text("HD Only"), isOn: $request.hdOnly)
+                    if capabilities.hdOnly { Toggle(L10n.text("HD Only"), isOn: $request.hdOnly) }
                 }.accessibilityIdentifier("video.filters")
             }
             if isRoot, query == nil {
@@ -652,12 +660,23 @@ struct VideoFeedView: View {
                 Picker(L10n.text("Sort"), selection: $request.sort) { ForEach(sorts) { Text(title($0)).tag($0) } }
                 if usesPeriod {
                     Picker(L10n.text("Period"), selection: $request.period) {
-                        ForEach(VideoPeriod.allCases) { Text(VideoText.title($0)).tag($0) }
+                        ForEach(capabilities.periods) { Text(VideoText.title($0)).tag($0) }
                     }
                 }
             }.accessibilityIdentifier("video.sort")
         }
         .sensoryFeedback(.selection, trigger: request.sort)
+        .onAppear(perform: settleFilters)
+        .onChange(of: request) { _, _ in settleFilters() }
+    }
+
+    /// A sort, period or filter the chosen website does not offer becomes one it does (the first offered).
+    private func settleFilters() {
+        var settled = request
+        if !sorts.isEmpty, !sorts.contains(settled.sort) { settled.sort = sorts[0] }
+        if usesPeriod, !capabilities.periods.contains(settled.period) { settled.period = capabilities.periods.last ?? .all }
+        if !capabilities.productions { settled.production = .any }
+        if settled != request { request = settled }
     }
 }
 
