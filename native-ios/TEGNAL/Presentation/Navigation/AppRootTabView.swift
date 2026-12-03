@@ -41,6 +41,7 @@ public struct AppRootTabView: View {
             // Video mode's library lives there too.
             VideoStore.shared.attach(env.booru.database)
             VideoDownloads.shared.attach(env.booru.database)
+            VideoDownloads.shared.connect(to: VideoStore.shared)
             #if DEBUG
             VideoUITestSupport.seedIfAsked(VideoStore.shared)
             #endif

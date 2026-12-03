@@ -16,6 +16,7 @@ struct VideoRow: View {
                 .overlay(alignment: .bottomTrailing) {
                     if item.duration > 0 { VideoBadge(text: VideoFormat.duration(item.duration)).padding(5) }
                 }
+                .overlay(alignment: .topLeading) { if VideoDownloads.shared.isDownloaded(item) { VideoDownloadedBadge(inset: 5) } }
                 .overlay {
                     if playing {
                         Color.black.opacity(0.5)
@@ -65,7 +66,7 @@ struct VideoSavedView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @SwiftUI.AppStorage("video.showsRecentInSaved", store: ContentPreferences.defaults) private var showsRecent = true
     private var store: VideoStore { .shared }
-    private var folders: [VideoFolder] { store.shownFolders(unfiledName: L10n.text("Uncategorized")) }
+    private var folders: [VideoFolder] { VideoDownloadsFolder.shownFolders() }
 
     var body: some View {
         let geometry = ArtworkGridGeometry.folders(width: width, chosen: env.folderColumns(for: .video), regular: sizeClass == .regular,
@@ -92,25 +93,21 @@ struct VideoSavedView: View {
                         }
                         .buttonStyle(.plain).accessibilityIdentifier("video.recentFolder")
                     }
-                    if !VideoDownloads.shared.shown.isEmpty {
-                        NavigationLink(value: VideoRoute.downloads) {
-                            VideoFolderCard(title: L10n.text("video.downloads"), color: RecentFolderStyle.color, items: VideoDownloads.shared.shown.prefix(4).map(\.item), count: VideoDownloads.shared.shown.count)
-                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        }
-                        .buttonStyle(.plain).accessibilityIdentifier("video.downloadsFolder")
-                    }
                     ForEach(folders) { folder in
-                        NavigationLink(value: VideoRoute.folder(folder)) {
+                        // Downloads is a folder like the others, listing the downloads still coming too.
+                        NavigationLink(value: folder.isDownloads ? VideoRoute.downloads : VideoRoute.folder(folder)) {
                             card(folder).contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .contextMenu { menu(for: folder) }
                         }
-                        .buttonStyle(.plain).accessibilityIdentifier("video.folder.\(folder.id)")
+                        .buttonStyle(.plain).accessibilityIdentifier(folder.isDownloads ? "video.downloadsFolder" : "video.folder.\(folder.id)")
                     }
                 }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs(width - $0) > 0.5 { width = $0 } }
         .scrollDismissesKeyboard(.interactively)
+        // Reads the signed-in website's favorites and the iCloud library again now, as comics' Saved does.
+        .refreshable { await VideoLibraryRefresh.shared.refresh(env: env) }
         .navigationDestination(item: $searchResults) { VideoFolderContentsView(kind: .search($0.query)) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -141,16 +138,17 @@ struct VideoSavedView: View {
     }
 
     private func card(_ folder: VideoFolder) -> some View {
-        let saved = store.saved(in: folder.id)
+        let items = folder.isDownloads ? VideoDownloadsFolder.items() : store.saved(in: folder.id).map(\.item)
         // The mark shows only where it tells folders apart: with more than one website connected.
-        return VideoFolderCard(title: folder.name, color: folder.color, items: saved.prefix(4).map(\.item), count: saved.count,
-                               isGlobal: folder.isGlobal && !folder.isUnfiled && store.sites.count > 1)
+        return VideoFolderCard(title: folder.name, color: folder.color, items: Array(items.prefix(4)), count: items.count,
+                               isGlobal: folder.isGlobal && !folder.isUnfiled && !folder.isDownloads && store.sites.count > 1)
     }
 
     @ViewBuilder private func menu(for folder: VideoFolder) -> some View {
-        Button(L10n.text("Change Color"), systemImage: "paintpalette") { recoloring = folder }
+        // Downloads keeps its name and color, and goes away by itself once empty, as comics' does.
+        if !folder.isDownloads { Button(L10n.text("Change Color"), systemImage: "paintpalette") { recoloring = folder } }
         if store.folders.count > 1 { Button(L10n.text("Reorder Folders"), systemImage: "arrow.up.arrow.down") { reordering = true } }
-        if !folder.isUnfiled {
+        if !folder.isUnfiled && !folder.isDownloads {
             Button(L10n.text("Rename Folder"), systemImage: "pencil") { renaming = folder; renameDraft = folder.name; showRename = true }
             // As in image mode: a global folder shows whichever website is chosen.
             Toggle(isOn: Binding(get: { folder.isGlobal }, set: { store.setGlobal(folder, $0) })) { Label(L10n.text("Global Folder"), systemImage: "globe") }
@@ -223,6 +221,21 @@ private struct VideoContinueCard: View {
     }
 }
 
+/// Saved's Downloads folder: downloaded videos saved nowhere else, after the downloads still coming
+/// of videos saved nowhere (which land there once whole).
+@MainActor enum VideoDownloadsFolder {
+    static func coming(store: VideoStore = .shared, downloads: VideoDownloads = .shared) -> [VideoItem] {
+        downloads.shown.filter { $0.state != .done && !store.isKept($0.item) }.map(\.item)
+    }
+    static func items(store: VideoStore = .shared, downloads: VideoDownloads = .shared) -> [VideoItem] {
+        coming(store: store, downloads: downloads) + store.saved(in: VideoFolder.downloadsID).map(\.item)
+    }
+    /// Saved's folders, with Downloads after Uncategorized while it holds anything.
+    static func shownFolders(store: VideoStore = .shared) -> [VideoFolder] {
+        store.shownFolders(unfiledName: L10n.text("Uncategorized"), downloadsName: L10n.text("Downloads"), downloads: coming(store: store).count)
+    }
+}
+
 /// A folder's videos, what was watched lately, or a search of everything saved: the same screen
 /// the other libraries show for a folder, with its search field, Select and the grid.
 struct VideoFolderContentsView: View {
@@ -244,8 +257,10 @@ struct VideoFolderContentsView: View {
     private var entries: [Entry] {
         if isDownloads {
             let words = query.lowercased().split(whereSeparator: \.isWhitespace)
-            return downloads.shown.filter { entry in words.allSatisfy { entry.item.title.lowercased().contains($0) } }
-                .map { Entry(item: $0.item, caption: VideoText.state($0, progress: downloads.progress)) }
+            return VideoDownloadsFolder.items().filter { item in
+                let hay = ([item.title, item.uploader?.name ?? ""] + (item.tags ?? []) + (item.categories ?? [])).joined(separator: " ").lowercased()
+                return words.allSatisfy { hay.contains($0) }
+            }.map { Entry(item: $0, caption: VideoText.state(downloads.download(for: $0), progress: downloads.progress)) }
         }
         if isHistory {
             let words = query.lowercased().split(whereSeparator: \.isWhitespace)
@@ -263,7 +278,7 @@ struct VideoFolderContentsView: View {
         switch kind {
         case .folder(let folder): store.folders.first { $0.id == folder.id }?.name ?? folder.name
         case .history: L10n.text("Recent Videos")
-        case .downloads: L10n.text("video.downloads")
+        case .downloads: L10n.text("Downloads")
         case .search: L10n.text("Saved")
         }
     }
@@ -286,7 +301,7 @@ struct VideoFolderContentsView: View {
                         } else {
                             ArtworkGrid(mode: .video) { _ in
                                 ForEach(entries) { entry in
-                                    VideoLibraryCell(item: entry.item, caption: entry.caption, selection: selecting ? $selection : nil, showsSaved: isHistory || isDownloads) {
+                                    VideoLibraryCell(item: entry.item, caption: entry.caption, selection: selecting ? $selection : nil, showsSaved: isHistory) {
                                         VideoItemMenu(item: entry.item, openUploader: { VideoRouter.shared.open($0) })
                                         if isHistory {
                                             Button(role: .destructive) { store.forget(entry.item) } label: { Label(L10n.text("Remove from History"), systemImage: "clock.badge.xmark") }
@@ -314,7 +329,7 @@ struct VideoFolderContentsView: View {
                             .accessibilityLabel(L10n.text(selecting ? "Done" : "Select")).accessibilityIdentifier("video.select")
                         if selecting {
                             Button { selection = Set(entries.map(\.id)) } label: { Image(systemName: "checkmark.circle.fill") }.accessibilityLabel(L10n.text("Select All"))
-                            if !isHistory, !isDownloads {
+                            if !isHistory {
                                 Menu {
                                     ForEach(store.shownFolders(unfiledName: L10n.text("Uncategorized"))) { target in
                                         Button(target.name) { store.move(chosen(entries), to: target.id); selection.removeAll(); selecting = false }
@@ -336,13 +351,14 @@ struct VideoFolderContentsView: View {
             .alert(L10n.text("Delete Selected Items?"), isPresented: $confirmingDelete) {
                 Button(L10n.text("Delete"), role: .destructive) {
                     let items = chosen(entries)
-                    if isDownloads { for item in items { downloads.remove(item) } }
+                    // In Downloads a video goes with its file; a download still coming is cancelled.
+                    if isDownloads { for item in items { if store.isKept(item) { store.unsave(item) } else { downloads.remove(item) } } }
                     else if isHistory { for item in items { store.forget(item) } } else { store.unsave(items) }
                     selection.removeAll(); selecting = false
                 }
                 Button(L10n.text("Cancel"), role: .cancel) {}
             } message: {
-                Text(isDownloads ? L10n.text("video.downloads.deleteNote") : isHistory ? L10n.text("They leave Recent Videos, and the place you left each one is forgotten. Saved videos stay saved.")
+                Text(isDownloads ? L10n.text("Videos in Downloads are deleted with their downloaded files.") : isHistory ? L10n.text("They leave Recent Videos, and the place you left each one is forgotten. Saved videos stay saved.")
                      : L10n.text("%@ videos will be removed from Saved.", selection.count.formatted()))
             }
         }

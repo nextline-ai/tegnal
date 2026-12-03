@@ -456,7 +456,10 @@ struct BooruFolder: Identifiable, Hashable, Sendable {
     static func isUncategorized(_ id: String) -> Bool { id == "unsorted" || id.hasPrefix(uncategorizedPrefix) }
     /// Kept from when each server had a folder of its own name, which is now its Uncategorized.
     static let uncategorizedPrefix = "site:"
-    var plainName: String { isUncategorized ? L10n.text("Uncategorized") : BooruServer.displayName(name) }
+    var plainName: String { isUncategorized ? L10n.text("Uncategorized") : isDownloads ? L10n.text("Downloads") : BooruServer.displayName(name) }
+    /// Where downloaded images saved in no other folder are kept; global, so any server's fit.
+    static let downloadsID = "downloads"
+    var isDownloads: Bool { id == Self.downloadsID }
     var displayName: String { FolderRule.markedName(plainName, isSmart: isSmart) }
     /// Whether an image of a server may sit here.
     func holds(serverID: String) -> Bool { isGlobal || self.serverID == serverID }

@@ -127,26 +127,67 @@ abstract final class VideoAccountImport {
   /// Pages of favorites read in one import; each holds a few dozen videos.
   static const pageLimit = 15;
 
+  /// The import under way for each website (by its id). One asked for while another runs waits for it
+  /// and then runs, so a request is never dropped and the website is never read twice at once.
+  static final Map<String, Future<({int videos, int people})>> _running = {};
+
+  /// [newOnly] (pull to refresh): reads favorites from the first page only until a page brings nothing
+  /// new, and leaves subscriptions alone.
   static Future<({int videos, int people})> run({
     required VideoStore store,
     required String folderName,
     required Future<VideoPage> Function(int page) favorites,
     required Future<List<VideoPerson>> Function() subscriptions,
     Duration pause = const Duration(milliseconds: 1500),
+    String? site,
+    bool newOnly = false,
+  }) {
+    final key = site ?? store.selectedSite?.id ?? '';
+    final previous = _running[key];
+    late final Future<({int videos, int people})> task;
+    task = () async {
+      if (previous != null) {
+        try {
+          await previous;
+        } on Object {
+          // The one before failed; this one still runs.
+        }
+      }
+      try {
+        return await _importOnce(store: store, folderName: folderName, favorites: favorites, subscriptions: subscriptions, pause: pause, newOnly: newOnly);
+      } finally {
+        if (identical(_running[key], task)) _running.remove(key);
+      }
+    }();
+    _running[key] = task;
+    return task;
+  }
+
+  static Future<({int videos, int people})> _importOnce({
+    required VideoStore store,
+    required String folderName,
+    required Future<VideoPage> Function(int page) favorites,
+    required Future<List<VideoPerson>> Function() subscriptions,
+    required Duration pause,
+    required bool newOnly,
   }) async {
     var videos = 0, people = 0;
     VideoFolder? folder;
     for (var page = 1; page <= pageLimit; page++) {
       final listed = await favorites(page);
+      var added = 0;
+      // A favorite kept only in Downloads is not saved yet: it moves to the favorites' folder.
       for (final item in listed.items) {
         if (store.isSaved(item)) continue;
         folder ??= store.addFolder(folderName);
         store.save(item, folderID: folder?.id ?? '', readsPage: false);
         videos++;
+        added++;
       }
-      if (!listed.hasMore || listed.items.isEmpty) break;
+      if (!listed.hasMore || listed.items.isEmpty || (newOnly && added == 0)) break;
       await Future<void>.delayed(pause);
     }
+    if (newOnly) return (videos: videos, people: 0);
     await Future<void>.delayed(pause);
     for (final person in await subscriptions()) {
       if (store.isFollowing(person)) continue;
@@ -154,5 +195,37 @@ abstract final class VideoAccountImport {
       people++;
     }
     return (videos: videos, people: people);
+  }
+}
+
+/// Pull to refresh in video mode's Saved: the signed-in website's favorites read again for what is new.
+/// A website read in the last half minute is not read again, so pulling repeatedly does not hammer it.
+class VideoLibraryRefresh {
+  static final shared = VideoLibraryRefresh();
+  static const interval = Duration(seconds: 30);
+  final Map<String, DateTime> _readAt = {};
+
+  /// Whether a website's favorites may be read now; true notes the read.
+  bool mayRead(String site, {DateTime? now}) {
+    final time = now ?? DateTime.now();
+    final last = _readAt[site];
+    if (last != null && time.difference(last) < interval) return false;
+    _readAt[site] = time;
+    return true;
+  }
+
+  Future<void> refreshFavorites({
+    required VideoStore store,
+    required String folderName,
+    required Future<VideoPage> Function(int page) favorites,
+    required Future<List<VideoPerson>> Function() subscriptions,
+  }) async {
+    final site = store.selectedSite;
+    if (site == null || !VideoAccount.isSignedIn || !mayRead(site.id)) return;
+    try {
+      await VideoAccountImport.run(store: store, folderName: folderName, favorites: favorites, subscriptions: subscriptions, site: site.id, newOnly: true);
+    } on Object {
+      // Pulled again later, it is read again.
+    }
   }
 }

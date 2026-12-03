@@ -2,6 +2,7 @@ import 'censor_settings_view.dart';
 import '../../core/censor/censor_settings.dart';
 import '../../core/censor/censor_engine.dart';
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -75,6 +76,7 @@ class BooruMediaView extends StatefulWidget {
     required this.post,
     required this.server,
     required this.url,
+    this.localVideo,
     required this.active,
     required this.notes,
     required this.showNotes,
@@ -92,6 +94,9 @@ class BooruMediaView extends StatefulWidget {
   final BooruPost post;
   final BooruServer server;
   final String url;
+
+  /// A downloaded video's file on this device, played in place of the website's.
+  final File? localVideo;
   final bool active;
   final List<BooruNote> notes;
   final bool showNotes;
@@ -306,6 +311,27 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
   }
 
   Future<void> _loadVideo() async {
+    // A downloaded video plays from the device; the website only when its file is gone.
+    final local = _videoViaBrowser ? null : widget.localVideo;
+    if (local != null && local.existsSync()) {
+      final controller = VideoPlayerController.file(local, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
+      _video = controller;
+      controller.addListener(_videoChanged);
+      try {
+        await controller.initialize();
+        if (!mounted || _video != controller) return;
+        await controller.setVolume(BooruVideoAudioPreferences(widget.booru.booruDefaults).muted ? 0 : 1);
+        if (widget.active) await controller.play();
+        setState(() => _imageSize = controller.value.size);
+        _scheduleControlsHide();
+        return;
+      } on Object {
+        if (!mounted || _video != controller) return;
+        controller.removeListener(_videoChanged);
+        unawaited(controller.dispose());
+        _video = null;
+      }
+    }
     // A server behind a browser check refuses the player's own requests, as it does direct image
     // requests; then the browser's own player streams the video with the validated connection.
     if (BooruWebTransport.isAvailable && (_videoViaBrowser || BooruWebTransport.prefersBrowser(widget.server))) {

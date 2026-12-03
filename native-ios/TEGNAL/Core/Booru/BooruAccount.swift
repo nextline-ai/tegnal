@@ -727,11 +727,12 @@ struct BooruCommentProvider: WorkExtrasProviding {
 }
 
 extension BooruStore {
-    /// Which folder each saved image of a server sits in.
+    /// Which folder each saved image of a server sits in. An image kept only for its download is not
+    /// a favorite, so it is left out.
     func favoriteFolders(serverID: String) throws -> [Int64: String] {
         try database.read { db in
             var result: [Int64: String] = [:]
-            for row in try Row.fetchAll(db, sql: "SELECT post_id, folder_id FROM favorites WHERE server_id = ?", arguments: [serverID]) {
+            for row in try Row.fetchAll(db, sql: "SELECT post_id, folder_id FROM favorites WHERE server_id = ? AND folder_id != ?", arguments: [serverID, BooruFolder.downloadsID]) {
                 result[row["post_id"]] = row["folder_id"]
             }
             return result
@@ -759,6 +760,8 @@ extension BooruStore {
             let decoder = JSONDecoder(), encoder = JSONEncoder()
             for id in removals {
                 guard let data = try Data.fetchOne(db, sql: "SELECT payload FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [serverID, id]) else { continue }
+                // A downloaded image the server no longer keeps stays in Downloads.
+                if try Self.keepInDownloads(serverID: serverID, postID: id, db: db) { continue }
                 try TasteStore.record(.remove, item: Self.tasteItem(decoder.decode(BooruPost.self, from: data), db: db), db: db)
                 try db.execute(sql: "DELETE FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [serverID, id])
             }
@@ -768,9 +771,12 @@ extension BooruStore {
             let now = Date().timeIntervalSince1970
             for (index, (post, folder)) in additions.enumerated() where post.serverID == serverID {
                 let target = try folder ?? Self.smartDestination(for: post, landing: landing, db: db)
-                // Each keeps its own moment, so the order they came in stays.
-                try db.execute(sql: "INSERT OR IGNORE INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?)",
-                               arguments: [serverID, post.postID, try encoder.encode(post), now - Double(index) * 0.001, target])
+                // Each keeps its own moment, so the order they came in stays. An image kept only in
+                // Downloads becomes a favorite.
+                try db.execute(sql: """
+                    INSERT INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(server_id, post_id) DO UPDATE SET folder_id = excluded.folder_id WHERE favorites.folder_id = ?
+                    """, arguments: [serverID, post.postID, try encoder.encode(post), now - Double(index) * 0.001, target, BooruFolder.downloadsID])
                 if db.changesCount > 0 { try TasteStore.record(.imported, item: Self.tasteItem(post, db: db), db: db) }
             }
         }
@@ -797,6 +803,11 @@ final class BooruAccountSync {
     /// A server whose favorites can be synced, waiting for the person to choose how to start.
     var setupOffer: BooruFavoritesSetupOffer?
     @ObservationIgnored private var syncing = Set<String>()
+    /// A sync asked for while one was running, run again once it ends (true when it reads the server),
+    /// so an image saved during a sync is not left until the next change.
+    @ObservationIgnored private var syncAgain: [String: Bool] = [:]
+    /// When each server's favorites were last read because the person pulled to refresh.
+    @ObservationIgnored private var refreshedAt: [String: Date] = [:]
     /// At most this many favorites change on a server in one sync; the rest wait for the next.
     static let sendsPerSync = 30
     /// At most this many images are looked up by number in one sync.
@@ -1084,12 +1095,41 @@ final class BooruAccountSync {
 
     /// Brings a server's favorites and the folders into step. `pull` reads the server again; without
     /// it only changes made in the app are sent.
+    /// A sync asked for while one runs is not dropped: it runs once that one ends.
     @discardableResult
     func sync(_ server: BooruServer, pull: Bool = true, remote fetched: BooruAccountFavorites? = nil) async throws -> FavoriteSyncPlan? {
+        guard accounts.favorites.state(for: server.id) != nil, accounts.identity(serverID: server.id) != nil else { return nil }
+        guard syncing.insert(server.id).inserted else {
+            syncAgain[server.id] = (syncAgain[server.id] ?? false) || pull || fetched != nil
+            return nil
+        }
+        defer { syncing.remove(server.id) }
+        var plan = try await syncOnce(server, pull: pull, remote: fetched)
+        while let again = syncAgain.removeValue(forKey: server.id), !Task.isCancelled {
+            plan = try await syncOnce(server, pull: again, remote: nil) ?? plan
+        }
+        return plan
+    }
+
+    /// Whether a server's favorites sync is running now.
+    func isSyncing(_ server: BooruServer) -> Bool { syncing.contains(server.id) }
+
+    /// Pull to refresh in image Saved: reads each signed-in server's favorites again now and sends
+    /// what changed in the app, waiting for a sync already running. A server read in the last half
+    /// minute is not read again, so pulling repeatedly does not hammer it.
+    func refresh() async {
+        for server in store.servers where accounts.identity(serverID: server.id) != nil {
+            guard accounts.favorites.state(for: server.id) != nil else { await setUp(server); continue }
+            let recent = refreshedAt[server.id].map { Date().timeIntervalSince($0) < 30 } ?? false
+            if !recent { refreshedAt[server.id] = Date() }
+            _ = try? await sync(server, pull: !recent)
+            while syncing.contains(server.id), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        }
+    }
+
+    private func syncOnce(_ server: BooruServer, pull: Bool, remote fetched: BooruAccountFavorites?) async throws -> FavoriteSyncPlan? {
         let favoritesStore = accounts.favorites
         guard var state = favoritesStore.state(for: server.id), let identity = accounts.identity(serverID: server.id) else { return nil }
-        guard syncing.insert(server.id).inserted else { return nil }
-        defer { syncing.remove(server.id) }
         let folders = store.folderIDs()
         var missing = false
         for (list, folder) in state.folders where !folders.contains(folder) { state.folders[list] = nil; missing = true }
@@ -1127,8 +1167,10 @@ final class BooruAccountSync {
         var described = read?.posts ?? [:]
         let saved = try store.favoriteFolders(serverID: server.id)
         let unknown = plan.local.compactMap { change -> Int64? in
-            if case .place(let id, _) = change, saved[id] == nil, described[id] == nil { return id }
-            return nil
+            guard case .place(let id, _) = change, saved[id] == nil, described[id] == nil else { return nil }
+            // Kept only in Downloads: the library already describes it.
+            if let kept = store.savedPost(serverID: server.id, postID: id) { described[id] = kept; return nil }
+            return id
         }
         if !unknown.isEmpty, let found = try? await client.posts(server, ids: Array(unknown.prefix(Self.lookupsPerSync))) {
             for post in found { described[post.postID] = post }
@@ -1184,6 +1226,28 @@ final class BooruAccountSync {
         return plan
     }
 
+    @ObservationIgnored private var downloadsConnected = false
+
+    /// Keeps image Saved's Downloads folder in step with downloads: a finished download saved nowhere
+    /// goes in, a deleted download comes out, and an image deleted from Downloads takes its download
+    /// along. Downloads finished before the folder existed are brought in once.
+    func connectDownloadsFolder(_ downloads: DownloadStore = .shared, defaults: UserDefaults = .standard) {
+        guard !downloadsConnected else { return }
+        downloadsConnected = true
+        downloads.postDownloaded = { [weak self] post in _ = try? self?.store.saveToDownloads(post) }
+        downloads.postDeleted = { [weak self] post in try? self?.store.leaveDownloads(post) }
+        NotificationCenter.default.addObserver(forName: .downloadedPostsDeleted, object: nil, queue: .main) { [weak downloads] note in
+            guard let ids = note.object as? Set<String> else { return }
+            MainActor.assumeIsolated { for id in ids { downloads?.removePost(id) } }
+        }
+        let adopted = "library.imageDownloadsFolderAdopted"
+        guard !defaults.bool(forKey: adopted) else { return }
+        for item in downloads.items where item.mode == .booru && item.status == .completed {
+            if let post = item.post, downloads.downloadedMedia(post) != nil { _ = try? store.saveToDownloads(post) }
+        }
+        defaults.set(true, forKey: adopted)
+    }
+
     /// While the app is open: sets up servers signed in since, reads each server's favorites again
     /// after half an hour, and sends changes made in the app.
     func run() async {
@@ -1198,9 +1262,9 @@ final class BooruAccountSync {
             try Row.fetchAll(db, sql: "SELECT server_id, post_id, folder_id FROM favorites ORDER BY 1, 2")
         }
         do {
-            var first = true
+            // The first value is sent too: an image saved while the servers above were read is not
+            // missed. With nothing changed, a sync sends nothing and reads nothing.
             for try await _ in observation.values(in: store.database) {
-                if first { first = false; continue }
                 try await Task.sleep(for: .seconds(1))
                 for server in store.servers where accounts.favorites.state(for: server.id) != nil {
                     _ = try? await sync(server, pull: false)

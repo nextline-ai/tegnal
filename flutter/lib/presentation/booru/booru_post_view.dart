@@ -27,7 +27,6 @@ import '../design/app_sheet.dart';
 import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
-import '../settings/downloads_view.dart';
 import '../challenge/challenge_play_view.dart' show ChallengeViewerControls;
 import 'booru_common.dart';
 import 'booru_favorites_view.dart';
@@ -783,10 +782,55 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   void _openFolders() =>
       _sheet((context, controller) => BooruFolderPicker(booru: _booru, post: _post, discovery: widget.discovery, scrollController: controller), medium: true);
 
+  /// Starts the download; the quick menu's ring shows it going, in place of the Downloads page.
   void _download() {
     _booru.downloads.store.enqueuePost(_post, _server);
     _viewing.note(TasteViewingAction.download);
-    _sheet((context, controller) => DownloadsView(downloads: _booru.downloads, booru: true, inSheet: true), grabber: false);
+    _showToast(L10n.text('Downloading'));
+  }
+
+  /// Offers to delete this image's download; the viewer goes on showing it from the website.
+  Future<void> _confirmDownloadDelete() async {
+    final delete = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('Delete Download?')),
+        content: Text(L10n.text('This removes the downloaded files from this device.')),
+        actions: [
+          CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('Delete'))),
+          CupertinoDialogAction(onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Cancel'))),
+        ],
+      ),
+    );
+    if (delete != true || !mounted) return;
+    _booru.downloads.store.removePost(_post.id);
+    _showToast(L10n.text('Download deleted'));
+  }
+
+  /// Tapped while it downloads: cancel it, or (when it stopped) start it again.
+  Future<void> _confirmDownloadCancel() async {
+    final store = _booru.downloads.store;
+    final post = _post;
+    final stalled = store.isPostStalled(post);
+    final choice = await showCupertinoDialog<String>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('Cancel Download?')),
+        content: Text(L10n.text('The part downloaded so far is deleted.')),
+        actions: [
+          CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, 'cancel'), child: Text(L10n.text('Cancel Download'))),
+          if (stalled) CupertinoDialogAction(onPressed: () => Navigator.pop(context, 'resume'), child: Text(L10n.text('Resume'))),
+          CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('Keep Downloading'))),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'cancel') {
+      store.removePost(post.id);
+      _showToast(L10n.text('Download canceled'));
+    } else if (choice == 'resume') {
+      store.resumePost(post);
+    }
   }
 
   Future<void> _share() async {
@@ -865,6 +909,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                           post: _post,
                           server: server,
                           url: url,
+                          localVideo: _post.isVideo && !_post.isUgoira ? _booru.downloads.store.downloadedMedia(_post)?.$2 : null,
                           active: _mediaActive && _mediaStatus != 'error',
                           notes: _notes,
                           showNotes: _showNotes,
@@ -1043,11 +1088,36 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     );
   }
 
-  Widget _menuActions({required bool compact}) {
+  /// Redrawn as the download moves on, so the ring fills and the icon turns filled when it is done.
+  Widget _menuActions({required bool compact}) =>
+      ListenableBuilder(listenable: _booru.downloads.store, builder: (context, _) => _menuActionsNow(compact: compact));
+
+  Widget _menuActionsNow({required bool compact}) {
     final favorite = _booru.store.isFavorite(_post);
     Widget symbol(IconData icon) => Icon(icon, size: 24, color: const Color(0xFFFFFFFF));
+    // A downloaded image shows a filled icon; tapping it again offers to delete the download.
+    // While it downloads, a ring turns around the icon and fills, in place of the Downloads page.
+    final store = _booru.downloads.store;
+    final downloaded = store.isPostDownloaded(_post);
+    final progress = downloaded ? null : store.postProgress(_post);
     final items = <(String, Widget, VoidCallback?)>[
-      (L10n.text('Download Work'), symbol(CupertinoIcons.arrow_down_circle), _download),
+      (
+        L10n.text(downloaded ? 'Downloaded' : progress != null ? 'Downloading' : 'Download Work'),
+        Icon(
+          downloaded
+              ? CupertinoIcons.arrow_down_circle_fill
+              : progress != null
+              ? CupertinoIcons.arrow_down
+              : CupertinoIcons.arrow_down_circle,
+          size: progress != null && compact ? 13 : 24,
+          color: const Color(0xFFFFFFFF),
+        ),
+        downloaded
+            ? _confirmDownloadDelete
+            : progress != null
+            ? _confirmDownloadCancel
+            : _download,
+      ),
       (
         WorkSaveResult.actionTitle(saved: favorite, mode: TasteMode.booru),
         favorite ? Icon(CupertinoIcons.heart_fill, size: 24, color: SystemColors.pink.resolveFrom(context)) : symbol(CupertinoIcons.heart),
@@ -1075,11 +1145,12 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     if (!compact) {
       return ViewerQuickMenuGrid(
         children: [
-          for (final (title, icon, action) in items)
+          for (final (index, (title, icon, action)) in items.indexed)
             ViewerQuickMenuButton(
               title: title,
               icon: SizedBox(height: 26, child: Center(child: icon)),
               onTap: action,
+              progress: index == 0 ? progress : null,
             ),
         ],
       );
@@ -1097,10 +1168,12 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                       ? const SizedBox.shrink()
                       : Builder(
                           builder: (context) {
-                            final (title, icon, action) = items[row * columns + column];
+                            final index = row * columns + column;
+                            final (title, icon, action) = items[index];
                             return Semantics(
                               button: true,
                               label: title,
+                              value: index == 0 && progress != null ? downloadProgressValue(progress) : null,
                               enabled: action != null,
                               excludeSemantics: true,
                               child: GestureDetector(
@@ -1113,7 +1186,17 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        SizedBox(height: 24, child: Center(child: icon)),
+                                        SizedBox(
+                                          width: index == 0 && progress != null ? 26 : null,
+                                          height: index == 0 && progress != null ? 26 : 24,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              Center(child: icon),
+                                              if (index == 0 && progress != null) DownloadProgressRing(progress: progress, lineWidth: 2.5),
+                                            ],
+                                          ),
+                                        ),
                                         const SizedBox(height: 6),
                                         Text(
                                           title,

@@ -322,7 +322,8 @@ final class BooruStore: @unchecked Sendable {
         let revision = snapshotVersion
         if let value = snapshotLock.withLock({ cachedFavoriteIDs?.revision == revision ? cachedFavoriteIDs?.value : nil }) { return value }
         let value: Set<String> = (try? database.read { db in
-            Set(try Row.fetchAll(db, sql: "SELECT server_id, post_id FROM favorites").map { row in
+            // An image kept only for its download is not a favorite.
+            Set(try Row.fetchAll(db, sql: "SELECT server_id, post_id FROM favorites WHERE folder_id != ?", arguments: [BooruFolder.downloadsID]).map { row in
                 let serverID: String = row["server_id"]
                 let postID: Int64 = row["post_id"]
                 return "\(serverID):\(postID)"
@@ -336,13 +337,17 @@ final class BooruStore: @unchecked Sendable {
         favoriteIDs.contains(post.id)
     }
 
+    /// An image kept only in Downloads is not a favorite: adding it moves it to where favorites go.
+    /// A downloaded favorite removed goes back to Downloads instead of leaving the library.
     func toggleFavorite(_ post: BooruPost, context: DiscoveryContext = .unknown) throws {
         let adding = try database.write { db in
-            try db.execute(sql: "DELETE FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [post.serverID, post.postID])
-            let adding = db.changesCount == 0
+            let existing = try String.fetchOne(db, sql: "SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [post.serverID, post.postID])
+            let adding = existing == nil || existing == BooruFolder.downloadsID
             if adding {
                 let folder = try Self.smartDestination(for: post, landing: Self.defaultFolder(for: post.serverID, db: db), db: db)
-                try db.execute(sql: "INSERT INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?)", arguments: [post.serverID, post.postID, try JSONEncoder().encode(post), Date().timeIntervalSince1970, folder])
+                try db.execute(sql: "INSERT INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT(server_id, post_id) DO UPDATE SET folder_id = excluded.folder_id, saved_at = excluded.saved_at", arguments: [post.serverID, post.postID, try JSONEncoder().encode(post), Date().timeIntervalSince1970, folder])
+            } else if try !Self.keepInDownloads(serverID: post.serverID, postID: post.postID, db: db) {
+                try db.execute(sql: "DELETE FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [post.serverID, post.postID])
             }
             try TasteStore.record(adding ? .save : .remove, item: Self.tasteItem(post, db: db), context: context, db: db)
             return adding
@@ -459,7 +464,7 @@ final class BooruStore: @unchecked Sendable {
     /// a server's folder again, it stays in each server it holds images of, with the same name and
     /// color; a global folder holding nothing goes to `emptyServer`.
     func setGlobal(_ id: String, _ global: Bool, emptyServer: String?) throws {
-        guard !BooruFolder.isUncategorized(id) else { return }
+        guard !BooruFolder.isUncategorized(id), id != BooruFolder.downloadsID else { return }
         try database.write { db in
             if global {
                 try db.execute(sql: "UPDATE folders SET server_id = NULL WHERE id = ?", arguments: [id])
@@ -481,6 +486,10 @@ final class BooruStore: @unchecked Sendable {
         try database.write { db in
             let owner = try String.fetchOne(db, sql: "SELECT server_id FROM folders WHERE id = ?", arguments: [id])
             if BooruFolder.isUncategorized(id), let owner, try Self.server(owner, db: db) != nil { throw FolderDeletionError.containsWorks }
+            // Like Unfiled, Downloads goes only once it is empty.
+            if id == BooruFolder.downloadsID, try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM favorites WHERE folder_id = ?)", arguments: [id]) == true {
+                throw FolderDeletionError.downloadsContainsWorks
+            }
             try Self.moveImages(outOf: id, db: db)
             try db.execute(sql: "DELETE FROM folders WHERE id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM settings WHERE key = ?", arguments: [FolderRule.keyPrefix + id])
@@ -495,7 +504,9 @@ final class BooruStore: @unchecked Sendable {
 
     func saveFavorite(_ post: BooruPost, folderID: String? = nil, context: DiscoveryContext? = nil) throws {
         try database.write { db in
+            // Kept only in Downloads, it is saved as a new favorite would be.
             let existing = try String.fetchOne(db, sql: "SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [post.serverID, post.postID])
+                .flatMap { $0 == BooruFolder.downloadsID ? nil : $0 }
             let folderID = try folderID ?? existing ?? Self.smartDestination(for: post, landing: Self.defaultFolder(for: post.serverID, db: db), db: db)
             // Another server's folder never takes it; global folders take any image.
             guard try Self.folder(folderID, holds: post.serverID, db: db) else { throw BooruError.invalidResponse }
@@ -777,7 +788,8 @@ extension BooruStore {
         let servers = try decodedServers(db)
         let byAddress = Dictionary(servers.map { ($0.canonicalAddress, $0.id) }, uniquingKeysWith: { first, _ in first })
         let addresses = Dictionary(servers.map { ($0.id, $0.canonicalAddress) }, uniquingKeysWith: { first, _ in first })
-        for id in try String.fetchAll(db, sql: "SELECT id FROM folders ORDER BY position, name") where id != "unsorted" && (ids?.contains(id) ?? true) {
+        // Downloads stays global: it holds every server's downloaded images.
+        for id in try String.fetchAll(db, sql: "SELECT id FROM folders ORDER BY position, name") where id != "unsorted" && id != BooruFolder.downloadsID && (ids?.contains(id) ?? true) {
             if id.hasPrefix(BooruFolder.uncategorizedPrefix), let owner = byAddress[String(id.dropFirst(BooruFolder.uncategorizedPrefix.count))] {
                 try db.execute(sql: "UPDATE folders SET server_id = ? WHERE id = ?", arguments: [owner, id])
                 continue
@@ -879,5 +891,95 @@ enum BooruKeychain {
             item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw BooruError.storage }
         } else if result != errSecSuccess { throw BooruError.storage }
+    }
+}
+
+// MARK: Downloads
+
+/// Image-mode posts whose download is complete on this device, by `serverID:postID`, and the file
+/// each one's original address is kept in. DownloadStore keeps it current; the library reads it from
+/// any thread when an image leaves, and the viewer's image cache reads a downloaded image from it.
+final class DownloadedPosts: @unchecked Sendable {
+    static let shared = DownloadedPosts()
+    private let lock = NSLock()
+    private var ids: Set<String> = []
+    private var files: [String: URL] = [:]
+    func set(_ new: Set<String>, files byAddress: [String: URL] = [:]) { lock.withLock { ids = new; files = byAddress } }
+    func contains(_ id: String) -> Bool { lock.withLock { ids.contains(id) } }
+    func intersection(_ other: Set<String>) -> Set<String> { lock.withLock { ids.intersection(other) } }
+    /// The downloaded file of the image at this address, when it is on the device.
+    func file(for url: URL) -> URL? { lock.withLock { files[url.absoluteString] } }
+}
+
+extension Notification.Name {
+    /// Images deleted from the Downloads folder, whose downloads go with them (`object`: `Set<String>` of post ids).
+    static let downloadedPostsDeleted = Notification.Name("tegnal.downloadedPostsDeleted")
+}
+
+/// Downloads in image mode: a downloaded image saved in no other folder is kept in the global
+/// Downloads folder, so Saved shows it. An image is in one folder, so putting it in another takes it
+/// out of Downloads; deleting it from another folder brings it back here; deleting it here deletes
+/// the download too. An image only in Downloads is not a favorite: it is not counted as one and
+/// never sent to a server's favorites. Its stored name is the comics folder's sentinel, shown in the
+/// app's language.
+extension BooruStore {
+    static func downloadsFolder(_ db: Database, creating: Bool) throws -> String? {
+        if try String.fetchOne(db, sql: "SELECT id FROM folders WHERE id = ?", arguments: [BooruFolder.downloadsID]) != nil { return BooruFolder.downloadsID }
+        guard creating else { return nil }
+        try db.execute(sql: "INSERT INTO folders (id, name, color, position, server_id) VALUES (?, ?, ?, (SELECT COUNT(*) FROM folders), NULL)",
+                       arguments: [BooruFolder.downloadsID, AppDatabase.downloadsName, FolderPalette.gray])
+        return BooruFolder.downloadsID
+    }
+
+    /// Whether a saved image is kept only for its download, not as a favorite.
+    func isOnlyInDownloads(_ post: BooruPost) -> Bool {
+        _ = revision
+        return (try? database.read { try Self.isOnlyInDownloads(serverID: post.serverID, postID: post.postID, db: $0) }) == true
+    }
+
+    static func isOnlyInDownloads(serverID: String, postID: Int64, db: Database) throws -> Bool {
+        try String.fetchOne(db, sql: "SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [serverID, postID]) == BooruFolder.downloadsID
+    }
+
+    /// A downloaded image deleted from another folder goes to Downloads instead of leaving the
+    /// library. True when it was moved; false when it should be deleted.
+    static func keepInDownloads(serverID: String, postID: Int64, db: Database) throws -> Bool {
+        guard DownloadedPosts.shared.contains("\(serverID):\(postID)"),
+              let folder = try String.fetchOne(db, sql: "SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [serverID, postID]),
+              folder != BooruFolder.downloadsID, let downloads = try downloadsFolder(db, creating: true) else { return false }
+        try db.execute(sql: "UPDATE favorites SET folder_id = ? WHERE server_id = ? AND post_id = ?", arguments: [downloads, serverID, postID])
+        return true
+    }
+
+    /// Tells the downloads that these deleted images' files go too.
+    static func announceDeletedDownloads(_ ids: Set<String>) {
+        let downloaded = DownloadedPosts.shared.intersection(ids)
+        guard !downloaded.isEmpty else { return }
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .downloadedPostsDeleted, object: downloaded) }
+    }
+
+    /// A finished download saved nowhere is kept in Downloads. Returns whether it was added.
+    @discardableResult
+    func saveToDownloads(_ post: BooruPost) throws -> Bool {
+        let added = try database.write { db -> Bool in
+            guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM favorites WHERE server_id = ? AND post_id = ?)", arguments: [post.serverID, post.postID]) == false,
+                  try Self.server(post.serverID, db: db) != nil, let folder = try Self.downloadsFolder(db, creating: true) else { return false }
+            try db.execute(sql: "INSERT INTO favorites (server_id, post_id, payload, saved_at, folder_id) VALUES (?, ?, ?, ?, ?)",
+                           arguments: [post.serverID, post.postID, try JSONEncoder().encode(post), Date().timeIntervalSince1970, folder])
+            return true
+        }
+        if added { try refresh() }
+        return added
+    }
+
+    /// A download deleted elsewhere: an image kept only in Downloads leaves the library; a favorite stays.
+    func leaveDownloads(_ post: BooruPost) throws {
+        let removed = try database.write { db -> Bool in
+            guard try Self.isOnlyInDownloads(serverID: post.serverID, postID: post.postID, db: db) else { return false }
+            try TasteStore.record(.remove, item: Self.tasteItem(post, db: db), db: db)
+            try db.execute(sql: "DELETE FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [post.serverID, post.postID])
+            return true
+        }
+        if removed { try refresh() }
     }
 }

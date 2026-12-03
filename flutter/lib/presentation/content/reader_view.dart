@@ -580,6 +580,32 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (widget.source is DownloadedContentSource) _close();
   }
 
+  /// Tapped while it downloads: cancel it, or (when it stopped) start it again.
+  Future<void> _confirmDownloadCancel() async {
+    final store = DownloadStore.shared;
+    if (store == null) return;
+    final stalled = store.isComicStalled(widget.galleryID);
+    final choice = await showCupertinoDialog<String>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('Cancel Download?')),
+        content: Text(L10n.text('Pages downloaded so far are deleted.')),
+        actions: [
+          CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, 'cancel'), child: Text(L10n.text('Cancel Download'))),
+          if (stalled) CupertinoDialogAction(onPressed: () => Navigator.pop(context, 'resume'), child: Text(L10n.text('Resume'))),
+          CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('Keep Downloading'))),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'cancel') {
+      store.removeComic(widget.galleryID);
+      _showToast(L10n.text('Download canceled'));
+    } else if (choice == 'resume') {
+      store.resumeComic(widget.galleryID);
+    }
+  }
+
   Future<void> _bookmark() async {
     final gallery = _gallery;
     if (gallery == null) return;
@@ -1158,7 +1184,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
             : downloaded
             ? _confirmDownloadDelete
             : progress != null
-            ? () => DownloadStore.shared?.resumeComic(widget.galleryID)
+            ? _confirmDownloadCancel
             : widget.download == null
             ? null
             : () => widget.download!(context, _gallery!),

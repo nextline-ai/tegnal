@@ -13,6 +13,7 @@ import '../../core/booru/booru_models.dart';
 import '../../core/booru/booru_store.dart';
 import '../../core/booru/booru_image_cache.dart';
 import '../../core/storage/app_database.dart';
+import '../../core/storage/folder_rules.dart' show DownloadedPosts;
 import '../../core/taste/taste_models.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
@@ -42,7 +43,12 @@ class BooruContext {
     required this.booruDefaults,
     required this.downloads,
     this.fixture = false,
+    this.refreshSaved,
   });
+
+  /// Pull to refresh in image Saved: reads the signed-in servers' favorites and the synced library
+  /// again. Null where there is nothing to refresh, as in tests.
+  final Future<void> Function()? refreshSaved;
 
   final AppState state;
   final BooruStore store;
@@ -315,7 +321,8 @@ class BooruThumbnailCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(style.radius(16));
-    return ClipRRect(
+    final downloaded = DownloadedPosts.contains(post.id);
+    final card = ClipRRect(
       borderRadius: radius,
       child: ColoredBox(
         color: TegnalColors.secondaryBackground.resolveFrom(context),
@@ -338,14 +345,31 @@ class BooruThumbnailCard extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (showsFavorite && isFavorite)
+              if (showsFavorite && isFavorite || downloaded)
                 Positioned(
                   left: style.inset(8),
                   top: style.inset(8),
-                  child: _Badge(
-                    style: style,
-                    circle: true,
-                    child: Icon(CupertinoIcons.heart_fill, size: style.fontSize(13), color: SystemColors.pink.resolveFrom(context)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: style.inset(4),
+                    children: [
+                      if (showsFavorite && isFavorite)
+                        _Badge(
+                          style: style,
+                          circle: true,
+                          child: Icon(CupertinoIcons.heart_fill, size: style.fontSize(13), color: SystemColors.pink.resolveFrom(context)),
+                        ),
+                      // An image downloaded to this device opens from it; the mark says so before it
+                      // is opened. A black check on white, shaped and spaced like the video badge opposite.
+                      if (downloaded)
+                        ExcludeSemantics(
+                          child: Container(
+                            padding: EdgeInsets.all(style.inset(6)),
+                            decoration: const ShapeDecoration(color: Color(0xFFFFFFFF), shape: StadiumBorder()),
+                            child: Icon(CupertinoIcons.checkmark, size: style.fontSize(10) + 2, color: const Color(0xFF000000)),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
             ],
@@ -353,6 +377,7 @@ class BooruThumbnailCard extends StatelessWidget {
         ),
       ),
     );
+    return downloaded ? Semantics(value: L10n.text('Downloaded'), child: card) : card;
   }
 }
 

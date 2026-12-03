@@ -3635,3 +3635,20 @@
 "Works in Downloads are deleted with their downloaded files." = "Works in Downloads are deleted with their downloaded files.";
 
 "Move or remove the works in Downloads before deleting it." = "Move or remove the works in Downloads before deleting it.";
+
+"Cancel Download?" = "Cancel Download?";
+
+"Cancel Download" = "Cancel Download";
+
+"Keep Downloading" = "Keep Downloading";
+
+"Download canceled" = "Download canceled";
+
+"Pages downloaded so far are deleted." = "Pages downloaded so far are deleted.";
+
+"The part downloaded so far is deleted." = "The part downloaded so far is deleted.";
+
+"Images in Downloads are deleted with their downloaded files." = "Images in Downloads are deleted with their downloaded files.";
+"Videos in Downloads are deleted with their downloaded files." = "Videos in Downloads are deleted with their downloaded files.";
+
+"What was downloaded so far is deleted." = "What was downloaded so far is deleted.";

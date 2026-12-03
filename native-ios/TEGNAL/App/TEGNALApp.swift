@@ -228,6 +228,7 @@ struct TEGNALApp: App {
             // The same for each signed-in image server.
             .task(id: "\(scenePhase):\(isSplashScreenVisible):\(stage.libraryWarm):booruFavorites") {
                 guard !isContentUITest, scenePhase == .active, !isSplashScreenVisible, stage.libraryWarm else { return }
+                env.booruAccounts.connectDownloadsFolder()
                 await env.booruAccounts.run()
             }
             .onChange(of: scenePhase, initial: true) { _, phase in
