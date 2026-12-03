@@ -85,14 +85,21 @@ extension BooruStore {
         try database.write { try $0.execute(sql: "UPDATE folders SET color = ? WHERE id = ?", arguments: [color, id]) }
         try refresh()
     }
+    /// Downloaded images deleted from other folders move to Downloads; ones deleted from Downloads
+    /// take their downloads with them.
     func removeFavorites(_ posts: [BooruPost]) throws {
-        try database.write { db in
+        let deleted = try database.write { db -> Set<String> in
+            var deleted = Set<String>()
             for post in posts {
+                if try Self.keepInDownloads(serverID: post.serverID, postID: post.postID, db: db) { continue }
+                deleted.insert(post.id)
                 try TasteStore.record(.remove, item: Self.tasteItem(post, db: db), db: db)
                 try db.execute(sql: "DELETE FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [post.serverID, post.postID])
             }
+            return deleted
         }
         try refresh()
+        Self.announceDeletedDownloads(deleted)
     }
     /// Moves the images the folder may hold: any into a global folder, a server's own into its folders.
     func moveFavorites(_ posts: [BooruPost], folderID: String) throws {

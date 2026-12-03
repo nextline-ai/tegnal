@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
 import '../downloads/download_store.dart';
+import '../storage/folder_rules.dart' show DownloadedPosts;
 import '../support/load_gate.dart';
 import '../support/network_bypass.dart' show SiteRefusing;
 import 'booru_browser.dart';
@@ -263,6 +264,12 @@ class BooruImageCache {
       // A shared load survives cell reuse and feeds both memory and disk caches.
       final task = () async {
         try {
+          // A downloaded image is read from the device; the website only when its file is gone.
+          final local = isViewer ? await _readDownloaded(url) : null;
+          if (local != null && captured == _generation) {
+            _memory.put(key, local);
+            return local;
+          }
           // A saved image's own copy first, then the cache; both read off the frame.
           final keptCopy = kept == null ? null : await _readKept(kept);
           if (keptCopy != null && _valid(keptCopy) && captured == _generation) {
@@ -314,6 +321,18 @@ class BooruImageCache {
     if (flight.waiters > 0) return;
     flight.cancel.cancel();
     if (identical(_inFlight[key], flight)) _inFlight.remove(key);
+  }
+
+  Future<Uint8List?> _readDownloaded(String url) async {
+    final address = Uri.tryParse(url);
+    final path = address == null ? null : DownloadedPosts.file(address);
+    if (path == null) return null;
+    try {
+      final data = await File(path).readAsBytes();
+      return _valid(data) ? data : null;
+    } on Object {
+      return null;
+    }
   }
 
   Future<Uint8List?> _readKept(BooruPost post) async {

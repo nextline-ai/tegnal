@@ -198,6 +198,8 @@ struct BooruPostView: View {
     @Environment(\.discoveryContext) private var discovery
     @State private var sheet: BooruViewerSheet?
     @State private var studiedTag: BooruStudiedTag?
+    @State private var confirmingDownloadDelete = false
+    @State private var confirmingDownloadCancel = false
     private var showDownloads: Bool {
         get { sheet == .downloads }
         nonmutating set { setSheet(.downloads, visible: newValue) }
@@ -322,10 +324,12 @@ struct BooruPostView: View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
+                // A downloaded image or video is shown from the device, as its download resolved it.
+                let downloaded = DownloadStore.shared.downloadedMedia(post)
                 if post.isRemoved || mediaStatus == "removed" {
                     BooruMediaFailureView(post: post, server: server, removed: true, onGesture: gesture, retry: {})
-                } else if post.viewerURL(original: original, reducedData: reducedData) != nil || resolvesMissingMedia && mediaStatus != "unavailable" {
-                    BooruMediaView(post: post, server: server, original: original, reducedData: reducedData, active: mediaActive, failed: mediaStatus == "error", notes: notes, showNotes: showNotes,
+                } else if downloaded != nil || post.viewerURL(original: original, reducedData: reducedData) != nil || resolvesMissingMedia && mediaStatus != "unavailable" {
+                    BooruMediaView(post: downloaded?.post ?? post, server: server, original: original, reducedData: reducedData, active: mediaActive, failed: mediaStatus == "error", notes: notes, showNotes: showNotes,
                                    onNote: { selectedNote = $0 }, onStatus: { [postID = post.id] status in
                                        if post.id == postID, !accessNavigation.restrictedIDs.contains(postID) { mediaStatus = status }
                                    }, onGesture: gesture, onGoldRequired: { [postID = post.id] in skipGoldRestricted(postID) },
@@ -334,7 +338,8 @@ struct BooruPostView: View {
                                    doubleTapZoom: doubleTapZoom && viewerAction(.doubleTap) != .none,
                                    zoomsOnDoubleTap: viewerAction(.doubleTap) == .zoom,
                                    translation: translation.balloons(for: post.id) ?? [],
-                                   translationStyle: ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity))
+                                   translationStyle: ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity),
+                                   localVideo: downloaded?.file)
                         .ignoresSafeArea().id("\(server.id)-\(retry)")
                     #if DEBUG
                     if BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled {
@@ -455,6 +460,26 @@ struct BooruPostView: View {
                 Button(L10n.text("Go")) { if let number = Int(jumpText), posts.indices.contains(number - 1) { move(number - 1 - index) } }
                 Button(L10n.text("Cancel"), role: .cancel) {}
             }
+            // Tapped while it downloads: cancel it, or (when it stopped) start it again.
+            .alert(L10n.text("Cancel Download?"), isPresented: $confirmingDownloadCancel) {
+                Button(L10n.text("Cancel Download"), role: .destructive) {
+                    DownloadStore.shared.removePost(post.id); toast = L10n.text("Download canceled")
+                }.accessibilityIdentifier("booru.download.cancel")
+                if DownloadStore.shared.isPostStalled(post) {
+                    Button(L10n.text("Resume")) { DownloadStore.shared.resumePost(post) }
+                }
+                Button(L10n.text("Keep Downloading"), role: .cancel) {}
+            } message: {
+                Text(L10n.text("The part downloaded so far is deleted."))
+            }
+            .alert(L10n.text("Delete Download?"), isPresented: $confirmingDownloadDelete) {
+                Button(L10n.text("Delete"), role: .destructive) { deleteDownload() }
+                    .accessibilityIdentifier("booru.download.delete")
+                Button(L10n.text("Cancel"), role: .cancel) {}
+            } message: {
+                Text(L10n.text("This removes the downloaded files from this device."))
+            }
+            .typeErased()
             .onAppear {
                 previousIdleTimer = UIApplication.shared.isIdleTimerDisabled; UIApplication.shared.isIdleTimerDisabled = keepAwake
                 pagination.isActive = isActive
@@ -663,8 +688,16 @@ struct BooruPostView: View {
     }
     private func menuActions(compact: Bool) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: compact ? 4 : 3), spacing: compact ? 18 : 20) {
-            menuButton(L10n.text("Download Work"), icon: "arrow.down.circle", id: "download", compact: compact) {
-                DownloadStore.shared.enqueue(post, server: server); viewing.note(.download); showDownloads = true
+            // As in the comics viewer: a downloaded image shows a filled icon and offers to delete the
+            // download; while it downloads, a ring turns around the icon and fills, and a tap offers to cancel.
+            let downloaded = DownloadStore.shared.isDownloaded(post)
+            let progress = downloaded ? nil : DownloadStore.shared.postProgress(post)
+            menuButton(L10n.text(downloaded ? "Downloaded" : progress != nil ? "Downloading" : "Download Work"),
+                       icon: downloaded ? "arrow.down.circle.fill" : progress != nil ? "arrow.down" : "arrow.down.circle",
+                       id: downloaded ? "download.done" : progress != nil ? "download.progress" : "download", compact: compact, progress: progress) {
+                if downloaded { confirmingDownloadDelete = true }
+                else if progress != nil { confirmingDownloadCancel = true }
+                else { DownloadStore.shared.enqueue(post, server: server); viewing.note(.download) }
             }
             menuButton(L10n.text(store.isFavorite(post) ? "Remove Favorite" : "Add Favorite"), icon: store.isFavorite(post) ? "heart.fill" : "heart", id: "favorite", compact: compact,
                        color: store.isFavorite(post) ? WorkSaveResult.added(.booru).color : nil) { toggleFavorite() }
@@ -680,20 +713,29 @@ struct BooruPostView: View {
             menuButton(L10n.text("More Settings"), icon: "slider.horizontal.3", id: "readerSettings", compact: compact) { readerSettings = true }
         }.buttonStyle(.plain).foregroundStyle(.white).tint(.white)
     }
-    @ViewBuilder private func menuLabel(_ title: String, icon: String, compact: Bool, color: Color? = nil) -> some View {
+    @ViewBuilder private func menuLabel(_ title: String, icon: String, compact: Bool, color: Color? = nil, progress: Double? = nil) -> some View {
         if compact {
             VStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 21)).foregroundStyle(color ?? .white)
+                Image(systemName: icon).font(.system(size: progress == nil ? 21 : 13, weight: progress == nil ? .regular : .semibold)).foregroundStyle(color ?? .white)
+                    .frame(width: 26, height: 26)
+                    .overlay { if let progress { DownloadProgressRing(progress: progress, lineWidth: 2.5) } }
                 Text(title).font(.system(size: 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }.frame(maxWidth: .infinity, minHeight: 44)
             // A bar of small captions that cannot grow: a long press shows the one under the finger large.
             .accessibilityShowsLargeContentViewer { Label(title, systemImage: icon) }
         } else {
-            ViewerQuickMenuLabel(title: title, icon: icon, color: color)
+            ViewerQuickMenuLabel(title: title, icon: icon, color: color, progress: progress)
         }
     }
-    private func menuButton(_ title: String, icon: String, id: String, compact: Bool, color: Color? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) { menuLabel(title, icon: icon, compact: compact, color: color) }.accessibilityLabel(title).accessibilityIdentifier("booru." + id)
+    private func menuButton(_ title: String, icon: String, id: String, compact: Bool, color: Color? = nil, progress: Double? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) { menuLabel(title, icon: icon, compact: compact, color: color, progress: progress) }.accessibilityLabel(title)
+            .accessibilityValue(progress.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "")
+            .accessibilityIdentifier("booru." + id)
+    }
+    /// Deletes this image's download; the viewer goes on showing it from the server.
+    private func deleteDownload() {
+        DownloadStore.shared.removePost(post.id)
+        toast = L10n.text("Download deleted")
     }
     private func viewerAction(_ gesture: ViewerGesture) -> ViewerAction {
         _ = (holdAction, doubleTapAction, twoFingerAction, doubleTapZoom)
@@ -706,7 +748,10 @@ struct BooruPostView: View {
         switch action {
         case .favorite, .bookmark: toggleFavorite()
         case .folder: filing = true
-        case .download: DownloadStore.shared.enqueue(post, server: server); showDownloads = true
+        case .download:
+            guard !DownloadStore.shared.isDownloaded(post), DownloadStore.shared.postProgress(post) == nil else { return }
+            DownloadStore.shared.enqueue(post, server: server); viewing.note(.download)
+            toast = L10n.text("Downloading")
         case .share: ViewerGestureFeedback.share(server.pageURL(post: post))
         case .details, .previews: info = true
         case .menu: withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() }
