@@ -13,6 +13,7 @@ import '../content/manga_urls.dart' show ContentPreferences;
 import 'tube_client.dart';
 import 'tube_parser.dart';
 import 'video_models.dart';
+import 'video_sources.dart';
 
 /// A video kept in the library, in a folder or in none.
 class VideoSaved {
@@ -121,6 +122,7 @@ class VideoStore extends ChangeNotifier {
   static const searchLimit = 50;
 
   SqlDatabase? _database;
+
   /// Everything kept, from every website.
   List<VideoSaved> allSaved = [];
   List<VideoFolder> allFolders = [];
@@ -131,8 +133,7 @@ class VideoStore extends ChangeNotifier {
   /// folders, history and Up Next, as each image server keeps its own; folders made global show
   /// under every one.
   List<VideoSaved> get saved => allSaved.where((entry) => inScope(entry.item)).toList();
-  List<VideoFolder> get folders =>
-      allFolders.where((folder) => folder.site.isEmpty || sites.isEmpty || folder.site == selectedSite?.id).toList();
+  List<VideoFolder> get folders => allFolders.where((folder) => folder.site.isEmpty || sites.isEmpty || folder.site == selectedSite?.id).toList();
   List<VideoWatch> get history => allHistory.where((watch) => inScope(watch.item)).toList();
   List<VideoItem> get queue => allQueue.where(inScope).toList();
 
@@ -143,6 +144,7 @@ class VideoStore extends ChangeNotifier {
     if (item.origin != null) return item;
     return item.copy()..origin = selectedSite?.id;
   }
+
   List<VideoPerson> follows = [];
   List<String> searches = [];
   List<VideoTopic> topics = [];
@@ -155,6 +157,7 @@ class VideoStore extends ChangeNotifier {
 
   /// The color of the folder for videos filed nowhere; it has no row of its own.
   int unfiledColor = FolderPalette.blue;
+
   /// Saved videos, leaving out the ones kept only in Downloads: those are not bookmarked.
   Set<String> _savedIDs = {};
 
@@ -288,7 +291,10 @@ class VideoStore extends ChangeNotifier {
   }
 
   void _index() {
-    _savedIDs = {for (final entry in allSaved) if (entry.folderID != VideoFolder.downloadsID) entry.id};
+    _savedIDs = {
+      for (final entry in allSaved)
+        if (entry.folderID != VideoFolder.downloadsID) entry.id,
+    };
     _keptIDs = {for (final entry in allSaved) entry.id};
     _watchByID = {};
     for (final watch in allHistory) {
@@ -309,7 +315,11 @@ class VideoStore extends ChangeNotifier {
 
   /// Points the reader at the chosen website; with none connected it points nowhere.
   void _applySelectedSite() {
-    final base = selectedSite?.baseURL ?? 'https://video.invalid';
+    final site = selectedSite;
+    VideoSources.select(site);
+    // The tube reader is one for all tube websites: it follows the chosen one. The other kinds have a reader each.
+    if ((site?.engine ?? VideoEngine.tube) != VideoEngine.tube) return;
+    final base = site?.baseURL ?? 'https://video.invalid';
     if (TubeParser.base == base) return;
     TubeParser.base = base;
     TubeClient.shared.accountChanged();
@@ -521,7 +531,13 @@ class VideoStore extends ChangeNotifier {
     allFolders.add(folder);
     notifyListeners();
     _write(
-      (db) => db.execute('INSERT INTO video_folders(id, name, position, color, site) VALUES (?, ?, ?, ?, ?)', [folder.id, folder.name, folder.position, folder.color, folder.site]),
+      (db) => db.execute('INSERT INTO video_folders(id, name, position, color, site) VALUES (?, ?, ?, ?, ?)', [
+        folder.id,
+        folder.name,
+        folder.position,
+        folder.color,
+        folder.site,
+      ]),
     );
     return folder;
   }
@@ -1047,7 +1063,9 @@ class VideoStore extends ChangeNotifier {
     }
     // A video filed in a folder the backup did not carry is filed nowhere.
     // Downloads has no row of its own and is kept.
-    db.execute("UPDATE video_saved SET folder_id = '' WHERE folder_id NOT IN ('', ?) AND folder_id NOT IN (SELECT id FROM video_folders)", [VideoFolder.downloadsID]);
+    db.execute("UPDATE video_saved SET folder_id = '' WHERE folder_id NOT IN ('', ?) AND folder_id NOT IN (SELECT id FROM video_folders)", [
+      VideoFolder.downloadsID,
+    ]);
   }
 
   /// Backup JSON (`BooruBackup.video`): `{table: [{column: SyncValue}]}`.

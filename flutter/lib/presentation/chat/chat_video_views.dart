@@ -6,7 +6,7 @@ import '../../core/chat/chat_fixture.dart';
 import '../../core/chat/chat_models.dart';
 import '../../core/chat/chat_store.dart';
 import '../../core/support/l10n.dart';
-import '../../core/video/tube_client.dart';
+import '../../core/video/video_sources.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
 import '../../core/video/video_store.dart';
@@ -26,7 +26,7 @@ import 'chat_tool_views.dart' show ChatExercisePill;
 
 abstract final class ChatVideoSupport {
   /// Video mode's reader (the fixture's made-up videos under `TEGNAL_CHAT_VIDEO=true`).
-  static VideoProviding get source => ChatFixture.videoSource ?? TubeClient.shared;
+  static VideoProviding get source => ChatFixture.videoSource ?? VideoSources.current;
 
   /// Video mode can be used now: Safe Mode off and a video website connected (the fixture counts as one).
   static bool usable(BooruContext booru) =>

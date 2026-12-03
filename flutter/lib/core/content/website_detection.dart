@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../booru/booru_models.dart' show BooruServer;
+import '../video/video_models.dart' show VideoEngine;
 import 'manga_urls.dart';
 
 /// What kind of website an address is, looked for past a browser check or a sign-in page. Ported from
@@ -18,16 +19,36 @@ abstract final class WebsiteDetection {
     'f7421b694fd09a397504ec051a72405a9c582df17678d2371165d7c28ae3da82': MangaBackend.document,
     '9dddff112b8c038f94946205a1cafe99d0820e88192028ad751405fc107f8544': MangaBackend.paged,
   };
-  static const _knownVideo = {'f451a0ce975dbd22a62bd8204a25038ba485ac621a6f2fe2c605d7f3025c7a29'};
+  static const _knownVideo = {
+    'f451a0ce975dbd22a62bd8204a25038ba485ac621a6f2fe2c605d7f3025c7a29': VideoEngine.tube,
+    'fa5a46404fb6405a5107dd41215b6531cbf0c156c3c8d09aef8460453d5101b9': VideoEngine.scripted,
+    '91d6c40c6b45af31b73ab898e989b57d98885fd160622ef8c6ac07ecf05f933a': VideoEngine.scripted,
+    '240da92e5f738b73a4bc617e1617e5b380b804d65ba0ba4772c9bf232a337166': VideoEngine.scripted,
+    'cef4047af2dc900f3108b9981dd383b62c885bf18d29d7a9c173b7509a81595b': VideoEngine.scripted,
+    '6eba6edf984bf767ab88553aed11872a8842cc576daee425e12fb16f6722ad06': VideoEngine.hydrated,
+    '7150cb10cf043d85e7381b17d0bbac237aba804d792abd76c30229f7db0d4fb6': VideoEngine.hydrated,
+    'ded954c9461dc3b29a570fca219187973b68f1a76d4f15dc4d6fa4eb7e88cab0': VideoEngine.hydrated,
+    '4b828231e17ec514c2bda3ff9bab6a9aa8702bd0c8e974f71708507a386676ed': VideoEngine.hydrated,
+    '02a847654295a66c76a18a34fac66089cb8ea27306cae80cdd5b3210fa75674c': VideoEngine.hydrated,
+    'b41d32862854b90ed90dd9c613c3e8e884812cf2d6ab43b615b06208a1f92897': VideoEngine.hydrated,
+    'b2c11c3654848f5350f071678c9ede9142621e1010f633958a9e61b61e71c9f2': VideoEngine.hydrated,
+    '09d5f175da2e8baf366b34e8c21bd010df7078af74b969c7af43894e10c75e89': VideoEngine.hydrated,
+    '0b383673b7150e88626ce18ba619bfe35e93440d15e10cee343269f4ca9d0322': VideoEngine.hydrated,
+    'e63dd75bbec48ccdeffd1d10da70e9c82e3c9ab5da374827beaeec4435ad1d42': VideoEngine.hydrated,
+    '446d98a86986f9b1199580b7bf942e85b50ab2f3c2b686cbffbc6ff953409acd': VideoEngine.hydrated,
+  };
 
   /// `comics`, `video`, or null for a host known to be neither.
   static String? known(String? host) {
     final digest = _digest(host);
     if (digest == null) return null;
     if (_knownComics.containsKey(digest)) return 'comics';
-    if (_knownVideo.contains(digest)) return 'video';
+    if (_knownVideo.containsKey(digest)) return 'video';
     return null;
   }
+
+  /// The kind of a video website known beforehand, by the digest of its domain.
+  static VideoEngine? knownVideoEngine(String? host) => _knownVideo[_digest(host)];
 
   /// The kind of a comics website known beforehand, by the digest of its domain.
   static MangaBackend? knownComicsKind(String? host) => _knownComics[_digest(host)];

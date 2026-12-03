@@ -9,9 +9,9 @@ import '../booru/booru_thumbnail_disk_cache.dart';
 import '../content/content_transport.dart';
 import '../support/load_gate.dart';
 import '../support/network_bypass.dart' show SiteGuardedFetcher;
-import 'tube_client.dart';
-import 'tube_parser.dart';
 import 'video_models.dart';
+import 'video_sources.dart';
+import 'video_transport.dart';
 
 /// Pictures for video mode: list thumbnails, seek-bar sheets and people's pictures. Ported from
 /// `VideoThumbnailCache.swift`.
@@ -39,11 +39,18 @@ class VideoThumbnailCache {
   final _memory = <String, Uint8List>{};
   int _memoryBytes = 0;
   static const _memoryLimit = 96 * 1024 * 1024;
+
   /// A load and how many cells wait for it; when every one has gone, it is cancelled.
   final _flights = <String, ({Future<Uint8List?> future, LoadCancel cancel, List<int> waiters})>{};
 
   /// Six pictures at once, the newest first, so a long library scrolled far down shows what is on screen.
   final gate = LoadGate(limit: 6);
+
+  /// The chosen website's address, the referrer its pictures expect.
+  static Map<String, String>? _referer() {
+    final referer = VideoSources.current.playbackHeaders['Referer'];
+    return referer == null ? null : {'Referer': referer};
+  }
 
   /// Pictures go the same way the website's pages do, with the website as the referrer.
   static Future<Uint8List> Function(String url, LoadCancel cancel) _routed() {
@@ -52,7 +59,12 @@ class VideoThumbnailCache {
     return (url, cancel) async {
       cancel.check();
       final reply = await fetcher.send(
-        HttpExchange(method: 'GET', url: Uri.parse(url), headers: {'User-Agent': TubeClient.userAgent, 'Referer': TubeParser.playbackHeaders['Referer']!}, timeout: const Duration(seconds: 20)),
+        HttpExchange(
+          method: 'GET',
+          url: Uri.parse(url),
+          headers: {'User-Agent': VideoTransport.userAgentFor(Uri.parse(url)), ...?_referer()},
+          timeout: const Duration(seconds: 20),
+        ),
       );
       if (reply.statusCode < 200 || reply.statusCode >= 300 || cancel.isCancelled) {
         reply.abort?.call();

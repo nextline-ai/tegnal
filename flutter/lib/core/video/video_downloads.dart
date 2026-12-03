@@ -7,9 +7,10 @@ import '../content/manga_urls.dart' show ContentPreferences;
 import '../support/web_client.dart';
 import '../support/sql_database.dart';
 import '../support/swift_json.dart';
-import 'tube_client.dart';
+import 'video_hls_download.dart';
 import 'video_models.dart';
 import 'video_playback.dart';
+import 'video_sources.dart';
 import 'video_store.dart';
 import 'video_thumbnail_cache.dart';
 
@@ -33,16 +34,30 @@ class VideoDownload {
 /// Fetches one file to [destination], reporting how far it has come; answers its size.
 typedef VideoFileFetch = Future<int> Function(Uri url, Map<String, String> headers, File destination, void Function(double progress) report);
 
+/// Keeps one HLS stream (a master or media playlist) at [stem] plus the extension its pieces need,
+/// no taller than [limit]; answers its size and extension.
+typedef VideoStreamFetch = Future<VideoKeptStream> Function(
+  Uri url,
+  Map<String, String> headers,
+  String stem,
+  int limit,
+  void Function(double progress) report,
+);
+
 /// Offline videos, ported from `VideoDownloads.swift`. One file is fetched at a time over one connection,
 /// with a pause before the next, the way the downloaders this was modelled on (yt-dlp's default) treat the
 /// website: a download is one read of the video's page, one read of its file list, and the file itself.
 ///
-/// The files are plain mp4s from the website's own list (`get_media`); a video that offers none cannot be
-/// kept. They live in the app's support folder, outside the library database, backups and sync.
+/// A download is a plain mp4 from the website's own file list, or the HLS stream joined into one file
+/// (`.ts`, or `.mp4` for fMP4 pieces; iOS keeps a `.movpkg`) when the website's plain files are small or
+/// refused; which one is chosen per website ([VideoDownloadPreferences.downloadsHLS], on by default for the
+/// kinds of website that need it). They live in the app's support folder, outside the library database,
+/// backups and sync.
 class VideoDownloads extends ChangeNotifier {
-  VideoDownloads({SqlDatabase? database, Directory? directory, VideoFileFetch? fetch})
+  VideoDownloads({SqlDatabase? database, Directory? directory, VideoFileFetch? fetch, VideoStreamFetch? fetchStream})
     : directory = directory ?? Directory('${Directory.systemTemp.path}/VideoDownloads'),
-      _fetch = fetch ?? _fetchFile {
+      _fetch = fetch ?? _fetchFile,
+      _fetchStream = fetchStream ?? _fetchHLS {
     if (database != null) attach(database);
   }
 
@@ -57,10 +72,11 @@ class VideoDownloads extends ChangeNotifier {
   Future<void>? _worker;
   int _generation = 0;
   VideoProviding? _source;
-  VideoProviding get source => _source ?? TubeClient.shared;
+  VideoProviding get source => _source ?? VideoSources.current;
   set source(VideoProviding value) => _source = value;
   final Directory directory;
   final VideoFileFetch _fetch;
+  final VideoStreamFetch _fetchStream;
 
   /// The wait between two files; tests wait no time.
   Duration pause = const Duration(seconds: 2);
@@ -104,7 +120,7 @@ class VideoDownloads extends ChangeNotifier {
     }
     // A file that has gone missing is no download.
     for (final entry in entries) {
-      if (entry.state == VideoDownloadState.done && !file(entry.item).existsSync()) entry.state = VideoDownloadState.failed;
+      if (entry.state == VideoDownloadState.done && _kept(entry.item) == null) entry.state = VideoDownloadState.failed;
     }
     _index();
     if (entries.any((entry) => entry.state == VideoDownloadState.waiting)) run();
@@ -130,6 +146,7 @@ class VideoDownloads extends ChangeNotifier {
   // MARK: Reading
 
   VideoDownload? download(VideoItem item) => _byID[item.id] == null ? null : entries[_byID[item.id]!];
+
   /// The chosen website's downloads, as Saved lists them.
   List<VideoDownload> get shown => entries.where((entry) => VideoStore.shared.inScope(entry.item)).toList();
   List<VideoDownload> get finished => entries.where((entry) => entry.state == VideoDownloadState.done).toList();
@@ -140,11 +157,21 @@ class VideoDownloads extends ChangeNotifier {
     return File('${directory.path}/$name.mp4');
   }
 
+  /// Where a video kept from transport-stream HLS pieces lives (fMP4 pieces become [file]'s `.mp4`).
+  File streamFile(VideoItem item) => File('${_stem(item)}.ts');
+
+  String _stem(VideoItem item) {
+    final path = file(item).path;
+    return path.substring(0, path.length - '.mp4'.length);
+  }
+
+  /// The kept file, whichever of the two is on the device.
+  File? _kept(VideoItem item) => [file(item), streamFile(item)].where((file) => file.existsSync()).firstOrNull;
+
   /// The kept file, when the video is fully on the device.
   File? localFile(VideoItem item) {
     if (download(item)?.state != VideoDownloadState.done) return null;
-    final kept = file(item);
-    return kept.existsSync() ? kept : null;
+    return _kept(item);
   }
 
   /// Whether the video is whole on the device: Saved marks it, and it plays from the device.
@@ -194,6 +221,7 @@ class VideoDownloads extends ChangeNotifier {
     _index();
     _write((db) => db.execute('DELETE FROM video_downloads WHERE id = ?', [item.id]));
     _delete(file(item));
+    _delete(streamFile(item));
     if (wasLoading) {
       _cancelActive();
       _generation++;
@@ -266,6 +294,21 @@ class VideoDownloads extends ChangeNotifier {
     return files.where((stream) => limit <= 0 || stream.height <= limit).firstOrNull ?? files.lastOrNull;
   }
 
+  /// The HLS stream to keep: the tallest no taller than the limit, or the smallest there is; a master
+  /// playlist (height 0) only when nothing else is listed.
+  static VideoStream? pickStream(List<VideoStream> streams, int limit) {
+    final hls = streams.where((stream) => stream.kind == VideoStreamKind.hls).toList();
+    final sized = hls.where((stream) => stream.height > 0).toList()..sort((a, b) => b.height.compareTo(a.height));
+    return sized.where((stream) => limit <= 0 || stream.height <= limit).firstOrNull ?? sized.lastOrNull ?? hls.firstOrNull;
+  }
+
+  /// Whether the website's downloads keep the HLS stream rather than a plain file.
+  static bool prefersStream(VideoProviding source) {
+    if (source is! VideoSiteClient) return false;
+    final site = VideoStore.shared.selectedSite;
+    return VideoDownloadPreferences.downloadsHLS(site?.id, site?.engine ?? source.engine);
+  }
+
   /// Fetches the waiting videos, oldest first, one after another.
   void run() {
     if (_worker != null) return;
@@ -296,17 +339,30 @@ class VideoDownloads extends ChangeNotifier {
     progress = 0;
     try {
       final detail = await source.detail(item.key);
-      final stream = pick(await source.files(detail), VideoDownloadPreferences.quality);
-      if (stream == null) throw VideoError.unreadable;
       await directory.create(recursive: true);
-      final destination = file(item);
-      final bytes = await _fetch(Uri.parse(stream.url), source.playbackHeaders, destination, (value) {
+      void report(double value) {
         if (generation != _generation) return;
         progress = value;
         notifyListeners();
-      });
+      }
+
+      final limit = VideoDownloadPreferences.quality;
+      final files = prefersStream(source) ? <VideoStream>[] : await source.files(detail);
+      final VideoStream stream;
+      final int bytes;
+      if (pick(files, limit) case final plain?) {
+        stream = plain;
+        bytes = await _fetch(Uri.parse(stream.url), source.playbackHeaders, file(item), report);
+      } else if (pickStream(detail.streams, limit) case final hls?) {
+        // No plain file (or the website keeps its streams better): the HLS stream itself is kept.
+        stream = hls;
+        bytes = (await _fetchStream(Uri.parse(hls.url), source.playbackHeaders, _stem(item), limit, report)).bytes;
+      } else {
+        throw VideoError.unreadable;
+      }
       if (_byID[item.id] == null || generation != _generation) {
-        _delete(destination);
+        _delete(file(item));
+        _delete(streamFile(item));
         return;
       }
       _set(item.id, (entry) {
@@ -337,6 +393,18 @@ class VideoDownloads extends ChangeNotifier {
   static void _cancelActive() {
     _active?.call();
     _active = null;
+  }
+
+  /// One HLS stream joined into one file ([VideoHLSDownloader]), on the same website stack as plain files.
+  static Future<VideoKeptStream> _fetchHLS(Uri url, Map<String, String> headers, String stem, int limit, void Function(double progress) report) async {
+    final cancel = VideoDownloadCancel();
+    void stop() => cancel.cancel();
+    _active = stop;
+    try {
+      return await VideoHLSDownloader().download(url.toString(), headers, stem: stem, limit: limit, report: report, cancel: cancel);
+    } finally {
+      if (_active == stop) _active = null;
+    }
   }
 
   /// One plain download, moved into place when whole. It goes out on the app's website stack
@@ -388,6 +456,15 @@ class VideoDownloads extends ChangeNotifier {
 
 /// Download choices, kept under the iOS app's keys.
 abstract final class VideoDownloadPreferences {
+  /// Whether a website's downloads keep its HLS stream (joined into one file) instead of a plain file.
+  /// On by default for the kinds of website whose plain files are small or refused.
+  static bool downloadsHLS(String? site, VideoEngine engine) {
+    if (site == null) return engine.capabilities.downloadsHLS;
+    return ContentPreferences.defaults.boolean('video.download.hls.$site') ?? engine.capabilities.downloadsHLS;
+  }
+
+  static void setDownloadsHLS(bool value, String site) => ContentPreferences.defaults.set('video.download.hls.$site', value);
+
   /// The tallest picture to keep offline.
   static int get quality => ContentPreferences.defaults.integerOrNull('video.download.quality') ?? 720;
   static set quality(int value) => ContentPreferences.defaults.set('video.download.quality', value);
