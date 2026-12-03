@@ -12,6 +12,7 @@ import '../content/site_account.dart';
 import '../content/site_account_actions.dart';
 import '../support/l10n.dart';
 import '../support/preferences.dart';
+import '../support/web_client.dart';
 import 'booru_html.dart';
 import 'booru_models.dart';
 import '../support/perf_trace.dart';
@@ -107,12 +108,14 @@ class BooruBrowserSession {
   /// Removes the web view's own data for a server (its Android WebView profile) when cookies are reset.
   Future<void> Function(BooruServer server)? clearWebsiteData;
 
-  static const defaultUserAgent =
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+  /// Mobile Chrome of the Chromium the requests run on (the iPhone app claims mobile Safari on Apple's stack).
+  static String get defaultUserAgent => WebClient.identity(WebLayout.mobile).userAgent;
 
   /// The validation browser's own user agent. Clearance cookies are bound to it, so the
   /// app sets this from its web view (`WebViewController.getUserAgent`) before requests.
-  String userAgent = defaultUserAgent;
+  String get userAgent => _userAgent ?? defaultUserAgent;
+  set userAgent(String value) => _userAgent = value;
+  String? _userAgent;
 
   String? challengePage(BooruServer server) => _challengedPages[server.id];
 

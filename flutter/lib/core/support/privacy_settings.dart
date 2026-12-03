@@ -65,6 +65,8 @@ abstract final class AppAway {
 /// `EncryptedDNS`: the app's own encrypted DNS. Website names are looked up over HTTPS (RFC 8484),
 /// so a network that reads or rewrites DNS answers can neither see nor redirect them. It covers
 /// the app's own connections; web pages and the encrypted-hello route use the system's resolver.
+/// Cronet (the website requests' stack, `WebClient`) can't be given this resolver, so while one is
+/// chosen the plain route to websites stays on `dart:io`; on Automatic it runs on Cronet.
 enum EncryptedDNS {
   /// Only on the bypass route, so with the bypass off it is the same as [off].
   automatic,

@@ -18,7 +18,7 @@ import '../design/pull_down_menu.dart';
 import '../design/tegnal_theme.dart';
 import 'gallery_preview_models.dart';
 import '../library/folders_view.dart' show ContentUnavailable;
-import '../../core/support/privacy_settings.dart';
+import '../../core/support/web_client.dart';
 
 String _shortDate(DateTime date, {bool time = false}) {
   final local = date.toLocal();
@@ -872,21 +872,19 @@ class SettingsValueRowLite extends StatelessWidget {
 abstract final class ArchiveFile {
   static Future<File> download(Uri url, {required String name}) async {
     if (url.scheme != 'https' || !KeyedCatalogSource.safeMediaURL(url)) throw ContentError.unsupportedFormat;
-    final client = HttpClient()..userAgent = ContentTransport.userAgent;
-    NetworkPrivacy.configure(client);
+    // The same browser the website's pages are read with, on the app's website stack (`WebClient`).
+    final reply = await WebClient.open(url, headers: {'User-Agent': ContentTransport.userAgent, 'Sec-Fetch-Dest': 'document'});
     try {
-      final request = await client.getUrl(url);
-      final response = await request.close();
-      if (response.statusCode < 200 || response.statusCode >= 300) throw ContentError.unavailable(response.statusCode);
+      if (reply.statusCode < 200 || reply.statusCode >= 300) throw ContentError.unavailable(reply.statusCode);
       final folder = Directory('${(await getTemporaryDirectory()).path}/archives');
       await folder.create(recursive: true);
-      final disposition = response.headers.value('content-disposition') ?? '';
+      final disposition = reply.headers.entries.where((entry) => entry.key.toLowerCase() == 'content-disposition').firstOrNull?.value.firstOrNull ?? '';
       final suggested = RegExp(r'filename="?([^";]+\.zip)"?', caseSensitive: false).firstMatch(disposition)?.group(1);
       final file = File('${folder.path}/${(suggested ?? '$name.zip').replaceAll('/', '_')}');
-      await response.pipe(file.openWrite());
+      await reply.body.pipe(file.openWrite());
       return file;
     } finally {
-      client.close();
+      reply.abort?.call();
     }
   }
 }
