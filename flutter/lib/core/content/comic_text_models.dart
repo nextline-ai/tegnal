@@ -25,8 +25,8 @@ class ComicTextModelListing {
     required this.files,
   });
 
-  /// Version 2 brought the comic-text-detector; this app reads no older set.
-  static const minimumVersion = 2;
+  /// Version 3 brought the text mask that sets translations in place; this app reads no older set.
+  static const minimumVersion = 3;
 
   /// Every file the set needs, each exactly once; the native reader opens them by these names.
   static const fileNames = ['detector.onnx', 'ocr-encoder.onnx', 'ocr-decoder.onnx', 'vocab.txt'];

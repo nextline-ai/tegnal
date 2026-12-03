@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreML
 import Foundation
+import ImageIO
 
 /// Reads Japanese comic lettering with two downloaded models instead of Vision: a detector finds each
 /// block of lettering (inside a balloon or not), and a recognizer made for comics reads each block
@@ -68,21 +69,39 @@ actor ComicTextReader {
     }
 
     /// The image's lettering as reader regions (Vision's bottom-left coordinates), one per block,
-    /// without placement: the reader's balloon layout places them.
+    /// each placed where its lettering was (or left to the reader's balloon layout without a mask).
     func read(_ image: CGImage) async throws -> [ReaderTextRegion] {
         let models = try load()
-        let blocks = try detect(image, with: models.detector)
+        let found = try detect(image, with: models.detector)
+        // The text mask sets each translation where its lettering was (ComicTextTypesetting).
+        let page = found.mask == nil ? nil : ComicTextTypesetting.Page(image)
+        let mask = page.flatMap { page in
+            found.mask.map { ComicTextTypesetting.mask($0, side: ComicTextDecoding.detectorSide, drawn: found.drawn, width: page.width, height: page.height) }
+        }
         var regions: [ReaderTextRegion] = []
-        for block in blocks {
+        for block in found.blocks {
             try Task.checkCancellation()
             guard let text = try recognize(block.box, in: image, models: models), text.contains(where: \.isLetter) else { continue }
             let box = block.box
             let pixelWidth = box.width * CGFloat(image.width), pixelHeight = box.height * CGFloat(image.height)
             let layout = ComicTextDecoding.layout(width: pixelWidth, height: pixelHeight, characters: text.count)
-            regions.append(ReaderTextRegion(text: text, bounds: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height),
-                                            lines: layout.lines, vertical: layout.vertical, confidence: block.score))
+            var region = ReaderTextRegion(text: text, bounds: Self.vision(box), lines: layout.lines, vertical: layout.vertical,
+                                          confidence: block.score)
+            if let page, let mask,
+               let set = ComicTextTypesetting.layout(box: box, page: page, mask: mask, vertical: layout.vertical, columns: layout.lines) {
+                region.placement = ReaderTranslationPlacement(
+                    bounds: Self.vision(set.label), background: set.paper, erase: Self.vision(set.erase), ink: set.ink,
+                    patches: set.patch.map { [ReaderTranslationPatch(area: Self.vision(set.erase), png: $0)] } ?? [],
+                    outlined: !set.enclosed, characterHeight: set.characterHeight)
+            }
+            regions.append(region)
         }
         return regions
+    }
+
+    /// A top-left normalized rectangle in Vision's bottom-left coordinates.
+    nonisolated static func vision(_ box: CGRect) -> CGRect {
+        CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
     }
 
     private func load() throws -> Models {
@@ -111,7 +130,7 @@ actor ComicTextReader {
 
     // MARK: Detection
 
-    private func detect(_ image: CGImage, with detector: MLModel) throws -> [Block] {
+    private func detect(_ image: CGImage, with detector: MLModel) throws -> (blocks: [Block], mask: [Float]?, drawn: CGSize) {
         let side = ComicTextDecoding.detectorSide
         // The page keeps its shape: its long side fills the square from the top-left, the rest black.
         let scale = CGFloat(side) / CGFloat(max(image.width, image.height, 1))
@@ -129,7 +148,9 @@ actor ComicTextReader {
         let output = try detector.prediction(from: MLDictionaryFeatureProvider(dictionary: ["images": input]))
         guard let rows = output.featureValue(for: "blk")?.multiArrayValue else { throw ComicTextError.modelFailed }
         // Boxes come back in the square's pixels; the drawn part of the square is the whole page.
-        return ComicTextDecoding.blocks(Self.floats(rows), drawn: drawn)
+        // The text mask [1, 1, side, side] marks each lettering pixel.
+        let mask = output.featureValue(for: "seg")?.multiArrayValue.map(Self.floats)
+        return (ComicTextDecoding.blocks(Self.floats(rows), drawn: drawn), mask, drawn)
     }
 
     // MARK: Recognition
@@ -289,5 +310,318 @@ enum ComicTextPixels {
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         guard let data = context.data else { return nil }
         return Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: side * side))
+    }
+}
+
+/// Sets a translation where a block's lettering was, from the detector's text mask: the lettering
+/// is painted out from the page, the balloon around it is found, and the paper and ink colors and
+/// the original character size are measured. `docs/ocr/model/typeset.py` is the reference.
+enum ComicTextTypesetting {
+    /// Mask values at or above this are lettering; above `inkThreshold` they are sure enough to
+    /// sample the ink color from.
+    static let maskThreshold: Float = 0.3, inkThreshold: Float = 0.7
+    /// Pages are measured at most this many pixels a side.
+    static let analysisSide = 1600
+    /// Two colors this close in every channel are the same paper.
+    static let sameColor = 40
+
+    /// RGBA bytes of a page, opaque.
+    struct Page {
+        let width: Int, height: Int
+        let rgba: [UInt8]
+
+        init?(_ image: CGImage, side: Int = analysisSide) {
+            let scale = min(1, Double(side) / Double(max(image.width, image.height, 1)))
+            width = max(1, Int((Double(image.width) * scale).rounded()))
+            height = max(1, Int((Double(image.height) * scale).rounded()))
+            guard let pixels = ComicTextPixels.letterboxed(image, side: max(width, height), size: CGSize(width: width, height: height)) else { return nil }
+            // `letterboxed` draws into a square from its top-left; keep the drawn rows and columns.
+            let square = max(width, height)
+            var rows = [UInt8](repeating: 0, count: width * height * 4)
+            for y in 0..<height {
+                let from = y * square * 4
+                rows.replaceSubrange(y * width * 4..<(y + 1) * width * 4, with: pixels[from..<from + width * 4])
+            }
+            rgba = rows
+        }
+
+        init(width: Int, height: Int, rgba: [UInt8]) {
+            self.width = width; self.height = height; self.rgba = rgba
+        }
+
+        func color(_ index: Int) -> (Int, Int, Int) {
+            (Int(rgba[index * 4]), Int(rgba[index * 4 + 1]), Int(rgba[index * 4 + 2]))
+        }
+    }
+
+    /// Where one block's translation goes. Rectangles are normalized with a top-left origin.
+    struct Layout: Equatable, Sendable {
+        let label: CGRect
+        let erase: CGRect
+        /// The page with the lettering painted out, over `erase`, as a PNG.
+        let patch: Data?
+        let paper: UInt32
+        let ink: UInt32?
+        /// Paper closes around the lettering: a balloon or caption box.
+        let enclosed: Bool
+        /// The original character height as a share of the page's height.
+        let characterHeight: CGFloat
+    }
+
+    /// The detector's mask [side × side] for the page drawn at `drawn`, at the page's size.
+    static func mask(_ values: [Float], side: Int, drawn: CGSize, width: Int, height: Int) -> [Float] {
+        guard values.count >= side * side, width > 0, height > 0 else { return [Float](repeating: 0, count: max(0, width * height)) }
+        var result = [Float](repeating: 0, count: width * height)
+        let sx = Double(drawn.width) / Double(width), sy = Double(drawn.height) / Double(height)
+        for y in 0..<height {
+            let fy = max(0, (Double(y) + 0.5) * sy - 0.5)
+            let y0 = min(side - 1, Int(fy)), y1 = min(side - 1, y0 + 1), wy = Float(fy - Double(y0))
+            for x in 0..<width {
+                let fx = max(0, (Double(x) + 0.5) * sx - 0.5)
+                let x0 = min(side - 1, Int(fx)), x1 = min(side - 1, x0 + 1), wx = Float(fx - Double(x0))
+                let top = values[y0 * side + x0] * (1 - wx) + values[y0 * side + x1] * wx
+                let bottom = values[y1 * side + x0] * (1 - wx) + values[y1 * side + x1] * wx
+                result[y * width + x] = top * (1 - wy) + bottom * wy
+            }
+        }
+        return result
+    }
+
+    /// One block's layout. `box` is normalized (top-left origin); `columns` is how many columns
+    /// (vertical) or lines the lettering runs over.
+    static func layout(box: CGRect, page: Page, mask: [Float], vertical: Bool, columns: Int) -> Layout? {
+        let W = page.width, H = page.height
+        let x0 = Double(box.minX) * Double(W), y0 = Double(box.minY) * Double(H)
+        let x1 = Double(box.maxX) * Double(W), y1 = Double(box.maxY) * Double(H)
+        let bw = x1 - x0, bh = y1 - y0
+        guard bw >= 2, bh >= 2 else { return nil }
+        // The window the balloon is looked for in.
+        let grow = max(bw, bh) * 1.6
+        let L = max(0, Int(x0 - grow)), T = max(0, Int(y0 - grow))
+        let R = min(W, Int((x1 + grow).rounded(.up))), B = min(H, Int((y1 + grow).rounded(.up)))
+        let w = R - L, h = B - T
+        guard w > 2, h > 2 else { return nil }
+        func at(_ x: Int, _ y: Int) -> Int { (T + y) * W + L + x }
+        // This block's lettering: the mask inside its box, grown a little.
+        let ix0 = max(0, Int(x0 - bw * 0.08) - L), iy0 = max(0, Int(y0 - bh * 0.08) - T)
+        let ix1 = min(w, Int(x1 + bw * 0.08) - L), iy1 = min(h, Int(y1 + bh * 0.08) - T)
+        guard ix1 > ix0, iy1 > iy0 else { return nil }
+        func inside(_ x: Int, _ y: Int) -> Bool { x >= ix0 && x < ix1 && y >= iy0 && y < iy1 }
+        var text = [Bool](repeating: false, count: w * h)
+        var inkSamples: [(Int, Int, Int)] = []
+        for y in iy0..<iy1 {
+            for x in ix0..<ix1 {
+                let value = mask[at(x, y)]
+                guard value > maskThreshold else { continue }
+                text[y * w + x] = true
+                if value > inkThreshold { inkSamples.append(page.color(at(x, y))) }
+            }
+        }
+        let stroke = max(2, Int((min(bw, bh) * 0.03).rounded()))
+        let erase = dilate(text, width: w, height: h, radius: stroke)
+        // Paper: what surrounds the lettering inside the box.
+        var paperSamples: [(Int, Int, Int)] = []
+        for y in iy0..<iy1 {
+            for x in ix0..<ix1 where !erase[y * w + x] { paperSamples.append(page.color(at(x, y))) }
+        }
+        guard let paper = median(paperSamples) else { return nil }
+        let flatCount = paperSamples.filter { difference($0, paper) < sameColor }.count
+        let flat = Double(flatCount) > Double(paperSamples.count) * 0.8
+        let ink = median(inkSamples)
+        // The balloon: paper connected to the lettering, closing before the window's edge.
+        var similar = [Bool](repeating: false, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w { similar[y * w + x] = erase[y * w + x] || difference(page.color(at(x, y)), paper) < sameColor }
+        }
+        let centre = ((iy0 + iy1) / 2) * w + (ix0 + ix1) / 2
+        let marks = erase.indices.filter { erase[$0] }
+        let seed = similar[centre] ? centre : (marks.isEmpty ? nil : marks[marks.count / 2])
+        var label: CGRect
+        var enclosed = false
+        if flat, let seed {
+            let region = flood(similar, from: seed, width: w, height: h)
+            let frame = region.bounds
+            enclosed = frame.minX > 0 && frame.minY > 0 && frame.maxX < CGFloat(w) && frame.maxY < CGFloat(h)
+                && Double(region.count) <= bw * bh * 12
+            if enclosed, let best = widestRow(region.inside, width: w, frame: frame) {
+                let pad = CGFloat(stroke)
+                label = CGRect(x: best.minX + pad + CGFloat(L), y: best.minY + pad + CGFloat(T),
+                               width: max(1, best.width - pad * 2), height: max(1, best.height - pad * 2))
+            } else {
+                enclosed = false
+                label = .zero
+            }
+        } else { label = .zero }
+        if !enclosed {
+            // Lettering on the art: the label keeps the block's area and centre but runs wider,
+            // since translations run across.
+            let side = (bw * bh).squareRoot()
+            let lw = max(bw, side * 1.25), lh = max(bh * 0.7, side * 0.8)
+            let mx = (x0 + x1) / 2, my = (y0 + y1) / 2
+            label = CGRect(x: max(0, mx - lw / 2), y: max(0, my - lh / 2), width: min(Double(W), mx + lw / 2) - max(0, mx - lw / 2),
+                           height: min(Double(H), my + lh / 2) - max(0, my - lh / 2))
+        }
+        // Paint out the lettering and keep that part of the page as the patch.
+        var erased = CGRect.null
+        for y in 0..<h { for x in 0..<w where erase[y * w + x] { erased = erased.union(CGRect(x: x, y: y, width: 1, height: 1)) } }
+        let patch = erased.isNull ? nil : paint(page: page, erase: erase, window: (L, T, w, h), area: erased)
+        let character = vertical ? bw / Double(max(1, columns)) : bh / Double(max(1, columns))
+        func normalized(_ rect: CGRect) -> CGRect {
+            CGRect(x: rect.minX / CGFloat(W), y: rect.minY / CGFloat(H), width: rect.width / CGFloat(W), height: rect.height / CGFloat(H))
+        }
+        let eraseArea = erased.isNull ? CGRect(x: x0, y: y0, width: bw, height: bh) : erased.offsetBy(dx: CGFloat(L), dy: CGFloat(T))
+        return Layout(label: normalized(label), erase: normalized(eraseArea), patch: patch, paper: pack(paper), ink: ink.map(pack),
+                      enclosed: enclosed, characterHeight: CGFloat(min(character, bh) / Double(H)))
+    }
+
+    /// The widest rectangle around the region's middle rows that stays inside it.
+    private static func widestRow(_ inside: [Bool], width: Int, frame: CGRect) -> CGRect? {
+        let top = Int(frame.minY), bottom = Int(frame.maxY)
+        var best: CGRect?
+        var bestScore = -1.0
+        for inset in [0.10, 0.16, 0.22, 0.28, 0.34] {
+            let low = top + Int(Double(bottom - top) * inset), high = bottom - Int(Double(bottom - top) * inset)
+            guard high > low else { continue }
+            var left = 0, right = Int.max
+            for y in low..<high {
+                let row = y * width
+                guard let first = (Int(frame.minX)..<Int(frame.maxX)).first(where: { inside[row + $0] }),
+                      let last = (Int(frame.minX)..<Int(frame.maxX)).last(where: { inside[row + $0] }) else { left = 0; right = 0; break }
+                left = max(left, first); right = min(right, last + 1)
+            }
+            guard right - left > 4 else { continue }
+            let score = Double(right - left) * Double(high - low).squareRoot()
+            if score > bestScore { bestScore = score; best = CGRect(x: left, y: low, width: right - left, height: high - low) }
+        }
+        return best
+    }
+
+    /// The patch: erased pixels filled from the edge inwards with the mean of their known
+    /// neighbours, transparent elsewhere.
+    private static func paint(page: Page, erase: [Bool], window: (Int, Int, Int, Int), area: CGRect) -> Data? {
+        let (L, T, w, h) = window
+        var red = [Float](repeating: 0, count: w * h), green = red, blue = red
+        var known = erase.map { !$0 }
+        for y in 0..<h {
+            for x in 0..<w {
+                let (r, g, b) = page.color((T + y) * page.width + L + x)
+                red[y * w + x] = Float(r); green[y * w + x] = Float(g); blue[y * w + x] = Float(b)
+            }
+        }
+        var frontier = erase.indices.filter { erase[$0] && hasKnownNeighbour($0, known, w, h) }
+        var waiting = erase.filter { $0 }.count
+        while !frontier.isEmpty, waiting > 0 {
+            var filled: [(Int, Float, Float, Float)] = []
+            for index in frontier where !known[index] {
+                var r: Float = 0, g: Float = 0, b: Float = 0, n: Float = 0
+                for neighbour in neighbours(index, w, h) where known[neighbour] {
+                    r += red[neighbour]; g += green[neighbour]; b += blue[neighbour]; n += 1
+                }
+                if n > 0 { filled.append((index, r / n, g / n, b / n)) }
+            }
+            guard !filled.isEmpty else { break }
+            var next = Set<Int>()
+            for (index, r, g, b) in filled {
+                red[index] = r; green[index] = g; blue[index] = b
+                known[index] = true
+                waiting -= 1
+            }
+            for (index, _, _, _) in filled {
+                for neighbour in neighbours(index, w, h) where !known[neighbour] { next.insert(neighbour) }
+            }
+            frontier = Array(next)
+        }
+        let ax = Int(area.minX), ay = Int(area.minY), aw = Int(area.width), ah = Int(area.height)
+        var bytes = [UInt8](repeating: 0, count: aw * ah * 4)
+        for y in 0..<ah {
+            for x in 0..<aw {
+                let index = (ay + y) * w + ax + x
+                guard erase[index] else { continue }
+                let out = (y * aw + x) * 4
+                bytes[out] = UInt8(max(0, min(255, red[index].rounded())))
+                bytes[out + 1] = UInt8(max(0, min(255, green[index].rounded())))
+                bytes[out + 2] = UInt8(max(0, min(255, blue[index].rounded())))
+                bytes[out + 3] = 255
+            }
+        }
+        return png(bytes, width: aw, height: ah)
+    }
+
+    private static func neighbours(_ index: Int, _ w: Int, _ h: Int) -> [Int] {
+        let x = index % w, y = index / w
+        var result: [Int] = []
+        if x > 0 { result.append(index - 1) }
+        if x + 1 < w { result.append(index + 1) }
+        if y > 0 { result.append(index - w) }
+        if y + 1 < h { result.append(index + w) }
+        return result
+    }
+
+    private static func hasKnownNeighbour(_ index: Int, _ known: [Bool], _ w: Int, _ h: Int) -> Bool {
+        neighbours(index, w, h).contains { known[$0] }
+    }
+
+    static func png(_ rgba: [UInt8], width: Int, height: Int) -> Data? {
+        guard width > 0, height > 0 else { return nil }
+        var bytes = rgba
+        let data = NSMutableData()
+        guard let image = bytes.withUnsafeMutableBytes({ buffer -> CGImage? in
+                  CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+              }),
+              let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    /// A square max filter: every pixel within `radius` of lettering is lettering.
+    static func dilate(_ input: [Bool], width: Int, height: Int, radius: Int) -> [Bool] {
+        var across = [Bool](repeating: false, count: input.count)
+        for y in 0..<height {
+            var last = -Int.max / 2
+            for x in 0..<width { if input[y * width + x] { last = x }; if x - last <= radius { across[y * width + x] = true } }
+            last = Int.max / 2
+            for x in stride(from: width - 1, through: 0, by: -1) { if input[y * width + x] { last = x }; if last - x <= radius { across[y * width + x] = true } }
+        }
+        var result = [Bool](repeating: false, count: input.count)
+        for x in 0..<width {
+            var last = -Int.max / 2
+            for y in 0..<height { if across[y * width + x] { last = y }; if y - last <= radius { result[y * width + x] = true } }
+            last = Int.max / 2
+            for y in stride(from: height - 1, through: 0, by: -1) { if across[y * width + x] { last = y }; if last - y <= radius { result[y * width + x] = true } }
+        }
+        return result
+    }
+
+    private static func flood(_ open: [Bool], from start: Int, width: Int, height: Int) -> (inside: [Bool], count: Int, bounds: CGRect) {
+        var inside = [Bool](repeating: false, count: open.count)
+        var stack = [start]
+        inside[start] = true
+        var count = 0, left = width, right = 0, top = height, bottom = 0
+        while let index = stack.popLast() {
+            count += 1
+            let x = index % width, y = index / width
+            left = min(left, x); right = max(right, x + 1); top = min(top, y); bottom = max(bottom, y + 1)
+            for neighbour in neighbours(index, width, height) where open[neighbour] && !inside[neighbour] {
+                inside[neighbour] = true
+                stack.append(neighbour)
+            }
+        }
+        return (inside, count, CGRect(x: left, y: top, width: right - left, height: bottom - top))
+    }
+
+    static func median(_ samples: [(Int, Int, Int)]) -> (Int, Int, Int)? {
+        guard !samples.isEmpty else { return nil }
+        func channel(_ pick: ((Int, Int, Int)) -> Int) -> Int { samples.map(pick).sorted()[samples.count / 2] }
+        return (channel { $0.0 }, channel { $0.1 }, channel { $0.2 })
+    }
+
+    static func difference(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Int {
+        max(abs(a.0 - b.0), abs(a.1 - b.1), abs(a.2 - b.2))
+    }
+
+    private static func pack(_ color: (Int, Int, Int)) -> UInt32 {
+        UInt32(color.0) << 16 | UInt32(color.1) << 8 | UInt32(color.2)
     }
 }

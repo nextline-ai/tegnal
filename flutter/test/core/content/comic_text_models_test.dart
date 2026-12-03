@@ -19,7 +19,7 @@ const _digest = '000000000000000000000000000000000000000000000000000000000000000
 
 Map<String, Object?> _file(String name, {int size = 10}) => {'name': name, 'path': 'models/comic-text/1/$name', 'size': size, 'sha256': _digest};
 
-Map<String, Object?> _listing({int version = 2, List<String> names = ComicTextModelListing.fileNames, String id = 'comic-text'}) => {
+Map<String, Object?> _listing({int version = 3, List<String> names = ComicTextModelListing.fileNames, String id = 'comic-text'}) => {
   'id': id,
   'version': version,
   'title': 'Comic Text Detector + Manga OCR',
@@ -45,7 +45,7 @@ void main() {
     test('a signed list gives its model with the four files', () {
       final models = ComicTextCatalog.open(_envelope(key, _catalog([_listing()])), key.public);
       expect(models.single.id, 'comic-text');
-      expect(models.single.version, 2);
+      expect(models.single.version, 3);
       expect(models.single.license, 'Apache-2.0');
       expect([for (final file in models.single.files) file.name], ComicTextModelListing.fileNames);
       expect(models.single.size, 40);
@@ -67,8 +67,9 @@ void main() {
           _listing(id: 'extra', names: [...ComicTextModelListing.fileNames, 'model.onnx']),
           {..._listing(id: 'climbing'), 'files': [for (final name in ComicTextModelListing.fileNames) {..._file(name), 'path': '../$name'}]},
           _listing(id: 'zero', version: 0),
-          // Version 1 had the older detector, which this app no longer reads.
+          // Versions 1 and 2 had older detectors (version 2 without the text mask), which this app no longer reads.
           _listing(id: 'older', version: 1),
+          _listing(id: 'unmasked', version: 2),
           _listing(),
         ])),
         key.public,
@@ -84,7 +85,7 @@ void main() {
       if (root.existsSync()) root.deleteSync(recursive: true);
     });
 
-    ComicTextModelListing listing({int version = 2}) => ComicTextModelListing.fromJson(_listing(version: version))!;
+    ComicTextModelListing listing({int version = 3}) => ComicTextModelListing.fromJson(_listing(version: version))!;
 
     Directory download(ComicTextModelFiles files, {List<String> names = ComicTextModelListing.fileNames}) {
       final folder = files.staging();
@@ -98,9 +99,9 @@ void main() {
       final files = ComicTextModelFiles(Directory('${root.path}/ComicTextModels'));
       expect(files.installed(), isNull);
       files.install(download(files), listing());
-      expect(files.installed()?.version, 2);
-      files.install(download(files), listing(version: 3));
       expect(files.installed()?.version, 3);
+      files.install(download(files), listing(version: 4));
+      expect(files.installed()?.version, 4);
       expect(root.listSync(recursive: true).whereType<Directory>().where((folder) => folder.path.contains('staging-')), isEmpty);
       File('${files.current.path}/vocab.txt').deleteSync();
       expect(files.installed(), isNull, reason: 'A set missing a file cannot be read');
@@ -120,10 +121,10 @@ void main() {
       final files = ComicTextModelFiles(Directory('${root.path}/ComicTextModels'));
       final store = ComicTextModelStore(files: files, key: key.public);
       expect(store.usable, isNull);
-      files.install(download(files), listing(version: 3));
+      files.install(download(files), listing(version: 4));
       final installed = ComicTextModelStore(files: files, key: key.public);
-      expect(installed.usable, (folder: files.current.path, version: 3));
-      installed.offered = listing(version: 4);
+      expect(installed.usable, (folder: files.current.path, version: 4));
+      installed.offered = listing(version: 5);
       expect(installed.updateAvailable, isTrue);
     });
   });
