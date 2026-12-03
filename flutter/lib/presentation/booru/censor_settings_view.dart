@@ -67,6 +67,51 @@ class CensorVeil extends StatelessWidget {
   }
 }
 
+/// A picture from any mode as grids, cards and covers show it (`CensorVeiled`): the picture itself, or while Censor is on only a
+/// strong blur of it (nothing is checked). The blur is drawn in the same frame as the picture, so it never shows uncovered, and the
+/// picture keeps its state when Censor is turned on or off. Wrap the picture only, not its placeholder.
+class CensorVeiled extends StatelessWidget {
+  const CensorVeiled(this.child, {super.key, this.sigma = 32});
+  final Widget child;
+
+  /// How hard the picture is blurred; the default leaves only its colors at thumbnail size.
+  final double sigma;
+
+  /// Censor is on now.
+  static bool get on => CensorState.shared?.enabled ?? false;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = CensorState.shared;
+    if (state == null) return child;
+    return ListenableBuilder(
+      listenable: state,
+      child: child,
+      builder: (context, child) => ClipRect(
+        clipBehavior: state.enabled ? Clip.hardEdge : Clip.none,
+        child: ImageFiltered(
+          enabled: state.enabled,
+          imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.clamp),
+          child: child!,
+        ),
+      ),
+    );
+  }
+}
+
+/// Rebuilds [builder] whenever Censor is turned on or off, with whether it is on.
+class CensorSwitch extends StatelessWidget {
+  const CensorSwitch({super.key, required this.builder});
+  final Widget Function(BuildContext context, bool censored) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = CensorState.shared;
+    if (state == null) return builder(context, false);
+    return ListenableBuilder(listenable: state, builder: (context, _) => builder(context, state.enabled));
+  }
+}
+
 /// Names, symbols and colors for presets, effects and blocks (`CensorStyle`).
 abstract final class CensorStyle {
   static String selectionTitle(String id) => id == CensorPreset.customID ? L10n.text('censor.advanced') : CensorPreset.named(id)?.title ?? id;
@@ -131,7 +176,7 @@ abstract final class CensorStyle {
   static const fill = CupertinoDynamicColor.withBrightness(color: Color(0x1F767680), darkColor: Color(0x3D767680));
 }
 
-/// The Censor row in Image Mode's Start & Safe Mode page.
+/// The Censor row in every mode's Start & Safe Mode page. One setting covers every mode.
 class CensorSettingsLink extends StatelessWidget {
   const CensorSettingsLink({super.key, this.rowColor});
   final Color? rowColor;
@@ -144,7 +189,7 @@ class CensorSettingsLink extends StatelessWidget {
       listenable: state,
       builder: (context, _) => FormSection(
         rowColor: rowColor ?? FormColors.listRow.resolveFrom(context),
-        footer: Text(L10n.text('Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode.')),
+        footer: Text(L10n.text('censor.link.footer')),
         children: [
           SettingsLinkRow(
             key: const Key('censor.settingsLink'),
@@ -265,11 +310,7 @@ class _CensorSettingsViewState extends State<CensorSettingsView> {
           children: [
             FormSection(
               rowColor: row,
-              footer: Text(
-                L10n.text(
-                  store.installed.isEmpty ? 'Download a detection model below to turn this on.' : 'The viewer checks each image on this device and covers the parts chosen below. Until an image is checked, and if it cannot be, it stays strongly blurred. Thumbnails, animations and videos are blurred whole.',
-                ),
-              ),
+              footer: Text(L10n.text(store.installed.isEmpty ? 'Download a detection model below to turn this on.' : 'censor.enabled.footer')),
               children: [
                 SettingsToggleRow(
                   key: const Key('censor.enabled'),

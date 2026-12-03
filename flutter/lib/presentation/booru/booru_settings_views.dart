@@ -1,4 +1,5 @@
 import 'censor_settings_view.dart';
+
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -226,33 +227,35 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                       leading: [if (_deps.invitation != null) _deps.invitation!(context)],
                       bottom: const [MemberBadgeSection(), DeveloperSection()],
                       // The servers and the places they lead come first, as an account does in the system Settings app.
-                      top: widget.video != null ? widget.video!(context) : [
-                        SettingsLinkRow(
-                          title: L10n.text('Servers'),
-                          symbol: (color) => ServerRackSymbol(color: color),
-                          tile: SystemColors.blue,
-                          onTap: () => _push((context) => BooruServersView(booru: _booru, content: _deps.content)),
-                        ),
-                        SettingsLinkRow(
-                          title: L10n.text('Challenge Roulette'),
-                          symbol: (color) => DiceSymbol(color: color),
-                          tile: SystemColors.purple,
-                          onTap: () => _push((context) => ChallengeLibraryView(booru: _booru)),
-                        ),
-                        // The chatbots open as their own space over everything, with their own dock (§8.1).
-                        ChatSettingsRow(onTap: () => openChatArea(context, booru: _booru)),
-                        if (store.servers.isNotEmpty)
-                          SettingsLinkRow(
-                            title: L10n.text('Pools'),
-                            icon: CupertinoIcons.rectangle_stack_fill,
-                            tile: SystemColors.brown,
-                            onTap: () => _push(
-                              (context) => store.selectedServers.length == 1
-                                  ? BooruPoolsView(booru: _booru, server: store.selectedServers.first)
-                                  : BooruPoolServersView(booru: _booru),
-                            ),
-                          ),
-                      ],
+                      top: widget.video != null
+                          ? widget.video!(context)
+                          : [
+                              SettingsLinkRow(
+                                title: L10n.text('Servers'),
+                                symbol: (color) => ServerRackSymbol(color: color),
+                                tile: SystemColors.blue,
+                                onTap: () => _push((context) => BooruServersView(booru: _booru, content: _deps.content)),
+                              ),
+                              SettingsLinkRow(
+                                title: L10n.text('Challenge Roulette'),
+                                symbol: (color) => DiceSymbol(color: color),
+                                tile: SystemColors.purple,
+                                onTap: () => _push((context) => ChallengeLibraryView(booru: _booru)),
+                              ),
+                              // The chatbots open as their own space over everything, with their own dock (§8.1).
+                              ChatSettingsRow(onTap: () => openChatArea(context, booru: _booru)),
+                              if (store.servers.isNotEmpty)
+                                SettingsLinkRow(
+                                  title: L10n.text('Pools'),
+                                  icon: CupertinoIcons.rectangle_stack_fill,
+                                  tile: SystemColors.brown,
+                                  onTap: () => _push(
+                                    (context) => store.selectedServers.length == 1
+                                        ? BooruPoolsView(booru: _booru, server: store.selectedServers.first)
+                                        : BooruPoolServersView(booru: _booru),
+                                  ),
+                                ),
+                            ],
                     ),
                   ),
                 ],
@@ -262,10 +265,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               left: 0,
               right: 0,
               top: 0,
-              child: RootHeader(
-                title: L10n.text('Settings'),
-                state: _booru.state,
-              ),
+              child: RootHeader(title: L10n.text('Settings'), state: _booru.state),
             ),
           ],
         ),
@@ -363,12 +363,13 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               value: preferences.boolean('${grid}grid.noPadding') ?? false,
               onChanged: (value) => _setBrowser('${grid}grid.noPadding', value),
             ),
-            if (widget.video == null) SettingsToggleRow(
-              title: L10n.text('Fit Entire Thumbnails'),
-              help: L10n.text('Shows the whole image inside each thumbnail. When off, thumbnails fill the card and may crop the edges.'),
-              value: _booru.fitsThumbnails,
-              onChanged: (value) => _setViewer('booru.fitThumbnails', value),
-            ),
+            if (widget.video == null)
+              SettingsToggleRow(
+                title: L10n.text('Fit Entire Thumbnails'),
+                help: L10n.text('Shows the whole image inside each thumbnail. When off, thumbnails fill the card and may crop the edges.'),
+                value: _booru.fitsThumbnails,
+                onChanged: (value) => _setViewer('booru.fitThumbnails', value),
+              ),
           ],
         ),
       ],
@@ -432,7 +433,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
       SettingsCategory.start => [
         SafeModeSection(booru: _booru, rowColor: row),
         settingsSectionGap,
-        // Image Mode's censor, under Safe Mode as on iOS.
+        // Censor, under Safe Mode as on iOS.
         CensorSettingsLink(rowColor: row),
         settingsSectionGap,
         HomeStartSettings(rowColor: row),
@@ -461,7 +462,12 @@ class _BooruMoreViewState extends State<BooruMoreView> {
           ],
         ),
       ],
-      SettingsCategory.viewer || SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData => const [],
+      SettingsCategory.viewer ||
+      SettingsCategory.taste ||
+      SettingsCategory.addons ||
+      SettingsCategory.privacy ||
+      SettingsCategory.network ||
+      SettingsCategory.importData => const [],
     };
     return SettingsPage(title: category.title, children: children);
   }
@@ -1475,12 +1481,9 @@ class _SafeModeSectionState extends State<SafeModeSection> {
 /// come from comics websites, so they stay saved but out of sight, and Explore offers
 /// Safebooru's pools instead.
 class SafeModeComicsPlaceholder extends StatelessWidget {
-  const SafeModeComicsPlaceholder({super.key, required this.state, required this.title, this.censor = false});
+  const SafeModeComicsPlaceholder({super.key, required this.state, required this.title});
   final AppState state;
   final String title;
-
-  /// Closed by Image Mode's censor rather than Safe Mode: no pools to browse instead.
-  final bool censor;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
@@ -1492,20 +1495,12 @@ class SafeModeComicsPlaceholder extends StatelessWidget {
             padding: EdgeInsets.only(top: rootContentTop(context), bottom: tabBarClearance(context)),
             child: Center(
               child: SingleChildScrollView(
-                child: censor
-                    ? ContentUnavailable(
-                        icon: CupertinoIcons.eye_slash,
-                        title: L10n.text('Hidden While Censor Is On'),
-                        message: L10n.text(
-                          "Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings.",
-                        ),
-                      )
-                    : ContentUnavailable(
-                        icon: CupertinoIcons.eye_slash,
-                        title: L10n.text('Hidden in Safe Mode'),
-                        message: L10n.text('Safe Mode shows only Safebooru. Your saved comics come back when you turn it off in Settings.'),
-                        action: (L10n.text('Browse Pools'), () => state.tab = AppTab.works),
-                      ),
+                child: ContentUnavailable(
+                  icon: CupertinoIcons.eye_slash,
+                  title: L10n.text('Hidden in Safe Mode'),
+                  message: L10n.text('Safe Mode shows only Safebooru. Your saved comics come back when you turn it off in Settings.'),
+                  action: (L10n.text('Browse Pools'), () => state.tab = AppTab.works),
+                ),
               ),
             ),
           ),

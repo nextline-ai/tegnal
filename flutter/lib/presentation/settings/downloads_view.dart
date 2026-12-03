@@ -23,6 +23,7 @@ import '../works/search_controls.dart';
 import 'download_location_view.dart';
 import 'download_preview.dart';
 import 'settings_page.dart';
+import '../booru/censor_settings_view.dart';
 
 /// What opening a download offline needs.
 class DownloadsContext {
@@ -396,6 +397,8 @@ class _DownloadFilesPageState extends State<DownloadFilesPage> {
     // screen does on appear.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.item.gallery != null) return _read();
+      // With Censor on, files do not open in the preview, which would show them uncovered; the reader covers its pages.
+      if (CensorVeiled.on) return;
       final first = widget.downloads.store.urls(widget.item).firstOrNull;
       if (first != null && mounted) DownloadPreviewPage.open(context, first);
     });
@@ -479,8 +482,11 @@ class _DownloadFilesPageState extends State<DownloadFilesPage> {
               ),
             for (final File file in widget.downloads.store.urls(item))
               FormRow(
-                onTap: () => DownloadPreviewPage.open(context, file),
-                child: Text(file.uri.pathSegments.last, style: TegnalType.style(17, color: tint)),
+                onTap: CensorVeiled.on ? null : () => DownloadPreviewPage.open(context, file),
+                child: Text(
+                  file.uri.pathSegments.last,
+                  style: TegnalType.style(17, color: CensorVeiled.on ? TegnalColors.tertiaryLabel.resolveFrom(context) : tint),
+                ),
               ),
           ],
         ),

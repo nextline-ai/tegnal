@@ -5,6 +5,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../../core/censor/censor_engine.dart';
+import '../../core/censor/censor_models.dart';
+import '../../core/censor/censor_settings.dart';
 import '../../core/content/content_errors.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/content/manga_urls.dart';
@@ -232,6 +235,87 @@ class PageImageStore {
     return data;
   }
 
+  // MARK: Censor
+
+  /// The name Censor keeps a page's covered copy under; the key adds the models and the recipe, so a change covers again.
+  static String censorKey({required String hash, required int galleryID, required CensorSettings settings, List<CensorModelListing>? installed}) =>
+      CensorEngine.key(_censorImageKey(hash, galleryID), settings, installed ?? CensorModelStore.shared?.installed ?? const []);
+
+  static String _censorImageKey(String hash, int galleryID) => 'comics-page:$galleryID:$hash';
+
+  /// A covered page already decoded, without waiting.
+  ui.Image? cachedCensored({required String hash, required int galleryID, required CensorSettings settings}) =>
+      cachedImage('censor|${censorKey(hash: hash, galleryID: galleryID, settings: settings)}');
+
+  /// The page checked and covered by Censor: what the reader, translation and text recognition see while Censor is on.
+  /// Throws (a `CensorError` among others) when it could not be checked; the original is never handed out instead.
+  Future<ui.Image> censored(GalleryPage page, {required int galleryID, required CensorSettings settings}) async {
+    final key = 'censor|${censorKey(hash: page.hash, galleryID: galleryID, settings: settings)}';
+    final done = cachedImage(key);
+    if (done != null) return done;
+    final covered = await censoredData(page, galleryID: galleryID, settings: settings);
+    final ui.Image image;
+    try {
+      image = await PageImageDecodeQueue.shared.perform(() => decode(covered, maxPixelSize: 3000));
+    } on Object {
+      throw CensorError.unreadableImage;
+    }
+    _store(key, image);
+    return image;
+  }
+
+  /// The covered page's bytes; checked again only when the models or the recipe change.
+  Future<Uint8List> censoredData(GalleryPage page, {required int galleryID, required CensorSettings settings}) async {
+    final original = await data(page, galleryID: galleryID);
+    return CensorEngine.shared.censored(original, imageKey: _censorImageKey(page.hash, galleryID), settings: settings);
+  }
+
+  /// The full page's bytes as the reader shows them now: covered while Censor is on, the original otherwise. Translation and
+  /// text recognition read these, so they never see what Censor covers.
+  Future<Uint8List> displayedData(GalleryPage page, {required int galleryID}) {
+    final censor = CensorState.shared;
+    if (censor != null && censor.enabled) return censoredData(page, galleryID: galleryID, settings: censor.settings);
+    return data(page, galleryID: galleryID);
+  }
+
+  /// A strong blur of a page, small enough to show only its colors: what shows while the page is checked, or when it cannot be.
+  ui.Image veil(String hash, ui.Image original) {
+    final key = '$hash:${original.width}x${original.height}';
+    final kept = _veils.remove(key);
+    if (kept != null) {
+      _veils[key] = kept;
+      return kept;
+    }
+    final made = makeVeil(original);
+    _veils[key] = made;
+    while (_veils.length > 24) {
+      _veils.remove(_veils.keys.first);
+    }
+    return made;
+  }
+
+  final _veils = <String, ui.Image>{};
+
+  /// [veil] without keeping it: the picture drawn at no more than 24 pixels on its longer side.
+  static ui.Image makeVeil(ui.Image original) {
+    final longest = math.max(1, math.max(original.width, original.height));
+    final scale = math.min(1.0, 24 / longest);
+    final width = math.max(1, (original.width * scale).round()), height = math.max(1, (original.height * scale).round());
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawImageRect(
+      original,
+      ui.Rect.fromLTWH(0, 0, original.width.toDouble(), original.height.toDouble()),
+      ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      ui.Paint()..filterQuality = ui.FilterQuality.medium,
+    );
+    final picture = recorder.endRecording();
+    try {
+      return picture.toImageSync(width, height);
+    } finally {
+      picture.dispose();
+    }
+  }
+
   void _store(String key, ui.Image image) {
     final old = _cache.remove(key);
     if (old != null) _bytes -= old.width * old.height * 4;
@@ -253,6 +337,9 @@ class PageImageStore {
         final index = queue.removeFirst();
         try {
           await load(gallery.pages[index], galleryID: gallery.id);
+          // With Censor on, a page ahead is covered too, so it is ready when the reader gets there.
+          final censor = CensorState.shared;
+          if (censor != null && censor.enabled) await censored(gallery.pages[index], galleryID: gallery.id, settings: censor.settings);
         } on Object {
           // Speculation never reports failures; the visible page retries on its own.
         }
@@ -299,14 +386,44 @@ class PageImageStore {
   }
 }
 
-/// The reader shows a cached cover-size preview at once and upgrades it to the full page.
+/// The reader shows a cached cover-size preview at once and upgrades it to the full page. With Censor on only a veil shows
+/// until the page is covered, never the page itself.
 class ReaderPageImage {
-  const ReaderPageImage({required this.hash, required this.image, required this.fullResolution});
+  const ReaderPageImage({required this.hash, required this.image, required this.fullResolution, this.censor, this.measured});
   final String hash;
   final ui.Image image;
   final bool fullResolution;
 
-  static ReaderPageImage? cached(String hash, PageImageStore images) {
+  /// Censor's key when the page is covered (or, until it is, veiled); null for the page as it is, with Censor off.
+  final String? censor;
+
+  /// The size of the picture a veil stands for.
+  final ui.Size? measured;
+
+  /// The veil waits for the covered page: it is shown blurred and cannot be zoomed.
+  bool get veiled => censor != null && !fullResolution;
+
+  /// The size of the picture it stands for, so a page laid out by its picture's size keeps its place under the veil.
+  ui.Size get size => measured ?? ui.Size(image.width.toDouble(), image.height.toDouble());
+
+  /// A strong blur of [original] standing for the page while it is checked.
+  factory ReaderPageImage.veiled(String hash, ui.Image original, {required String censor, required PageImageStore images}) => ReaderPageImage(
+    hash: hash,
+    image: images.veil(hash, original),
+    fullResolution: false,
+    censor: censor,
+    measured: ui.Size(original.width.toDouble(), original.height.toDouble()),
+  );
+
+  static ReaderPageImage? cached(String hash, PageImageStore images, {int galleryID = 0, CensorSettings? censor}) {
+    if (censor != null && censor.enabled) {
+      final key = PageImageStore.censorKey(hash: hash, galleryID: galleryID, settings: censor);
+      final covered = images.cachedCensored(hash: hash, galleryID: galleryID, settings: censor);
+      if (covered != null) return ReaderPageImage(hash: hash, image: covered, fullResolution: true, censor: key);
+      // Until the covered page is ready only a strong blur of it shows, never the page itself.
+      final original = images.cachedImage(hash) ?? images.cachedImage(hash, thumbnail: true);
+      return original == null ? null : ReaderPageImage.veiled(hash, original, censor: key, images: images);
+    }
     final full = images.cachedImage(hash);
     if (full != null) return ReaderPageImage(hash: hash, image: full, fullResolution: true);
     final thumbnail = images.cachedImage(hash, thumbnail: true);
@@ -314,7 +431,7 @@ class ReaderPageImage {
     return null;
   }
 
-  bool satisfies(String hash) => this.hash == hash && fullResolution;
+  bool satisfies(String hash, {String? censor}) => this.hash == hash && fullResolution && this.censor == censor;
 }
 
 /// The reader owns a rolling window rather than cancelling everything on each turn.
@@ -393,7 +510,18 @@ class ReaderPagePrefetcher {
     final request = images.request(gallery.pages[index], galleryID: gallery.id);
     _jobs[index] = (id, request);
     request.image.then(
-      (_) => _complete(index, id, token),
+      (_) async {
+        // With Censor on, a page ahead is covered too, so it is ready when the reader gets there.
+        final censor = CensorState.shared;
+        if (censor != null && censor.enabled && !_visible.contains(index) && identical(_generation, token)) {
+          try {
+            await images.censored(gallery.pages[index], galleryID: gallery.id, settings: censor.settings);
+          } on Object {
+            // The page itself shows the failure when the reader gets there.
+          }
+        }
+        _complete(index, id, token);
+      },
       onError: (Object error) {
         if (error is! CancellationError) _complete(index, id, token);
       },

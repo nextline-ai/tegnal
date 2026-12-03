@@ -3123,9 +3123,7 @@
  "Box": "Box",
  "Censor": "Censor",
  "Censor Images": "Censor Images",
- "Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings.": "Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings.",
  "Circle": "Circle",
- "Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode.": "Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode.",
  "Delete Model": "Delete Model",
  "Delete the Detection Model?": "Delete the Detection Model?",
  "Detection Model": "Detection Model",
@@ -3139,7 +3137,6 @@
  "Exposed Parts": "Exposed Parts",
  "Fine Tuning": "Fine Tuning",
  "Heads and Faces": "Heads and Faces",
- "Hidden While Censor Is On": "Hidden While Censor Is On",
  "Layers": "Layers",
  "License": "License",
  "Made by %@. It runs on this device; images are not sent anywhere.": "Made by %@. It runs on this device; images are not sent anywhere.",
@@ -3281,5 +3278,13 @@
  "censor.sentence.keep": "only these blocks; cover the rest",
  "censor.text.card": "Repeated words (none)",
  "Turn All Off": "Turn All Off",
- "Turn All On": "Turn All On"
+ "Turn All On": "Turn All On",
+ "This image could not be read for censoring.": "This image could not be read for censoring.",
+ "The detection model could not check this image.": "The detection model could not check this image.",
+ "Download a detection model in Settings to view images with Censor on.": "Download a detection model in Settings to view images with Censor on.",
+ "censor.link.footer": "Covers explicit parts of pictures on this device in every mode: images and comic pages are checked and covered, videos are strongly blurred and only their sound plays.",
+ "censor.enabled.footer": "Each image and comic page is checked on this device and covered as the chosen preset says. Until a picture is checked, and if it cannot be, it stays strongly blurred. Thumbnails, animations and videos are blurred whole; videos play only their sound.",
+ "censor.video.soundOnly": "Sound only while Censor is on",
+ "censor.browser.title": "Covered While Censor Is On",
+ "censor.browser.message": "Web pages can't be checked, so the built-in browser stays covered. Turn Censor off in Settings to see it."
 }

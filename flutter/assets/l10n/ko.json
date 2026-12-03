@@ -3123,9 +3123,7 @@
  "Box": "사각형",
  "Censor": "검열",
  "Censor Images": "이미지 검열",
- "Censor covers only Image Mode's images, so Comics Mode is closed while it is on. Your saved comics come back when you turn Censor off in Image Mode's Settings.": "검열은 이미지 모드의 그림만 가리므로, 켜져 있는 동안에는 만화 모드가 닫힙니다. 이미지 모드 설정에서 검열을 끄면 저장한 만화가 다시 보입니다.",
  "Circle": "원형",
- "Covers explicit parts of images on this device. While it is on, Comics Mode and Video Mode are closed, as in Safe Mode.": "이 기기에서 이미지의 노출 부위를 가립니다. 켜져 있는 동안에는 세이프 모드처럼 만화 모드와 동영상 모드가 닫힙니다.",
  "Delete Model": "모델 삭제",
  "Delete the Detection Model?": "탐지 모델을 삭제할까요?",
  "Detection Model": "탐지 모델",
@@ -3139,7 +3137,6 @@
  "Exposed Parts": "노출 부위",
  "Fine Tuning": "세부 조정",
  "Heads and Faces": "머리와 얼굴",
- "Hidden While Censor Is On": "검열 중에는 숨겨짐",
  "Layers": "레이어",
  "License": "라이선스",
  "Made by %@. It runs on this device; images are not sent anywhere.": "만든 사람: %@. 이 기기에서 실행되며 이미지는 어디에도 보내지 않습니다.",
@@ -3281,5 +3278,13 @@
  "censor.sentence.keep": "이 블록만 남기고 나머지를 가림",
  "censor.text.card": "반복 글자 (없음)",
  "Turn All Off": "모두 끄기",
- "Turn All On": "모두 켜기"
+ "Turn All On": "모두 켜기",
+ "This image could not be read for censoring.": "검열하려고 이 이미지를 읽지 못했습니다.",
+ "The detection model could not check this image.": "탐지 모델이 이 이미지를 확인하지 못했습니다.",
+ "Download a detection model in Settings to view images with Censor on.": "검열을 켠 채 이미지를 보려면 설정에서 탐지 모델을 받으세요.",
+ "censor.link.footer": "모든 모드의 그림에서 노출 부위를 이 기기 안에서 가립니다. 이미지와 만화 페이지는 검사해서 가리고, 동영상은 강하게 흐리게 하고 소리만 나옵니다.",
+ "censor.enabled.footer": "이미지와 만화 페이지를 이 기기에서 하나씩 검사해 고른 프리셋대로 가립니다. 검사 전이나 검사할 수 없으면 강하게 흐리게 보입니다. 썸네일·움짤·동영상은 통째로 흐리게 하고, 동영상은 소리만 나옵니다.",
+ "censor.video.soundOnly": "검열 중에는 소리만 나옵니다",
+ "censor.browser.title": "검열 중에는 가려짐",
+ "censor.browser.message": "웹 페이지는 검사할 수 없어서 내장 브라우저는 가려 둡니다. 보려면 설정에서 검열을 끄세요."
 }

@@ -165,7 +165,8 @@ abstract final class SettingsCatalog {
         SettingsItem('reader.reducedData', 'Reduce Image Data Further', v, keywords: 'data cellular'),
       ],
       if (AppPlatform.hasImageTranslation && !booru) const SettingsItem('reader.aiTranslation', 'Translation Method', v, keywords: 'translate ai'),
-      if (AppPlatform.hasImageTranslation) const SettingsItem('reader.translationEffects', 'Leave Sound Effects Untranslated', v, keywords: 'translate effect onomatopoeia'),
+      if (AppPlatform.hasImageTranslation)
+        const SettingsItem('reader.translationEffects', 'Leave Sound Effects Untranslated', v, keywords: 'translate effect onomatopoeia'),
       const SettingsItem('reader.bottomMenu', 'Show Quick Menu at Bottom', v),
       const SettingsItem('reader.pageNumber', 'Show Page Number', v),
       if (!booru) const SettingsItem('reader.versionBanner', 'Preferred Language Version Banner', v),
@@ -204,11 +205,18 @@ abstract final class SettingsCatalog {
       const SettingsItem('library.classify', 'Classify into Folders', lib, keywords: 'folder organize'),
       SettingsItem('library.cache', booru ? 'Clear Image Cache' : 'Image Cache', lib, keywords: 'cache storage space'),
       if (AppPlatform.hasDriveSync) const SettingsItem('library.sync', 'Google Drive', lib, keywords: 'sync backup cloud'),
-      const SettingsItem('import.data', 'Import Data', SettingsCategory.importData, keywords: 'import migrate move other app another viewer comics image backup file'),
+      const SettingsItem(
+        'import.data',
+        'Import Data',
+        SettingsCategory.importData,
+        keywords: 'import migrate move other app another viewer comics image backup file',
+      ),
       const SettingsItem('taste', 'Taste Analysis', SettingsCategory.taste, keywords: 'recommendation'),
       const SettingsItem('addons', 'Add-ons', SettingsCategory.addons, keywords: 'addon plugin extension'),
       // Start & Safe Mode
       const SettingsItem('start.safeMode', 'Safe Mode', s, keywords: 'safe kids sfw'),
+      // One Censor covers every mode, so every mode's search finds it.
+      const SettingsItem('start.censor', 'Censor', s, keywords: 'mosaic blur censor nsfw hide cover'),
       const SettingsItem('start.learning', 'Open in Learning Mode', s),
       const SettingsItem('start.viewing', 'Open in Viewing Mode', s),
       // Privacy & Security

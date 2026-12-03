@@ -24,6 +24,7 @@ import '../library/folders_view.dart' show ContentUnavailable;
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/library_site_menu.dart';
+import '../booru/censor_settings_view.dart';
 
 /// Words and numbers as video mode writes them (`VideoText`).
 abstract final class VideoText {
@@ -368,7 +369,9 @@ abstract final class VideoActions {
   }
 
   static void share(String key) {
-    unawaited(const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': VideoSources.current.shareURL(key)}).catchError((Object _) {}));
+    unawaited(
+      const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': VideoSources.current.shareURL(key)}).catchError((Object _) {}),
+    );
   }
 }
 
@@ -467,7 +470,8 @@ class _VideoThumbnailState extends State<VideoThumbnail> {
     return ColoredBox(
       color: TegnalColors.coverPlaceholder.resolveFrom(context),
       child: image != null
-          ? Image.memory(image, fit: BoxFit.cover, width: double.infinity, height: double.infinity, gaplessPlayback: true)
+          // With Censor on, only a strong blur of the picture.
+          ? CensorVeiled(Image.memory(image, fit: BoxFit.cover, width: double.infinity, height: double.infinity, gaplessPlayback: true))
           : Center(child: Icon(CupertinoIcons.play_rectangle_fill, size: 28, color: TegnalColors.tertiaryLabel.resolveFrom(context))),
     );
   }
@@ -520,7 +524,7 @@ class _VideoRemoteImageState extends State<VideoRemoteImage> {
   Widget build(BuildContext context) => ColoredBox(
     color: TegnalColors.coverPlaceholder.resolveFrom(context),
     child: _image != null
-        ? Image.memory(_image!, fit: BoxFit.cover, width: double.infinity, height: double.infinity, gaplessPlayback: true)
+        ? CensorVeiled(Image.memory(_image!, fit: BoxFit.cover, width: double.infinity, height: double.infinity, gaplessPlayback: true))
         : Center(child: Icon(widget.icon, color: TegnalColors.tertiaryLabel.resolveFrom(context))),
   );
 }
@@ -630,7 +634,10 @@ class VideoDownloadedBadge extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Opacity(opacity: 0, child: Text('0', maxLines: 1, style: style, textScaler: TextScaler.noScaling)),
+              Opacity(
+                opacity: 0,
+                child: Text('0', maxLines: 1, style: style, textScaler: TextScaler.noScaling),
+              ),
               Icon(CupertinoIcons.checkmark_alt, size: 11 * scale, color: black),
             ],
           ),
