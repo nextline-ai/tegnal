@@ -63,6 +63,9 @@ class DriveTasteFolder implements TasteCloudFolder {
 
   @override
   Future<TasteCloudInventory> inventory() async {
+    // Each pass finds the folder again: deleting all data (or a fresh start's taste reset) removes it, and a
+    // remembered ID would then point at nothing.
+    _root = null;
     final root = await _rootFolder();
     final result = TasteCloudInventory();
     for (final file in await _files.tasteFiles(root)) {

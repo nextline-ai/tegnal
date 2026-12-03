@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import '../sync/library_drive_sync.dart';
 import 'backup_container.dart';
+import 'backup_retention.dart';
 
 enum BackupPlace { local, drive }
 
@@ -33,6 +35,17 @@ abstract interface class BackupVault {
 
   /// The head of a backup already on this device; null when it would need a download.
   Future<BackupManifest?> manifest(String name);
+
+  /// Every device's keep list in this vault. `complete` is false when a list could not be read, so nothing
+  /// may be deleted from this vault on what the others chose.
+  Future<({List<BackupKeepList> lists, bool complete})> keepLists();
+
+  /// Writes a device's keep list, replacing the one there.
+  Future<void> writeKeepList(BackupKeepList list);
+
+  /// Removes the app's own data from the cloud that holds this vault, for every device of the account: one folder
+  /// of it (`TasteSync`, say), or with null everything (library sync, taste history, backups and keep lists).
+  Future<void> eraseAppData({String? folder});
 }
 
 /// `Backups/Vault` under the app's files directory, which Android Auto Backup leaves out.
@@ -95,6 +108,30 @@ class LocalBackupVault implements BackupVault {
       return null;
     }
   }
+
+  @override
+  Future<({List<BackupKeepList> lists, bool complete})> keepLists() async {
+    if (!folder.existsSync()) return (lists: <BackupKeepList>[], complete: true);
+    final lists = <BackupKeepList>[];
+    for (final entity in folder.listSync()) {
+      if (entity is! File || BackupKeepList.deviceOf(entity.uri.pathSegments.last) == null) continue;
+      final list = BackupKeepList.decode(entity.readAsStringSync());
+      if (list != null) lists.add(list);
+    }
+    return (lists: lists, complete: true);
+  }
+
+  @override
+  Future<void> writeKeepList(BackupKeepList list) async {
+    folder.createSync(recursive: true);
+    final file = File('${folder.path}/${BackupKeepList.fileName(list.device)}');
+    final temporary = File('${file.path}.tmp')..writeAsStringSync(list.encode(), flush: true);
+    temporary.renameSync(file.path);
+  }
+
+  /// This device's own backups are not the cloud's data: nothing to remove.
+  @override
+  Future<void> eraseAppData({String? folder}) async {}
 }
 
 /// The app's `TEGNAL` folder in Google Drive, beside the library sync files, which only list their own.
@@ -165,4 +202,47 @@ class DriveBackupVault implements BackupVault {
 
   @override
   Future<BackupManifest?> manifest(String name) async => null;
+
+  @override
+  Future<({List<BackupKeepList> lists, bool complete})> keepLists() async {
+    final files = _files;
+    if (files == null || !await available()) return (lists: <BackupKeepList>[], complete: false);
+    final lists = <BackupKeepList>[];
+    var complete = true;
+    try {
+      for (final file in await files.backupKeepFiles(await backend.folder())) {
+        final list = BackupKeepList.decode(utf8.decode(await backend.download(file.id)));
+        if (list == null) {
+          complete = false;
+        } else {
+          lists.add(list);
+        }
+      }
+    } on Object {
+      return (lists: lists, complete: false);
+    }
+    return (lists: lists, complete: complete);
+  }
+
+  @override
+  Future<void> writeKeepList(BackupKeepList list) async {
+    final files = _files;
+    if (files == null || !await available()) throw BackupError.unavailable;
+    final folder = await backend.folder();
+    final name = BackupKeepList.fileName(list.device);
+    final existing = (await files.backupKeepFiles(folder)).where((file) => file.name == name).firstOrNull;
+    await files.uploadBackup(folder, name, Uint8List.fromList(utf8.encode(list.encode())), fileID: existing?.id);
+  }
+
+  /// Everything the app made in its `TEGNAL` folder (the `drive.file` scope lists nothing else), or the one folder
+  /// in it named [folder]. The `TEGNAL` folder itself stays, empty.
+  @override
+  Future<void> eraseAppData({String? folder}) async {
+    final files = _files;
+    if (files == null || !await available()) throw BackupError.unavailable;
+    for (final item in await files.contents(await backend.folder())) {
+      if (folder != null && (!item.isFolder || item.name != folder)) continue;
+      await files.deleteFile(item.id);
+    }
+  }
 }

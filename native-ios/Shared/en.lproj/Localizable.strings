@@ -2507,7 +2507,6 @@
 "Delete an Always-Kept Backup?" = "Delete an Always-Kept Backup?";
 "Delete This Backup?" = "Delete This Backup?";
 "Delete Anyway" = "Delete Anyway";
-"TEGNAL keeps this backup whatever the total size, so you can go back after an update. Once it is deleted, you can no longer go back to this version of your data. This can’t be undone." = "TEGNAL keeps this backup whatever the total size, so you can go back after an update. Once it is deleted, you can no longer go back to this version of your data. This can’t be undone.";
 "This backup is deleted from this device and from iCloud. This can’t be undone." = "This backup is deleted from this device and from iCloud. This can’t be undone.";
 "The last restore did not finish, so your library was left as it was." = "The last restore did not finish, so your library was left as it was.";
 "Dismiss" = "Dismiss";
@@ -2530,6 +2529,20 @@
 "From %@" = "From %@";
 "From another device" = "From another device";
 "Always kept" = "Always kept";
+"You chose to always keep this backup, so TEGNAL never removes it. Once it is deleted, you can no longer go back to this point. It is deleted from this device and from iCloud. This can’t be undone." = "You chose to always keep this backup, so TEGNAL never removes it. Once it is deleted, you can no longer go back to this point. It is deleted from this device and from iCloud. This can’t be undone.";
+"Always Kept, Outside the Limit" = "Always Kept, Outside the Limit";
+"Always Kept" = "Always Kept";
+"Backups you always keep are outside the %@ limit and are never removed by TEGNAL. Only you can delete them. Together they take %@." = "Backups you always keep are outside the %@ limit and are never removed by TEGNAL. Only you can delete them. Together they take %@.";
+"These backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing." = "These backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing.";
+"Some are kept longer: the newest backup, the newest made before an update, the newest made by hand, the newest made before a restore for a month, and any you choose. They count toward the limit but are removed only after all others, oldest first." = "Some are kept longer: the newest backup, the newest made before an update, the newest made by hand, the newest made before a restore for a month, and any you choose. They count toward the limit but are removed only after all others, oldest first.";
+"To keep a backup longer or always, choose it from the backup’s menu. Always-kept backups are outside the limit." = "To keep a backup longer or always, choose it from the backup’s menu. Always-kept backups are outside the limit.";
+"Stop Always Keeping" = "Stop Always Keeping";
+"Always Keep" = "Always Keep";
+"Kept longer, by your choice" = "Kept longer, by your choice";
+"Kept longer" = "Kept longer";
+"Keep Automatically" = "Keep Automatically";
+"Keep Longer" = "Keep Longer";
+"Keeping" = "Keeping";
 "In iCloud, not on this device yet" = "In iCloud, not on this device yet";
 "Downloading from iCloud…" = "Downloading from iCloud…";
 "Backup Actions" = "Backup Actions";
@@ -2555,7 +2568,6 @@
 "No backups yet. One is made automatically every 3 days and before each update." = "No backups yet. One is made automatically every 3 days and before each update.";
 "Restore any backup to bring TEGNAL back to how it was at that time. Your data as it is now is backed up first." = "Restore any backup to bring TEGNAL back to how it was at that time. Your data as it is now is backed up first.";
 "Automatic backups are all kept for two weeks. After that they are spaced further apart as they age: one every two weeks, then one every eight weeks after three months, then one every six months after a year." = "Automatic backups are all kept for two weeks. After that they are spaced further apart as they age: one every two weeks, then one every eight weeks after three months, then one every six months after a year.";
-"Backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing. The newest backup of each kind, the two newest made before updates and the newest made before a restore are always kept." = "Backups are kept up to %@ in total. When the limit is reached, backups close to others of about the same time are removed first, so older backups grow further apart instead of disappearing. The newest backup of each kind, the two newest made before updates and the newest made before a restore are always kept.";
 
 /* AI Lab */
 "lab.title" = "AI Lab";
@@ -3711,3 +3723,49 @@
 "censor.video.soundOnly" = "Sound only while Censor is on";
 "censor.browser.title" = "Covered While Censor Is On";
 "censor.browser.message" = "Web pages can't be checked, so the built-in browser stays covered. Turn Censor off in Settings to see it.";
+
+/* Delete All Data */
+"Delete All Data" = "Delete All Data";
+"Start over with an empty library, or delete everything TEGNAL keeps in iCloud." = "Start over with an empty library, or delete everything TEGNAL keeps in iCloud.";
+"Keep My Data" = "Keep My Data";
+"Unable to Delete" = "Unable to Delete";
+"Choose what to delete. Nothing is deleted until you confirm on the next page." = "Choose what to delete. Nothing is deleted until you confirm on the next page.";
+"Start Fresh" = "Start Fresh";
+"Empties your libraries, folders and settings on this device and starts iCloud Sync again from the empty library. Your data as it is now is saved first as a backup kept longer." = "Empties your libraries, folders and settings on this device and starts iCloud Sync again from the empty library. Your data as it is now is saved first as a backup kept longer.";
+"Delete All iCloud Data" = "Delete All iCloud Data";
+"Deletes everything TEGNAL keeps in iCloud: the synced library, taste history and the automatic backups of every device. The data on this device stays." = "Deletes everything TEGNAL keeps in iCloud: the synced library, taste history and the automatic backups of every device. The data on this device stays.";
+"Downloaded works, covers and caches are not part of either. Delete them in Downloads and Image Cache." = "Downloaded works, covers and caches are not part of either. Delete them in Downloads and Image Cache.";
+"Start Fresh?" = "Start Fresh?";
+"Delete All iCloud Data?" = "Delete All iCloud Data?";
+"Hold to Start Fresh" = "Hold to Start Fresh";
+"Hold to Delete" = "Hold to Delete";
+"Your Data Is Backed Up First" = "Your Data Is Backed Up First";
+"A backup of everything as it is now is made and kept longer. Restore it from Automatic Backups any time." = "A backup of everything as it is now is made and kept longer. Restore it from Automatic Backups any time.";
+"This Device Starts Empty" = "This Device Starts Empty";
+"Saved works and images, folders, notes, challenges, taste history and settings are emptied. Sign-ins, downloaded works, covers and caches stay." = "Saved works and images, folders, notes, challenges, taste history and settings are emptied. Sign-ins, downloaded works, covers and caches stay.";
+"Your Other Devices Start Empty Too" = "Your Other Devices Start Empty Too";
+"iCloud Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in iCloud is deleted." = "iCloud Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in iCloud is deleted.";
+"Backups in iCloud Stay" = "Backups in iCloud Stay";
+"Automatic backups in iCloud Drive are not deleted." = "Automatic backups in iCloud Drive are not deleted.";
+"TEGNAL Opens Again to Finish" = "TEGNAL Opens Again to Finish";
+"Nothing changes until you close TEGNAL completely and open it again. Until then you can cancel." = "Nothing changes until you close TEGNAL completely and open it again. Until then you can cancel.";
+"Everything in iCloud Is Deleted" = "Everything in iCloud Is Deleted";
+"The synced library, taste history and the automatic backups of every device on this Apple account. This can’t be undone." = "The synced library, taste history and the automatic backups of every device on this Apple account. This can’t be undone.";
+"This Device Keeps Its Data" = "This Device Keeps Its Data";
+"Your libraries, settings and the backups on this device stay as they are." = "Your libraries, settings and the backups on this device stay as they are.";
+"iCloud Sync Turns Off" = "iCloud Sync Turns Off";
+"iCloud Sync and Keep in iCloud are turned off on this device, so nothing is sent to iCloud again until you turn them on." = "iCloud Sync and Keep in iCloud are turned off on this device, so nothing is sent to iCloud again until you turn them on.";
+"Turn It Off on Other Devices First" = "Turn It Off on Other Devices First";
+"A device that still syncs sends its library back to iCloud. Turn iCloud Sync off there before deleting." = "A device that still syncs sends its library back to iCloud. Turn iCloud Sync off there before deleting.";
+"I understand the libraries and settings on this device will be emptied." = "I understand the libraries and settings on this device will be emptied.";
+"I understand my other devices syncing with iCloud will be emptied too." = "I understand my other devices syncing with iCloud will be emptied too.";
+"I understand I can restore the backup kept longer from Automatic Backups." = "I understand I can restore the backup kept longer from Automatic Backups.";
+"I understand everything TEGNAL keeps in iCloud, backups included, will be deleted for good." = "I understand everything TEGNAL keeps in iCloud, backups included, will be deleted for good.";
+"I understand iCloud Sync will be turned off on this device." = "I understand iCloud Sync will be turned off on this device.";
+"iCloud Data Deleted" = "iCloud Data Deleted";
+"Everything TEGNAL kept in iCloud was deleted. iCloud may take a while to free the space. Your data on this device is unchanged, and iCloud Sync is off." = "Everything TEGNAL kept in iCloud was deleted. iCloud may take a while to free the space. Your data on this device is unchanged, and iCloud Sync is off.";
+"Ready to Start Fresh" = "Ready to Start Fresh";
+"Your data as it is now was backed up and kept longer." = "Your data as it is now was backed up and kept longer.";
+"Close TEGNAL completely, then open it again. It starts with an empty library." = "Close TEGNAL completely, then open it again. It starts with an empty library.";
+"Until then nothing has changed. Cancel to keep using TEGNAL as it is." = "Until then nothing has changed. Cancel to keep using TEGNAL as it is.";
+"TEGNAL started fresh. Your earlier data is in a backup kept longer." = "TEGNAL started fresh. Your earlier data is in a backup kept longer.";

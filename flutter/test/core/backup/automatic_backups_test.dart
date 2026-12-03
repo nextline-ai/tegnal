@@ -8,6 +8,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 import 'package:tegnal/core/backup/automatic_backups.dart';
 import 'package:tegnal/core/backup/backup_container.dart';
 import 'package:tegnal/core/backup/backup_preferences.dart';
+import 'package:tegnal/core/backup/backup_retention.dart';
 import 'package:tegnal/core/backup/backup_vault.dart';
 import 'package:tegnal/core/backup/update_backup.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
@@ -24,6 +25,9 @@ class _Drive implements DriveBackend, DriveBackupFiles {
   final bool configured;
   bool signedIn;
   final files = <String, (String, Uint8List)>{};
+
+  /// Folders in the app's folder (`TasteSync`, say), by ID; deleting one takes what is in it.
+  final folders = <String, String>{};
   int uploads = 0;
 
   @override
@@ -44,7 +48,13 @@ class _Drive implements DriveBackend, DriveBackupFiles {
   Future<String> upload(String folder, String name, Uint8List data, {String? fileID}) => uploadBackup(folder, name, data, fileID: fileID);
   @override
   Future<List<DriveFile>> backupFiles(String folder) async => [
-    for (final MapEntry(:key, value: (name, data)) in files.entries) DriveFile(id: key, name: name, size: data.length, modified: ''),
+    for (final MapEntry(:key, value: (name, data)) in files.entries)
+      if (BackupName.tryParse(name) != null) DriveFile(id: key, name: name, size: data.length, modified: ''),
+  ];
+  @override
+  Future<List<DriveFile>> backupKeepFiles(String folder) async => [
+    for (final MapEntry(:key, value: (name, data)) in files.entries)
+      if (BackupKeepList.deviceOf(name) != null) DriveFile(id: key, name: name, size: data.length, modified: ''),
   ];
   @override
   Future<String> uploadBackup(String folder, String name, Uint8List data, {String? fileID}) async {
@@ -55,7 +65,16 @@ class _Drive implements DriveBackend, DriveBackupFiles {
   }
 
   @override
-  Future<void> deleteFile(String fileID) async => files.remove(fileID);
+  Future<List<DriveFile>> contents(String folder) async => [
+    for (final MapEntry(:key, value: (name, data)) in files.entries) DriveFile(id: key, name: name, size: data.length, modified: ''),
+    for (final MapEntry(:key, value: name) in folders.entries) DriveFile(id: key, name: name, size: 0, modified: '', isFolder: true),
+  ];
+
+  @override
+  Future<void> deleteFile(String fileID) async {
+    files.remove(fileID);
+    folders.remove(fileID);
+  }
 }
 
 /// The system pickers, answered from memory.
@@ -105,7 +124,7 @@ void main() {
     expect(item.download, BackupDownload.onDevice);
     expect(item.size, greaterThan(0));
     expect(model.totalSize, item.size);
-    expect(item.isProtected, isTrue, reason: 'The newest manual backup is always kept');
+    expect(item.keep, BackupKeep.long, reason: 'The newest backup is kept longer');
     expect(notified, greaterThan(0));
     expect(model.isWorking, isFalse);
 
@@ -167,7 +186,7 @@ void main() {
     final item = model.items.single;
     expect(item.kind, BackupKind.minor);
     expect(item.dataVersion, '1.5.1');
-    expect(item.isProtected, isTrue, reason: 'The newest minor backup is always kept');
+    expect(item.keep, BackupKeep.long, reason: 'The newest backup before an update is kept longer');
     expect(UpdateBackup.stagedSnapshots(fixture.setup), isEmpty);
     await model.afterLaunch();
     expect(model.items, hasLength(1), reason: 'A second pass finds nothing new');
@@ -194,7 +213,7 @@ void main() {
 
     await model.afterLaunch();
     expect(model.items.map((item) => item.kind), [BackupKind.periodic], reason: 'A device with a library and no backup yet is backed up');
-    expect(model.items.single.isProtected, isTrue);
+    expect(model.items.single.keep, BackupKeep.long);
 
     clock = clock.add(const Duration(days: 2));
     library.$1.upsertWork(galleryId: 2, title: 'Two');
@@ -263,16 +282,25 @@ void main() {
     await model.setKeepInDrive(true);
     expect(drive.files, hasLength(2));
 
-    // A backup only in Drive restores after a download.
+    // A backup only in Drive (another device, or before a reinstall) is downloaded to this device.
     final local = Directory(fixture.setup.vault.path);
     final driveOnly = model.items.last;
     File('${local.path}/${driveOnly.id}').deleteSync();
     await model.refresh();
-    final remote = model.items.firstWhere((entry) => entry.id == driveOnly.id);
-    expect(remote.places, {BackupPlace.drive});
-    expect(remote.download, BackupDownload.inCloud);
-    await model.restore(remote);
-    expect(model.pendingRestore?.name, remote.id);
+    final pulled = model.items.firstWhere((entry) => entry.id == driveOnly.id);
+    expect(pulled.places, {BackupPlace.local, BackupPlace.drive});
+    expect(pulled.download, BackupDownload.onDevice);
+    expect(File('${local.path}/${driveOnly.id}').existsSync(), isTrue);
+    await model.restore(pulled);
+    expect(model.pendingRestore?.name, pulled.id);
+    model.cancelPendingRestore();
+
+    // Deleted from Drive on another device: this device's copy is not sent back.
+    drive.files.removeWhere((_, file) => file.$1 == driveOnly.id);
+    final uploads = drive.uploads;
+    await model.refresh();
+    expect(drive.uploads, uploads);
+    expect(model.items.firstWhere((entry) => entry.id == driveOnly.id).places, {BackupPlace.local});
 
     // Deleting removes it from both places.
     final both = model.items.firstWhere((entry) => entry.places.length == 2);
@@ -282,6 +310,44 @@ void main() {
 
     // Without a configured client or without the backup interface the vault is not available.
     expect(await DriveBackupVault(backend: _Drive(configured: false), isSignedIn: () => true).available(), isFalse);
+    fixture.closeLibrary(library);
+  });
+
+  test('keep choices go through Drive to other devices, and the newest choice wins', () async {
+    final fixture = BackupFixture(addTearDown);
+    final library = fixture.openLibrary();
+    final drive = _Drive();
+    final model = modelFor(fixture, library, drive: DriveBackupVault(backend: drive, isSignedIn: () => true));
+    await model.backUpNow();
+    final item = model.items.single;
+    await model.setKeep(item, BackupKeepChoice.always);
+    expect(model.items.single.keep, BackupKeep.always);
+    expect(model.totalSize, 0, reason: 'An always-kept backup does not count toward the limit');
+    expect(model.alwaysKeptSize, item.size);
+    expect(drive.files.values.any((file) => file.$1 == BackupKeepList.fileName('a1b2c3d4')), isTrue);
+
+    final other = BackupFixture(addTearDown);
+    final otherLibrary = other.openLibrary();
+    final otherModel = AutomaticBackups(
+      setup: BackupSetup(
+        dataFolder: other.setup.dataFolder,
+        root: other.setup.root,
+        files: other.setup.files,
+        preferences: other.setup.preferences,
+        appVersion: '1.6.0',
+        appBuild: '47',
+        device: const BackupDevice(id: 'e5f6a7b8', name: 'Tablet'),
+      ),
+      databases: () => other.openDatabases(otherLibrary),
+      drive: DriveBackupVault(backend: drive, isSignedIn: () => true),
+    );
+    await otherModel.refresh();
+    final seen = otherModel.items.firstWhere((entry) => entry.id == item.id);
+    expect(seen.keep, BackupKeep.always, reason: 'The other device reads the choice from Drive');
+    await otherModel.setKeep(seen, BackupKeepChoice.automatic);
+    await model.refresh();
+    expect(model.items.single.choice, BackupKeepChoice.automatic, reason: 'The newest choice of any device wins');
+    other.closeLibrary(otherLibrary);
     fixture.closeLibrary(library);
   });
 
@@ -330,5 +396,115 @@ void main() {
     expect(preferences.defaults.object('backup.lastRun.version'), '1.6.0', reason: 'The launch step writes before AppPreferences reads');
     expect(preferences.booruDefaults.object('reader.page'), 3, reason: 'Image mode is the same store under a prefix');
     expect(await store.get('missing'), isNull);
+  });
+
+  test('Start Fresh backs up, keeps it longer and empties the library at the next launch', () async {
+    final fixture = BackupFixture(addTearDown);
+    // The launch step sees no update, so only the fresh start is applied.
+    fixture.store.values[UpdateBackup.lastVersionKey] = fixture.setup.appVersion;
+    fixture.store.values[UpdateBackup.lastBuildKey] = fixture.setup.appBuild;
+    fixture.store.values[UpdateBackup.driveSyncEnabledKey] = true;
+    fixture.store.values['app_theme'] = 'dark';
+    fixture.images.set('reader.page', 3);
+    final downloads = fixture.setup.files['files/downloads.json']!
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('{"records":1}');
+    final library = fixture.openLibrary();
+    library.$1.upsertWork(galleryId: 1, title: 'One');
+    library.$1.upsertWork(galleryId: 2, title: 'Two');
+    final drive = _Drive()..folders['taste-folder'] = 'TasteSync';
+    final vault = DriveBackupVault(backend: drive, isSignedIn: () => true);
+    final model = modelFor(fixture, library, drive: vault);
+
+    await model.startFresh();
+    expect(model.pendingRestore?.isFreshStart, isTrue);
+    final backup = model.items.single;
+    expect(backup.kind, BackupKind.manual);
+    expect(backup.choice, BackupKeepChoice.long, reason: 'The data as it was is kept longer');
+    expect(backup.keep, BackupKeep.long);
+    expect(backup.places, {BackupPlace.local, BackupPlace.drive}, reason: 'Keep in Google Drive is on: the backup goes there too');
+    expect(drive.files.values.any((file) => BackupKeepList.deviceOf(file.$1) != null), isTrue, reason: 'The keep choice reaches Drive');
+    expect(library.$1.worksCount(), 2, reason: 'Nothing changes before the next launch');
+    fixture.closeLibrary(library);
+
+    final report = await UpdateBackup.runAtLaunch(fixture.setup);
+    expect(report.restored, isTrue);
+    final reopened = fixture.openLibrary();
+    addTearDown(() => fixture.closeLibrary(reopened));
+    expect(reopened.$1.worksCount(), 0, reason: 'The library starts empty, as a new install');
+    expect(fixture.store.values.containsKey('app_theme'), isFalse, reason: 'Settings are emptied');
+    expect(fixture.images.object('reader.page'), isNull);
+    expect(fixture.store.values[UpdateBackup.driveSyncEnabledKey], isTrue, reason: 'Kept keys stay');
+    expect(fixture.store.values[UpdateBackup.libraryReplacedKey], isNotNull, reason: 'The first sync sends the empty library as the newest state');
+    expect(fixture.store.values[UpdateBackup.cloudTasteResetKey], isTrue);
+    expect(downloads.readAsStringSync(), '{"records":1}', reason: 'Download records are not part of a fresh start');
+
+    final after = modelFor(fixture, reopened, drive: vault);
+    await after.afterLaunch();
+    expect(after.lastRestore?.isFreshStart, isTrue);
+    expect(after.pendingRestore, isNull);
+    expect(drive.folders, isEmpty, reason: 'The taste history in Drive goes once Drive can be reached');
+    expect(fixture.store.values.containsKey(UpdateBackup.cloudTasteResetKey), isFalse);
+    expect(after.items.map((item) => item.id), contains(backup.id), reason: 'Backups in Drive and here stay');
+    expect(drive.files.values.any((file) => file.$1 == backup.id), isTrue);
+  });
+
+  test('a fresh start with library sync off leaves Drive taste history alone and can be cancelled', () async {
+    final fixture = BackupFixture(addTearDown);
+    fixture.store.values[UpdateBackup.lastVersionKey] = fixture.setup.appVersion;
+    fixture.store.values[UpdateBackup.lastBuildKey] = fixture.setup.appBuild;
+    final library = fixture.openLibrary();
+    library.$1.upsertWork(galleryId: 1, title: 'One');
+    final model = modelFor(fixture, library);
+    await model.startFresh();
+    expect(model.pendingRestore?.isFreshStart, isTrue);
+    model.cancelPendingRestore();
+    expect(model.pendingRestore, isNull);
+    await model.startFresh();
+    fixture.closeLibrary(library);
+    expect((await UpdateBackup.runAtLaunch(fixture.setup)).restored, isTrue);
+    expect(fixture.store.values.containsKey(UpdateBackup.cloudTasteResetKey), isFalse);
+    expect(fixture.store.values.containsKey(UpdateBackup.libraryReplacedKey), isFalse);
+    final reopened = fixture.openLibrary();
+    expect(reopened.$1.worksCount(), 0);
+    fixture.closeLibrary(reopened);
+  });
+
+  test('Delete All Google Drive Data removes everything there and stops sending more', () async {
+    final fixture = BackupFixture(addTearDown);
+    final library = fixture.openLibrary();
+    addTearDown(() => fixture.closeLibrary(library));
+    library.$1.upsertWork(galleryId: 1, title: 'One');
+    final drive = _Drive()..folders['taste-folder'] = 'TasteSync';
+    drive.files['library-doc'] = ('library-abc.json', Uint8List.fromList([1]));
+    final vault = DriveBackupVault(backend: drive, isSignedIn: () => true);
+    final model = modelFor(fixture, library, drive: vault);
+    await model.backUpNow();
+    final first = model.items.single;
+    await model.setKeep(first, BackupKeepChoice.always);
+    expect(drive.files, hasLength(3), reason: 'The library document, the backup and the keep list');
+
+    await model.eraseDrive();
+    expect(drive.files, isEmpty);
+    expect(drive.folders, isEmpty);
+    expect(model.keepInDrive, isFalse);
+    expect(fixture.store.values[UpdateBackup.keepInDriveKey], isFalse);
+    expect(model.items.single.id, first.id, reason: 'The backups on this device stay');
+    expect(model.items.single.places, {BackupPlace.local});
+
+    final uploads = drive.uploads;
+    await model.backUpNow();
+    await model.setKeep(model.items.first, BackupKeepChoice.long);
+    await model.refresh();
+    expect(drive.uploads, uploads, reason: 'With Keep in Google Drive off nothing new goes there, keep lists included');
+    expect(drive.files, isEmpty);
+
+    // Without a signed-in account there is nothing to erase.
+    final signedOut = modelFor(
+      fixture,
+      library,
+      drive: DriveBackupVault(backend: _Drive(signedIn: false), isSignedIn: () => false),
+    );
+    await expectLater(signedOut.eraseDrive(), throwsA(BackupError.unavailable));
   });
 }
