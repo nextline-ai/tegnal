@@ -58,7 +58,7 @@ struct VideoSmartView: View {
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .tint(TastePresentation.accent)
-        .refreshable { await loader.load(request, source: source, keeps: true) }
+        .refreshable { await loader.refresh(request, source: source) }
         .task(id: request) {
             if loader.request == request, loader.phase == .loaded { return }
             await loader.load(request, source: source)

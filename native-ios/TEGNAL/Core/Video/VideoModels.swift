@@ -239,6 +239,8 @@ protocol VideoProviding: Sendable {
     func detail(key: String) async throws -> VideoDetail
     /// Drops what is remembered of a video's page, whose stream addresses stopped working.
     func forget(key: String) async
+    /// Drops the lists remembered for a short while, so a pull to refresh asks the website again.
+    func forgetLists() async
     /// More videos like one, from the address its page gave.
     func related(_ detail: VideoDetail) async throws -> [VideoItem]
     /// Plain files of a video, largest first, for saving it to the device.
@@ -255,6 +257,7 @@ protocol VideoProviding: Sendable {
 
 extension VideoProviding {
     func forget(key: String) async {}
+    func forgetLists() async {}
 }
 
 enum VideoFormat {

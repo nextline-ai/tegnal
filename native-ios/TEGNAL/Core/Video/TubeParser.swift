@@ -21,7 +21,20 @@ enum TubeParser {
     // MARK: Addresses
 
     /// The address of a list. `page` is 1-based.
+    /// Whether a list is the website's own main feed: its front page, or browsing in its default order
+    /// with no filters, which is what the front page continues into.
+    static func isFrontPage(_ request: VideoFeedRequest) -> Bool {
+        switch request.scope {
+        case .home: return true
+        case .browse: return request.sort == .featured && request.length == .any && request.production == .any && !request.hdOnly
+        default: return false
+        }
+    }
+
     static func feedURL(_ request: VideoFeedRequest, page: Int) -> URL {
+        // The front page is one mixed page (hot and most viewed where the visitor is, recently featured,
+        // channels); its own "more" link goes on to the featured list's page 2, and so does the app.
+        if isFrontPage(request) { return page > 1 ? address("/video", [("page", String(page))]) : base }
         var path = "/video"
         var query: [(String, String)] = []
         // Sort names differ by the kind of list: search calls newest "mr", browsing calls it "cm", and
@@ -29,10 +42,7 @@ enum TubeParser {
         var sorts: [VideoSort: String] = [.hot: "ht", .mostViewed: "mv", .topRated: "tr", .newest: "cm", .longest: "lg"]
         var filtered = true
         switch request.scope {
-        case .home:
-            // The front page is one mixed feed with no further pages and no filters.
-            return base
-        case .browse:
+        case .home, .browse:
             break
         case .category(let category):
             if !category.id.isEmpty, category.id.allSatisfy(\.isNumber) { query.append(("c", category.id)) }
@@ -120,7 +130,10 @@ enum TubeParser {
             }
         }
         var hasMore = false
-        if case .home = scope {} else {
+        if case .home = scope {
+            // The front page's only way on is its link to the featured list's second page.
+            hasMore = !items.isEmpty && html.contains("/video?page=2")
+        } else {
             hasMore = !items.isEmpty && matches("<li\\b[^>]*class=\"([^\"]*\\bpage_next\\b[^\"]*)\"[^>]*>\\s*<a\\b([^>]*)>", html).contains { m in
                 let href = attributes(m[2])["href"] ?? ""
                 return !m[1].contains("disabled") && !href.isEmpty && !href.hasPrefix("javascript")

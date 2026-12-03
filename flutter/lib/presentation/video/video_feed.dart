@@ -73,6 +73,13 @@ class VideoFeedLoader extends ChangeNotifier {
     await _next(source, replacing: true, generation: generation);
   }
 
+  /// A pull to refresh: the website is asked again, past the short memory of lists, and the list on
+  /// screen stays until the new one arrives.
+  Future<void> refresh(VideoFeedRequest next, VideoProviding source, {int startPage = 1}) async {
+    await source.forgetLists();
+    await load(next, source, keeps: true, startPage: startPage);
+  }
+
   void loadMoreIfNeeded(VideoItem item, VideoProviding source) {
     if (!hasMore || loadingMore || phase != VideoPhaseKind.ready) return;
     final index = items.indexWhere((other) => other.id == item.id);
@@ -724,10 +731,19 @@ class VideoFeedView extends StatefulWidget {
   final bool Function() isActive;
 
   /// Explore's root, in the order last chosen there.
-  static VideoFeedRequest exploring() => VideoFeedRequest(
-    sort: VideoSort.values.where((sort) => sort.name == ContentPreferences.defaults.string('video.explore.sort')).firstOrNull ?? VideoSort.hot,
-    period: VideoPeriod.values.where((period) => period.name == ContentPreferences.defaults.string('video.explore.period')).firstOrNull ?? VideoPeriod.week,
-  );
+  static VideoFeedRequest exploring() {
+    final defaults = ContentPreferences.defaults;
+    // Explore opens on the website's own main feed (its default order). An order kept from before
+    // that was the rule, when Explore opened on Hot, is let go once.
+    if (defaults.boolean('video.explore.mainFeed') != true) {
+      defaults.remove('video.explore.sort');
+      defaults.set('video.explore.mainFeed', true);
+    }
+    return VideoFeedRequest(
+      sort: VideoSort.values.where((sort) => sort.name == defaults.string('video.explore.sort')).firstOrNull ?? VideoSort.featured,
+      period: VideoPeriod.values.where((period) => period.name == defaults.string('video.explore.period')).firstOrNull ?? VideoPeriod.week,
+    );
+  }
 
   @override
   State<VideoFeedView> createState() => _VideoFeedViewState();
@@ -738,7 +754,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
 
   /// What an emptied search field goes back to.
   late final VideoFeedRequest _home = widget.request.scope is VideoSearchScope
-      ? widget.request.copyWith(scope: const VideoBrowseScope(), sort: VideoSort.hot)
+      ? widget.request.copyWith(scope: const VideoBrowseScope(), sort: VideoSort.featured)
       : widget.request;
   final _loader = VideoFeedLoader();
   late final _search = TextEditingController(
@@ -1187,7 +1203,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
               prompt: L10n.text('Search videos'),
               showsField: _showsSearch,
               onSubmitted: _submit,
-              onRefresh: () => _loader.load(_request, _source, keeps: true, startPage: _startPage),
+              onRefresh: () => _loader.refresh(_request, _source, startPage: _startPage),
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
               panel: _searchPanel(media),
               // Under the field, hiding and showing with it; a person's page keeps its sort under the person.

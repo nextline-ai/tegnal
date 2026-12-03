@@ -91,6 +91,8 @@ actor ScriptedClient: VideoSiteClient, VideoAddressed {
         await transport.forget(parser.videoURL(key: key))
     }
 
+    func forgetLists() async { await transport.forgetAll() }
+
     func related(_ detail: VideoDetail) async throws -> [VideoItem] { [] }
     func files(_ detail: VideoDetail) async throws -> [VideoStream] { detail.streams.filter { $0.kind == .mp4 }.sorted { $0.height > $1.height } }
 
@@ -190,6 +192,8 @@ actor HydratedClient: VideoSiteClient, VideoAddressed {
         await memory.forget(key)
         await transport.forget(parser.videoURL(key: key))
     }
+
+    func forgetLists() async { await transport.forgetAll() }
 
     func related(_ detail: VideoDetail) async throws -> [VideoItem] { [] }
     /// The plain files are tied to the address that read the page and refused to anyone else: there are none to offer.

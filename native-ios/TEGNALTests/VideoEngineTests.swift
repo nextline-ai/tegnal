@@ -279,6 +279,25 @@ final class VideoEngineTests: XCTestCase {
         XCTAssertTrue(sent[0].value(forHTTPHeaderField: "Cookie")?.contains("age=1") == true)
     }
 
+    func testPullToRefreshAsksTheWebsiteAgain() async throws {
+        let requests = Requests()
+        let client = ScriptedClient(base: scriptedBase, send: { request in
+            await requests.add(request)
+            let card = #"<div id="video_1" class="thumb-block" data-id="1" data-eid="e1"><p class="title"><a href="/video.e1/one" title="One">One</a></p></div>"#
+            return (Data("<html><div class=\"mozaique\">\(card)</div></html>".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: [:])!)
+        }, account: { [:] })
+        let request = VideoFeedRequest(scope: .browse)
+        _ = try await client.feed(request, page: 1)
+        _ = try await client.feed(request, page: 1)
+        var sent = await requests.all
+        XCTAssertEqual(sent.count, 1, "Going back to a list within a few minutes reads it from memory")
+        let loader = VideoFeedLoader()
+        await loader.load(request, source: client)
+        await loader.refresh(request, source: client)
+        sent = await requests.all
+        XCTAssertEqual(sent.count, 2, "A pull to refresh reads the website's page again")
+    }
+
     func testBotCheckPagesAreToldApart() {
         let url = URL(string: "https://state.example/")!
         let check = HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: ["cf-mitigated": "challenge"])!

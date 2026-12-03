@@ -105,6 +105,9 @@ class ScriptedClient extends VideoSiteClient implements VideoAddressed {
   }
 
   @override
+  Future<void> forgetLists() async => transport.forgetAll();
+
+  @override
   Future<List<VideoItem>> related(VideoDetail detail) async => [];
 
   @override
@@ -223,6 +226,9 @@ class HydratedClient extends VideoSiteClient implements VideoAddressed {
     _memory.forget(key);
     transport.forget(parser.videoURL(key));
   }
+
+  @override
+  Future<void> forgetLists() async => transport.forgetAll();
 
   @override
   Future<List<VideoItem>> related(VideoDetail detail) async => [];
