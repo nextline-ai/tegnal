@@ -427,7 +427,7 @@ enum ComicTextTypesetting {
         guard let paper = median(paperSamples) else { return nil }
         let flatCount = paperSamples.filter { difference($0, paper) < sameColor }.count
         let flat = Double(flatCount) > Double(paperSamples.count) * 0.8
-        let ink = median(inkSamples)
+        let ink = inkColor(inkSamples, paper: paper)
         // The balloon: paper connected to the lettering, closing before the window's edge.
         var similar = [Bool](repeating: false, count: w * h)
         for y in 0..<h {
@@ -615,6 +615,25 @@ enum ComicTextTypesetting {
         guard !samples.isEmpty else { return nil }
         func channel(_ pick: ((Int, Int, Int)) -> Int) -> Int { samples.map(pick).sorted()[samples.count / 2] }
         return (channel { $0.0 }, channel { $0.1 }, channel { $0.2 })
+    }
+
+    /// The lettering's own color. A plain median takes in the strokes' soft edges and, on a page read
+    /// shrunk, thin strokes blended with the paper, so black comes out grey and red comes out pink.
+    /// The quarter of `samples` furthest from the paper gives the strokes' core, and that is carried
+    /// on away from the paper to the edge of the color range (at most four times as far): the
+    /// paper's share taken back out of the blend.
+    static func inkColor(_ samples: [(Int, Int, Int)], paper: (Int, Int, Int)) -> (Int, Int, Int)? {
+        guard !samples.isEmpty else { return nil }
+        let furthest = samples.sorted { difference($0, paper) > difference($1, paper) }
+        guard let core = median(Array(furthest.prefix(max(1, furthest.count / 4)))) else { return nil }
+        let step = (core.0 - paper.0, core.1 - paper.1, core.2 - paper.2)
+        guard max(abs(step.0), abs(step.1), abs(step.2)) >= sameColor else { return core }
+        func room(_ from: Int, _ step: Int) -> Double {
+            step > 0 ? Double(255 - from) / Double(step) : step < 0 ? Double(from) / Double(-step) : .infinity
+        }
+        let scale = min(4, room(paper.0, step.0), room(paper.1, step.1), room(paper.2, step.2))
+        func channel(_ from: Int, _ step: Int) -> Int { min(255, max(0, Int((Double(from) + Double(step) * scale).rounded()))) }
+        return (channel(paper.0, step.0), channel(paper.1, step.1), channel(paper.2, step.2))
     }
 
     static func difference(_ a: (Int, Int, Int), _ b: (Int, Int, Int)) -> Int {

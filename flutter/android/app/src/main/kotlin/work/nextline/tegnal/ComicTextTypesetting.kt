@@ -133,7 +133,7 @@ object ComicTextTypesetting {
         for (y in iy0 until iy1) for (x in ix0 until ix1) if (!erase[y * w + x]) paperSamples.add(page.rgb[at(x, y)])
         val paper = median(paperSamples) ?: return null
         val flat = paperSamples.count { difference(it, paper) < SAME_COLOR } > paperSamples.size * 0.8
-        val ink = median(inkSamples)
+        val ink = inkColor(inkSamples, paper)
         // The balloon: paper connected to the lettering, closing before the window's edge.
         val similar = BooleanArray(w * h) { erase[it] || difference(page.rgb[at(it % w, it / w)], paper) < SAME_COLOR }
         val centre = ((iy0 + iy1) / 2) * w + (ix0 + ix1) / 2
@@ -304,6 +304,29 @@ object ComicTextTypesetting {
         if (samples.isEmpty()) return null
         fun channel(shift: Int) = samples.map { (it shr shift) and 255 }.sorted()[samples.size / 2]
         return (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+    }
+
+    /**
+     * The lettering's own colour. A plain median takes in the strokes' soft edges and, on a page read
+     * shrunk, thin strokes blended with the paper, so black comes out grey and red comes out pink.
+     * The quarter of [samples] furthest from the paper gives the strokes' core, and that is carried on
+     * away from the paper to the edge of the colour range (at most four times as far): the paper's
+     * share taken back out of the blend (`ComicTextTypesetting.inkColor` on iOS).
+     */
+    fun inkColor(samples: List<Int>, paper: Int): Int? {
+        if (samples.isEmpty()) return null
+        val furthest = samples.sortedByDescending { difference(it, paper) }
+        val core = median(furthest.take(max(1, furthest.size / 4))) ?: return null
+        val from = intArrayOf((paper shr 16) and 255, (paper shr 8) and 255, paper and 255)
+        val step = intArrayOf(((core shr 16) and 255) - from[0], ((core shr 8) and 255) - from[1], (core and 255) - from[2])
+        if (step.maxOf { abs(it) } < SAME_COLOR) return core
+        var scale = 4.0
+        for (i in 0..2) {
+            if (step[i] > 0) scale = min(scale, (255 - from[i]).toDouble() / step[i])
+            else if (step[i] < 0) scale = min(scale, from[i].toDouble() / -step[i])
+        }
+        val c = IntArray(3) { (from[it] + step[it] * scale).roundToInt().coerceIn(0, 255) }
+        return (c[0] shl 16) or (c[1] shl 8) or c[2]
     }
 
     fun difference(a: Int, b: Int) = max(
