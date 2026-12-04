@@ -1,8 +1,11 @@
 package work.nextline.tegnal
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 import java.io.File
 
 /**
@@ -57,6 +60,25 @@ class ComicTextReaderTest {
             ComicTextReader.forget()
             folder.deleteRecursively()
         }
+    }
+
+    @Test fun inkColorTakesThePaperBackOutOfSoftStrokes() {
+        fun blend(ink: Int, paper: Int, share: Double): Int {
+            fun c(shift: Int) = (((ink shr shift) and 255) * share + ((paper shr shift) and 255) * (1 - share)).roundToInt()
+            return (c(16) shl 16) or (c(8) shl 8) or c(0)
+        }
+        // Strokes at most half ink: the cores are grey or pink, the lettering black or red.
+        val soft = (2..10).map { blend(0x000000, 0xFFFFFF, it * 0.05) }
+        val black = ComicTextTypesetting.inkColor(soft, 0xFFFFFF)!!
+        assertTrue(black.toString(16), maxOf((black shr 16) and 255, (black shr 8) and 255, black and 255) <= 8)
+        val pink = (2..11).map { blend(0xD2141E, 0xFFFFFF, it * 0.05) }
+        val red = ComicTextTypesetting.inkColor(pink, 0xFFFFFF)!!
+        assertTrue(red.toString(16), (red shr 16) and 255 > 180 && (red shr 8) and 255 < 40 && red and 255 < 50)
+        // White lettering on a dark balloon comes back white; ink like the paper stays as it is.
+        val light = ComicTextTypesetting.inkColor(listOf(blend(0xFFFFFF, 0x141418, 0.6), blend(0xFFFFFF, 0x141418, 0.7)), 0x141418)!!
+        assertTrue(light.toString(16), minOf((light shr 16) and 255, (light shr 8) and 255, light and 255) >= 245)
+        assertEquals(0xFAFAFA, ComicTextTypesetting.inkColor(listOf(0xFAFAFA), 0xFFFFFF))
+        assertNull(ComicTextTypesetting.inkColor(emptyList(), 0xFFFFFF))
     }
 
     @Test fun dilateGrowsLetteringByTheRadius() {
