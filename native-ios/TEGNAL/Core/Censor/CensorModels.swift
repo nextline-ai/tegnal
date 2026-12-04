@@ -219,7 +219,11 @@ final class CensorModelStore {
                 if available.isEmpty { available = try await Self.fetchCatalog().models }
                 for listing in missing { try await install(listing) }
                 phase = .idle
-                if enable, !installed.isEmpty { CensorState.shared.settings.enabled = true }
+                if enable, !installed.isEmpty {
+                    var settings = CensorState.shared.settings
+                    settings.enabled = true
+                    CensorState.shared.replace(settings)
+                }
             } catch is CancellationError { phase = .idle }
             catch { phase = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription) }
         }
@@ -262,11 +266,17 @@ final class CensorModelStore {
     func cancel() { work?.cancel() }
 
     /// Deleting the last model also turns Censor off: nothing could cover images without one.
+    /// A character holding the censor keeps the models; deleting one would drop the window.
     func remove(_ listing: CensorModelListing) {
+        guard !CensorState.shared.locked else { return }
         if case .downloading(listing.id, _) = phase { work?.cancel() }
         CensorModelFiles.remove(listing.id)
         installed = CensorModelFiles.installed()
-        if installed.isEmpty { CensorState.shared.settings.enabled = false }
+        if installed.isEmpty {
+            var settings = CensorState.shared.settings
+            settings.enabled = false
+            CensorState.shared.edit(settings)
+        }
         Task { await CensorEngine.shared.reset() }
     }
 

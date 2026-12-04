@@ -3590,6 +3590,14 @@
 "chat.censor.needsModels" = "Censor turns on once its detection models are downloaded.";
 "chat.censor.download" = "Download Models and Turn On";
 "chat.censor.undo" = "Undo";
+"chat.censor.locked" = "Censor Locked";
+"chat.censor.unlocked" = "Censor Unlocked";
+"chat.play.talk" = "Talk";
+"chat.play.pictures" = "Pictures";
+"chat.pet.character" = "Character";
+"chat.pet.say" = "Say something";
+"chat.pet.send" = "Send";
+"chat.pet.away" = "Put away";
 "censor.reorder" = "Reorder";
 "censor.reorder.footer" = "Drag a layer by its handle. A layer higher in the list is drawn over the ones below it.";
 "censor.layers.footer.v2" = "Each model is a layer with its own effect. A layer higher in the list is drawn over the ones below it. Tap Reorder to change the order.";
@@ -3678,6 +3686,11 @@
 "censor.enabled.footer" = "Each image and comic page is checked on this device and covered as the chosen preset says. Until a picture is checked, and if it cannot be, it stays strongly blurred. Thumbnails, animations and videos are blurred whole; videos play only their sound.";
 "censor.presets" = "Presets";
 "censor.presets.footer" = "Tap a preset to use it. The button at the end of each row opens its layers, which you can change and put back.";
+"censor.locked.title" = "A character is holding the censor";
+"censor.locked.footer" = "It cannot be changed here. Ask in the conversation, or open the lock yourself. She is told if you open it.";
+"censor.locked.release" = "Open the Lock";
+"censor.locked.confirm" = "Open the censor lock?";
+"censor.locked.confirmBody" = "The character is told, with your next message, that you opened it yourself.";
 "censor.advanced" = "Advanced";
 "censor.advanced.footer" = "Assemble your own layers from blocks, like actions in a shortcut: each block is one thing the models find, such as a rabbit head or a cat head.";
 "censor.layers.count" = "%@ layers";

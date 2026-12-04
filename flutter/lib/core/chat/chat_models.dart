@@ -110,6 +110,7 @@ class ChatBot {
     this.hashtags = const [],
     this.starts = const [],
     this.images = const [],
+    this.poses = const [],
     this.userName,
     this.view = ChatView.chat,
     this.continueText,
@@ -144,8 +145,11 @@ class ChatBot {
   /// Starting situations. When there are any, the chosen one's message opens the conversation instead of `greeting`.
   final List<ChatStart> starts;
 
-  /// Pictures the bot may show with `<img name="…">` in its text.
+  /// Pictures the bot may show with `<img name="…">` in its text. A resident character's poses point at these by name.
   final List<ChatBotImage> images;
+
+  /// Which picture to show while she sits on the screen, in the order she prefers.
+  final List<ChatPetPose> poses;
 
   /// What `{{user}}` becomes when the user has not set a name. Null: `{{user}}` is left as written.
   final String? userName;
@@ -211,6 +215,7 @@ class ChatBot {
       hashtags: (_strings(map['hashtags']) ?? const []).where((tag) => tag.isNotEmpty).take(10).toList(),
       starts: [for (final item in map['starts'] is List ? map['starts'] as List : const []) ?ChatStart.parse(item)],
       images: [for (final item in map['images'] is List ? map['images'] as List : const []) ?ChatBotImage.parse(item)],
+      poses: [for (final item in map['poses'] is List ? map['poses'] as List : const []) ?ChatPetPose.parse(item)],
       userName: userName == null || userName.trim().isEmpty ? null : userName,
       view: ChatView.values.where((view) => view.name == map['view']).firstOrNull ?? ChatView.chat,
       continueText: continueText == null || continueText.trim().isEmpty ? null : continueText.characters.take(200).toString(),
@@ -237,6 +242,7 @@ class ChatBot {
     'hashtags': hashtags,
     'starts': [for (final start in starts) start.toJson()],
     'images': [for (final image in images) image.toJson()],
+    'poses': [for (final pose in poses) pose.toJson()],
     'userName': ?userName,
     'view': view.name,
     'continueText': ?continueText,
@@ -283,6 +289,21 @@ class ChatStart {
   }
 
   Map<String, Object?> toJson() => {'id': id, 'title': title, 'situation': situation, 'message': message, 'guide': guide, 'suggestions': suggestions};
+}
+
+/// One picture a resident character shows for a moment (`when`) the app can see.
+class ChatPetPose {
+  const ChatPetPose({required this.when, required this.image});
+  final String when;
+  final String image;
+
+  static ChatPetPose? parse(Object? json) {
+    final map = _object(json);
+    final when = _string(map?['when']), image = _string(map?['image']);
+    return when == null || when.isEmpty || image == null || image.isEmpty ? null : ChatPetPose(when: when, image: image);
+  }
+
+  Map<String, Object?> toJson() => {'when': when, 'image': image};
 }
 
 class ChatBotImage {

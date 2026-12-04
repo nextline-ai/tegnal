@@ -31,6 +31,11 @@ final class ChatExerciseRun {
     /// The video search is under way (the image search is `searching`).
     private(set) var searchingVideos = false
     @ObservationIgnored private(set) var videoSource: (any VideoProviding)?
+    /// The task plays in Image Mode, with the timer over the app, instead of the chat's own picture panel.
+    var resident = false
+
+    /// No reference search: the pictures are Image Mode's own.
+    func skipReferences() { searching = false }
 
     init(exercise: ChatExercise, threadID: UUID, messageID: UUID, toolID: UUID) throws {
         self.exercise = exercise; self.threadID = threadID; self.messageID = messageID; self.toolID = toolID

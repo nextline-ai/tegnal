@@ -116,6 +116,18 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(ChatBotAvailability.of(bot, build: 99, owns: { $0 == "chatbot.croquis-coach" }), .available)
     }
 
+    func testAPosePictureFollowsTheCharactersOrder() throws {
+        let json = """
+        {"id":"dot","name":"도트","images":[{"name":"idle","url":"https://fixture.invalid/idle.jpg"},{"name":"talk","url":"https://fixture.invalid/talk.jpg"}],
+         "poses":[{"when":"speaking","image":"talk"},{"image":"","when":"paused"},{"when":"playing","image":"idle"}]}
+        """
+        let bot = try JSONDecoder().decode(ChatBot.self, from: Data(json.utf8))
+        XCTAssertEqual(bot.poses.map(\.when), ["speaking", "playing"], "A pose without a picture is left out")
+        XCTAssertEqual(bot.poseImage(matching: ["playing", "speaking"])?.absoluteString, "https://fixture.invalid/talk.jpg")
+        XCTAssertEqual(bot.poseImage(matching: ["playing"])?.absoluteString, "https://fixture.invalid/idle.jpg")
+        XCTAssertNil(bot.poseImage(matching: ["staying"]))
+    }
+
     // MARK: Request
 
     func testRequestPairsToolsWithTheNextUserMessagesResults() throws {
@@ -1243,6 +1255,7 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(sent.count, 1)
         XCTAssertNil(sent.first ?? nil, "This bot has no censor tool")
         XCTAssertTrue(ChatCapability.known.contains("censor_preset"), "A bot with the preset tool does not ask for an update")
+        XCTAssertTrue(ChatCapability.known.contains("censor_lock"), "A bot with the lock tool does not ask for an update")
     }
 
     private func makeStore(token: String? = "tok") -> (ChatStore, StubChatTransport, ChatMemoryCredentials, ChatDisk) {

@@ -323,6 +323,9 @@ struct CensorPreset: Identifiable, Sendable {
 /// the chosen preset or Advanced, each preset's own changes, and the Advanced recipe.
 struct CensorSettings: Codable, Equatable, Sendable {
     static let enabledKey = "censor.enabled"
+    static let lockedKey = "censor.locked"
+    /// The person opened the lock themselves. The next censor line tells the character.
+    static let brokenKey = "censor.lockBroken"
     static let recipesKey = "censor.recipes.v2"
     /// Per-model layers saved before blocks; read once into the new form.
     static let legacyLayersKey = "censor.layers"
@@ -448,18 +451,45 @@ struct CensorSettings: Codable, Equatable, Sendable {
 
 
 /// The censor settings everyone on this device reads and changes: Settings in every mode, the AI chatbots' censor tools,
-/// and each mode's pictures. Saved on every change.
+/// and each mode's pictures. Saved on every change. While `locked`, only a character (through `replace`) can change the
+/// recipe; the person's own edits are put back.
 @MainActor @Observable
 final class CensorState {
     static let shared = CensorState()
-    var settings: CensorSettings { didSet { if settings != oldValue { settings.save(defaults) } } }
+    /// Changed through `edit` or `replace`, so a hold can refuse a person's write. Saved on every accepted change.
+    private(set) var settings: CensorSettings { didSet { if settings != oldValue { settings.save(defaults) } } }
+    /// A character is holding the censor. Settings and Undo do not change it until the character lets go, or the person
+    /// breaks the hold on purpose.
+    var locked = false { didSet { if locked != oldValue { defaults.set(locked, forKey: CensorSettings.lockedKey) } } }
+    /// The person broke the hold. Cleared when a character locks or unlocks.
+    var broken = false { didSet { if broken != oldValue { defaults.set(broken, forKey: CensorSettings.brokenKey) } } }
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = ReaderPreferences.booruDefaults) {
         self.defaults = defaults
         settings = CensorSettings.load(defaults)
+        locked = defaults.bool(forKey: CensorSettings.lockedKey)
+        broken = defaults.bool(forKey: CensorSettings.brokenKey)
     }
 
-    /// Reads again what another part of the app wrote straight to the preferences.
-    func reload() { settings = CensorSettings.load(defaults) }
+    /// Reads again what another part of the app wrote straight to the preferences. A hold does not block this.
+    func reload() { replace(CensorSettings.load(defaults)) }
+
+    /// The person's edit. Ignored while a character holds the censor.
+    func edit(_ settings: CensorSettings) {
+        guard !locked else { return }
+        self.settings = settings
+    }
+
+    /// A character's change: it applies even while the censor is held.
+    func replace(_ settings: CensorSettings) { self.settings = settings }
+
+    /// The character takes the censor. A hold the person broke is forgotten.
+    func hold() { broken = false; locked = true }
+
+    /// The character gives the censor back.
+    func release() { broken = false; locked = false }
+
+    /// The person opens the lock themselves. The next censor line says so.
+    func releaseByPerson() { locked = false; broken = true }
 }
