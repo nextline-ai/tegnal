@@ -366,7 +366,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     private var translation: [ReaderTextRegion] = []
     private var translationStyle = ReaderTranslationStyle()
     private var translationLabels: [UILabel] = []
-    private var translationBackgrounds: [UIView] = []
+    private var translationBackgrounds: [TranslationBubbleView] = []
     /// The original lettering painted out (comic text models), under the labels.
     private var translationPatches: [[UIImageView]] = []
     /// Outlines behind labels set on the art.
@@ -392,7 +392,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
             }
         }
         translationBackgrounds = regions.map { _ in
-            let background = UIView()
+            let background = TranslationBubbleView()
             background.isUserInteractionEnabled = false
             imageView.addSubview(background)
             return background
@@ -440,7 +440,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
                                     width: patch.area.width * size.width, height: patch.area.height * size.height)
             }
             label.isHidden = bounded.isEmpty
-            background.isHidden = bounded.isEmpty || typeset
+            background.isHidden = bounded.isEmpty
             translationOutlines[index]?.isHidden = bounded.isEmpty
             guard !bounded.isEmpty else { continue }
             label.frame = bounded
@@ -471,7 +471,19 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
                     .font: font, .paragraphStyle: paragraph, .strokeColor: colors.0.withAlphaComponent(1), .strokeWidth: 16,
                 ])
             }
-            if typeset { continue }
+            if typeset {
+                // A balloon drawn around the wrapped lines in the paper's colour, so the translation stands apart
+                // from what the label crosses (a balloon's outline, a second balloon, the art).
+                background.frame = imageBounds
+                background.layer.cornerRadius = 0
+                background.backgroundColor = .clear
+                background.shape.fillColor = colors.0.cgColor
+                let drawn = label.textRect(forBounds: bounded, limitedToNumberOfLines: 0)
+                background.shape.path = TranslationBubbleView.path(around: label.attributedText ?? NSAttributedString(), in: bounded, font: font,
+                                                                   height: drawn.height)
+                continue
+            }
+            background.shape.path = nil
 
             // The OCR box only constrains layout. The backing follows the wrapped text and its padding.
             let measured = label.sizeThatFits(CGSize(width: bounded.width, height: .greatestFiniteMagnitude))
@@ -1490,5 +1502,55 @@ enum ReaderHorizontalSwipe {
     static func direction(delta: CGPoint, backOnly: Bool) -> Int? {
         guard (!backOnly || delta.x > 0), abs(delta.x) > 80, abs(delta.x) > abs(delta.y) * 1.5 else { return nil }
         return delta.x < 0 ? 1 : -1
+    }
+}
+
+/// The backing behind one translation: a rounded box, or for a typeset label a balloon that hugs its lines.
+final class TranslationBubbleView: UIView {
+    override class var layerClass: AnyClass { CAShapeLayer.self }
+    var shape: CAShapeLayer { layer as! CAShapeLayer }
+
+    /// Rounded boxes around each line of `text` as a centred label lays it out in `frame`, joined into one shape.
+    /// `height` is the height the label gives the text, when known: its lines run a little taller than TextKit's.
+    static func path(around text: NSAttributedString, in frame: CGRect, font: UIFont, height: CGFloat? = nil) -> CGPath? {
+        guard text.length > 0, frame.width > 0 else { return nil }
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: frame.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        let characters = text.string as NSString
+        var lines: [CGRect] = []
+        manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { _, used, _, range, _ in
+            // Without the line's closing space or line break, whose glyph runs on to the end of the line.
+            var characterRange = manager.characterRange(forGlyphRange: range, actualGlyphRange: nil)
+            while characterRange.length > 0,
+                  let last = UnicodeScalar(characters.character(at: characterRange.location + characterRange.length - 1)),
+                  CharacterSet.whitespacesAndNewlines.contains(last) {
+                characterRange.length -= 1
+            }
+            guard characterRange.length > 0 else { return }
+            let glyphs = manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: characterRange, actualCharacterRange: nil),
+                                              in: container)
+            guard glyphs.width > 0 else { return }
+            lines.append(CGRect(x: glyphs.minX, y: used.minY, width: glyphs.width, height: used.height))
+        }
+        guard !lines.isEmpty else { return nil }
+        let measured = manager.usedRect(for: container).height
+        let total = max(measured, height ?? 0)
+        let stretch = measured > 0 ? total / measured : 1
+        // The label centres its text and clips what runs past its frame.
+        let top = frame.minY + max(0, (frame.height - total) / 2)
+        let pad = (x: font.pointSize * 0.45, y: font.pointSize * 0.35)
+        let shapes = lines.compactMap { line -> CGPath? in
+            let box = CGRect(x: frame.minX + line.minX, y: top + line.minY * stretch, width: line.width, height: line.height * stretch)
+                .insetBy(dx: -pad.x, dy: -pad.y)
+            guard box.minY < frame.maxY + pad.y else { return nil }
+            let radius = min(box.height / 2, font.pointSize * 0.7)
+            return CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        }
+        return shapes.dropFirst().reduce(shapes.first) { joined, next in joined?.union(next) }
     }
 }

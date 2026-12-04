@@ -1595,18 +1595,21 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertNil(session.message, "the toast shows once")
     }
 
-    /// Claude's answer can fail the reader's checks (Japanese left in a Korean line): the reader is told AI translation
-    /// couldn't translate the page, not Apple Intelligence, which never ran.
-    func testAnUnusableServerAnswerIsNotBlamedOnAppleIntelligence() async throws {
+    /// Claude's answer can fail the reader's checks (Japanese left in a Korean line): the page goes to the device like a
+    /// refusal, so Apple Intelligence translates it and the reader is never told Apple Intelligence failed.
+    func testAnUnusableServerAnswerFallsBackToTheDevice() async throws {
         let transport = StubChatTransport()
-        transport.respond = { _ in (200, #"{"translations":["こんにちは、元気？"]}"#) }
-        let session = ReaderTranslationSession(cloud: translator(transport))
-        do {
-            _ = try await session.translateForTests(["こんにちは、元気？"], target: "ko", index: 0)
-            XCTFail("an unusable answer is an error")
-        } catch let error as CloudTranslationError {
-            XCTAssertEqual(error, .server)
+        transport.respond = { _ in (200, #"{"translations":["こんにちは、元気？",""]}"#) }
+        var asked = 0
+        let model: @MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? = { sources, _, _ in
+            asked += 1
+            return ReaderImprovedTranslation(entries: sources.indices.map { (id: $0 + 1, text: $0 == 0 ? "안녕, 잘 지내?" : "") }, terms: [])
         }
+        let session = ReaderTranslationSession(model: model, cloud: translator(transport))
+        let lines = try await session.translateForTests(["こんにちは、元気？", "ピ"], target: "ko", index: 0)
+        XCTAssertEqual(lines, ["안녕, 잘 지내?", ""])
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(session.message, CloudTranslationError.refused.errorDescription)
     }
 
     func testAWorkCountsItsSharedPagesAndAPageIsReported() async throws {

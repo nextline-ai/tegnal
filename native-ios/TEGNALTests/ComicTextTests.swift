@@ -35,7 +35,7 @@ final class ComicTextTests: XCTestCase {
         let rows: [Float] = [
             256, 300, 100, 200, 0.9, 0.1, 0.95,
             258, 302, 100, 196, 0.8, 0.9, 0.1,
-            100, 100, 50, 50, 0.9, 0.3, 0.2,
+            100, 100, 50, 50, 0.9, 0.2, 0.2,
             100, 800, 80, 40, 0.7, 0.8, 0.1,
         ]
         let blocks = ComicTextDecoding.blocks(rows, drawn: CGSize(width: 512, height: 1024))
@@ -262,5 +262,28 @@ final class ComicTextTests: XCTestCase {
             }
         }
         XCTAssertGreaterThanOrEqual(hit, total - 1, "read \(hit) of \(total)")
+    }
+    /// A typeset translation gets a balloon that hugs its wrapped lines: it covers every line with some room, stays
+    /// narrower than the label's frame where a line is short, and is one shape.
+    @MainActor func testTypesetLabelsGetABalloonAroundTheirLines() throws {
+        let font = UIFont.systemFont(ofSize: 20, weight: .semibold)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let text = NSAttributedString(string: "괴롭히고 싶어지게 만들지만\n볼만한 구석이 있다", attributes: [.font: font, .paragraphStyle: paragraph])
+        let frame = CGRect(x: 40, y: 100, width: 200, height: 300)
+        let path = try XCTUnwrap(TranslationBubbleView.path(around: text, in: frame, font: font))
+        let box = path.boundingBoxOfPath
+        XCTAssertGreaterThan(box.height, font.lineHeight * 2)
+        XCTAssertLessThan(box.height, frame.height, "it follows the text, not the frame")
+        XCTAssertTrue(path.contains(CGPoint(x: frame.midX, y: frame.midY)))
+        XCTAssertFalse(path.contains(CGPoint(x: frame.minX + 2, y: frame.minY + 2)))
+        let short = NSAttributedString(string: "가나\n가나다라마바사아", attributes: [.font: font, .paragraphStyle: paragraph])
+        let wide = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let shortPath = try XCTUnwrap(TranslationBubbleView.path(around: short, in: wide, font: font))
+        let firstLine = shortPath.boundingBoxOfPath.minY + font.pointSize * 0.35 + font.lineHeight * 0.5
+        XCTAssertTrue(shortPath.contains(CGPoint(x: wide.midX, y: firstLine)))
+        XCTAssertFalse(shortPath.contains(CGPoint(x: wide.midX + 60, y: firstLine)),
+                       "a line break does not stretch its line to the frame's edge")
+        XCTAssertNil(TranslationBubbleView.path(around: NSAttributedString(), in: frame, font: font))
     }
 }
