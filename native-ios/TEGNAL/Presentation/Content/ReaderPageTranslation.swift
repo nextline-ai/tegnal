@@ -630,9 +630,11 @@ struct ReaderTranslationJob {
     private func translate(_ sources: [String], index: Int, target: String) async throws -> [String] {
         do {
             try Task.checkCancellation()
-            let result = try await translatePage(sources, target: target, index: index)
+            let (result, onDevice) = try await translatePage(sources, target: target, index: index)
             try Task.checkCancellation()
-            guard let result else { throw ReaderModelTranslationError.invalidResult }
+            // An answer with no usable line is blamed on whoever wrote it: Claude's answer can fail the
+            // checks too, without the device model ever running.
+            guard let result else { throw onDevice ? ReaderModelTranslationError.invalidResult : CloudTranslationError.server }
             return result
         } catch is CancellationError {
             throw CancellationError()
@@ -645,45 +647,51 @@ struct ReaderTranslationJob {
         }
     }
 
-    private func translatePage(_ sources: [String], target: String, index: Int) async throws -> [String]? {
+    /// The page's translations, and whether the on-device model wrote them (no cloud, or standing in for it).
+    private func translatePage(_ sources: [String], target: String, index: Int) async throws -> (lines: [String]?, onDevice: Bool) {
         var seen: Set<String> = []
         let terms = names.keys.filter { $0 < index }.sorted(by: >)
             .flatMap { names[$0] ?? [] }.filter { seen.insert($0.source).inserted }
         let glossary = Array(terms.lazy.filter { term in sources.contains { $0.contains(term.source) } }.prefix(6))
         let page: ReaderImprovedTranslation?
+        let onDevice: Bool
         if let cloud {
             do {
-                page = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
+                (page, onDevice) = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
             } catch CloudTranslationError.miss {
                 // Only shared translations are shown and this page has none: it stays as drawn, nothing is counted.
                 missed.insert(index)
-                return sources.map { _ in "" }
+                return (sources.map { _ in "" }, false)
             }
             missed.remove(index)
         } else {
             page = try await model(sources, target, glossary)
+            onDevice = true
         }
         try Task.checkCancellation()
-        guard let page else { return nil }
+        guard let page else { return (nil, onDevice) }
         let accepted = page.accepted(for: sources, target: target)
-        guard !accepted.isEmpty else { return nil }
+        guard !accepted.isEmpty else { return (nil, onDevice) }
         if continues { names[index] = page.verifiedTerms(sources: sources, translations: accepted) }
         let result = sources.indices.map { accepted[$0] ?? sources[$0] }
         if continues { history[index] = Array(zip(sources, result).map { (source: $0, translation: $1) }.prefix(40)) }
-        return result
+        return (result, onDevice)
     }
 
     #if DEBUG
     var usesCloudForTests: Bool { cloud != nil }
     func translatePageForTests(_ sources: [String], target: String, index: Int) async throws -> [String]? {
-        try await translatePage(sources, target: target, index: index)
+        try await translatePage(sources, target: target, index: index).lines
+    }
+    func translateForTests(_ sources: [String], target: String, index: Int) async throws -> [String] {
+        try await translate(sources, index: index, target: target)
     }
     #endif
 
     /// One page through the chat server. When the server cannot translate it (pages used up, the month's limit, a work
     /// it keeps away from the model, a refusal, no connection) the on-device model translates it where there is one.
     private func cloudPage(_ sources: [String], target: String, index: Int, cloud: CloudTranslator,
-                           glossary: [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? {
+                           glossary: [ReaderTranslationTerm]) async throws -> (ReaderImprovedTranslation?, onDevice: Bool) {
         let context = continues ? [index - 2, index - 1].flatMap { history[$0] ?? [] } : []
         let request = CloudTranslationRequest(lines: sources, target: target, source: source, work: continues ? workID : nil,
                                               page: continues ? index : nil, tags: tags, context: context, effects: !keepsEffects,
@@ -692,7 +700,7 @@ struct ReaderTranslationJob {
             let (list, id) = try await cloud.translated(request)
             if let id { idsByIndex[index] = id } else { idsByIndex.removeValue(forKey: index) }
             guard list.count == sources.count else { throw CloudTranslationError.server }
-            return ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: [])
+            return (ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: []), false)
         } catch let error as CloudTranslationError where error.allowsDeviceFallback {
             guard let page = try? await model(sources, target, glossary) else { throw error }
             // Says once why the translation now comes from the device, when the reason lasts beyond this page.
@@ -700,7 +708,7 @@ struct ReaderTranslationJob {
                 toldCloudFallback = true
                 message = message ?? error.localizedDescription
             }
-            return page
+            return (page, true)
         }
     }
 }

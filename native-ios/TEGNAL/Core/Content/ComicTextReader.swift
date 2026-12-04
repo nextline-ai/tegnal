@@ -114,11 +114,17 @@ actor ComicTextReader {
         #else
         configuration.computeUnits = .all
         #endif
+        // The decoder runs once per letter with a longer input each time. The Neural Engine and the GPU
+        // handle a changing shape badly: measured on Apple silicon, a page's decoding took about 2.8 s
+        // with every unit against 0.3 s on the CPU alone, and kept the GPU busy (an iPhone ran hot while
+        // reading pages ahead). The detector and encoder have fixed shapes and stay on the Neural Engine.
+        let decoding = MLModelConfiguration()
+        decoding.computeUnits = .cpuOnly
         do {
             let loaded = Models(
                 detector: try MLModel(contentsOf: ComicTextModelFiles.compiled("detector", of: installed), configuration: configuration),
                 encoder: try MLModel(contentsOf: ComicTextModelFiles.compiled("ocr-encoder", of: installed), configuration: configuration),
-                decoder: try MLModel(contentsOf: ComicTextModelFiles.compiled("ocr-decoder", of: installed), configuration: configuration),
+                decoder: try MLModel(contentsOf: ComicTextModelFiles.compiled("ocr-decoder", of: installed), configuration: decoding),
                 vocabulary: try ComicTextModelFiles.vocabulary(of: installed))
             models = loaded
             loadedVersion = installed.version
