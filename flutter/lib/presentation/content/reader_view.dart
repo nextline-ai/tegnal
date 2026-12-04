@@ -1587,13 +1587,15 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
         FormSection(
           prominentHeader: true,
           header: Text(L10n.text('Translation')),
-          footer: switch (AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
+          // With Claude translation (AI translation through the chat server) Gemini Nano is only the fallback, so its
+          // state is not shown, as on iOS.
+          footer: switch (AITranslationModel.cloud ? null : AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
             final note? => Text(L10n.text(note)),
             null => null,
           },
           children: [
             // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
-            _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
+            if (!AITranslationModel.cloud) _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
             if (!widget.booru)
               _PickerRow<bool>(
                 key: const ValueKey('reader.settings.continuousTranslation'),
