@@ -28,7 +28,7 @@ struct ChatExercise: Codable, Equatable, Sendable {
     /// tag reads (§11.3); a video exercise needs a query.
     init?(_ input: ChatJSON) {
         guard let value = input.decoded(ChatExercise.self), !value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              value.tags.count <= 3, value.tags.allSatisfy(ChatTags.atomic) else { return nil }
+              value.tags.count <= ChatTags.maximum, value.tags.allSatisfy(ChatTags.atomic) else { return nil }
         switch value.goal.kind {
         case "time": guard (10...3600).contains(value.goal.value) else { return nil }
         case "count": guard (1...100).contains(value.goal.value) else { return nil }
@@ -65,7 +65,7 @@ struct ChatImages: Codable, Equatable, Sendable {
     var caption: String
 
     init?(_ input: ChatJSON) {
-        guard let value = input.decoded(ChatImages.self), (1...3).contains(value.tags.count), value.tags.allSatisfy(ChatTags.atomic) else { return nil }
+        guard let value = input.decoded(ChatImages.self), (1...ChatTags.maximum).contains(value.tags.count), value.tags.allSatisfy(ChatTags.atomic) else { return nil }
         self = value
     }
 }
@@ -107,6 +107,19 @@ enum ChatTags {
     static func atomic(_ tag: String) -> Bool {
         !tag.isEmpty && tag.count <= 64 && !tag.contains(where: { $0.isWhitespace || $0 == ":" || $0 == "{" || $0 == "}" })
             && !tag.hasPrefix("-") && !tag.hasPrefix("~")
+    }
+
+    /// How many tags a search keeps. The first are the ones a short search falls back to.
+    static let maximum = 5
+
+    /// A window's part tags, then the tags an answer added. When the answer names none of the part tags, the first part
+    /// tag is put in front so the kept part is in the picture. Extras stay, and the list stops at `maximum`.
+    static func withPart(_ part: [String], extras: [String]) -> [String] {
+        let part = part.filter(atomic), extras = extras.filter(atomic)
+        var result: [String] = []
+        if let first = part.first, part.allSatisfy({ !extras.contains($0) }) { result.append(first) }
+        for tag in extras where !result.contains(tag) { result.append(tag) }
+        return Array(result.prefix(maximum))
     }
 
     /// The searches to try in order when one finds nothing (§4): all tags, then one fewer from the end each time, down to none.
@@ -227,9 +240,10 @@ struct ChatCensor: Codable, Equatable, Sendable {
 
     /// The recipe the chosen preset or Advanced started from, for `reset`: a preset's own layers, the standard ones for Advanced.
     static func original(_ settings: CensorSettings) -> CensorRecipe {
-        CensorPreset.named(settings.selection)?.recipe ?? CensorPreset.named(CensorPreset.standardID)!.recipe
+        CensorPreset.named(settings.selection)?.recipe ?? CensorPreset.cover
     }
-    static let standard = CensorPreset.named(CensorPreset.standardID)!.recipe
+    /// The full cover, used when a window has no layer of the kind a change names.
+    static let standard = CensorPreset.cover
 
     /// These settings with the change made to the recipe in use. `canEnable`: a model is downloaded (without one, Censor stays off).
     func applied(to start: CensorSettings, canEnable: Bool) -> CensorSettings {
@@ -308,21 +322,23 @@ struct ChatCensor: Codable, Equatable, Sendable {
     }
 }
 
-/// `censor_preset` (§13.2): picks one of the presets and changes it broadly. Every field is always there; `same` leaves a setting
-/// as it is. Effect, strength and words act on every layer of the preset in use.
+/// `censor_preset` (§13.2): picks one of the windows and changes it broadly. Every field is always there; `same` leaves a setting
+/// as it is. Effect, strength, margin and words act on every layer of the window in use.
 struct ChatCensorPreset: Codable, Equatable, Sendable {
     var preset: String
     var effect: String
     var strength: String
+    var margin: String
     var words: String
 
     static let presets = CensorPreset.all.map(\.id) + [CensorPreset.customID, "off", "same"]
     static let effects = ["mosaic", "blur", "black", "same"]
     static let strengths = ["lower", "higher", "same"]
+    static let margins = ["smaller", "larger", "same"]
 
     init?(_ input: ChatJSON) {
         guard let value = input.decoded(ChatCensorPreset.self), Self.presets.contains(value.preset), Self.effects.contains(value.effect),
-              Self.strengths.contains(value.strength), value.words.count <= 200 else { return nil }
+              Self.strengths.contains(value.strength), Self.margins.contains(value.margin), value.words.count <= 200 else { return nil }
         self = value
     }
 
@@ -338,6 +354,8 @@ struct ChatCensorPreset: Codable, Equatable, Sendable {
             if effect != "same", layers[index].effect != .band, let value = CensorEffect(rawValue: effect) { layers[index].effect = value }
             if strength == "higher" { layers[index].strength = min(CensorSettings.strengthRange.upperBound, layers[index].strength * 1.5) }
             if strength == "lower" { layers[index].strength = max(CensorSettings.strengthRange.lowerBound, layers[index].strength / 1.5) }
+            if margin == "larger" { layers[index].margin = min(CensorSettings.marginRange.upperBound, layers[index].margin + 0.02) }
+            if margin == "smaller" { layers[index].margin = max(CensorSettings.marginRange.lowerBound, layers[index].margin - 0.02) }
             if words != "same" { layers[index].text = String(words.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(CensorSettings.maximumText)) }
         }
         settings.layers = layers
@@ -347,10 +365,16 @@ struct ChatCensorPreset: Codable, Equatable, Sendable {
     /// One line saying how the censor is set now, sent with every request to a bot with a censor tool and returned by this tool.
     static func state(_ settings: CensorSettings, missingModels: Bool) -> String {
         var text = "Image censor \(settings.enabled ? "on" : "off"), preset \(settings.selection)\(settings.isEdited(settings.selection) ? " (changed)" : "")"
+        if let tags = CensorPreset.named(settings.selection)?.tags, !tags.isEmpty {
+            text += ", part tags " + tags.joined(separator: ", ")
+        }
         let used = settings.layers.filter { $0.enabled && !$0.blocks.isEmpty }
         var effects: [String] = []
         for layer in used where !effects.contains(layer.effect.rawValue) { effects.append(layer.effect.rawValue) }
         if !effects.isEmpty { text += ", effects " + effects.joined(separator: "/") }
+        if let window = used.first(where: { $0.mode == .keep }) {
+            text += ", strength \(Int((window.strength * 100).rounded()))%, margin \(Int((window.margin * 100).rounded()))%"
+        }
         let words = Set(used.map(\.overlayText).filter { !$0.isEmpty })
         if let first = words.sorted().first { text += ", words \"\(first)\"" }
         text += "."

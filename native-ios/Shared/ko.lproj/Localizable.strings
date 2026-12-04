@@ -3716,16 +3716,20 @@
 "censor.sentence.keep" = "이 블록만 남기고 나머지를 가림";
 "censor.text.card" = "반복 글자 (없음)";
 "censor.model.finds" = "찾는 것";
-"censor.preset.eyes" = "눈만";
-"censor.preset.eyes.summary" = "눈을 검은 띠 하나로 가립니다.";
-"censor.preset.light" = "가볍게";
-"censor.preset.light.summary" = "유두와 성기만 원형 모자이크로 가립니다.";
-"censor.preset.standard" = "기본";
-"censor.preset.standard.summary" = "눈 띠, 몸 부위 모자이크, 노출 부위 원형 모자이크, 발 모자이크.";
-"censor.preset.strong" = "강하게";
-"censor.preset.strong.summary" = "노출 부위와 자세는 넓은 검정 상자로, 모델이 찾는 나머지는 강한 블러로 가립니다.";
-"censor.preset.whole" = "그림 전체";
-"censor.preset.whole.summary" = "노출 부위나 자세가 하나라도 보이면 그림 전체를 흐리게 합니다.";
+"censor.preset.face" = "표정만";
+"censor.preset.face.summary" = "머리만 남기고 눈과 나머지를 모자이크합니다. ahegao나 torogao면 얼굴이 나옵니다. 다른 태그를 더할 수 있습니다.";
+"censor.preset.breasts" = "가슴만";
+"censor.preset.breasts.summary" = "가슴과 유두만 남깁니다. breasts, nipples, huge_breasts면 나옵니다. 다른 태그를 더할 수 있습니다.";
+"censor.preset.pussy" = "보지";
+"censor.preset.pussy.summary" = "보지만 남깁니다. pussy나 spread_pussy면 나옵니다. 다른 태그를 더할 수 있습니다.";
+"censor.preset.penis" = "자지만";
+"censor.preset.penis.summary" = "자지만 남깁니다. penis나 erection이면 나옵니다. 다른 태그를 더할 수 있습니다.";
+"censor.preset.ass" = "엉덩이만";
+"censor.preset.ass.summary" = "맨엉덩이만 남깁니다. ass나 ass_focus면 나옵니다. 다른 태그를 더할 수 있습니다.";
+"censor.preset.armpit" = "겨드랑이만";
+"censor.preset.armpit.summary" = "어깨와 옆모습만 남깁니다. armpits면 그 부위가 나옵니다. 다른 태그를 더할 수 있습니다.";
+"censor.preset.feet" = "발만";
+"censor.preset.feet.summary" = "발만 남깁니다. barefoot, pantyhose, soles, toes, footjob이면 발이 나옵니다. 다른 태그를 더할 수 있습니다.";
 
 /* Censor in every mode (2026-12-03) */
 "censor.video.soundOnly" = "검열 중에는 소리만 나옵니다";

@@ -105,7 +105,7 @@ final class ChatExerciseRun {
     }
 
     func use(tags: [String]) {
-        self.tags = Array(tags.filter(ChatTags.atomic).prefix(3))
+        self.tags = Array(tags.filter(ChatTags.atomic).prefix(ChatTags.maximum))
         refresh(fallback: false)
     }
 

@@ -354,6 +354,9 @@ class ChatStore extends ChangeNotifier {
   /// §13.3: how the censor is set now, sent with requests to bots that have a censor tool.
   String? Function() censorState = () => null;
 
+  /// The part tags of the window in use now, after a censor tool in this answer has been applied.
+  List<String> Function() censorPartTags = () => const [];
+
   static ChatStore? _shared;
 
   /// The app's store, made the first time the chatbots open: the real server and secure storage, or the debug fixture
@@ -1133,6 +1136,19 @@ class ChatStore extends ChangeNotifier {
     if (kDebugMode) debugPrint('chat: compacted thread ${thread.substring(0, 8)} through message ${summary.through.substring(0, 8)}');
   }
 
+  /// The part tags to keep in this thread's pictures: only a bot with a censor tool, and only while a window is in use.
+  List<String> _partTags(String thread) {
+    final botID = threads.where((item) => item.id == thread).firstOrNull?.bot;
+    final bot = list?.bots.where((item) => item.id == botID).firstOrNull;
+    if (bot == null || !bot.capabilities.any((name) => ChatCapability.named(name)?.changesCensor == true)) return const [];
+    return censorPartTags();
+  }
+
+  List<String> _tagsOf(Object? input) {
+    final tags = input is Map ? input['tags'] : null;
+    return tags is List ? [for (final tag in tags) if (tag is String) tag] : const [];
+  }
+
   void _finishStream(String thread, {ChatError? failure, bool cancelled = false}) {
     final answer = streaming;
     streaming = null;
@@ -1154,6 +1170,19 @@ class ChatStore extends ChangeNotifier {
           final made = censor?.call(tool.name, tool.input);
           tool.result = (made?.result ?? 'Not changed: this app could not read the change.').characters.take(ChatWireRequest.maximumResultText).toString();
           tool.censor = made?.record;
+        }
+        // A window's part has to be in the picture, or Keep mosaics the whole frame. Tags the answer added stay after it.
+        final part = _partTags(thread);
+        if (part.isNotEmpty) {
+          if (run?.threadID == thread) run!.useTags(ChatTags.withPart(part, run!.tags));
+          for (final tool in answer.tools) {
+            if (tool.name != ChatCapability.exercise.wire && tool.name != ChatCapability.images.wire) continue;
+            final input = tool.input;
+            if (input is! Map) continue;
+            final extras = _tagsOf(input);
+            if (extras.isEmpty && tool.name == ChatCapability.exercise.wire) continue;
+            input['tags'] = ChatTags.withPart(part, extras);
+          }
         }
         _setMessages([...messages(thread), answer], thread);
       }

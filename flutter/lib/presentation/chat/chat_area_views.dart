@@ -1,3 +1,4 @@
+import '../../core/censor/censor_settings.dart';
 import '../../core/chat/chat_capabilities.dart';
 
 import 'dart:async';
@@ -54,7 +55,8 @@ class _ChatAreaState extends State<ChatArea> {
   late final ChatStore chat = (widget.chat ?? ChatStore.shared)
     ..supports = (() => ChatVideoSupport.supports(widget.booru))
     ..censor = ((tool, input) => ChatCensorTool.apply(tool, input))
-    ..censorState = (() => ChatCensorTool.state());
+    ..censorState = (() => ChatCensorTool.state())
+    ..censorPartTags = (() => CensorPreset.named(CensorState.shared?.settings.selection ?? '')?.tags ?? const []);
   ChatAreaTab _tab = ChatAreaTab.characters;
   final _opened = <ChatAreaTab>{ChatAreaTab.characters};
   final _navigators = {for (final tab in ChatAreaTab.values) tab: GlobalKey<NavigatorState>()};

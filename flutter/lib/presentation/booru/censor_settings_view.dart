@@ -117,10 +117,13 @@ abstract final class CensorStyle {
   static String selectionTitle(String id) => id == CensorPreset.customID ? L10n.text('censor.advanced') : CensorPreset.named(id)?.title ?? id;
 
   static IconData presetSymbol(String id) => switch (id) {
-    'eyes' => CupertinoIcons.eye_slash_fill,
-    'light' => CupertinoIcons.circle,
-    'strong' => CupertinoIcons.square_fill,
-    'whole' => CupertinoIcons.rectangle_fill,
+    'face' => CupertinoIcons.smiley,
+    'breasts' => CupertinoIcons.heart,
+    'pussy' => CupertinoIcons.circle,
+    'penis' => CupertinoIcons.arrow_up,
+    'ass' => CupertinoIcons.circle_fill,
+    'armpit' => CupertinoIcons.person,
+    'feet' => CupertinoIcons.arrow_down_circle,
     _ => CupertinoIcons.square_grid_2x2_fill,
   };
 

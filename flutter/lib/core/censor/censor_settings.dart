@@ -373,14 +373,18 @@ class CensorRecipe {
 
 /// A ready-made recipe, chosen with one tap (`CensorPreset`). Its layers can be changed on its own page and put back.
 class CensorPreset {
-  const CensorPreset._(this.id, this.recipe);
+  const CensorPreset._(this.id, this.recipe, [this.tags = const []]);
   final String id;
   final CensorRecipe recipe;
+
+  /// Searches that put this window's part in the picture. A search that names none of them gets the first one added.
+  final List<String> tags;
 
   String get title => L10n.text('censor.preset.$id');
   String get summary => L10n.text('censor.preset.$id.summary');
 
-  static const standardID = 'standard';
+  /// The window a new censor starts on.
+  static const standardID = 'face';
 
   /// The Advanced recipe a person assembles from blocks.
   static const customID = 'custom';
@@ -396,49 +400,71 @@ class CensorPreset {
   /// Every block of the body model, in catalog order.
   static final body = [for (final part in CensorPart.partsFor(CensorPart.publishedClasses['booru-yolo-aa22']!.toSet())) part.id];
 
+  /// The old full cover, kept so a chat tool can still name a body layer and so an old per-model save can be read.
+  /// It is not a choice in the list.
+  static final cover = CensorRecipe([
+    const CensorLayer(id: 'cover.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+    CensorLayer(id: 'cover.body', kind: 'body', blocks: body, margin: 0.02),
+    const CensorLayer(id: 'cover.exposed', kind: 'exposed', blocks: exposed, shape: CensorShape.circle, margin: 0.03),
+    const CensorLayer(id: 'cover.feet', kind: 'feet', blocks: ['feet'], margin: 0.02),
+  ]);
+
   static final all = <CensorPreset>[
     const CensorPreset._(
-      'eyes',
+      'face',
       CensorRecipe([
-        CensorLayer(id: 'eyes.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'face.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.mosaic, shape: CensorShape.circle, margin: 0.01),
+        CensorLayer(id: 'face.keep', kind: 'keep', blocks: ['head'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
       ]),
-    ),
-    const CensorPreset._('light', CensorRecipe([CensorLayer(id: 'light.exposed', kind: 'exposed', blocks: exposed, shape: CensorShape.circle, margin: 0.03)])),
-    CensorPreset._(
-      standardID,
-      CensorRecipe([
-        const CensorLayer(id: 'standard.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
-        CensorLayer(id: 'standard.body', kind: 'body', blocks: body, margin: 0.02),
-        const CensorLayer(id: 'standard.exposed', kind: 'exposed', blocks: exposed, shape: CensorShape.circle, margin: 0.03),
-        const CensorLayer(id: 'standard.feet', kind: 'feet', blocks: ['feet'], margin: 0.02),
-      ]),
+      ['ahegao', 'torogao'],
     ),
     const CensorPreset._(
-      'strong',
+      'breasts',
       CensorRecipe([
-        CensorLayer(id: 'strong.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.03),
-        CensorLayer(id: 'strong.exposed', kind: 'exposed', blocks: [...exposed, ...bare, ...poses], effect: CensorEffect.black, margin: 0.05),
-        CensorLayer(id: 'strong.body', kind: 'body', blocks: [...clothed, ...heads, ...others], effect: CensorEffect.blur, margin: 0.04, strength: 0.08),
-        CensorLayer(id: 'strong.feet', kind: 'feet', blocks: ['feet'], effect: CensorEffect.blur, margin: 0.04, strength: 0.08),
+        CensorLayer(id: 'breasts.keep', kind: 'keep', blocks: ['bareBreasts', 'bareSideBreast', 'nipples'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
       ]),
+      ['breasts', 'nipples', 'huge_breasts'],
     ),
     const CensorPreset._(
-      'whole',
+      'pussy',
       CensorRecipe([
-        CensorLayer(
-          id: 'whole.exposed',
-          kind: 'exposed',
-          blocks: [...exposed, ...bare, ...poses],
-          effect: CensorEffect.blur,
-          shape: CensorShape.whole,
-          strength: 0.12,
-        ),
+        CensorLayer(id: 'pussy.keep', kind: 'keep', blocks: ['vulva', 'bareCrotch'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
       ]),
+      ['pussy', 'spread_pussy'],
+    ),
+    const CensorPreset._(
+      'penis',
+      CensorRecipe([
+        CensorLayer(id: 'penis.keep', kind: 'keep', blocks: ['penis'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
+      ]),
+      ['penis', 'erection'],
+    ),
+    const CensorPreset._(
+      'ass',
+      CensorRecipe([
+        CensorLayer(id: 'ass.keep', kind: 'keep', blocks: ['bareButtocks'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+      ]),
+      ['ass', 'ass_focus'],
+    ),
+    const CensorPreset._(
+      'armpit',
+      CensorRecipe([
+        CensorLayer(id: 'armpit.keep', kind: 'keep', blocks: ['shoulder'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+      ]),
+      ['armpits'],
+    ),
+    const CensorPreset._(
+      'feet',
+      CensorRecipe([
+        CensorLayer(id: 'feet.keep', kind: 'keep', blocks: ['feet'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+      ]),
+      ['barefoot', 'pantyhose', 'soles', 'toes', 'footjob'],
     ),
   ];
 
   static CensorPreset? named(String id) => all.where((preset) => preset.id == id).firstOrNull;
 
+  /// The window a new censor starts on.
   static CensorRecipe get standard => named(standardID)!.recipe;
 }
 
@@ -619,7 +645,7 @@ class CensorSettings {
   /// The old per-model layers as blocks: the standard preset when they were never changed, Advanced otherwise.
   CensorSettings adopt(List<CensorLegacyLayer> legacy) {
     const kinds = {'deepghs-eye-v1-n': 'eyes', 'booru-yolo-aa22': 'body', 'deepghs-censor-v1-n': 'exposed', 'foot-anime-v3': 'feet'};
-    final standard = CensorPreset.standard;
+    final standard = CensorPreset.cover;
     final layers = <CensorLayer>[];
     for (final old in legacy) {
       final classes = CensorPart.publishedClasses[old.modelID];
