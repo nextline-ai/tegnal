@@ -712,19 +712,21 @@ struct NativeReaderView: View {
 
     /// A Japanese work others already translated into this reader's language, with no edition in it, opens with AI
     /// translation on and the switch under the page, without a word: shared pages show at once and cost nothing
-    /// (cloud-translation.md). Needs the reader's earlier consent to AI translation and the comic text models.
+    /// (cloud-translation.md). Asking sends only the work's number and language. Without consent to AI translation or
+    /// the comic text models only the switch shows, and AI in it asks for them.
     private func showSharedTranslation() async {
         guard let gallery, !opening.needsConfirmation, !translation.isOn, translationRequest == nil, !declinedAutoTranslation.contains(gallery.id),
-              ReaderTranslationSession.isSupported, CloudTranslator.hasConsent, !CloudTranslator.isTesting,
+              ReaderTranslationSession.isSupported, !CloudTranslator.isTesting,
               gallery.language.lowercased() == "japanese", translationEdition == nil,
-              Locale.Language(identifier: translationTarget).languageCode?.identifier != "ja",
-              ComicTextModelFiles.installed() != nil else { return }
+              Locale.Language(identifier: translationTarget).languageCode?.identifier != "ja" else { return }
         let shared = await CloudTranslator.shared.sharedPages(work: gallery.id, target: translationTarget, source: gallery.language,
                                                              effects: !ReaderTranslationStyle.keepsEffects(booru: false))
         guard shared > 0, !Task.isCancelled, self.gallery?.id == gallery.id, !translation.isOn, translationRequest == nil else { return }
+        showsTranslationBar = true
+        // Without consent (page text goes to the server) or the comic text models the switch waits: AI in it asks for both.
+        guard CloudTranslator.hasConsent, ComicTextModelFiles.installed() != nil else { return }
         translation.style = ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity)
         translation.toggle()
-        showsTranslationBar = true
         followTranslation()
     }
 
