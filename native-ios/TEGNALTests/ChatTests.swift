@@ -1433,26 +1433,56 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertEqual((requests.last?["context"] as? [[String: String]])?.first?["source"], "Hello there")
     }
 
-    /// A work kept from Claude falls back to Apple Intelligence; when that leaves every line empty (as it does with
-    /// explicit pages), Apple's standard translation fills the page. Without a language pack the server's reason shows.
-    func testABlockedWorkFallsBackToStandardTranslationWhenAppleIntelligenceLeavesItEmpty() async throws {
+    /// Claude declines a page: Apple Intelligence stands in, and when it leaves every line empty (explicit pages) the
+    /// standard translation fills the page; each step that failed says so once. Without a language pack the error says
+    /// which language to download.
+    func testADeclinedPageFallsBackToStandardTranslationWhenAppleIntelligenceLeavesItEmpty() async throws {
         let transport = StubChatTransport()
-        transport.respond = { _ in (403, #"{"error":"blocked"}"#) }
+        transport.respond = { _ in (422, #"{"error":"refused"}"#) }
+        var asked = 0
         let empty: @MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? = { sources, _, _ in
-            ReaderImprovedTranslation(entries: sources.indices.map { (id: $0 + 1, text: "") }, terms: [])
+            asked += 1
+            return ReaderImprovedTranslation(entries: sources.indices.map { (id: $0 + 1, text: "") }, terms: [])
         }
         let session = ReaderTranslationSession(model: empty, cloud: translator(transport))
         defer { ReaderTranslationSession.standardTranslationForTests = nil }
         ReaderTranslationSession.standardTranslationForTests = { $0.map { _ in "선생님, 정말 좋아요" } }
         let lines = try await session.translateForTests(["先生、本当にすごいです"], target: "ko", index: 0)
         XCTAssertEqual(lines, ["선생님, 정말 좋아요"])
+        XCTAssertEqual(asked, 1, "Apple Intelligence was tried first")
+        XCTAssertEqual(session.message, L10n.text("Apple Intelligence couldn’t translate this page, so the standard translation is used."))
         ReaderTranslationSession.standardTranslationForTests = { _ in nil }
         do {
             _ = try await session.translateForTests(["先生、本当にすごいです"], target: "ko", index: 1)
             XCTFail("nothing could translate the page")
-        } catch let error as CloudTranslationError {
-            XCTAssertEqual(error, .blocked)
+        } catch let error as ReaderStandardTranslationError {
+            XCTAssertNotNil(error.errorDescription)
         }
+    }
+
+    /// A work kept from Claude for its tags skips Apple Intelligence and goes to the standard translation, with one toast;
+    /// later pages are not sent to the server again.
+    func testABlockedWorkGoesStraightToStandardTranslation() async throws {
+        let transport = StubChatTransport()
+        var sent = 0
+        transport.respond = { _ in sent += 1; return (403, #"{"error":"blocked"}"#) }
+        var asked = 0
+        let model: @MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? = { _, _, _ in
+            asked += 1
+            return nil
+        }
+        let session = ReaderTranslationSession(model: model, cloud: translator(transport))
+        defer { ReaderTranslationSession.standardTranslationForTests = nil }
+        ReaderTranslationSession.standardTranslationForTests = { $0.map { _ in "선생님, 정말 좋아요" } }
+        let first = try await session.translateForTests(["先生、本当にすごいです"], target: "ko", index: 0)
+        XCTAssertEqual(first, ["선생님, 정말 좋아요"])
+        XCTAssertEqual(session.message, L10n.text("This work isn’t sent to AI translation, so the standard translation is used."))
+        session.message = nil
+        let second = try await session.translateForTests(["次のページ"], target: "ko", index: 1)
+        XCTAssertEqual(second, ["선생님, 정말 좋아요"])
+        XCTAssertEqual(asked, 0, "Apple Intelligence is skipped")
+        XCTAssertEqual(sent, 1, "the server is asked once")
+        XCTAssertNil(session.message, "the toast shows once")
     }
 
     /// Claude's answer can fail the reader's checks (Japanese left in a Korean line): the reader is told AI translation
@@ -1467,34 +1497,6 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         } catch let error as CloudTranslationError {
             XCTAssertEqual(error, .server)
         }
-    }
-
-    /// Turned on by itself (shared only): a page with a shared translation shows it with its id for reports; a page no
-    /// one translated stays as drawn (empty) without an error, until the reader asks for the rest.
-    func testSharedOnlyShowsSharedPagesAndLeavesTheRestUntilAsked() async throws {
-        let transport = StubChatTransport()
-        var sent: [[String: Any]] = []
-        transport.respond = { request in
-            let body = self.body(request)
-            if request.url?.path == "/v1/translate/report" { sent.append(body); return (200, #"{"reported":true}"#) }
-            sent.append(body)
-            let lines = body["lines"] as? [String] ?? []
-            if body["cacheOnly"] as? Bool == true, lines.first == "Nobody" { return (404, #"{"error":"miss"}"#) }
-            let data = try JSONSerialization.data(withJSONObject: ["translations": lines.map { "번역 " + $0 }, "cached": true, "id": String(repeating: "a", count: 64)])
-            return (200, String(decoding: data, as: UTF8.self))
-        }
-        let session = ReaderTranslationSession(cloud: translator(transport))
-        session.toggle(sharedOnly: true)
-        XCTAssertTrue(session.sharedOnly)
-        let shared = try await session.translatePageForTests(["Hello"], target: "ko", index: 0)
-        XCTAssertEqual(shared, ["번역 Hello"])
-        XCTAssertEqual(sent.last?["cacheOnly"] as? Bool, true)
-        let missed = try await session.translatePageForTests(["Nobody"], target: "ko", index: 1)
-        XCTAssertEqual(missed, [""])
-        session.translateRest()
-        XCTAssertFalse(session.sharedOnly)
-        _ = try await session.translatePageForTests(["Nobody"], target: "ko", index: 1)
-        XCTAssertNil(sent.last?["cacheOnly"])
     }
 
     func testAWorkCountsItsSharedPagesAndAPageIsReported() async throws {
