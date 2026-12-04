@@ -702,14 +702,51 @@ struct ReaderTranslationJob {
             guard list.count == sources.count else { throw CloudTranslationError.server }
             return (ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: []), false)
         } catch let error as CloudTranslationError where error.allowsDeviceFallback {
-            guard let page = try? await model(sources, target, glossary) else { throw error }
+            // The device stands in: Apple Intelligence first, then Apple's standard translation when Apple Intelligence
+            // leaves every line empty or declines (it does with explicit pages, which a blocked work often has). With
+            // neither, the server's own reason is shown, not "no text found".
+            func usable(_ page: ReaderImprovedTranslation?) -> ReaderImprovedTranslation? {
+                guard let page, page.accepted(for: sources, target: target).values.contains(where: { !$0.isEmpty }) else { return nil }
+                return page
+            }
+            let device = usable(try? await model(sources, target, glossary))
+            var page = device
+            if page == nil { page = usable(await Self.standardTranslation(sources, from: source, to: target)) }
+            guard let page else { throw error }
             // Says once why the translation now comes from the device, when the reason lasts beyond this page.
             if error.lasts, !toldCloudFallback {
                 toldCloudFallback = true
                 message = message ?? error.localizedDescription
             }
-            return (page, true)
+            return (page, device != nil)
         }
+    }
+
+    #if DEBUG
+    /// Stands in for Apple's standard translation in tests (the simulator has no language packs).
+    nonisolated(unsafe) static var standardTranslationForTests: (([String]) -> [String]?)?
+    #endif
+
+    /// The lines through Apple's standard translation on this device, where the language pack is installed.
+    private static func standardTranslation(_ sources: [String], from source: String?, to target: String) async -> ReaderImprovedTranslation? {
+        func page(_ texts: [String]) -> ReaderImprovedTranslation {
+            ReaderImprovedTranslation(entries: texts.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: [])
+        }
+        #if DEBUG
+        if let stand = standardTranslationForTests { return stand(sources).map(page) }
+        #endif
+        guard #available(iOS 26.0, *), let code = ReaderSourceLanguage.code(for: source) else { return nil }
+        let from = Locale.Language(identifier: code), to = Locale.Language(identifier: target)
+        guard await LanguageAvailability().status(from: from, to: to) == .installed else { return nil }
+        let session = TranslationSession(installedSource: from, target: to)
+        let requests = sources.enumerated().map { TranslationSession.Request(sourceText: $0.element, clientIdentifier: String($0.offset)) }
+        guard let responses = try? await session.translations(from: requests) else { return nil }
+        var texts = sources.map { _ in "" }
+        for response in responses {
+            guard let index = response.clientIdentifier.flatMap(Int.init), texts.indices.contains(index) else { continue }
+            texts[index] = response.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return page(texts)
     }
 }
 
