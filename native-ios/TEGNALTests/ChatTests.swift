@@ -1324,13 +1324,17 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         }
         let service = translator(transport)
         let list = try await service.translate(CloudTranslationRequest(lines: ["こんにちは", "好きッ♡"], target: "ko", source: "japanese", work: 3757937, page: 4,
-                                                                        tags: ["female:big breasts"], context: [(source: "前", translation: "앞")]))
+                                                                        tags: ["female:big breasts"],
+                                                                        context: [(source: "前", translation: "앞"), (source: "ドキドキ", translation: ""), (source: "OK", translation: "OK")],
+                                                                        effects: true))
         XCTAssertEqual(list, ["안녕", "좋아♡"])
         XCTAssertEqual(sent["work"] as? Int, 3757937)
         XCTAssertEqual(sent["page"] as? Int, 4)
         XCTAssertEqual(sent["source"] as? String, "japanese")
         XCTAssertEqual(sent["own"] as? Bool, false)
-        XCTAssertEqual((sent["context"] as? [[String: String]])?.first?["translation"], "앞")
+        // Lines left as drawn are not sent as context.
+        XCTAssertEqual((sent["context"] as? [[String: String]])?.map { $0["translation"] }, ["앞"])
+        XCTAssertEqual(sent["effects"] as? Bool, true)
         XCTAssertEqual(service.pages?.weeklyLeft, 199)
         XCTAssertEqual(service.pages?.isUnlimited(at: ChatDate.parse("2026-12-05T00:00:00Z")!), true)
         XCTAssertEqual(service.pages?.isUnlimited(at: ChatDate.parse("2026-12-06T00:00:01Z")!), false)
