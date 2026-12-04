@@ -353,6 +353,9 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
     func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch {
         guard query.language.range(of: #"^[a-z]{2,24}$"#, options: .regularExpression) != nil,
               offset >= 0, offset < 10_000_000, (1...100).contains(count) else { throw ContentError.invalidQuery }
+        if query.language == GalleryQuery.recommended {
+            return try await GalleryQuery.recommendedPage(query, offset: offset, count: count) { try await self.list($0, offset: $1, count: $2) }
+        }
         let site = try prepareSite()
         let backend = try await resolve(site)
         // Default and excluded tags are kept for every website; this one gets them in its own words.
@@ -408,6 +411,8 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
 
     func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump {
         guard let site = try? prepareSite(), let backend = try? await resolve(site) else { return .unavailable }
+        // Two languages read side by side have no shared page count to jump by.
+        guard query.language != GalleryQuery.recommended else { return .unavailable }
         return PageJump.comics(backend: backend, query: query, pageSize: pageSize)
     }
 
