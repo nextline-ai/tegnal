@@ -38,6 +38,8 @@ enum ChatRoute: Hashable { case bot(String), thread(UUID) }
 
 struct ChatArea: View {
     let source: any BooruProviding
+    /// Opens this conversation instead of the character list. The task's pill uses it to come back to her.
+    var opening: UUID? = nil
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var tab: ChatAreaTab = .characters
@@ -65,6 +67,15 @@ struct ChatArea: View {
         .tint(.indigo)
         .environment(\.locale, Locale(identifier: L10n.language))
         .accessibilityIdentifier("chat.area")
+        .overlay(alignment: .topTrailing) {
+            if env.chat.playThread != nil { ChatPet(place: .chat).padding(.top, 52).padding(.trailing, 8) }
+        }
+        .onAppear {
+            if let opening { tab = .chats; if chats.isEmpty { chats = [.thread(opening)] } }
+        }
+        .onChange(of: env.chat.handoff?.token) { _, _ in
+            if env.chat.handoff != nil { dismiss() }
+        }
     }
 
     private func charactersTab(_ chat: ChatStore) -> some View {

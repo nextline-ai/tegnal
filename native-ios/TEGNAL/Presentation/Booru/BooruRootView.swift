@@ -64,6 +64,9 @@ struct BooruRootView: View {
         .onChange(of: env.mode == .booru && scenePhase == .active) { _, active in
             if !active { Task { await BooruThumbnailCache.shared.cancelPrefetch() } }
         }
+        .onChange(of: env.chat.handoff?.token) { _, _ in
+            if env.chat.handoff != nil, selectedTab != .works { selectedTab = .works }
+        }
         .alert(L10n.text("Unable to save. Please try again."), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button(L10n.text("OK")) { store.error = nil }
         } message: { Text(store.error ?? "") }
@@ -387,6 +390,8 @@ struct BooruFeedView: View {
     @State private var loadedRequest: String?
     @SwiftUI.AppStorage("booru.useEmbeddedBrowser", store: ReaderPreferences.booruDefaults) private var useEmbeddedBrowser = false
     @State private var selectedPost: BooruPost?
+    /// The handoff token already searched, so appearing again does not search the same tags twice.
+    @State private var appliedHandoff = 0
     @State private var viewerPosition: BooruPost?
     @State private var viewerReturn: ((String?, BooruPost) -> Void)?
     @State private var saveFeedback: WorkSaveFeedback?
@@ -432,7 +437,7 @@ struct BooruFeedView: View {
     var body: some View {
         ScrollViewReader { scrollProxy in
         Group {
-            if useEmbeddedBrowser && challenge == nil {
+            if useEmbeddedBrowser && challenge == nil && env.chat.run?.resident != true {
                 BooruEmbeddedBrowserView(servers: servers, query: effectiveQuery, poolID: pool?.id, sort: sort, preferredServerID: browserServerID)
             } else { nativeFeed }
         }
@@ -467,7 +472,9 @@ struct BooruFeedView: View {
                 guard let loader else { return }
                 BooruViewerReturn.restore(openedID: opened, viewedID: viewed.id, availableIDs: loader.visiblePosts.lazy.map(\.id), using: scrollProxy)
             }
+            applyHandoff()
         }
+        .onChange(of: env.chat.handoff?.token) { _, _ in applyHandoff() }
         }
         .appFullScreenCover(item: $selectedPost) { post in
             if let server = store.servers.first(where: { $0.id == post.serverID }) { BooruPostView(post: viewerPosition ?? post, posts: viewerPosts, server: server, source: source, loadMore: {
@@ -727,6 +734,15 @@ struct BooruFeedView: View {
         var seen = Set<String>()
         return servers.flatMap { store.history(serverID: $0.id) }.filter { seen.insert($0).inserted }
     }
+    /// A character's task: leave the open picture and search the tags she chose.
+    private func applyHandoff() {
+        guard let handoff = env.chat.handoff, handoff.token != appliedHandoff else { return }
+        appliedHandoff = handoff.token
+        selectedPost = nil
+        searchText = handoff.query
+        submit(handoff.query)
+    }
+
     private func submit(_ text: String) {
         searchFocused = false
         suggestions = []

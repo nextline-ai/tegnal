@@ -357,7 +357,8 @@ final class ChatStore {
     /// Deletes a conversation for good (an answer still arriving or an exercise running in it is stopped first).
     func deleteThread(_ id: UUID) {
         if sendingThread == id { cancel() }
-        if run?.threadID == id { stopRun() }
+        if playThread == id { playThread = nil }
+        if run?.threadID == id { stopRun(release: true) }
         failures[id] = nil
         conversations[id] = nil
         disk.save([], thread: id)
@@ -526,7 +527,7 @@ final class ChatStore {
         guard canRegenerate(thread) else { return }
         var messages = messages(thread)
         let removed = messages.removeLast()
-        if run?.messageID == removed.id { stopRun() }
+        if run?.messageID == removed.id { stopRun(release: true) }
         setMessages(messages, thread)
         stream(thread)
     }
@@ -578,10 +579,42 @@ final class ChatStore {
     /// The exercise running in a conversation, if any. One at a time.
     private(set) var run: ChatExerciseRun?
 
+    /// Image Mode should search this. The token changes every time, so the same tags are searched again.
+    struct Handoff: Equatable { var token: Int; var threadID: UUID; var query: String }
+    private(set) var handoff: Handoff?
+    /// Opens the conversation over the app. A new id presents it again.
+    struct Presentation: Identifiable, Equatable { var id: Int; var threadID: UUID }
+    var presentation: Presentation?
+    /// Switches the app to Image Mode. The app sets this when the chat store is made.
+    var playInImageMode: () -> Void = {}
+
     func begin(_ run: ChatExerciseRun) {
         stopRun()
         self.run = run
         run.begin()
+    }
+
+    /// The conversation whose character is sitting on the screen. A task in Image Mode puts her there, and she stays
+    /// after the timer so the bubble can keep talking. Putting her away, or deleting that conversation, clears it.
+    private(set) var playThread: UUID?
+
+    /// She leaves the screen. A running task stays; the timer is the reason she is sitting there.
+    func putPetAway() {
+        guard run == nil else { return }
+        playThread = nil
+    }
+
+    /// Opens the conversation. From the picture viewer, dismiss it first and present a moment later.
+    func present(_ thread: UUID) {
+        presentation = Presentation(id: (presentation?.id ?? 0) + 1, threadID: thread)
+    }
+
+    /// Leaves the conversation for the pictures of the running task.
+    func returnToPictures() {
+        guard let run, run.resident else { return }
+        presentation = nil
+        handoff = Handoff(token: (handoff?.token ?? 0) + 1, threadID: run.threadID, query: run.tags.joined(separator: " "))
+        playInImageMode()
     }
 
     /// Exercises closed before they were started (this launch only; the tool goes back as `shown`).
@@ -601,7 +634,11 @@ final class ChatStore {
             }
             return nil
         }
-        if let run, run.threadID == thread, let found = find(run.toolID) { return found }
+        if let run, run.threadID == thread {
+            // A task in Image Mode has no picture panel in the chat. Its pill is the control.
+            if run.resident { return nil }
+            if let found = find(run.toolID) { return found }
+        }
         func open(_ tool: ChatToolCall) -> Bool { tool.result == nil && tool.outcome == nil && !dismissedExercises.contains(tool.id) }
         if let id = shownExercise[thread], let found = find(id), open(found.1) { return found }
         guard let last = messages.last(where: { $0.role == .assistant }) else { return nil }
@@ -611,8 +648,9 @@ final class ChatStore {
         return nil
     }
 
-    /// The marker was tapped: the panel shows that exercise and rises.
+    /// The marker was tapped: the panel shows that exercise and rises. A task already playing in Image Mode goes back there.
     func showExercise(_ toolID: UUID, in messageID: UUID, thread: UUID) {
+        if run?.toolID == toolID, run?.resident == true { returnToPictures(); return }
         dismissedExercises.remove(toolID)
         if run?.toolID != toolID { shownExercise[thread] = toolID }
         panelRaise += 1
@@ -629,26 +667,57 @@ final class ChatStore {
     func startExercise(_ exercise: ChatExercise, tool toolID: UUID, in messageID: UUID, thread: UUID, booru: BooruStore, source: any BooruProviding,
                        videos: (any VideoProviding)? = nil) {
         guard let run = try? ChatExerciseRun(exercise: exercise, threadID: thread, messageID: messageID, toolID: toolID) else { return }
+        if playsInViewer(exercise, thread: thread) { beginInViewer(run); return }
         run.prepare(chat: self, booru: booru, source: source, videos: videos)
         shownExercise[thread] = nil
         begin(run)
         panelRaise += 1
     }
 
-    /// Done or Skip on the running exercise.
-    func finishRun(completed: Bool) {
+    /// Done or Skip on the running exercise. The conversation opens so the character can answer, unless the caller is
+    /// already there or still closing the picture viewer.
+    func finishRun(completed: Bool, returnToChat: Bool = true) {
         guard let run else { return }
+        let thread = run.threadID
+        let resident = run.resident
         let outcome = run.outcome(completed: completed)
         // Idle closes a picture viewer opened from the exercise, as it does for the roulette.
         run.controller.skip()
         stopRun()
-        finishExercise(outcome, kind: run.exercise.kind, tool: run.toolID, in: run.messageID, thread: run.threadID)
+        finishExercise(outcome, kind: run.exercise.kind, tool: run.toolID, in: run.messageID, thread: thread)
+        if returnToChat && resident { present(thread) }
     }
 
     /// Stops the running exercise without a result (another one started, or the conversation was deleted).
-    func stopRun() {
+    /// Deleting the conversation lets go of a censor it was holding, so the pictures are not stuck.
+    func stopRun(release: Bool = false) {
+        let held = run?.resident == true
         run?.end()
         run = nil
+        if release && held { CensorState.shared.release() }
+    }
+
+    /// A preset character plays a tagged task in Image Mode. A bot with only the detailed censor tool keeps the chat's
+    /// own picture panel, so a drawing task is not pulled into the viewer.
+    private func playsInViewer(_ exercise: ChatExercise, thread: UUID) -> Bool {
+        !exercise.tags.isEmpty && bot(of: thread)?.capabilities.contains(ChatCapability.censorPreset.rawValue) == true
+    }
+
+    private func ownsCensor(_ thread: UUID) -> Bool {
+        bot(of: thread)?.capabilities.contains { ChatCapability(rawValue: $0)?.changesCensor == true } == true
+    }
+
+    /// Starts the clock, locks the censor, and asks Image Mode to search the task's tags.
+    private func beginInViewer(_ run: ChatExerciseRun) {
+        run.resident = true
+        playThread = run.threadID
+        run.skipReferences()
+        shownExercise[run.threadID] = nil
+        begin(run)
+        CensorState.shared.hold()
+        presentation = nil
+        handoff = Handoff(token: (handoff?.token ?? 0) + 1, threadID: run.threadID, query: run.tags.joined(separator: " "))
+        playInImageMode()
     }
 
     private func stream(_ thread: UUID) {
@@ -787,9 +856,7 @@ final class ChatStore {
 
     /// The part tags to keep in this thread's pictures: only a bot with a censor tool, and only while a window is in use.
     private func partTags(for thread: UUID) -> [String] {
-        guard let botID = threads.first(where: { $0.id == thread })?.bot,
-              let bot = list?.bots.first(where: { $0.id == botID }),
-              bot.capabilities.contains(where: { ChatCapability(rawValue: $0)?.changesCensor == true }) else { return [] }
+        guard ownsCensor(thread) else { return [] }
         return censorPartTags()
     }
 
@@ -844,6 +911,13 @@ final class ChatStore {
         var messages = messages(thread)
         messages.append(answer)
         setMessages(messages, thread)
+        // A character who holds the censor starts the task herself: Image Mode opens on her tags, the timer runs, and
+        // the chat's own picture panel is not the place the pictures are seen.
+        if let tool = answer.tools.last(where: { $0.name == ChatCapability.exercise.rawValue }),
+           let exercise = ChatExercise(tool.input), playsInViewer(exercise, thread: thread),
+           let run = try? ChatExerciseRun(exercise: exercise, threadID: thread, messageID: answer.id, toolID: tool.id) {
+            beginInViewer(run)
+        }
     }
 
     /// §13: the card's Undo put the settings back; the tool's result says so to the model.

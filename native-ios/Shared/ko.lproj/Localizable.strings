@@ -3590,6 +3590,14 @@
 "chat.censor.needsModels" = "검열을 켜려면 탐지 모델을 받아야 해요.";
 "chat.censor.download" = "모델 받고 켜기";
 "chat.censor.undo" = "되돌리기";
+"chat.censor.locked" = "검열을 잠갔어요";
+"chat.censor.unlocked" = "검열 잠금을 풀었어요";
+"chat.play.talk" = "말하기";
+"chat.play.pictures" = "그림 보기";
+"chat.pet.character" = "캐릭터";
+"chat.pet.say" = "할 말";
+"chat.pet.send" = "보내기";
+"chat.pet.away" = "치우기";
 "censor.reorder" = "순서 바꾸기";
 "censor.reorder.footer" = "손잡이를 끌어 순서를 바꾸세요. 위에 있는 레이어가 아래 레이어 위에 그려집니다.";
 "censor.layers.footer.v2" = "모델마다 자기 효과를 가진 레이어입니다. 목록에서 위에 있는 레이어가 아래 레이어 위에 그려집니다. 순서는 '순서 바꾸기'에서 바꿉니다.";
@@ -3678,6 +3686,11 @@
 "censor.enabled.footer" = "이미지와 만화 페이지를 이 기기에서 하나씩 검사해 고른 프리셋대로 가립니다. 검사 전이나 검사할 수 없으면 강하게 흐리게 보입니다. 썸네일·움짤·동영상은 통째로 흐리게 하고, 동영상은 소리만 나옵니다.";
 "censor.presets" = "프리셋";
 "censor.presets.footer" = "프리셋을 누르면 바로 적용됩니다. 줄 끝의 버튼을 누르면 그 프리셋의 레이어를 바꾸거나 되돌릴 수 있습니다.";
+"censor.locked.title" = "캐릭터가 검열을 잡고 있어요";
+"censor.locked.footer" = "여기서는 바꿀 수 없어요. 대화에서 풀어 달라고 하거나, 직접 풀 수 있어요. 직접 풀면 캐릭터가 다음 말에 알게 됩니다.";
+"censor.locked.release" = "직접 풀기";
+"censor.locked.confirm" = "검열 잠금을 풀까요?";
+"censor.locked.confirmBody" = "다음 말에 캐릭터는 네가 직접 풀었다는 것을 압니다.";
 "censor.advanced" = "고급";
 "censor.advanced.footer" = "단축어의 동작처럼 블록을 조립해 레이어를 직접 만듭니다. 토끼 머리, 고양이 머리처럼 모델이 찾는 것 하나하나가 블록입니다.";
 "censor.layers.count" = "레이어 %@개";

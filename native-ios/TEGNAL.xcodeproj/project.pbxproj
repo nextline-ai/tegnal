@@ -28,6 +28,7 @@
 		263C10FEC7D0ADB556DD0940 /* TEGNAL/Presentation/Chat/ChatViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D08A374B99C59D69E690742 /* TEGNAL/Presentation/Chat/ChatViews.swift */; };
 		76D56CE4970E8D3FA5C8E665 /* TEGNAL/Presentation/Chat/ChatConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39B17471A5DAD183F0660EFD /* TEGNAL/Presentation/Chat/ChatConversationView.swift */; };
 		5D51CC3179E4E48FEF8C3559 /* TEGNAL/Presentation/Chat/ChatToolViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A63BF031579CD1D55D999889 /* TEGNAL/Presentation/Chat/ChatToolViews.swift */; };
+		A7D07E710000000000000001 /* TEGNAL/Presentation/Chat/ChatPetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D07E710000000000000002 /* TEGNAL/Presentation/Chat/ChatPetView.swift */; };
 		C4A7E1D20000000000000001 /* TEGNAL/Presentation/Chat/ChatAreaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A7E1D20000000000000002 /* TEGNAL/Presentation/Chat/ChatAreaViews.swift */; };
 		E439283DC055595BE612A56E /* TEGNAL/Presentation/Chat/ChatUITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47280AC4CAC42B4C386A067E /* TEGNAL/Presentation/Chat/ChatUITestSupport.swift */; };
 		52D9B36661415362013D9117 /* TEGNALTests/ChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27E989F2E69B473C6F920524 /* TEGNALTests/ChatTests.swift */; };
@@ -432,6 +433,7 @@
 		7D08A374B99C59D69E690742 /* TEGNAL/Presentation/Chat/ChatViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatViews.swift; sourceTree = SOURCE_ROOT; };
 		39B17471A5DAD183F0660EFD /* TEGNAL/Presentation/Chat/ChatConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatConversationView.swift; sourceTree = SOURCE_ROOT; };
 		A63BF031579CD1D55D999889 /* TEGNAL/Presentation/Chat/ChatToolViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatToolViews.swift; sourceTree = SOURCE_ROOT; };
+		A7D07E710000000000000002 /* TEGNAL/Presentation/Chat/ChatPetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatPetView.swift; sourceTree = SOURCE_ROOT; };
 		C4A7E1D20000000000000002 /* TEGNAL/Presentation/Chat/ChatAreaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatAreaViews.swift; sourceTree = SOURCE_ROOT; };
 		47280AC4CAC42B4C386A067E /* TEGNAL/Presentation/Chat/ChatUITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Chat/ChatUITestSupport.swift; sourceTree = SOURCE_ROOT; };
 		27E989F2E69B473C6F920524 /* TEGNALTests/ChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/ChatTests.swift; sourceTree = SOURCE_ROOT; };
@@ -1186,6 +1188,7 @@
 				7D08A374B99C59D69E690742 /* TEGNAL/Presentation/Chat/ChatViews.swift */,
 				39B17471A5DAD183F0660EFD /* TEGNAL/Presentation/Chat/ChatConversationView.swift */,
 				A63BF031579CD1D55D999889 /* TEGNAL/Presentation/Chat/ChatToolViews.swift */,
+				A7D07E710000000000000002 /* TEGNAL/Presentation/Chat/ChatPetView.swift */,
 				C4A7E1D20000000000000002 /* TEGNAL/Presentation/Chat/ChatAreaViews.swift */,
 				47280AC4CAC42B4C386A067E /* TEGNAL/Presentation/Chat/ChatUITestSupport.swift */,
 				27E989F2E69B473C6F920524 /* TEGNALTests/ChatTests.swift */,
@@ -1693,6 +1696,7 @@
 				263C10FEC7D0ADB556DD0940 /* TEGNAL/Presentation/Chat/ChatViews.swift in Sources */,
 				76D56CE4970E8D3FA5C8E665 /* TEGNAL/Presentation/Chat/ChatConversationView.swift in Sources */,
 				5D51CC3179E4E48FEF8C3559 /* TEGNAL/Presentation/Chat/ChatToolViews.swift in Sources */,
+				A7D07E710000000000000001 /* TEGNAL/Presentation/Chat/ChatPetView.swift in Sources */,
 				C4A7E1D20000000000000001 /* TEGNAL/Presentation/Chat/ChatAreaViews.swift in Sources */,
 				E439283DC055595BE612A56E /* TEGNAL/Presentation/Chat/ChatUITestSupport.swift in Sources */,
 				175245BA170E3BF44B71A8A7 /* TEGNAL/Presentation/Study/StudyQuizView.swift in Sources */,

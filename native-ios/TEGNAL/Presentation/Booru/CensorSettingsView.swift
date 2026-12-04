@@ -87,7 +87,7 @@ final class CensorSettingsModel {
     let state = CensorState.shared
     var settings: CensorSettings {
         get { state.settings }
-        set { state.settings = newValue }
+        set { state.edit(newValue) }
     }
     let models = CensorModelStore.shared
 
@@ -189,16 +189,27 @@ struct CensorSettingsView: View {
     @State private var model = CensorSettingsModel()
     @State private var detail: String?
     @State private var editing = false
+    @State private var breaking = false
 
     var body: some View {
         @Bindable var model = model
         let models = model.models
+        let held = model.state.locked
         List {
+            if held {
+                Section {
+                    Label(L10n.text("censor.locked.title"), systemImage: "lock.fill")
+                    Button(L10n.text("censor.locked.release"), role: .destructive) { breaking = true }
+                        .accessibilityIdentifier("censor.locked.release")
+                } footer: {
+                    Text(L10n.text("censor.locked.footer"))
+                }
+            }
             Section {
                 Toggle(isOn: $model.settings.enabled) {
                     Label(L10n.text("Censor Images"), systemImage: "checkerboard.rectangle")
                 }
-                .disabled(models.installed.isEmpty && !model.settings.enabled)
+                .disabled(held || (models.installed.isEmpty && !model.settings.enabled))
                 .accessibilityIdentifier("censor.enabled")
             } footer: {
                 Text(L10n.text(models.installed.isEmpty ? "Download a detection model below to turn this on." : "censor.enabled.footer"))
@@ -215,6 +226,7 @@ struct CensorSettingsView: View {
                                     edited: model.settings.isEdited(preset.id), selected: model.settings.selection == preset.id,
                                     select: { model.settings.selection = preset.id }, open: { detail = preset.id })
                         .accessibilityIdentifier("censor.preset." + preset.id)
+                        .disabled(held)
                 }
             } header: { Text(L10n.text("censor.presets")) } footer: { Text(L10n.text("censor.presets.footer")) }
             Section {
@@ -223,11 +235,14 @@ struct CensorSettingsView: View {
                                 edited: false, selected: model.settings.selection == CensorPreset.customID,
                                 select: { model.settings.selection = CensorPreset.customID }, open: { editing = true })
                     .accessibilityIdentifier("censor.preset.custom")
+                    .disabled(held)
             } header: { Text(L10n.text("censor.advanced")) } footer: { Text(L10n.text("censor.advanced.footer")) }
             Section {
                 NavigationLink { CensorModelsView(model: model) } label: {
                     LabeledContent(L10n.text("Detection Models"), value: "\(models.installed.count)/\(max(models.models.count, models.installed.count))")
-                }.accessibilityIdentifier("censor.models")
+                }
+                .disabled(held)
+                .accessibilityIdentifier("censor.models")
             }
             if case .failed(let message) = models.phase {
                 Section {
@@ -237,6 +252,12 @@ struct CensorSettingsView: View {
             }
         }
         .navigationTitle(L10n.text("Censor")).navigationBarTitleDisplayMode(.inline)
+        .alert(L10n.text("censor.locked.confirm"), isPresented: $breaking) {
+            Button(L10n.text("censor.locked.release"), role: .destructive) { model.state.releaseByPerson() }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("censor.locked.confirmBody"))
+        }
         .navigationDestination(item: $detail) { CensorPresetView(model: model, presetID: $0) }
         .navigationDestination(isPresented: $editing) { CensorRecipeEditor(model: model) }
         .onAppear { if models.available.isEmpty { models.loadList() } }
@@ -866,6 +887,7 @@ struct CensorModelsView: View {
                                 Button(L10n.text("Update Model"), systemImage: "arrow.triangle.2.circlepath") { models.download(listing) }.disabled(models.isBusy)
                             }
                             Button(L10n.text("Delete Model"), role: .destructive) { deleting = listing }
+                                .disabled(model.state.locked)
                                 .accessibilityIdentifier("censor.deleteModel")
                         }
                     }

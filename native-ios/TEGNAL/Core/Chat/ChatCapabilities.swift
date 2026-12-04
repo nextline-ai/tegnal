@@ -363,8 +363,11 @@ struct ChatCensorPreset: Codable, Equatable, Sendable {
     }
 
     /// One line saying how the censor is set now, sent with every request to a bot with a censor tool and returned by this tool.
-    static func state(_ settings: CensorSettings, missingModels: Bool) -> String {
+    /// The hold is named just after the preset, so it stays if the line is cut at 300 characters.
+    static func state(_ settings: CensorSettings, missingModels: Bool, locked: Bool = false, broken: Bool = false) -> String {
         var text = "Image censor \(settings.enabled ? "on" : "off"), preset \(settings.selection)\(settings.isEdited(settings.selection) ? " (changed)" : "")"
+        if locked { text += ", locked" }
+        else if broken { text += ", the person unlocked it" }
         if let tags = CensorPreset.named(settings.selection)?.tags, !tags.isEmpty {
             text += ", part tags " + tags.joined(separator: ", ")
         }
@@ -404,11 +407,32 @@ struct ChatCensorRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// Applies either censor tool to this device's settings (`CensorState`).
+/// `censor_lock`: the character holds the censor, or gives it back. `same` leaves the hold as it is. The person cannot
+/// change a held censor; the character's other censor tools still can.
+struct ChatCensorLock: Codable, Equatable, Sendable {
+    var lock: String
+    static let values = ["on", "off", "same"]
+
+    init?(_ input: ChatJSON) {
+        guard let value = input.decoded(ChatCensorLock.self), Self.values.contains(value.lock) else { return nil }
+        self = value
+    }
+}
+
+/// Applies a censor tool to this device's settings (`CensorState`).
 @MainActor
 enum ChatCensorTool {
     /// The tool's result for the model and the record for its card; nil when the input does not read (the server checks it).
     static func apply(_ tool: String, _ input: ChatJSON, state: CensorState = .shared, models: CensorModelStore = .shared) -> (result: String, record: ChatCensorRecord)? {
+        if tool == ChatCapability.censorLock.rawValue {
+            guard let change = ChatCensorLock(input) else { return nil }
+            switch change.lock {
+            case "on": state.hold()
+            case "off": state.release()
+            default: break
+            }
+            return (stateLine(state), ChatCensorRecord(before: nil, needsModels: false))
+        }
         let before = state.settings
         let canEnable = !models.installed.isEmpty
         let after: CensorSettings, asksOn: Bool, preset: Bool
@@ -419,20 +443,27 @@ enum ChatCensorTool {
             guard let change = ChatCensor(input) else { return nil }
             after = change.applied(to: before, canEnable: canEnable); asksOn = change.censor == "on"; preset = false
         }
-        state.settings = after
+        state.replace(after)
         let needsModels = asksOn && !canEnable
-        let result = preset ? ChatCensorPreset.state(after, missingModels: needsModels) : ChatCensor.describe(after, missingModels: needsModels)
+        let result = preset ? stateLine(state, missingModels: needsModels) : ChatCensor.describe(after, missingModels: needsModels)
         return (result, ChatCensorRecord(before: before, needsModels: needsModels))
     }
 
     /// The line sent with requests (§13.3).
     static func state(_ state: CensorState = .shared, models: CensorModelStore = .shared) -> String {
-        ChatCensorPreset.state(state.settings, missingModels: false)
+        stateLine(state)
     }
 
-    /// The card's Undo: the settings before, and a result that tells the model so.
+    /// The card's Undo: the settings before, and a result that tells the model so. A held censor stays as it is.
     static func undo(_ record: ChatCensorRecord, state: CensorState = .shared) -> String {
-        if let before = record.before { state.settings = before }
-        return "The person undid this change. " + ChatCensorPreset.state(state.settings, missingModels: false)
+        if state.locked {
+            return "The censor is locked, so this was not undone. " + stateLine(state)
+        }
+        if let before = record.before { state.replace(before) }
+        return "The person undid this change. " + stateLine(state)
+    }
+
+    private static func stateLine(_ state: CensorState, missingModels: Bool = false) -> String {
+        ChatCensorPreset.state(state.settings, missingModels: missingModels, locked: state.locked, broken: state.broken)
     }
 }
