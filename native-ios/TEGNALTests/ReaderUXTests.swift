@@ -2452,15 +2452,34 @@ extension ReaderUXTests {
         XCTAssertEqual(second.colors(style: ReaderTranslationStyle()).text, UIColor.white)
     }
 
-    @MainActor func testTranslationTextIsPureBlackOrWhiteWhateverTheOriginalInk() {
-        let box = CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
-        // A grey median from soft lettering edges, and red lettering, both give pure black on white paper.
-        for ink: UInt32 in [0x6E6E6E, 0xD02020] {
-            let placement = ReaderTranslationPlacement(bounds: box, background: 0xFFFFFF, ink: ink)
-            XCTAssertEqual(placement.colors(style: ReaderTranslationStyle()).text, UIColor.black)
+    func testInkColorTakesThePaperBackOutOfSoftStrokes() throws {
+        func blend(_ ink: (Int, Int, Int), _ paper: (Int, Int, Int), _ share: Double) -> (Int, Int, Int) {
+            func c(_ a: Int, _ b: Int) -> Int { Int((Double(a) * share + Double(b) * (1 - share)).rounded()) }
+            return (c(ink.0, paper.0), c(ink.1, paper.1), c(ink.2, paper.2))
         }
-        let dark = ReaderTranslationPlacement(bounds: box, background: 0x101010, ink: 0x9A9A9A)
-        XCTAssertEqual(dark.colors(style: ReaderTranslationStyle()).text, UIColor.white)
+        // Strokes at most half ink: the cores are grey or pink, the lettering black or red.
+        let white = (255, 255, 255)
+        let soft = stride(from: 0.1, through: 0.5, by: 0.05).map { blend((0, 0, 0), white, $0) }
+        let black = try XCTUnwrap(ComicTextTypesetting.inkColor(soft, paper: white))
+        XCTAssertLessThanOrEqual(max(black.0, black.1, black.2), 8, "\(black)")
+        let pink = stride(from: 0.1, through: 0.55, by: 0.05).map { blend((210, 20, 30), white, $0) }
+        let red = try XCTUnwrap(ComicTextTypesetting.inkColor(pink, paper: white))
+        XCTAssertGreaterThan(red.0, 180); XCTAssertLessThan(red.1, 40); XCTAssertLessThan(red.2, 50)
+        // White lettering on a dark balloon comes back white; ink like the paper stays as it is.
+        let dark = (20, 20, 24)
+        let light = try XCTUnwrap(ComicTextTypesetting.inkColor([blend(white, dark, 0.6), blend(white, dark, 0.7)], paper: dark))
+        XCTAssertGreaterThanOrEqual(min(light.0, light.1, light.2), 245, "\(light)")
+        XCTAssertEqual(ComicTextTypesetting.inkColor([(250, 250, 250)], paper: white).map { [$0.0, $0.1, $0.2] }, [250, 250, 250])
+        XCTAssertNil(ComicTextTypesetting.inkColor([], paper: white))
+    }
+
+    @MainActor func testTranslationTextKeepsTheOriginalInkWhenItStandsOut() {
+        let box = CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
+        let red = ReaderTranslationPlacement(bounds: box, background: 0xFFFFFF, ink: 0xD21E1E)
+        XCTAssertEqual(red.colors(style: ReaderTranslationStyle()).text,
+                       UIColor(red: 210 / 255, green: 30 / 255, blue: 30 / 255, alpha: 1))
+        let faint = ReaderTranslationPlacement(bounds: box, background: 0xFFFFFF, ink: 0xF0E8A0)
+        XCTAssertEqual(faint.colors(style: ReaderTranslationStyle()).text, UIColor.black)
     }
 
     @MainActor func testImprovedOCRSamplesWhitePaperAcrossAnEstimatedPanelCut() throws {

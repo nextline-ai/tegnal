@@ -68,13 +68,15 @@ class TranslatedRegion {
   bool get typeset => patches.isNotEmpty;
 
   /// The text and backing colours for [style] (`ReaderTranslationPlacement.colors`): the page's
-  /// own paper, and always pure black or white text for the clearest contrast. The original ink is
-  /// not used: it is a median that takes in the lettering's soft edges, so it comes out grey.
+  /// own paper, and its ink when that stands out from the paper (red lettering, white on black),
+  /// otherwise black or white.
   ({Color fill, Color text}) colors(TranslationStyle style) {
     final paper = background;
     if (paper == null) return (fill: style.fill, text: style.text);
     double luminance(Color color) => color.r * 0.213 + color.g * 0.715 + color.b * 0.072;
     final fill = paper.withValues(alpha: style.opacity);
+    final ink = this.ink;
+    if (ink != null && (luminance(ink) - luminance(paper)).abs() >= 0.4) return (fill: fill, text: ink);
     return (fill: fill, text: luminance(paper) >= 0.53 ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
   }
 
