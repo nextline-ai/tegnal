@@ -1512,9 +1512,64 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertEqual(count, 12)
         let query = URLComponents(url: asked[0].url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
         XCTAssertEqual(Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") }), ["work": "3757937", "target": "ko", "source": "japanese"])
-        try await service.report(id: String(repeating: "b", count: 64), kind: .inaccurate)
+        let answer = try await service.report(id: String(repeating: "b", count: 64), kind: .inaccurate)
+        XCTAssertNil(answer.translations)
         XCTAssertEqual(asked[1].url?.path, "/v1/translate/report")
         XCTAssertEqual(body(asked[1])["kind"] as? String, "inaccurate")
+    }
+
+    /// The server translates a reported page again at once: the page is read once more (its new shared translation
+    /// answers it) and can be reported again; without a new translation it is reported once.
+    func testAReportThatTranslatesThePageAgainLetsItBeReadAndReportedAgain() async throws {
+        let transport = StubChatTransport()
+        let id = String(repeating: "c", count: 64)
+        var reports = 0
+        transport.respond = { request in
+            if request.url?.path == "/v1/translate/report" {
+                reports += 1
+                return reports == 1 ? (200, #"{"reported":true,"retried":true,"translations":["다시"],"pages":{"weekly":200,"weeklyLeft":150,"resetsAt":null,"unlimitedUntil":null}}"#)
+                    : (200, #"{"reported":true,"retried":false,"error":"pages","pages":{"weekly":200,"weeklyLeft":0,"resetsAt":null,"unlimitedUntil":null}}"#)
+            }
+            return (200, #"{"translations":["처음"],"id":"\#(id)"}"#)
+        }
+        let service = translator(transport)
+        let answer = try await service.report(id: id, kind: .misread)
+        XCTAssertEqual(answer.translations, ["다시"])
+        XCTAssertEqual(service.pages?.weeklyLeft, 150)
+        let used = try await service.report(id: id, kind: .misread)
+        XCTAssertNil(used.translations)
+        XCTAssertTrue(used.pagesUsedUp)
+    }
+
+    /// With the reader's own key, a refusal or a page of dialogue left empty is asked again (up to three more times).
+    func testAnOwnKeyAsksAgainWhenTheModelRefuses() async throws {
+        let transport = StubChatTransport()
+        var sent = 0
+        transport.respond = { request in
+            guard request.url?.host == "anthropic.test" else { return (200, #"{"request":{"model":"claude-haiku-5-5"}}"#) }
+            sent += 1
+            switch sent {
+            case 1: return (200, #"{"stop_reason":"refusal","content":[]}"#)
+            case 2: return (200, #"{"stop_reason":"end_turn","content":[{"type":"text","text":"{\"translations\":[\"\"]}"}]}"#)
+            default: return (200, #"{"stop_reason":"end_turn","content":[{"type":"text","text":"{\"translations\":[\"좋아해요, 선배\"]}"}]}"#)
+            }
+        }
+        let list = try await translator(transport, own: ("sk-ant-test", nil)).translate(CloudTranslationRequest(lines: ["ずっと好きでした先輩"], target: "ko"))
+        XCTAssertEqual(list, ["좋아해요, 선배"])
+        XCTAssertEqual(sent, 3)
+
+        sent = 0
+        transport.respond = { request in
+            guard request.url?.host == "anthropic.test" else { return (200, #"{"request":{"model":"claude-haiku-5-5"}}"#) }
+            sent += 1
+            return (200, #"{"stop_reason":"refusal","content":[]}"#)
+        }
+        do {
+            _ = try await translator(transport, own: ("sk-ant-test", nil)).translate(CloudTranslationRequest(lines: ["ずっと好きでした先輩"], target: "ko"))
+            XCTFail("still refused")
+        } catch let error as CloudTranslationError { XCTAssertEqual(error, .refused) }
+        XCTAssertEqual(sent, 4)
+        XCTAssertFalse(CloudTranslator.silentRefusal(["ドキドキ"], [""]), "sound effects alone")
     }
 
     /// A work listed in the translation language is read in that edition (translation is not offered).

@@ -401,14 +401,32 @@ struct ReaderTranslationJob {
         inFlight = nil
     }
 
-    /// Reports the page's shared translation once; true when the server took it.
-    func report(_ hash: String, kind: CloudTranslationReport) async -> Bool {
-        guard let id = reportIDs[hash], let cloud, !reported.contains(hash) else { return false }
+    /// What became of a report.
+    enum ReportOutcome: Equatable {
+        /// Taken; the page stays as it is (the reader can't report it again in this reader).
+        case sent
+        /// The server translated the page again: it is read once more and shows the new translation, and can be reported
+        /// again.
+        case translatedAgain
+        /// Taken, but this week's pages are used up, so it wasn't translated again.
+        case pagesUsedUp
+        case failed
+    }
+
+    /// Reports the page's shared translation. When the server translates it again, the page is read once more (the new
+    /// shared translation answers it) while its old balloons stay until then.
+    func report(_ hash: String, kind: CloudTranslationReport) async -> ReportOutcome {
+        guard let id = reportIDs[hash], let cloud, !reported.contains(hash) else { return .failed }
         do {
-            try await cloud.report(id: id, kind: kind)
-            reported.insert(hash)
-            return true
-        } catch { return false }
+            let answer = try await cloud.report(id: id, kind: kind)
+            guard answer.translations != nil else {
+                reported.insert(hash)
+                return answer.pagesUsedUp ? .pagesUsedUp : .sent
+            }
+            completed.remove(hash)
+            cache.remove(cacheKey(hash))
+            return .translatedAgain
+        } catch { return .failed }
     }
 
     private func clearResults() {

@@ -181,6 +181,10 @@ class CloudTranslationStatus {
   final CloudTranslationPages? pages;
 }
 
+/// What the server did with a report: the page's new shared translation when it translated it again, and whether this
+/// week's pages were used up so it couldn't.
+typedef CloudTranslationReportAnswer = ({List<String>? translations, bool pagesUsedUp});
+
 /// The app's AI translation service: registers the device with the chat server when needed, keeps the week's pages, and
 /// translates pages through the server or with the reader's own key.
 class CloudTranslator extends ChangeNotifier {
@@ -292,7 +296,7 @@ class CloudTranslator extends ChangeNotifier {
       return (lines: list.cast<String>(), id: map['id'] is String ? map['id'] as String : null);
     }
     if (map['request'] case final Map request when ownKey != null) {
-      return (lines: await _send(request, ownKey, key.workspace, page.target), id: null);
+      return (lines: await _sendOwn(request, ownKey, page), id: null);
     }
     throw const CloudTranslationError(CloudTranslationFailure.server);
   }
@@ -316,10 +320,22 @@ class CloudTranslator extends ChangeNotifier {
     }
   }
 
-  /// Reports a shared page (`id` from its translate answer).
-  Future<void> report(String id, CloudTranslationReport kind) async {
-    final (status, _) = await _call('POST', 'v1/translate/report', body: {'id': id, 'kind': kind.name});
+  /// Reports a shared page (`id` from its translate answer). The server may translate it again at once (a few times a
+  /// page with the usual model, on the reader's pages, then once with a better one): its new translation, else null.
+  Future<CloudTranslationReportAnswer> report(String id, CloudTranslationReport kind) async {
+    final (status, body) = await _call('POST', 'v1/translate/report', body: {'id': id, 'kind': kind.name});
     if (status != 200) throw const CloudTranslationError(CloudTranslationFailure.server);
+    final map = body is Map ? body : const {};
+    final pages = CloudTranslationPages.parse(map['pages']);
+    if (pages != null) {
+      this.status = CloudTranslationStatus(enabled: true, tier: this.status?.tier ?? '', pages: pages);
+      notifyListeners();
+    }
+    final list = map['translations'];
+    return (
+      translations: list is List && list.every((item) => item is String) ? list.cast<String>() : null,
+      pagesUsedUp: map['error'] == 'pages',
+    );
   }
 
   static CloudTranslationError error(String? code, CloudTranslationPages? pages) => switch (code) {
@@ -331,6 +347,29 @@ class CloudTranslator extends ChangeNotifier {
     'miss' => const CloudTranslationError(CloudTranslationFailure.miss),
     _ => const CloudTranslationError(CloudTranslationFailure.server),
   };
+
+  /// More tries with the reader's own key when the model refuses a page, as the server does.
+  static const ownKeyRetries = 3;
+
+  /// Asks again (up to [ownKeyRetries] more times) when the model refuses the page or leaves every line of a page with
+  /// dialogue empty.
+  Future<List<String>> _sendOwn(Map request, String apiKey, CloudTranslationRequest page) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final lines = await _send(request, apiKey, key.workspace, page.target);
+        if (!silentRefusal(page.lines, lines) || attempt >= ownKeyRetries) return lines;
+      } on CloudTranslationError catch (error) {
+        if (error.kind != CloudTranslationFailure.refused || attempt >= ownKeyRetries) rethrow;
+      }
+    }
+  }
+
+  /// Every line empty although the page has dialogue (a line of 6 letters or more): a refusal without saying so.
+  static bool silentRefusal(List<String> lines, List<String> translations) {
+    if (translations.any((t) => t.trim().isNotEmpty)) return false;
+    final letter = RegExp(r'\p{L}', unicode: true);
+    return lines.any((line) => letter.allMatches(line).length >= 6);
+  }
 
   /// Sends the server's request with the reader's own key and reads the translations from the answer.
   Future<List<String>> _send(Map request, String apiKey, String? workspace, String target) async {

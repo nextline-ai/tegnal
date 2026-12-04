@@ -1002,9 +1002,15 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       return ReaderTranslationReportButton(
         reported: _translation.isReported(hash),
         report: (kind) async {
-          final sent = await _translation.report(hash, kind);
+          final outcome = await _translation.report(hash, kind);
           if (!mounted) return;
-          _showToast(sent ? L10n.text('Thanks. Pages many readers report are translated again.') : L10n.text('The report couldn’t be sent. Try again later.'));
+          _showToast(switch (outcome) {
+            ReaderTranslationReportOutcome.translatedAgain => L10n.text('Translated again. Report it again if it’s still wrong.'),
+            ReaderTranslationReportOutcome.sent => L10n.text('Thanks. Pages many readers report are translated again.'),
+            ReaderTranslationReportOutcome.pagesUsedUp => L10n.text("Thanks. This week's AI translation pages are used up, so the page wasn't translated again."),
+            ReaderTranslationReportOutcome.failed => L10n.text('The report couldn’t be sent. Try again later.'),
+          });
+          if (outcome == ReaderTranslationReportOutcome.translatedAgain) _followTranslation();
         },
       );
     }

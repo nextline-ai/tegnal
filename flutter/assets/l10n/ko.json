@@ -3400,6 +3400,8 @@
  "Open the %@ Edition": "%@판 열기",
  "translation.edition.message": "이 작품은 번역할 언어로 나온 판이 이미 있어서 여기서는 번역하지 않습니다. 그 판으로 읽어 주세요.",
  "Thanks. Pages many readers report are translated again.": "알려 주셔서 고맙습니다. 여러 독자가 알린 페이지는 다시 번역합니다.",
+ "Translated again. Report it again if it’s still wrong.": "다시 번역했습니다. 그래도 틀리면 한 번 더 알려 주세요.",
+ "Thanks. This week's AI translation pages are used up, so the page wasn't translated again.": "알려 주셔서 고맙습니다. 이번 주 AI 번역 페이지를 다 써서 다시 번역하지 못했습니다.",
  "The report couldn’t be sent. Try again later.": "신고를 보내지 못했습니다. 나중에 다시 시도해 주세요.",
  "This work isn’t sent to AI translation, so the standard translation is used.": "이 작품은 AI 번역을 쓸 수 없어 기본 번역으로 번역합니다.",
  "language.recommended": "추천"
