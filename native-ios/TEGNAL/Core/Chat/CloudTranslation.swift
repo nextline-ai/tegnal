@@ -46,6 +46,8 @@ enum CloudTranslationError: LocalizedError, Equatable {
     case server
     /// The reader's own API key was refused (wrong key, no credit, workspace needed…).
     case ownKey(String)
+    /// Only a shared translation was asked for (translation turned on by itself) and this page has none.
+    case miss
 
     var errorDescription: String? {
         switch self {
@@ -59,6 +61,7 @@ enum CloudTranslationError: LocalizedError, Equatable {
         case .offline: return L10n.text("AI translation needs an internet connection.")
         case .server: return L10n.text("AI translation couldn’t translate this page. Tap Retry Translation to try again.")
         case .ownKey(let detail): return L10n.text("Your API key couldn’t be used: %@", detail)
+        case .miss: return L10n.text("No one has translated this page yet.")
         }
     }
 
@@ -66,7 +69,7 @@ enum CloudTranslationError: LocalizedError, Equatable {
     var allowsDeviceFallback: Bool {
         switch self {
         case .pagesUsedUp, .budget, .refused, .blocked, .off, .offline: true
-        case .server, .ownKey: false
+        case .server, .ownKey, .miss: false
         }
     }
 
@@ -74,7 +77,7 @@ enum CloudTranslationError: LocalizedError, Equatable {
     var lasts: Bool {
         switch self {
         case .pagesUsedUp, .budget, .blocked, .off: true
-        case .refused, .offline, .server, .ownKey: false
+        case .refused, .offline, .server, .ownKey, .miss: false
         }
     }
 }
@@ -128,10 +131,12 @@ struct CloudTranslationRequest: Sendable, Equatable {
     var context: [(source: String, translation: String)] = []
     /// The reader has sound effects translated too ("keep sound effects" off); otherwise the model leaves them as drawn.
     var effects = false
+    /// Only a shared translation (translation turned on by itself): a page no one translated is left as it is.
+    var cacheOnly = false
 
     static func == (a: Self, b: Self) -> Bool {
         a.lines == b.lines && a.target == b.target && a.source == b.source && a.work == b.work && a.page == b.page && a.tags == b.tags
-            && a.effects == b.effects
+            && a.effects == b.effects && a.cacheOnly == b.cacheOnly
             && a.context.map(\.source) == b.context.map(\.source) && a.context.map(\.translation) == b.context.map(\.translation)
     }
 }
@@ -146,7 +151,7 @@ struct CloudTranslationClient: Sendable {
 
     /// What `POST /v1/translate` answered: translations (from the cache or the model), or the request to send with an
     /// own key.
-    enum Answer: Sendable { case translated([String], cached: Bool, pages: CloudTranslationPages?); case send(Data, pages: CloudTranslationPages?) }
+    enum Answer: Sendable { case translated([String], cached: Bool, id: String?, pages: CloudTranslationPages?); case send(Data, pages: CloudTranslationPages?) }
 
     struct Unauthorized: Error {}
 
@@ -168,6 +173,7 @@ struct CloudTranslationClient: Sendable {
                                    "context": page.context.filter { !$0.translation.isEmpty && $0.translation != $0.source }.suffix(40)
                                        .map { ["source": String($0.source.prefix(600)), "translation": String($0.translation.prefix(1200))] }]
         if page.effects { body["effects"] = true }
+        if page.cacheOnly { body["cacheOnly"] = true }
         if let source = page.source, source.range(of: #"^[A-Za-z][A-Za-z -]{1,40}$"#, options: .regularExpression) != nil { body["source"] = source }
         if let work = page.work, work > 0 { body["work"] = work }
         if let index = page.page, index >= 0 { body["page"] = index }
@@ -183,7 +189,9 @@ struct CloudTranslationClient: Sendable {
         let pages = (object["pages"]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode(CloudTranslationPages.self, from: $0) }
         switch response.statusCode {
         case 200:
-            if let list = object["translations"] as? [String] { return .translated(list, cached: object["cached"] as? Bool ?? false, pages: pages) }
+            if let list = object["translations"] as? [String] {
+                return .translated(list, cached: object["cached"] as? Bool ?? false, id: object["id"] as? String, pages: pages)
+            }
             if let send = object["request"], let data = try? JSONSerialization.data(withJSONObject: send) { return .send(data, pages: pages) }
             throw CloudTranslationError.server
         case 401: throw Unauthorized()
@@ -198,8 +206,39 @@ struct CloudTranslationClient: Sendable {
         case "refused": .refused
         case "blocked": .blocked
         case "off", "closed": .off
+        case "miss": .miss
         default: .server
         }
+    }
+
+    /// How many pages of a comics work have a shared translation for this target (0 when anything goes wrong).
+    func sharedPages(work: Int64, target: String, source: String?, effects: Bool, token: String) async throws -> Int {
+        var components = URLComponents(url: base.appending(path: "v1/translation/work"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "work", value: String(work)), URLQueryItem(name: "target", value: target)]
+            + (source.flatMap { $0.range(of: #"^[A-Za-z][A-Za-z -]{1,40}$"#, options: .regularExpression) != nil ? $0 : nil }.map { [URLQueryItem(name: "source", value: $0)] } ?? [])
+            + (effects ? [URLQueryItem(name: "effects", value: "1")] : [])
+        var request = URLRequest(url: components.url!)
+        request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        let (data, response) = try await data(request)
+        if response.statusCode == 401 { throw Unauthorized() }
+        guard response.statusCode == 200, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return 0 }
+        return object["cached"] as? Int ?? 0
+    }
+
+    /// Reports a shared page (`id` from its translate answer).
+    func report(id: String, kind: CloudTranslationReport, token: String) async throws {
+        var request = URLRequest(url: base.appending(path: "v1/translate/report"))
+        request.httpMethod = "POST"
+        request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 60
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "kind": kind.rawValue])
+        let (_, response) = try await data(request)
+        if response.statusCode == 401 { throw Unauthorized() }
+        guard response.statusCode == 200 else { throw CloudTranslationError.server }
     }
 
     /// Sends the server's request with the reader's own key and reads the translations from the answer.
@@ -300,16 +339,45 @@ struct CloudTranslationClient: Sendable {
         if let fresh = try? await authorized({ try await client.status(token: $0) }) { status = fresh }
     }
 
-    func translate(_ page: CloudTranslationRequest) async throws -> [String] {
+    func translate(_ page: CloudTranslationRequest) async throws -> [String] { try await translated(page).lines }
+
+    /// A page's translations and, when they are a shared translation, its id (a reader reports the page by it). A page
+    /// translated with the reader's own key has none.
+    func translated(_ page: CloudTranslationRequest) async throws -> (lines: [String], id: String?) {
         let own = ownKey()
         let answer = try await authorized { try await client.translate(page, own: own != nil, token: $0) }
         switch answer {
-        case .translated(let list, _, let pages):
+        case .translated(let list, _, let id, let pages):
             if let pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages) }
-            return list
+            return (list, id)
         case .send(let body, _):
             guard let own else { throw CloudTranslationError.server }
-            return try await client.send(body, key: own.key, workspace: own.workspace, target: page.target)
+            return (try await client.send(body, key: own.key, workspace: own.workspace, target: page.target), nil)
+        }
+    }
+
+    /// How many pages of a work others already translated for this reader (translation turns on by itself when some are).
+    func sharedPages(work: Int64, target: String, source: String?, effects: Bool) async -> Int {
+        (try? await authorized { try await client.sharedPages(work: work, target: target, source: source, effects: effects, token: $0) }) ?? 0
+    }
+
+    func report(id: String, kind: CloudTranslationReport) async throws {
+        try await authorized { try await client.report(id: id, kind: kind, token: $0) }
+    }
+}
+
+/// What a reader reports about a translated page (the small button at the top). Enough "inaccurate" reports from
+/// different devices have the server translate the page again with a better model.
+enum CloudTranslationReport: String, CaseIterable, Identifiable, Sendable {
+    case inaccurate, misread, other
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .inaccurate: L10n.text("The Translation Is Wrong")
+        case .misread: L10n.text("The Original Was Misread")
+        case .other: L10n.text("Something Else")
         }
     }
 }
+
+
