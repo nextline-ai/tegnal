@@ -1433,6 +1433,28 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertEqual((requests.last?["context"] as? [[String: String]])?.first?["source"], "Hello there")
     }
 
+    /// A work kept from Claude falls back to Apple Intelligence; when that leaves every line empty (as it does with
+    /// explicit pages), Apple's standard translation fills the page. Without a language pack the server's reason shows.
+    func testABlockedWorkFallsBackToStandardTranslationWhenAppleIntelligenceLeavesItEmpty() async throws {
+        let transport = StubChatTransport()
+        transport.respond = { _ in (403, #"{"error":"blocked"}"#) }
+        let empty: @MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? = { sources, _, _ in
+            ReaderImprovedTranslation(entries: sources.indices.map { (id: $0 + 1, text: "") }, terms: [])
+        }
+        let session = ReaderTranslationSession(model: empty, cloud: translator(transport))
+        defer { ReaderTranslationSession.standardTranslationForTests = nil }
+        ReaderTranslationSession.standardTranslationForTests = { $0.map { _ in "선생님, 정말 좋아요" } }
+        let lines = try await session.translateForTests(["先生、本当にすごいです"], target: "ko", index: 0)
+        XCTAssertEqual(lines, ["선생님, 정말 좋아요"])
+        ReaderTranslationSession.standardTranslationForTests = { _ in nil }
+        do {
+            _ = try await session.translateForTests(["先生、本当にすごいです"], target: "ko", index: 1)
+            XCTFail("nothing could translate the page")
+        } catch let error as CloudTranslationError {
+            XCTAssertEqual(error, .blocked)
+        }
+    }
+
     /// Claude's answer can fail the reader's checks (Japanese left in a Korean line): the reader is told AI translation
     /// couldn't translate the page, not Apple Intelligence, which never ran.
     func testAnUnusableServerAnswerIsNotBlamedOnAppleIntelligence() async throws {
