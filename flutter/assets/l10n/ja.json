@@ -3396,11 +3396,10 @@
  "Something Else": "その他の問題",
  "Report": "報告",
  "Reported": "報告済み",
- "Translate This Work": "この作品を翻訳",
  "This Work Has a %@ Edition": "この作品には%@版があります",
  "Open the %@ Edition": "%@版を開く",
  "translation.edition.message": "この作品は翻訳先の言語の版がすでにあるため、ここでは翻訳しません。その版で読んでください。",
- "Showing translations other readers already made (%@ pages).": "ほかの読者がすでに翻訳した訳を表示しています（%@ページ）。",
  "Thanks. Pages many readers report are translated again.": "ありがとうございます。多くの読者が報告したページは翻訳し直します。",
- "The report couldn’t be sent. Try again later.": "報告を送れませんでした。あとでもう一度お試しください。"
+ "The report couldn’t be sent. Try again later.": "報告を送れませんでした。あとでもう一度お試しください。",
+ "This work isn’t sent to AI translation, so the standard translation is used.": "この作品はAI翻訳を使えないため、標準の翻訳で翻訳します。"
 }

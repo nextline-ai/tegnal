@@ -142,6 +142,16 @@ struct ReaderTranslationBatch {
     }
 }
 
+/// The standard translation has no language pack for the work's language on this device.
+struct ReaderStandardTranslationError: LocalizedError {
+    let source: String?
+    var errorDescription: String? {
+        let name = source.flatMap { Locale.current.localizedString(forLanguageCode: $0) }
+        return name.map { L10n.text("To translate this work, download %@ in Settings > Apps > Translate.", $0) }
+            ?? L10n.text("To translate this work, download its language in Settings > Apps > Translate.")
+    }
+}
+
 enum ReaderModelTranslationError: LocalizedError, Equatable {
     case unavailable, unsupportedLanguage, blocked, contextLimit, busy, timedOut, invalidResult
 
@@ -307,15 +317,13 @@ struct ReaderTranslationJob {
     private var tags: [String] = []
     /// Each translated page's lines and translations, so the next page keeps names and tone.
     private var history: [Int: [(source: String, translation: String)]] = [:]
-    /// Whether the reader was told why the on-device model stands in for the server (once per work).
-    private var toldCloudFallback = false
     /// Pages read ahead of the screen with Claude translation (the on-device model reads one spread ahead).
     static let cloudPagesAhead = 3
-    /// Turned on by itself because others already translated this work: only shared translations are shown (free), and a
-    /// page no one translated stays as it is until the reader asks for the rest (`translateRest`).
-    private(set) var sharedOnly = false
-    /// Pages (by index) that had no shared translation while `sharedOnly`.
-    private var missed: Set<Int> = []
+    /// The server keeps this work from Claude (a blocked tag): later pages skip it and Apple Intelligence, which declines
+    /// such pages, and go straight to the standard translation.
+    private var blockedWork = false
+    /// Fallback steps the reader was already told about in this work (a toast each, once).
+    private var toldSteps: Set<String> = []
     /// Each page's shared translation id (by index while translating, then by image key): the reader reports a page by it.
     private var idsByIndex: [Int: String] = [:]
     private(set) var reportIDs: [String: String] = [:]
@@ -366,13 +374,10 @@ struct ReaderTranslationJob {
     /// Whether a page already has a translation on it: it is not translated again, only reported.
     func hasTranslation(_ hash: String) -> Bool { isOn && !(pages[hash]?.isEmpty ?? true) }
 
-    /// `booru` reads into the image viewer's language rather than the comics reader's. `sharedOnly`: turned on by itself
-    /// for a work others translated (only their translations are shown).
-    func toggle(booru: Bool = false, sharedOnly: Bool = false) {
+    /// `booru` reads into the image viewer's language rather than the comics reader's.
+    func toggle(booru: Bool = false) {
         if isOn { stop() } else {
             isOn = true; message = nil
-            if self.sharedOnly != sharedOnly { clearMissed() }
-            self.sharedOnly = sharedOnly
             let nextTarget = ReaderTranslationLanguage.resolved(ReaderTranslationLanguage.preference(booru: booru))
             let nextEffects = ReaderTranslationStyle.keepsEffects(booru: booru)
             if target != nextTarget || keepsEffects != nextEffects { clearResults() }
@@ -396,20 +401,6 @@ struct ReaderTranslationJob {
         inFlight = nil
     }
 
-    /// The reader asked for the rest of a work that showed only shared translations: pages no one translated are read
-    /// again and go to the model (counted as usual).
-    func translateRest() {
-        guard sharedOnly else { return }
-        sharedOnly = false
-        clearMissed()
-    }
-
-    private func clearMissed() {
-        for job in missedKeys { completed.remove(job); pages.removeValue(forKey: job) }
-        missedKeys.removeAll(); missed.removeAll()
-    }
-    private var missedKeys: Set<String> = []
-
     /// Reports the page's shared translation once; true when the server took it.
     func report(_ hash: String, kind: CloudTranslationReport) async -> Bool {
         guard let id = reportIDs[hash], let cloud, !reported.contains(hash) else { return false }
@@ -421,8 +412,8 @@ struct ReaderTranslationJob {
     }
 
     private func clearResults() {
-        missed.removeAll(); missedKeys.removeAll(); idsByIndex.removeAll(); reportIDs.removeAll(); reported.removeAll()
-        pages.removeAll(); completed.removeAll(); names.removeAll(); history.removeAll(); toldCloudFallback = false
+        idsByIndex.removeAll(); reportIDs.removeAll(); reported.removeAll(); blockedWork = false; toldSteps.removeAll()
+        pages.removeAll(); completed.removeAll(); names.removeAll(); history.removeAll()
         failures.removeAll()
     }
 
@@ -527,11 +518,7 @@ struct ReaderTranslationJob {
                 if isOn, self.activation == activation {
                     completed.insert(job.key)
                     if let id = idsByIndex[job.index] { reportIDs[job.key] = id }
-                    let wasMissed = missed.contains(job.index)
-                    if wasMissed { missedKeys.insert(job.key) }
-                    if wasMissed {
-                        pages[job.key] = []
-                    } else if let crop = job.crop {
+                    if let crop = job.crop {
                         pages[job.key] = ReaderTranslationCrop.replacing(pages[job.key] ?? [], with: balloons, in: crop)
                     } else {
                         pages[job.key] = balloons
@@ -546,6 +533,7 @@ struct ReaderTranslationJob {
                 if isOn, self.activation == activation {
                     let failure = (error as? ReaderModelTranslationError)?.localizedDescription
                         ?? (error as? CloudTranslationError)?.localizedDescription
+                        ?? (error as? ReaderStandardTranslationError)?.localizedDescription
                         ?? (error as? ComicTextError)?.localizedDescription ?? ContentError.message(error)
                     completed.insert(job.key)
                     failures[job.key] = failure
@@ -641,6 +629,9 @@ struct ReaderTranslationJob {
         } catch let error as CloudTranslationError {
             try Task.checkCancellation()
             throw error
+        } catch let error as ReaderStandardTranslationError {
+            try Task.checkCancellation()
+            throw error
         } catch {
             try Task.checkCancellation()
             throw ReaderModelTranslationError(error)
@@ -656,14 +647,7 @@ struct ReaderTranslationJob {
         let page: ReaderImprovedTranslation?
         let onDevice: Bool
         if let cloud {
-            do {
-                (page, onDevice) = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
-            } catch CloudTranslationError.miss {
-                // Only shared translations are shown and this page has none: it stays as drawn, nothing is counted.
-                missed.insert(index)
-                return (sources.map { _ in "" }, false)
-            }
-            missed.remove(index)
+            (page, onDevice) = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
         } else {
             page = try await model(sources, target, glossary)
             onDevice = true
@@ -692,34 +676,48 @@ struct ReaderTranslationJob {
     /// it keeps away from the model, a refusal, no connection) the on-device model translates it where there is one.
     private func cloudPage(_ sources: [String], target: String, index: Int, cloud: CloudTranslator,
                            glossary: [ReaderTranslationTerm]) async throws -> (ReaderImprovedTranslation?, onDevice: Bool) {
+        // A work the server keeps from Claude is not sent again.
+        if blockedWork { return (try await standardPage(sources, target: target), false) }
         let context = continues ? [index - 2, index - 1].flatMap { history[$0] ?? [] } : []
         let request = CloudTranslationRequest(lines: sources, target: target, source: source, work: continues ? workID : nil,
-                                              page: continues ? index : nil, tags: tags, context: context, effects: !keepsEffects,
-                                              cacheOnly: sharedOnly)
+                                              page: continues ? index : nil, tags: tags, context: context, effects: !keepsEffects)
         do {
             let (list, id) = try await cloud.translated(request)
             if let id { idsByIndex[index] = id } else { idsByIndex.removeValue(forKey: index) }
             guard list.count == sources.count else { throw CloudTranslationError.server }
             return (ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: []), false)
         } catch let error as CloudTranslationError where error.allowsDeviceFallback {
-            // The device stands in: Apple Intelligence first, then Apple's standard translation when Apple Intelligence
-            // leaves every line empty or declines (it does with explicit pages, which a blocked work often has). With
-            // neither, the server's own reason is shown, not "no text found".
-            func usable(_ page: ReaderImprovedTranslation?) -> ReaderImprovedTranslation? {
-                guard let page, page.accepted(for: sources, target: target).values.contains(where: { !$0.isEmpty }) else { return nil }
-                return page
+            if error == .blocked {
+                // Kept from Claude for its tags, for certain: Apple Intelligence declines such pages, so the standard
+                // translation takes the work.
+                blockedWork = true
+                tell("blocked", L10n.text("This work isn’t sent to AI translation, so the standard translation is used."))
+                return (try await standardPage(sources, target: target), false)
             }
-            let device = usable(try? await model(sources, target, glossary))
-            var page = device
-            if page == nil { page = usable(await Self.standardTranslation(sources, from: source, to: target)) }
-            guard let page else { throw error }
-            // Says once why the translation now comes from the device, when the reason lasts beyond this page.
-            if error.lasts, !toldCloudFallback {
-                toldCloudFallback = true
-                message = message ?? error.localizedDescription
-            }
-            return (page, device != nil)
+            // The device stands in: Apple Intelligence, then the standard translation when it leaves every line empty or
+            // declines (explicit pages). Each step that fails says so once.
+            tell("cloud.\(error)", error.localizedDescription)
+            if let page = usable(try? await model(sources, target, glossary), for: sources, target: target) { return (page, true) }
+            tell("device", L10n.text("Apple Intelligence couldn’t translate this page, so the standard translation is used."))
+            return (try await standardPage(sources, target: target), false)
         }
+    }
+
+    /// A toast once per work for each step that could not translate.
+    private func tell(_ step: String, _ text: String) {
+        guard toldSteps.insert(step).inserted else { return }
+        message = text
+    }
+
+    private func usable(_ page: ReaderImprovedTranslation?, for sources: [String], target: String) -> ReaderImprovedTranslation? {
+        guard let page, page.accepted(for: sources, target: target).values.contains(where: { !$0.isEmpty }) else { return nil }
+        return page
+    }
+
+    /// The page through the standard translation, or an error saying which language to download for it.
+    private func standardPage(_ sources: [String], target: String) async throws -> ReaderImprovedTranslation {
+        if let page = usable(await Self.standardTranslation(sources, from: source, to: target), for: sources, target: target) { return page }
+        throw ReaderStandardTranslationError(source: ReaderSourceLanguage.code(for: source))
     }
 
     #if DEBUG
@@ -835,25 +833,6 @@ struct ReaderTranslationReportButton: View {
         }
         .disabled(reported)
         .accessibilityIdentifier("reader.translation.report")
-    }
-}
-
-/// While only shared translations show (turned on by itself), a page no one translated offers to translate the rest.
-struct ReaderTranslationRestButton: View {
-    let translate: () -> Void
-
-    var body: some View {
-        Button(action: translate) {
-            Label(L10n.text("Translate This Work"), systemImage: "character.bubble")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.black.opacity(0.75), in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("reader.translation.rest")
     }
 }
 
