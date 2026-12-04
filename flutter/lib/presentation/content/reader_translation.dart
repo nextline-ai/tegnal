@@ -81,18 +81,25 @@ class ReaderTranslationSession extends ChangeNotifier {
   /// Whether a page already has a translation on it: it is not translated again, only reported.
   bool hasTranslation(String hash) => _on && (_pages[hash]?.isNotEmpty ?? false);
 
-  /// Reports the page's shared translation once; true when the server took it.
-  Future<bool> report(String hash, CloudTranslationReport kind) async {
+  /// Reports the page's shared translation. When the server translates it again, the page is read once more (the new
+  /// shared translation answers it) while its old balloons stay until then, and it can be reported again.
+  Future<ReaderTranslationReportOutcome> report(String hash, CloudTranslationReport kind) async {
     final id = _reportIds[hash];
     final cloud = _cloud;
-    if (id == null || cloud == null || _reported.contains(hash)) return false;
+    if (id == null || cloud == null || _reported.contains(hash)) return ReaderTranslationReportOutcome.failed;
     try {
-      await cloud.report(id, kind);
-      _reported.add(hash);
+      final answer = await cloud.report(id, kind);
+      if (answer.translations == null) {
+        _reported.add(hash);
+        notifyListeners();
+        return answer.pagesUsedUp ? ReaderTranslationReportOutcome.pagesUsedUp : ReaderTranslationReportOutcome.sent;
+      }
+      _completed.remove(hash);
+      _cache.remove(_cacheKey(hash));
       notifyListeners();
-      return true;
+      return ReaderTranslationReportOutcome.translatedAgain;
     } on Object {
-      return false;
+      return ReaderTranslationReportOutcome.failed;
     }
   }
 
@@ -528,3 +535,7 @@ class ReaderTranslationModeBar extends StatelessWidget {
     ),
   );
 }
+
+/// What became of a report: taken (reported once), translated again at once (read again, reportable again), taken
+/// while this week's pages are used up, or not sent.
+enum ReaderTranslationReportOutcome { sent, translatedAgain, pagesUsedUp, failed }

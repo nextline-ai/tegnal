@@ -3824,6 +3824,8 @@
 "Open the %@ Edition" = "Open the %@ Edition";
 "translation.edition.message" = "This work is already published in your translation language, so it isn't translated here. Read that edition instead.";
 "Thanks. Pages many readers report are translated again." = "Thanks. Pages many readers report are translated again.";
+"Translated again. Report it again if it’s still wrong." = "Translated again. Report it again if it’s still wrong.";
+"Thanks. This week's AI translation pages are used up, so the page wasn't translated again." = "Thanks. This week's AI translation pages are used up, so the page wasn't translated again.";
 "The report couldn’t be sent. Try again later." = "The report couldn’t be sent. Try again later.";
 "This work isn’t sent to AI translation, so the standard translation is used." = "This work isn’t sent to AI translation, so the standard translation is used.";
 "Apple Intelligence couldn’t translate this page, so the standard translation is used." = "Apple Intelligence couldn’t translate this page, so the standard translation is used.";

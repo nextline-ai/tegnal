@@ -3400,6 +3400,8 @@
  "Open the %@ Edition": "%@版を開く",
  "translation.edition.message": "この作品は翻訳先の言語の版がすでにあるため、ここでは翻訳しません。その版で読んでください。",
  "Thanks. Pages many readers report are translated again.": "ありがとうございます。多くの読者が報告したページは翻訳し直します。",
+ "Translated again. Report it again if it’s still wrong.": "翻訳し直しました。まだ違う場合はもう一度報告してください。",
+ "Thanks. This week's AI translation pages are used up, so the page wasn't translated again.": "ありがとうございます。今週のAI翻訳のページを使い切ったため、翻訳し直せませんでした。",
  "The report couldn’t be sent. Try again later.": "報告を送れませんでした。あとでもう一度お試しください。",
  "This work isn’t sent to AI translation, so the standard translation is used.": "この作品はAI翻訳を使えないため、標準の翻訳で翻訳します。",
  "language.recommended": "おすすめ"
