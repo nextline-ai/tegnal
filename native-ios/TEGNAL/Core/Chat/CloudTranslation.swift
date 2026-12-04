@@ -82,19 +82,81 @@ enum CloudTranslationError: LocalizedError, Equatable {
     }
 }
 
-/// The reader's own Anthropic API key and, for an organization key, its workspace id. Keychain only, this device only.
+/// Where the reader's own key sends a page: Anthropic gets the server's request as it is; the other language models get
+/// the same prompt in their own format; DeepL gets the page's lines alone.
+enum CloudTranslationProvider: String, CaseIterable, Identifiable, Sendable {
+    case anthropic, deepl, openai, gemini, huggingface
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .anthropic: "Claude (Anthropic)"
+        case .deepl: "DeepL"
+        case .openai: "ChatGPT (OpenAI)"
+        case .gemini: "Gemini (Google)"
+        case .huggingface: "Hugging Face"
+        }
+    }
+    /// The model asked when the reader names none (Anthropic's comes from the server; DeepL has none to choose).
+    var defaultModel: String? {
+        switch self {
+        case .anthropic, .deepl: nil
+        case .openai: "gpt-5-mini"
+        case .gemini: "gemini-flash-latest"
+        case .huggingface: "Qwen/Qwen3-235B-A22B-Instruct-2507"
+        }
+    }
+    var helpKey: String { self == .anthropic ? "cloudTranslation.key.help" : "cloudTranslation.key.help.\(rawValue)" }
+}
+
+/// A model the reader's key can choose.
+struct CloudTranslationModel: Sendable, Equatable, Identifiable, Hashable {
+    var id: String
+    var name: String
+}
+
+/// The reader's own key as one page is sent with it.
+struct CloudTranslationOwnKey: Sendable, Equatable {
+    var provider: CloudTranslationProvider = .anthropic
+    var key: String
+    var workspace: String? = nil
+    var model: String? = nil
+}
+
+/// The reader's own API key for the chosen service and, for an Anthropic organization key, its workspace id. Keychain
+/// only, this device only. Each service keeps its own key and model; the chosen one translates.
 enum CloudTranslationKey {
     private static let service = "work.nextline.tegnal.translation"
 
+    static var provider: CloudTranslationProvider {
+        get { read("provider").flatMap(CloudTranslationProvider.init(rawValue:)) ?? .anthropic }
+        set { write("provider", newValue == .anthropic ? nil : newValue.rawValue) }
+    }
+    private static func keyAccount(_ provider: CloudTranslationProvider) -> String { provider == .anthropic ? "apiKey" : "apiKey.\(provider.rawValue)" }
+    static func apiKey(for provider: CloudTranslationProvider) -> String? { read(keyAccount(provider)) }
+    static func setAPIKey(_ value: String?, for provider: CloudTranslationProvider) {
+        write(keyAccount(provider), value?.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    static func model(for provider: CloudTranslationProvider) -> String? { read("model.\(provider.rawValue)") }
+    static func setModel(_ value: String?, for provider: CloudTranslationProvider) {
+        write("model.\(provider.rawValue)", value?.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    /// The chosen service's key.
     static var apiKey: String? {
-        get { read("apiKey") }
-        set { write("apiKey", newValue?.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        get { apiKey(for: provider) }
+        set { setAPIKey(newValue, for: provider) }
     }
     static var workspace: String? {
         get { read("workspace") }
         set { write("workspace", newValue?.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
     static var isSet: Bool { apiKey != nil }
+    /// What a page is sent with, when the chosen service has a key.
+    static var current: CloudTranslationOwnKey? {
+        let provider = provider
+        guard let key = apiKey(for: provider) else { return nil }
+        return CloudTranslationOwnKey(provider: provider, key: key, workspace: provider == .anthropic ? workspace : nil,
+                                      model: model(for: provider) ?? provider.defaultModel)
+    }
 
     private static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
@@ -274,6 +336,182 @@ struct CloudTranslationClient: Sendable {
         return list
     }
 
+    /// Sends a page with the reader's key for another service. The language models get the server's prompt (its system
+    /// text and the page) in their own format and answer the same JSON; DeepL gets the lines, with the previous pages'
+    /// lines as context.
+    func send(_ body: Data, with own: CloudTranslationOwnKey, page: CloudTranslationRequest) async throws -> [String] {
+        let server = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        let prompt = Self.prompt(server)
+        let model = own.model ?? own.provider.defaultModel ?? ""
+        var request: URLRequest
+        var json: [String: Any]
+        switch own.provider {
+        case .anthropic:
+            return try await send(body, key: own.key, workspace: own.workspace, target: page.target)
+        case .deepl:
+            request = URLRequest(url: URL(string: own.key.hasSuffix(":fx") ? "https://api-free.deepl.com/v2/translate" : "https://api.deepl.com/v2/translate")!)
+            request.setValue("DeepL-Auth-Key " + own.key, forHTTPHeaderField: "Authorization")
+            json = ["text": page.lines, "target_lang": Self.deepLTarget(page.target)]
+            if let source = Self.deepLSource(page.source) { json["source_lang"] = source }
+            let context = page.context.map(\.source).joined(separator: "\n")
+            if !context.isEmpty { json["context"] = context }
+        case .openai, .huggingface:
+            request = URLRequest(url: URL(string: own.provider == .openai ? "https://api.openai.com/v1/chat/completions" : "https://router.huggingface.co/v1/chat/completions")!)
+            request.setValue("Bearer " + own.key, forHTTPHeaderField: "Authorization")
+            json = ["model": model, "messages": [["role": "system", "content": prompt.system], ["role": "user", "content": prompt.user]]]
+            if own.provider == .openai {
+                json["max_completion_tokens"] = max(prompt.maxTokens, 8000)
+                json["response_format"] = ["type": "json_schema", "json_schema": ["name": "translations", "strict": true, "schema": Self.schema]]
+            } else {
+                json["max_tokens"] = prompt.maxTokens
+            }
+        case .gemini:
+            let name = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+            request = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(name):generateContent")!)
+            request.setValue(own.key, forHTTPHeaderField: "x-goog-api-key")
+            json = [
+                "systemInstruction": ["parts": [["text": prompt.system]]],
+                "contents": [["role": "user", "parts": [["text": prompt.user]]]],
+                "generationConfig": ["responseMimeType": "application/json", "maxOutputTokens": max(prompt.maxTokens, 8000)],
+                // The reader's own key and the reader's own comics: the page is translated as it is.
+                "safetySettings": ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"]
+                    .map { ["category": $0, "threshold": "BLOCK_NONE"] },
+            ]
+        }
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 90
+        request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        let (data, response) = try await data(request)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard response.statusCode == 200 else { throw CloudTranslationError.ownKey(Self.errorMessage(object, status: response.statusCode)) }
+        let text: String
+        switch own.provider {
+        case .anthropic: return []
+        case .deepl:
+            guard let list = object["translations"] as? [[String: Any]] else { throw CloudTranslationError.server }
+            let lines = list.map { $0["text"] as? String ?? "" }
+            guard lines.count == page.lines.count else { throw CloudTranslationError.server }
+            return Self.cleaned(lines, target: page.target)
+        case .openai, .huggingface:
+            let choice = (object["choices"] as? [[String: Any]])?.first ?? [:]
+            let message = choice["message"] as? [String: Any] ?? [:]
+            if message["refusal"] is String || choice["finish_reason"] as? String == "content_filter" { throw CloudTranslationError.refused }
+            text = message["content"] as? String ?? ""
+        case .gemini:
+            if (object["promptFeedback"] as? [String: Any])?["blockReason"] != nil { throw CloudTranslationError.refused }
+            let candidate = (object["candidates"] as? [[String: Any]])?.first ?? [:]
+            if ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"].contains(candidate["finishReason"] as? String ?? "") { throw CloudTranslationError.refused }
+            let parts = (candidate["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
+            text = parts.filter { $0["thought"] as? Bool != true }.compactMap { $0["text"] as? String }.joined()
+        }
+        guard let list = Self.translations(in: Self.jsonObjectText(text), target: page.target) else { throw CloudTranslationError.server }
+        return list
+    }
+
+    static let schema: [String: Any] = [
+        "type": "object", "properties": ["translations": ["type": "array", "items": ["type": "string"]]],
+        "required": ["translations"], "additionalProperties": false,
+    ]
+
+    /// The server's Anthropic request as plain parts, with the answer's shape spelled out for models without Claude's
+    /// structured output.
+    static func prompt(_ server: [String: Any]) -> (system: String, user: String, maxTokens: Int) {
+        let system = (server["system"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            ?? server["system"] as? String ?? ""
+        let message = (server["messages"] as? [[String: Any]])?.first?["content"]
+        let user = message as? String ?? (message as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined(separator: "\n") ?? ""
+        let shape = "\n\nAnswer only with JSON of this shape: {\"translations\": [\"…\", \"…\"]}, one string per numbered line, in order."
+        return (system + shape, user, server["max_tokens"] as? Int ?? 4000)
+    }
+
+    /// The JSON object in a model's answer, without a code fence or words around it.
+    static func jsonObjectText(_ text: String) -> String {
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end else { return text }
+        return String(text[start...end])
+    }
+
+    static func errorMessage(_ object: [String: Any], status: Int) -> String {
+        let error = object["error"]
+        let message = (error as? [String: Any])?["message"] as? String ?? error as? String ?? object["message"] as? String ?? "HTTP \(status)"
+        return String(message.prefix(200))
+    }
+
+    /// The models the reader's key can use for translation, newest first where the service says, read from the service
+    /// each time the setting opens (models change often). DeepL has none to choose.
+    func models(for own: CloudTranslationOwnKey) async throws -> [CloudTranslationModel] {
+        var request: URLRequest
+        switch own.provider {
+        case .deepl: return []
+        case .anthropic:
+            request = URLRequest(url: anthropic.deletingLastPathComponent().appending(path: "models").appending(queryItems: [URLQueryItem(name: "limit", value: "1000")]))
+            request.setValue(own.key, forHTTPHeaderField: "x-api-key")
+            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            if let workspace = own.workspace, !workspace.isEmpty { request.setValue(workspace, forHTTPHeaderField: "anthropic-workspace-id") }
+        case .openai, .huggingface:
+            request = URLRequest(url: URL(string: own.provider == .openai ? "https://api.openai.com/v1/models" : "https://router.huggingface.co/v1/models")!)
+            request.setValue("Bearer " + own.key, forHTTPHeaderField: "Authorization")
+        case .gemini:
+            request = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")!)
+            request.setValue(own.key, forHTTPHeaderField: "x-goog-api-key")
+        }
+        request.timeoutInterval = 20
+        let (data, response) = try await data(request)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard response.statusCode == 200 else { throw CloudTranslationError.ownKey(Self.errorMessage(object, status: response.statusCode)) }
+        return Self.models(object, provider: own.provider)
+    }
+
+    /// The text models in a model list answer.
+    static func models(_ object: [String: Any], provider: CloudTranslationProvider) -> [CloudTranslationModel] {
+        switch provider {
+        case .deepl: return []
+        case .gemini:
+            return (object["models"] as? [[String: Any]] ?? []).compactMap { model in
+                guard let name = model["name"] as? String, (model["supportedGenerationMethods"] as? [String])?.contains("generateContent") ?? false else { return nil }
+                let id = name.hasPrefix("models/") ? String(name.dropFirst(7)) : name
+                guard id.hasPrefix("gemini"), !["embedding", "image", "tts", "audio", "live"].contains(where: id.contains) else { return nil }
+                return CloudTranslationModel(id: id, name: model["displayName"] as? String ?? id)
+            }
+        case .anthropic, .openai, .huggingface:
+            let list = (object["data"] as? [[String: Any]] ?? []).sorted { ($0["created"] as? Double ?? 0) > ($1["created"] as? Double ?? 0) }
+            return list.compactMap { model in
+                guard let id = model["id"] as? String else { return nil }
+                if provider == .openai {
+                    let chat = id.hasPrefix("gpt-") || id.hasPrefix("o1") || id.hasPrefix("o3") || id.hasPrefix("o4") || id.hasPrefix("chatgpt")
+                    let other = ["audio", "realtime", "tts", "transcribe", "image", "embedding", "search", "moderation", "codex", "instruct"]
+                    guard chat, !other.contains(where: id.contains) else { return nil }
+                }
+                return CloudTranslationModel(id: id, name: model["display_name"] as? String ?? id)
+            }
+        }
+    }
+
+    /// DeepL's language code for the translation language: English and Portuguese need a region, Chinese a script.
+    static func deepLTarget(_ target: String) -> String {
+        let parts = target.lowercased().split(separator: "-").map(String.init)
+        switch parts.first ?? target {
+        case "en": return "EN-US"
+        case "pt": return parts.contains("pt") && parts.count > 1 && parts[1] == "pt" ? "PT-PT" : "PT-BR"
+        case "zh": return parts.contains(where: { ["hant", "tw", "hk", "mo"].contains($0) }) ? "ZH-HANT" : "ZH-HANS"
+        case let code: return code.uppercased()
+        }
+    }
+
+    /// DeepL's code for a work's language tag ("japanese"), or nil to let DeepL tell.
+    static func deepLSource(_ source: String?) -> String? {
+        guard let source = source?.lowercased() else { return nil }
+        let names = ["japanese": "JA", "chinese": "ZH", "korean": "KO", "english": "EN", "french": "FR", "german": "DE", "spanish": "ES",
+                     "italian": "IT", "russian": "RU", "portuguese": "PT", "indonesian": "ID", "thai": "TH", "vietnamese": "VI"]
+        if let code = names[source] { return code }
+        return source.count == 2 ? source.uppercased() : nil
+    }
+
+    static func cleaned(_ lines: [String], target: String) -> [String] {
+        guard !target.hasPrefix("ja") else { return lines }
+        return lines.map { $0.replacingOccurrences(of: #"[っッ]+(?=[^\x{3040}-\x{30FF}\x{4E00}-\x{9FFF}]|$)"#, with: "", options: .regularExpression) }
+    }
+
     /// `{"translations": [...]}`; leftover small っ/ッ next to punctuation or at a line's end are dropped unless the
     /// target is Japanese (as the server does).
     static func translations(in text: String, target: String) -> [String]? {
@@ -303,11 +541,11 @@ struct CloudTranslationClient: Sendable {
     @ObservationIgnored private let client: CloudTranslationClient
     @ObservationIgnored private let chat: ChatClient
     @ObservationIgnored private let credentials: any ChatCredentials
-    @ObservationIgnored private let ownKey: () -> (key: String, workspace: String?)?
+    @ObservationIgnored private let ownKey: () -> CloudTranslationOwnKey?
 
     init(client: CloudTranslationClient = CloudTranslationClient(), chat: ChatClient = ChatClient(),
          credentials: any ChatCredentials = ChatKeychain.shared,
-         ownKey: @escaping () -> (key: String, workspace: String?)? = { CloudTranslationKey.apiKey.map { ($0, CloudTranslationKey.workspace) } }) {
+         ownKey: @escaping () -> CloudTranslationOwnKey? = { CloudTranslationKey.current }) {
         self.client = client; self.chat = chat; self.credentials = credentials; self.ownKey = ownKey
     }
 
@@ -369,11 +607,13 @@ struct CloudTranslationClient: Sendable {
 
     /// Asks again with the reader's own key (up to `ownKeyRetries` more times) when the model refuses the page or leaves
     /// every line of a page with dialogue empty, as the server does.
-    private func sendOwn(_ body: Data, key own: (key: String, workspace: String?), page: CloudTranslationRequest) async throws -> [String] {
+    private func sendOwn(_ body: Data, key own: CloudTranslationOwnKey, page: CloudTranslationRequest) async throws -> [String] {
         var attempt = 0
         while true {
             do {
-                let lines = try await client.send(body, key: own.key, workspace: own.workspace, target: page.target)
+                let lines = own.provider == .anthropic
+                    ? try await client.send(Self.withModel(body, own.model), key: own.key, workspace: own.workspace, target: page.target)
+                    : try await client.send(body, with: own, page: page)
                 guard Self.silentRefusal(page.lines, lines), attempt < Self.ownKeyRetries else { return lines }
             } catch CloudTranslationError.refused where attempt < Self.ownKeyRetries {}
             attempt += 1
@@ -382,6 +622,13 @@ struct CloudTranslationClient: Sendable {
     }
 
     static let ownKeyRetries = 3
+
+    /// The server's request with the model the reader chose for their own Anthropic key (the server's otherwise).
+    nonisolated static func withModel(_ body: Data, _ model: String?) -> Data {
+        guard let model, !model.isEmpty, var object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return body }
+        object["model"] = model
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? body
+    }
 
     /// Every line empty although the page has dialogue (a line of 6 letters or more): a refusal without saying so.
     nonisolated static func silentRefusal(_ lines: [String], _ translations: [String]) -> Bool {
@@ -395,6 +642,9 @@ struct CloudTranslationClient: Sendable {
     }
 
     /// Reports a shared page. The server may translate it again at once: its new translation, else nil.
+    /// The models a key can use, read from its service now.
+    func models(for own: CloudTranslationOwnKey) async throws -> [CloudTranslationModel] { try await client.models(for: own) }
+
     func report(id: String, kind: CloudTranslationReport) async throws -> CloudTranslationClient.ReportAnswer {
         let answer = try await authorized { try await client.report(id: id, kind: kind, token: $0) }
         if let pages = answer.pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages) }

@@ -1302,7 +1302,7 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
 
 /// AI translation through the chat server (cloud-translation.md).
 @MainActor final class CloudTranslationTests: XCTestCase {
-    private func translator(_ transport: StubChatTransport, own: (key: String, workspace: String?)? = nil,
+    private func translator(_ transport: StubChatTransport, own: CloudTranslationOwnKey? = nil,
                             credentials: ChatMemoryCredentials = ChatMemoryCredentials(token: "dev.tok")) -> CloudTranslator {
         let base = URL(string: "https://chat.test")!
         return CloudTranslator(client: CloudTranslationClient(base: base, transport: transport, anthropic: URL(string: "https://anthropic.test/v1/messages")!),
@@ -1390,7 +1390,7 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
             XCTAssertEqual(self.body(request)["own"] as? Bool, true)
             return (200, #"{"request":{"model":"claude-haiku-5-5","max_tokens":4000,"messages":[]}}"#)
         }
-        let list = try await translator(transport, own: ("sk-ant-test", "wrkspc_1")).translate(CloudTranslationRequest(lines: ["行こうッ"], target: "ko"))
+        let list = try await translator(transport, own: CloudTranslationOwnKey(key: "sk-ant-test", workspace: "wrkspc_1")).translate(CloudTranslationRequest(lines: ["行こうッ"], target: "ko"))
         XCTAssertEqual(list, ["가자"])
         XCTAssertEqual(anthropic?.value(forHTTPHeaderField: "x-api-key"), "sk-ant-test")
         XCTAssertEqual(anthropic?.value(forHTTPHeaderField: "anthropic-workspace-id"), "wrkspc_1")
@@ -1403,9 +1403,119 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
                 : (200, #"{"request":{"model":"claude-haiku-5-5"}}"#)
         }
         do {
-            _ = try await translator(transport, own: ("bad", nil)).translate(CloudTranslationRequest(lines: ["x"], target: "ko"))
+            _ = try await translator(transport, own: CloudTranslationOwnKey(key: "bad")).translate(CloudTranslationRequest(lines: ["x"], target: "ko"))
             XCTFail("own key error expected")
         } catch let error as CloudTranslationError { XCTAssertEqual(error, .ownKey("invalid x-api-key")) }
+    }
+
+    private static let serverRequest = #"{"request":{"model":"claude-haiku-5-5","max_tokens":4000,"system":[{"type":"text","text":"You translate."}],"messages":[{"role":"user","content":"This page:\n1. 好き"}]}}"#
+
+    /// ChatGPT and Hugging Face get the server's prompt as chat messages; ChatGPT answers the JSON schema, a refusal is a
+    /// refusal; the model the reader chose is used.
+    func testOtherServicesGetTheServersPromptInTheirOwnFormat() async throws {
+        let transport = StubChatTransport()
+        var sent: [URLRequest] = []
+        var answer = #"{"choices":[{"finish_reason":"stop","message":{"content":"```json\n{\"translations\":[\"좋아\"]}\n```"}}]}"#
+        transport.respond = { request in
+            guard request.url?.host != "chat.test" else { return (200, Self.serverRequest) }
+            sent.append(request)
+            return (200, answer)
+        }
+        let page = CloudTranslationRequest(lines: ["好き"], target: "ko")
+        let openai = translator(transport, own: CloudTranslationOwnKey(provider: .openai, key: "sk-o", model: "gpt-test"))
+        let value1 = try await openai.translate(page)
+        XCTAssertEqual(value1, ["좋아"])
+        XCTAssertEqual(sent[0].url?.absoluteString, "https://api.openai.com/v1/chat/completions")
+        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Authorization"), "Bearer sk-o")
+        let body = body(sent[0])
+        XCTAssertEqual(body["model"] as? String, "gpt-test")
+        let messages = body["messages"] as? [[String: String]] ?? []
+        XCTAssertTrue(messages.first?["content"]?.hasPrefix("You translate.") ?? false)
+        XCTAssertTrue(messages.first?["content"]?.contains("Answer only with JSON") ?? false)
+        XCTAssertEqual(messages.last?["content"], "This page:\n1. 好き")
+        XCTAssertNotNil(body["response_format"])
+
+        let hf = translator(transport, own: CloudTranslationOwnKey(provider: .huggingface, key: "hf_x", model: nil))
+        let value2 = try await hf.translate(page)
+        XCTAssertEqual(value2, ["좋아"])
+        XCTAssertEqual(sent[1].url?.host, "router.huggingface.co")
+        XCTAssertEqual(self.body(sent[1])["model"] as? String, CloudTranslationProvider.huggingface.defaultModel)
+
+        answer = #"{"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"I can't help with that."}}]}"#
+        sent.removeAll()
+        do { _ = try await openai.translate(page); XCTFail("refused") } catch let error as CloudTranslationError { XCTAssertEqual(error, .refused) }
+        XCTAssertEqual(sent.count, 4, "asked again three times")
+    }
+
+    func testGeminiAndDeepL() async throws {
+        let transport = StubChatTransport()
+        var sent: [URLRequest] = []
+        var answer = #"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{\"translations\":[\"좋아\"]}"}]}}]}"#
+        transport.respond = { request in
+            guard request.url?.host != "chat.test" else { return (200, Self.serverRequest) }
+            sent.append(request)
+            return (200, answer)
+        }
+        let page = CloudTranslationRequest(lines: ["好き"], target: "ko", source: "japanese", context: [(source: "前", translation: "앞")])
+        let gemini = translator(transport, own: CloudTranslationOwnKey(provider: .gemini, key: "AIza", model: "gemini-test"))
+        let value3 = try await gemini.translate(page)
+        XCTAssertEqual(value3, ["좋아"])
+        XCTAssertEqual(sent[0].url?.absoluteString, "https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent")
+        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "x-goog-api-key"), "AIza")
+        answer = #"{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}"#
+        do { _ = try await gemini.translate(page); XCTFail("refused") } catch let error as CloudTranslationError { XCTAssertEqual(error, .refused) }
+
+        sent.removeAll()
+        answer = #"{"translations":[{"detected_source_language":"JA","text":"좋아ッ"}]}"#
+        let deepl = translator(transport, own: CloudTranslationOwnKey(provider: .deepl, key: "abc:fx"))
+        let value4 = try await deepl.translate(page)
+        XCTAssertEqual(value4, ["좋아"])
+        XCTAssertEqual(sent[0].url?.absoluteString, "https://api-free.deepl.com/v2/translate")
+        XCTAssertEqual(sent[0].value(forHTTPHeaderField: "Authorization"), "DeepL-Auth-Key abc:fx")
+        let body = body(sent[0])
+        XCTAssertEqual(body["text"] as? [String], ["好き"])
+        XCTAssertEqual(body["target_lang"] as? String, "KO")
+        XCTAssertEqual(body["source_lang"] as? String, "JA")
+        XCTAssertEqual(body["context"] as? String, "前")
+        XCTAssertEqual(CloudTranslationClient.deepLTarget("en-US"), "EN-US")
+        XCTAssertEqual(CloudTranslationClient.deepLTarget("zh-Hant"), "ZH-HANT")
+        XCTAssertEqual(CloudTranslationClient.deepLTarget("pt"), "PT-BR")
+        answer = #"{"message":"Wrong endpoint. Use https://api.deepl.com"}"#
+        transport.respond = { request in request.url?.host == "chat.test" ? (200, Self.serverRequest) : (403, answer) }
+        do { _ = try await deepl.translate(page); XCTFail("error") } catch let error as CloudTranslationError {
+            XCTAssertEqual(error, .ownKey("Wrong endpoint. Use https://api.deepl.com"))
+        }
+    }
+
+    /// The model list is read from the service for the key: text models only, newest first.
+    func testEachServiceListsItsModels() async throws {
+        let transport = StubChatTransport()
+        var asked: [URLRequest] = []
+        transport.respond = { request in
+            asked.append(request)
+            switch request.url?.host {
+            case "api.openai.com": return (200, #"{"data":[{"id":"gpt-old","created":1},{"id":"gpt-new","created":3},{"id":"gpt-audio-mini","created":4},{"id":"text-embedding-3","created":5}]}"#)
+            case "generativelanguage.googleapis.com": return (200, #"{"models":[{"name":"models/gemini-x-flash","displayName":"Gemini X Flash","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-embedding-1","supportedGenerationMethods":["embedContent"]},{"name":"models/gemini-x-flash-image","supportedGenerationMethods":["generateContent"]}]}"#)
+            case "anthropic.test": return (200, #"{"data":[{"id":"claude-a","display_name":"Claude A","created_at":"x"}]}"#)
+            default: return (401, #"{"error":"Invalid credentials in Authorization header"}"#)
+            }
+        }
+        let service = translator(transport)
+        let value5 = try await service.models(for: CloudTranslationOwnKey(provider: .openai, key: "k")).map(\.id)
+        XCTAssertEqual(value5, ["gpt-new", "gpt-old"])
+        let value6 = try await service.models(for: CloudTranslationOwnKey(provider: .gemini, key: "k"))
+        XCTAssertEqual(value6, [CloudTranslationModel(id: "gemini-x-flash", name: "Gemini X Flash")])
+        let value7 = try await service.models(for: CloudTranslationOwnKey(provider: .anthropic, key: "k")).map(\.name)
+        XCTAssertEqual(value7, ["Claude A"])
+        XCTAssertEqual(asked.last?.url?.absoluteString, "https://anthropic.test/v1/models?limit=1000")
+        let value8 = try await service.models(for: CloudTranslationOwnKey(provider: .deepl, key: "k"))
+        XCTAssertEqual(value8, [])
+        do { _ = try await service.models(for: CloudTranslationOwnKey(provider: .huggingface, key: "bad")); XCTFail("error") } catch let error as CloudTranslationError {
+            XCTAssertEqual(error, .ownKey("Invalid credentials in Authorization header"))
+        }
+        // The model chosen for an own Anthropic key replaces the server's.
+        let changed = CloudTranslator.withModel(Data(#"{"model":"claude-haiku-5-5","max_tokens":4000}"#.utf8), "claude-a")
+        XCTAssertEqual((try? JSONSerialization.jsonObject(with: changed)) as? NSDictionary, ["model": "claude-a", "max_tokens": 4000] as NSDictionary)
     }
 
     func testLeftoverSmallTsuIsDroppedUnlessTheTargetIsJapanese() {
@@ -1554,7 +1664,7 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
             default: return (200, #"{"stop_reason":"end_turn","content":[{"type":"text","text":"{\"translations\":[\"좋아해요, 선배\"]}"}]}"#)
             }
         }
-        let list = try await translator(transport, own: ("sk-ant-test", nil)).translate(CloudTranslationRequest(lines: ["ずっと好きでした先輩"], target: "ko"))
+        let list = try await translator(transport, own: CloudTranslationOwnKey(key: "sk-ant-test")).translate(CloudTranslationRequest(lines: ["ずっと好きでした先輩"], target: "ko"))
         XCTAssertEqual(list, ["좋아해요, 선배"])
         XCTAssertEqual(sent, 3)
 
@@ -1565,7 +1675,7 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
             return (200, #"{"stop_reason":"refusal","content":[]}"#)
         }
         do {
-            _ = try await translator(transport, own: ("sk-ant-test", nil)).translate(CloudTranslationRequest(lines: ["ずっと好きでした先輩"], target: "ko"))
+            _ = try await translator(transport, own: CloudTranslationOwnKey(key: "sk-ant-test")).translate(CloudTranslationRequest(lines: ["ずっと好きでした先輩"], target: "ko"))
             XCTFail("still refused")
         } catch let error as CloudTranslationError { XCTAssertEqual(error, .refused) }
         XCTAssertEqual(sent, 4)

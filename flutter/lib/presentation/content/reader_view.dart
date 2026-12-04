@@ -1045,8 +1045,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (open == true && mounted) widget.openWork?.call(edition.id);
   }
 
-  /// A Japanese work others already translated into this reader's language, with no edition in it, opens with AI
-  /// translation on and the bar under the page, without a word: shared pages show at once and cost nothing
+  /// A Japanese work with no edition in the reader's language opens with the translation bar (off). When others
+  /// already translated some of its pages, AI translation is also on, without a word: shared pages show at once and cost nothing
   /// (cloud-translation.md). Asking sends only the work's number and language. Without consent to AI translation or
   /// the comic text models only the bar shows, and AI in it asks for them.
   Future<void> _showSharedTranslation(NativeGallery gallery) async {
@@ -1060,8 +1060,10 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       source: gallery.language,
       effects: !TranslationStyle.keepsEffects(_translation.preferences),
     );
-    if (shared <= 0 || !mounted || _gallery?.id != gallery.id || _translation.isOn || _showsTranslationBar) return;
+    if (!mounted || _gallery?.id != gallery.id || _translation.isOn || _showsTranslationBar) return;
+    // A Japanese work always offers the bar; it starts by itself only when others already translated some pages.
     setState(() => _showsTranslationBar = true);
+    if (shared <= 0) return;
     // Without consent (page text goes to the server) or the comic text models the bar waits: AI in it asks for both.
     if (!CloudTranslationConsent.given || _needsComicTextModels) return;
     _translation.toggle();
