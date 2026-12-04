@@ -55,8 +55,10 @@ class ReaderTranslationSession extends ChangeNotifier {
   final CloudTranslator? _cloud;
 
   /// The server said something that holds for the rest of this work (pages used up, the month's limit, a work it keeps
-  /// away from the model): the on-device path translates the following pages without asking again.
-  bool _cloudDown = false;
+  /// away from the model): the on-device path translates the following pages. After pages used up or the month's
+  /// limit the server is still asked, once the page is read and translated on the device, for shared translations
+  /// (free); after a blocked work or translation turned off it is not asked again.
+  CloudTranslationFailure? _cloudDown;
 
   /// The work's tags: the server keeps some works away from the model.
   List<String> _tags = const [];
@@ -149,7 +151,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     _completed.clear();
     _terms.clear();
     _history.clear();
-    _cloudDown = false;
+    _cloudDown = null;
   }
 
   /// Translates visible spreads first, then one spread in the browsing direction.
@@ -337,7 +339,8 @@ class ReaderTranslationSession extends ChangeNotifier {
     }
     final input = area == null ? bytes : await ImageTranslation.crop(bytes, area);
     if (!current()) return [];
-    final cloud = _ai && !_cloudDown ? _cloud : null;
+    final down = _cloudDown;
+    final cloud = _ai && down != CloudTranslationFailure.blocked && down != CloudTranslationFailure.off ? _cloud : null;
     Future<List<TranslatedRegion>> read({required bool machine}) async {
       final quick = await ImageTranslation.translate(input, target, language: language, improved: true, rtl: rtl, keepEffects: _keepsEffects, machine: machine);
       // Sound effects are left as drawn and kept from the model, which mistakes their misread
@@ -349,8 +352,18 @@ class ReaderTranslationSession extends ChangeNotifier {
       ];
     }
 
-    var regions = await read(machine: cloud == null);
-    if (cloud != null && regions.isNotEmpty && current()) {
+    var regions = await read(machine: cloud == null || down != null);
+    if (cloud != null && down != null && regions.isNotEmpty && current()) {
+      // Pages used up or the month's limit: a page someone already translated still comes, free; otherwise the
+      // on-device translation just read stays.
+      try {
+        final lines = await _cloudLines(cloud, regions, index, target);
+        if (!current()) return [];
+        return _visible([for (final (position, region) in regions.indexed) region.withText(lines[position])]);
+      } on CloudTranslationError {
+        // Kept on the device.
+      }
+    } else if (cloud != null && regions.isNotEmpty && current()) {
       try {
         final lines = await _cloudLines(cloud, regions, index, target);
         if (!current()) return [];
@@ -359,7 +372,7 @@ class ReaderTranslationSession extends ChangeNotifier {
         if (!error.allowsDeviceFallback) throw TranslationError(error.message, code: 'cloud');
         // The server cannot translate this page: the on-device translation does, and says why once.
         if (error.lasts) {
-          _cloudDown = true;
+          _cloudDown = error.kind;
           message ??= error.message;
         }
         if (!current()) return [];
