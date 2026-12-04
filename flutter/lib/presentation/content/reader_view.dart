@@ -360,6 +360,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         final source = widget.source;
         final site = source is SiteFallbackContent ? source.servingSite(widget.galleryID) : null;
         if (site != null) _showToast(L10n.text('Opened from %@', [site]));
+        unawaited(_showSharedTranslation(gallery));
       }
       if (_opening.needsConfirmation) {
         final first = gallery.pages.firstOrNull;
@@ -918,17 +919,12 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
                         finish: _finishGuide,
                       ),
                     ),
-                  if (_translation.isOn && !_menuVisible && !_sheetOpen && gallery != null && _current < gallery.pages.length)
+                  if (_translation.isOn && !_menuVisible && !_sheetOpen && gallery != null && _retryPage < gallery.pages.length)
                     Positioned(
                       top: media.padding.top + 8,
                       left: 0,
                       right: 0,
-                      child: Center(
-                        child: ReaderTranslationRetry(
-                          working: _translation.isWorking(gallery.pages[_retryPage].hash),
-                          retry: () => _followTranslation(retryCurrent: true),
-                        ),
-                      ),
+                      child: Center(child: _translationTopButton(gallery.pages[_retryPage].hash)),
                     ),
                   if (gallery != null && _showsTranslationBar && !_menuVisible && !_sheetOpen)
                     Positioned(
@@ -996,9 +992,89 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     };
   }
 
+  /// Above a translated page a report button (a page is translated once); while only shared translations show, a page
+  /// no one translated offers the rest of the work; otherwise Retry Translation.
+  Widget _translationTopButton(String hash) {
+    if (_translation.hasTranslation(hash)) {
+      if (_translation.reportId(hash) == null) return const SizedBox.shrink();
+      return ReaderTranslationReportButton(
+        reported: _translation.isReported(hash),
+        report: (kind) async {
+          final sent = await _translation.report(hash, kind);
+          if (!mounted) return;
+          _showToast(sent ? L10n.text('Thanks. Pages many readers report are translated again.') : L10n.text('The report couldn’t be sent. Try again later.'));
+        },
+      );
+    }
+    if (_translation.sharedOnly) {
+      return ReaderTranslationRestButton(
+        translate: () {
+          _translation.translateRest();
+          _followTranslation();
+        },
+      );
+    }
+    return ReaderTranslationRetry(working: _translation.isWorking(hash), retry: () => _followTranslation(retryCurrent: true));
+  }
+
+  String get _translationTarget => TranslationLanguage.resolved(TranslationLanguage.preference(_translation.preferences));
+
+  /// This work in the translation language, when the website lists it: translation is not offered, the edition is.
+  GalleryVersion? get _translationEdition => _gallery?.editionForTranslationTarget(_translationTarget);
+
+  /// Works whose translation the reader turned off: shared translations do not turn on by themselves again.
+  final _declinedAutoTranslation = <int>{};
+
+  Future<void> _showEditionBlock(GalleryVersion edition) async {
+    final open = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: Text(L10n.text('This Work Has a %@ Edition', [edition.displayName])),
+        content: Text(L10n.text('translation.edition.message')),
+        actions: [
+          if (widget.openWork != null)
+            CupertinoDialogAction(
+              key: const ValueKey('reader.translation.edition.open'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(L10n.text('Open the %@ Edition', [edition.displayName])),
+            ),
+          CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.of(context).pop(false), child: Text(L10n.text('OK'))),
+        ],
+      ),
+    );
+    if (open == true && mounted) widget.openWork?.call(edition.id);
+  }
+
+  /// A Japanese work others already translated into this reader's language, with no edition in it, shows their
+  /// translations at once: they cost nothing (cloud-translation.md). Pages no one translated stay as drawn until the
+  /// reader asks for the rest. Needs the reader's earlier consent to AI translation and the comic text models.
+  Future<void> _showSharedTranslation(NativeGallery gallery) async {
+    final target = _translationTarget;
+    if (_translation.isOn || _showsTranslationBar || _declinedAutoTranslation.contains(gallery.id)) return;
+    if (!AITranslationModel.cloud || !CloudTranslationConsent.given || gallery.language.toLowerCase() != 'japanese') return;
+    if (target.toLowerCase().startsWith('ja') || _translationEdition != null || _needsComicTextModels) return;
+    final shared = await CloudTranslator.shared.sharedPages(
+      work: gallery.id,
+      target: target,
+      source: gallery.language,
+      effects: !TranslationStyle.keepsEffects(_translation.preferences),
+    );
+    if (shared <= 0 || !mounted || _gallery?.id != gallery.id || _translation.isOn || _showsTranslationBar) return;
+    setState(() => _showsTranslationBar = true);
+    _translation.toggle(sharedOnly: true);
+    _followTranslation();
+    _showToast(L10n.text('Showing translations other readers already made (%@ pages).', ['$shared']));
+  }
+
   /// Opens the translation bar with the usual default, or closes it and stops translating.
   Future<void> _translate() async {
     final opening = !_showsTranslationBar;
+    final edition = opening ? _translationEdition : null;
+    if (edition != null) {
+      setState(() => _menuVisible = false);
+      await _showEditionBlock(edition);
+      return;
+    }
     setState(() {
       _menuVisible = false;
       _showsTranslationBar = opening;
@@ -1022,6 +1098,12 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
 
   void _setTranslationMode(ReaderTranslationMode mode) {
     if (mode == _translationMode) return;
+    if (mode == ReaderTranslationMode.off && _gallery != null) _declinedAutoTranslation.add(_gallery!.id);
+    final edition = mode == ReaderTranslationMode.off ? null : _translationEdition;
+    if (edition != null) {
+      _showEditionBlock(edition);
+      return;
+    }
     // AI translation sends the page's text to the chat server: asked once.
     if (mode == ReaderTranslationMode.ai && AITranslationModel.cloud && !CloudTranslationConsent.given) {
       showCloudTranslationConsent(context).then((agreed) {

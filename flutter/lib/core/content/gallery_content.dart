@@ -157,6 +157,38 @@ class NativeGallery {
   }
 
   /// The version to offer someone who wants this language, unless this already is it.
+  /// The work's language name ("korean") for a translation target code ("ko").
+  static String workLanguage(String code) {
+    final base = code.split(RegExp('[-_]')).first.toLowerCase();
+    return switch (base) {
+      'ko' => 'korean',
+      'ja' => 'japanese',
+      'en' => 'english',
+      'zh' => 'chinese',
+      'es' => 'spanish',
+      'fr' => 'french',
+      'de' => 'german',
+      'ru' => 'russian',
+      'pt' => 'portuguese',
+      'it' => 'italian',
+      'vi' => 'vietnamese',
+      'th' => 'thai',
+      'id' => 'indonesian',
+      _ => base,
+    };
+  }
+
+  /// An edition of this work in the translation target's language, where the website lists one. Such a work is read in
+  /// that edition, not translated (cloud-translation.md).
+  GalleryVersion? editionForTranslationTarget(String code) {
+    final name = workLanguage(code);
+    if (language.toLowerCase() == name) return null;
+    for (final version in versions ?? const <GalleryVersion>[]) {
+      if (version.language.toLowerCase() == name) return version;
+    }
+    return null;
+  }
+
   GalleryVersion? suggestedVersion(String language) {
     if (this.language.toLowerCase() == language.toLowerCase()) return null;
     return otherVersions(language).where((version) => version.language.toLowerCase() == language.toLowerCase()).firstOrNull;

@@ -3814,3 +3814,16 @@
 "cloudTranslation.consent.body" = "Pages are read on this device, and only their text is sent to the TEGNAL server and translated by Claude (Anthropic). Images are never sent. Translations are shared without anything that identifies you, so a page translated once is ready for the next reader.";
 "Agree and Translate" = "Agree and Translate";
 "translation.method.help" = "What Translate in the quick menu starts. AI Translation stays on while you turn pages: each page’s balloons are read on this device and their text is translated by Claude and written over them. Standard Translation shows Apple’s translation of the page on screen. While translating, the switch under the page changes between them.";
+"No one has translated this page yet." = "No one has translated this page yet.";
+"The Translation Is Wrong" = "The Translation Is Wrong";
+"The Original Was Misread" = "The Original Was Misread";
+"Something Else" = "Something Else";
+"Report" = "Report";
+"Reported" = "Reported";
+"Translate This Work" = "Translate This Work";
+"This Work Has a %@ Edition" = "This Work Has a %@ Edition";
+"Open the %@ Edition" = "Open the %@ Edition";
+"translation.edition.message" = "This work is already published in your translation language, so it isn't translated here. Read that edition instead.";
+"Showing translations other readers already made (%@ pages)." = "Showing translations other readers already made (%@ pages).";
+"Thanks. Pages many readers report are translated again." = "Thanks. Pages many readers report are translated again.";
+"The report couldn’t be sent. Try again later." = "The report couldn’t be sent. Try again later.";

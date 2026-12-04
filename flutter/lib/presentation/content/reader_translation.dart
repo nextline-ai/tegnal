@@ -63,6 +63,58 @@ class ReaderTranslationSession extends ChangeNotifier {
   /// Pages read ahead of the screen with Claude translation (the on-device model reads one spread ahead).
   static const cloudPagesAhead = 3;
 
+  /// Turned on by itself because others already translated this work: only shared translations are shown (free), and a
+  /// page no one translated stays as it is until the reader asks for the rest ([translateRest]).
+  bool _sharedOnly = false;
+  bool get sharedOnly => _sharedOnly;
+
+  /// Pages that had no shared translation while [sharedOnly] (by index while translating, then by image key).
+  final _missedIndexes = <int>{};
+  final _missed = <String>{};
+
+  /// Each page's shared translation id (by index while translating, then by image key): the reader reports a page by it.
+  final _idsByIndex = <int, String>{};
+  final _reportIds = <String, String>{};
+  final _reported = <String>{};
+  String? reportId(String hash) => _reportIds[hash];
+  bool isReported(String hash) => _reported.contains(hash);
+
+  /// Whether a page already has a translation on it: it is not translated again, only reported.
+  bool hasTranslation(String hash) => _on && (_pages[hash]?.isNotEmpty ?? false);
+
+  /// The reader asked for the rest of a work that showed only shared translations: pages no one translated are read
+  /// again and go to the model (counted as usual).
+  void translateRest() {
+    if (!_sharedOnly) return;
+    _sharedOnly = false;
+    _clearMissed();
+    notifyListeners();
+  }
+
+  void _clearMissed() {
+    for (final key in _missed) {
+      _completed.remove(key);
+      _pages.remove(key);
+    }
+    _missed.clear();
+    _missedIndexes.clear();
+  }
+
+  /// Reports the page's shared translation once; true when the server took it.
+  Future<bool> report(String hash, CloudTranslationReport kind) async {
+    final id = _reportIds[hash];
+    final cloud = _cloud;
+    if (id == null || cloud == null || _reported.contains(hash)) return false;
+    try {
+      await cloud.report(id, kind);
+      _reported.add(hash);
+      notifyListeners();
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
   /// The work's tags: the server keeps some works away from the model.
   List<String> _tags = const [];
 
@@ -114,13 +166,16 @@ class ReaderTranslationSession extends ChangeNotifier {
   /// Whether pages are still being translated.
   bool get isWorkingAny => _running;
 
-  void toggle({bool ai = true}) {
+  /// `sharedOnly`: turned on by itself for a work others translated (only their translations are shown).
+  void toggle({bool ai = true, bool sharedOnly = false}) {
     if (_on) {
       stop();
       return;
     }
     _on = true;
     message = null;
+    if (_sharedOnly != sharedOnly) _clearMissed();
+    _sharedOnly = sharedOnly;
     // Loading the model takes seconds; start while the first page is read.
     if (ai) unawaited(AITranslationModel.check(prepare: true));
     final target = TranslationLanguage.resolved(TranslationLanguage.preference(preferences));
@@ -150,6 +205,11 @@ class ReaderTranslationSession extends ChangeNotifier {
   }
 
   void _clearResults() {
+    _missed.clear();
+    _missedIndexes.clear();
+    _idsByIndex.clear();
+    _reportIds.clear();
+    _reported.clear();
     _pages.clear();
     _completed.clear();
     _terms.clear();
@@ -295,8 +355,12 @@ class ReaderTranslationSession extends ChangeNotifier {
         final regions = await _translate(job, generation, area);
         if (generation == _generation) {
           _completed.add(job.key);
+          if (_idsByIndex[job.index] case final id?) _reportIds[job.key] = id;
+          final missed = _missedIndexes.contains(job.index);
+          if (missed) _missed.add(job.key);
           _storeRegions(job.key, regions, area);
-          if (area == null) _cache.store(regions, _cacheKey(job.key));
+          // A page no one translated (shared only) is read again when the reader asks for the rest.
+          if (area == null && !missed) _cache.store(regions, _cacheKey(job.key));
           if (manual && regions.isEmpty) message ??= L10n.text('No text to translate was found in this area.');
         }
       } on TranslationError catch (error) {
@@ -360,8 +424,19 @@ class ReaderTranslationSession extends ChangeNotifier {
       ];
     }
 
-    var regions = await read(machine: cloud == null || down != null);
-    if (cloud != null && down != null && regions.isNotEmpty && current()) {
+    var regions = await read(machine: cloud == null || (down != null && !_sharedOnly));
+    if (cloud != null && _sharedOnly && regions.isNotEmpty && current()) {
+      // Only shared translations (turned on by itself): a page no one translated stays as drawn, free.
+      try {
+        final lines = await _cloudLines(cloud, regions, index, target, cacheOnly: true);
+        if (!current()) return [];
+        _missedIndexes.remove(index);
+        return _visible([for (final (position, region) in regions.indexed) region.withText(lines[position])]);
+      } on CloudTranslationError {
+        _missedIndexes.add(index);
+        return [];
+      }
+    } else if (cloud != null && down != null && regions.isNotEmpty && current()) {
       // Pages used up or the month's limit: a page someone already translated still comes, free; otherwise the
       // on-device translation just read stays.
       try {
@@ -400,9 +475,9 @@ class ReaderTranslationSession extends ChangeNotifier {
       regions.where((region) => !region.leaveEffectOriginal && region.text.trim().isNotEmpty && region.text != region.source).toList();
 
   /// One page through the chat server, with the two pages before it as context.
-  Future<List<String>> _cloudLines(CloudTranslator cloud, List<TranslatedRegion> regions, int index, String target) async {
+  Future<List<String>> _cloudLines(CloudTranslator cloud, List<TranslatedRegion> regions, int index, String target, {bool cacheOnly = false}) async {
     final sources = [for (final region in regions) region.source ?? region.text];
-    final lines = await cloud.translate(
+    final (:lines, :id) = await cloud.translated(
       CloudTranslationRequest(
         lines: sources,
         target: target,
@@ -412,8 +487,14 @@ class ReaderTranslationSession extends ChangeNotifier {
         tags: _tags,
         context: _continues ? [...?_history[index - 2], ...?_history[index - 1]] : const [],
         effects: !_keepsEffects,
+        cacheOnly: cacheOnly,
       ),
     );
+    if (id != null) {
+      _idsByIndex[index] = id;
+    } else {
+      _idsByIndex.remove(index);
+    }
     if (lines.length != sources.length) throw const CloudTranslationError(CloudTranslationFailure.server);
     if (_continues) _history[index] = [for (final (position, source) in sources.indexed) (source, lines[position])].take(40).toList();
     return lines;

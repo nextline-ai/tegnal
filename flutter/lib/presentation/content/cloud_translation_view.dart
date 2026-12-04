@@ -267,3 +267,87 @@ class CloudTranslationConsent extends StatelessWidget {
     );
   }
 }
+
+/// A small capsule over the page, like Retry Translation.
+class _ReaderTranslationCapsule extends StatelessWidget {
+  const _ReaderTranslationCapsule({super.key, required this.icon, required this.label, required this.onPressed, this.small = false});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) {
+    const white = Color(0xFFFFFFFF);
+    return CupertinoButton(
+      padding: EdgeInsets.zero,
+      minimumSize: const Size(44, 44),
+      onPressed: onPressed,
+      child: DecoratedBox(
+        decoration: ShapeDecoration(color: Color(small ? 0x99000000 : 0xBF000000), shape: const StadiumBorder()),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: small ? 10 : 12, vertical: small ? 6 : 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: small ? 12 : 14, color: white),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TegnalType.style(small ? 12 : 13, weight: FontWeight.w600, color: white),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// On a translated page instead of Retry Translation (a page is translated once): reports the page's shared translation.
+class ReaderTranslationReportButton extends StatelessWidget {
+  const ReaderTranslationReportButton({super.key, required this.reported, required this.report});
+  final bool reported;
+  final ValueChanged<CloudTranslationReport> report;
+
+  @override
+  Widget build(BuildContext context) => _ReaderTranslationCapsule(
+    key: const ValueKey('reader.translation.report'),
+    small: true,
+    icon: reported ? CupertinoIcons.checkmark : CupertinoIcons.exclamationmark_bubble,
+    label: L10n.text(reported ? 'Reported' : 'Report'),
+    onPressed: reported
+        ? null
+        : () async {
+            final kind = await showCupertinoModalPopup<CloudTranslationReport>(
+              context: context,
+              builder: (context) => CupertinoActionSheet(
+                actions: [
+                  for (final kind in CloudTranslationReport.values)
+                    CupertinoActionSheetAction(
+                      key: ValueKey('reader.translation.report.${kind.name}'),
+                      onPressed: () => Navigator.of(context).pop(kind),
+                      child: Text(kind.title),
+                    ),
+                ],
+                cancelButton: CupertinoActionSheetAction(isDefaultAction: true, onPressed: () => Navigator.of(context).pop(), child: Text(L10n.text('Cancel'))),
+              ),
+            );
+            if (kind != null) report(kind);
+          },
+  );
+}
+
+/// While only shared translations show (turned on by itself), a page no one translated offers to translate the rest.
+class ReaderTranslationRestButton extends StatelessWidget {
+  const ReaderTranslationRestButton({super.key, required this.translate});
+  final VoidCallback translate;
+
+  @override
+  Widget build(BuildContext context) => _ReaderTranslationCapsule(
+    key: const ValueKey('reader.translation.rest'),
+    icon: CupertinoIcons.textformat_alt,
+    label: L10n.text('Translate This Work'),
+    onPressed: translate,
+  );
+}

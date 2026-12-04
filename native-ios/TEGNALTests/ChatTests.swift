@@ -1433,6 +1433,63 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertEqual((requests.last?["context"] as? [[String: String]])?.first?["source"], "Hello there")
     }
 
+    /// Turned on by itself (shared only): a page with a shared translation shows it with its id for reports; a page no
+    /// one translated stays as drawn (empty) without an error, until the reader asks for the rest.
+    func testSharedOnlyShowsSharedPagesAndLeavesTheRestUntilAsked() async throws {
+        let transport = StubChatTransport()
+        var sent: [[String: Any]] = []
+        transport.respond = { request in
+            let body = self.body(request)
+            if request.url?.path == "/v1/translate/report" { sent.append(body); return (200, #"{"reported":true}"#) }
+            sent.append(body)
+            let lines = body["lines"] as? [String] ?? []
+            if body["cacheOnly"] as? Bool == true, lines.first == "Nobody" { return (404, #"{"error":"miss"}"#) }
+            let data = try JSONSerialization.data(withJSONObject: ["translations": lines.map { "번역 " + $0 }, "cached": true, "id": String(repeating: "a", count: 64)])
+            return (200, String(decoding: data, as: UTF8.self))
+        }
+        let session = ReaderTranslationSession(cloud: translator(transport))
+        session.toggle(sharedOnly: true)
+        XCTAssertTrue(session.sharedOnly)
+        let shared = try await session.translatePageForTests(["Hello"], target: "ko", index: 0)
+        XCTAssertEqual(shared, ["번역 Hello"])
+        XCTAssertEqual(sent.last?["cacheOnly"] as? Bool, true)
+        let missed = try await session.translatePageForTests(["Nobody"], target: "ko", index: 1)
+        XCTAssertEqual(missed, [""])
+        session.translateRest()
+        XCTAssertFalse(session.sharedOnly)
+        _ = try await session.translatePageForTests(["Nobody"], target: "ko", index: 1)
+        XCTAssertNil(sent.last?["cacheOnly"])
+    }
+
+    func testAWorkCountsItsSharedPagesAndAPageIsReported() async throws {
+        let transport = StubChatTransport()
+        var asked: [URLRequest] = []
+        transport.respond = { request in
+            asked.append(request)
+            if request.url?.path == "/v1/translation/work" { return (200, #"{"cached":12}"#) }
+            return (200, #"{"reported":true}"#)
+        }
+        let service = translator(transport)
+        let count = await service.sharedPages(work: 3757937, target: "ko", source: "japanese", effects: false)
+        XCTAssertEqual(count, 12)
+        let query = URLComponents(url: asked[0].url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") }), ["work": "3757937", "target": "ko", "source": "japanese"])
+        try await service.report(id: String(repeating: "b", count: 64), kind: .inaccurate)
+        XCTAssertEqual(asked[1].url?.path, "/v1/translate/report")
+        XCTAssertEqual(body(asked[1])["kind"] as? String, "inaccurate")
+    }
+
+    /// A work listed in the translation language is read in that edition (translation is not offered).
+    func testAnEditionInTheTranslationLanguageIsFound() {
+        let work = NativeGallery(id: 1, title: "t", artists: [], language: "japanese", type: "manga", tags: [], pages: [],
+                                 versions: [GalleryVersion(id: 2, language: "korean", localName: "한국어"), GalleryVersion(id: 3, language: "english", localName: nil)])
+        XCTAssertEqual(work.edition(forTranslationTarget: "ko")?.id, 2)
+        XCTAssertEqual(work.edition(forTranslationTarget: "en-US")?.id, 3)
+        XCTAssertNil(work.edition(forTranslationTarget: "zh"))
+        XCTAssertNil(NativeGallery(id: 4, title: "t", artists: [], language: "korean", type: "manga", tags: [], pages: [],
+                                   versions: [GalleryVersion(id: 2, language: "korean", localName: nil)]).edition(forTranslationTarget: "ko"))
+    }
+
     /// Pages used up: the on-device model translates, the server is still asked (shared translations are free), and the
     /// reader is told why once.
     func testWhenPagesRunOutTheDeviceTranslatesAndTheReaderIsToldOnce() async throws {

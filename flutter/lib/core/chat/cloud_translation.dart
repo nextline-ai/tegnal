@@ -38,7 +38,22 @@ class CloudTranslationPages {
   }
 }
 
-enum CloudTranslationFailure { pagesUsedUp, budget, refused, blocked, off, offline, server, ownKey }
+/// `miss`: only a shared translation was asked for (translation turned on by itself) and the page has none.
+enum CloudTranslationFailure { pagesUsedUp, budget, refused, blocked, off, offline, server, ownKey, miss }
+
+/// What a reader reports about a translated page (the small button at the top). Enough "inaccurate" reports from
+/// different devices have the server translate the page again with a better model.
+enum CloudTranslationReport {
+  inaccurate,
+  misread,
+  other;
+
+  String get title => switch (this) {
+    inaccurate => L10n.text('The Translation Is Wrong'),
+    misread => L10n.text('The Original Was Misread'),
+    other => L10n.text('Something Else'),
+  };
+}
 
 class CloudTranslationError implements Exception {
   const CloudTranslationError(this.kind, {this.resetsAt, this.detail});
@@ -47,7 +62,7 @@ class CloudTranslationError implements Exception {
   final String? detail;
 
   /// After these the on-device translation may still translate the page.
-  bool get allowsDeviceFallback => kind != CloudTranslationFailure.server && kind != CloudTranslationFailure.ownKey;
+  bool get allowsDeviceFallback => kind != CloudTranslationFailure.server && kind != CloudTranslationFailure.ownKey && kind != CloudTranslationFailure.miss;
 
   /// For the rest of the work (or week) the server is not asked again: these do not change page to page.
   bool get lasts =>
@@ -65,6 +80,7 @@ class CloudTranslationError implements Exception {
     CloudTranslationFailure.offline => L10n.text('AI translation needs an internet connection.'),
     CloudTranslationFailure.server => L10n.text('AI translation couldn’t translate this page. Tap Retry Translation to try again.'),
     CloudTranslationFailure.ownKey => L10n.text('Your API key couldn’t be used: %@', [detail ?? '']),
+    CloudTranslationFailure.miss => L10n.text('No one has translated this page yet.'),
   };
 
   @override
@@ -87,6 +103,7 @@ class CloudTranslationRequest {
     this.tags = const [],
     this.context = const [],
     this.effects = false,
+    this.cacheOnly = false,
   });
   final List<String> lines;
 
@@ -107,6 +124,9 @@ class CloudTranslationRequest {
   /// The reader has sound effects translated too ("keep sound effects" off); otherwise the model leaves them as drawn.
   final bool effects;
 
+  /// Only a shared translation (translation turned on by itself): a page no one translated is left as it is.
+  final bool cacheOnly;
+
   /// Lines left as drawn (sound effects, empty) tell the model nothing about names or tone.
   List<(String, String)> get _usefulContext => [
     for (final (source, translation) in context)
@@ -126,6 +146,7 @@ class CloudTranslationRequest {
     if (work != null && work! > 0) 'work': work,
     if (page != null && page! >= 0) 'page': page,
     if (effects) 'effects': true,
+    if (cacheOnly) 'cacheOnly': true,
   };
 
   static String _cut(String text, int limit) => text.length <= limit ? text : text.substring(0, limit);
@@ -253,7 +274,11 @@ class CloudTranslator extends ChangeNotifier {
     }
   }
 
-  Future<List<String>> translate(CloudTranslationRequest page) async {
+  Future<List<String>> translate(CloudTranslationRequest page) async => (await translated(page)).lines;
+
+  /// A page's translations and, when they are a shared translation, its id (a reader reports the page by it). A page
+  /// translated with the reader's own key has none.
+  Future<({List<String> lines, String? id})> translated(CloudTranslationRequest page) async {
     final ownKey = key.apiKey;
     final (status, body) = await _call('POST', 'v1/translate', body: page.toJson(own: ownKey != null));
     final map = body is Map ? body : const {};
@@ -263,9 +288,38 @@ class CloudTranslator extends ChangeNotifier {
       notifyListeners();
     }
     if (status != 200) throw error(map['error'] is String ? map['error'] as String : null, pages);
-    if (map['translations'] case final List list when list.every((item) => item is String)) return list.cast<String>();
-    if (map['request'] case final Map request when ownKey != null) return _send(request, ownKey, key.workspace, page.target);
+    if (map['translations'] case final List list when list.every((item) => item is String)) {
+      return (lines: list.cast<String>(), id: map['id'] is String ? map['id'] as String : null);
+    }
+    if (map['request'] case final Map request when ownKey != null) {
+      return (lines: await _send(request, ownKey, key.workspace, page.target), id: null);
+    }
     throw const CloudTranslationError(CloudTranslationFailure.server);
+  }
+
+  /// How many pages of a work others already translated for this reader (0 when anything goes wrong). Translation turns
+  /// on by itself when some are.
+  Future<int> sharedPages({required int work, required String target, String? source, bool effects = false}) async {
+    try {
+      final query = Uri(
+        queryParameters: {
+          'work': '$work',
+          'target': target,
+          if (source != null && RegExp(r'^[A-Za-z][A-Za-z -]{1,40}$').hasMatch(source)) 'source': source,
+          if (effects) 'effects': '1',
+        },
+      ).query;
+      final (status, body) = await _call('GET', 'v1/translation/work?$query');
+      return status == 200 && body is Map && body['cached'] is num ? (body['cached'] as num).toInt() : 0;
+    } on CloudTranslationError {
+      return 0;
+    }
+  }
+
+  /// Reports a shared page (`id` from its translate answer).
+  Future<void> report(String id, CloudTranslationReport kind) async {
+    final (status, _) = await _call('POST', 'v1/translate/report', body: {'id': id, 'kind': kind.name});
+    if (status != 200) throw const CloudTranslationError(CloudTranslationFailure.server);
   }
 
   static CloudTranslationError error(String? code, CloudTranslationPages? pages) => switch (code) {
@@ -274,6 +328,7 @@ class CloudTranslator extends ChangeNotifier {
     'refused' => const CloudTranslationError(CloudTranslationFailure.refused),
     'blocked' => const CloudTranslationError(CloudTranslationFailure.blocked),
     'off' || 'closed' => const CloudTranslationError(CloudTranslationFailure.off),
+    'miss' => const CloudTranslationError(CloudTranslationFailure.miss),
     _ => const CloudTranslationError(CloudTranslationFailure.server),
   };
 
