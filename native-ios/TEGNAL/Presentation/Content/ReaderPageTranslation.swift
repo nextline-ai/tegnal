@@ -311,6 +311,16 @@ struct ReaderTranslationJob {
     private var toldCloudFallback = false
     /// Pages read ahead of the screen with Claude translation (the on-device model reads one spread ahead).
     static let cloudPagesAhead = 3
+    /// Turned on by itself because others already translated this work: only shared translations are shown (free), and a
+    /// page no one translated stays as it is until the reader asks for the rest (`translateRest`).
+    private(set) var sharedOnly = false
+    /// Pages (by index) that had no shared translation while `sharedOnly`.
+    private var missed: Set<Int> = []
+    /// Each page's shared translation id (by index while translating, then by image key): the reader reports a page by it.
+    private var idsByIndex: [Int: String] = [:]
+    private(set) var reportIDs: [String: String] = [:]
+    /// Pages this reader already reported, by image key.
+    private(set) var reported: Set<String> = []
 
     init(model: (@MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?)? = nil,
          cloud: CloudTranslator? = nil) {
@@ -353,10 +363,16 @@ struct ReaderTranslationJob {
     func balloons(for hash: String) -> [ReaderTextRegion]? { isOn ? pages[hash] : nil }
     func isWorking(on hash: String) -> Bool { isOn && working.contains(hash) }
 
-    /// `booru` reads into the image viewer's language rather than the comics reader's.
-    func toggle(booru: Bool = false) {
+    /// Whether a page already has a translation on it: it is not translated again, only reported.
+    func hasTranslation(_ hash: String) -> Bool { isOn && !(pages[hash]?.isEmpty ?? true) }
+
+    /// `booru` reads into the image viewer's language rather than the comics reader's. `sharedOnly`: turned on by itself
+    /// for a work others translated (only their translations are shown).
+    func toggle(booru: Bool = false, sharedOnly: Bool = false) {
         if isOn { stop() } else {
             isOn = true; message = nil
+            if self.sharedOnly != sharedOnly { clearMissed() }
+            self.sharedOnly = sharedOnly
             let nextTarget = ReaderTranslationLanguage.resolved(ReaderTranslationLanguage.preference(booru: booru))
             let nextEffects = ReaderTranslationStyle.keepsEffects(booru: booru)
             if target != nextTarget || keepsEffects != nextEffects { clearResults() }
@@ -380,7 +396,32 @@ struct ReaderTranslationJob {
         inFlight = nil
     }
 
+    /// The reader asked for the rest of a work that showed only shared translations: pages no one translated are read
+    /// again and go to the model (counted as usual).
+    func translateRest() {
+        guard sharedOnly else { return }
+        sharedOnly = false
+        clearMissed()
+    }
+
+    private func clearMissed() {
+        for job in missedKeys { completed.remove(job); pages.removeValue(forKey: job) }
+        missedKeys.removeAll(); missed.removeAll()
+    }
+    private var missedKeys: Set<String> = []
+
+    /// Reports the page's shared translation once; true when the server took it.
+    func report(_ hash: String, kind: CloudTranslationReport) async -> Bool {
+        guard let id = reportIDs[hash], let cloud, !reported.contains(hash) else { return false }
+        do {
+            try await cloud.report(id: id, kind: kind)
+            reported.insert(hash)
+            return true
+        } catch { return false }
+    }
+
     private func clearResults() {
+        missed.removeAll(); missedKeys.removeAll(); idsByIndex.removeAll(); reportIDs.removeAll(); reported.removeAll()
         pages.removeAll(); completed.removeAll(); names.removeAll(); history.removeAll(); toldCloudFallback = false
         failures.removeAll()
     }
@@ -485,7 +526,12 @@ struct ReaderTranslationJob {
                 try Task.checkCancellation()
                 if isOn, self.activation == activation {
                     completed.insert(job.key)
-                    if let crop = job.crop {
+                    if let id = idsByIndex[job.index] { reportIDs[job.key] = id }
+                    let wasMissed = missed.contains(job.index)
+                    if wasMissed { missedKeys.insert(job.key) }
+                    if wasMissed {
+                        pages[job.key] = []
+                    } else if let crop = job.crop {
                         pages[job.key] = ReaderTranslationCrop.replacing(pages[job.key] ?? [], with: balloons, in: crop)
                     } else {
                         pages[job.key] = balloons
@@ -606,7 +652,14 @@ struct ReaderTranslationJob {
         let glossary = Array(terms.lazy.filter { term in sources.contains { $0.contains(term.source) } }.prefix(6))
         let page: ReaderImprovedTranslation?
         if let cloud {
-            page = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
+            do {
+                page = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
+            } catch CloudTranslationError.miss {
+                // Only shared translations are shown and this page has none: it stays as drawn, nothing is counted.
+                missed.insert(index)
+                return sources.map { _ in "" }
+            }
+            missed.remove(index)
         } else {
             page = try await model(sources, target, glossary)
         }
@@ -633,9 +686,11 @@ struct ReaderTranslationJob {
                            glossary: [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? {
         let context = continues ? [index - 2, index - 1].flatMap { history[$0] ?? [] } : []
         let request = CloudTranslationRequest(lines: sources, target: target, source: source, work: continues ? workID : nil,
-                                              page: continues ? index : nil, tags: tags, context: context, effects: !keepsEffects)
+                                              page: continues ? index : nil, tags: tags, context: context, effects: !keepsEffects,
+                                              cacheOnly: sharedOnly)
         do {
-            let list = try await cloud.translate(request)
+            let (list, id) = try await cloud.translated(request)
+            if let id { idsByIndex[index] = id } else { idsByIndex.removeValue(forKey: index) }
             guard list.count == sources.count else { throw CloudTranslationError.server }
             return ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: [])
         } catch let error as CloudTranslationError where error.allowsDeviceFallback {
@@ -711,6 +766,49 @@ struct ReaderTranslationRetry: View {
         .buttonStyle(.plain)
         .disabled(working)
         .accessibilityIdentifier("reader.translation.retry")
+    }
+}
+
+/// On a translated page instead of Retry Translation (a page is translated once): reports the page's shared translation.
+struct ReaderTranslationReportButton: View {
+    let reported: Bool
+    let report: (CloudTranslationReport) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(CloudTranslationReport.allCases) { kind in
+                Button(kind.title) { report(kind) }
+            }
+        } label: {
+            Label(L10n.text(reported ? "Reported" : "Report"), systemImage: reported ? "checkmark" : "exclamationmark.bubble")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.black.opacity(0.6), in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(reported)
+        .accessibilityIdentifier("reader.translation.report")
+    }
+}
+
+/// While only shared translations show (turned on by itself), a page no one translated offers to translate the rest.
+struct ReaderTranslationRestButton: View {
+    let translate: () -> Void
+
+    var body: some View {
+        Button(action: translate) {
+            Label(L10n.text("Translate This Work"), systemImage: "character.bubble")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.black.opacity(0.75), in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("reader.translation.rest")
     }
 }
 

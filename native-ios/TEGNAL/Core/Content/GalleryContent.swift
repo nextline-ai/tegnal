@@ -131,6 +131,26 @@ struct NativeGallery: Codable, Identifiable, Sendable {
     }
 
     /// The version to offer someone who wants this language, unless this already is it.
+    /// The work's language name ("korean") for a translation target code ("ko").
+    static func workLanguage(forCode code: String) -> String {
+        let base = Locale.Language(identifier: code).languageCode?.identifier ?? code
+        switch base {
+        case "ko": return "korean"
+        case "ja": return "japanese"
+        case "en": return "english"
+        case "zh": return "chinese"
+        default: return Locale(identifier: "en").localizedString(forLanguageCode: base)?.lowercased() ?? base
+        }
+    }
+
+    /// An edition of this work in the translation target's language, where the website lists one. Such a work is read
+    /// in that edition, not translated (cloud-translation.md).
+    func edition(forTranslationTarget code: String) -> GalleryVersion? {
+        let name = Self.workLanguage(forCode: code)
+        guard language.lowercased() != name else { return nil }
+        return (versions ?? []).first { $0.language.lowercased() == name }
+    }
+
     func suggestedVersion(for language: String) -> GalleryVersion? {
         guard self.language.lowercased() != language.lowercased() else { return nil }
         return otherVersions(preferring: language).first { $0.language.lowercased() == language.lowercased() }

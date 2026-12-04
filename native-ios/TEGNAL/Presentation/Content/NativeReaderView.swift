@@ -65,6 +65,10 @@ struct NativeReaderView: View {
     /// AI translation was asked for on a Japanese work before the comic text models were downloaded.
     @State private var askingComicTextModels = false
     @State private var askingCloudConsent = false
+    /// Translation was asked for on a work that has an edition in the translation language (it is read there instead).
+    @State private var editionBlock: GalleryVersion?
+    /// Works whose translation the reader turned off: shared translations do not turn on by themselves again.
+    @State private var declinedAutoTranslation: Set<Int64> = []
     @State private var confirmingDownloadCancel = false
     @State private var saveFeedback: WorkSaveFeedback?
     /// Whether the work is bookmarked, read again each time the quick menu opens.
@@ -353,11 +357,34 @@ struct NativeReaderView: View {
         .onChange(of: translation.message) { _, message in if let message { toast = message; translation.message = nil } }
         .typeErased()
         .overlay(alignment: .top) {
-            if translation.isOn, !menuVisible, sheet == nil, let gallery, gallery.pages.indices.contains(currentPage) {
-                ReaderTranslationRetry(working: isTranslatingRetryPage) { followTranslation(retryCurrent: true) }
-                    .padding(.top, 8)
+            if translation.isOn, !menuVisible, sheet == nil, let gallery, gallery.pages.indices.contains(retryPage) {
+                let hash = gallery.pages[retryPage].hash
+                // A translated page is not translated again; its shared translation can be reported.
+                if translation.hasTranslation(hash) {
+                    if translation.reportIDs[hash] != nil {
+                        ReaderTranslationReportButton(reported: translation.reported.contains(hash)) { reportTranslation(hash, $0) }
+                            .padding(.top, 8)
+                    }
+                } else if translation.sharedOnly {
+                    ReaderTranslationRestButton { translation.translateRest(); followTranslation() }
+                        .padding(.top, 8)
+                } else {
+                    ReaderTranslationRetry(working: isTranslatingRetryPage) { followTranslation(retryCurrent: true) }
+                        .padding(.top, 8)
+                }
             }
         }
+        .task(id: gallery?.id) { await showSharedTranslation() }
+        .alert(editionBlock.map { L10n.text("This Work Has a %@ Edition", $0.displayName) } ?? "", isPresented: Binding(
+            get: { editionBlock != nil }, set: { if !$0 { editionBlock = nil } })) {
+            if let edition = editionBlock, openWork != nil {
+                Button(L10n.text("Open the %@ Edition", edition.displayName)) { openWork?(edition.id, currentPage + 1) }
+            }
+            Button(L10n.text("OK"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("translation.edition.message"))
+        }
+        .typeErased()
         .onAppear { previousIdleTimer = UIApplication.shared.isIdleTimerDisabled; UIApplication.shared.isIdleTimerDisabled = keepAwake && scenePhase == .active }
         .onChange(of: keepAwake) { _, value in UIApplication.shared.isIdleTimerDisabled = value && scenePhase == .active }
         .onChange(of: scenePhase) { _, phase in
@@ -649,12 +676,15 @@ struct NativeReaderView: View {
             showsTranslationBar = false
             return
         }
+        if let edition = translationEdition { editionBlock = edition; return }
         showsTranslationBar = true
         setTranslationMode(ReaderTranslationSession.isSupported && ReaderPreferences.continuousTranslation ? .ai : .standard)
     }
     /// The switch under the page; AI or standard becomes what Translate starts next time.
     private func setTranslationMode(_ mode: ReaderTranslationMode) {
         guard mode != translationMode else { return }
+        if mode == .off, let id = gallery?.id { declinedAutoTranslation.insert(id) }
+        if mode != .off, let edition = translationEdition { editionBlock = edition; return }
         if mode == .ai, !CloudTranslator.hasConsent {
             askingCloudConsent = true
             return
@@ -677,6 +707,37 @@ struct NativeReaderView: View {
             followTranslation()
         }
     }
+    private var translationTarget: String { ReaderTranslationLanguage.resolved(ReaderTranslationLanguage.preference(booru: false)) }
+    /// This work in the translation language, when the website lists it: translation is not offered, the edition is.
+    private var translationEdition: GalleryVersion? { gallery?.edition(forTranslationTarget: translationTarget) }
+
+    /// A Japanese work others already translated into this reader's language, with no edition in it, shows their
+    /// translations at once: they cost nothing (cloud-translation.md). Pages no one translated stay as drawn until the
+    /// reader asks for the rest. Needs the reader's earlier consent to AI translation and the comic text models.
+    private func showSharedTranslation() async {
+        guard let gallery, !translation.isOn, translationRequest == nil, !declinedAutoTranslation.contains(gallery.id),
+              ReaderTranslationSession.isSupported, CloudTranslator.hasConsent, !CloudTranslator.isTesting,
+              gallery.language.lowercased() == "japanese", translationEdition == nil,
+              Locale.Language(identifier: translationTarget).languageCode?.identifier != "ja",
+              ComicTextModelFiles.installed() != nil else { return }
+        let shared = await CloudTranslator.shared.sharedPages(work: gallery.id, target: translationTarget, source: gallery.language,
+                                                             effects: !ReaderTranslationStyle.keepsEffects(booru: false))
+        guard shared > 0, !Task.isCancelled, self.gallery?.id == gallery.id, !translation.isOn, translationRequest == nil else { return }
+        translation.style = ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity)
+        translation.toggle(sharedOnly: true)
+        showsTranslationBar = true
+        followTranslation()
+        toast = L10n.text("Showing translations other readers already made (%@ pages).", shared.formatted())
+    }
+
+    private func reportTranslation(_ hash: String, _ kind: CloudTranslationReport) {
+        Task {
+            toast = await translation.report(hash, kind: kind)
+                ? L10n.text("Thanks. Pages many readers report are translated again.")
+                : L10n.text("The report couldn’t be sent. Try again later.")
+        }
+    }
+
     /// AI translation reads a Japanese work with the comic text models only, so it waits for them.
     private var needsComicTextModels: Bool {
         let target = ReaderTranslationLanguage.resolved(ReaderTranslationLanguage.preference(booru: false))

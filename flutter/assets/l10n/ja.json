@@ -3389,5 +3389,18 @@
  "cloudTranslation.consent.body": "ページはこの端末で読み取り、その文字だけをTEGNALサーバーに送ってClaude（Anthropic）が翻訳します。画像は送りません。翻訳はあなたを識別できる情報なしで共有され、一度翻訳されたページは次の人にすぐ表示されます。",
  "Agree and Translate": "同意して翻訳",
  "cloudTranslation.key.help": "Claude Consoleでキーを作成してください。キーはこの端末の安全な保存領域にだけ保存され、Anthropicにだけ送られます。組織のキーではワークスペースID（wrkspc_…）も必要な場合があります。",
- "translation.method.help": "クイックメニューの「翻訳」で始まる方法です。AI翻訳はページをめくる間ずっとオンのままで、各ページの吹き出しをこの端末で読み取り、その文字をClaudeが翻訳して上に書きます。標準翻訳は画面のページを端末の標準翻訳で表示します。翻訳中はページ下のスイッチで切り替えられます。"
+ "translation.method.help": "クイックメニューの「翻訳」で始まる方法です。AI翻訳はページをめくる間ずっとオンのままで、各ページの吹き出しをこの端末で読み取り、その文字をClaudeが翻訳して上に書きます。標準翻訳は画面のページを端末の標準翻訳で表示します。翻訳中はページ下のスイッチで切り替えられます。",
+ "No one has translated this page yet.": "このページはまだ誰も翻訳していません。",
+ "The Translation Is Wrong": "翻訳が正しくない",
+ "The Original Was Misread": "原文の読み取りが違う",
+ "Something Else": "その他の問題",
+ "Report": "報告",
+ "Reported": "報告済み",
+ "Translate This Work": "この作品を翻訳",
+ "This Work Has a %@ Edition": "この作品には%@版があります",
+ "Open the %@ Edition": "%@版を開く",
+ "translation.edition.message": "この作品は翻訳先の言語の版がすでにあるため、ここでは翻訳しません。その版で読んでください。",
+ "Showing translations other readers already made (%@ pages).": "ほかの読者がすでに翻訳した訳を表示しています（%@ページ）。",
+ "Thanks. Pages many readers report are translated again.": "ありがとうございます。多くの読者が報告したページは翻訳し直します。",
+ "The report couldn’t be sent. Try again later.": "報告を送れませんでした。あとでもう一度お試しください。"
 }

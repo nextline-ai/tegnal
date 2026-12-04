@@ -159,6 +159,64 @@ void main() {
     expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('번역 '));
   });
 
+  test('shared only: shared pages show with an id to report; a page no one translated waits for the rest', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(translation, (call) async {
+      if (call.method == 'aiStatus') return AITranslationModel.unavailable;
+      final arguments = call.arguments as Map<Object?, Object?>;
+      calls.add(arguments);
+      return {
+        'regions': [
+          {'text': 'line ${calls.length}', 'source': 'line ${calls.length}', 'left': 0.1, 'top': 0.1, 'width': 0.3, 'height': 0.1},
+        ],
+      };
+    });
+    final sent = <Map<String, Object?>>[];
+    final transport = _ServerTransport((request) {
+      final body = jsonDecode(utf8.decode(request.body!)) as Map<String, Object?>;
+      sent.add({...body, 'path': request.url.path});
+      if (request.url.path == '/v1/translate/report') return (200, '{"reported":true}');
+      final lines = (body['lines'] as List).cast<String>();
+      if (body['cacheOnly'] == true && lines.first == 'line 2') return (404, '{"error":"miss"}');
+      return (200, jsonEncode({'translations': [for (final line in lines) '번역 $line'], 'cached': true, 'id': 'a' * 64}));
+    });
+    final cloud = CloudTranslator(
+      chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport),
+      credentials: MemoryChatCredentials(token: 'dev.tok'),
+      key: CloudTranslationKey(MemorySecretStore()),
+    );
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences(), cloud: cloud, cache: ReaderTranslationCache())..toggle(sharedOnly: true);
+    addTearDown(session.dispose);
+    expect(session.sharedOnly, isTrue);
+
+    session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0]);
+    await settle(session);
+    final first = gallery.pages[0].hash, second = gallery.pages[1].hash;
+    expect(session.balloons(first)?.single.text, '번역 line 1');
+    expect(session.hasTranslation(first), isTrue);
+    expect(session.reportId(first), 'a' * 64);
+    expect(sent.first['cacheOnly'], isTrue);
+    expect(session.hasTranslation(second), isFalse, reason: 'no one translated it: left as drawn');
+    expect(calls.every((call) => call['machine'] == false), isTrue);
+
+    // The rest of the work: the missed page is read again and asked for without cacheOnly.
+    session.translateRest();
+    expect(session.sharedOnly, isFalse);
+    session.follow(gallery, index: 1, count: 1, images: images, visibleSpreads: const [1]);
+    await settle(session);
+    expect(session.hasTranslation(second), isTrue);
+    expect(sent.lastWhere((body) => body['path'] == '/v1/translate')['cacheOnly'], isNull);
+
+    // A translated page is reported once.
+    expect(await session.report(first, CloudTranslationReport.inaccurate), isTrue);
+    expect(sent.last, containsPair('kind', 'inaccurate'));
+    expect(session.isReported(first), isTrue);
+    expect(await session.report(first, CloudTranslationReport.inaccurate), isFalse);
+  });
+
   test('Claude translation: a blocked work is not asked again', () async {
     final sent = <Map<String, Object?>>[];
     final transport = _ServerTransport((request) {

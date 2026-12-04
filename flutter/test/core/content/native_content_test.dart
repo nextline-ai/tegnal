@@ -654,4 +654,22 @@ s:function(h){var m=/(..)(.)$/.exec(h);return parseInt(m[2]+m[1],16).toString(10
     await source.gallery(id);
     expect(pending.length, 1, reason: 'Concurrent cards and detail views should download and parse metadata once');
   });
+
+  test('an edition in the translation language is found (translation is not offered there)', () {
+    const work = NativeGallery(
+      id: 1,
+      title: 't',
+      artists: [],
+      language: 'japanese',
+      type: 'manga',
+      tags: [],
+      pages: [],
+      versions: [GalleryVersion(id: 2, language: 'korean', localName: '한국어'), GalleryVersion(id: 3, language: 'english')],
+    );
+    expect(work.editionForTranslationTarget('ko')?.id, 2);
+    expect(work.editionForTranslationTarget('en-US')?.id, 3);
+    expect(work.editionForTranslationTarget('zh'), isNull);
+    const korean = NativeGallery(id: 4, title: 't', artists: [], language: 'korean', type: 'manga', tags: [], pages: [], versions: [GalleryVersion(id: 2, language: 'korean')]);
+    expect(korean.editionForTranslationTarget('ko'), isNull);
+  });
 }
