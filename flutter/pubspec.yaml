@@ -1,7 +1,7 @@
 name: tegnal
 description: Android version of the native TEGNAL app.
 publish_to: none
-version: 1.8.2+33
+version: 1.8.3+34
 environment:
   sdk: ^3.14.0
 

@@ -2548,6 +2548,22 @@ extension ReaderUXTests {
         XCTAssertEqual(english.map(\.text), ["I told you already!"])
     }
 
+    func testModelSetLabelsMergeOnlyWhenTheyShareTheirBalloon() {
+        func typeset(_ text: String, _ label: CGRect) -> ReaderTextRegion {
+            var region = ReaderTextRegion(text: text, bounds: label.insetBy(dx: 0.01, dy: 0.01), vertical: true)
+            region.placement = ReaderTranslationPlacement(bounds: label, background: 0xFFFFFF,
+                                                          patches: [ReaderTranslationPatch(area: region.bounds, png: Data())])
+            return region
+        }
+        // Two balloons drawn into one shape: labels side by side, touching, each in its own part.
+        let left = typeset("夢を見たの", CGRect(x: 0.10, y: 0.10, width: 0.20, height: 0.20))
+        let right = typeset("待っている", CGRect(x: 0.305, y: 0.15, width: 0.20, height: 0.20))
+        XCTAssertEqual(ImprovedReaderOCR.mergingNearby([left, right]).map(\.text), ["夢を見たの", "待っている"])
+        // Two blocks in one balloon: their labels are nearly the same rectangle.
+        let other = typeset("ずっと前に", CGRect(x: 0.12, y: 0.11, width: 0.19, height: 0.19))
+        XCTAssertEqual(ImprovedReaderOCR.mergingNearby([left, other]).map(\.text), ["夢を見たのずっと前に"])
+    }
+
     func testShortLinesInsideABalloonAreLeftAsDrawn() async throws {
         let size = CGSize(width: 200, height: 200)
         let image = try XCTUnwrap(UIGraphicsImageRenderer(size: size).image { context in
