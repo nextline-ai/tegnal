@@ -2452,6 +2452,17 @@ extension ReaderUXTests {
         XCTAssertEqual(second.colors(style: ReaderTranslationStyle()).text, UIColor.white)
     }
 
+    @MainActor func testTranslationTextIsPureBlackOrWhiteWhateverTheOriginalInk() {
+        let box = CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2)
+        // A grey median from soft lettering edges, and red lettering, both give pure black on white paper.
+        for ink: UInt32 in [0x6E6E6E, 0xD02020] {
+            let placement = ReaderTranslationPlacement(bounds: box, background: 0xFFFFFF, ink: ink)
+            XCTAssertEqual(placement.colors(style: ReaderTranslationStyle()).text, UIColor.black)
+        }
+        let dark = ReaderTranslationPlacement(bounds: box, background: 0x101010, ink: 0x9A9A9A)
+        XCTAssertEqual(dark.colors(style: ReaderTranslationStyle()).text, UIColor.white)
+    }
+
     @MainActor func testImprovedOCRSamplesWhitePaperAcrossAnEstimatedPanelCut() throws {
         let size = CGSize(width: 800, height: 1000)
         let format = UIGraphicsImageRendererFormat()

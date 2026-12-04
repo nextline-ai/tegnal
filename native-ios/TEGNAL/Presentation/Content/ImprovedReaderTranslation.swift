@@ -16,7 +16,7 @@ struct ReaderTranslationPlacement: Equatable, Sendable {
     let bounds: CGRect
     let background: UInt32?
     var erase: CGRect? = nil
-    /// The original lettering's color, used for the translation when it reads well on the paper.
+    /// The original lettering's color. The translation is not drawn in it (see `colors(style:)`).
     var ink: UInt32? = nil
     /// The original lettering painted out (comic text models): the translation is set straight on
     /// the page, without a backing box.
@@ -44,12 +44,9 @@ struct ReaderTranslationPlacement: Equatable, Sendable {
             UIColor(red: CGFloat((value >> 16) & 255) / 255, green: CGFloat((value >> 8) & 255) / 255,
                     blue: CGFloat(value & 255) / 255, alpha: alpha)
         }
-        let paper = Self.luminance(background)
-        // The original ink is kept when it stands out from the paper (red lettering, white on black).
-        if let ink, abs(Self.luminance(ink) - paper) >= 0.4 {
-            return (color(background, alpha: style.opacity), color(ink, alpha: 1))
-        }
-        return (color(background, alpha: style.opacity), paper >= 0.53 ? .black : .white)
+        // Always pure black or white for the clearest contrast: the original ink is a median that
+        // takes in the lettering's soft edges, so it comes out grey.
+        return (color(background, alpha: style.opacity), Self.luminance(background) >= 0.53 ? .black : .white)
     }
 
     static func luminance(_ color: UInt32) -> Double {
