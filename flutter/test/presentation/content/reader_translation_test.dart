@@ -21,6 +21,17 @@ import 'package:tegnal/presentation/content/reader_models.dart';
 import 'package:tegnal/presentation/content/reader_translation.dart';
 
 void main() {
+  test('translated text is pure black or white whatever the original ink', () {
+    const style = TranslationStyle();
+    // A grey median from soft lettering edges, and red lettering, both give pure black on white paper.
+    for (final ink in const [Color(0xFF6E6E6E), Color(0xFFD02020)]) {
+      final region = TranslatedRegion(text: '안녕', left: 0.4, top: 0.4, width: 0.2, height: 0.2, background: const Color(0xFFFFFFFF), ink: ink);
+      expect(region.colors(style).text, const Color(0xFF000000));
+    }
+    const dark = TranslatedRegion(text: '안녕', left: 0.4, top: 0.4, width: 0.2, height: 0.2, background: Color(0xFF101010), ink: Color(0xFF9A9A9A));
+    expect(dark.colors(style).text, const Color(0xFFFFFFFF));
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   const translation = MethodChannel('work.nextline.tegnal/translation');
   const paths = MethodChannel('plugins.flutter.io/path_provider');
@@ -643,13 +654,13 @@ void main() {
     // The label breaks between words, so its lines are matched with the breaks as spaces.
     Finder label(String text) => find.byWidgetPredicate((widget) => widget is Text && widget.data?.replaceAll('\n', ' ') == text);
     final balloonText = tester.widget<Text>(label('정말 괜찮은 거야?'));
-    expect(balloonText.style!.color, const Color(0xfffafafa), reason: 'White lettering on black paper stays white');
+    expect(balloonText.style!.color, const Color(0xffffffff), reason: 'Pure white on black paper, not the lettering\'s own colour');
     expect(balloonText.style!.fontSize, lessThanOrEqualTo(0.03 * 600 * 1.1 + 0.01), reason: 'No larger than the original characters');
     expect(tester.getCenter(label('정말 괜찮은 거야?')).dx, closeTo(0.7 * 400, 1));
     final artTexts = tester.widgetList<Text>(label('두근두근')).toList();
     expect(artTexts, hasLength(2), reason: 'Lettering on the art gets an outline under the text');
     expect(artTexts.first.style!.foreground!.color.toARGB32(), 0xffb422a0);
-    expect(artTexts.last.style!.color, const Color(0xffffe628));
+    expect(artTexts.last.style!.color, const Color(0xffffffff), reason: 'Pure white on dark paper, not the yellow lettering');
     expect(balloon.inArea(const Rect.fromLTWH(0, 0.5, 1, 0.5)).characterHeight, closeTo(0.015, 1e-9));
     expect(TranslatedRegion.mergingNearby([balloon, balloon.withText('x')]).single.patches, hasLength(2));
   });
