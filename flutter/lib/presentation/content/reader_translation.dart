@@ -63,14 +63,13 @@ class ReaderTranslationSession extends ChangeNotifier {
   /// Pages read ahead of the screen with Claude translation (the on-device model reads one spread ahead).
   static const cloudPagesAhead = 3;
 
-  /// Turned on by itself because others already translated this work: only shared translations are shown (free), and a
-  /// page no one translated stays as it is until the reader asks for the rest ([translateRest]).
-  bool _sharedOnly = false;
-  bool get sharedOnly => _sharedOnly;
+  /// Fallback steps the reader was already told about in this work (a toast each, once).
+  final _toldSteps = <String>{};
 
-  /// Pages that had no shared translation while [sharedOnly] (by index while translating, then by image key).
-  final _missedIndexes = <int>{};
-  final _missed = <String>{};
+  /// A toast once per work for each step that could not translate.
+  void _tell(String step, String text) {
+    if (_toldSteps.add(step)) message = text;
+  }
 
   /// Each page's shared translation id (by index while translating, then by image key): the reader reports a page by it.
   final _idsByIndex = <int, String>{};
@@ -81,24 +80,6 @@ class ReaderTranslationSession extends ChangeNotifier {
 
   /// Whether a page already has a translation on it: it is not translated again, only reported.
   bool hasTranslation(String hash) => _on && (_pages[hash]?.isNotEmpty ?? false);
-
-  /// The reader asked for the rest of a work that showed only shared translations: pages no one translated are read
-  /// again and go to the model (counted as usual).
-  void translateRest() {
-    if (!_sharedOnly) return;
-    _sharedOnly = false;
-    _clearMissed();
-    notifyListeners();
-  }
-
-  void _clearMissed() {
-    for (final key in _missed) {
-      _completed.remove(key);
-      _pages.remove(key);
-    }
-    _missed.clear();
-    _missedIndexes.clear();
-  }
 
   /// Reports the page's shared translation once; true when the server took it.
   Future<bool> report(String hash, CloudTranslationReport kind) async {
@@ -166,16 +147,13 @@ class ReaderTranslationSession extends ChangeNotifier {
   /// Whether pages are still being translated.
   bool get isWorkingAny => _running;
 
-  /// `sharedOnly`: turned on by itself for a work others translated (only their translations are shown).
-  void toggle({bool ai = true, bool sharedOnly = false}) {
+  void toggle({bool ai = true}) {
     if (_on) {
       stop();
       return;
     }
     _on = true;
     message = null;
-    if (_sharedOnly != sharedOnly) _clearMissed();
-    _sharedOnly = sharedOnly;
     // Loading the model takes seconds; start while the first page is read.
     if (ai) unawaited(AITranslationModel.check(prepare: true));
     final target = TranslationLanguage.resolved(TranslationLanguage.preference(preferences));
@@ -205,8 +183,7 @@ class ReaderTranslationSession extends ChangeNotifier {
   }
 
   void _clearResults() {
-    _missed.clear();
-    _missedIndexes.clear();
+    _toldSteps.clear();
     _idsByIndex.clear();
     _reportIds.clear();
     _reported.clear();
@@ -356,11 +333,8 @@ class ReaderTranslationSession extends ChangeNotifier {
         if (generation == _generation) {
           _completed.add(job.key);
           if (_idsByIndex[job.index] case final id?) _reportIds[job.key] = id;
-          final missed = _missedIndexes.contains(job.index);
-          if (missed) _missed.add(job.key);
           _storeRegions(job.key, regions, area);
-          // A page no one translated (shared only) is read again when the reader asks for the rest.
-          if (area == null && !missed) _cache.store(regions, _cacheKey(job.key));
+          if (area == null) _cache.store(regions, _cacheKey(job.key));
           if (manual && regions.isEmpty) message ??= L10n.text('No text to translate was found in this area.');
         }
       } on TranslationError catch (error) {
@@ -424,19 +398,8 @@ class ReaderTranslationSession extends ChangeNotifier {
       ];
     }
 
-    var regions = await read(machine: cloud == null || (down != null && !_sharedOnly));
-    if (cloud != null && _sharedOnly && regions.isNotEmpty && current()) {
-      // Only shared translations (turned on by itself): a page no one translated stays as drawn, free.
-      try {
-        final lines = await _cloudLines(cloud, regions, index, target, cacheOnly: true);
-        if (!current()) return [];
-        _missedIndexes.remove(index);
-        return _visible([for (final (position, region) in regions.indexed) region.withText(lines[position])]);
-      } on CloudTranslationError {
-        _missedIndexes.add(index);
-        return [];
-      }
-    } else if (cloud != null && down != null && regions.isNotEmpty && current()) {
+    var regions = await read(machine: cloud == null || down != null);
+    if (cloud != null && down != null && regions.isNotEmpty && current()) {
       // Pages used up or the month's limit: a page someone already translated still comes, free; otherwise the
       // on-device translation just read stays.
       try {
@@ -453,17 +416,21 @@ class ReaderTranslationSession extends ChangeNotifier {
         return _visible([for (final (position, region) in regions.indexed) region.withText(lines[position])]);
       } on CloudTranslationError catch (error) {
         if (!error.allowsDeviceFallback) throw TranslationError(error.message, code: 'cloud');
-        // The server cannot translate this page: the on-device translation does, and says why once.
-        if (error.lasts) {
-          _cloudDown = error.kind;
-          message ??= error.message;
+        // The server cannot translate this page: the on-device translation does, and says why once. A work kept from
+        // Claude for its tags goes to the standard (machine) translation without the on-device AI, which declines such
+        // pages (iOS skips Apple Intelligence the same way).
+        if (error.lasts) _cloudDown = error.kind;
+        if (error.kind == CloudTranslationFailure.blocked) {
+          _tell('blocked', L10n.text('This work isn’t sent to AI translation, so the standard translation is used.'));
+        } else {
+          _tell('cloud.${error.kind.name}', error.message);
         }
         if (!current()) return [];
         regions = await read(machine: true);
       }
     }
     if (regions.isNotEmpty && generation == _generation && _on) {
-      if (_ai && AITranslationModel.status == AITranslationModel.available) {
+      if (_ai && _cloudDown != CloudTranslationFailure.blocked && AITranslationModel.status == AITranslationModel.available) {
         final lines = await _refine(regions, index, target, current);
         if (lines != null) regions = [for (final (position, region) in regions.indexed) region.withText(lines[position])];
       }
@@ -475,7 +442,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       regions.where((region) => !region.leaveEffectOriginal && region.text.trim().isNotEmpty && region.text != region.source).toList();
 
   /// One page through the chat server, with the two pages before it as context.
-  Future<List<String>> _cloudLines(CloudTranslator cloud, List<TranslatedRegion> regions, int index, String target, {bool cacheOnly = false}) async {
+  Future<List<String>> _cloudLines(CloudTranslator cloud, List<TranslatedRegion> regions, int index, String target) async {
     final sources = [for (final region in regions) region.source ?? region.text];
     final (:lines, :id) = await cloud.translated(
       CloudTranslationRequest(
@@ -487,7 +454,6 @@ class ReaderTranslationSession extends ChangeNotifier {
         tags: _tags,
         context: _continues ? [...?_history[index - 2], ...?_history[index - 1]] : const [],
         effects: !_keepsEffects,
-        cacheOnly: cacheOnly,
       ),
     );
     if (id != null) {

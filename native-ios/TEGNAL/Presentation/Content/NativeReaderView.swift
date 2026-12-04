@@ -365,9 +365,6 @@ struct NativeReaderView: View {
                         ReaderTranslationReportButton(reported: translation.reported.contains(hash)) { reportTranslation(hash, $0) }
                             .padding(.top, 8)
                     }
-                } else if translation.sharedOnly {
-                    ReaderTranslationRestButton { translation.translateRest(); followTranslation() }
-                        .padding(.top, 8)
                 } else {
                     ReaderTranslationRetry(working: isTranslatingRetryPage) { followTranslation(retryCurrent: true) }
                         .padding(.top, 8)
@@ -711,9 +708,9 @@ struct NativeReaderView: View {
     /// This work in the translation language, when the website lists it: translation is not offered, the edition is.
     private var translationEdition: GalleryVersion? { gallery?.edition(forTranslationTarget: translationTarget) }
 
-    /// A Japanese work others already translated into this reader's language, with no edition in it, shows their
-    /// translations at once: they cost nothing (cloud-translation.md). Pages no one translated stay as drawn until the
-    /// reader asks for the rest. Needs the reader's earlier consent to AI translation and the comic text models.
+    /// A Japanese work others already translated into this reader's language, with no edition in it, opens with AI
+    /// translation on and the switch under the page, without a word: shared pages show at once and cost nothing
+    /// (cloud-translation.md). Needs the reader's earlier consent to AI translation and the comic text models.
     private func showSharedTranslation() async {
         guard let gallery, !translation.isOn, translationRequest == nil, !declinedAutoTranslation.contains(gallery.id),
               ReaderTranslationSession.isSupported, CloudTranslator.hasConsent, !CloudTranslator.isTesting,
@@ -724,10 +721,9 @@ struct NativeReaderView: View {
                                                              effects: !ReaderTranslationStyle.keepsEffects(booru: false))
         guard shared > 0, !Task.isCancelled, self.gallery?.id == gallery.id, !translation.isOn, translationRequest == nil else { return }
         translation.style = ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity)
-        translation.toggle(sharedOnly: true)
+        translation.toggle()
         showsTranslationBar = true
         followTranslation()
-        toast = L10n.text("Showing translations other readers already made (%@ pages).", shared.formatted())
     }
 
     private func reportTranslation(_ hash: String, _ kind: CloudTranslationReport) {

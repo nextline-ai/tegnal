@@ -114,11 +114,17 @@ actor ComicTextReader {
         #else
         configuration.computeUnits = .all
         #endif
+        // The decoder runs once per letter with a longer input each time. The Neural Engine and the GPU
+        // handle a changing shape badly: measured on Apple silicon, a page's decoding took about 2.8 s
+        // with every unit against 0.3 s on the CPU alone, and kept the GPU busy (an iPhone ran hot while
+        // reading pages ahead). The detector and encoder have fixed shapes and stay on the Neural Engine.
+        let decoding = MLModelConfiguration()
+        decoding.computeUnits = .cpuOnly
         do {
             let loaded = Models(
                 detector: try MLModel(contentsOf: ComicTextModelFiles.compiled("detector", of: installed), configuration: configuration),
                 encoder: try MLModel(contentsOf: ComicTextModelFiles.compiled("ocr-encoder", of: installed), configuration: configuration),
-                decoder: try MLModel(contentsOf: ComicTextModelFiles.compiled("ocr-decoder", of: installed), configuration: configuration),
+                decoder: try MLModel(contentsOf: ComicTextModelFiles.compiled("ocr-decoder", of: installed), configuration: decoding),
                 vocabulary: try ComicTextModelFiles.vocabulary(of: installed))
             models = loaded
             loadedVersion = installed.version
@@ -428,30 +434,29 @@ enum ComicTextTypesetting {
         let flatCount = paperSamples.filter { difference($0, paper) < sameColor }.count
         let flat = Double(flatCount) > Double(paperSamples.count) * 0.8
         let ink = inkColor(inkSamples, paper: paper)
-        // The balloon: paper connected to the lettering, closing before the window's edge.
-        var similar = [Bool](repeating: false, count: w * h)
+        // The balloon around this lettering: paper-coloured pixels and the lettering itself. Only the
+        // pixels around the lettering's own centre count (`labelAround`), so a balloon much larger
+        // than its text, or two balloons drawn into one, still gets a label where the lettering was,
+        // inside its own part of the outline. (A flood of all the connected paper went wrong there:
+        // the mask can reach the outline, and the paper then ran out into a light background.)
+        var open = [Bool](repeating: false, count: w * h)
         for y in 0..<h {
-            for x in 0..<w { similar[y * w + x] = erase[y * w + x] || difference(page.color(at(x, y)), paper) < sameColor }
+            for x in 0..<w { open[y * w + x] = erase[y * w + x] || difference(page.color(at(x, y)), paper) < sameColor }
         }
-        let centre = ((iy0 + iy1) / 2) * w + (ix0 + ix1) / 2
-        let marks = erase.indices.filter { erase[$0] }
-        let seed = similar[centre] ? centre : (marks.isEmpty ? nil : marks[marks.count / 2])
-        var label: CGRect
+        var label = CGRect.zero
         var enclosed = false
-        if flat, let seed {
-            let region = flood(similar, from: seed, width: w, height: h)
-            let frame = region.bounds
-            enclosed = frame.minX > 0 && frame.minY > 0 && frame.maxX < CGFloat(w) && frame.maxY < CGFloat(h)
-                && Double(region.count) <= bw * bh * 12
-            if enclosed, let best = widestRow(region.inside, width: w, frame: frame) {
+        if flat {
+            let margin = max(bw, bh) * 0.5
+            let frame = (left: max(0, Int(x0 - margin) - L), top: max(0, Int(y0 - margin) - T),
+                         right: min(w, Int((x1 + margin).rounded(.up)) - L), bottom: min(h, Int((y1 + margin).rounded(.up)) - T))
+            if let best = labelAround(open, width: w, x: Int((x0 + x1) / 2) - L, y: Int((y0 + y1) / 2) - T, frame: frame),
+               Double(best.width) > bw * 0.5, Double(best.height) > min(bw, bh) * 0.5 {
                 let pad = CGFloat(stroke)
                 label = CGRect(x: best.minX + pad + CGFloat(L), y: best.minY + pad + CGFloat(T),
                                width: max(1, best.width - pad * 2), height: max(1, best.height - pad * 2))
-            } else {
-                enclosed = false
-                label = .zero
+                enclosed = true
             }
-        } else { label = .zero }
+        }
         if !enclosed {
             // Lettering on the art: the label keeps the block's area and centre but runs wider,
             // since translations run across.
@@ -474,24 +479,36 @@ enum ComicTextTypesetting {
                       enclosed: enclosed, characterHeight: CGFloat(min(character, bh) / Double(H)))
     }
 
-    /// The widest rectangle around the region's middle rows that stays inside it.
-    private static func widestRow(_ inside: [Bool], width: Int, frame: CGRect) -> CGRect? {
-        let top = Int(frame.minY), bottom = Int(frame.maxY)
+    /// The widest rectangle of `open` pixels around (`x`, `y`) inside `frame`: each row's run of open
+    /// pixels through `x`, over the band of rows that have one without a break, trimmed where the
+    /// balloon narrows.
+    static func labelAround(_ open: [Bool], width: Int, x cx: Int, y cy: Int,
+                            frame: (left: Int, top: Int, right: Int, bottom: Int)) -> CGRect? {
+        guard (frame.left..<frame.right).contains(cx), (frame.top..<frame.bottom).contains(cy) else { return nil }
+        func run(_ y: Int) -> (Int, Int)? {
+            let row = y * width
+            guard open[row + cx] else { return nil }
+            var left = cx, right = cx + 1
+            while left > frame.left, open[row + left - 1] { left -= 1 }
+            while right < frame.right, open[row + right] { right += 1 }
+            return (left, right)
+        }
+        guard run(cy) != nil else { return nil }
+        var top = cy, bottom = cy + 1
+        while top > frame.top, run(top - 1) != nil { top -= 1 }
+        while bottom < frame.bottom, run(bottom) != nil { bottom += 1 }
+        let runs = (top..<bottom).map { run($0)! }
         var best: CGRect?
         var bestScore = -1.0
-        for inset in [0.10, 0.16, 0.22, 0.28, 0.34] {
-            let low = top + Int(Double(bottom - top) * inset), high = bottom - Int(Double(bottom - top) * inset)
-            guard high > low else { continue }
+        for inset in [0.0, 0.06, 0.12, 0.2, 0.28, 0.36] {
+            let span = bottom - top
+            let low = Int(Double(span) * inset), high = span - Int(Double(span) * inset)
+            guard high - low >= 2 else { continue }
             var left = 0, right = Int.max
-            for y in low..<high {
-                let row = y * width
-                guard let first = (Int(frame.minX)..<Int(frame.maxX)).first(where: { inside[row + $0] }),
-                      let last = (Int(frame.minX)..<Int(frame.maxX)).last(where: { inside[row + $0] }) else { left = 0; right = 0; break }
-                left = max(left, first); right = min(right, last + 1)
-            }
+            for index in low..<high { left = max(left, runs[index].0); right = min(right, runs[index].1) }
             guard right - left > 4 else { continue }
             let score = Double(right - left) * Double(high - low).squareRoot()
-            if score > bestScore { bestScore = score; best = CGRect(x: left, y: low, width: right - left, height: high - low) }
+            if score > bestScore { bestScore = score; best = CGRect(x: left, y: top + low, width: right - left, height: high - low) }
         }
         return best
     }
@@ -592,23 +609,6 @@ enum ComicTextTypesetting {
             for y in stride(from: height - 1, through: 0, by: -1) { if across[y * width + x] { last = y }; if last - y <= radius { result[y * width + x] = true } }
         }
         return result
-    }
-
-    private static func flood(_ open: [Bool], from start: Int, width: Int, height: Int) -> (inside: [Bool], count: Int, bounds: CGRect) {
-        var inside = [Bool](repeating: false, count: open.count)
-        var stack = [start]
-        inside[start] = true
-        var count = 0, left = width, right = 0, top = height, bottom = 0
-        while let index = stack.popLast() {
-            count += 1
-            let x = index % width, y = index / width
-            left = min(left, x); right = max(right, x + 1); top = min(top, y); bottom = max(bottom, y + 1)
-            for neighbour in neighbours(index, width, height) where open[neighbour] && !inside[neighbour] {
-                inside[neighbour] = true
-                stack.append(neighbour)
-            }
-        }
-        return (inside, count, CGRect(x: left, y: top, width: right - left, height: bottom - top))
     }
 
     static func median(_ samples: [(Int, Int, Int)]) -> (Int, Int, Int)? {

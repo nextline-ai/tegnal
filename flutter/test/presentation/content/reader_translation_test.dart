@@ -167,7 +167,7 @@ void main() {
     expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('번역 '));
   });
 
-  test('shared only: shared pages show with an id to report; a page no one translated waits for the rest', () async {
+  test('Claude translation: a shared page shows with an id to report, and every page is asked for in full', () async {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(translation, (call) async {
       if (call.method == 'aiStatus') return AITranslationModel.unavailable;
@@ -185,7 +185,6 @@ void main() {
       sent.add({...body, 'path': request.url.path});
       if (request.url.path == '/v1/translate/report') return (200, '{"reported":true}');
       final lines = (body['lines'] as List).cast<String>();
-      if (body['cacheOnly'] == true && lines.first == 'line 2') return (404, '{"error":"miss"}');
       return (200, jsonEncode({'translations': [for (final line in lines) '번역 $line'], 'cached': true, 'id': 'a' * 64}));
     });
     final cloud = CloudTranslator(
@@ -196,9 +195,8 @@ void main() {
     final source = FixtureContentSource();
     final gallery = await source.gallery(1001);
     final images = PageImageStore(source: source, allowsPrefetch: () => false);
-    final session = ReaderTranslationSession(MemoryPreferences(), cloud: cloud, cache: ReaderTranslationCache())..toggle(sharedOnly: true);
+    final session = ReaderTranslationSession(MemoryPreferences(), cloud: cloud, cache: ReaderTranslationCache())..toggle();
     addTearDown(session.dispose);
-    expect(session.sharedOnly, isTrue);
 
     session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0]);
     await settle(session);
@@ -206,17 +204,11 @@ void main() {
     expect(session.balloons(first)?.single.text, '번역 line 1');
     expect(session.hasTranslation(first), isTrue);
     expect(session.reportId(first), 'a' * 64);
-    expect(sent.first['cacheOnly'], isTrue);
-    expect(session.hasTranslation(second), isFalse, reason: 'no one translated it: left as drawn');
+    expect(sent.first['cacheOnly'], isNull, reason: 'pages no one translated are translated too');
     expect(calls.every((call) => call['machine'] == false), isTrue);
-
-    // The rest of the work: the missed page is read again and asked for without cacheOnly.
-    session.translateRest();
-    expect(session.sharedOnly, isFalse);
     session.follow(gallery, index: 1, count: 1, images: images, visibleSpreads: const [1]);
     await settle(session);
     expect(session.hasTranslation(second), isTrue);
-    expect(sent.lastWhere((body) => body['path'] == '/v1/translate')['cacheOnly'], isNull);
 
     // A translated page is reported once.
     expect(await session.report(first, CloudTranslationReport.inaccurate), isTrue);
@@ -244,10 +236,12 @@ void main() {
 
     session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0]);
     await settle(session);
-    expect(session.message, 'AI translation is not available for this work.');
+    expect(session.message, 'This work isn’t sent to AI translation, so the standard translation is used.');
     session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2]);
     await settle(session);
-    expect(session.balloons(gallery.pages[2].hash)?.single.text, isNot(startsWith('번역')), reason: 'translated on the device');
+    expect(calls.last['machine'], isNot(false), reason: 'the standard (machine) translation takes the work');
+    expect(refines, isEmpty, reason: 'the on-device AI is skipped');
+    expect(session.balloons(gallery.pages[2].hash)?.single.text, '번역 4', reason: 'not refined by the on-device AI');
     expect(sent, hasLength(1));
   });
 
@@ -403,6 +397,20 @@ void main() {
     expect(clean('그건 (비밀)이야', 'それは（秘密）だよ'), '그건 (비밀)이야', reason: 'Half-width brackets for a full-width original stay');
     expect(clean('*♡* 「좋아」 <정말>'), '*♡* 「좋아」 <정말>');
     expect(clean('[오류]'), isNull);
+  });
+
+  test('labels set by the comic text models merge only when they share their balloon', () {
+    final patch = [TranslationPatch(area: Rect.zero, png: Uint8List(0))];
+    TranslatedRegion typeset(String text, Rect label) => TranslatedRegion(
+      text: text, left: label.left + 0.01, top: label.top + 0.01, width: label.width - 0.02, height: label.height - 0.02,
+      vertical: true, placement: label, background: const Color(0xFFFFFFFF), patches: patch);
+    // Two balloons drawn into one shape: labels side by side, touching, each in its own part.
+    final left = typeset('꿈을 꿨어', const Rect.fromLTWH(0.10, 0.10, 0.20, 0.20));
+    final right = typeset('기다리고 있어', const Rect.fromLTWH(0.305, 0.15, 0.20, 0.20));
+    expect(TranslatedRegion.mergingNearby([left, right]).map((region) => region.text), ['꿈을 꿨어', '기다리고 있어']);
+    // Two blocks in one balloon: their labels are nearly the same rectangle.
+    final other = typeset('오래전에', const Rect.fromLTWH(0.12, 0.11, 0.19, 0.19));
+    expect(TranslatedRegion.mergingNearby([left, other]).map((region) => region.text), ['꿈을 꿨어 오래전에']);
   });
 
   test('readings close enough to touch become one balloon; distant ones stay apart', () {

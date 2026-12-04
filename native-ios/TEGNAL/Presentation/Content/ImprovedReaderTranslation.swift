@@ -330,14 +330,24 @@ enum ImprovedReaderOCR {
     /// drawn under one label, so two labels never overlap. The regions are in reading order.
     static func mergingNearby(_ regions: [ReaderTextRegion]) -> [ReaderTextRegion] {
         func box(_ region: ReaderTextRegion) -> CGRect { region.placement?.bounds ?? region.bounds }
-        func touches(_ a: CGRect, _ b: CGRect) -> Bool {
+        func typeset(_ region: ReaderTextRegion) -> Bool { !(region.placement?.patches.isEmpty ?? true) }
+        func touches(_ first: ReaderTextRegion, _ second: ReaderTextRegion) -> Bool {
+            let a = box(first), b = box(second)
+            if typeset(first), typeset(second) {
+                // The comic text models read each block of lettering whole and set its label inside its
+                // own balloon: two labels are one balloon only when they share much of their area. Two
+                // balloons that touch, or are drawn into one shape, keep a label each where their
+                // lettering was.
+                let shared = a.intersection(b)
+                return !shared.isNull && shared.width * shared.height >= 0.3 * min(a.width * a.height, b.width * b.height)
+            }
             // A gap of about a third of the smaller box's short side, never more than 2% of the page.
             let gap = min(0.02, 0.35 * min(min(a.width, a.height), min(b.width, b.height)))
             return a.insetBy(dx: -gap, dy: -gap).intersects(b)
         }
         var groups: [[ReaderTextRegion]] = []
         for region in regions {
-            let joined = groups.indices.filter { index in groups[index].contains { touches(box($0), box(region)) } }
+            let joined = groups.indices.filter { index in groups[index].contains { touches($0, region) } }
             guard let first = joined.first else { groups.append([region]); continue }
             for index in joined.dropFirst().reversed() { groups[first] += groups.remove(at: index) }
             groups[first].append(region)
