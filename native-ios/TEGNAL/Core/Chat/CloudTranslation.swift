@@ -69,6 +69,14 @@ enum CloudTranslationError: LocalizedError, Equatable {
         case .server, .ownKey: false
         }
     }
+
+    /// Errors that do not change from page to page (the week, the month, the work, the service).
+    var lasts: Bool {
+        switch self {
+        case .pagesUsedUp, .budget, .blocked, .off: true
+        case .refused, .offline, .server, .ownKey: false
+        }
+    }
 }
 
 /// The reader's own Anthropic API key and, for an organization key, its workspace id. Keychain only, this device only.

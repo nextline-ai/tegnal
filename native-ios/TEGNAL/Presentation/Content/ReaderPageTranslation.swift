@@ -307,6 +307,8 @@ struct ReaderTranslationJob {
     private var tags: [String] = []
     /// Each translated page's lines and translations, so the next page keeps names and tone.
     private var history: [Int: [(source: String, translation: String)]] = [:]
+    /// Whether the reader was told why the on-device model stands in for the server (once per work).
+    private var toldCloudFallback = false
 
     init(model: (@MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?)? = nil,
          cloud: CloudTranslator? = nil) {
@@ -377,7 +379,7 @@ struct ReaderTranslationJob {
     }
 
     private func clearResults() {
-        pages.removeAll(); completed.removeAll(); names.removeAll(); history.removeAll()
+        pages.removeAll(); completed.removeAll(); names.removeAll(); history.removeAll(); toldCloudFallback = false
         failures.removeAll()
     }
 
@@ -584,6 +586,9 @@ struct ReaderTranslationJob {
             return result
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as CloudTranslationError {
+            try Task.checkCancellation()
+            throw error
         } catch {
             try Task.checkCancellation()
             throw ReaderModelTranslationError(error)
@@ -630,8 +635,13 @@ struct ReaderTranslationJob {
             guard list.count == sources.count else { throw CloudTranslationError.server }
             return ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: [])
         } catch let error as CloudTranslationError where error.allowsDeviceFallback {
-            if let page = try? await Self.deviceModel(sources, target, glossary) { return page }
-            throw error
+            guard let page = try? await model(sources, target, glossary) else { throw error }
+            // Says once why the translation now comes from the device, when the reason lasts beyond this page.
+            if error.lasts, !toldCloudFallback {
+                toldCloudFallback = true
+                message = message ?? error.localizedDescription
+            }
+            return page
         }
     }
 }

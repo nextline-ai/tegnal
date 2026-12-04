@@ -1428,4 +1428,25 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         _ = try await session.translatePageForTests(["Next page"], target: "ko", index: 1)
         XCTAssertEqual((requests.last?["context"] as? [[String: String]])?.first?["source"], "Hello there")
     }
+
+    /// Pages used up: the on-device model translates, the server is still asked (shared translations are free), and the
+    /// reader is told why once.
+    func testWhenPagesRunOutTheDeviceTranslatesAndTheReaderIsToldOnce() async throws {
+        let transport = StubChatTransport()
+        var asked = 0
+        transport.respond = { _ in
+            asked += 1
+            return (429, #"{"error":"pages","pages":{"weekly":200,"weeklyLeft":0}}"#)
+        }
+        let session = ReaderTranslationSession(model: { sources, _, _ in
+            ReaderImprovedTranslation(entries: sources.enumerated().map { (id: $0.offset + 1, text: "기기 번역 " + $0.element) }, terms: [])
+        }, cloud: translator(transport))
+        let first = try await session.translatePageForTests(["Hello there"], target: "ko", index: 0)
+        XCTAssertEqual(first, ["기기 번역 Hello there"])
+        XCTAssertEqual(session.message, CloudTranslationError.pagesUsedUp(nil).localizedDescription)
+        session.message = nil
+        _ = try await session.translatePageForTests(["Next page"], target: "ko", index: 1)
+        XCTAssertNil(session.message)
+        XCTAssertEqual(asked, 2)
+    }
 }

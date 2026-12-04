@@ -132,7 +132,7 @@ void main() {
       {'source': 'line 1', 'translation': '번역 line 1'},
     ]);
 
-    // Pages used up: the device translates this page, and later ones without asking the server again.
+    // Pages used up: the device translates this page and says why once.
     answer = (429, '{"error":"pages","pages":{"weekly":2,"weeklyLeft":0}}');
     final asked = sent.length;
     session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2]);
@@ -140,11 +140,46 @@ void main() {
     expect(session.message, "This week's AI translation pages are used up.");
     expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('기기'));
     expect(sent.length, asked + 1);
-    // Read again: the device translates it without asking the server.
+    // Read again: the page is read and translated on the device once, then the server is asked only for a shared
+    // translation (free); without one the device's stays.
+    final read = calls.length;
     session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2], retryCurrent: true);
     await settle(session);
     expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('기기'));
-    expect(sent.length, asked + 1, reason: 'the server is asked once');
+    expect(sent.length, asked + 2);
+    expect(calls.length - read, 1, reason: 'the page is read once');
+    expect(calls.last['machine'], isNot(false), reason: 'and translated on the device');
+    // A shared translation is there: it comes.
+    answer = (200, '');
+    session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2], retryCurrent: true);
+    await settle(session);
+    expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('번역 '));
+  });
+
+  test('Claude translation: a blocked work is not asked again', () async {
+    final sent = <Map<String, Object?>>[];
+    final transport = _ServerTransport((request) {
+      sent.add(jsonDecode(utf8.decode(request.body!)) as Map<String, Object?>);
+      return (403, '{"error":"blocked"}');
+    });
+    final cloud = CloudTranslator(
+      chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport),
+      credentials: MemoryChatCredentials(token: 'dev.tok'),
+      key: CloudTranslationKey(MemorySecretStore()),
+    );
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences(), cloud: cloud, cache: ReaderTranslationCache())..toggle();
+    addTearDown(session.dispose);
+
+    session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0]);
+    await settle(session);
+    expect(session.message, 'AI translation is not available for this work.');
+    session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2]);
+    await settle(session);
+    expect(session.balloons(gallery.pages[2].hash)?.single.text, isNot(startsWith('번역')), reason: 'translated on the device');
+    expect(sent, hasLength(1));
   });
 
   test('translation mode sends only the current page to the AI', () async {
