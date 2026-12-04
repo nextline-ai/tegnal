@@ -714,6 +714,8 @@ struct NativeReaderView: View {
     /// translation on and the switch under the page, without a word: shared pages show at once and cost nothing
     /// (cloud-translation.md). Asking sends only the work's number and language. Without consent to AI translation or
     /// the comic text models only the switch shows, and AI in it asks for them.
+    /// A Japanese work opens with the translation bar (off). When others translated some of its pages, AI translation
+    /// also starts by itself.
     private func showSharedTranslation() async {
         guard let gallery, !opening.needsConfirmation, !translation.isOn, translationRequest == nil, !declinedAutoTranslation.contains(gallery.id),
               ReaderTranslationSession.isSupported, !CloudTranslator.isTesting,
@@ -721,8 +723,10 @@ struct NativeReaderView: View {
               Locale.Language(identifier: translationTarget).languageCode?.identifier != "ja" else { return }
         let shared = await CloudTranslator.shared.sharedPages(work: gallery.id, target: translationTarget, source: gallery.language,
                                                              effects: !ReaderTranslationStyle.keepsEffects(booru: false))
-        guard shared > 0, !Task.isCancelled, self.gallery?.id == gallery.id, !translation.isOn, translationRequest == nil else { return }
+        guard !Task.isCancelled, self.gallery?.id == gallery.id, !translation.isOn, translationRequest == nil else { return }
+        // A Japanese work always offers the bar; it starts by itself only when others already translated some pages.
         showsTranslationBar = true
+        guard shared > 0 else { return }
         // Without consent (page text goes to the server) or the comic text models the switch waits: AI in it asks for both.
         guard CloudTranslator.hasConsent, ComicTextModelFiles.installed() != nil else { return }
         translation.style = ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity)

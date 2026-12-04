@@ -152,16 +152,95 @@ class CloudTranslationRequest {
   static String _cut(String text, int limit) => text.length <= limit ? text : text.substring(0, limit);
 }
 
-/// The reader's own Anthropic API key and workspace id, in the device's secure storage only.
+/// Where the reader's own key sends a page: Anthropic gets the server's request as it is; the other language models get
+/// the same prompt in their own format; DeepL gets the page's lines alone.
+enum CloudTranslationProvider {
+  anthropic,
+  deepl,
+  openai,
+  gemini,
+  huggingface;
+
+  String get title => switch (this) {
+    anthropic => 'Claude (Anthropic)',
+    deepl => 'DeepL',
+    openai => 'ChatGPT (OpenAI)',
+    gemini => 'Gemini (Google)',
+    huggingface => 'Hugging Face',
+  };
+
+  /// The model asked when the reader names none (Anthropic's comes from the server; DeepL has none to choose).
+  String? get defaultModel => switch (this) {
+    anthropic || deepl => null,
+    openai => 'gpt-5-mini',
+    gemini => 'gemini-flash-latest',
+    huggingface => 'Qwen/Qwen3-235B-A22B-Instruct-2507',
+  };
+
+  String get helpKey => this == anthropic ? 'cloudTranslation.key.help' : 'cloudTranslation.key.help.$name';
+}
+
+/// A model the reader's key can choose.
+@immutable
+class CloudTranslationModel {
+  const CloudTranslationModel(this.id, this.name);
+  final String id;
+  final String name;
+
+  @override
+  bool operator ==(Object other) => other is CloudTranslationModel && other.id == id && other.name == name;
+  @override
+  int get hashCode => Object.hash(id, name);
+  @override
+  String toString() => 'CloudTranslationModel($id, $name)';
+}
+
+/// The reader's own key as one page is sent with it.
+@immutable
+class CloudTranslationOwnKey {
+  const CloudTranslationOwnKey({this.provider = CloudTranslationProvider.anthropic, required this.key, this.workspace, this.model});
+  final CloudTranslationProvider provider;
+  final String key;
+  final String? workspace;
+  final String? model;
+}
+
+/// The reader's own API key for the chosen service and, for an Anthropic organization key, its workspace id, in the
+/// device's secure storage only. Each service keeps its own key and model; the chosen one translates.
 class CloudTranslationKey {
   CloudTranslationKey(this.store);
   final SecretStore store;
 
-  String? get apiKey => _read('translation.apiKey');
-  set apiKey(String? value) => store.write('translation.apiKey', _clean(value));
+  CloudTranslationProvider get provider =>
+      CloudTranslationProvider.values.where((p) => p.name == _read('translation.provider')).firstOrNull ?? CloudTranslationProvider.anthropic;
+  set provider(CloudTranslationProvider value) => store.write('translation.provider', value == CloudTranslationProvider.anthropic ? null : value.name);
+
+  static String _keyName(CloudTranslationProvider provider) =>
+      provider == CloudTranslationProvider.anthropic ? 'translation.apiKey' : 'translation.apiKey.${provider.name}';
+  String? apiKeyFor(CloudTranslationProvider provider) => _read(_keyName(provider));
+  void setApiKey(String? value, CloudTranslationProvider provider) => store.write(_keyName(provider), _clean(value));
+  String? modelFor(CloudTranslationProvider provider) => _read('translation.model.${provider.name}');
+  void setModel(String? value, CloudTranslationProvider provider) => store.write('translation.model.${provider.name}', _clean(value));
+
+  /// The chosen service's key.
+  String? get apiKey => apiKeyFor(provider);
+  set apiKey(String? value) => setApiKey(value, provider);
   String? get workspace => _read('translation.workspace');
   set workspace(String? value) => store.write('translation.workspace', _clean(value));
   bool get isSet => apiKey != null;
+
+  /// What a page is sent with, when the chosen service has a key.
+  CloudTranslationOwnKey? get current {
+    final provider = this.provider;
+    final key = apiKeyFor(provider);
+    if (key == null) return null;
+    return CloudTranslationOwnKey(
+      provider: provider,
+      key: key,
+      workspace: provider == CloudTranslationProvider.anthropic ? workspace : null,
+      model: modelFor(provider) ?? provider.defaultModel,
+    );
+  }
 
   String? _read(String name) {
     final value = store.read(name);
@@ -283,7 +362,7 @@ class CloudTranslator extends ChangeNotifier {
   /// A page's translations and, when they are a shared translation, its id (a reader reports the page by it). A page
   /// translated with the reader's own key has none.
   Future<({List<String> lines, String? id})> translated(CloudTranslationRequest page) async {
-    final ownKey = key.apiKey;
+    final ownKey = key.current;
     final (status, body) = await _call('POST', 'v1/translate', body: page.toJson(own: ownKey != null));
     final map = body is Map ? body : const {};
     final pages = CloudTranslationPages.parse(map['pages']);
@@ -353,10 +432,12 @@ class CloudTranslator extends ChangeNotifier {
 
   /// Asks again (up to [ownKeyRetries] more times) when the model refuses the page or leaves every line of a page with
   /// dialogue empty.
-  Future<List<String>> _sendOwn(Map request, String apiKey, CloudTranslationRequest page) async {
+  Future<List<String>> _sendOwn(Map request, CloudTranslationOwnKey own, CloudTranslationRequest page) async {
     for (var attempt = 0; ; attempt++) {
       try {
-        final lines = await _send(request, apiKey, key.workspace, page.target);
+        final lines = own.provider == CloudTranslationProvider.anthropic
+            ? await _send(withModel(request, own.model), own.key, own.workspace, page.target)
+            : await _sendOther(request, own, page);
         if (!silentRefusal(page.lines, lines) || attempt >= ownKeyRetries) return lines;
       } on CloudTranslationError catch (error) {
         if (error.kind != CloudTranslationFailure.refused || attempt >= ownKeyRetries) rethrow;
@@ -369,6 +450,253 @@ class CloudTranslator extends ChangeNotifier {
     if (translations.any((t) => t.trim().isNotEmpty)) return false;
     final letter = RegExp(r'\p{L}', unicode: true);
     return lines.any((line) => letter.allMatches(line).length >= 6);
+  }
+
+  /// The server's request with the model the reader chose for their own Anthropic key (the server's otherwise).
+  static Map withModel(Map request, String? model) => model == null || model.isEmpty ? request : {...request, 'model': model};
+
+  /// One request to another service: its status and JSON body (empty when it isn't JSON).
+  Future<(int, Map)> _ask(String method, Uri url, Map<String, String> headers, {Object? body, Duration timeout = const Duration(seconds: 90)}) async {
+    final (int status, List<int> data) result;
+    try {
+      result = await chat.transport.data(
+        ChatHttpRequest(
+          method: method,
+          url: url,
+          headers: {...headers, if (body != null) 'Content-Type': 'application/json'},
+          body: body == null ? null : utf8.encode(jsonEncode(body)),
+          timeout: timeout,
+        ),
+      );
+    } on Object {
+      throw const CloudTranslationError(CloudTranslationFailure.offline);
+    }
+    Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(result.$2));
+    } on FormatException {
+      decoded = null;
+    }
+    return (result.$1, decoded is Map ? decoded : const {});
+  }
+
+  static String errorMessage(Map map, int status) {
+    final error = map['error'];
+    final message = error is Map && error['message'] is String
+        ? error['message'] as String
+        : error is String
+        ? error
+        : map['message'] is String
+        ? map['message'] as String
+        : 'HTTP $status';
+    return message.length > 200 ? message.substring(0, 200) : message;
+  }
+
+  static const _schema = {
+    'type': 'object',
+    'properties': {
+      'translations': {
+        'type': 'array',
+        'items': {'type': 'string'},
+      },
+    },
+    'required': ['translations'],
+    'additionalProperties': false,
+  };
+
+  /// The server's Anthropic request as plain parts, with the answer's shape spelled out for models without Claude's
+  /// structured output.
+  static ({String system, String user, int maxTokens}) prompt(Map request) {
+    String texts(Object? value) => value is String
+        ? value
+        : [
+            for (final block in value is List ? value : const [])
+              if (block is Map && block['text'] is String) block['text'] as String,
+          ].join('\n');
+    final messages = request['messages'] is List ? request['messages'] as List : const [];
+    final user = messages.isNotEmpty && messages.first is Map ? texts((messages.first as Map)['content']) : '';
+    const shape = '\n\nAnswer only with JSON of this shape: {"translations": ["…", "…"]}, one string per numbered line, in order.';
+    return (system: texts(request['system']) + shape, user: user, maxTokens: request['max_tokens'] is int ? request['max_tokens'] as int : 4000);
+  }
+
+  /// The JSON object in a model's answer, without a code fence or words around it.
+  static String jsonObjectText(String text) {
+    final start = text.indexOf('{'), end = text.lastIndexOf('}');
+    return start >= 0 && end > start ? text.substring(start, end + 1) : text;
+  }
+
+  /// DeepL's language code for the translation language: English and Portuguese need a region, Chinese a script.
+  static String deepLTarget(String target) {
+    final parts = target.toLowerCase().split('-');
+    return switch (parts.first) {
+      'en' => 'EN-US',
+      'pt' => parts.length > 1 && parts[1] == 'pt' ? 'PT-PT' : 'PT-BR',
+      'zh' => parts.any((p) => const {'hant', 'tw', 'hk', 'mo'}.contains(p)) ? 'ZH-HANT' : 'ZH-HANS',
+      final code => code.toUpperCase(),
+    };
+  }
+
+  /// DeepL's code for a work's language tag ("japanese"), or null to let DeepL tell.
+  static String? deepLSource(String? source) {
+    if (source == null) return null;
+    const names = {
+      'japanese': 'JA', 'chinese': 'ZH', 'korean': 'KO', 'english': 'EN', 'french': 'FR', 'german': 'DE', 'spanish': 'ES', //
+      'italian': 'IT', 'russian': 'RU', 'portuguese': 'PT', 'indonesian': 'ID', 'thai': 'TH', 'vietnamese': 'VI',
+    };
+    final lower = source.toLowerCase();
+    return names[lower] ?? (lower.length == 2 ? lower.toUpperCase() : null);
+  }
+
+  /// Sends a page with the reader's key for another service. The language models get the server's prompt (its system
+  /// text and the page) in their own format and answer the same JSON; DeepL gets the lines, with the previous pages'
+  /// lines as context.
+  Future<List<String>> _sendOther(Map request, CloudTranslationOwnKey own, CloudTranslationRequest page) async {
+    final prompt = CloudTranslator.prompt(request);
+    final model = own.model ?? own.provider.defaultModel ?? '';
+    final (Uri url, Map<String, String> headers, Map<String, Object?> body) = switch (own.provider) {
+      CloudTranslationProvider.anthropic => throw StateError('Anthropic is sent as it is'),
+      CloudTranslationProvider.deepl => (
+        Uri.parse(own.key.endsWith(':fx') ? 'https://api-free.deepl.com/v2/translate' : 'https://api.deepl.com/v2/translate'),
+        {'Authorization': 'DeepL-Auth-Key ${own.key}'},
+        {
+          'text': page.lines,
+          'target_lang': deepLTarget(page.target),
+          'source_lang': ?deepLSource(page.source),
+          if (page.context.isNotEmpty) 'context': page.context.map((c) => c.$1).join('\n'),
+        },
+      ),
+      CloudTranslationProvider.openai || CloudTranslationProvider.huggingface => (
+        Uri.parse(own.provider == CloudTranslationProvider.openai ? 'https://api.openai.com/v1/chat/completions' : 'https://router.huggingface.co/v1/chat/completions'),
+        {'Authorization': 'Bearer ${own.key}'},
+        {
+          'model': model,
+          'messages': [
+            {'role': 'system', 'content': prompt.system},
+            {'role': 'user', 'content': prompt.user},
+          ],
+          if (own.provider == CloudTranslationProvider.openai) ...{
+            'max_completion_tokens': prompt.maxTokens > 8000 ? prompt.maxTokens : 8000,
+            'response_format': {
+              'type': 'json_schema',
+              'json_schema': {'name': 'translations', 'strict': true, 'schema': _schema},
+            },
+          } else
+            'max_tokens': prompt.maxTokens,
+        },
+      ),
+      CloudTranslationProvider.gemini => (
+        Uri.parse('https://generativelanguage.googleapis.com/v1beta/models/${Uri.encodeComponent(model)}:generateContent'),
+        {'x-goog-api-key': own.key},
+        {
+          'systemInstruction': {
+            'parts': [
+              {'text': prompt.system},
+            ],
+          },
+          'contents': [
+            {
+              'role': 'user',
+              'parts': [
+                {'text': prompt.user},
+              ],
+            },
+          ],
+          'generationConfig': {'responseMimeType': 'application/json', 'maxOutputTokens': prompt.maxTokens > 8000 ? prompt.maxTokens : 8000},
+          // The reader's own key and the reader's own comics: the page is translated as it is.
+          'safetySettings': [
+            for (final category in const ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'])
+              {'category': category, 'threshold': 'BLOCK_NONE'},
+          ],
+        },
+      ),
+    };
+    final (status, map) = await _ask('POST', url, headers, body: body);
+    if (status != 200) throw CloudTranslationError(CloudTranslationFailure.ownKey, detail: errorMessage(map, status));
+    final String text;
+    switch (own.provider) {
+      case CloudTranslationProvider.anthropic:
+        return const [];
+      case CloudTranslationProvider.deepl:
+        final list = map['translations'];
+        if (list is! List || list.length != page.lines.length) throw const CloudTranslationError(CloudTranslationFailure.server);
+        return cleaned([for (final item in list) item is Map && item['text'] is String ? item['text'] as String : ''], page.target);
+      case CloudTranslationProvider.openai || CloudTranslationProvider.huggingface:
+        final choices = map['choices'] is List ? map['choices'] as List : const [];
+        final choice = choices.isNotEmpty && choices.first is Map ? choices.first as Map : const {};
+        final message = choice['message'] is Map ? choice['message'] as Map : const {};
+        if (message['refusal'] is String || choice['finish_reason'] == 'content_filter') throw const CloudTranslationError(CloudTranslationFailure.refused);
+        text = message['content'] is String ? message['content'] as String : '';
+      case CloudTranslationProvider.gemini:
+        if (map['promptFeedback'] is Map && (map['promptFeedback'] as Map)['blockReason'] != null) throw const CloudTranslationError(CloudTranslationFailure.refused);
+        final candidates = map['candidates'] is List ? map['candidates'] as List : const [];
+        final candidate = candidates.isNotEmpty && candidates.first is Map ? candidates.first as Map : const {};
+        if (const {'SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'}.contains(candidate['finishReason'])) {
+          throw const CloudTranslationError(CloudTranslationFailure.refused);
+        }
+        final content = candidate['content'] is Map ? candidate['content'] as Map : const {};
+        text = [
+          for (final part in content['parts'] is List ? content['parts'] as List : const [])
+            if (part is Map && part['thought'] != true && part['text'] is String) part['text'] as String,
+        ].join();
+    }
+    return translations(jsonObjectText(text), page.target) ?? (throw const CloudTranslationError(CloudTranslationFailure.server));
+  }
+
+  static List<String> cleaned(List<String> lines, String target) {
+    if (target.startsWith('ja')) return lines;
+    final tsu = RegExp(r'[っッ]+(?=[^぀-ヿ一-鿿]|$)');
+    return [for (final line in lines) line.replaceAll(tsu, '')];
+  }
+
+  /// The models the reader's key can use for translation, newest first where the service says, read from the service
+  /// each time the setting opens (models change often). DeepL has none to choose.
+  Future<List<CloudTranslationModel>> models(CloudTranslationOwnKey own) async {
+    final (Uri url, Map<String, String> headers) = switch (own.provider) {
+      CloudTranslationProvider.deepl => (Uri(), const <String, String>{}),
+      CloudTranslationProvider.anthropic => (
+        anthropic.resolve('models?limit=1000'),
+        {
+          'x-api-key': own.key,
+          'anthropic-version': '2023-06-01',
+          if (own.workspace case final workspace? when workspace.isNotEmpty) 'anthropic-workspace-id': workspace,
+        },
+      ),
+      CloudTranslationProvider.openai || CloudTranslationProvider.huggingface => (
+        Uri.parse(own.provider == CloudTranslationProvider.openai ? 'https://api.openai.com/v1/models' : 'https://router.huggingface.co/v1/models'),
+        {'Authorization': 'Bearer ${own.key}'},
+      ),
+      CloudTranslationProvider.gemini => (Uri.parse('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000'), {'x-goog-api-key': own.key}),
+    };
+    if (own.provider == CloudTranslationProvider.deepl) return const [];
+    final (status, map) = await _ask('GET', url, headers, timeout: const Duration(seconds: 20));
+    if (status != 200) throw CloudTranslationError(CloudTranslationFailure.ownKey, detail: errorMessage(map, status));
+    return modelList(map, own.provider);
+  }
+
+  /// The text models in a model list answer.
+  static List<CloudTranslationModel> modelList(Map map, CloudTranslationProvider provider) {
+    if (provider == CloudTranslationProvider.deepl) return const [];
+    if (provider == CloudTranslationProvider.gemini) {
+      return [
+        for (final model in map['models'] is List ? map['models'] as List : const [])
+          if (model is Map && model['name'] is String && (model['supportedGenerationMethods'] is List && (model['supportedGenerationMethods'] as List).contains('generateContent')))
+            if ((model['name'] as String).replaceFirst('models/', '') case final id
+                when id.startsWith('gemini') && !const ['embedding', 'image', 'tts', 'audio', 'live'].any(id.contains))
+              CloudTranslationModel(id, model['displayName'] is String ? model['displayName'] as String : id),
+      ];
+    }
+    final list = [for (final model in map['data'] is List ? map['data'] as List : const []) if (model is Map && model['id'] is String) model]
+      ..sort((a, b) => ((b['created'] as num?) ?? 0).compareTo((a['created'] as num?) ?? 0));
+    return [
+      for (final model in list)
+        if (provider != CloudTranslationProvider.openai || _chatModel(model['id'] as String))
+          CloudTranslationModel(model['id'] as String, model['display_name'] is String ? model['display_name'] as String : model['id'] as String),
+    ];
+  }
+
+  static bool _chatModel(String id) {
+    final chat = ['gpt-', 'o1', 'o3', 'o4', 'chatgpt'].any(id.startsWith);
+    return chat && !const ['audio', 'realtime', 'tts', 'transcribe', 'image', 'embedding', 'search', 'moderation', 'codex', 'instruct'].any(id.contains);
   }
 
   /// Sends the server's request with the reader's own key and reads the translations from the answer.
