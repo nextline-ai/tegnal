@@ -227,8 +227,16 @@ struct CloudTranslationClient: Sendable {
         return object["cached"] as? Int ?? 0
     }
 
+    /// What the server did with a report: the page's new shared translation when it translated it again (a few times a
+    /// page with the usual model, on the reader's pages, then once with a better one), and the reader's pages.
+    struct ReportAnswer: Sendable {
+        var translations: [String]?
+        var pagesUsedUp = false
+        var pages: CloudTranslationPages?
+    }
+
     /// Reports a shared page (`id` from its translate answer).
-    func report(id: String, kind: CloudTranslationReport, token: String) async throws {
+    func report(id: String, kind: CloudTranslationReport, token: String) async throws -> ReportAnswer {
         var request = URLRequest(url: base.appending(path: "v1/translate/report"))
         request.httpMethod = "POST"
         request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
@@ -236,9 +244,12 @@ struct CloudTranslationClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 60
         request.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "kind": kind.rawValue])
-        let (_, response) = try await data(request)
+        let (data, response) = try await data(request)
         if response.statusCode == 401 { throw Unauthorized() }
         guard response.statusCode == 200 else { throw CloudTranslationError.server }
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let pages = (object["pages"]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode(CloudTranslationPages.self, from: $0) }
+        return ReportAnswer(translations: object["translations"] as? [String], pagesUsedUp: object["error"] as? String == "pages", pages: pages)
     }
 
     /// Sends the server's request with the reader's own key and reads the translations from the answer.
@@ -352,8 +363,30 @@ struct CloudTranslationClient: Sendable {
             return (list, id)
         case .send(let body, _):
             guard let own else { throw CloudTranslationError.server }
-            return (try await client.send(body, key: own.key, workspace: own.workspace, target: page.target), nil)
+            return (try await sendOwn(body, key: own, page: page), nil)
         }
+    }
+
+    /// Asks again with the reader's own key (up to `ownKeyRetries` more times) when the model refuses the page or leaves
+    /// every line of a page with dialogue empty, as the server does.
+    private func sendOwn(_ body: Data, key own: (key: String, workspace: String?), page: CloudTranslationRequest) async throws -> [String] {
+        var attempt = 0
+        while true {
+            do {
+                let lines = try await client.send(body, key: own.key, workspace: own.workspace, target: page.target)
+                guard Self.silentRefusal(page.lines, lines), attempt < Self.ownKeyRetries else { return lines }
+            } catch CloudTranslationError.refused where attempt < Self.ownKeyRetries {}
+            attempt += 1
+            try Task.checkCancellation()
+        }
+    }
+
+    static let ownKeyRetries = 3
+
+    /// Every line empty although the page has dialogue (a line of 6 letters or more): a refusal without saying so.
+    nonisolated static func silentRefusal(_ lines: [String], _ translations: [String]) -> Bool {
+        guard translations.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return false }
+        return lines.contains { $0.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count >= 6 }
     }
 
     /// How many pages of a work others already translated for this reader (translation turns on by itself when some are).
@@ -361,13 +394,16 @@ struct CloudTranslationClient: Sendable {
         (try? await authorized { try await client.sharedPages(work: work, target: target, source: source, effects: effects, token: $0) }) ?? 0
     }
 
-    func report(id: String, kind: CloudTranslationReport) async throws {
-        try await authorized { try await client.report(id: id, kind: kind, token: $0) }
+    /// Reports a shared page. The server may translate it again at once: its new translation, else nil.
+    func report(id: String, kind: CloudTranslationReport) async throws -> CloudTranslationClient.ReportAnswer {
+        let answer = try await authorized { try await client.report(id: id, kind: kind, token: $0) }
+        if let pages = answer.pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages) }
+        return answer
     }
 }
 
-/// What a reader reports about a translated page (the small button at the top). Enough "inaccurate" reports from
-/// different devices have the server translate the page again with a better model.
+/// What a reader reports about a translated page (the small button at the top). Each report has the server translate the
+/// page again (a few times a page, on the reader's pages); enough reports have a better model translate it.
 enum CloudTranslationReport: String, CaseIterable, Identifiable, Sendable {
     case inaccurate, misread, other
     var id: String { rawValue }
