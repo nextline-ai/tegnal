@@ -78,7 +78,16 @@ class CloudTranslationError implements Exception {
 
 /// One page to translate.
 class CloudTranslationRequest {
-  const CloudTranslationRequest({required this.lines, required this.target, this.source, this.work, this.page, this.tags = const [], this.context = const []});
+  const CloudTranslationRequest({
+    required this.lines,
+    required this.target,
+    this.source,
+    this.work,
+    this.page,
+    this.tags = const [],
+    this.context = const [],
+    this.effects = false,
+  });
   final List<String> lines;
 
   /// Target language code, such as "ko".
@@ -95,18 +104,28 @@ class CloudTranslationRequest {
   /// The previous pages' lines and translations, for names and tone.
   final List<(String, String)> context;
 
+  /// The reader has sound effects translated too ("keep sound effects" off); otherwise the model leaves them as drawn.
+  final bool effects;
+
+  /// Lines left as drawn (sound effects, empty) tell the model nothing about names or tone.
+  List<(String, String)> get _usefulContext => [
+    for (final (source, translation) in context)
+      if (translation.isNotEmpty && translation != source) (source, translation),
+  ];
+
   Map<String, Object?> toJson({required bool own}) => {
     'lines': lines,
     'target': target,
     'own': own,
     'tags': tags.take(300).toList(),
     'context': [
-      for (final (source, translation) in context.length > 40 ? context.sublist(context.length - 40) : context)
+      for (final (source, translation) in _usefulContext.length > 40 ? _usefulContext.sublist(_usefulContext.length - 40) : _usefulContext)
         {'source': _cut(source, 600), 'translation': _cut(translation, 1200)},
     ],
     if (source != null && RegExp(r'^[A-Za-z][A-Za-z -]{1,40}$').hasMatch(source!)) 'source': source,
     if (work != null && work! > 0) 'work': work,
     if (page != null && page! >= 0) 'page': page,
+    if (effects) 'effects': true,
   };
 
   static String _cut(String text, int limit) => text.length <= limit ? text : text.substring(0, limit);

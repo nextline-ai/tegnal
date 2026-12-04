@@ -56,7 +56,8 @@ void main() {
         work: 3757937,
         page: 4,
         tags: ['female:big breasts'],
-        context: [('前', '앞')],
+        context: [('前', '앞'), ('ドキドキ', ''), ('OK', 'OK')],
+        effects: true,
       ),
     );
     expect(lines, ['안녕', '좋아♡']);
@@ -67,7 +68,9 @@ void main() {
     expect(sent['page'], 4);
     expect(sent['source'], 'japanese');
     expect(sent['own'], false);
+    // Lines left as drawn are not sent as context.
     expect((sent['context'] as List).single, {'source': '前', 'translation': '앞'});
+    expect(sent['effects'], isTrue);
     expect(service.pages?.weeklyLeft, 199);
     expect(service.pages?.isUnlimited(DateTime.utc(2026, 12, 5)), isTrue);
     expect(service.pages?.isUnlimited(DateTime.utc(2026, 12, 6, 0, 0, 1)), isFalse);
