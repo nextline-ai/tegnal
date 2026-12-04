@@ -134,22 +134,26 @@ object ComicTextTypesetting {
         val paper = median(paperSamples) ?: return null
         val flat = paperSamples.count { difference(it, paper) < SAME_COLOR } > paperSamples.size * 0.8
         val ink = inkColor(inkSamples, paper)
-        // The balloon: paper connected to the lettering, closing before the window's edge.
-        val similar = BooleanArray(w * h) { erase[it] || difference(page.rgb[at(it % w, it / w)], paper) < SAME_COLOR }
-        val centre = ((iy0 + iy1) / 2) * w + (ix0 + ix1) / 2
         val marks = erase.indices.filter { erase[it] }
-        val seed = if (similar[centre]) centre else marks.getOrNull(marks.size / 2)
+        // The balloon around this lettering: paper-coloured pixels and the lettering itself. Only
+        // the pixels around the lettering's own centre count (`labelAround`), so a balloon much
+        // larger than its text, or two balloons drawn into one, still gets a label where the
+        // lettering was, inside its own part of the outline.
+        val open = BooleanArray(w * h) { erase[it] || difference(page.rgb[at(it % w, it / w)], paper) < SAME_COLOR }
         var enclosed = false
         var label: DoubleArray? = null // left, top, width, height in page pixels
-        if (flat && seed != null) {
-            val region = flood(similar, seed, w, h)
-            val (fl, ft, fr, fb) = region.bounds
-            enclosed = fl > 0 && ft > 0 && fr < w && fb < h && region.count <= bw * bh * 12
-            val best = if (enclosed) widestRow(region.inside, w, region.bounds) else null
-            if (best != null) {
+        if (flat) {
+            val margin = max(bw, bh) * 0.5
+            val frame = intArrayOf(
+                max(0, (x0 - margin).toInt() - l), max(0, (y0 - margin).toInt() - t),
+                min(w, ceil(x1 + margin).toInt() - l), min(h, ceil(y1 + margin).toInt() - t),
+            )
+            val best = labelAround(open, w, ((x0 + x1) / 2).toInt() - l, ((y0 + y1) / 2).toInt() - t, frame)
+            if (best != null && best[2] > bw * 0.5 && best[3] > min(bw, bh) * 0.5) {
                 val pad = stroke.toDouble()
                 label = doubleArrayOf(best[0] + pad + l, best[1] + pad + t, max(1.0, best[2] - pad * 2), max(1.0, best[3] - pad * 2))
-            } else enclosed = false
+                enclosed = true
+            }
         }
         if (!enclosed) {
             // Lettering on the art: the label keeps the block's area and centre but runs wider,
@@ -185,29 +189,39 @@ object ComicTextTypesetting {
         )
     }
 
-    private class Region(val inside: BooleanArray, val count: Int, val bounds: List<Int>)
-
-    /** The widest rectangle around the region's middle rows that stays inside it: left, top, width, height. */
-    private fun widestRow(inside: BooleanArray, width: Int, bounds: List<Int>): DoubleArray? {
-        val (fl, top, fr, bottom) = bounds
+    /**
+     * The widest rectangle of [open] pixels around ([cx], [cy]) inside [frame] (left, top, right,
+     * bottom): each row's run of open pixels through `cx`, over the band of rows that have one
+     * without a break, trimmed where the balloon narrows. Left, top, width, height, or null.
+     */
+    private fun labelAround(open: BooleanArray, width: Int, cx: Int, cy: Int, frame: IntArray): DoubleArray? {
+        val fl = frame[0]; val ft = frame[1]; val fr = frame[2]; val fb = frame[3]
+        if (cx !in fl until fr || cy !in ft until fb) return null
+        fun run(y: Int): IntArray? {
+            val row = y * width
+            if (!open[row + cx]) return null
+            var left = cx; var right = cx + 1
+            while (left > fl && open[row + left - 1]) left--
+            while (right < fr && open[row + right]) right++
+            return intArrayOf(left, right)
+        }
+        if (run(cy) == null) return null
+        var top = cy; var bottom = cy + 1
+        while (top > ft && run(top - 1) != null) top--
+        while (bottom < fb && run(bottom) != null) bottom++
+        val runs = (top until bottom).map { run(it)!! }
         var best: DoubleArray? = null
         var bestScore = -1.0
-        for (inset in doubleArrayOf(0.10, 0.16, 0.22, 0.28, 0.34)) {
-            val low = top + ((bottom - top) * inset).toInt(); val high = bottom - ((bottom - top) * inset).toInt()
-            if (high <= low) continue
+        for (inset in doubleArrayOf(0.0, 0.06, 0.12, 0.2, 0.28, 0.36)) {
+            val low = ((bottom - top) * inset).toInt(); val high = (bottom - top) - ((bottom - top) * inset).toInt()
+            if (high - low < 2) continue
             var left = 0; var right = Int.MAX_VALUE
-            for (y in low until high) {
-                val row = y * width
-                val first = (fl until fr).firstOrNull { inside[row + it] }
-                val last = (fl until fr).lastOrNull { inside[row + it] }
-                if (first == null || last == null) { left = 0; right = 0; break }
-                left = max(left, first); right = min(right, last + 1)
-            }
+            for (index in low until high) { left = max(left, runs[index][0]); right = min(right, runs[index][1]) }
             if (right - left <= 4) continue
             val score = (right - left) * sqrt((high - low).toDouble())
             if (score > bestScore) {
                 bestScore = score
-                best = doubleArrayOf(left.toDouble(), low.toDouble(), (right - left).toDouble(), (high - low).toDouble())
+                best = doubleArrayOf(left.toDouble(), (top + low).toDouble(), (right - left).toDouble(), (high - low).toDouble())
             }
         }
         return best
@@ -279,25 +293,6 @@ object ComicTextTypesetting {
             for (y in height - 1 downTo 0) { if (across[y * width + x]) last = y; if (last - y <= radius) result[y * width + x] = true }
         }
         return result
-    }
-
-    private fun flood(open: BooleanArray, start: Int, width: Int, height: Int): Region {
-        val inside = BooleanArray(open.size)
-        val stack = ArrayDeque<Int>()
-        stack.addLast(start)
-        inside[start] = true
-        var count = 0; var left = width; var right = 0; var top = height; var bottom = 0
-        while (stack.isNotEmpty()) {
-            val index = stack.removeLast()
-            count++
-            val x = index % width; val y = index / width
-            left = min(left, x); right = max(right, x + 1); top = min(top, y); bottom = max(bottom, y + 1)
-            for (neighbour in neighbours(index, width, height)) if (open[neighbour] && !inside[neighbour]) {
-                inside[neighbour] = true
-                stack.addLast(neighbour)
-            }
-        }
-        return Region(inside, count, listOf(left, top, right, bottom))
     }
 
     fun median(samples: List<Int>): Int? {

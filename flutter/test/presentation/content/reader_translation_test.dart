@@ -405,6 +405,20 @@ void main() {
     expect(clean('[오류]'), isNull);
   });
 
+  test('labels set by the comic text models merge only when they share their balloon', () {
+    final patch = [TranslationPatch(area: Rect.zero, png: Uint8List(0))];
+    TranslatedRegion typeset(String text, Rect label) => TranslatedRegion(
+      text: text, left: label.left + 0.01, top: label.top + 0.01, width: label.width - 0.02, height: label.height - 0.02,
+      vertical: true, placement: label, background: const Color(0xFFFFFFFF), patches: patch);
+    // Two balloons drawn into one shape: labels side by side, touching, each in its own part.
+    final left = typeset('꿈을 꿨어', const Rect.fromLTWH(0.10, 0.10, 0.20, 0.20));
+    final right = typeset('기다리고 있어', const Rect.fromLTWH(0.305, 0.15, 0.20, 0.20));
+    expect(TranslatedRegion.mergingNearby([left, right]).map((region) => region.text), ['꿈을 꿨어', '기다리고 있어']);
+    // Two blocks in one balloon: their labels are nearly the same rectangle.
+    final other = typeset('오래전에', const Rect.fromLTWH(0.12, 0.11, 0.19, 0.19));
+    expect(TranslatedRegion.mergingNearby([left, other]).map((region) => region.text), ['꿈을 꿨어 오래전에']);
+  });
+
   test('readings close enough to touch become one balloon; distant ones stay apart', () {
     const first = TranslatedRegion(text: '오늘은', source: '今日は', left: 0.40, top: 0.15, width: 0.05, height: 0.15, vertical: true);
     const second = TranslatedRegion(text: '날씨가 좋네', source: 'いい天気', left: 0.35, top: 0.15, width: 0.045, height: 0.15, vertical: true);

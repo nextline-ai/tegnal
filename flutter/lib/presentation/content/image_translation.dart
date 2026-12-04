@@ -111,7 +111,16 @@ class TranslatedRegion {
   /// regions are in reading order.
   static List<TranslatedRegion> mergingNearby(List<TranslatedRegion> regions) {
     Rect box(TranslatedRegion region) => region.placement ?? Rect.fromLTWH(region.left, region.top, region.width, region.height);
-    bool touches(Rect a, Rect b) {
+    bool touches(TranslatedRegion first, TranslatedRegion second) {
+      final a = box(first), b = box(second);
+      if (first.typeset && second.typeset) {
+        // The comic text models read each block of lettering whole and set its label inside its own
+        // balloon: two labels are one balloon only when they share much of their area. Two balloons
+        // that touch, or are drawn into one shape, keep a label each where their lettering was.
+        if (!a.overlaps(b)) return false;
+        final shared = a.intersect(b);
+        return shared.width * shared.height >= 0.3 * math.min(a.width * a.height, b.width * b.height);
+      }
       // A gap of about a third of the smaller box's short side, never more than 2% of the page.
       final gap = math.min(0.02, 0.35 * math.min(a.shortestSide, b.shortestSide));
       return a.inflate(gap).overlaps(b);
@@ -121,7 +130,7 @@ class TranslatedRegion {
     for (final region in regions) {
       final joined = [
         for (final (index, group) in groups.indexed)
-          if (group.any((member) => touches(box(member), box(region)))) index,
+          if (group.any((member) => touches(member, region))) index,
       ];
       if (joined.isEmpty) {
         groups.add([region]);
