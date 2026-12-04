@@ -143,6 +143,116 @@ void main() {
     expect(CloudTranslator.silentRefusal(['ドキドキ'], ['']), isFalse, reason: 'sound effects alone');
   });
 
+  const serverRequest =
+      '{"request":{"model":"claude-haiku-5-5","max_tokens":4000,"system":[{"type":"text","text":"You translate."}],"messages":[{"role":"user","content":"This page:\\n1. 好き"}]}}';
+  const page = CloudTranslationRequest(lines: ['好き'], target: 'ko', source: 'japanese', context: [('前', '앞')]);
+
+  test('ChatGPT and Hugging Face get the server\'s prompt as chat messages; a refusal is asked again', () async {
+    final sent = <ChatHttpRequest>[];
+    var answer = jsonEncode({
+      'choices': [
+        {
+          'finish_reason': 'stop',
+          'message': {'content': '```json\n{"translations":["좋아"]}\n```'},
+        },
+      ],
+    });
+    transport.respond = (request) {
+      if (request.url.host == 'chat.test') return (200, serverRequest);
+      sent.add(request);
+      return (200, answer);
+    };
+    final keys = CloudTranslationKey(MemorySecretStore())
+      ..provider = CloudTranslationProvider.openai
+      ..apiKey = 'sk-o'
+      ..setModel('gpt-test', CloudTranslationProvider.openai);
+    final openai = CloudTranslator(chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport), credentials: credentials, key: keys);
+    expect(await openai.translate(page), ['좋아']);
+    expect(sent.single.url.toString(), 'https://api.openai.com/v1/chat/completions');
+    expect(sent.single.headers['Authorization'], 'Bearer sk-o');
+    final body = _body(sent.single);
+    expect(body['model'], 'gpt-test');
+    final messages = (body['messages'] as List).cast<Map>();
+    expect(messages.first['content'], startsWith('You translate.'));
+    expect(messages.first['content'], contains('Answer only with JSON'));
+    expect(messages.last['content'], 'This page:\n1. 好き');
+    expect(body['response_format'], isNotNull);
+
+    keys
+      ..provider = CloudTranslationProvider.huggingface
+      ..apiKey = 'hf_x';
+    sent.clear();
+    expect(await openai.translate(page), ['좋아']);
+    expect(sent.single.url.host, 'router.huggingface.co');
+    expect(_body(sent.single)['model'], CloudTranslationProvider.huggingface.defaultModel);
+
+    keys.provider = CloudTranslationProvider.openai;
+    answer = '{"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"No."}}]}';
+    sent.clear();
+    await expectLater(openai.translate(page), throwsA(const CloudTranslationError(CloudTranslationFailure.refused)));
+    expect(sent, hasLength(4));
+  });
+
+  test('Gemini and DeepL', () async {
+    final sent = <ChatHttpRequest>[];
+    var status = 200;
+    var answer = '{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{\\"translations\\":[\\"좋아\\"]}"}]}}]}';
+    transport.respond = (request) {
+      if (request.url.host == 'chat.test') return (200, serverRequest);
+      sent.add(request);
+      return (status, answer);
+    };
+    final keys = CloudTranslationKey(MemorySecretStore())
+      ..provider = CloudTranslationProvider.gemini
+      ..apiKey = 'AIza'
+      ..setModel('gemini-test', CloudTranslationProvider.gemini);
+    final service = CloudTranslator(chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport), credentials: credentials, key: keys);
+    expect(await service.translate(page), ['좋아']);
+    expect(sent.single.url.toString(), 'https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent');
+    expect(sent.single.headers['x-goog-api-key'], 'AIza');
+    answer = '{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}';
+    await expectLater(service.translate(page), throwsA(const CloudTranslationError(CloudTranslationFailure.refused)));
+
+    keys
+      ..provider = CloudTranslationProvider.deepl
+      ..apiKey = 'abc:fx';
+    sent.clear();
+    answer = '{"translations":[{"detected_source_language":"JA","text":"좋아ッ"}]}';
+    expect(await service.translate(page), ['좋아']);
+    expect(sent.single.url.toString(), 'https://api-free.deepl.com/v2/translate');
+    expect(sent.single.headers['Authorization'], 'DeepL-Auth-Key abc:fx');
+    expect(_body(sent.single), {'text': ['好き'], 'target_lang': 'KO', 'source_lang': 'JA', 'context': '前'});
+    expect(CloudTranslator.deepLTarget('en-US'), 'EN-US');
+    expect(CloudTranslator.deepLTarget('zh-Hant'), 'ZH-HANT');
+    expect(CloudTranslator.deepLTarget('pt'), 'PT-BR');
+    status = 403;
+    answer = '{"message":"Wrong endpoint"}';
+    await expectLater(service.translate(page), throwsA(const CloudTranslationError(CloudTranslationFailure.ownKey, detail: 'Wrong endpoint')));
+  });
+
+  test('each service lists its text models, newest first; an own Anthropic key can choose its model', () async {
+    transport.respond = (request) => switch (request.url.host) {
+      'api.openai.com' => (200, '{"data":[{"id":"gpt-old","created":1},{"id":"gpt-new","created":3},{"id":"gpt-audio-mini","created":4},{"id":"text-embedding-3","created":5}]}'),
+      'generativelanguage.googleapis.com' => (
+        200,
+        '{"models":[{"name":"models/gemini-x-flash","displayName":"Gemini X Flash","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-embedding-1","supportedGenerationMethods":["embedContent"]}]}',
+      ),
+      'anthropic.test' => (200, '{"data":[{"id":"claude-a","display_name":"Claude A"}]}'),
+      _ => (401, '{"error":"Invalid credentials in Authorization header"}'),
+    };
+    final service = translator();
+    expect((await service.models(const CloudTranslationOwnKey(provider: CloudTranslationProvider.openai, key: 'k'))).map((m) => m.id), ['gpt-new', 'gpt-old']);
+    expect(await service.models(const CloudTranslationOwnKey(provider: CloudTranslationProvider.gemini, key: 'k')), [const CloudTranslationModel('gemini-x-flash', 'Gemini X Flash')]);
+    expect((await service.models(const CloudTranslationOwnKey(key: 'k'))).single.name, 'Claude A');
+    expect(transport.requests.last.url.toString(), 'https://anthropic.test/v1/models?limit=1000');
+    expect(await service.models(const CloudTranslationOwnKey(provider: CloudTranslationProvider.deepl, key: 'k')), isEmpty);
+    await expectLater(
+      service.models(const CloudTranslationOwnKey(provider: CloudTranslationProvider.huggingface, key: 'bad')),
+      throwsA(const CloudTranslationError(CloudTranslationFailure.ownKey, detail: 'Invalid credentials in Authorization header')),
+    );
+    expect(CloudTranslator.withModel({'model': 'claude-haiku-5-5', 'max_tokens': 4000}, 'claude-a'), {'model': 'claude-a', 'max_tokens': 4000});
+  });
+
   test('server answers become errors that say what happened and whether the device may stand in', () async {
     final cases = <(int, String, CloudTranslationFailure)>[
       (429, '{"error":"pages","pages":{"weekly":200,"weeklyLeft":0,"resetsAt":"2026-12-06T15:00:00Z"}}', CloudTranslationFailure.pagesUsedUp),

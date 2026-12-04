@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/chat/cloud_translation.dart';
@@ -79,9 +81,9 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
                 SettingsLinkRow(
                   key: const ValueKey('cloudTranslation.key'),
                   title: L10n.text('Your API Key'),
-                  value: L10n.text(translator.usesOwnKey ? 'On' : 'Off'),
+                  value: translator.usesOwnKey ? translator.key.provider.title : L10n.text('Off'),
                   onTap: () async {
-                    await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationKeyView(keys: translator.key)));
+                    await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationKeyView(keys: translator.key, translator: translator)));
                     if (mounted) setState(() {});
                   },
                 ),
@@ -99,29 +101,90 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
   }
 }
 
-/// The reader's own Anthropic API key, kept in the device's secure storage.
+/// The reader's own API key, kept in the device's secure storage: the service (Claude, DeepL, ChatGPT, Gemini, Hugging
+/// Face), its key and the model, chosen from the list the service gives for the key each time this opens.
 class CloudTranslationKeyView extends StatefulWidget {
-  const CloudTranslationKeyView({super.key, required this.keys});
+  const CloudTranslationKeyView({super.key, required this.keys, this.translator});
   final CloudTranslationKey keys;
+  final CloudTranslator? translator;
 
   @override
   State<CloudTranslationKeyView> createState() => _CloudTranslationKeyViewState();
 }
 
 class _CloudTranslationKeyViewState extends State<CloudTranslationKeyView> {
+  late CloudTranslationProvider _provider = widget.keys.provider;
   late final _key = TextEditingController(text: widget.keys.apiKey ?? '');
   late final _workspace = TextEditingController(text: widget.keys.workspace ?? '');
+  late final _typedModel = TextEditingController(text: widget.keys.modelFor(_provider) ?? '');
+  late String _model = widget.keys.modelFor(_provider) ?? '';
+  List<CloudTranslationModel> _models = const [];
+  bool _loading = false;
+  String? _listError;
+  Timer? _wait;
+  int _generation = 0;
+
+  CloudTranslator get _translator => widget.translator ?? CloudTranslator.shared;
 
   @override
   void initState() {
     super.initState();
-    _key.addListener(() => setState(() {}));
+    _key.addListener(_keyChanged);
+    _loadModels();
   }
+
+  void _keyChanged() {
+    setState(() {});
+    // The list is read again when the key changes, after a short wait while it is typed.
+    _wait?.cancel();
+    _wait = Timer(const Duration(milliseconds: 500), _loadModels);
+  }
+
+  Future<void> _loadModels() async {
+    final generation = ++_generation;
+    final key = _key.text.trim();
+    setState(() {
+      _listError = null;
+      if (_provider == CloudTranslationProvider.deepl || key.isEmpty) _models = const [];
+    });
+    if (_provider == CloudTranslationProvider.deepl || key.isEmpty) return;
+    setState(() => _loading = true);
+    try {
+      final models = await _translator.models(CloudTranslationOwnKey(provider: _provider, key: key, workspace: _workspace.text.trim()));
+      if (!mounted || generation != _generation) return;
+      setState(() => _models = models);
+    } on CloudTranslationError catch (error) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _models = const [];
+        _listError = error.detail ?? error.message;
+      });
+    } finally {
+      if (mounted && generation == _generation) setState(() => _loading = false);
+    }
+  }
+
+  void _choose(CloudTranslationProvider provider) {
+    setState(() {
+      _provider = provider;
+      _key.removeListener(_keyChanged);
+      _key.text = widget.keys.apiKeyFor(provider) ?? '';
+      _key.addListener(_keyChanged);
+      _model = widget.keys.modelFor(provider) ?? '';
+      _typedModel.text = _model;
+      _models = const [];
+    });
+    _loadModels();
+  }
+
+  String get _chosenModel => _models.isEmpty ? _typedModel.text.trim() : _model;
 
   @override
   void dispose() {
+    _wait?.cancel();
     _key.dispose();
     _workspace.dispose();
+    _typedModel.dispose();
     super.dispose();
   }
 
@@ -129,13 +192,24 @@ class _CloudTranslationKeyViewState extends State<CloudTranslationKeyView> {
   Widget build(BuildContext context) {
     final row = FormColors.listRow.resolveFrom(context);
     final label = TegnalType.style(17, color: TegnalColors.label.resolveFrom(context));
+    final secondary = TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context));
+    final modelName = _model.isEmpty
+        ? L10n.text('Default')
+        : (_models.where((m) => m.id == _model).firstOrNull?.name ?? _model);
     return SettingsPage(
       title: L10n.text('Your API Key'),
       children: [
         FormSection(
           rowColor: row,
-          footer: Text(L10n.text('cloudTranslation.key.help')),
+          footer: Text(L10n.text(_provider.helpKey)),
           children: [
+            SettingsPickerRow<CloudTranslationProvider>(
+              key: const ValueKey('cloudTranslation.key.provider'),
+              title: L10n.text('Service'),
+              options: [for (final provider in CloudTranslationProvider.values) (provider, provider.title)],
+              selected: _provider,
+              onSelected: _choose,
+            ),
             FormRow(
               child: CupertinoTextField.borderless(
                 key: const ValueKey('cloudTranslation.key.field'),
@@ -148,18 +222,65 @@ class _CloudTranslationKeyViewState extends State<CloudTranslationKeyView> {
                 padding: EdgeInsets.zero,
               ),
             ),
-            FormRow(
-              child: CupertinoTextField.borderless(
-                controller: _workspace,
-                placeholder: L10n.text('Workspace ID (Optional)'),
-                autocorrect: false,
-                enableSuggestions: false,
-                style: label,
-                padding: EdgeInsets.zero,
+            if (_provider == CloudTranslationProvider.anthropic)
+              FormRow(
+                child: CupertinoTextField.borderless(
+                  controller: _workspace,
+                  placeholder: L10n.text('Workspace ID (Optional)'),
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  style: label,
+                  padding: EdgeInsets.zero,
+                ),
               ),
-            ),
           ],
         ),
+        if (_provider != CloudTranslationProvider.deepl) ...[
+          const SizedBox(height: 26),
+          FormSection(
+            rowColor: row,
+            header: Text(L10n.text('Model')),
+            footer: Text(L10n.text(_provider == CloudTranslationProvider.anthropic ? 'cloudTranslation.model.footer.anthropic' : 'cloudTranslation.model.footer')),
+            children: [
+              if (_models.isEmpty)
+                // No list (no key yet, or the service didn't answer): the model can still be typed.
+                FormRow(
+                  child: CupertinoTextField.borderless(
+                    controller: _typedModel,
+                    placeholder: _provider.defaultModel ?? L10n.text('Default'),
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    style: label,
+                    padding: EdgeInsets.zero,
+                  ),
+                )
+              else
+                SettingsLinkRow(
+                  key: const ValueKey('cloudTranslation.key.model'),
+                  title: L10n.text('Model'),
+                  value: modelName,
+                  onTap: () async {
+                    final chosen = await Navigator.of(context).push<String>(
+                      CupertinoPageRoute(builder: (_) => _CloudTranslationModelList(models: _models, selected: _model)),
+                    );
+                    if (chosen != null && mounted) setState(() => _model = chosen);
+                  },
+                ),
+              if (_loading)
+                FormRow(
+                  child: Row(
+                    children: [
+                      const CupertinoActivityIndicator(),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(L10n.text('Loading the latest models…'), style: secondary)),
+                    ],
+                  ),
+                )
+              else if (_listError case final error?)
+                FormRow(child: Text(L10n.text('The model list couldn’t be loaded: %@', [error]), style: secondary)),
+            ],
+          ),
+        ],
         const SizedBox(height: 26),
         FormSection(
           rowColor: row,
@@ -173,23 +294,57 @@ class _CloudTranslationKeyViewState extends State<CloudTranslationKeyView> {
                   ? null
                   : () {
                       widget.keys
-                        ..apiKey = _key.text
-                        ..workspace = _workspace.text;
+                        ..provider = _provider
+                        ..setApiKey(_key.text, _provider)
+                        ..setModel(_chosenModel, _provider);
+                      if (_provider == CloudTranslationProvider.anthropic) widget.keys.workspace = _workspace.text;
                       Navigator.of(context).pop();
                     },
             ),
-            if (widget.keys.isSet)
+            if (widget.keys.apiKeyFor(_provider) != null)
               SettingsLinkRow(
                 title: L10n.text('Remove Key'),
                 destructive: true,
                 chevron: false,
                 onTap: () {
                   widget.keys
-                    ..apiKey = null
-                    ..workspace = null;
+                    ..setApiKey(null, _provider)
+                    ..setModel(null, _provider);
+                  if (_provider == CloudTranslationProvider.anthropic) widget.keys.workspace = null;
                   Navigator.of(context).pop();
                 },
               ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// The models a key can choose, as `.pickerStyle(.navigationLink)`: Default first, the chosen one checked.
+class _CloudTranslationModelList extends StatelessWidget {
+  const _CloudTranslationModelList({required this.models, required this.selected});
+  final List<CloudTranslationModel> models;
+  final String selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = FormColors.listRow.resolveFrom(context);
+    final tint = TegnalColors.tint.resolveFrom(context);
+    Widget option(String id, String title) => SettingsLinkRow(
+      title: title,
+      chevron: false,
+      trailing: id == selected ? Icon(CupertinoIcons.checkmark_alt, size: 20, color: tint) : null,
+      onTap: () => Navigator.of(context).pop(id),
+    );
+    return SettingsPage(
+      title: L10n.text('Model'),
+      children: [
+        FormSection(
+          rowColor: row,
+          children: [
+            option('', L10n.text('Default')),
+            for (final model in models) option(model.id, model.name == model.id ? model.id : '${model.name} · ${model.id}'),
           ],
         ),
       ],
