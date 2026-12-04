@@ -76,6 +76,27 @@ void main() {
     expect(service.pages?.isUnlimited(DateTime.utc(2026, 12, 6, 0, 0, 1)), isFalse);
   });
 
+  test('a work counts its shared pages; a page is reported; cache only asks without the model and a miss says so', () async {
+    transport.respond = (request) {
+      if (request.url.path == '/v1/translation/work') return (200, '{"cached":12}');
+      if (request.url.path == '/v1/translate/report') return (200, '{"reported":true}');
+      return (404, '{"error":"miss"}');
+    };
+    final service = translator();
+    expect(await service.sharedPages(work: 3757937, target: 'ko', source: 'japanese'), 12);
+    expect(transport.requests.single.url.queryParameters, {'work': '3757937', 'target': 'ko', 'source': 'japanese'});
+    await service.report('b' * 64, CloudTranslationReport.misread);
+    expect(_body(transport.requests.last), {'id': 'b' * 64, 'kind': 'misread'});
+    await expectLater(
+      service.translated(const CloudTranslationRequest(lines: ['x'], target: 'ko', cacheOnly: true)),
+      throwsA(const CloudTranslationError(CloudTranslationFailure.miss)),
+    );
+    expect(_body(transport.requests.last)['cacheOnly'], isTrue);
+    expect(const CloudTranslationError(CloudTranslationFailure.miss).allowsDeviceFallback, isFalse);
+    transport.respond = (_) => (500, '');
+    expect(await service.sharedPages(work: 1, target: 'ko'), 0);
+  });
+
   test('server answers become errors that say what happened and whether the device may stand in', () async {
     final cases = <(int, String, CloudTranslationFailure)>[
       (429, '{"error":"pages","pages":{"weekly":200,"weeklyLeft":0,"resetsAt":"2026-12-06T15:00:00Z"}}', CloudTranslationFailure.pagesUsedUp),
