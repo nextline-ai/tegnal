@@ -210,8 +210,9 @@ enum ComicTextDecoding {
     static let start = 2, end = 3, firstText = 5, maximumLength = 300
     /// Per row: centre x, centre y, width, height (square pixels), objectness, two class scores.
     static let rowLength = 7
-    /// A block is read when objectness × its better class score reaches this.
-    static let threshold: Float = 0.4
+    /// A block is read when objectness × its better class score reaches this. Jagged or hand-drawn balloons
+    /// can score about 0.3 (0.29 on a page that lost one at 0.4); noise stays under 0.1.
+    static let threshold: Float = 0.25
     /// Of two blocks overlapping more than this (intersection over union), the weaker is dropped.
     static let duplicateOverlap: CGFloat = 0.35
     /// Each side of a block's crop grows by this share of its size.
@@ -455,6 +456,12 @@ enum ComicTextTypesetting {
                 label = CGRect(x: best.minX + pad + CGFloat(L), y: best.minY + pad + CGFloat(T),
                                width: max(1, best.width - pad * 2), height: max(1, best.height - pad * 2))
                 enclosed = true
+            }
+            // On dark or busy paper the search can settle on a sliver of one of two balloons the block
+            // reads as one; the lettering's own area is free once it is painted out, so the label never
+            // gets smaller than that.
+            if enclosed, Double(label.width * label.height) < bw * bh * 0.6 {
+                label = CGRect(x: x0, y: y0, width: bw, height: bh)
             }
         }
         if !enclosed {

@@ -781,7 +781,11 @@ class TranslatedRegionsLayer extends StatelessWidget {
         excludeSemantics: true,
         child: Stack(
           alignment: Alignment.center,
+          clipBehavior: Clip.none,
           children: [
+            // A balloon drawn around the wrapped lines in the paper's colour, so the translation stands apart from
+            // what the label crosses (a balloon's outline, a second balloon, the art), as on iOS.
+            Positioned.fill(child: CustomPaint(painter: _TranslationBubblePainter(label.text, sized, colors.fill))),
             if (region.outlined)
               text(
                 sized.copyWith(
@@ -964,4 +968,46 @@ abstract final class TranslationLabelFit {
     }
     return best;
   }
+}
+
+/// Rounded boxes around each line of a centred label, joined into one filled shape.
+class _TranslationBubblePainter extends CustomPainter {
+  _TranslationBubblePainter(this.text, this.style, this.color);
+  final String text;
+  final TextStyle style;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (text.isEmpty || color.a == 0) return;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+      textScaler: TextScaler.noScaling,
+      textWidthBasis: TextWidthBasis.longestLine,
+    )..layout(maxWidth: size.width);
+    final origin = Offset((size.width - painter.width) / 2, (size.height - painter.height) / 2);
+    final fontSize = style.fontSize ?? 14;
+    final padX = fontSize * 0.45, padY = fontSize * 0.35;
+    Path? shape;
+    for (final line in painter.computeLineMetrics()) {
+      if (line.width <= 0) continue;
+      final top = line.baseline - line.ascent;
+      final box = Rect.fromLTRB(
+        origin.dx + line.left - padX,
+        origin.dy + top - padY,
+        origin.dx + line.left + line.width + padX,
+        origin.dy + line.baseline + line.descent + padY,
+      );
+      final radius = math.min(box.height / 2, fontSize * 0.7);
+      final path = Path()..addRRect(RRect.fromRectAndRadius(box, Radius.circular(radius)));
+      shape = shape == null ? path : Path.combine(PathOperation.union, shape, path);
+    }
+    painter.dispose();
+    if (shape != null) canvas.drawPath(shape, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_TranslationBubblePainter old) => old.text != text || old.style != style || old.color != color;
 }

@@ -584,7 +584,10 @@ struct ReaderTranslationJob {
             let region = lines[index], text = texts[index]
             return region.text == text ? nil : region.replacingText(text)
         }
-        guard !balloons.isEmpty || visible.isEmpty else { throw ReaderModelTranslationError.invalidResult }
+        // Every line came back as it was: blamed on AI translation when it is on, not on Apple Intelligence.
+        guard !balloons.isEmpty || visible.isEmpty else {
+            throw cloud == nil ? ReaderModelTranslationError.invalidResult as Error : CloudTranslationError.server
+        }
         return job.crop.map { ReaderTranslationCrop.place(balloons, readIn: $0) } ?? balloons
     }
 
@@ -703,7 +706,11 @@ struct ReaderTranslationJob {
             let (list, id) = try await cloud.translated(request)
             if let id { idsByIndex[index] = id } else { idsByIndex.removeValue(forKey: index) }
             guard list.count == sources.count else { throw CloudTranslationError.server }
-            return (ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: []), false)
+            let page = ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: [])
+            // An answer whose every written line fails the checks (left untranslated, wrong language) is
+            // treated like a refusal, so the device translates the page instead of it showing an error.
+            if usable(page, for: sources, target: target) == nil, list.contains(where: { !$0.isEmpty }) { throw CloudTranslationError.refused }
+            return (page, false)
         } catch let error as CloudTranslationError where error.allowsDeviceFallback {
             if error == .blocked {
                 // Kept from Claude for its tags, for certain: Apple Intelligence declines such pages, so the standard

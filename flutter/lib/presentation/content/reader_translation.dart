@@ -469,6 +469,12 @@ class ReaderTranslationSession extends ChangeNotifier {
       _idsByIndex.remove(index);
     }
     if (lines.length != sources.length) throw const CloudTranslationError(CloudTranslationFailure.server);
+    // An answer whose every written line came back as it was is treated like a refusal, so the device translates the
+    // page instead (iOS does the same).
+    final written = [for (final (position, line) in lines.indexed) if (line.trim().isNotEmpty) (sources[position], line.trim())];
+    if (written.isNotEmpty && written.every((pair) => pair.$1.trim() == pair.$2)) {
+      throw const CloudTranslationError(CloudTranslationFailure.refused);
+    }
     if (_continues) _history[index] = [for (final (position, source) in sources.indexed) (source, lines[position])].take(40).toList();
     return lines;
   }
