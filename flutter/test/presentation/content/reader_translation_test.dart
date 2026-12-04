@@ -258,6 +258,29 @@ void main() {
     expect(sent, hasLength(1));
   });
 
+  test('Claude translation: an answer that leaves every line as it was goes to the device like a refusal', () async {
+    final transport = _ServerTransport((request) {
+      final lines = (jsonDecode(utf8.decode(request.body!)) as Map<String, Object?>)['lines'] as List;
+      return (200, jsonEncode({'translations': lines}));
+    });
+    final cloud = CloudTranslator(
+      chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport),
+      credentials: MemoryChatCredentials(token: 'dev.tok'),
+      key: CloudTranslationKey(MemorySecretStore()),
+    );
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences(), cloud: cloud, cache: ReaderTranslationCache())..toggle();
+    addTearDown(session.dispose);
+
+    session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0]);
+    await settle(session);
+    expect(session.message, 'AI translation declined this page.');
+    expect(calls.last['machine'], isNot(false), reason: 'the device translation takes the page');
+    expect(session.balloons(gallery.pages[0].hash), isNotEmpty);
+  });
+
   test('translation mode sends only the current page to the AI', () async {
     final source = FixtureContentSource();
     final gallery = await source.gallery(1001);
