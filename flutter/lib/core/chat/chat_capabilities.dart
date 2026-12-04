@@ -58,7 +58,7 @@ class ChatExercise {
     final kind = goal?['kind'], value = goal?['value'];
     if (title is! String || instruction is! String || tags == null || kind is! String) return null;
     final whole = value is int ? value : (value is double && value == value.roundToDouble() ? value.toInt() : null);
-    if (whole == null || title.trim().isEmpty || tags.length > 3 || !tags.every(ChatTags.atomic)) return null;
+    if (whole == null || title.trim().isEmpty || tags.length > ChatTags.maximum || !tags.every(ChatTags.atomic)) return null;
     switch (kind) {
       case 'time' when whole >= 10 && whole <= 3600:
       case 'count' when whole >= 1 && whole <= 100:
@@ -117,7 +117,7 @@ class ChatImages {
   static ChatImages? parse(Object? input) {
     final map = _map(input);
     final tags = _strings(map?['tags']), caption = map?['caption'];
-    if (tags == null || caption is! String || tags.isEmpty || tags.length > 3 || !tags.every(ChatTags.atomic)) return null;
+    if (tags == null || caption is! String || tags.isEmpty || tags.length > ChatTags.maximum || !tags.every(ChatTags.atomic)) return null;
     return ChatImages(tags: tags, caption: caption);
   }
 }
@@ -178,6 +178,21 @@ abstract final class ChatTags {
       !tag.startsWith('~');
 
   /// The searches to try in order when one finds nothing (§4): all tags, then one fewer from the end each time, down to none.
+  /// How many tags a search keeps. The first are the ones a short search falls back to.
+  static const maximum = 5;
+
+  /// A window's part tags, then the tags an answer added. When the answer names none of the part tags, the first part
+  /// tag is put in front so the kept part is in the picture.
+  static List<String> withPart(List<String> part, List<String> extras) {
+    final fitting = part.where(atomic).toList(), chosen = extras.where(atomic).toList();
+    final result = <String>[];
+    if (fitting.isNotEmpty && fitting.every((tag) => !chosen.contains(tag))) result.add(fitting.first);
+    for (final tag in chosen) {
+      if (!result.contains(tag)) result.add(tag);
+    }
+    return result.take(maximum).toList();
+  }
+
   static List<List<String>> attempts(List<String> tags) => [for (var count = tags.length; count >= 0; count--) tags.take(count).toList()];
 
   /// The first attempt `finds` says has images. A search that fails (null) is passed over like an empty one: a server that
@@ -345,12 +360,12 @@ class ChatCensor {
   }
 
   /// The recipe the chosen preset or Advanced started from, for `reset`: a preset's own layers, the standard ones for Advanced.
-  static CensorRecipe original(CensorSettings settings) => CensorPreset.named(settings.selection)?.recipe ?? CensorPreset.standard;
+  static CensorRecipe original(CensorSettings settings) => CensorPreset.named(settings.selection)?.recipe ?? CensorPreset.cover;
 
   /// These settings with the change made to the recipe in use. `canEnable`: a model is downloaded (without one, Censor stays off).
   CensorSettings applied(CensorSettings start, {required bool canEnable}) {
     var settings = start;
-    final standard = CensorPreset.standard.layers;
+    final standard = CensorPreset.cover.layers;
     var layers = [...settings.layers];
     final original = ChatCensor.original(settings);
     if (reset) {
@@ -456,21 +471,23 @@ class ChatCensor {
 /// `censor_preset` (§13.2): picks one of the presets and changes it broadly. Every field is always there; `same` leaves a
 /// setting as it is. Effect, strength and words act on every layer of the preset in use.
 class ChatCensorPreset {
-  const ChatCensorPreset({required this.preset, required this.effect, required this.strength, required this.words});
-  final String preset, effect, strength, words;
+  const ChatCensorPreset({required this.preset, required this.effect, required this.strength, required this.margin, required this.words});
+  final String preset, effect, strength, margin, words;
 
   static final presets = [for (final preset in CensorPreset.all) preset.id, CensorPreset.customID, 'off', 'same'];
   static const effects = ['mosaic', 'blur', 'black', 'same'];
   static const strengths = ['lower', 'higher', 'same'];
+  static const margins = ['smaller', 'larger', 'same'];
 
   /// Null unless every field is there with a value the server would send.
   static ChatCensorPreset? parse(Object? input) {
     final map = input is Map ? input : null;
     if (map == null) return null;
-    final preset = map['preset'], effect = map['effect'], strength = map['strength'], words = map['words'];
+    final preset = map['preset'], effect = map['effect'], strength = map['strength'], margin = map['margin'], words = map['words'];
     if (preset is! String || !presets.contains(preset) || effect is! String || !effects.contains(effect)) return null;
-    if (strength is! String || !strengths.contains(strength) || words is! String || words.characters.length > 200) return null;
-    return ChatCensorPreset(preset: preset, effect: effect, strength: strength, words: words);
+    if (strength is! String || !strengths.contains(strength) || margin is! String || !margins.contains(margin)) return null;
+    if (words is! String || words.characters.length > 200) return null;
+    return ChatCensorPreset(preset: preset, effect: effect, strength: strength, margin: margin, words: words);
   }
 
   CensorSettings applied(CensorSettings start, {required bool canEnable}) {
@@ -484,6 +501,7 @@ class ChatCensorPreset {
         settings = settings.copyWith(selection: preset, enabled: canEnable);
     }
     final range = CensorSettings.strengthRange;
+    final margins = CensorSettings.marginRange;
     final layers = [
       for (final start in settings.layers)
         () {
@@ -491,6 +509,8 @@ class ChatCensorPreset {
           if (effect != 'same' && one.effect != CensorEffect.band) one = one.copyWith(effect: CensorEffect.named(effect));
           if (strength == 'higher') one = one.copyWith(strength: math.min(range.max, one.strength * 1.5));
           if (strength == 'lower') one = one.copyWith(strength: math.max(range.min, one.strength / 1.5));
+          if (margin == 'larger') one = one.copyWith(margin: math.min(margins.max, one.margin + 0.02));
+          if (margin == 'smaller') one = one.copyWith(margin: math.max(margins.min, one.margin - 0.02));
           if (words != 'same') one = one.copyWith(text: words.split(RegExp(r'[\r\n]+')).join(' ').characters.take(CensorSettings.maximumText).toString());
           return one;
         }(),
@@ -501,6 +521,8 @@ class ChatCensorPreset {
   /// One line saying how the censor is set now, sent with every request to a bot with a censor tool and returned by this tool.
   static String state(CensorSettings settings, {required bool missingModels}) {
     var text = 'Image censor ${settings.enabled ? 'on' : 'off'}, preset ${settings.selection}${settings.isEdited(settings.selection) ? ' (changed)' : ''}';
+    final search = CensorPreset.named(settings.selection)?.tags ?? const <String>[];
+    if (search.isNotEmpty) text += ', part tags ${search.join(', ')}';
     final used = [
       for (final layer in settings.layers)
         if (layer.enabled && layer.blocks.isNotEmpty) layer,
@@ -510,6 +532,10 @@ class ChatCensorPreset {
       if (!effects.contains(layer.effect.name)) effects.add(layer.effect.name);
     }
     if (effects.isNotEmpty) text += ', effects ${effects.join('/')}';
+    final window = used.where((layer) => layer.mode == CensorMode.keep).firstOrNull;
+    if (window != null) {
+      text += ', strength ${(window.strength * 100).round()}%, margin ${(window.margin * 100).round()}%';
+    }
     final words = {
       for (final layer in used)
         if (layer.overlayText.isNotEmpty) layer.overlayText,

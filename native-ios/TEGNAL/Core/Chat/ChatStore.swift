@@ -166,6 +166,9 @@ final class ChatStore {
     @ObservationIgnored var censor: ((_ tool: String, _ input: ChatJSON) -> (result: String, record: ChatCensorRecord)?)?
     /// §13.3: how the censor is set now, sent with requests to bots that have a censor tool.
     @ObservationIgnored var censorState: () -> String? = { nil }
+    /// The part tags of the window in use now, after a censor tool in this answer has been applied. Empty when the
+    /// choice is Advanced or there is no window.
+    @ObservationIgnored var censorPartTags: () -> [String] = { [] }
 
     /// The server gave this device a token (it registers itself, without a code).
     private(set) var registered: Bool
@@ -782,6 +785,26 @@ final class ChatStore {
         #endif
     }
 
+    /// The part tags to keep in this thread's pictures: only a bot with a censor tool, and only while a window is in use.
+    private func partTags(for thread: UUID) -> [String] {
+        guard let botID = threads.first(where: { $0.id == thread })?.bot,
+              let bot = list?.bots.first(where: { $0.id == botID }),
+              bot.capabilities.contains(where: { ChatCapability(rawValue: $0)?.changesCensor == true }) else { return [] }
+        return censorPartTags()
+    }
+
+    private static func tags(in input: ChatJSON) -> [String] {
+        guard case .object(let fields) = input, case .array(let items)? = fields["tags"] else { return [] }
+        return items.compactMap { if case .string(let tag) = $0 { tag } else { nil } }
+    }
+
+    /// The same tool input with the window's part tag in front of the tags the answer chose.
+    private static func mergingPartTags(_ part: [String], into input: ChatJSON) -> ChatJSON {
+        guard case .object(var fields) = input else { return input }
+        fields["tags"] = .array(ChatTags.withPart(part, extras: tags(in: input)).map(ChatJSON.string))
+        return .object(fields)
+    }
+
     private func finishStream(_ thread: UUID, failure: ChatError?, cancelled: Bool) {
         defer { streaming = nil; sendingThread = nil; task = nil }
         guard var answer = streaming else { return }
@@ -806,6 +829,16 @@ final class ChatStore {
                 answer.tools[index].censor = made.record
             } else {
                 answer.tools[index].result = "Not changed: this app could not read the change."
+            }
+        }
+        // A window's part has to be in the picture, or Keep mosaics the whole frame. Tags the answer added stay after it.
+        let part = partTags(for: thread)
+        if !part.isEmpty {
+            if run?.threadID == thread, let tags = run?.tags { run?.use(tags: ChatTags.withPart(part, extras: tags)) }
+            for index in answer.tools.indices where answer.tools[index].name == ChatCapability.exercise.rawValue || answer.tools[index].name == ChatCapability.images.rawValue {
+                let extras = Self.tags(in: answer.tools[index].input)
+                if extras.isEmpty && answer.tools[index].name == ChatCapability.exercise.rawValue { continue }
+                answer.tools[index].input = Self.mergingPartTags(part, into: answer.tools[index].input)
             }
         }
         var messages = messages(thread)

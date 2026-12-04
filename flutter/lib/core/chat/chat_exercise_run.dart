@@ -178,7 +178,7 @@ class ChatExerciseRun extends ChangeNotifier {
   }
 
   void useTags(List<String> tags) {
-    this.tags = tags.where(ChatTags.atomic).take(3).toList();
+    this.tags = tags.where(ChatTags.atomic).take(ChatTags.maximum).toList();
     refresh(fallback: false);
   }
 

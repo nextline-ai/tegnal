@@ -1068,7 +1068,7 @@ void main() {
         'tags': tags,
         'goal': {'kind': kind, 'value': value},
       };
-      expect(ChatExercise.parse(input(['a', 'b', 'c', 'd'])), isNull, reason: 'At most three tags');
+      expect(ChatExercise.parse(input(['a', 'b', 'c', 'd', 'e', 'f'])), isNull, reason: 'At most five tags');
       expect(ChatExercise.parse(input(['rating:explicit'])), isNull, reason: 'Tags never carry filters');
       expect(ChatExercise.parse(input(['-solo'])), isNull);
       expect(ChatExercise.parse(input([], value: 5)), isNull, reason: 'time is 10–3600 seconds');

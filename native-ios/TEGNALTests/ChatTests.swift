@@ -407,7 +407,7 @@ final class ChatTests: XCTestCase {
             .object(["title": .string(title), "instruction": .string("i"), "tags": .array(tags.map(ChatJSON.string)),
                      "goal": .object(["kind": .string(kind), "value": .number(value)])])
         }
-        XCTAssertNil(ChatExercise(input(["a", "b", "c", "d"])), "At most three tags")
+        XCTAssertNil(ChatExercise(input(["a", "b", "c", "d", "e", "f"])), "At most five tags")
         XCTAssertNil(ChatExercise(input(["rating:explicit"])), "Tags never carry filters")
         XCTAssertNil(ChatExercise(input(["-solo"])))
         XCTAssertNil(ChatExercise(input([], value: 5)), "time is 10–3600 seconds")

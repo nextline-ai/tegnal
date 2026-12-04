@@ -59,25 +59,30 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('settings', () {
-    test('start off with the standard preset: a band over the eyes over body areas, exposed parts and feet', () {
+    test('start off on the face window: the head stays, the eyes are mosaicked', () {
       final settings = CensorSettings.load(MemoryPreferences());
       expect(settings.enabled, isFalse);
       expect(settings.selection, CensorPreset.standardID);
-      expect([for (final layer in settings.layers) layer.kind], ['eyes', 'body', 'exposed', 'feet']);
-      expect([for (final layer in settings.layers) layer.effect], [CensorEffect.band, CensorEffect.mosaic, CensorEffect.mosaic, CensorEffect.mosaic]);
-      expect(settings.custom, CensorPreset.standard, reason: 'Advanced starts as the standard preset');
+      expect([for (final layer in settings.layers) layer.kind], ['eyes', 'keep']);
+      expect([for (final layer in settings.layers) layer.effect], [CensorEffect.mosaic, CensorEffect.mosaic]);
+      expect([for (final layer in settings.layers) layer.mode], [CensorMode.cover, CensorMode.keep]);
+      expect(settings.layers.first.shape, CensorShape.circle);
+      expect(settings.custom, CensorPreset.standard, reason: 'Advanced starts as the window a new censor uses');
     });
 
     test('presets keep the ids and values iOS has', () {
-      expect([for (final preset in CensorPreset.all) preset.id], ['eyes', 'light', 'standard', 'strong', 'whole']);
-      expect([for (final layer in CensorPreset.named('strong')!.recipe.layers) layer.id], ['strong.eyes', 'strong.exposed', 'strong.body', 'strong.feet']);
-      final body = CensorPreset.standard.layers[1];
+      expect([for (final preset in CensorPreset.all) preset.id], ['face', 'breasts', 'pussy', 'penis', 'ass', 'armpit', 'feet']);
+      expect(CensorPreset.named('face')!.tags, ['ahegao', 'torogao']);
+      expect(ChatTags.withPart(['ahegao', 'torogao'], ['sex', 'embarrassed']), ['ahegao', 'sex', 'embarrassed']);
+      expect(ChatTags.withPart(['barefoot', 'pantyhose'], ['pantyhose', 'toes']), ['pantyhose', 'toes']);
+      expect(CensorPreset.named('armpit')!.recipe.layers.single.blocks, ['shoulder']);
+      expect(CensorPreset.named('armpit')!.recipe.layers.single.mode, CensorMode.keep);
+      expect(CensorPreset.named('feet')!.tags.first, 'barefoot');
+      final body = CensorPreset.cover.layers[1];
       expect(body.blocks.first, 'bareBreasts', reason: "The body model's blocks in catalog order");
       expect(body.blocks, containsAll(['chest', 'head', 'catHead', 'wings', 'jackO']));
       expect(body.blocks, isNot(contains('eyes')));
-      final whole = CensorPreset.named('whole')!.recipe.layers.single;
-      expect((whole.effect, whole.shape, whole.strength), (CensorEffect.blur, CensorShape.whole, 0.12));
-      expect(CensorPreset.named('light')!.recipe.layers.single.classNames, {'nipples', 'nipple', 'nipple_f', 'pussy', 'vagina', 'penis'});
+      expect(CensorPreset.cover.layers[2].classNames, {'nipples', 'nipple', 'nipple_f', 'pussy', 'vagina', 'penis'});
     });
 
     test('save, read back, and clamp what they read, in the shape iOS stores', () {
@@ -127,14 +132,14 @@ void main() {
 
     test('a preset changed on its page keeps the change apart and goes back when put back', () {
       final start = CensorSettings();
-      final light = CensorPreset.named('light')!.recipe;
-      final changed = start.withRecipe(CensorRecipe([light.layers.single.copyWith(effect: CensorEffect.black)]), 'light');
-      expect(changed.isEdited('light'), isTrue);
-      expect(changed.recipeFor('light').layers.single.effect, CensorEffect.black);
-      expect(changed.recipe, start.recipe, reason: 'The standard preset is still the one in use');
-      expect(changed.withRecipe(light, 'light').isEdited('light'), isFalse);
-      final layers = changed.copyWith(selection: 'light').withLayers([light.layers.single.copyWith(margin: 0.1)]);
-      expect(layers.recipeFor('light').layers.single.margin, 0.1, reason: 'The layers in use belong to the chosen preset');
+      final armpit = CensorPreset.named('armpit')!.recipe;
+      final changed = start.withRecipe(CensorRecipe([armpit.layers.single.copyWith(effect: CensorEffect.black)]), 'armpit');
+      expect(changed.isEdited('armpit'), isTrue);
+      expect(changed.recipeFor('armpit').layers.single.effect, CensorEffect.black);
+      expect(changed.recipe, start.recipe, reason: 'The face window is still the one in use');
+      expect(changed.withRecipe(armpit, 'armpit').isEdited('armpit'), isFalse);
+      final layers = changed.copyWith(selection: 'armpit').withLayers([armpit.layers.single.copyWith(margin: 0.1)]);
+      expect(layers.recipeFor('armpit').layers.single.margin, 0.1, reason: 'The layers in use belong to the chosen preset');
       expect(CensorSettings.fromJson(layers.toJson()), layers);
     });
 
@@ -178,7 +183,7 @@ void main() {
         expect(layers[1].blocks, ['nipples', 'vulva']);
         expect((layers[1].effect, layers[1].strength), (CensorEffect.blur, CensorSettings.strengthRange.max));
         expect((layers[2].enabled, layers[2].text, layers[2].effect), (false, 'HIDDEN', CensorEffect.band), reason: "Unsaved values keep the standard layer's");
-        expect(layers[0].blocks, CensorPreset.standard.layers[1].blocks);
+        expect(layers[0].blocks, CensorPreset.cover.layers[1].blocks);
         expect(layers.map((layer) => layer.id).toSet().length, 4);
       });
 
@@ -190,8 +195,8 @@ void main() {
         });
         final adopted = CensorSettings.load(defaults);
         expect(adopted.selection, CensorPreset.customID);
-        adopted.copyWith(selection: 'light').save(defaults);
-        expect(CensorSettings.load(defaults).selection, 'light');
+        adopted.copyWith(selection: 'feet').save(defaults);
+        expect(CensorSettings.load(defaults).selection, 'feet');
       });
     });
 
@@ -355,14 +360,14 @@ void main() {
       final eye = kind(changed, 'eyes');
       expect((eye.effect, eye.shape, eye.text), (CensorEffect.mosaic, CensorShape.circle, 'SECRET'));
       expect(eye.strength, closeTo(CensorSettings.defaultStrength * 1.5, 1e-9));
-      expect(kind(changed, 'body'), kind(start, 'body'));
       expect(eyes.applied(start, canEnable: false).enabled, isFalse, reason: 'No model downloaded');
-      final band = ChatCensor.parse(censorInput({'layer': 'eyes', 'area': 'box'}))!.applied(start, canEnable: true);
+      final banded = CensorSettings(selection: CensorPreset.customID, custom: CensorPreset.cover);
+      final band = ChatCensor.parse(censorInput({'layer': 'eyes', 'area': 'box'}))!.applied(banded, canEnable: true);
       expect(kind(band, 'eyes').effect, CensorEffect.black, reason: 'An area of its own leaves the band');
     });
 
     test('parts off leave every layer; parts on go back to their standard layer', () {
-      final start = CensorSettings();
+      final start = CensorSettings().withRecipe(CensorPreset.cover, CensorPreset.standardID);
       final off = ChatCensor.parse(
         censorInput({
           'parts_off': ['chest', 'feet'],
@@ -374,7 +379,7 @@ void main() {
       expect(kind(off, 'feet').blocks, isEmpty);
       expect(off.layers.first.kind, 'feet');
       final text = ChatCensor.describe(off, missingModels: false);
-      expect(text, startsWith('Censor off. Preset standard (changed). Layers, top first: feet on, cover, mosaic, box'));
+      expect(text, startsWith('Censor off. Preset face (changed). Layers, top first: feet on, cover, mosaic, box'));
       expect(text, contains('Parts in no layer: chest, feet.'));
       final on = ChatCensor.parse(
         censorInput({
@@ -382,12 +387,12 @@ void main() {
         }),
       )!.applied(off, canEnable: true);
       expect(kind(on, 'body').blocks.last, 'chest');
-      final light = start.copyWith(selection: 'light');
+      final covering = CensorSettings(selection: CensorPreset.customID, custom: CensorRecipe([CensorPreset.cover.layers[2]]));
       final eyesOn = ChatCensor.parse(
         censorInput({
           'parts_on': ['eyes'],
         }),
-      )!.applied(light, canEnable: true);
+      )!.applied(covering, canEnable: true);
       expect(eyesOn.layers.single.blocks, contains('eyes'), reason: 'No eyes layer: the first covering layer takes it');
       expect(ChatCensor.parse(censorInput({'reset': true}))!.applied(off, canEnable: true).isEdited(CensorPreset.standardID), isFalse);
     });
@@ -401,70 +406,77 @@ void main() {
           'area': 'whole',
           'move': 'top',
         }),
-      )!.applied(CensorSettings(), canEnable: true);
+      )!.applied(CensorSettings().withRecipe(CensorPreset.cover, CensorPreset.standardID), canEnable: true);
       final body = kind(changed, 'body');
       expect(body.blocks.toSet().intersection({'chest', 'legsApart', 'standingSplitBare'}), isEmpty);
       expect((body.mode, body.shape), (CensorMode.keep, CensorShape.box));
       final text = ChatCensor.describe(changed, missingModels: false);
-      expect(text, startsWith('Censor off. Preset standard (changed). Layers, top first: body on, keep, mosaic, box'));
+      expect(text, startsWith('Censor off. Preset face (changed). Layers, top first: body on, keep, mosaic, box'));
       expect(text, endsWith('Parts in no layer: chest, legs_apart.'));
       expect(text.length, lessThanOrEqualTo(ChatWireRequest.maximumResultText));
     });
 
     test('a layer the preset lacks comes from the standard one, in its place', () {
-      final light = CensorSettings(selection: 'light');
-      final made = ChatCensor.parse(censorInput({'layer': 'eyes', 'effect': 'black'}))!.applied(light, canEnable: true);
-      expect([for (final layer in made.layers) layer.kind], ['eyes', 'exposed']);
+      final armpit = CensorSettings(selection: 'armpit');
+      final made = ChatCensor.parse(censorInput({'layer': 'eyes', 'effect': 'black'}))!.applied(armpit, canEnable: true);
+      expect([for (final layer in made.layers) layer.kind], ['eyes', 'keep']);
       expect(made.layers.first.effect, CensorEffect.black);
-      final reset = ChatCensor.parse(censorInput({'layer': 'exposed', 'reset': true}))!.applied(made, canEnable: true);
-      expect(reset.layers.last, CensorPreset.named('light')!.recipe.layers.single);
+      final reset = ChatCensor.parse(censorInput({'layer': 'eyes', 'reset': true}))!.applied(made, canEnable: true);
+      expect(reset.layers.first.effect, CensorEffect.band);
+      expect(reset.layers.last, CensorPreset.named('armpit')!.recipe.layers.single);
       expect(ChatCensor.layerName(const CensorLayer(id: 'x', blocks: ['catHead', 'foxHead', 'wings'])), 'animal_heads+wings');
     });
 
     test('censor_preset picks a preset and changes all its layers', () {
-      expect(ChatCensorPreset.parse({'preset': 'strong'}), isNull);
-      expect(ChatCensorPreset.parse({'preset': 'loud', 'effect': 'same', 'strength': 'same', 'words': 'same'}), isNull);
-      expect(ChatCensorPreset.parse({'preset': 'strong', 'effect': 'band', 'strength': 'same', 'words': 'same'}), isNull, reason: 'No band for every layer');
+      expect(ChatCensorPreset.parse({'preset': 'feet'}), isNull);
+      expect(ChatCensorPreset.parse({'preset': 'loud', 'effect': 'same', 'strength': 'same', 'margin': 'same', 'words': 'same'}), isNull);
+      expect(ChatCensorPreset.parse({'preset': 'feet', 'effect': 'band', 'strength': 'same', 'margin': 'same', 'words': 'same'}), isNull, reason: 'No band for every layer');
       final start = CensorSettings();
-      final strong = ChatCensorPreset.parse({'preset': 'strong', 'effect': 'mosaic', 'strength': 'lower', 'words': 'NO'})!.applied(start, canEnable: true);
-      expect((strong.enabled, strong.selection), (true, 'strong'));
+      final feet = ChatCensorPreset.parse({'preset': 'feet', 'effect': 'blur', 'strength': 'lower', 'margin': 'same', 'words': 'NO'})!.applied(start, canEnable: true);
+      expect((feet.enabled, feet.selection), (true, 'feet'));
+      expect(feet.layers.single.effect, CensorEffect.blur);
+      expect(feet.layers.single.strength, closeTo(0.06 / 1.5, 1e-9));
+      expect(feet.layers.every((layer) => layer.text == 'NO'), isTrue);
+      expect(start.isEdited('feet'), isFalse);
+      final cover = CensorSettings(selection: CensorPreset.customID, custom: CensorPreset.cover);
+      final broad = ChatCensorPreset.parse({'preset': 'custom', 'effect': 'mosaic', 'strength': 'same', 'margin': 'same', 'words': 'NO'})!.applied(cover, canEnable: true);
       expect(
-        [for (final layer in strong.layers) layer.effect],
+        [for (final layer in broad.layers) layer.effect],
         [CensorEffect.band, CensorEffect.mosaic, CensorEffect.mosaic, CensorEffect.mosaic],
-        reason: 'The band stays',
+        reason: 'A band is left alone when every layer is changed',
       );
-      expect(strong.layers[2].strength, closeTo(0.08 / 1.5, 1e-9));
-      expect(strong.layers.every((layer) => layer.text == 'NO'), isTrue);
-      expect(start.isEdited('strong'), isFalse);
       expect(
-        ChatCensorPreset.parse({'preset': 'whole', 'effect': 'same', 'strength': 'same', 'words': 'same'})!.applied(start, canEnable: false).enabled,
+        ChatCensorPreset.parse({'preset': 'face', 'effect': 'same', 'strength': 'same', 'margin': 'same', 'words': 'same'})!.applied(start, canEnable: false).enabled,
         isFalse,
       );
-      final off = ChatCensorPreset.parse({'preset': 'off', 'effect': 'same', 'strength': 'same', 'words': 'same'})!.applied(strong, canEnable: true);
-      expect((off.enabled, off.selection), (false, 'strong'));
-      expect(ChatCensorPreset.state(strong, missingModels: false), 'Image censor on, preset strong (changed), effects band/mosaic, words "NO".');
+      final off = ChatCensorPreset.parse({'preset': 'off', 'effect': 'same', 'strength': 'same', 'margin': 'same', 'words': 'same'})!.applied(feet, canEnable: true);
+      expect((off.enabled, off.selection), (false, 'feet'));
+      expect(
+        ChatCensorPreset.state(feet, missingModels: false),
+        'Image censor on, preset feet (changed), part tags barefoot, pantyhose, soles, toes, footjob, effects blur, strength 4%, margin 5%, words "NO".',
+      );
       expect(
         ChatCensorPreset.state(start, missingModels: true),
-        'Image censor off, preset standard, effects band/mosaic. Models not downloaded, so it cannot be on yet; the card offers the download.',
+        'Image censor off, preset face, part tags ahegao, torogao, effects mosaic, strength 6%, margin 4%. Models not downloaded, so it cannot be on yet; the card offers the download.',
       );
     });
 
     test('the shared state changes and Undo puts it back', () {
       final state = CensorState(MemoryPreferences());
-      final made = ChatCensorTool.apply('censor', censorInput({'layer': 'exposed', 'effect': 'blur'}), state: state)!;
-      expect(kind(state.settings, 'exposed').effect, CensorEffect.blur);
-      expect(made.result, contains('exposed on, cover, blur, circle'));
+      final made = ChatCensorTool.apply('censor', censorInput({'layer': 'eyes', 'effect': 'blur'}), state: state)!;
+      expect(kind(state.settings, 'eyes').effect, CensorEffect.blur);
+      expect(made.result, contains('eyes on, cover, blur, circle'));
       final record = ChatCensorRecord.parse(jsonDecode(jsonEncode(made.record.toJson())))!;
       expect(record.before, made.record.before);
       final undone = ChatCensorTool.undo(record, state: state);
-      expect(kind(state.settings, 'exposed').effect, CensorEffect.mosaic);
-      expect(undone, startsWith('The person undid this change. Image censor off, preset standard'));
-      final preset = ChatCensorTool.apply('censor_preset', {'preset': 'eyes', 'effect': 'same', 'strength': 'same', 'words': 'same'}, state: state)!;
-      expect(state.settings.selection, 'eyes');
-      expect(preset.result, startsWith('Image censor off, preset eyes'), reason: 'No model downloaded, so it stays off');
+      expect(kind(state.settings, 'eyes').effect, CensorEffect.mosaic);
+      expect(undone, startsWith('The person undid this change. Image censor off, preset face'));
+      final preset = ChatCensorTool.apply('censor_preset', {'preset': 'feet', 'effect': 'same', 'strength': 'same', 'margin': 'same', 'words': 'same'}, state: state)!;
+      expect(state.settings.selection, 'feet');
+      expect(preset.result, startsWith('Image censor off, preset feet'), reason: 'No model downloaded, so it stays off');
       expect(preset.record.needsModels, isTrue);
       expect(ChatCensorTool.apply('censor_preset', censorInput(), state: state), isNull);
-      expect(ChatCensorTool.state(state: state), startsWith('Image censor off, preset eyes'));
+      expect(ChatCensorTool.state(state: state), startsWith('Image censor off, preset feet'));
     });
 
     test('records an older build kept read without Undo', () {

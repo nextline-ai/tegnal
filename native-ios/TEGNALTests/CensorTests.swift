@@ -16,19 +16,26 @@ final class CensorTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = CensorSettings.load(defaults)
         XCTAssertFalse(settings.enabled)
-        XCTAssertEqual(settings.selection, "standard")
-        XCTAssertEqual(settings.layers.map(\.kind), ["eyes", "body", "exposed", "feet"])
-        XCTAssertEqual(settings.layers.map(\.effect), [.band, .mosaic, .mosaic, .mosaic])
-        XCTAssertEqual(settings.layers.map(\.shape), [.box, .box, .circle, .box])
-        XCTAssertTrue(settings.layers.allSatisfy { $0.enabled && $0.mode == .cover })
-        // The standard preset covers every class of every published model.
-        XCTAssertTrue(Set(CensorPart.publishedClasses.values.flatMap { $0 }).isSubset(of: settings.recipe.layers.reduce(into: Set<String>()) { $0.formUnion($1.classNames) }))
-        XCTAssertEqual(settings.custom, settings.recipe, "Advanced starts as the standard preset")
+        XCTAssertEqual(settings.selection, CensorPreset.standardID)
+        XCTAssertEqual(settings.layers.map(\.kind), ["eyes", "keep"])
+        XCTAssertEqual(settings.layers.map(\.effect), [.mosaic, .mosaic])
+        XCTAssertEqual(settings.layers.map(\.mode), [.cover, .keep])
+        XCTAssertEqual(settings.layers.map(\.shape), [.circle, .box])
+        XCTAssertEqual(CensorPreset.named("face")?.tags, ["ahegao", "torogao"])
+        XCTAssertEqual(ChatTags.withPart(["ahegao", "torogao"], extras: ["sex", "embarrassed"]), ["ahegao", "sex", "embarrassed"])
+        XCTAssertEqual(ChatTags.withPart(["barefoot", "pantyhose"], extras: ["pantyhose", "toes"]), ["pantyhose", "toes"])
+        // The full cover, which a detailed change still grafts from, covers every class of every published model.
+        XCTAssertTrue(Set(CensorPart.publishedClasses.values.flatMap { $0 }).isSubset(of: CensorPreset.cover.layers.reduce(into: Set<String>()) { $0.formUnion($1.classNames) }))
+        XCTAssertEqual(settings.custom, settings.recipe, "Advanced starts as the window a new censor uses")
     }
 
     func testEveryPresetUsesKnownBlocksAndUniqueLayerIDs() {
         let available = Set(CensorPart.parts(for: Set(CensorPart.publishedClasses.values.flatMap { $0 })).map(\.id))
-        XCTAssertEqual(CensorPreset.all.map(\.id), ["eyes", "light", "standard", "strong", "whole"])
+        XCTAssertEqual(CensorPreset.all.map(\.id), ["face", "breasts", "pussy", "penis", "ass", "armpit", "feet"])
+        XCTAssertEqual(CensorPreset.named("armpit")?.tags, ["armpits"])
+        XCTAssertEqual(CensorPreset.named("armpit")?.recipe.layers.map(\.blocks), [["shoulder"]])
+        XCTAssertEqual(CensorPreset.named("breasts")?.recipe.layers.map(\.blocks), [["bareBreasts", "bareSideBreast", "nipples"]])
+        XCTAssertEqual(CensorPreset.named("feet")?.tags.first, "barefoot")
         var ids = Set<String>()
         for preset in CensorPreset.all {
             for layer in preset.recipe.layers {
@@ -47,10 +54,10 @@ final class CensorTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         var settings = CensorSettings()
-        settings.selection = "strong"
+        settings.selection = "armpit"
         settings.layers[0].effect = .black
-        XCTAssertTrue(settings.isEdited("strong"))
-        XCTAssertFalse(settings.isEdited("standard"))
+        XCTAssertTrue(settings.isEdited("armpit"))
+        XCTAssertFalse(settings.isEdited("face"))
         var rabbit = CensorLayer(blocks: ["rabbitHead", "catHead"], effect: .blur)
         rabbit.mode = .keep; rabbit.title = "Pets"
         settings.custom = CensorRecipe(layers: [rabbit])
@@ -61,8 +68,8 @@ final class CensorTests: XCTestCase {
         XCTAssertEqual(read.recipe(for: "custom").layers.first?.classNames, ["hrabb", "hcat"])
         // Putting a preset's layers back as they started clears its change.
         var restored = read
-        restored.setRecipe(CensorPreset.named("strong")!.recipe, for: "strong")
-        XCTAssertFalse(restored.isEdited("strong"))
+        restored.setRecipe(CensorPreset.named("armpit")!.recipe, for: "armpit")
+        XCTAssertFalse(restored.isEdited("armpit"))
         // Out-of-range values from another build are brought back into range.
         let odd = try JSONDecoder().decode(CensorLayer.self, from: Data(#"{"blocks":["eyes"],"strength":9,"margin":-1}"#.utf8))
         XCTAssertEqual(odd.strength, CensorSettings.strengthRange.upperBound)
@@ -77,7 +84,7 @@ final class CensorTests: XCTestCase {
         // Never changed: the standard preset.
         defaults.set(Data(#"[{"modelID":"deepghs-eye-v1-n","effect":"band","shape":"box","margin":0.01},{"modelID":"booru-yolo-aa22","margin":0.02},{"modelID":"deepghs-censor-v1-n","shape":"circle","margin":0.03},{"modelID":"foot-anime-v3","margin":0.02}]"#.utf8),
                      forKey: CensorSettings.legacyLayersKey)
-        XCTAssertEqual(CensorSettings.load(defaults).selection, "standard")
+        XCTAssertEqual(CensorSettings.load(defaults).selection, CensorPreset.standardID)
         // Changed: Advanced, with the old order, effects and switched-off parts; a model without a layer keeps its place.
         defaults.set(Data(#"[{"modelID":"deepghs-censor-v1-n","effect":"blur","disabledParts":["penis"]},{"modelID":"deepghs-eye-v1-n","effect":"band","margin":0.01,"text":"X"}]"#.utf8),
                      forKey: CensorSettings.legacyLayersKey)
@@ -130,7 +137,7 @@ final class CensorTests: XCTestCase {
         var settings = CensorSettings(), other = settings
         other.layers.reverse()
         XCTAssertNotEqual(settings.signature, other.signature)
-        other = settings; other.selection = "eyes"
+        other = settings; other.selection = "feet"
         XCTAssertNotEqual(settings.signature, other.signature)
         other = settings; other.enabled = true
         XCTAssertEqual(settings.signature, other.signature)
@@ -486,7 +493,7 @@ final class CensorTests: XCTestCase {
         let again = try JSONDecoder().decode(CensorLayer.self, from: JSONEncoder().encode(layer))
         XCTAssertEqual(again.effect, .band)
         XCTAssertEqual(again.text.count, CensorSettings.maximumText)
-        XCTAssertEqual(CensorSettings().layers.first?.effect, .band, "The eye layer starts as a band")
+        XCTAssertEqual(CensorSettings().layers.first?.effect, .mosaic, "The eye layer of the face window starts as a mosaic")
     }
 
     private static func censorInput(_ fields: [String: ChatJSON]) -> ChatJSON {
@@ -514,57 +521,61 @@ final class CensorTests: XCTestCase {
         XCTAssertEqual(eye.effect, .mosaic); XCTAssertEqual(eye.shape, .circle); XCTAssertEqual(eye.text, "SECRET")
         XCTAssertEqual(eye.strength, CensorSettings.defaultStrength * 1.5, accuracy: 0.0001)
         XCTAssertEqual(layer(changed, "body"), layer(start, "body"), "Other layers stay")
-        XCTAssertTrue(changed.isEdited("standard"), "The change goes into the preset in use")
+        XCTAssertTrue(changed.isEdited("face"), "The change goes into the preset in use")
         XCTAssertFalse(eyes.applied(to: start, canEnable: false).enabled, "No model downloaded: it stays off")
         eyes.words = ""
         XCTAssertEqual(layer(eyes.applied(to: changed, canEnable: true), "eyes")?.text, "", "Empty words remove them")
 
-        // An area on a band layer means a shape of its own: the band becomes black.
+        // An area on a band layer means a shape of its own: the band becomes black. The face window's eyes are a mosaic, so this uses the full cover.
+        var banded = CensorSettings(); banded.selection = CensorPreset.customID; banded.custom = CensorPreset.cover
         let area = try XCTUnwrap(ChatCensor(Self.censorInput(["layer": .string("eyes"), "area": .string("box")])))
-        XCTAssertEqual(layer(area.applied(to: start, canEnable: true), "eyes")?.effect, .black)
+        XCTAssertEqual(layer(area.applied(to: banded, canEnable: true), "eyes")?.effect, .black)
 
         // Parts leave every layer; keep never covers the whole image; move and reset.
         let parts = try XCTUnwrap(ChatCensor(Self.censorInput(["parts_off": .array([.string("chest"), .string("legs_apart")]), "layer": .string("body"),
                                                                  "mode": .string("keep"), "area": .string("whole"), "move": .string("top")])))
-        changed = parts.applied(to: start, canEnable: true)
+        var covered = CensorSettings(); covered.setRecipe(CensorPreset.cover, for: CensorPreset.standardID)
+        changed = parts.applied(to: covered, canEnable: true)
         let body = try XCTUnwrap(layer(changed, "body"))
         XCTAssertTrue(Set(body.blocks).isDisjoint(with: ["chest", "legsApart", "standingSplitBare"]))
         XCTAssertEqual(body.mode, .keep); XCTAssertEqual(body.shape, .box)
         XCTAssertEqual(changed.layers.first?.kind, "body")
         let text = ChatCensor.describe(changed, missingModels: false)
-        XCTAssertTrue(text.hasPrefix("Censor off. Preset standard (changed). Layers, top first: body on, keep, mosaic, box"), text)
+        XCTAssertTrue(text.hasPrefix("Censor off. Preset face (changed). Layers, top first: body on, keep, mosaic, box"), text)
         XCTAssertTrue(text.hasSuffix("Parts in no layer: chest, legs_apart."), text)
         XCTAssertLessThanOrEqual(text.count, ChatWireRequest.maximumResultText)
         // Parts on: back in the layer of their kind.
         let back = try XCTUnwrap(ChatCensor(Self.censorInput(["parts_on": .array([.string("chest")])]))).applied(to: changed, canEnable: true)
         XCTAssertTrue(layer(back, "body")?.blocks.contains("chest") == true)
         let reset = try XCTUnwrap(ChatCensor(Self.censorInput(["reset": .bool(true)])))
-        XCTAssertEqual(reset.applied(to: changed, canEnable: true).layers, CensorPreset.named("standard")!.recipe.layers)
-        // A layer the preset lacks comes from the standard preset when asked for.
-        var eyesOnly = CensorSettings(); eyesOnly.selection = "eyes"
-        let feet = try XCTUnwrap(ChatCensor(Self.censorInput(["layer": .string("feet"), "layer_on": .string("on")]))).applied(to: eyesOnly, canEnable: true)
-        XCTAssertEqual(feet.layers.map(\.kind), ["eyes", "feet"])
+        XCTAssertEqual(reset.applied(to: changed, canEnable: true).layers, CensorPreset.named(CensorPreset.standardID)!.recipe.layers)
+        // A layer the window lacks comes from the full cover, in that cover's order.
+        let feet = try XCTUnwrap(ChatCensor(Self.censorInput(["layer": .string("feet"), "layer_on": .string("on")]))).applied(to: CensorSettings(), canEnable: true)
+        XCTAssertEqual(feet.layers.map(\.kind), ["eyes", "feet", "keep"])
     }
 
     func testThePresetToolPicksAPresetAndChangesItBroadly() throws {
-        func input(_ preset: String, effect: String = "same", strength: String = "same", words: String = "same") -> ChatJSON {
-            .object(["preset": .string(preset), "effect": .string(effect), "strength": .string(strength), "words": .string(words)])
+        func input(_ preset: String, effect: String = "same", strength: String = "same", margin: String = "same", words: String = "same") -> ChatJSON {
+            .object(["preset": .string(preset), "effect": .string(effect), "strength": .string(strength), "margin": .string(margin), "words": .string(words)])
         }
-        XCTAssertNil(ChatCensorPreset(.object(["preset": .string("eyes")])))
+        XCTAssertNil(ChatCensorPreset(.object(["preset": .string("face")])))
         XCTAssertNil(ChatCensorPreset(input("maximum")))
-        XCTAssertNil(ChatCensorPreset(input("eyes", effect: "band")))
+        XCTAssertNil(ChatCensorPreset(input("face", effect: "band")))
         let start = CensorSettings()
         XCTAssertEqual(try XCTUnwrap(ChatCensorPreset(input("same"))).applied(to: start, canEnable: true), start)
-        let strong = try XCTUnwrap(ChatCensorPreset(input("strong", effect: "mosaic", words: "NO"))).applied(to: start, canEnable: true)
-        XCTAssertTrue(strong.enabled)
-        XCTAssertEqual(strong.selection, "strong")
-        XCTAssertEqual(strong.layers.map(\.effect), [.band, .mosaic, .mosaic, .mosaic], "The band stays")
-        XCTAssertTrue(strong.layers.allSatisfy { $0.text == "NO" })
-        XCTAssertFalse(try XCTUnwrap(ChatCensorPreset(input("eyes"))).applied(to: start, canEnable: false).enabled)
+        let feet = try XCTUnwrap(ChatCensorPreset(input("feet", effect: "blur", words: "NO"))).applied(to: start, canEnable: true)
+        XCTAssertTrue(feet.enabled)
+        XCTAssertEqual(feet.selection, "feet")
+        XCTAssertEqual(feet.layers.map(\.effect), [.blur])
+        XCTAssertTrue(feet.layers.allSatisfy { $0.text == "NO" })
+        var cover = CensorSettings(); cover.selection = CensorPreset.customID; cover.custom = CensorPreset.cover
+        let broad = try XCTUnwrap(ChatCensorPreset(input("custom", effect: "mosaic", words: "NO"))).applied(to: cover, canEnable: true)
+        XCTAssertEqual(broad.layers.map(\.effect), [.band, .mosaic, .mosaic, .mosaic], "A band is left alone when every layer is changed")
+        XCTAssertFalse(try XCTUnwrap(ChatCensorPreset(input("face"))).applied(to: start, canEnable: false).enabled)
         var on = start; on.enabled = true
         XCTAssertFalse(try XCTUnwrap(ChatCensorPreset(input("off"))).applied(to: on, canEnable: true).enabled)
-        let line = ChatCensorPreset.state(strong, missingModels: false)
-        XCTAssertEqual(line, "Image censor on, preset strong (changed), effects band/mosaic, words \"NO\".")
+        let line = ChatCensorPreset.state(feet, missingModels: false)
+        XCTAssertEqual(line, "Image censor on, preset feet (changed), part tags barefoot, pantyhose, soles, toes, footjob, effects blur, strength 6%, margin 5%, words \"NO\".")
         XCTAssertLessThanOrEqual(line.count, ChatWireRequest.maximumCensorState)
     }
 
@@ -573,16 +584,16 @@ final class CensorTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         let state = CensorState(defaults: defaults)
-        let made = try XCTUnwrap(ChatCensorTool.apply("censor", Self.censorInput(["layer": .string("exposed"), "effect": .string("blur")]), state: state))
-        XCTAssertEqual(state.settings.layers.first { $0.kind == "exposed" }?.effect, .blur)
-        XCTAssertEqual(CensorSettings.load(defaults).layers.first { $0.kind == "exposed" }?.effect, .blur, "Saved at once")
-        XCTAssertTrue(made.result.contains("exposed on, cover, blur, circle"), made.result)
+        let made = try XCTUnwrap(ChatCensorTool.apply("censor", Self.censorInput(["layer": .string("eyes"), "effect": .string("blur")]), state: state))
+        XCTAssertEqual(state.settings.layers.first { $0.kind == "eyes" }?.effect, .blur)
+        XCTAssertEqual(CensorSettings.load(defaults).layers.first { $0.kind == "eyes" }?.effect, .blur, "Saved at once")
+        XCTAssertTrue(made.result.contains("eyes on, cover, blur, circle"), made.result)
         let undone = ChatCensorTool.undo(made.record, state: state)
-        XCTAssertEqual(state.settings.layers.first { $0.kind == "exposed" }?.effect, .mosaic)
+        XCTAssertEqual(state.settings.layers.first { $0.kind == "eyes" }?.effect, .mosaic)
         XCTAssertTrue(undone.hasPrefix("The person undid this change."))
-        let preset = try XCTUnwrap(ChatCensorTool.apply("censor_preset", .object(["preset": .string("eyes"), "effect": .string("same"),
-                                                                               "strength": .string("same"), "words": .string("same")]), state: state))
-        XCTAssertEqual(state.settings.selection, "eyes")
+        let preset = try XCTUnwrap(ChatCensorTool.apply("censor_preset", .object(["preset": .string("feet"), "effect": .string("same"),
+                                                                               "strength": .string("same"), "margin": .string("same"), "words": .string("same")]), state: state))
+        XCTAssertEqual(state.settings.selection, "feet")
         XCTAssertTrue(preset.result.hasPrefix("Image censor"), preset.result)
         // A record an older build kept still reads, without Undo.
         let old = try JSONDecoder().decode(ChatCensorRecord.self, from: Data(#"{"enabled":false,"layers":[{"modelID":"m"}],"needsModels":true}"#.utf8))

@@ -3716,16 +3716,20 @@
 "censor.sentence.keep" = "only these blocks; cover the rest";
 "censor.text.card" = "Repeated words (none)";
 "censor.model.finds" = "Finds";
-"censor.preset.eyes" = "Eyes Only";
-"censor.preset.eyes.summary" = "A black band across the eyes.";
-"censor.preset.light" = "Light";
-"censor.preset.light.summary" = "Round mosaics over nipples and genitals only.";
-"censor.preset.standard" = "Standard";
-"censor.preset.standard.summary" = "An eye band, a mosaic over body areas, round mosaics over exposed parts and a mosaic over feet.";
-"censor.preset.strong" = "Strong";
-"censor.preset.strong.summary" = "Exposed parts and poses in wide black boxes, everything else the models find blurred hard.";
-"censor.preset.whole" = "Whole Picture";
-"censor.preset.whole.summary" = "Blurs the whole picture as soon as an exposed part or pose is found.";
+"censor.preset.face" = "Expression Only";
+"censor.preset.face.summary" = "Keeps the head and mosaics the eyes and everything else. ahegao or torogao puts the face in the picture. Other tags can be added.";
+"censor.preset.breasts" = "Breasts Only";
+"censor.preset.breasts.summary" = "Keeps the breasts and nipples. breasts, nipples or huge_breasts puts them in the picture. Other tags can be added.";
+"censor.preset.pussy" = "Pussy Only";
+"censor.preset.pussy.summary" = "Keeps the vulva. pussy or spread_pussy puts it in the picture. Other tags can be added.";
+"censor.preset.penis" = "Penis Only";
+"censor.preset.penis.summary" = "Keeps the penis. penis or erection puts it in the picture. Other tags can be added.";
+"censor.preset.ass" = "Ass Only";
+"censor.preset.ass.summary" = "Keeps the bare ass. ass or ass_focus puts it in the picture. Other tags can be added.";
+"censor.preset.armpit" = "Armpits Only";
+"censor.preset.armpit.summary" = "Keeps the shoulder and side. armpits puts that part in the picture. Other tags can be added.";
+"censor.preset.feet" = "Feet Only";
+"censor.preset.feet.summary" = "Keeps the feet. barefoot, pantyhose, soles, toes or footjob puts them in the picture. Other tags can be added.";
 
 /* Censor in every mode (2026-12-03) */
 "censor.video.soundOnly" = "Sound only while Censor is on";

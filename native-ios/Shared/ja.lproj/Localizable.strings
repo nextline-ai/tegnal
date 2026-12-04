@@ -3716,16 +3716,20 @@
 "censor.sentence.keep" = "これらのブロックだけ残し、残りを隠す";
 "censor.text.card" = "繰り返す文字（なし）";
 "censor.model.finds" = "見つけるもの";
-"censor.preset.eyes" = "目だけ";
-"censor.preset.eyes.summary" = "目を黒い帯1本で隠します。";
-"censor.preset.light" = "軽め";
-"censor.preset.light.summary" = "乳首と性器だけを丸いモザイクで隠します。";
-"censor.preset.standard" = "標準";
-"censor.preset.standard.summary" = "目の帯、体の部位のモザイク、露出部位の丸いモザイク、足のモザイク。";
-"censor.preset.strong" = "強め";
-"censor.preset.strong.summary" = "露出部位とポーズは広い黒い箱で、モデルが見つける残りは強いぼかしで隠します。";
-"censor.preset.whole" = "絵全体";
-"censor.preset.whole.summary" = "露出部位やポーズが一つでも見つかると絵全体をぼかします。";
+"censor.preset.face" = "表情だけ";
+"censor.preset.face.summary" = "頭だけ残し、目とそれ以外をモザイクにします。ahegao か torogao で顔が写ります。他のタグも足せます。";
+"censor.preset.breasts" = "胸だけ";
+"censor.preset.breasts.summary" = "胸と乳首だけ残します。breasts、nipples、huge_breasts で写ります。他のタグも足せます。";
+"censor.preset.pussy" = "まんこだけ";
+"censor.preset.pussy.summary" = "まんこだけ残します。pussy か spread_pussy で写ります。他のタグも足せます。";
+"censor.preset.penis" = "ちんぽだけ";
+"censor.preset.penis.summary" = "ちんぽだけ残します。penis か erection で写ります。他のタグも足せます。";
+"censor.preset.ass" = "尻だけ";
+"censor.preset.ass.summary" = "素の尻だけ残します。ass か ass_focus で写ります。他のタグも足せます。";
+"censor.preset.armpit" = "脇だけ";
+"censor.preset.armpit.summary" = "肩と横姿だけ残します。armpits でその部分が写ります。他のタグも足せます。";
+"censor.preset.feet" = "足だけ";
+"censor.preset.feet.summary" = "足だけ残します。barefoot、pantyhose、soles、toes、footjob で足が写ります。他のタグも足せます。";
 
 /* Censor in every mode (2026-12-03) */
 "censor.video.soundOnly" = "検閲中は音声のみ";

@@ -662,6 +662,7 @@ public final class AppEnvironment: @unchecked Sendable {
         value.supports = { [weak self] in ChatSupports.current(safeMode: self?.adultModesClosed ?? true, videoSites: VideoStore.shared.sites.count) }
         value.censor = { tool, input in ChatCensorTool.apply(tool, input) }
         value.censorState = { ChatCensorTool.state() }
+        value.censorPartTags = { CensorPreset.named(CensorSettings.load().selection)?.tags ?? [] }
         return value
     }
     /// §11.2: video mode can be used now, so a chat may show videos (`ChatSupports.videoUsable`).
