@@ -85,7 +85,7 @@ void main() {
     final service = translator();
     expect(await service.sharedPages(work: 3757937, target: 'ko', source: 'japanese'), 12);
     expect(transport.requests.single.url.queryParameters, {'work': '3757937', 'target': 'ko', 'source': 'japanese'});
-    await service.report('b' * 64, CloudTranslationReport.misread);
+    expect((await service.report('b' * 64, CloudTranslationReport.misread)).translations, isNull);
     expect(_body(transport.requests.last), {'id': 'b' * 64, 'kind': 'misread'});
     await expectLater(
       service.translated(const CloudTranslationRequest(lines: ['x'], target: 'ko', cacheOnly: true)),
@@ -95,6 +95,52 @@ void main() {
     expect(const CloudTranslationError(CloudTranslationFailure.miss).allowsDeviceFallback, isFalse);
     transport.respond = (_) => (500, '');
     expect(await service.sharedPages(work: 1, target: 'ko'), 0);
+  });
+
+  test('a report can bring back the page translated again, or say the week\'s pages are used up', () async {
+    var reports = 0;
+    transport.respond = (_) => ++reports == 1
+        ? (200, '{"reported":true,"retried":true,"translations":["다시"],"pages":{"weekly":200,"weeklyLeft":150,"resetsAt":null,"unlimitedUntil":null}}')
+        : (200, '{"reported":true,"retried":false,"error":"pages","pages":{"weekly":200,"weeklyLeft":0,"resetsAt":null,"unlimitedUntil":null}}');
+    final service = translator();
+    final answer = await service.report('c' * 64, CloudTranslationReport.other);
+    expect(answer.translations, ['다시']);
+    expect(service.pages?.weeklyLeft, 150);
+    final used = await service.report('c' * 64, CloudTranslationReport.other);
+    expect(used.translations, isNull);
+    expect(used.pagesUsedUp, isTrue);
+  });
+
+  test('with an own key a refusal or a page of dialogue left empty is asked again, up to three more times', () async {
+    key.apiKey = 'sk-ant-test';
+    var sent = 0;
+    String answer(List<String> lines) => jsonEncode({
+      'stop_reason': 'end_turn',
+      'content': [
+        {'type': 'text', 'text': jsonEncode({'translations': lines})},
+      ],
+    });
+    transport.respond = (request) {
+      if (request.url.host != 'anthropic.test') return (200, '{"request":{"model":"claude-haiku-5-5"}}');
+      sent++;
+      return switch (sent) {
+        1 => (200, '{"stop_reason":"refusal","content":[]}'),
+        2 => (200, answer([''])),
+        _ => (200, answer(['좋아해요, 선배'])),
+      };
+    };
+    const page = CloudTranslationRequest(lines: ['ずっと好きでした先輩'], target: 'ko');
+    expect(await translator().translate(page), ['좋아해요, 선배']);
+    expect(sent, 3);
+    sent = 0;
+    transport.respond = (request) {
+      if (request.url.host != 'anthropic.test') return (200, '{"request":{"model":"claude-haiku-5-5"}}');
+      sent++;
+      return (200, '{"stop_reason":"refusal","content":[]}');
+    };
+    await expectLater(translator().translate(page), throwsA(const CloudTranslationError(CloudTranslationFailure.refused)));
+    expect(sent, 4);
+    expect(CloudTranslator.silentRefusal(['ドキドキ'], ['']), isFalse, reason: 'sound effects alone');
   });
 
   test('server answers become errors that say what happened and whether the device may stand in', () async {

@@ -183,9 +183,15 @@ void main() {
     final transport = _ServerTransport((request) {
       final body = jsonDecode(utf8.decode(request.body!)) as Map<String, Object?>;
       sent.add({...body, 'path': request.url.path});
-      if (request.url.path == '/v1/translate/report') return (200, '{"reported":true}');
+      if (request.url.path == '/v1/translate/report') {
+        // The first report has the page translated again; the next comes when no tries are left.
+        return sent.where((r) => r['path'] == '/v1/translate/report').length == 1
+            ? (200, '{"reported":true,"retried":true,"translations":["다시"]}')
+            : (200, '{"reported":true}');
+      }
       final lines = (body['lines'] as List).cast<String>();
-      return (200, jsonEncode({'translations': [for (final line in lines) '번역 $line'], 'cached': true, 'id': 'a' * 64}));
+      final again = sent.any((r) => r['path'] == '/v1/translate/report');
+      return (200, jsonEncode({'translations': [for (final line in lines) again ? '다시 $line' : '번역 $line'], 'cached': true, 'id': 'a' * 64}));
     });
     final cloud = CloudTranslator(
       chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport),
@@ -210,11 +216,18 @@ void main() {
     await settle(session);
     expect(session.hasTranslation(second), isTrue);
 
-    // A translated page is reported once.
-    expect(await session.report(first, CloudTranslationReport.inaccurate), isTrue);
+    // A report that has the page translated again: the page is read once more and shows the new shared translation,
+    // and can be reported again; a report without one is taken once.
+    expect(await session.report(first, CloudTranslationReport.inaccurate), ReaderTranslationReportOutcome.translatedAgain);
     expect(sent.last, containsPair('kind', 'inaccurate'));
+    expect(session.isReported(first), isFalse);
+    expect(session.balloons(first)?.single.text, '번역 line 1', reason: 'the old balloons stay until the page is read again');
+    session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0]);
+    await settle(session);
+    expect(session.balloons(first)?.single.text, startsWith('다시 '));
+    expect(await session.report(first, CloudTranslationReport.misread), ReaderTranslationReportOutcome.sent);
     expect(session.isReported(first), isTrue);
-    expect(await session.report(first, CloudTranslationReport.inaccurate), isFalse);
+    expect(await session.report(first, CloudTranslationReport.inaccurate), ReaderTranslationReportOutcome.failed);
   });
 
   test('Claude translation: a blocked work is not asked again', () async {
