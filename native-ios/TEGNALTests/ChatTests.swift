@@ -1433,6 +1433,20 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertEqual((requests.last?["context"] as? [[String: String]])?.first?["source"], "Hello there")
     }
 
+    /// Claude's answer can fail the reader's checks (Japanese left in a Korean line): the reader is told AI translation
+    /// couldn't translate the page, not Apple Intelligence, which never ran.
+    func testAnUnusableServerAnswerIsNotBlamedOnAppleIntelligence() async throws {
+        let transport = StubChatTransport()
+        transport.respond = { _ in (200, #"{"translations":["こんにちは、元気？"]}"#) }
+        let session = ReaderTranslationSession(cloud: translator(transport))
+        do {
+            _ = try await session.translateForTests(["こんにちは、元気？"], target: "ko", index: 0)
+            XCTFail("an unusable answer is an error")
+        } catch let error as CloudTranslationError {
+            XCTAssertEqual(error, .server)
+        }
+    }
+
     /// Turned on by itself (shared only): a page with a shared translation shows it with its id for reports; a page no
     /// one translated stays as drawn (empty) without an error, until the reader asks for the rest.
     func testSharedOnlyShowsSharedPagesAndLeavesTheRestUntilAsked() async throws {
