@@ -32,6 +32,31 @@ final class NativeContentTests: XCTestCase {
         """
     }
 
+    /// Explore's default "recommended" reads the reader's language and Japanese side by side: half a page of each at the
+    /// same page number, taken in turn.
+    func testRecommendedLanguagesShareEachPage() async throws {
+        let asked = LockedQueries()
+        let first = try await GalleryQuery.recommendedPage(GalleryQuery(language: GalleryQuery.recommended, sort: .today), offset: 0, count: 24) { query, offset, count in
+            await asked.add("\(query.language):\(offset):\(count):\(query.sort.rawValue)")
+            let base: Int64 = query.language == "japanese" ? 2000 : 1000
+            return GalleryBatch(ids: (0..<Int64(count)).map { base + Int64(offset) + $0 }, hasMore: query.language == "japanese")
+        }
+        let languages = GalleryQuery.recommendedLanguages
+        XCTAssertEqual(languages.last, "japanese")
+        if languages.count == 2 {
+            XCTAssertEqual(first.ids.prefix(4), [1000, 2000, 1001, 2001])
+            XCTAssertEqual(first.ids.count, 24)
+            XCTAssertTrue(first.hasMore)
+            let second = try await GalleryQuery.recommendedPage(GalleryQuery(language: GalleryQuery.recommended), offset: 24, count: 24) { query, offset, count in
+                await asked.add("\(query.language):\(offset):\(count):\(query.sort.rawValue)")
+                return GalleryBatch(ids: [], hasMore: false)
+            }
+            XCTAssertTrue(second.ids.isEmpty)
+            let lines = await asked.values
+            XCTAssertEqual(lines, ["\(languages[0]):0:12:today", "japanese:0:12:today", "\(languages[0]):12:12:latest", "japanese:12:12:latest"])
+        }
+    }
+
     func testThreeWorksByOneArtistWithinFiveWorksOfEachOtherMakeARun() {
         // A at 0, 3 and 9: five other works between 3 and 9 still joins.
         let artists: [[String]?] = [["A"], ["B"], ["C"], ["a "], ["D"], ["E"], ["F"], ["G"], ["H"], ["A"], ["I"]]
@@ -1081,4 +1106,9 @@ private final class GalleryDocumentURLProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
     func fail() { client?.urlProtocol(self, didFailWithError: URLError(.cancelled)) }
+}
+
+private actor LockedQueries {
+    private(set) var values: [String] = []
+    func add(_ value: String) { values.append(value) }
 }

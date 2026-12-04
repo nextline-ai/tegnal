@@ -90,6 +90,37 @@ class _PageRecordingSource extends ContentProviding {
 }
 
 void main() {
+  test('Explore\'s recommended languages share each page: half a page of each, taken in turn', () async {
+    final asked = <String>[];
+    final first = await GalleryQuery.recommendedPage(
+      const GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.today),
+      offset: 0,
+      count: 24,
+      list: (query, offset, count) async {
+        asked.add('${query.language}:$offset:$count:${query.sort.name}');
+        final base = query.language == 'japanese' ? 2000 : 1000;
+        return GalleryBatch(ids: [for (var i = 0; i < count; i++) base + offset + i], hasMore: query.language == 'japanese');
+      },
+    );
+    final languages = GalleryQuery.recommendedLanguages;
+    expect(languages.last, 'japanese');
+    if (languages.length == 2) {
+      expect(first.ids.take(4), [1000, 2000, 1001, 2001]);
+      expect(first.ids, hasLength(24));
+      expect(first.hasMore, isTrue);
+      await GalleryQuery.recommendedPage(
+        const GalleryQuery(language: GalleryQuery.recommended),
+        offset: 24,
+        count: 24,
+        list: (query, offset, count) async {
+          asked.add('${query.language}:$offset:$count:${query.sort.name}');
+          return const GalleryBatch(ids: [], hasMore: false);
+        },
+      );
+      expect(asked, ['${languages.first}:0:12:today', 'japanese:0:12:today', '${languages.first}:12:12:latest', 'japanese:12:12:latest']);
+    }
+  });
+
   // Explore's page jump and the shared search field of every viewing-mode list
   // (NativeContentTests' page jump and search field tests).
   group('page jump', () {

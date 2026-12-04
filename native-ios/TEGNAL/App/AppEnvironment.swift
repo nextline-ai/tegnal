@@ -646,8 +646,11 @@ public final class AppEnvironment: @unchecked Sendable {
     }
 
     var launchMangaQuery: GalleryQuery {
-        var query = GalleryQuery(language: L10n.contentLanguage).filtered(to: mangaBrowseCategory).applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
+        // Explore's main feed as it opens (NativeContentView): the reader's language and Japanese, popular today.
+        var query = GalleryQuery(language: GalleryQuery.recommended, sort: .today).filtered(to: mangaBrowseCategory)
+            .applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
         query.allowsLanguageExceptions = allowsMangaLanguageExceptions
+        if !GallerySort.available.contains(query.sort) { query.sort = .latest }
         return query
     }
 

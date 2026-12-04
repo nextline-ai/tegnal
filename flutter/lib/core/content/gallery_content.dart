@@ -432,6 +432,36 @@ enum GallerySort {
 }
 
 class GalleryQuery {
+  /// Explore's default language: the reader's own language and Japanese together (`GalleryQuery.recommended`). Japanese
+  /// works are the ones AI translation reads, so readers landing on the same list share each other's translations.
+  static const recommended = 'recommended';
+
+  /// The languages [recommended] stands for, the reader's first.
+  static List<String> get recommendedLanguages => L10n.contentLanguage == 'japanese' ? const ['japanese'] : [L10n.contentLanguage, 'japanese'];
+
+  /// One list page of [recommended]: an equal share of a page from each language at the same page number, taken in turn.
+  static Future<GalleryBatch> recommendedPage(
+    GalleryQuery query, {
+    required int offset,
+    required int count,
+    required Future<GalleryBatch> Function(GalleryQuery query, int offset, int count) list,
+  }) async {
+    final languages = recommendedLanguages;
+    if (languages.length == 1) return list(query.copyWith(language: languages.single), offset, count);
+    final share = (count + languages.length - 1) ~/ languages.length;
+    final laneOffset = offset % count == 0 ? offset ~/ count * share : offset ~/ languages.length;
+    final batches = [for (final language in languages) await list(query.copyWith(language: language), laneOffset, share)];
+    final seen = <int>{};
+    final ids = <int>[];
+    final longest = batches.map((batch) => batch.ids.length).fold(0, (a, b) => a > b ? a : b);
+    for (var index = 0; index < longest; index++) {
+      for (final batch in batches) {
+        if (index < batch.ids.length && seen.add(batch.ids[index])) ids.add(batch.ids[index]);
+      }
+    }
+    return GalleryBatch(ids: ids, hasMore: batches.any((batch) => batch.hasMore));
+  }
+
   const GalleryQuery({
     this.language = 'korean',
     this.artist,

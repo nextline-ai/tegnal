@@ -431,8 +431,11 @@ private struct GalleryFeedView: View {
         self.browsesTag = browsesTag
         self.initialText = initialQuery
         isMainFeed = artist == nil && initialQuery.isEmpty
-        let language = browsesArtist ? ArtistBrowsing.language : browsesTag ? TagBrowsing.language : initialQuery.isEmpty ? L10n.contentLanguage : "all"
-        _query = State(initialValue: GalleryQuery(language: language, artist: artist, text: initialQuery))
+        let language = browsesArtist ? ArtistBrowsing.language : browsesTag ? TagBrowsing.language : initialQuery.isEmpty ? GalleryQuery.recommended : "all"
+        // The main feed opens on the reader's language and Japanese, popular today: the list most readers share, so AI
+        // translations made for one reach the next. A website without that ranking falls back to the latest works.
+        _query = State(initialValue: GalleryQuery(language: language, artist: artist, text: initialQuery,
+                                                  sort: artist == nil && initialQuery.isEmpty ? .today : .latest))
         _searchText = State(initialValue: initialQuery)
     }
 
@@ -452,8 +455,9 @@ private struct GalleryFeedView: View {
     }
 
     private var languageMenu: some View {
-        BrowseFilterMenu(title: L10n.text(query.language.capitalized), icon: "globe") {
+        BrowseFilterMenu(title: query.language == GalleryQuery.recommended ? L10n.text("language.recommended") : L10n.text(query.language.capitalized), icon: "globe") {
             Picker(L10n.text("Language"), selection: $query.language) {
+                Text(L10n.text("language.recommended")).tag(GalleryQuery.recommended)
                 Text(L10n.text("Korean")).tag("korean")
                 Text(L10n.text("Japanese")).tag("japanese")
                 Text(L10n.text("English")).tag("english")

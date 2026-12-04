@@ -295,6 +295,37 @@ struct GalleryQuery: Hashable, Sendable {
 }
 
 extension GalleryQuery {
+    /// Explore's default language: the reader's own language and Japanese together. Japanese works are the ones AI
+    /// translation reads, so readers landing on the same list share each other's translations.
+    static let recommended = "recommended"
+    /// The languages `recommended` stands for, the reader's first.
+    static var recommendedLanguages: [String] {
+        L10n.contentLanguage == "japanese" ? ["japanese"] : [L10n.contentLanguage, "japanese"]
+    }
+
+    func inLanguage(_ language: String) -> Self {
+        var copy = self
+        copy.language = language
+        return copy
+    }
+
+    /// One list page of `recommended`: an equal share of a page from each language at the same page number, taken in
+    /// turn. Explore asks page by page, so each language is read in order.
+    static func recommendedPage(_ query: GalleryQuery, offset: Int, count: Int,
+                                list: @Sendable (GalleryQuery, Int, Int) async throws -> GalleryBatch) async throws -> GalleryBatch {
+        let languages = recommendedLanguages
+        guard languages.count > 1 else { return try await list(query.inLanguage(languages[0]), offset, count) }
+        let share = (count + languages.count - 1) / languages.count
+        let laneOffset = offset % count == 0 ? offset / count * share : offset / languages.count
+        var batches: [GalleryBatch] = []
+        for language in languages { batches.append(try await list(query.inLanguage(language), laneOffset, share)) }
+        var seen = Set<Int64>(), ids: [Int64] = []
+        for index in 0..<(batches.map(\.ids.count).max() ?? 0) {
+            for batch in batches where index < batch.ids.count && seen.insert(batch.ids[index]).inserted { ids.append(batch.ids[index]) }
+        }
+        return GalleryBatch(ids: ids, hasMore: batches.contains(where: \.hasMore))
+    }
+
     /// Narrows to one category unless the search already names one or the site lacks it.
     func filtered(to category: String) -> Self {
         let terms = text.split(whereSeparator: \.isWhitespace).map(String.init)

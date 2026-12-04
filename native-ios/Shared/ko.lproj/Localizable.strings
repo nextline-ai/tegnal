@@ -3829,3 +3829,4 @@
 "Apple Intelligence couldn’t translate this page, so the standard translation is used." = "Apple Intelligence가 이 페이지를 번역하지 못해 기본 번역으로 번역합니다.";
 "To translate this work, download %@ in Settings > Apps > Translate." = "이 작품을 번역하려면 설정 > 앱 > 번역에서 %@ 언어를 다운로드하세요.";
 "To translate this work, download its language in Settings > Apps > Translate." = "이 작품을 번역하려면 설정 > 앱 > 번역에서 작품의 언어를 다운로드하세요.";
+"language.recommended" = "추천";
