@@ -1006,14 +1006,6 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         },
       );
     }
-    if (_translation.sharedOnly) {
-      return ReaderTranslationRestButton(
-        translate: () {
-          _translation.translateRest();
-          _followTranslation();
-        },
-      );
-    }
     return ReaderTranslationRetry(working: _translation.isWorking(hash), retry: () => _followTranslation(retryCurrent: true));
   }
 
@@ -1045,9 +1037,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (open == true && mounted) widget.openWork?.call(edition.id);
   }
 
-  /// A Japanese work others already translated into this reader's language, with no edition in it, shows their
-  /// translations at once: they cost nothing (cloud-translation.md). Pages no one translated stay as drawn until the
-  /// reader asks for the rest. Needs the reader's earlier consent to AI translation and the comic text models.
+  /// A Japanese work others already translated into this reader's language, with no edition in it, opens with AI
+  /// translation on and the bar under the page, without a word: shared pages show at once and cost nothing
+  /// (cloud-translation.md). Needs the reader's earlier consent to AI translation and the comic text models.
   Future<void> _showSharedTranslation(NativeGallery gallery) async {
     final target = _translationTarget;
     if (_translation.isOn || _showsTranslationBar || _declinedAutoTranslation.contains(gallery.id)) return;
@@ -1061,9 +1053,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     );
     if (shared <= 0 || !mounted || _gallery?.id != gallery.id || _translation.isOn || _showsTranslationBar) return;
     setState(() => _showsTranslationBar = true);
-    _translation.toggle(sharedOnly: true);
+    _translation.toggle();
     _followTranslation();
-    _showToast(L10n.text('Showing translations other readers already made (%@ pages).', ['$shared']));
   }
 
   /// Opens the translation bar with the usual default, or closes it and stops translating.

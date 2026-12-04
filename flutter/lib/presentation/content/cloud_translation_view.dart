@@ -337,17 +337,3 @@ class ReaderTranslationReportButton extends StatelessWidget {
           },
   );
 }
-
-/// While only shared translations show (turned on by itself), a page no one translated offers to translate the rest.
-class ReaderTranslationRestButton extends StatelessWidget {
-  const ReaderTranslationRestButton({super.key, required this.translate});
-  final VoidCallback translate;
-
-  @override
-  Widget build(BuildContext context) => _ReaderTranslationCapsule(
-    key: const ValueKey('reader.translation.rest'),
-    icon: CupertinoIcons.textformat_alt,
-    label: L10n.text('Translate This Work'),
-    onPressed: translate,
-  );
-}

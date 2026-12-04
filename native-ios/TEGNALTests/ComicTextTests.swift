@@ -93,6 +93,52 @@ final class ComicTextTests: XCTestCase {
         XCTAssertFalse(asked)
     }
 
+    /// A grey page with a tall balloon holding one short column, and two balloons drawn into one shape
+    /// with a column in each part: every label stays inside the part its lettering is in.
+    func testLabelsStayInsideTallAndFusedBalloons() throws {
+        let w = 600, h = 800
+        var rgba = [UInt8](repeating: 0xDB, count: w * h * 4)
+        var mask = [Float](repeating: 0, count: w * h)
+        struct Oval {
+            let cx, cy, rx, ry: Double
+            func inside(_ x: Double, _ y: Double, grow: Double = 0) -> Bool {
+                pow((x - cx) / (rx + grow), 2) + pow((y - cy) / (ry + grow), 2) <= 1
+            }
+        }
+        let tall = Oval(cx: 470, cy: 400, rx: 75, ry: 340)
+        let lobes = [Oval(cx: 150, cy: 240, rx: 110, ry: 170), Oval(cx: 290, cy: 400, rx: 110, ry: 170)]
+        let shapes = [tall] + lobes
+        func set(_ x: Int, _ y: Int, _ value: UInt8) {
+            rgba[(y * w + x) * 4] = value; rgba[(y * w + x) * 4 + 1] = value; rgba[(y * w + x) * 4 + 2] = value
+        }
+        for y in 0..<h { for x in 0..<w where shapes.contains(where: { $0.inside(Double(x) + 0.5, Double(y) + 0.5, grow: 6) }) { set(x, y, 0) } }
+        for y in 0..<h { for x in 0..<w where shapes.contains(where: { $0.inside(Double(x) + 0.5, Double(y) + 0.5) }) { set(x, y, 0xFF) } }
+        // Lettering: two thin columns per block, dark on the paper, marked in the mask.
+        let blocks: [((Int, Int, Int, Int), Oval)] = [((448, 120, 496, 300), tall), ((126, 150, 174, 330), lobes[0]), ((266, 330, 314, 510), lobes[1])]
+        for ((left, top, right, bottom), _) in blocks {
+            for y in top..<bottom { for x in left..<right where (4...15).contains((x - left) % 24) && (3...21).contains((y - top) % 26) {
+                set(x, y, 0x10); mask[y * w + x] = 1
+            } }
+        }
+        let page = ComicTextTypesetting.Page(width: w, height: h, rgba: rgba)
+        var labels: [CGRect] = []
+        for ((left, top, right, bottom), oval) in blocks {
+            let box = CGRect(x: Double(left) / Double(w), y: Double(top) / Double(h), width: Double(right - left) / Double(w), height: Double(bottom - top) / Double(h))
+            let layout = try XCTUnwrap(ComicTextTypesetting.layout(box: box, page: page, mask: mask, vertical: true, columns: 2))
+            XCTAssertTrue(layout.enclosed, "\(box)")
+            let label = CGRect(x: layout.label.minX * CGFloat(w), y: layout.label.minY * CGFloat(h),
+                               width: layout.label.width * CGFloat(w), height: layout.label.height * CGFloat(h))
+            for corner in [CGPoint(x: label.minX, y: label.minY), CGPoint(x: label.maxX, y: label.minY),
+                           CGPoint(x: label.minX, y: label.maxY), CGPoint(x: label.maxX, y: label.maxY)] {
+                XCTAssertTrue(oval.inside(corner.x, corner.y), "\(label) corner \(corner)")
+            }
+            labels.append(label)
+        }
+        XCTAssertGreaterThan(labels[0].width, 48 * 1.6, "the tall balloon's label is wider than its column")
+        let shared = labels[1].intersection(labels[2])
+        XCTAssertTrue(shared.isNull || shared.width * shared.height < 0.3 * min(labels[1].width * labels[1].height, labels[2].width * labels[2].height))
+    }
+
     func testDilateGrowsLetteringByTheRadius() {
         var input = [Bool](repeating: false, count: 7 * 5)
         input[2 * 7 + 3] = true
@@ -129,7 +175,11 @@ final class ComicTextTests: XCTestCase {
         }
         // Balloons, by their centres on the 1100 × 1560 page (top-left origin).
         let white = try region(near: 300 / 1100, 330 / 1560), black = try region(near: 800 / 1100, 330 / 1560)
-        let grey = try region(near: 825 / 1100, 1125 / 1560), art = try region(near: 220 / 1100, 950 / 1560)
+        let grey = try region(near: 825 / 1100, 1125 / 1560), art = try region(near: 520 / 1100, 900 / 1560)
+        // A caption on the even background is set on that paper, without an outline; the effect drawn
+        // over the gradient has no even paper around it.
+        let caption = try region(near: 220 / 1100, 950 / 1560)
+        XCTAssertFalse(try XCTUnwrap(caption.placement).outlined, caption.text)
         for balloon in [white, black, grey] {
             let placement = try XCTUnwrap(balloon.placement)
             XCTAssertFalse(placement.outlined, balloon.text)

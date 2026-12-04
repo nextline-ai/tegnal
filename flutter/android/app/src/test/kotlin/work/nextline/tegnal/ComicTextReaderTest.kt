@@ -41,7 +41,7 @@ class ComicTextReaderTest {
 
     private fun luminance(color: Int) = (((color shr 16) and 255) * 0.213 + ((color shr 8) and 255) * 0.715 + (color and 255) * 0.072) / 255
 
-    /** The coloured sample: three balloons (white, black with white lettering, grey with red) and two lines on the art. */
+    /** The coloured sample: three balloons (white, black with white lettering, grey with red), a caption and an effect on the art. */
     @Test fun translationsAreSetWhereTheLetteringWas() {
         val folder = modelFolder()
         try {
@@ -51,8 +51,10 @@ class ComicTextReaderTest {
             assertTrue("${read.size} blocks", read.size == 5)
             val layouts = read.map { it.second!! }
             assertTrue(layouts.all { it.patch != null && it.patchWidth > 0 && it.patch!!.size == it.patchWidth * it.patchHeight })
+            // The three balloons and the caption on the even background are set on their paper; the
+            // effect drawn over the gradient has no even paper around it.
             val balloons = read.filter { it.second!!.enclosed }
-            assertTrue("${balloons.size} balloons", balloons.size == 3)
+            assertTrue("${balloons.size} on paper", balloons.size == 4)
             for ((piece, layout) in balloons) assertTrue(layout!!.label.width * width > piece.box.width * 1.5)
             assertTrue(balloons.any { luminance(it.second!!.paper) < 0.2 && it.second!!.ink?.let(::luminance)?.let { ink -> ink > 0.8 } == true })
             assertTrue(balloons.any { it.second!!.ink?.let { ink -> (ink shr 16) and 255 > 150 && (ink shr 8) and 255 < 100 } == true })
@@ -79,6 +81,74 @@ class ComicTextReaderTest {
         assertTrue(light.toString(16), minOf((light shr 16) and 255, (light shr 8) and 255, light and 255) >= 245)
         assertEquals(0xFAFAFA, ComicTextTypesetting.inkColor(listOf(0xFAFAFA), 0xFFFFFF))
         assertNull(ComicTextTypesetting.inkColor(emptyList(), 0xFFFFFF))
+    }
+
+    /**
+     * A grey page with a tall balloon holding one short column, and two balloons drawn into one
+     * shape with a column in each part: every label stays inside the part its lettering is in.
+     */
+    @Test fun labelsStayInsideTallAndFusedBalloons() {
+        val w = 600; val h = 800
+        val rgb = IntArray(w * h) { 0xDBDBDB }
+        val mask = FloatArray(w * h)
+        data class Oval(val cx: Int, val cy: Int, val rx: Int, val ry: Int) {
+            fun inside(x: Double, y: Double, grow: Int = 0) =
+                ((x - cx) / (rx + grow)).let { it * it } + ((y - cy) / (ry + grow)).let { it * it } <= 1.0
+        }
+        val tall = Oval(470, 400, 75, 340)
+        val lobes = listOf(Oval(150, 240, 110, 170), Oval(290, 400, 110, 170))
+        val shapes = listOf(tall) + lobes
+        for (y in 0 until h) for (x in 0 until w) {
+            if (shapes.any { it.inside(x + 0.5, y + 0.5, 6) }) rgb[y * w + x] = 0x000000
+        }
+        for (y in 0 until h) for (x in 0 until w) {
+            if (shapes.any { it.inside(x + 0.5, y + 0.5) }) rgb[y * w + x] = 0xFFFFFF
+        }
+        // Lettering: two thin columns per block, dark on the paper, marked in the mask.
+        fun letter(left: Int, top: Int, right: Int, bottom: Int) {
+            for (y in top until bottom) for (x in left until right) {
+                val column = (x - left) % 24
+                if (column in 4..15 && (y - top) % 26 in 3..21) { rgb[y * w + x] = 0x101010; mask[y * w + x] = 1f }
+            }
+        }
+        val blocks = listOf(
+            intArrayOf(448, 120, 496, 300) to tall,
+            intArrayOf(126, 150, 174, 330) to lobes[0],
+            intArrayOf(266, 330, 314, 510) to lobes[1],
+        )
+        for ((b, _) in blocks) letter(b[0], b[1], b[2], b[3])
+        val page = ComicTextTypesetting.Page(w, h, rgb)
+        val labels = blocks.map { (b, oval) ->
+            val box = ComicTextTypesetting.Area(b[0] / w.toDouble(), b[1] / h.toDouble(), (b[2] - b[0]) / w.toDouble(), (b[3] - b[1]) / h.toDouble())
+            val layout = ComicTextTypesetting.layout(box, page, mask, vertical = true, columns = 2)!!
+            assertTrue("enclosed ${b.toList()}", layout.enclosed)
+            val l = layout.label.left * w; val t = layout.label.top * h
+            val r = l + layout.label.width * w; val bottom = t + layout.label.height * h
+            for ((x, y) in listOf(l to t, r to t, l to bottom, r to bottom)) assertTrue("${b.toList()} corner $x,$y", oval.inside(x, y))
+            doubleArrayOf(l, t, r, bottom)
+        }
+        assertTrue("tall label ${labels[0].toList()} wider than its column", labels[0][2] - labels[0][0] > 48 * 1.6)
+        val shared = maxOf(0.0, minOf(labels[1][2], labels[2][2]) - maxOf(labels[1][0], labels[2][0])) *
+            maxOf(0.0, minOf(labels[1][3], labels[2][3]) - maxOf(labels[1][1], labels[2][1]))
+        val smaller = minOf((labels[1][2] - labels[1][0]) * (labels[1][3] - labels[1][1]), (labels[2][2] - labels[2][0]) * (labels[2][3] - labels[2][1]))
+        assertTrue("fused labels kept apart", shared < 0.3 * smaller)
+    }
+
+    /** The probe page (docs/ocr/model/samples/joined.png): a fused, a tall and a large balloon, all read as balloons. */
+    @Test fun modelsSetLabelsInsideFusedTallAndLargeBalloons() {
+        val folder = modelFolder()
+        try {
+            val file = File(root, "samples/joined.png")
+            assumeTrue(file.isFile)
+            val (argb, width, height) = pixels(file)
+            val read = ComicTextReader.readTypeset(argb, width, height, ComicTextReader.models(folder, 3))
+            println(read.map { (piece, layout) -> "${piece.text} enclosed=${layout?.enclosed} label=${layout?.label}" })
+            assertTrue("${read.size} blocks", read.size >= 3)
+            assertTrue(read.all { it.second?.enclosed == true })
+        } finally {
+            ComicTextReader.forget()
+            folder.deleteRecursively()
+        }
     }
 
     @Test fun dilateGrowsLetteringByTheRadius() {
