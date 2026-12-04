@@ -309,6 +309,8 @@ struct ReaderTranslationJob {
     private var history: [Int: [(source: String, translation: String)]] = [:]
     /// Whether the reader was told why the on-device model stands in for the server (once per work).
     private var toldCloudFallback = false
+    /// Pages read ahead of the screen with Claude translation (the on-device model reads one spread ahead).
+    static let cloudPagesAhead = 3
 
     init(model: (@MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?)? = nil,
          cloud: CloudTranslator? = nil) {
@@ -405,9 +407,11 @@ struct ReaderTranslationJob {
         var seen: Set<Int> = []
         // A retried page, such as the one at the middle of a scrolled screen, is read first.
         let visiblePages = ((retryCurrent ? [index] : []) + visible.flatMap(pageIndices)).filter { seen.insert($0).inserted }
-        // The spread after the last one shown, in reading order, is translated ahead.
+        // The spread after the last one shown, in reading order, is translated ahead. With Claude translation the device
+        // only reads the pages, so it reads three pages ahead (at least a spread) and turning pages waits less.
         let next = (visiblePages.max() ?? index) + 1
-        let ahead = prepareNext ? Array(next..<min(gallery.pages.count, next + count)) : []
+        let aheadPages = cloud != nil ? max(Self.cloudPagesAhead, count) : count
+        let ahead = prepareNext ? Array(next..<min(gallery.pages.count, next + aheadPages)) : []
         let wanted = visiblePages + ahead.filter { !visiblePages.contains($0) }
         follow(wanted.map { position in
             let page = gallery.pages[position], id = gallery.id
@@ -629,7 +633,7 @@ struct ReaderTranslationJob {
                            glossary: [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? {
         let context = continues ? [index - 2, index - 1].flatMap { history[$0] ?? [] } : []
         let request = CloudTranslationRequest(lines: sources, target: target, source: source, work: continues ? workID : nil,
-                                              page: continues ? index : nil, tags: tags, context: context)
+                                              page: continues ? index : nil, tags: tags, context: context, effects: !keepsEffects)
         do {
             let list = try await cloud.translate(request)
             guard list.count == sources.count else { throw CloudTranslationError.server }

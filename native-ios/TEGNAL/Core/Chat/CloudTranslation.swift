@@ -126,9 +126,12 @@ struct CloudTranslationRequest: Sendable, Equatable {
     var tags: [String] = []
     /// The previous pages' lines and translations, for names and tone.
     var context: [(source: String, translation: String)] = []
+    /// The reader has sound effects translated too ("keep sound effects" off); otherwise the model leaves them as drawn.
+    var effects = false
 
     static func == (a: Self, b: Self) -> Bool {
         a.lines == b.lines && a.target == b.target && a.source == b.source && a.work == b.work && a.page == b.page && a.tags == b.tags
+            && a.effects == b.effects
             && a.context.map(\.source) == b.context.map(\.source) && a.context.map(\.translation) == b.context.map(\.translation)
     }
 }
@@ -161,7 +164,10 @@ struct CloudTranslationClient: Sendable {
 
     func translate(_ page: CloudTranslationRequest, own: Bool, token: String) async throws -> Answer {
         var body: [String: Any] = ["lines": page.lines, "target": page.target, "own": own, "tags": Array(page.tags.prefix(300)),
-                                   "context": page.context.suffix(40).map { ["source": String($0.source.prefix(600)), "translation": String($0.translation.prefix(1200))] }]
+                                   // Lines left as drawn (sound effects, empty) tell the model nothing about names or tone.
+                                   "context": page.context.filter { !$0.translation.isEmpty && $0.translation != $0.source }.suffix(40)
+                                       .map { ["source": String($0.source.prefix(600)), "translation": String($0.translation.prefix(1200))] }]
+        if page.effects { body["effects"] = true }
         if let source = page.source, source.range(of: #"^[A-Za-z][A-Za-z -]{1,40}$"#, options: .regularExpression) != nil { body["source"] = source }
         if let work = page.work, work > 0 { body["work"] = work }
         if let index = page.page, index >= 0 { body["page"] = index }

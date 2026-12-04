@@ -132,10 +132,13 @@ void main() {
       {'source': 'line 1', 'translation': '번역 line 1'},
     ]);
 
+    // With Claude translation three pages are read ahead (the fixture has three).
+    expect(sent.map((body) => body['page']).toSet(), {0, 1, 2});
+
     // Pages used up: the device translates this page and says why once.
     answer = (429, '{"error":"pages","pages":{"weekly":2,"weeklyLeft":0}}');
     final asked = sent.length;
-    session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2]);
+    session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2], retryCurrent: true);
     await settle(session);
     expect(session.message, "This week's AI translation pages are used up.");
     expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('기기'));

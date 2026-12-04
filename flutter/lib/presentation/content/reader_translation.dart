@@ -60,6 +60,9 @@ class ReaderTranslationSession extends ChangeNotifier {
   /// (free); after a blocked work or translation turned off it is not asked again.
   CloudTranslationFailure? _cloudDown;
 
+  /// Pages read ahead of the screen with Claude translation (the on-device model reads one spread ahead).
+  static const cloudPagesAhead = 3;
+
   /// The work's tags: the server keeps some works away from the model.
   List<String> _tags = const [];
 
@@ -182,15 +185,20 @@ class ReaderTranslationSession extends ChangeNotifier {
     final ordered = spreads.any((start) => (start - index).abs() <= count) ? spreads : [index];
     final primary = retryCurrent || ordered.contains(index);
     final visible = [if (primary) index, ...ordered.where((start) => !primary || start != index)];
-    final edge = !continuous && direction < 0 ? visible.reduce(math.min) : visible.reduce(math.max);
-    final adjacent = edge + (continuous || direction > 0 ? count : -count);
+    final forward = continuous || direction > 0;
+    final edge = forward ? visible.reduce(math.max) : visible.reduce(math.min);
+    // The next spread (a page in continuous reading) is translated ahead. With Claude translation the device only reads
+    // the pages, so it reads three pages ahead (at least a spread) and turning pages waits less.
+    final spread = continuous ? 1 : count;
+    final aheadPages = _ai && _cloud != null ? math.max(cloudPagesAhead, spread) : spread;
+    final first = forward ? edge + count : edge - 1;
     // A retried page, such as the one at the middle of a scrolled screen, is read first, once.
     final indexes = <int>{
       if (retryCurrent) index,
       for (final start in visible)
         for (var position = start; position < math.min(total, start + count); position++) position,
-      if (adjacent >= 0 && adjacent < total)
-        for (var position = adjacent; position < math.min(total, adjacent + (continuous ? 1 : count)); position++) position,
+      for (var step = 0; step < aheadPages; step++)
+        if (forward ? first + step : first - step case final position when position >= 0 && position < total) position,
     }.toList();
     followJobs(
       [
@@ -403,6 +411,7 @@ class ReaderTranslationSession extends ChangeNotifier {
         page: _continues ? index : null,
         tags: _tags,
         context: _continues ? [...?_history[index - 2], ...?_history[index - 1]] : const [],
+        effects: !_keepsEffects,
       ),
     );
     if (lines.length != sources.length) throw const CloudTranslationError(CloudTranslationFailure.server);
