@@ -2,7 +2,6 @@ import '../addons/addon_store.dart';
 
 import 'package:flutter/foundation.dart';
 
-import '../support/l10n.dart';
 import '../support/preferences.dart';
 import '../support/swift_json.dart';
 import '../support/swift_url.dart';
@@ -337,12 +336,14 @@ class ContentEnvironment extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The first feed of the comics tab, in the content language of the app.
-  GalleryQuery get launchMangaQuery =>
-      GalleryQuery(language: L10n.contentLanguage)
-          .filteredTo(mangaBrowseCategory)
-          .applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
-          .copyWith(allowsLanguageExceptions: allowsMangaLanguageExceptions);
+  /// The first feed of the comics tab as Explore opens it: the reader's language and Japanese, popular today.
+  GalleryQuery get launchMangaQuery {
+    final query = const GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.today)
+        .filteredTo(mangaBrowseCategory)
+        .applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
+        .copyWith(allowsLanguageExceptions: allowsMangaLanguageExceptions);
+    return GallerySort.available.contains(query.sort) ? query : query.copyWith(sort: GallerySort.latest);
+  }
 
   static bool supportsComicsAddress(String input) {
     final value = input.trim();

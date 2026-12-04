@@ -360,7 +360,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         final source = widget.source;
         final site = source is SiteFallbackContent ? source.servingSite(widget.galleryID) : null;
         if (site != null) _showToast(L10n.text('Opened from %@', [site]));
-        unawaited(_showSharedTranslation(gallery));
+        // After Continue Reading? is answered, so the page the reader goes to is translated first (iOS waits too).
+        if (!_opening.needsConfirmation) unawaited(_showSharedTranslation(gallery));
       }
       if (_opening.needsConfirmation) {
         final first = gallery.pages.firstOrNull;
@@ -414,6 +415,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     });
     _saveProgress();
     _scheduleAuto();
+    if (_gallery case final gallery?) unawaited(_showSharedTranslation(gallery));
   }
 
   void _saveProgress() {

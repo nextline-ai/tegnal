@@ -3401,5 +3401,6 @@
  "translation.edition.message": "이 작품은 번역할 언어로 나온 판이 이미 있어서 여기서는 번역하지 않습니다. 그 판으로 읽어 주세요.",
  "Thanks. Pages many readers report are translated again.": "알려 주셔서 고맙습니다. 여러 독자가 알린 페이지는 다시 번역합니다.",
  "The report couldn’t be sent. Try again later.": "신고를 보내지 못했습니다. 나중에 다시 시도해 주세요.",
- "This work isn’t sent to AI translation, so the standard translation is used.": "이 작품은 AI 번역을 쓸 수 없어 기본 번역으로 번역합니다."
+ "This work isn’t sent to AI translation, so the standard translation is used.": "이 작품은 AI 번역을 쓸 수 없어 기본 번역으로 번역합니다.",
+ "language.recommended": "추천"
 }

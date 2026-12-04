@@ -371,7 +371,9 @@ struct NativeReaderView: View {
                 }
             }
         }
-        .task(id: gallery?.id) { await showSharedTranslation() }
+        // Waits for Continue Reading? to be answered: translating under the alert kept the view redrawing (its buttons
+        // stopped answering) and read the first page rather than the one the reader goes to.
+        .task(id: "\(gallery?.id ?? 0):\(opening.needsConfirmation)") { await showSharedTranslation() }
         .alert(editionBlock.map { L10n.text("This Work Has a %@ Edition", $0.displayName) } ?? "", isPresented: Binding(
             get: { editionBlock != nil }, set: { if !$0 { editionBlock = nil } })) {
             if let edition = editionBlock, openWork != nil {
@@ -712,7 +714,7 @@ struct NativeReaderView: View {
     /// translation on and the switch under the page, without a word: shared pages show at once and cost nothing
     /// (cloud-translation.md). Needs the reader's earlier consent to AI translation and the comic text models.
     private func showSharedTranslation() async {
-        guard let gallery, !translation.isOn, translationRequest == nil, !declinedAutoTranslation.contains(gallery.id),
+        guard let gallery, !opening.needsConfirmation, !translation.isOn, translationRequest == nil, !declinedAutoTranslation.contains(gallery.id),
               ReaderTranslationSession.isSupported, CloudTranslator.hasConsent, !CloudTranslator.isTesting,
               gallery.language.lowercased() == "japanese", translationEdition == nil,
               Locale.Language(identifier: translationTarget).languageCode?.identifier != "ja",
