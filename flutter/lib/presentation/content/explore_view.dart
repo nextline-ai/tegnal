@@ -103,8 +103,11 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
         ? ArtistBrowsing.language
         : _browsesTag
         ? TagBrowsing.language
-        : (widget.initialQuery.isEmpty ? L10n.contentLanguage : 'all'),
+        : (widget.initialQuery.isEmpty ? GalleryQuery.recommended : 'all'),
     text: widget.initialQuery,
+    // The main feed opens on the reader's language and Japanese, popular today (iOS does the same): the list most
+    // readers share, so AI translations made for one reach the next. A website without that ranking shows the latest.
+    sort: widget.initialQuery.isEmpty && !_browsesArtist ? GallerySort.today : GallerySort.latest,
   );
   late String _openedCategory = '';
   late final _search = TextEditingController(text: widget.initialQuery);
@@ -641,9 +644,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
 
   Widget _filters() {
     final language = BrowseFilterMenu<String>(
-      title: L10n.text(_capitalized(_query.language)),
+      title: _query.language == GalleryQuery.recommended ? L10n.text('language.recommended') : L10n.text(_capitalized(_query.language)),
       icon: Symbols.globe,
-      options: [('korean', L10n.text('Korean')), ('japanese', L10n.text('Japanese')), ('english', L10n.text('English')), ('all', L10n.text('All'))],
+      options: [(GalleryQuery.recommended, L10n.text('language.recommended')), ('korean', L10n.text('Korean')), ('japanese', L10n.text('Japanese')), ('english', L10n.text('English')), ('all', L10n.text('All'))],
       selected: _query.language,
       onSelected: (value) => _changeQuery(_query.copyWith(language: value)),
     );
