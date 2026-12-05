@@ -43,6 +43,12 @@ abstract final class ChatFixture {
   static const _codeDraft = String.fromEnvironment('TEGNAL_CHAT_CODE_DRAFT');
   static const _hiddenCode = String.fromEnvironment('TEGNAL_CHAT_CODE');
   static const _video = bool.fromEnvironment('TEGNAL_CHAT_VIDEO');
+  static const _pet = String.fromEnvironment('TEGNAL_CHAT_PET');
+
+  /// `TEGNAL_CHAT_PET=on|open|replies`: the censor-holding character (`pet-fixture`, the published character's poses) sits
+  /// on the screen with a running task, its panel open, or the answers after Done. Use with `TEGNAL_MODE=booru` and
+  /// `TEGNAL_FIXTURE=on` so Image Mode has pictures without a site (iOS `--chat-pet`).
+  static String? get petStage => kReleaseMode || _pet.isEmpty || mode == null ? null : _pet;
 
   /// §11.2: made-up videos for the chats, in a debug fixture run with `TEGNAL_CHAT_VIDEO=true`.
   static VideoProviding? get videoSource => kReleaseMode || !_video ? null : ChatFixtureVideos.shared;
@@ -74,11 +80,59 @@ abstract final class ChatFixture {
     if (_unlocked) transport.device.setTier('베타 테스터', weekly: 5000);
     if (_lowCredits) transport.device.weeklyLeft = 50;
     if (_closed) transport.device.access = 'closed';
-    return ChatStore(
+    final pet = petStage;
+    if (pet != null) {
+      if (ChatBotList.parse(jsonDecode(ChatFixtureTransport.bots(transport.device))) case final list?) disk.saveBots(list);
+    }
+    final petThread = pet == null ? null : seedPet(disk);
+    final store = ChatStore(
       client: ChatClient(transport: transport),
       credentials: MemoryChatCredentials(device: '00000000-0000-4000-8000-000000000001'),
       disk: disk,
     );
+    if (petThread != null) {
+      // After the app has set where Image Mode is, so her task opens there as it does for a real answer.
+      Future<void>.delayed(const Duration(milliseconds: 1500), () async {
+        store.playForFixture(petThread);
+        if (pet == 'replies') {
+          await Future<void>.delayed(const Duration(seconds: 1));
+          store.finishRun(completed: true);
+        }
+      });
+    }
+    return store;
+  }
+
+  /// Her conversation: a greeting with a timed task in it.
+  static String seedPet(ChatDisk disk) {
+    final now = DateTime.now();
+    final messages = [
+      ChatMessage(role: ChatRole.user, text: '시작할게', date: now.subtract(const Duration(seconds: 60))),
+      ChatMessage(
+        role: ChatRole.assistant,
+        text: '후후, 왔네. 이번엔 **2분**이야. 내가 고른 그림만 보고 있어. 다 보면 말 걸어.',
+        tools: [
+          ChatToolCall(
+            name: 'exercise',
+            input: {
+              'title': '2분 동안 보기',
+              'instruction': '창 안만 보기.',
+              'tags': ['solo'],
+              'goal': {'kind': 'time', 'value': 120},
+            },
+          ),
+        ],
+        date: now.subtract(const Duration(seconds: 50)),
+      ),
+    ];
+    final thread = ChatThread(bot: 'pet-fixture', created: messages.first.date, updated: messages.last.date, count: messages.length);
+    disk.saveMessages(messages, thread.id);
+    final preview = ChatThread.previewOf(messages);
+    thread
+      ..preview = preview.text
+      ..previewMine = preview.mine;
+    disk.saveThreads([thread]);
+    return thread.id;
   }
 
   /// Several conversations: the coach's in the old file, the others in the new store, at different times.
@@ -235,7 +289,7 @@ class ChatFixtureTransport implements ChatTransport {
    "safe": true, "color": "0A84FF", "product": "chatbot.pose-mentor", "capabilities": ["choices"]},
   {"id": "voice-tutor", "revision": 1, "order": 30, "name": "Voice Tutor", "summary": {"ko": "다음 버전에서 쓸 수 있어요", "en": "Needs a newer app"},
    "safe": true, "color": "E8743B", "product": null, "capabilities": ["voice"]},
-$characters,$novel${device.unlocked ? tester : ''}
+$characters,$novel${device.unlocked ? tester : ''}${ChatFixture.petStage != null ? pet : ''}
  ]}''';
 
   /// Two character bots shaped like imported ones (§7): starts, pictures, a long introduction, `{{user}}`. Invented text.
@@ -294,6 +348,22 @@ $characters,$novel${device.unlocked ? tester : ''}
     }
     return '호감도: 여주인 +1\n```\n\n"이 방, 생각보다 따뜻하네." 혼잣말이 방 안에 오래 머문다.';
   }
+
+  /// The censor-holding character for `TEGNAL_CHAT_PET`: invented text, the published character's pose pictures.
+  static const pet = '''
+,
+  {"id": "pet-fixture", "revision": 1, "order": 3, "safe": false, "color": "E11D48", "product": null,
+   "capabilities": ["exercise", "choices", "censor_preset", "censor_lock"],
+   "name": {"ko": "도트", "en": "Dot", "ja": "ドット"}, "summary": {"ko": "화면에 앉아 있는 캐릭터", "en": "A character who sits on the screen"},
+   "view": "chat",
+   "images": [{"name": "idle", "url": "https://addons.nextline.work/v1/chat/dot/62f30268d446-idle.jpg"},
+              {"name": "talk", "url": "https://addons.nextline.work/v1/chat/dot/835b3a771664-talk.jpg"},
+              {"name": "wait", "url": "https://addons.nextline.work/v1/chat/dot/0e9ffdf43d53-wait.jpg"},
+              {"name": "mercy", "url": "https://addons.nextline.work/v1/chat/dot/a34eeab58f79-mercy.jpg"},
+              {"name": "caught", "url": "https://addons.nextline.work/v1/chat/dot/d3f3f06a9add-caught.jpg"},
+              {"name": "done", "url": "https://addons.nextline.work/v1/chat/dot/751d6660f520-done.jpg"}],
+   "poses": [{"when": "unlocked", "image": "caught"}, {"when": "speaking", "image": "talk"}, {"when": "finished", "image": "done"},
+             {"when": "paused", "image": "wait"}, {"when": "staying", "image": "mercy"}, {"when": "playing", "image": "idle"}]}''';
 
   static const tester = '''
 ,

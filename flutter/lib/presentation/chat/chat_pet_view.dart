@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/services.dart';
 
 import '../../core/censor/censor_models.dart';
 import '../../core/censor/censor_settings.dart';
@@ -16,29 +19,50 @@ import '../../core/support/preferences.dart';
 import '../design/glass.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
+import 'chat_conversation_view.dart' show ChatTypingIndicator;
 import 'chat_kit.dart';
+import 'chat_rich_text.dart';
 
-// The character who holds the censor, sitting on the screen while her task plays in Image Mode (iOS `ChatPet`): a picture,
-// the task's timer, and a bubble to talk, to mark the task, and to pick an answer after Done or Skip.
+// The character who holds the censor, sitting on the screen while her task plays in Image Mode (iOS `ChatPet`). Folded, she
+// is a round portrait of her face with the task's ring and time; she rests against either side and can be dragged or thrown
+// there, at the same place on every screen. A new line from her peeks out beside the portrait. Tapped, a panel opens with
+// her line, the task, the answers to pick after Done or Skip, her choices, and a field to talk.
 
-/// Where she sits. Each surface keeps where she was dragged to.
+/// The surface she sits over. Only the room kept clear at the bottom and where she first rests differ.
 enum ChatPetPlace {
   library,
   viewer,
   chat;
 
-  /// The bubble grows away from the edge she is anchored to.
-  bool get opensDown => this != library;
+  /// Room kept clear at the bottom: the dock, or the viewer's menu.
+  double get bottomInset => this == viewer ? 64 : 84;
+
+  /// Where she first rests, before she is ever moved: a share of the surface's height.
+  double get firstHeight => this == library ? 0.7 : 0.3;
 }
 
-/// Whether her bubble is open, and where she has been dragged on each surface.
+/// Where she rests, the same on every screen: the side, and her centre's height on the device's screen. Whether her panel is
+/// open.
 class ChatPetSession extends ChangeNotifier {
   ChatPetSession._();
   static final shared = ChatPetSession._();
 
-  /// Where the shifts are kept; set once the app's preferences are open. Without it they last for this launch.
+  /// Where the place is kept; set once the app's preferences are open. Without it it lasts for this launch.
   Preferences? defaults;
-  final _shifts = <ChatPetPlace, Offset>{};
+  ({bool trailing, double screenY})? _anchor;
+
+  ({bool trailing, double screenY})? get anchor {
+    if (_anchor case final anchor?) return anchor;
+    final y = defaults?.object('chat.pet.screenY'), trailing = defaults?.object('chat.pet.trailing');
+    return y is num ? (trailing: trailing is bool ? trailing : true, screenY: y.toDouble()) : null;
+  }
+
+  void move({required bool trailing, required double screenY}) {
+    _anchor = (trailing: trailing, screenY: screenY);
+    defaults?.set('chat.pet.trailing', trailing);
+    defaults?.set('chat.pet.screenY', screenY);
+    notifyListeners();
+  }
 
   bool _open = false;
   bool get open => _open;
@@ -47,49 +71,37 @@ class ChatPetSession extends ChangeNotifier {
     _open = value;
     notifyListeners();
   }
-
-  Offset shift(ChatPetPlace place) {
-    if (_shifts[place] case final shift?) return shift;
-    final x = defaults?.object('chat.pet.dx.${place.name}'), y = defaults?.object('chat.pet.dy.${place.name}');
-    return x is num && y is num ? Offset(x.toDouble(), y.toDouble()) : Offset.zero;
-  }
-
-  void move(ChatPetPlace place, Offset to) {
-    _shifts[place] = to;
-    defaults?.set('chat.pet.dx.${place.name}', to.dx);
-    defaults?.set('chat.pet.dy.${place.name}', to.dy);
-    notifyListeners();
-  }
 }
 
-/// She sits here while a conversation's character is playing (`ChatStore.playThread`); nothing otherwise. The parent places
-/// her against an edge; she moves from there by her own drag.
+/// She sits over a whole surface (`Positioned.fill(child: ChatPet(place:))`) while a conversation's character is playing
+/// (`ChatStore.playThread`). Only her portrait, her peek and her open panel take touches.
 class ChatPet extends StatefulWidget {
   const ChatPet({super.key, required this.place});
   final ChatPetPlace place;
+
+  static const portrait = 60.0;
+  static const head = portrait + 12;
+  static const margin = 8.0;
 
   @override
   State<ChatPet> createState() => _ChatPetState();
 }
 
 class _ChatPetState extends State<ChatPet> {
-  final _draft = TextEditingController();
-  Offset _dragging = Offset.zero;
+  /// The finger's travel while she is dragged.
+  Offset? _drag;
+  String? _peek;
+  int _peekToken = 0;
+  String? _latestSeen;
+  String? _finishingSeen;
+  bool _goalSeen = false;
+
+  /// This surface's top on the screen, so the stored height means the same place on every surface.
+  double _top = 0;
 
   ChatPetSession get _session => ChatPetSession.shared;
   ChatPetPlace get _place => widget.place;
-
-  @override
-  void initState() {
-    super.initState();
-    _draft.addListener(() => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _draft.dispose();
-    super.dispose();
-  }
+  bool get _reduceMotion => MediaQuery.disableAnimationsOf(context);
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<ChatStore?>(
@@ -100,322 +112,952 @@ class _ChatPetState extends State<ChatPet> {
         listenable: Listenable.merge([chat, _session, ?CensorState.shared, ?CensorModelStore.shared]),
         builder: (context, _) {
           final thread = chat.playThread;
-          if (thread == null) return const SizedBox.shrink();
+          final bot = thread == null ? null : chat.botOf(thread);
+          if (thread == null || bot == null) return const SizedBox.shrink();
           final run = chat.run;
           final playing = run != null && run.resident && run.threadID == thread ? run : null;
-          // The clock ticks on the run itself, so only she redraws every second.
-          if (playing == null) return _body(chat, thread, null);
-          return ListenableBuilder(listenable: playing, builder: (context, _) => _body(chat, thread, playing));
+          // The clock ticks on the run itself.
+          if (playing == null) return _body(chat, thread, bot, null);
+          return ListenableBuilder(listenable: playing, builder: (context, _) => _body(chat, thread, bot, playing));
         },
       );
     },
   );
 
-  Widget _body(ChatStore chat, String thread, ChatExerciseRun? run) {
-    final bot = chat.botOf(thread);
-    final tint = bot == null ? const Color(0xFFE01C47) : ChatColors.of(bot);
-    final base = _session.shift(_place);
-    final lift = _session.open && _place == ChatPetPlace.library ? -MediaQuery.viewInsetsOf(context).bottom.clamp(0.0, 320.0) : 0.0;
-    final sprite = _sprite(bot, chat, thread, run, tint);
-    final open = _session.open;
-    return Transform.translate(
-      offset: Offset(base.dx + _dragging.dx, base.dy + _dragging.dy + lift),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (open && _place.opensDown) sprite,
-          if (open) ...[if (_place.opensDown) const SizedBox(height: 8), _bubble(chat, thread, run, tint), if (!_place.opensDown) const SizedBox(height: 8)],
-          if (!open || !_place.opensDown) sprite,
-        ],
-      ),
+  Widget _body(ChatStore chat, String thread, ChatBot bot, ChatExerciseRun? run) {
+    final tint = ChatColors.of(bot);
+    _notice(chat, thread, bot, run);
+    final moments = <String>{
+      if (CensorState.shared?.broken == true) 'unlocked',
+      if (_session.open || chat.isSending(thread)) 'speaking',
+      if (run?.goalReached == true) 'finished',
+      if (run?.paused == true) 'paused',
+      run == null ? 'staying' : 'playing',
+    };
+    final face = bot.poseFace(moments);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _measureTop());
+        final media = MediaQuery.of(context);
+        final size = Size(constraints.maxWidth, constraints.maxHeight - media.viewInsets.bottom);
+        final center = _center(size, media.padding);
+        final open = _session.open;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            if (open)
+              // A tap outside folds her panel, as a popover does.
+              Positioned.fill(
+                child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _setOpen(false), child: const SizedBox.expand()),
+              ),
+            if (open) _panel(chat, thread, bot, run, tint, face, center, size, media.padding, constraints.maxHeight),
+            if (!open && _peek != null) _peekBubble(_peek!, tint, center, size),
+            AnimatedPositioned(
+              duration: _drag != null || _reduceMotion ? Duration.zero : const Duration(milliseconds: 420),
+              curve: Curves.easeOutBack,
+              left: center.dx - ChatPet.head / 2,
+              top: center.dy - ChatPet.head / 2,
+              width: ChatPet.head,
+              height: ChatPet.head,
+              child: _portrait(chat, thread, bot, run, tint, face, size, media.padding),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  /// Moments the app can see. She decides which picture each one uses, and which one wins.
-  Set<String> _moments(ChatStore chat, String thread, ChatExerciseRun? run) => {
-    if (CensorState.shared?.broken == true) 'unlocked',
-    if (_session.open || chat.isSending(thread)) 'speaking',
-    if (run?.goalReached == true) 'finished',
-    if (run?.paused == true) 'paused',
-    run == null ? 'staying' : 'playing',
-  };
+  void _measureTop() {
+    if (!mounted) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    if ((top - _top).abs() > 0.5) setState(() => _top = top);
+  }
 
-  Widget _sprite(ChatBot? bot, ChatStore chat, String thread, ChatExerciseRun? run, Color tint) => Semantics(
-    button: true,
-    label: L10n.text('chat.pet.character'),
-    child: GestureDetector(
-      key: const Key('chat.pet'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => _session.open = !_session.open,
-      onPanUpdate: (details) => setState(() => _dragging += details.delta),
-      onPanEnd: (_) {
-        final base = _session.shift(_place);
-        _session.move(_place, _clamped(base + _dragging));
-        setState(() => _dragging = Offset.zero);
-      },
-      child: Stack(
-        alignment: Alignment.bottomCenter,
-        children: [
-          ChatPetPicture(url: bot?.poseImage(_moments(chat, thread, run))),
-          if (run != null) Padding(padding: const EdgeInsets.only(bottom: 4), child: _timer(run, tint)),
-        ],
-      ),
-    ),
-  );
+  bool get _trailing => _session.anchor?.trailing ?? true;
 
-  Widget _timer(ChatExerciseRun run, Color tint) => Container(
-    key: const Key('chat.pet.timer'),
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: ShapeDecoration(color: tint.withValues(alpha: 0.92), shape: const StadiumBorder()),
-    child: Text(
-      run.isTime ? ChatExerciseText.clock(run.remaining()) : L10n.text('chat.count.of', ['${run.count}', '${run.exercise.goalValue}']),
-      style: TegnalType.style(12, weight: FontWeight.w700, color: const Color(0xFFFFFFFF)).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-    ),
-  );
+  Offset _center(Size size, EdgeInsets padding) {
+    const half = ChatPet.head / 2;
+    final x = _trailing ? size.width - ChatPet.margin - half : ChatPet.margin + half;
+    final low = padding.top + half + 6;
+    final high = math.max(low, size.height - padding.bottom - _place.bottomInset - half);
+    final y = _session.anchor == null ? _place.firstHeight * size.height : _session.anchor!.screenY - _top;
+    var center = Offset(x, y.clamp(low, high));
+    if (_drag case final drag?) {
+      center = Offset((center.dx + drag.dx).clamp(half, size.width - half), (center.dy + drag.dy).clamp(low, high));
+    }
+    return center;
+  }
 
-  Widget _bubble(ChatStore chat, String thread, ChatExerciseRun? run, Color tint) {
-    final label = TegnalColors.label.resolveFrom(context), secondary = TegnalColors.secondaryLabel.resolveFrom(context);
-    final orange = SystemColors.orange.resolveFrom(context);
-    final models = CensorModelStore.shared;
-    final finishing = chat.finishReplies(thread);
-    final failure = chat.failure(thread);
-    final canSend = !chat.closed && !chat.isSending(thread) && _draft.text.trim().isNotEmpty;
-    return SizedBox(
-      width: 280,
-      child: Glass.surface(
-        cornerRadius: 18,
-        child: DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: ShapeDecoration(
-            shape: RoundedSuperellipseBorder(
-              borderRadius: const BorderRadius.all(Radius.circular(18)),
-              side: BorderSide(color: tint.withValues(alpha: 0.45)),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 96,
-                  child: SingleChildScrollView(
-                    reverse: chat.isSending(thread),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: Text(
-                        _line(chat, thread),
-                        key: const Key('chat.pet.line'),
-                        style: TegnalType.style(15, color: label),
-                      ),
-                    ),
-                  ),
-                ),
-                if (failure != null) ...[const SizedBox(height: 8), Text(failure.message, style: TegnalType.style(12, color: orange))],
-                if (models != null && models.installed.isEmpty) ...[const SizedBox(height: 8), _modelRow(models, tint, secondary, orange)],
-                if (finishing != null) ...[
-                  const SizedBox(height: 8),
-                  // Done or Skip was pressed: one of these goes with the result. Typing below works too.
-                  Wrap(
-                    key: const Key('chat.pet.replies'),
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final (index, reply) in finishing.replies.indexed)
-                        ChatChip(
-                          key: Key('chat.pet.reply.$index'),
-                          text: reply,
-                          tint: tint,
-                          enabled: !chat.closed,
-                          onPressed: () => chat.answerFinish(reply, thread: thread),
-                        ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: CupertinoTextField.borderless(
-                        key: const Key('chat.pet.field'),
-                        controller: _draft,
-                        placeholder: L10n.text('chat.pet.say'),
-                        minLines: 1,
-                        maxLines: 3,
-                        padding: EdgeInsets.zero,
-                        style: TegnalType.style(15, color: label),
-                        onSubmitted: (_) => _send(chat, thread),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Semantics(
-                      button: true,
-                      label: L10n.text('chat.pet.send'),
-                      child: GestureDetector(
-                        key: const Key('chat.pet.send'),
-                        onTap: canSend ? () => _send(chat, thread) : null,
-                        child: Icon(CupertinoIcons.arrow_up_circle_fill, size: 28, color: canSend ? tint : secondary),
-                      ),
+  /// A new answer peeks out while the panel is folded; the answers after Done or Skip open it; reaching the goal buzzes.
+  void _notice(ChatStore chat, String thread, ChatBot bot, ChatExerciseRun? run) {
+    final latest = chat.messages(thread).where((message) => message.role == ChatRole.assistant).lastOrNull;
+    final finishing = chat.finishReplies(thread)?.tool;
+    final goal = run?.goalReached == true;
+    final newLine = _latestSeen != null && latest != null && latest.id != _latestSeen;
+    final newFinish = finishing != null && finishing != _finishingSeen;
+    final newGoal = goal && !_goalSeen;
+    _latestSeen = latest?.id ?? _latestSeen;
+    _finishingSeen = finishing;
+    _goalSeen = goal;
+    if (!newLine && !newFinish && !newGoal) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (newGoal) HapticFeedback.mediumImpact();
+      if (newFinish) _setOpen(true);
+      if (newLine && !_session.open) _showPeek(chat.display(latest.text, bot));
+    });
+  }
+
+  void _setOpen(bool open) {
+    if (open == _session.open) return;
+    HapticFeedback.lightImpact();
+    if (open) _peek = null;
+    _session.open = open;
+  }
+
+  void _showPeek(String text) {
+    final plain = ChatPetText.plain(text);
+    if (plain.isEmpty) return;
+    final token = ++_peekToken;
+    setState(() => _peek = plain);
+    Future<void>.delayed(const Duration(seconds: 7), () {
+      if (mounted && token == _peekToken) setState(() => _peek = null);
+    });
+  }
+
+  Widget _portrait(ChatStore chat, String thread, ChatBot bot, ChatExerciseRun? run, Color tint, ({Uri url, bool closeUp})? face,
+      Size size, EdgeInsets padding) {
+    final dragging = _drag != null;
+    final speaking = chat.isSending(thread) && !_session.open;
+    return Semantics(
+      button: true,
+      label: bot.name.text,
+      value: ChatPetText.status(run: run, speaking: chat.isSending(thread), finishing: chat.finishReplies(thread) != null),
+      hint: L10n.text(_session.open ? 'chat.pet.fold' : 'chat.pet.unfold'),
+      onTap: () => _setOpen(!_session.open),
+      child: GestureDetector(
+        key: const Key('chat.pet'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _setOpen(!_session.open),
+        // Counted from where the finger came down, so she stays under it.
+        dragStartBehavior: DragStartBehavior.down,
+        onPanStart: (_) => setState(() {
+          _drag = Offset.zero;
+          _peek = null;
+        }),
+        onPanUpdate: (details) => setState(() => _drag = (_drag ?? Offset.zero) + details.delta),
+        onPanEnd: (details) {
+          final end = _center(size, padding);
+          var trailing = end.dx > size.width / 2;
+          // Thrown towards a side, she lands there.
+          final thrown = details.velocity.pixelsPerSecond.dx;
+          if (thrown.abs() > 700) trailing = thrown > 0;
+          if (trailing != _trailing) HapticFeedback.selectionClick();
+          setState(() => _drag = null);
+          _session.move(trailing: trailing, screenY: end.dy + _top);
+        },
+        onPanCancel: () => setState(() => _drag = null),
+        child: AnimatedScale(
+          scale: dragging ? 1.08 : 1,
+          duration: const Duration(milliseconds: 150),
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF000000).withValues(alpha: dragging ? 0.38 : 0.28),
+                      blurRadius: dragging ? 16 : 10,
+                      offset: Offset(0, dragging ? 8 : 4),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                _controls(chat, thread, run, finishing, tint, secondary),
-              ],
-            ),
+                child: SizedBox.square(dimension: ChatPet.head, child: _ChatPetRing(run: run, tint: tint)),
+              ),
+              Container(
+                width: ChatPet.portrait,
+                height: ChatPet.portrait,
+                foregroundDecoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFFFFFFFF).withValues(alpha: 0.92), width: 2),
+                ),
+                child: ChatPetPortrait(bot: bot, face: face, tint: tint),
+              ),
+              if (run != null) Positioned(bottom: -9, child: _ChatPetClock(run: run, tint: tint)),
+              if (speaking) Positioned(left: -6, top: -4, child: _ChatPetTyping(tint: tint)),
+            ],
           ),
         ),
       ),
     );
   }
 
-  /// Without a detection model the window covers nothing: the download, then the censor turns on.
-  Widget _modelRow(CensorModelStore models, Color tint, Color secondary, Color orange) {
-    final progress = models.progressText((id) => models.models.where((listing) => listing.id == id).firstOrNull?.title ?? id);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(L10n.text('chat.censor.needsModels'), style: TegnalType.style(12, color: orange)),
-        const SizedBox(height: 6),
-        if (progress != null)
-          Text(progress, style: TegnalType.style(12, color: secondary))
-        else
-          ChatButton(
-            key: const Key('chat.pet.download'),
-            title: L10n.text('chat.censor.download'),
-            icon: CupertinoIcons.arrow_down_circle_fill,
-            tint: tint,
-            small: true,
-            onPressed: models.isBusy ? null : () => models.download(const [], thenEnable: true),
+  /// Her new line, beside the portrait towards the middle of the screen. A tap opens the panel.
+  Widget _peekBubble(String text, Color tint, Offset center, Size size) {
+    final width = (size.width - ChatPet.head - ChatPet.margin * 4).clamp(120.0, 250.0);
+    final label = TegnalColors.label.resolveFrom(context);
+    final bubble = GestureDetector(
+      key: const Key('chat.pet.peek'),
+      onTap: () => _setOpen(true),
+      child: Container(
+        constraints: BoxConstraints(maxWidth: width),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: ShapeDecoration(
+          color: TegnalColors.elevatedGlassFill.resolveFrom(context),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: const BorderRadius.all(Radius.circular(16)),
+            side: BorderSide(color: tint.withValues(alpha: 0.35)),
           ),
-        if (models.failure case final failure?)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(failure, style: TegnalType.style(11, color: secondary)),
+          shadows: [BoxShadow(color: const Color(0xFF000000).withValues(alpha: 0.18), blurRadius: 8, offset: const Offset(0, 3))],
+        ),
+        child: Text(text, maxLines: 3, overflow: TextOverflow.ellipsis, style: TegnalType.style(15, color: label)),
+      ),
+    );
+    const gap = ChatPet.head / 2 + 8;
+    return Positioned(
+      top: center.dy - 40,
+      height: 80,
+      left: _trailing ? null : center.dx + gap,
+      right: _trailing ? size.width - center.dx + gap : null,
+      child: Semantics(
+        button: true,
+        hint: L10n.text('chat.pet.unfold'),
+        child: Align(alignment: _trailing ? Alignment.centerRight : Alignment.centerLeft, child: bubble),
+      ),
+    );
+  }
+
+  /// The panel opens above her when she sits low, below her when she sits high, against her side.
+  Widget _panel(ChatStore chat, String thread, ChatBot bot, ChatExerciseRun? run, Color tint, ({Uri url, bool closeUp})? face,
+      Offset center, Size size, EdgeInsets padding, double fullHeight) {
+    final width = math.min(size.width - 16, 380.0);
+    final above = center.dy > size.height * 0.55;
+    const gap = ChatPet.head / 2 + 14;
+    final room = above ? center.dy - gap - padding.top - 8 : size.height - center.dy - gap - padding.bottom - 8;
+    return Positioned(
+      left: _trailing ? null : 8,
+      right: _trailing ? 8 : null,
+      top: above ? null : center.dy + gap,
+      bottom: above ? fullHeight - (center.dy - gap) : null,
+      width: width,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: math.max(200, room)),
+        child: _ChatPetPanel(
+          place: _place,
+          chat: chat,
+          thread: thread,
+          bot: bot,
+          run: run,
+          tint: tint,
+          face: face,
+          close: () => _setOpen(false),
+          talk: () => _talk(chat, thread),
+        ),
+      ),
+    );
+  }
+
+  void _talk(ChatStore chat, String thread) {
+    _setOpen(false);
+    switch (_place) {
+      case ChatPetPlace.chat:
+        chat.returnToPictures();
+      case ChatPetPlace.library:
+        chat.present(thread);
+      case ChatPetPlace.viewer:
+        // The conversation opens over the app once the picture viewer has closed.
+        Navigator.of(context).maybePop();
+        Future<void>.delayed(const Duration(milliseconds: 450), () => chat.present(thread));
+    }
+  }
+}
+
+/// Her words outside the panel: the status line and a plain line for the peek.
+abstract final class ChatPetText {
+  static String status({required ChatExerciseRun? run, required bool speaking, required bool finishing}) {
+    if (speaking) return L10n.text('chat.typing');
+    if (run == null) return L10n.text(finishing ? 'chat.pet.status.answer' : 'chat.pet.status.staying');
+    if (run.goalReached) return L10n.text('chat.pet.status.finished');
+    if (run.paused) return L10n.text('chat.pet.status.paused');
+    if (run.isTime) return L10n.text('chat.pet.status.left', [ChatExerciseText.clock(run.remaining())]);
+    return L10n.text('chat.pet.status.count', ['${run.count}', '${run.exercise.goalValue}']);
+  }
+
+  /// One plain line: pictures and Markdown marks dropped.
+  static String plain(String text) {
+    var out = text.replaceAll(RegExp(r'<img[^>]*>'), '').replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), '');
+    for (final mark in ['**', '__', '`', '#', '> ']) {
+      out = out.replaceAll(mark, '');
+    }
+    return out.split('\n').map((line) => line.trim()).where((line) => line.isNotEmpty).join(' ');
+  }
+
+  static double progress(ChatExerciseRun run) {
+    if (run.goalReached) return 1;
+    final goal = math.max(1, run.exercise.goalValue).toDouble();
+    if (run.isTime) return (1 - run.remaining() / goal).clamp(0.0, 1.0);
+    return (run.count / goal).clamp(0.0, 1.0);
+  }
+}
+
+/// The open panel: who she is and how the task stands, her line, the task's controls, the answers to pick, and the field.
+class _ChatPetPanel extends StatefulWidget {
+  const _ChatPetPanel({
+    required this.place,
+    required this.chat,
+    required this.thread,
+    required this.bot,
+    required this.run,
+    required this.tint,
+    required this.face,
+    required this.close,
+    required this.talk,
+  });
+  final ChatPetPlace place;
+  final ChatStore chat;
+  final String thread;
+  final ChatBot bot;
+  final ChatExerciseRun? run;
+  final Color tint;
+  final ({Uri url, bool closeUp})? face;
+  final VoidCallback close;
+  final VoidCallback talk;
+
+  @override
+  State<_ChatPetPanel> createState() => _ChatPetPanelState();
+}
+
+class _ChatPetPanelState extends State<_ChatPetPanel> {
+  final _draft = TextEditingController();
+  final _focus = FocusNode();
+
+  ChatStore get _chat => widget.chat;
+  String get _thread => widget.thread;
+  Color get _tint => widget.tint;
+  bool get _sending => _chat.isSending(_thread);
+
+  @override
+  void initState() {
+    super.initState();
+    _draft.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _draft.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final finishing = _chat.finishReplies(_thread);
+    final failure = _chat.failure(_thread);
+    final models = CensorModelStore.shared;
+    final run = widget.run;
+    final offered = finishing == null ? _offered() : null;
+    return Glass.surface(
+      key: const Key('chat.pet.panel'),
+      cornerRadius: 26,
+      elevated: true,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: const BorderRadius.all(Radius.circular(26)),
+            side: BorderSide(color: const Color(0xFFFFFFFF).withValues(alpha: 0.14)),
+          ),
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _header(finishing != null),
+              const SizedBox(height: 12),
+              _message(),
+              if (failure != null) ...[const SizedBox(height: 12), _failureRow(failure)],
+              if (models != null && models.installed.isEmpty) ...[const SizedBox(height: 12), _modelRow(models)],
+              if (run != null) ...[const SizedBox(height: 12), _ChatPetTaskCard(run: run, tint: _tint, finish: _finish)],
+              if (finishing != null) ...[const SizedBox(height: 12), _replies(finishing)],
+              if (offered != null) ...[const SizedBox(height: 12), offered],
+              const SizedBox(height: 12),
+              _field(),
+              if (run == null && finishing == null && !_sending) ...[const SizedBox(height: 6), _away()],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header(bool finishing) {
+    final label = TegnalColors.label.resolveFrom(context), secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    final chat = widget.place == ChatPetPlace.chat;
+    return Row(
+      children: [
+        Container(
+          width: 42,
+          height: 42,
+          foregroundDecoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: _tint.withValues(alpha: 0.7), width: 1.5)),
+          child: ChatPetPortrait(bot: widget.bot, face: widget.face, tint: _tint),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(widget.bot.name.text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TegnalType.style(17, weight: FontWeight.w600, color: label)),
+              Text(
+                ChatPetText.status(run: widget.run, speaking: _sending, finishing: finishing),
+                key: const Key('chat.pet.status'),
+                maxLines: 1,
+                style: TegnalType.style(12, color: _sending ? _tint : secondary).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        _roundButton(
+          key: Key(chat ? 'chat.pet.pictures' : 'chat.pet.talk'),
+          icon: chat ? CupertinoIcons.photo_on_rectangle : CupertinoIcons.chat_bubble_2,
+          label: L10n.text(chat ? 'chat.play.pictures' : 'chat.play.talk'),
+          onTap: widget.talk,
+        ),
+        const SizedBox(width: 8),
+        _roundButton(key: const Key('chat.pet.fold'), icon: CupertinoIcons.chevron_down, label: L10n.text('chat.pet.fold'), onTap: widget.close),
+      ],
+    );
+  }
+
+  Widget _roundButton({required Key key, required IconData icon, required String label, required VoidCallback onTap}) {
+    final color = TegnalColors.label.resolveFrom(context);
+    return Semantics(
+      button: true,
+      label: label,
+      child: _Pressable(
+        key: key,
+        onTap: onTap,
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: color.withValues(alpha: 0.08)),
+          child: Icon(icon, size: 16, color: color),
+        ),
+      ),
+    );
+  }
+
+  /// Her latest line in a speech bubble that grows up to a few lines, then scrolls; dots while she starts writing.
+  Widget _message() {
+    final label = TegnalColors.label.resolveFrom(context);
+    final text = _line();
+    final Widget content = _sending && text.trim().isEmpty
+        ? Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12), child: Align(alignment: Alignment.centerLeft, child: ChatTypingIndicator(tint: _tint, bare: true)))
+        : ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44, maxHeight: 210),
+            child: SingleChildScrollView(
+              reverse: _sending,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: ChatRichText(text: text, images: widget.bot.images, tint: _tint, size: 16),
+            ),
+          );
+    return Container(
+      key: const Key('chat.pet.line'),
+      decoration: ShapeDecoration(
+        color: label.withValues(alpha: 0.06),
+        shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(16))),
+      ),
+      child: content,
+    );
+  }
+
+  String _line() {
+    if (_sending) return _chat.display(_chat.streaming?.text ?? '', widget.bot);
+    final last = _chat.messages(_thread).where((message) => message.role == ChatRole.assistant).lastOrNull;
+    return last == null ? '' : _chat.display(last.text, widget.bot);
+  }
+
+  Widget _failureRow(ChatError failure) {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return Row(
+      children: [
+        Icon(CupertinoIcons.exclamationmark_triangle_fill, size: 16, color: SystemColors.orange.resolveFrom(context)),
+        const SizedBox(width: 8),
+        Expanded(child: Text(failure.message, maxLines: 3, style: TegnalType.style(12, color: secondary))),
+        if (failure.retryable) ...[
+          const SizedBox(width: 6),
+          ChatButton(title: L10n.text('Try Again'), tint: _tint, small: true, onPressed: _sending ? null : () => _chat.retry(_thread)),
+        ],
+      ],
+    );
+  }
+
+  /// Without a detection model the window covers nothing: the download, then the censor turns on.
+  Widget _modelRow(CensorModelStore models) {
+    final label = TegnalColors.label.resolveFrom(context), secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    final orange = SystemColors.orange.resolveFrom(context);
+    final progress = models.progressText((id) => models.models.where((listing) => listing.id == id).firstOrNull?.title ?? id);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: ShapeDecoration(
+        color: orange.withValues(alpha: 0.12),
+        shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(14))),
+      ),
+      child: Row(
+        children: [
+          Icon(CupertinoIcons.eye_slash_fill, size: 18, color: orange),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(L10n.text('chat.censor.needsModels'), style: TegnalType.style(12, color: label)),
+                if (progress != null) Text(progress, style: TegnalType.style(11, color: secondary)),
+                if (progress == null && models.failure != null) Text(models.failure!, style: TegnalType.style(11, color: secondary)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          if (progress == null)
+            ChatButton(
+              key: const Key('chat.pet.download'),
+              title: L10n.text('chat.censor.download'),
+              tint: _tint,
+              small: true,
+              prominent: true,
+              onPressed: models.isBusy ? null : () => models.download(const [], thenEnable: true),
+            )
+          else
+            const CupertinoActivityIndicator(radius: 8),
+        ],
+      ),
+    );
+  }
+
+  /// Done or Skip was pressed: one of these goes with the result. Typing below works too.
+  Widget _replies(ChatFinishReplies finishing) {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return Column(
+      key: const Key('chat.pet.replies'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          L10n.text(finishing.completed ? 'chat.finish.prompt.done' : 'chat.finish.prompt.skip'),
+          style: TegnalType.style(12, weight: FontWeight.w600, color: secondary),
+        ),
+        for (final (index, reply) in finishing.replies.indexed) ...[
+          const SizedBox(height: 8),
+          Semantics(
+            button: true,
+            enabled: !_chat.closed && !_sending,
+            child: _Pressable(
+              key: Key('chat.pet.reply.$index'),
+              onTap: _chat.closed || _sending ? null : () => _chat.answerFinish(reply, thread: _thread),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                decoration: ShapeDecoration(
+                  color: _tint.withValues(alpha: 0.12),
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: const BorderRadius.all(Radius.circular(14)),
+                    side: BorderSide(color: _tint.withValues(alpha: 0.3)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(reply, style: TegnalType.style(15, weight: FontWeight.w600, color: _tint))),
+                    const SizedBox(width: 8),
+                    Icon(CupertinoIcons.arrow_up_circle_fill, size: 20, color: _tint),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// The choices her latest answer offers, as under it in the conversation, until one is picked.
+  Widget? _offered() {
+    if (_sending) return null;
+    final answer = _chat.messages(_thread).lastOrNull;
+    if (answer == null || answer.role != ChatRole.assistant) return null;
+    final tool = answer.tools.where((tool) => tool.name == 'choices' && tool.result == null).lastOrNull;
+    final choices = tool == null ? null : ChatChoices.parse(tool.input);
+    if (tool == null || choices == null) return null;
+    return Wrap(
+      key: const Key('chat.pet.choices'),
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final (index, option) in choices.options.indexed)
+          ChatChip(
+            key: Key('chat.pet.choice.$index'),
+            text: option,
+            tint: _tint,
+            enabled: !_chat.closed,
+            onPressed: () => _chat.choose(option, tool: tool.id, message: answer.id, thread: _thread),
           ),
       ],
     );
   }
 
-  Widget _controls(ChatStore chat, String thread, ChatExerciseRun? run, ChatFinishReplies? finishing, Color tint, Color secondary) => Row(
-    children: [
-      if (run != null) ...[
-        if (run.isTime)
-          _petButton(
-            run.paused ? CupertinoIcons.play_fill : CupertinoIcons.pause_fill,
-            L10n.text(run.paused ? 'chat.exercise.resume' : 'chat.exercise.pause'),
-            run.goalReached ? null : run.togglePause,
-          )
-        else
-          _petButton(CupertinoIcons.plus, L10n.text('Increase Count'), () => run.adjust(1)),
+  Widget _field() {
+    final label = TegnalColors.label.resolveFrom(context), secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    final canSend = !_chat.closed && !_sending && _draft.text.trim().isNotEmpty;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: CupertinoTextField(
+            key: const Key('chat.pet.field'),
+            controller: _draft,
+            focusNode: _focus,
+            placeholder: L10n.text('chat.pet.say'),
+            minLines: 1,
+            maxLines: 4,
+            textInputAction: TextInputAction.send,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            style: TegnalType.style(16, color: label),
+            decoration: BoxDecoration(color: label.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(19)),
+            onSubmitted: (_) => _send(),
+          ),
+        ),
         const SizedBox(width: 8),
-        GestureDetector(
-          key: const Key('chat.pet.done'),
-          onTap: () => _finish(chat, completed: true),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: ShapeDecoration(color: tint, shape: const StadiumBorder()),
-            child: Text(
-              L10n.text('chat.exercise.done'),
-              style: TegnalType.style(15, weight: FontWeight.w700, color: const Color(0xFFFFFFFF)),
+        Semantics(
+          button: true,
+          enabled: canSend,
+          label: L10n.text('chat.pet.send'),
+          child: _Pressable(
+            key: const Key('chat.pet.send'),
+            onTap: canSend ? _send : null,
+            child: Container(
+              width: 37,
+              height: 37,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: canSend ? _tint : secondary.withValues(alpha: 0.35)),
+              child: const Icon(CupertinoIcons.arrow_up, size: 17, color: Color(0xFFFFFFFF)),
             ),
           ),
         ),
-        const SizedBox(width: 8),
-        GestureDetector(
-          key: const Key('chat.pet.skip'),
-          onTap: () => _finish(chat, completed: false),
-          child: Text(
-            L10n.text('chat.exercise.skip'),
-            style: TegnalType.style(12, weight: FontWeight.w600, color: secondary),
-          ),
-        ),
-      ] else if (finishing == null)
-        GestureDetector(
-          key: const Key('chat.pet.away'),
-          onTap: chat.putPetAway,
-          child: Text(
-            L10n.text('chat.pet.away'),
-            style: TegnalType.style(12, weight: FontWeight.w600, color: secondary),
-          ),
-        ),
-      const Spacer(),
-      switch (_place) {
-        ChatPetPlace.chat => _petButton(CupertinoIcons.photo, L10n.text('chat.play.pictures'), chat.returnToPictures),
-        ChatPetPlace.library => _petButton(CupertinoIcons.chat_bubble_fill, L10n.text('chat.play.talk'), () => chat.present(thread)),
-        ChatPetPlace.viewer => _petButton(CupertinoIcons.chat_bubble_fill, L10n.text('chat.play.talk'), () => _talkFromViewer(chat, thread)),
-      },
-    ],
-  );
+      ],
+    );
+  }
 
-  Widget _petButton(IconData icon, String label, VoidCallback? action) => Semantics(
+  Widget _away() {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        key: const Key('chat.pet.away'),
+        behavior: HitTestBehavior.opaque,
+        onTap: _chat.putPetAway,
+        child: SizedBox(
+          height: 32,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(CupertinoIcons.xmark_circle, size: 16, color: secondary),
+              const SizedBox(width: 6),
+              Text(L10n.text('chat.pet.away'), style: TegnalType.style(13, weight: FontWeight.w600, color: secondary)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _send() {
+    final text = _draft.text;
+    if (_chat.closed || _sending || text.trim().isEmpty) return;
+    _draft.clear();
+    _chat.send(text, thread: _thread);
+  }
+
+  /// Done or Skip stays here: the panel offers the answers, the one picked goes with the result, and her answer arrives here.
+  void _finish(bool completed) {
+    _focus.unfocus();
+    _chat.finishRun(completed: completed);
+  }
+}
+
+/// The task as it stands: its title, the time left or the count, a bar, and Done and Skip.
+class _ChatPetTaskCard extends StatelessWidget {
+  const _ChatPetTaskCard({required this.run, required this.tint, required this.finish});
+  final ChatExerciseRun run;
+  final Color tint;
+  final void Function(bool completed) finish;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = TegnalColors.label.resolveFrom(context), secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    final green = SystemColors.green.resolveFrom(context);
+    final accent = run.goalReached ? green : tint;
+    final progress = ChatPetText.progress(run);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: ShapeDecoration(
+        color: accent.withValues(alpha: 0.1),
+        shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(18))),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(L10n.text('chat.pet.task'), style: TegnalType.style(11, weight: FontWeight.w800, color: accent)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(run.exercise.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TegnalType.style(12, weight: FontWeight.w600, color: secondary)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                run.isTime ? ChatExerciseText.clock(run.remaining()) : '${run.count} / ${run.exercise.goalValue}',
+                key: const Key('chat.pet.panelTimer'),
+                style: TegnalType.style(30, weight: FontWeight.w700, color: run.paused ? secondary : label)
+                    .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+              if (run.goalReached) ...[const SizedBox(width: 10), Icon(CupertinoIcons.checkmark_seal_fill, size: 22, color: green)],
+              const Spacer(),
+              if (run.isTime)
+                _circle(
+                  run.paused ? CupertinoIcons.play_fill : CupertinoIcons.pause_fill,
+                  L10n.text(run.paused ? 'chat.exercise.resume' : 'chat.exercise.pause'),
+                  run.goalReached ? null : run.togglePause,
+                )
+              else
+                _circle(CupertinoIcons.plus, L10n.text('Increase Count'), () => run.adjust(1)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: SizedBox(
+              height: 5,
+              child: Stack(
+                children: [
+                  Positioned.fill(child: ColoredBox(color: label.withValues(alpha: 0.12))),
+                  FractionallySizedBox(widthFactor: progress, child: ColoredBox(color: accent)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  child: _Pressable(
+                    key: const Key('chat.pet.done'),
+                    onTap: () => finish(true),
+                    child: Container(
+                      height: 42,
+                      decoration: ShapeDecoration(color: accent, shape: const StadiumBorder()),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(CupertinoIcons.checkmark, size: 16, color: Color(0xFFFFFFFF)),
+                          const SizedBox(width: 6),
+                          Text(L10n.text('chat.exercise.done'), style: TegnalType.style(15, weight: FontWeight.w700, color: const Color(0xFFFFFFFF))),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Semantics(
+                button: true,
+                child: _Pressable(
+                  key: const Key('chat.pet.skip'),
+                  onTap: () => finish(false),
+                  child: Container(
+                    height: 42,
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    alignment: Alignment.center,
+                    decoration: ShapeDecoration(color: label.withValues(alpha: 0.07), shape: const StadiumBorder()),
+                    child: Text(L10n.text('chat.exercise.skip'), style: TegnalType.style(15, weight: FontWeight.w600, color: secondary)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _circle(IconData icon, String label, VoidCallback? onTap) => Semantics(
     button: true,
     label: label,
-    child: GestureDetector(
-      onTap: action,
-      child: Container(
-        width: 28,
-        height: 28,
-        decoration: BoxDecoration(color: TegnalColors.label.resolveFrom(context).withValues(alpha: 0.1), shape: BoxShape.circle),
-        child: Icon(icon, size: 15, color: TegnalColors.label.resolveFrom(context).withValues(alpha: action == null ? 0.3 : 1)),
+    enabled: onTap != null,
+    child: _Pressable(
+      onTap: onTap,
+      child: Opacity(
+        opacity: onTap == null ? 0.35 : 1,
+        child: Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: tint.withValues(alpha: 0.16)),
+          child: Icon(icon, size: 17, color: tint),
+        ),
       ),
     ),
   );
-
-  String _line(ChatStore chat, String thread) {
-    if (chat.isSending(thread)) {
-      final text = chat.streaming?.text ?? '';
-      if (text.trim().isNotEmpty) return text;
-    }
-    return chat
-        .messages(thread)
-        .lastWhere(
-          (message) => message.role == ChatRole.assistant,
-          orElse: () => ChatMessage(role: ChatRole.assistant, text: ''),
-        )
-        .text;
-  }
-
-  void _send(ChatStore chat, String thread) {
-    final text = _draft.text;
-    if (chat.closed || chat.isSending(thread) || text.trim().isEmpty) return;
-    _draft.clear();
-    chat.send(text, thread: thread);
-  }
-
-  /// Done or Skip stays here: the bubble offers the answers, the one picked goes with the result, and her answer arrives in
-  /// the bubble. A new task moves the pictures on its own.
-  void _finish(ChatStore chat, {required bool completed}) {
-    _session.open = true;
-    chat.finishRun(completed: completed);
-  }
-
-  /// The conversation opens over the app once the picture viewer has closed.
-  void _talkFromViewer(ChatStore chat, String thread) {
-    Navigator.of(context).maybePop();
-    Future<void>.delayed(const Duration(milliseconds: 450), () => chat.present(thread));
-  }
-
-  Offset _clamped(Offset offset) {
-    final x = offset.dx.clamp(-300.0, 36.0);
-    final y = _place == ChatPetPlace.library ? offset.dy.clamp(-560.0, 36.0) : offset.dy.clamp(-24.0, 640.0);
-    return Offset(x, y);
-  }
 }
 
-/// One pose, downloaded from the character's picture address. Nothing is stored in the app.
-class ChatPetPicture extends StatefulWidget {
-  const ChatPetPicture({super.key, required this.url});
-  final Uri? url;
+/// Shrinks a little under the finger.
+class _Pressable extends StatefulWidget {
+  const _Pressable({super.key, required this.child, this.onTap});
+  final Widget child;
+  final VoidCallback? onTap;
 
   @override
-  State<ChatPetPicture> createState() => _ChatPetPictureState();
+  State<_Pressable> createState() => _PressableState();
 }
 
-class _ChatPetPictureState extends State<ChatPetPicture> {
+class _PressableState extends State<_Pressable> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: widget.onTap,
+    onTapDown: widget.onTap == null ? null : (_) => setState(() => _down = true),
+    onTapUp: (_) => setState(() => _down = false),
+    onTapCancel: () => setState(() => _down = false),
+    child: AnimatedScale(scale: _down ? 0.94 : 1, duration: const Duration(milliseconds: 120), child: widget.child),
+  );
+}
+
+/// The ring around her portrait: how much of the task is done, green once the goal is reached.
+class _ChatPetRing extends StatelessWidget {
+  const _ChatPetRing({required this.run, required this.tint});
+  final ChatExerciseRun? run;
+  final Color tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final run = this.run;
+    final green = SystemColors.green.resolveFrom(context);
+    return CustomPaint(
+      painter: _RingPainter(
+        fill: TegnalColors.elevatedGlassFill.resolveFrom(context),
+        track: TegnalColors.label.resolveFrom(context).withValues(alpha: 0.16),
+        color: run?.goalReached == true ? green : tint,
+        progress: run == null ? null : ChatPetText.progress(run),
+      ),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  const _RingPainter({required this.fill, required this.track, required this.color, required this.progress});
+  final Color fill;
+  final Color track;
+  final Color color;
+  final double? progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2;
+    canvas.drawCircle(center, radius, Paint()..color = fill);
+    final progress = this.progress;
+    if (progress == null) {
+      canvas.drawCircle(center, radius - 1.5, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = color.withValues(alpha: 0.75));
+      return;
+    }
+    final rect = Rect.fromCircle(center: center, radius: radius - 2.5);
+    canvas.drawCircle(center, radius - 2.5, Paint()..style = PaintingStyle.stroke..strokeWidth = 5..color = track);
+    if (progress > 0) {
+      canvas.drawArc(rect, -math.pi / 2, 2 * math.pi * progress, false,
+          Paint()..style = PaintingStyle.stroke..strokeWidth = 5..strokeCap = StrokeCap.round..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) => old.progress != progress || old.color != color || old.fill != fill || old.track != track;
+}
+
+/// Time left (or the count) on a small capsule under the portrait.
+class _ChatPetClock extends StatelessWidget {
+  const _ChatPetClock({required this.run, required this.tint});
+  final ChatExerciseRun run;
+  final Color tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = run.goalReached ? SystemColors.green.resolveFrom(context) : run.paused ? const Color(0xFF8E8E93) : tint;
+    const white = Color(0xFFFFFFFF);
+    return ExcludeSemantics(
+      child: Container(
+        key: const Key('chat.pet.timer'),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: ShapeDecoration(
+          color: color,
+          shape: StadiumBorder(side: BorderSide(color: white.withValues(alpha: 0.9), width: 1.5)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (run.goalReached) ...[const Icon(CupertinoIcons.checkmark, size: 10, color: white), const SizedBox(width: 3)]
+            else if (run.paused) ...[const Icon(CupertinoIcons.pause_fill, size: 9, color: white), const SizedBox(width: 3)],
+            Text(
+              run.isTime ? ChatExerciseText.clock(run.remaining()) : '${run.count}/${run.exercise.goalValue}',
+              style: TegnalType.style(11, weight: FontWeight.w700, color: white).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Three dots on her portrait while she writes.
+class _ChatPetTyping extends StatelessWidget {
+  const _ChatPetTyping({required this.tint});
+  final Color tint;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: ShapeDecoration(color: TegnalColors.elevatedGlassFill.resolveFrom(context), shape: const StadiumBorder()),
+      child: SizedBox(height: 10, child: ChatTypingIndicator(tint: tint, bare: true)),
+    ),
+  );
+}
+
+/// Her face in a circle: the pose's close-up, or the pose cropped to her face. Her colour and initial until it arrives; the
+/// last face stays while the next one loads.
+class ChatPetPortrait extends StatefulWidget {
+  const ChatPetPortrait({super.key, required this.bot, required this.face, required this.tint});
+  final ChatBot bot;
+  final ({Uri url, bool closeUp})? face;
+  final Color tint;
+
+  @override
+  State<ChatPetPortrait> createState() => _ChatPetPortraitState();
+}
+
+class _ChatPetPortraitState extends State<ChatPetPortrait> {
   ui.Image? _image;
+  bool _closeUp = false;
 
   @override
   void initState() {
@@ -424,37 +1066,89 @@ class _ChatPetPictureState extends State<ChatPetPicture> {
   }
 
   @override
-  void didUpdateWidget(ChatPetPicture old) {
+  void didUpdateWidget(ChatPetPortrait old) {
     super.didUpdateWidget(old);
-    if (old.url != widget.url) _load();
+    if (old.face?.url != widget.face?.url) _load();
   }
 
   Future<void> _load() async {
-    final url = widget.url;
-    final image = await ChatPetArt.fetch(url);
-    if (!mounted || url != widget.url) return;
-    // A pose that does not load keeps the one shown.
-    if (image != null || url == null) setState(() => _image = image);
+    final face = widget.face;
+    if (face == null || face.url.host == ChatFixtureHost.name) return;
+    final image = await ChatPetFace.fetch(face.url);
+    if (!mounted || widget.face?.url != face.url || image == null) return;
+    setState(() {
+      _image = image;
+      _closeUp = face.closeUp;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final url = widget.url;
-    if (url != null && url.host == ChatFixtureHost.name) {
-      return SizedBox(width: 132, height: 176, child: ChatFixturePicture(name: url.pathSegments.lastOrNull ?? ''));
-    }
+    final face = widget.face;
     final image = _image;
-    if (image == null) return const SizedBox(width: 112, height: 148, child: CustomPaint(painter: _PetPlaceholder()));
-    return RawImage(image: image, width: 132, fit: BoxFit.contain);
+    final Widget picture;
+    if (face != null && face.url.host == ChatFixtureHost.name) {
+      picture = ChatFixturePicture(name: face.url.pathSegments.lastOrNull ?? '', aspectRatio: 1);
+    } else if (image != null) {
+      final full = Size(image.width.toDouble(), image.height.toDouble());
+      final source = _closeUp ? Offset.zero & full : ChatPetFace.crop(full);
+      picture = CustomPaint(key: ValueKey(image), painter: _FacePainter(image, source), child: const SizedBox.expand());
+    } else {
+      picture = Center(
+        child: Text(
+          widget.bot.name.text.characters.take(1).toString(),
+          style: TegnalType.style(24, weight: FontWeight.w700, color: const Color(0xFFFFFFFF)),
+        ),
+      );
+    }
+    return ExcludeSemantics(
+      child: ClipOval(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [widget.tint.withValues(alpha: 0.7), widget.tint],
+            ),
+          ),
+          child: AnimatedSwitcher(duration: const Duration(milliseconds: 300), child: picture),
+        ),
+      ),
+    );
   }
 }
 
-/// A downloaded pose. A near-white backdrop becomes transparent so she can sit on the screen.
-abstract final class ChatPetArt {
+class _FacePainter extends CustomPainter {
+  const _FacePainter(this.image, this.source);
+  final ui.Image image;
+  final Rect source;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Fills the circle as `cover` would, from the square kept.
+    final scale = math.max(size.width / source.width, size.height / source.height);
+    final width = size.width / scale, height = size.height / scale;
+    final src = Rect.fromCenter(center: source.center, width: width, height: height);
+    canvas.drawImageRect(image, src, Offset.zero & size, Paint()..filterQuality = FilterQuality.medium);
+  }
+
+  @override
+  bool shouldRepaint(_FacePainter old) => old.image != image || old.source != source;
+}
+
+/// Her face from a pose. A close-up (`poses[].face`) is shown as it is; a full pose is cropped to a square around where a
+/// standing figure's face is, the upper middle. Nothing is stored beyond this launch.
+abstract final class ChatPetFace {
   static final _cache = <Uri, ui.Image>{};
 
-  static Future<ui.Image?> fetch(Uri? url) async {
-    if (url == null || url.host == ChatFixtureHost.name) return null;
+  /// The square kept from a full pose of this size: centred across, a little below the top, 38% of the width wide.
+  static Rect crop(Size size) {
+    final side = math.min(size.width * 0.38, size.height);
+    final top = math.max(0.0, math.min(size.height * 0.06, size.height - side));
+    return Rect.fromLTWH((size.width - side) / 2, top, side, side);
+  }
+
+  static Future<ui.Image?> fetch(Uri url) async {
     if (_cache[url] case final cached?) return cached;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 30);
     try {
@@ -465,71 +1159,13 @@ abstract final class ChatPetArt {
       await response.forEach(builder.add);
       final codec = await ui.instantiateImageCodec(builder.takeBytes());
       final frame = await codec.getNextFrame();
-      final cut = await _cutout(frame.image);
-      _cache[url] = cut;
-      return cut;
+      return _cache[url] = frame.image;
     } on Object {
       return null;
     } finally {
       client.close();
     }
   }
-
-  /// White, and only white, drops out. Skin is warm, so a pixel has to be both bright and colorless.
-  static Future<ui.Image> _cutout(ui.Image image) async {
-    final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
-    if (data == null) return image;
-    final bytes = data.buffer.asUint8List();
-    for (var index = 0; index < bytes.length; index += 4) {
-      final red = bytes[index], green = bytes[index + 1], blue = bytes[index + 2];
-      final high = red > green ? (red > blue ? red : blue) : (green > blue ? green : blue);
-      final low = red < green ? (red < blue ? red : blue) : (green < blue ? green : blue);
-      if (high - low >= 16) continue;
-      if (low > 242) {
-        bytes[index] = bytes[index + 1] = bytes[index + 2] = bytes[index + 3] = 0;
-      } else if (low > 220) {
-        // Premultiplied, as the engine reads raw pixels.
-        final alpha = (242 - low) * 255 ~/ 22;
-        bytes[index] = red * alpha ~/ 255;
-        bytes[index + 1] = green * alpha ~/ 255;
-        bytes[index + 2] = blue * alpha ~/ 255;
-        bytes[index + 3] = alpha;
-      }
-    }
-    final done = Completer<ui.Image>();
-    ui.decodeImageFromPixels(bytes, image.width, image.height, ui.PixelFormat.rgba8888, done.complete);
-    return done.future;
-  }
-}
-
-/// Until her picture arrives, a small stand-in so the bubble can be tried.
-class _PetPlaceholder extends CustomPainter {
-  const _PetPlaceholder();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final pink = Paint()..color = const Color(0xFFF58CB3);
-    final red = Paint()..color = const Color(0xFFE01C47);
-    canvas.drawCircle(center + const Offset(-26, -18), 39, pink);
-    canvas.drawCircle(center + const Offset(26, -18), 39, pink);
-    for (final side in [-1.0, 1.0]) {
-      canvas.save();
-      canvas.translate(center.dx + 16 * side, center.dy - 58);
-      canvas.rotate(0.49 * side);
-      canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-5, -18, 10, 36), const Radius.circular(5)), red);
-      canvas.restore();
-    }
-    canvas.drawCircle(center + const Offset(0, -8), 32, Paint()..color = const Color(0xFFFFDBC7));
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromCenter(center: center + const Offset(0, 6), width: 34, height: 6), const Radius.circular(3)),
-      Paint()..color = const Color(0xFF2E141F),
-    );
-    canvas.drawCircle(center + const Offset(46, 36), 7, red);
-  }
-
-  @override
-  bool shouldRepaint(_PetPlaceholder old) => false;
 }
 
 /// Closes the screen it is in when a character's task sends the person to Image Mode, as iOS dismisses the conversation and

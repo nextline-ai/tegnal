@@ -31,6 +31,7 @@ import '../core/support/l10n.dart';
 import '../core/support/preferences.dart';
 import '../core/taste/taste_models.dart';
 import '../presentation/booru/booru_common.dart';
+import '../core/chat/chat_fixture.dart';
 import '../core/chat/chat_store.dart';
 import '../presentation/chat/chat_area_views.dart' show openChatArea;
 import '../presentation/chat/chat_pet_view.dart';
@@ -480,6 +481,9 @@ class _RootState extends State<_Root> {
   void initState() {
     super.initState();
     ChatPetSession.shared.defaults = services.preferences.defaults;
+    // The fixture's character plays from launch, so her store is made here instead of when the chatbots open.
+    if (ChatFixture.petStage != null) ChatStore.shared;
+    if (ChatFixture.petStage case 'open' || 'replies') ChatPetSession.shared.open = true;
     ChatStore.live.addListener(_chatAppeared);
     _chatAppeared();
     // Every library's site menu ends with Connect a Website, which opens the one shared sheet.
@@ -796,11 +800,7 @@ class _RootState extends State<_Root> {
                   child: HomeRoot(stage: _stage, freeze: widget.homeFreeze, library: _libraryPlace, study: (context) => _studyPlace()),
                 ),
                 // A character whose task plays in Image Mode sits over the app until she is put away.
-                Positioned(
-                  right: 8,
-                  bottom: MediaQuery.paddingOf(context).bottom + 88,
-                  child: const ChatPet(place: ChatPetPlace.library),
-                ),
+                const Positioned.fill(child: ChatPet(place: ChatPetPlace.library)),
               ],
             ),
           ),

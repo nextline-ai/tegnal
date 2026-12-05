@@ -499,7 +499,7 @@ void main() {
       CupertinoApp(
         theme: tegnalTheme(Brightness.dark),
         home: const CupertinoPageScaffold(
-          child: Stack(children: [Positioned(right: 8, bottom: 120, child: ChatPet(place: ChatPetPlace.library))]),
+          child: Stack(children: [Positioned.fill(child: ChatPet(place: ChatPetPlace.library))]),
         ),
       ),
     );
@@ -508,7 +508,14 @@ void main() {
     expect(find.byKey(const Key('chat.pet.field')), findsNothing, reason: 'The bubble opens on a tap');
     await tester.tap(find.byKey(const Key('chat.pet')));
     await tester.pump();
-    expect(find.text('명암 연습을 해 볼까요?'), findsOneWidget, reason: 'Her latest line');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('chat.pet.line')),
+        matching: find.byWidgetPredicate((widget) => widget is RichText && widget.text.toPlainText().replaceAll('\u2060', '') == '명암 연습을 해 볼까요?'),
+      ),
+      findsOneWidget,
+      reason: 'Her latest line',
+    );
     expect(find.byKey(const Key('chat.pet.away')), findsNothing, reason: 'She stays while the timer runs');
     await tester.tap(find.byKey(const Key('chat.pet.done')));
     await tester.pump();
@@ -528,6 +535,38 @@ void main() {
     await tester.pump();
     expect(chat.playThread, isNull);
     expect(find.byKey(const Key('chat.pet')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    run.dispose();
+  });
+
+  testWidgets('the character is dragged to the other side and stays at that height on every screen', (tester) async {
+    final (chat, thread) = store(folder());
+    ChatStore.shared = chat;
+    final answer = chat.messages(thread!)[1];
+    final run = ChatExerciseRun(exercise: ChatExercise.parse(answer.tools[0].input)!, threadID: thread, messageID: answer.id, toolID: answer.tools[0].id)
+      ..resident = true;
+    chat.begin(run);
+    chat.playThread = thread;
+    phone(tester);
+    Widget surface(ChatPetPlace place) => CupertinoApp(
+      theme: tegnalTheme(Brightness.dark),
+      home: CupertinoPageScaffold(child: Stack(children: [Positioned.fill(child: ChatPet(place: place))])),
+    );
+    await tester.pumpWidget(surface(ChatPetPlace.library));
+    await tester.pump();
+    final pet = find.byKey(const Key('chat.pet'));
+    final start = tester.getCenter(pet);
+    expect(start.dx, greaterThan(300), reason: 'She starts on the trailing side');
+    await tester.timedDrag(pet, const Offset(-250, -200), const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    final landed = tester.getCenter(pet);
+    expect(landed.dx, lessThan(100), reason: 'Let go on the left, she rests against the left edge');
+    expect(landed.dy, closeTo(start.dy - 200, 2), reason: 'At the height she was let go');
+    expect(ChatPetSession.shared.anchor?.trailing, isFalse);
+    await tester.pumpWidget(surface(ChatPetPlace.viewer));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(pet), offsetMoreOrLessEquals(landed, epsilon: 1), reason: 'The same place in the viewer');
+    ChatPetSession.shared.move(trailing: true, screenY: start.dy);
     await tester.pumpWidget(const SizedBox());
     run.dispose();
   });

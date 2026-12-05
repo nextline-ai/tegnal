@@ -162,11 +162,7 @@ class _ChatAreaState extends State<ChatArea> {
                   ),
                 ),
                 // The character playing in Image Mode sits here too; her bubble goes back to the pictures.
-                Positioned(
-                  top: MediaQuery.paddingOf(context).top + 52,
-                  right: 8,
-                  child: const ChatPet(place: ChatPetPlace.chat),
-                ),
+                const Positioned.fill(child: ChatPet(place: ChatPetPlace.chat)),
               ],
             ),
           ),
