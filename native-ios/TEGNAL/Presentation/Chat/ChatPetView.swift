@@ -10,11 +10,37 @@ import UIKit
 @MainActor @Observable
 final class ChatPetSession {
     static let shared = ChatPetSession()
-    var open = false { didSet { if !open { composing = false } } }
+    var open = false { didSet { if !open { composing = false } else { hidePeek() } } }
     /// The field is up over the keyboard, apart from her panel, which stays where it is.
     var composing = false
     /// What the person is writing to her; kept while the field is down.
     var draft = ""
+    /// Her newest line beside the portrait, on whichever surface she sits: it follows her from the chat into the viewer.
+    private(set) var peek: String?
+    /// The answer whose line has peeked out, so another surface does not show it again.
+    @ObservationIgnored private var peeked: UUID?
+    @ObservationIgnored private var peekToken = 0
+
+    /// Shows an answer's line once, for long enough to read it: about 4 s plus a little per character, 5 to 16 s.
+    func peek(_ text: String, answer: UUID, reduceMotion: Bool) {
+        guard answer != peeked else { return }
+        peeked = answer
+        guard !open, !text.isEmpty else { return }
+        peekToken += 1
+        let token = peekToken
+        let seconds = min(16, max(5, 4 + Double(text.count) * 0.09))
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.34, dampingFraction: 0.8)) { peek = text }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard token == peekToken else { return }
+            withAnimation(.easeOut(duration: 0.3)) { peek = nil }
+        }
+    }
+
+    func hidePeek() {
+        peekToken += 1
+        peek = nil
+    }
     private(set) var anchor: Anchor?
 
     struct Anchor: Equatable {
@@ -63,8 +89,6 @@ struct ChatPet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var session: ChatPetSession { .shared }
     @State private var drag: CGSize?
-    @State private var peek: String?
-    @State private var peekToken = 0
     @State private var keyboard = ChatPetKeyboard()
 
     static let portrait: CGFloat = 60
@@ -107,7 +131,7 @@ struct ChatPet: View {
                             .onTapGesture { setOpen(false) }
                             .accessibilityHidden(true)
                         panel(thread: thread, bot: bot, center: center, in: proxy.size)
-                    } else if let peek {
+                    } else if let peek = session.peek {
                         peekBubble(peek, center: center, in: proxy.size)
                     }
                     portrait(bot: bot, in: proxy.size, top: top)
@@ -125,10 +149,9 @@ struct ChatPet: View {
             }
             // The keyboard does not push her or her panel; only the field rides on it.
             .ignoresSafeArea(.keyboard)
-            .onChange(of: latest) { old, new in
-                guard old != nil, new != nil, !session.open, let text = line(thread, bot: bot), !text.isEmpty else { return }
-                showPeek(text)
-            }
+            .onAppear { notePeek(thread, bot: bot) }
+            .onChange(of: latest) { notePeek(thread, bot: bot) }
+            .onChange(of: speaking) { notePeek(thread, bot: bot) }
             .onChange(of: finishing?.toolID) { _, toolID in
                 if toolID != nil { setOpen(true) }
             }
@@ -176,7 +199,7 @@ struct ChatPet: View {
             // Measured on the screen: in her own space the circle moves under the finger and each step skews the next.
             DragGesture(minimumDistance: 4, coordinateSpace: .global)
                 .onChanged { value in
-                    if drag == nil { withAnimation(.easeOut(duration: 0.15)) { peek = nil } }
+                    if drag == nil { withAnimation(.easeOut(duration: 0.15)) { session.hidePeek() } }
                     drag = value.translation
                 }
                 .onEnded { value in
@@ -206,29 +229,42 @@ struct ChatPet: View {
     private func setOpen(_ open: Bool) {
         withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.84)) {
             session.open = open
-            if open { peek = nil }
         }
     }
 
-    private func showPeek(_ text: String) {
-        peekToken += 1
-        let token = peekToken
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.34, dampingFraction: 0.8)) { peek = text }
-        Task {
-            try? await Task.sleep(for: .seconds(7))
-            guard token == peekToken else { return }
-            withAnimation(.easeOut(duration: 0.3)) { peek = nil }
-        }
+    /// A finished answer that arrived in the last minute peeks out once, here or on the surface she moves to next.
+    private func notePeek(_ thread: UUID, bot: ChatBot) {
+        guard !speaking, let answer = env.chat.messages(thread).last(where: { $0.role == .assistant }),
+              answer.date.timeIntervalSinceNow > -60 else { return }
+        session.peek(ChatPet.plain(ChatPet.spoken(answer, display: { env.chat.display($0, bot: bot) })), answer: answer.id, reduceMotion: reduceMotion)
+    }
+
+    /// What she says in an answer. An answer of tools alone says its task's command, so her line is never blank.
+    static func spoken(_ answer: ChatMessage, display: (String) -> String) -> String {
+        let text = display(answer.text)
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+        let task = answer.tools.last { $0.name == ChatCapability.exercise.rawValue }.flatMap { ChatExercise($0.input) }
+        return task.map { [$0.title, $0.instruction].filter { !$0.isEmpty }.joined(separator: " ") } ?? ""
+    }
+
+    /// The end of a long line: the bubble shows what she said last, with the start cut.
+    static func tail(_ text: String, limit: Int = 110) -> String {
+        guard text.count > limit else { return text }
+        let cut = text.suffix(limit)
+        let start = cut.firstIndex(where: \.isWhitespace).map { cut.index(after: $0) } ?? cut.startIndex
+        return "…" + cut[start...]
     }
 
     /// Her new line, beside the portrait towards the middle of the screen. A tap opens the panel.
     private func peekBubble(_ text: String, center: CGPoint, in size: CGSize) -> some View {
-                let width = max(120, min(250, size.width - Self.head - Self.margin * 4))
+        let width = max(120, min(270, size.width - Self.head - Self.margin * 4))
         let x = trailing ? center.x - Self.head / 2 - 8 - width / 2 : center.x + Self.head / 2 + 8 + width / 2
-        return Text(ChatPet.plain(text))
+        // Kept on the screen when she sits near the top or the bottom.
+        let y = min(max(center.y, 70), size.height - 70)
+        return Text(ChatPet.tail(text))
             .font(.subheadline)
             .foregroundStyle(.primary)
-            .lineLimit(3)
+            .lineLimit(5)
             .multilineTextAlignment(.leading)
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(.regularMaterial, in: ChatPetBubbleShape(tail: trailing ? .trailing : .leading))
@@ -237,7 +273,7 @@ struct ChatPet: View {
             .contentShape(Rectangle())
             .onTapGesture { setOpen(true) }
             .frame(width: width, alignment: trailing ? .trailing : .leading)
-            .position(x: x, y: center.y)
+            .position(x: x, y: y)
             .transition(.asymmetric(insertion: .scale(scale: 0.5, anchor: trailing ? .trailing : .leading).combined(with: .opacity),
                                     removal: .opacity))
             .accessibilityAddTraits(.isButton)
@@ -281,10 +317,6 @@ struct ChatPet: View {
 
     private func status(bot: ChatBot, at date: Date) -> String {
         ChatPetPanel.status(run: run, speaking: speaking, finishing: finishing != nil, at: date)
-    }
-
-    private func line(_ thread: UUID, bot: ChatBot) -> String? {
-        env.chat.messages(thread).last(where: { $0.role == .assistant }).map { env.chat.display($0.text, bot: bot) }
     }
 
     /// One plain line for the peek: pictures and Markdown marks dropped.
@@ -419,7 +451,7 @@ private struct ChatPetPanel: View {
     /// What she is writing now, else her latest answer.
     private var line: String {
         if sending { return chat.display(chat.streaming?.text ?? "", bot: bot) }
-        return chat.messages(thread).last(where: { $0.role == .assistant }).map { chat.display($0.text, bot: bot) } ?? ""
+        return chat.messages(thread).last(where: { $0.role == .assistant }).map { ChatPet.spoken($0, display: { chat.display($0, bot: bot) }) } ?? ""
     }
 
     /// The choices her latest answer offers, as under it in the conversation, until one is picked.
@@ -807,11 +839,13 @@ private struct ChatPetComposer: View {
                 .focused($focused)
                 .submitLabel(.send)
                 .onSubmit { Self.send(session, chat: env.chat, thread: thread) }
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                // One line is as tall as the send button beside it.
+                .frame(minHeight: Self.height)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: Self.height / 2, style: .continuous))
                 .accessibilityIdentifier("chat.pet.composer")
             Button { Self.send(session, chat: env.chat, thread: thread) } label: {
-                ChatPetSendLabel(enabled: Self.canSend(session, chat: env.chat, thread: thread), tint: tint)
+                ChatPetSendLabel(enabled: Self.canSend(session, chat: env.chat, thread: thread), tint: tint, size: Self.height)
             }
             .buttonStyle(ChatPetPressStyle())
             .disabled(!Self.canSend(session, chat: env.chat, thread: thread))
@@ -826,6 +860,8 @@ private struct ChatPetComposer: View {
         // The keyboard went down (a tap elsewhere, or the system): the field goes with it.
         .onChange(of: focused) { _, now in if !now { session.composing = false } }
     }
+
+    static let height: CGFloat = 40
 
     @MainActor static func canSend(_ session: ChatPetSession, chat: ChatStore, thread: UUID) -> Bool {
         !chat.closed && !chat.isSending(thread) && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -843,10 +879,11 @@ private struct ChatPetComposer: View {
 private struct ChatPetSendLabel: View {
     let enabled: Bool
     let tint: Color
+    var size: CGFloat = 37
     var body: some View {
         Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
             .foregroundStyle(.white)
-            .frame(width: 37, height: 37)
+            .frame(width: size, height: size)
             .background(enabled ? AnyShapeStyle(tint) : AnyShapeStyle(Color.secondary.opacity(0.35)), in: Circle())
     }
 }

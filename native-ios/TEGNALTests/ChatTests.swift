@@ -1338,6 +1338,22 @@ final class ChatTests: XCTestCase {
         do { try await run(); XCTFail("No error. \(message)", file: file, line: line) }
         catch { XCTAssertEqual(error as? ChatError, expected, message, file: file, line: line) }
     }
+
+    @MainActor func testHerLineIsNeverBlankAndALongOneKeepsItsEnd() {
+        let exercise = ChatToolCall(name: "exercise", input: .object(["title": .string("계속 만져"), "instruction": .string("손 멈추지 마."),
+                                                                     "tags": .array([.string("ahegao")]),
+                                                                     "goal": .object(["kind": .string("time"), "value": .number(120)])]))
+        let toolsOnly = ChatMessage(role: .assistant, text: "  ", tools: [exercise])
+        let spoken = ChatPet.spoken(toolsOnly, display: { $0 })
+        XCTAssertEqual(spoken, "계속 만져 손 멈추지 마.", "an answer of tools alone says its task")
+        XCTAssertEqual(ChatPet.spoken(ChatMessage(role: .assistant, text: "후후"), display: { $0 }), "후후")
+        let long = String(repeating: "가나다 ", count: 60) + "끝까지 들어."
+        let tail = ChatPet.tail(long)
+        XCTAssertTrue(tail.hasPrefix("…"))
+        XCTAssertTrue(tail.hasSuffix("끝까지 들어."), "the start is cut, the end stays")
+        XCTAssertLessThanOrEqual(tail.count, 111)
+        XCTAssertEqual(ChatPet.tail("짧아"), "짧아")
+    }
 }
 
 /// Canned HTTP for the client: `respond` for JSON calls, `stream` for the SSE call (status and body pieces).
@@ -1776,4 +1792,6 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertNil(session.message)
         XCTAssertEqual(asked, 2)
     }
+
+
 }

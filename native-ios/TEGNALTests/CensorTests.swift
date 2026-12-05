@@ -33,16 +33,18 @@ final class CensorTests: XCTestCase {
         let available = Set(CensorPart.parts(for: Set(CensorPart.publishedClasses.values.flatMap { $0 })).map(\.id))
         XCTAssertEqual(CensorPreset.all.map(\.id), ["face", "breasts", "crotch", "penis", "ass", "armpit", "feet"])
         XCTAssertEqual(CensorPreset.named("armpit")?.tags, ["armpits"])
-        XCTAssertEqual(CensorPreset.named("armpit")?.recipe.layers.map(\.blocks), [["nipples"], ["shoulder"]])
-        XCTAssertEqual(CensorPreset.named("breasts")?.recipe.layers.map(\.blocks), [["nipples"], ["bareBreasts", "bareSideBreast", "nipples"]])
-        XCTAssertEqual(CensorPreset.named("crotch")?.recipe.layers.map(\.blocks), [["vulva"], ["bareCrotch", "vulva"]])
-        XCTAssertEqual(CensorPreset.named("ass")?.recipe.layers.map(\.blocks), [["vulva", "penis"], ["bareButtocks"]])
+        XCTAssertEqual(CensorPreset.named("armpit")?.recipe.layers.map(\.blocks), [["eyes"], ["nipples"], ["shoulder"]])
+        XCTAssertEqual(CensorPreset.named("breasts")?.recipe.layers.map(\.blocks), [["eyes"], ["nipples"], ["bareBreasts", "bareSideBreast", "nipples"]])
+        XCTAssertEqual(CensorPreset.named("crotch")?.recipe.layers.map(\.blocks), [["eyes"], ["vulva"], ["bareCrotch", "vulva"]])
+        XCTAssertEqual(CensorPreset.named("ass")?.recipe.layers.map(\.blocks), [["eyes"], ["vulva", "penis"], ["bareButtocks"]])
         XCTAssertEqual(CensorPreset.named("crotch")?.tags.prefix(3), ["pussy", "cum_in_pussy", "cumdrip"])
         XCTAssertEqual(CensorPreset.named("face")?.recipe.layers.first?.effect, .band, "the face's eyes get the black band")
         // Round windows: every kept part and every cover on top is a circle; the band draws its own bars.
         for preset in CensorPreset.all {
             for layer in preset.recipe.layers where layer.effect != .band { XCTAssertEqual(layer.shape, .circle, layer.id) }
             XCTAssertEqual(preset.recipe.layers.last?.mode, .keep, preset.id)
+            XCTAssertEqual(preset.recipe.layers.first?.effect, .band, "every window bands the eyes on top: \(preset.id)")
+            XCTAssertEqual(preset.recipe.layers.last?.strength, CensorEffect.mosaic.defaultStrength, preset.id)
         }
         XCTAssertEqual(CensorPreset.named("feet")?.tags.first, "barefoot")
         var ids = Set<String>()
@@ -116,9 +118,12 @@ final class CensorTests: XCTestCase {
         XCTAssertEqual(face.layers.map(\.text), ["허접", ""], "words go on the eye band")
         let breasts = try XCTUnwrap(ChatCensorPreset(input("breasts", margin: "smaller", words: "NO"))).applied(to: CensorSettings(), canEnable: true)
         let original = CensorPreset.named("breasts")!.recipe.layers
-        XCTAssertEqual(breasts.layers[0].margin, original[0].margin, "the nipple cover keeps its size")
-        XCTAssertEqual(breasts.layers[1].margin, original[1].margin - 0.02, accuracy: 0.0001)
-        XCTAssertEqual(breasts.layers.map(\.text), ["NO", "NO"], "without a band, words go everywhere")
+        XCTAssertEqual(breasts.layers[1].margin, original[1].margin, "the nipple cover keeps its size")
+        XCTAssertEqual(breasts.layers[2].margin, original[2].margin - 0.02, accuracy: 0.0001)
+        XCTAssertEqual(breasts.layers.map(\.text), ["NO", "", ""], "words go on the eye band")
+        var custom = CensorSettings(); custom.selection = CensorPreset.customID; custom.custom = CensorRecipe(layers: [CensorLayer(blocks: ["feet"])])
+        let plain = try XCTUnwrap(ChatCensorPreset(input("custom", words: "NO"))).applied(to: custom, canEnable: true)
+        XCTAssertEqual(plain.layers.map(\.text), ["NO"], "without a band, words go over what is covered")
     }
 
     func testOldPerModelLayersBecomeTheStandardPresetOrAdvanced() {
@@ -610,8 +615,9 @@ final class CensorTests: XCTestCase {
         let feet = try XCTUnwrap(ChatCensorPreset(input("feet", effect: "blur", words: "NO"))).applied(to: start, canEnable: true)
         XCTAssertTrue(feet.enabled)
         XCTAssertEqual(feet.selection, "feet")
-        XCTAssertEqual(feet.layers.map(\.effect), [.blur])
-        XCTAssertTrue(feet.layers.allSatisfy { $0.text == "NO" })
+        XCTAssertEqual(feet.layers.map(\.effect), [.band, .blur])
+        XCTAssertEqual(feet.layers.map(\.text), ["NO", ""], "words go on the eye band")
+        XCTAssertEqual(feet.layers.last?.strength, CensorEffect.blur.defaultStrength, "a switch to blur starts at 2%")
         var cover = CensorSettings(); cover.selection = CensorPreset.customID; cover.custom = CensorPreset.cover
         let broad = try XCTUnwrap(ChatCensorPreset(input("custom", effect: "mosaic", words: "NO"))).applied(to: cover, canEnable: true)
         XCTAssertEqual(broad.layers.map(\.effect), [.band, .mosaic, .mosaic, .mosaic], "A band is left alone when every layer is changed")
@@ -619,7 +625,7 @@ final class CensorTests: XCTestCase {
         var on = start; on.enabled = true
         XCTAssertFalse(try XCTUnwrap(ChatCensorPreset(input("off"))).applied(to: on, canEnable: true).enabled)
         let line = ChatCensorPreset.state(feet, missingModels: false)
-        XCTAssertEqual(line, "Image censor on, preset feet (changed), part tags barefoot, pantyhose, soles, toes, footjob, effects blur, strength 6%, margin 5%, words \"NO\".")
+        XCTAssertEqual(line, "Image censor on, preset feet (changed), part tags barefoot, pantyhose, soles, toes, footjob, effects band/blur, strength 2%, margin 5%, words \"NO\".")
         XCTAssertLessThanOrEqual(line.count, ChatWireRequest.maximumCensorState)
     }
 

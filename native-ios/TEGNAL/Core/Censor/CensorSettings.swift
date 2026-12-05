@@ -16,6 +16,8 @@ enum CensorEffect: String, CaseIterable, Identifiable, Codable, Sendable {
     }
     /// Mosaic and blur have a strength; black and the band do not.
     var hasStrength: Bool { self == .mosaic || self == .blur }
+    /// Where a window starts, and where a character's switch to this effect starts: a 3% mosaic, a 2% blur.
+    var defaultStrength: Double { self == .blur ? 0.02 : 0.03 }
 }
 
 /// The area covered around each find.
@@ -291,34 +293,40 @@ struct CensorPreset: Identifiable, Sendable {
         CensorLayer(id: "cover.feet", kind: "feet", blocks: ["feet"], margin: 0.02),
     ])
 
-    /// Round by default: a kept part reads as a peephole, a covered one as a sticker. The face's eyes get the black band,
-    /// which carries the character's words.
+    /// Round by default: a kept part reads as a peephole, a covered one as a sticker. Every window puts the black band over
+    /// the eyes, on top, and it carries the character's words. Mosaic starts at 3%.
     static let all: [CensorPreset] = [
         CensorPreset(id: "face", symbol: "face.smiling", tags: ["ahegao", "torogao"], recipe: CensorRecipe(layers: [
             CensorLayer(id: "face.band", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
-            CensorLayer(id: "face.keep", kind: "keep", blocks: ["head"], shape: .circle, mode: .keep, margin: 0.04, strength: 0.06),
+            CensorLayer(id: "face.keep", kind: "keep", blocks: ["head"], shape: .circle, mode: .keep, margin: 0.04, strength: 0.03),
         ])),
         CensorPreset(id: "breasts", symbol: "drop.fill", tags: ["breasts", "nipples", "huge_breasts"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "breasts.band", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
             CensorLayer(id: "breasts.nipples", kind: "exposed", blocks: ["nipples"], shape: .circle, margin: 0.015),
-            CensorLayer(id: "breasts.keep", kind: "keep", blocks: ["bareBreasts", "bareSideBreast", "nipples"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.06),
+            CensorLayer(id: "breasts.keep", kind: "keep", blocks: ["bareBreasts", "bareSideBreast", "nipples"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.03),
         ])),
         CensorPreset(id: "crotch", symbol: "circle.circle", tags: ["pussy", "cum_in_pussy", "cumdrip", "spread_legs"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "crotch.band", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
             CensorLayer(id: "crotch.vulva", kind: "exposed", blocks: ["vulva"], shape: .circle, margin: 0.015),
-            CensorLayer(id: "crotch.keep", kind: "keep", blocks: ["bareCrotch", "vulva"], shape: .circle, mode: .keep, margin: 0.06, strength: 0.06),
+            CensorLayer(id: "crotch.keep", kind: "keep", blocks: ["bareCrotch", "vulva"], shape: .circle, mode: .keep, margin: 0.06, strength: 0.03),
         ])),
         CensorPreset(id: "penis", symbol: "arrow.up", tags: ["penis", "erection"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "penis.keep", kind: "keep", blocks: ["penis"], shape: .circle, mode: .keep, margin: 0.04, strength: 0.06),
+            CensorLayer(id: "penis.band", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
+            CensorLayer(id: "penis.keep", kind: "keep", blocks: ["penis"], shape: .circle, mode: .keep, margin: 0.04, strength: 0.03),
         ])),
         CensorPreset(id: "ass", symbol: "circle.bottomhalf.filled", tags: ["ass", "ass_focus"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "ass.band", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
             CensorLayer(id: "ass.genitals", kind: "exposed", blocks: ["vulva", "penis"], shape: .circle, margin: 0.02),
-            CensorLayer(id: "ass.keep", kind: "keep", blocks: ["bareButtocks"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.06),
+            CensorLayer(id: "ass.keep", kind: "keep", blocks: ["bareButtocks"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.03),
         ])),
         CensorPreset(id: "armpit", symbol: "figure.arms.open", tags: ["armpits"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "armpit.band", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
             CensorLayer(id: "armpit.nipples", kind: "exposed", blocks: ["nipples"], shape: .circle, margin: 0.015),
-            CensorLayer(id: "armpit.keep", kind: "keep", blocks: ["shoulder"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.06),
+            CensorLayer(id: "armpit.keep", kind: "keep", blocks: ["shoulder"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.03),
         ])),
         CensorPreset(id: "feet", symbol: "shoeprints.fill", tags: ["barefoot", "pantyhose", "soles", "toes", "footjob"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "feet.keep", kind: "keep", blocks: ["feet"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.06),
+            CensorLayer(id: "feet.band", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
+            CensorLayer(id: "feet.keep", kind: "keep", blocks: ["feet"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.03),
         ])),
     ]
 
@@ -389,7 +397,8 @@ struct CensorSettings: Codable, Equatable, Sendable {
 
     private struct Stored: Codable { var selection: String; var edits: [String: CensorRecipe]; var custom: CensorRecipe; var version: Int? }
     /// Goes up when the built-in windows are redrawn. 2: round windows, the eye band, covered nipples and genitals, crotch.
-    static let presetsVersion = 2
+    /// 3: the eye band on every window, a 3% mosaic.
+    static let presetsVersion = 3
 
     static func load(_ defaults: UserDefaults = ReaderPreferences.booruDefaults) -> CensorSettings {
         var settings = CensorSettings()
