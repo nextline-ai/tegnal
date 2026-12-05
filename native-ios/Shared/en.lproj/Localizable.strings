@@ -1909,11 +1909,8 @@
 "Covers the app while the screen is being recorded or mirrored. The app switcher always shows the cover instead of your library." = "Covers the app while the screen is being recorded or mirrored. The app switcher always shows the cover instead of your library.";
 "App Lock" = "App Lock";
 "Touch and hold TEGNAL on the Home Screen, then choose Require Face ID. The app then asks for Face ID or your passcode each time it opens." = "Touch and hold TEGNAL on the Home Screen, then choose Require Face ID. The app then asks for Face ID or your passcode each time it opens.";
-"Bypass Network Filtering" = "Bypass Network Filtering";
-"Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual." = "Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.";
 "Encrypted DNS" = "Encrypted DNS";
 "Network" = "Network";
-"Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it." = "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.";
 "This backup is locked with a password." = "This backup is locked with a password.";
 "The password is incorrect." = "The password is incorrect.";
 "Export with Password…" = "Export with Password…";
@@ -3120,7 +3117,6 @@
 "Members Only" = "Members Only";
 "The website plays this video for paying members only." = "The website plays this video for paying members only.";
 "Can’t Reach the Website" = "Can’t Reach the Website";
-"The website did not answer. Check your connection, or turn on Bypass Network Filtering in Settings, then try again." = "The website did not answer. Check your connection, or turn on Bypass Network Filtering in Settings, then try again.";
 "Couldn’t Load" = "Couldn’t Load";
 "The website answered in a way this app could not read. Try again in a moment." = "The website answered in a way this app could not read. Try again in a moment.";
 "Remove from Saved" = "Remove from Saved";
@@ -3647,8 +3643,14 @@
 "network.cooldown.retry" = "Try Again";
 "network.cooldown.error" = "The website is pausing requests for a moment.";
 "network.reset.title" = "Reset Website Routes";
-"network.reset.footer" = "If a website stops loading pictures, Reset Website Routes sends every website back to its usual route and ends any pause, without turning the bypass off.";
+"network.reset.footer" = "If a website stops loading pictures, Reset Website Routes sends every website back to its usual route and ends any pause, without turning Strong Network Security off.";
 "network.reset.done" = "Website routes reset";
+"Strong Network Security" = "Strong Network Security";
+"network.secure.footer" = "Strong Network Security reaches websites the network blocks by name without a separate VPN or bypass app: the start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual. Each mode has its own switch, so it can stay on where it helps and off where it gets in the way.";
+"network.dns.footer" = "Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Strong Network Security needs it.";
+"network.secure.videoBlocked" = "The website did not answer. Check your connection, or turn on Strong Network Security for Video Mode in Settings, then try again.";
+"network.secure.off" = "Turn Off Strong Network Security for %@";
+"network.secure.on" = "Turn On Strong Network Security for %@";
 
 "website.type" = "Type";
 "Bookmarks" = "Bookmarks";

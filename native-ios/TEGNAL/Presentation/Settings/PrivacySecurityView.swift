@@ -38,8 +38,18 @@ struct PrivacySecurityView: View {
 /// Security, opened by the white rhino that charges through what the network blocks.
 struct NetworkSettingsView: View {
     @SwiftUI.AppStorage(PrivacySettings.encryptedDNSKey, store: ContentPreferences.defaults) private var encryptedDNS = EncryptedDNS.automatic.rawValue
-    @SwiftUI.AppStorage(NetworkBypass.key, store: ContentPreferences.defaults) private var bypass = true
+    @SwiftUI.AppStorage(NetworkBypass.key(.image), store: ContentPreferences.defaults) private var imageBypass = true
+    @SwiftUI.AppStorage(NetworkBypass.key(.comics), store: ContentPreferences.defaults) private var comicsBypass = true
+    @SwiftUI.AppStorage(NetworkBypass.key(.video), store: ContentPreferences.defaults) private var videoBypass = true
     @State private var routesReset = false
+
+    private func binding(_ mode: NetworkBypass.Mode) -> Binding<Bool> {
+        switch mode {
+        case .image: return $imageBypass
+        case .comics: return $comicsBypass
+        case .video: return $videoBypass
+        }
+    }
 
     var body: some View {
         Form {
@@ -49,29 +59,33 @@ struct NetworkSettingsView: View {
                     .accessibilityHidden(true)
             }
             Section {
-                Toggle(L10n.text("Bypass Network Filtering"), isOn: $bypass)
-                    .accessibilityIdentifier("privacy.networkBypass")
+                ForEach(NetworkBypass.Mode.allCases, id: \.self) { mode in
+                    Toggle(L10n.text(mode.titleKey), isOn: binding(mode))
+                        .accessibilityIdentifier("privacy.networkBypass." + mode.rawValue)
+                }
                 Button(L10n.text("network.reset.title")) {
                     FilteredHosts.forgetAll()
                     SiteCooldown.shared.clearAll()
                     routesReset = true
                 }
                 .accessibilityIdentifier("privacy.resetRoutes")
+            } header: {
+                Text(L10n.text("Strong Network Security"))
             } footer: {
-                Text(L10n.text("Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.") + "\n\n" + L10n.text("network.reset.footer"))
+                Text(L10n.text("network.secure.footer") + "\n\n" + L10n.text("network.reset.footer"))
             }
             Section {
                 Picker(L10n.text("Encrypted DNS"), selection: $encryptedDNS) {
                     ForEach(EncryptedDNS.choices) { Text($0.title).tag($0.rawValue) }
                 }.accessibilityIdentifier("privacy.encryptedDNS")
             } footer: {
-                Text(L10n.text("Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it."))
+                Text(L10n.text("network.dns.footer"))
             }
         }
         .alert(L10n.text("network.reset.done"), isPresented: $routesReset) { Button(L10n.text("OK")) {} }
         .navigationTitle(L10n.text("Network"))
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: bypass) { _, _ in NetworkBypass.applyStored() }
+        .onChange(of: [imageBypass, comicsBypass, videoBypass]) { _, _ in NetworkBypass.applyStored() }
         .onChange(of: encryptedDNS) { _, _ in EncryptedDNS.applyStored(changed: true) }
         .accessibilityIdentifier("settings.page.network")
     }
@@ -149,7 +163,7 @@ struct NetworkRhinoArt: Shape {
 
 /// Shown while a website is pausing picture downloads because they came too fast: what is going on,
 /// when it ends on its own, and a way to try again now (which also sends the website back to its
-/// usual route, the fix that used to need Bypass Network Filtering turned off).
+/// usual route, the fix that used to need Strong Network Security turned off).
 struct SiteCooldownNotice: View {
     @State private var refusing: [(site: String, until: Date)] = []
 

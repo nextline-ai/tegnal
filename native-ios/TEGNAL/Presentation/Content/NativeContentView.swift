@@ -209,6 +209,9 @@ struct ComicNoSiteSelectionView: View {
 struct ContentFailureView: View {
     let message: String
     let retry: () -> Void
+    /// The mode whose Strong Network Security switch sits under the connection help, when the help
+    /// shows: it says to turn a bypass off if it's on and on if it's off, and this is one.
+    var networkSwitch: NetworkBypass.Mode? = nil
     /// Optional because failures also show in screens hosted outside the app's environment.
     @Environment(AppEnvironment.self) private var env: AppEnvironment?
     @State private var signingIn = false
@@ -246,6 +249,15 @@ struct ContentFailureView: View {
         } description: {
             Text(message)
         } actions: {
+            if let mode = networkSwitch, message.contains(ContentError.initialConnectionHelp) {
+                let on = NetworkBypass.isOn(mode)
+                Button(L10n.text(on ? "network.secure.off" : "network.secure.on", L10n.text(mode.titleKey))) {
+                    NetworkBypass.set(!on, for: mode)
+                    retry()
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("content.networkSwitch")
+            }
             if asksForCheck {
                 Button(L10n.text("Validate Client")) { verifying = true }.buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("content.validate")

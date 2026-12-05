@@ -78,7 +78,7 @@ actor VideoTransport {
             config.httpShouldSetCookies = false
             config.timeoutIntervalForRequest = 25
             config.httpMaximumConnectionsPerHost = 4
-            let sessions = RoutedSessions(configuration: config, delegate: nil)
+            let sessions = RoutedSessions(configuration: config, delegate: nil, mode: .video)
             self.send = { try await sessions.data(for: $0) }
             self.politeness = politeness ?? .browser
             self.cooldown = cooldown ?? .shared

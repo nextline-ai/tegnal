@@ -516,7 +516,7 @@ private struct DownloadSettings: Codable {
                 self?.transferProgress[item.id] = fraction
             }
         }
-        let session = RoutedSessions(configuration: config, delegate: progress)
+        let session = RoutedSessions(configuration: config, delegate: progress, mode: .image)
         defer { session.invalidate() }
         let request = await BooruBrowserSession.prepare(URLRequest(url: url), server: server)
         let (temporary, response) = try await session.download(for: request, delegate: progress)

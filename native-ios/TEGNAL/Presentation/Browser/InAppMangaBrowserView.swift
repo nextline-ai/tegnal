@@ -103,7 +103,7 @@ final class EmbeddedBrowserModel: NSObject, WKNavigationDelegate, WKUIDelegate {
             configuration.setURLSchemeHandler(BrowserFixtureHandler(), forURLScheme: "tegnal-browser-test")
         }
         #endif
-        NetworkBypass.apply(to: configuration.websiteDataStore)
+        NetworkBypass.apply(to: configuration.websiteDataStore, mode: .comics)
         webView = WKWebView(frame: .zero, configuration: configuration)
         if #available(iOS 26.0, *) { webView.scrollView.topEdgeEffect.isHidden = true }
         super.init()

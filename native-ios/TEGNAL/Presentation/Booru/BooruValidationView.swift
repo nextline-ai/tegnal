@@ -39,7 +39,8 @@ struct BooruValidationView: View {
                 BooruValidationWebView(model: model)
                     .overlay {
                         if let error = model.error {
-                            ContentFailureView(message: error) { model.load(initialURL) }
+                            // Under the VPN/bypass help: image mode's own Strong Network Security switch.
+                            ContentFailureView(message: error, retry: { model.load(initialURL) }, networkSwitch: .image)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(uiColor: .systemBackground))
                         }
                     }

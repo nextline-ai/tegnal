@@ -69,20 +69,24 @@ import GRDB
         XCTAssertNil(EncryptedDNS.off.resolver)
         XCTAssertNil(EncryptedDNS.automatic.resolver)
 
-        // Auto is the default, and Off is not a choice while the bypass is on.
+        // Auto is the default, and Off is not a choice while any mode's Strong Network Security is on.
         let defaults = ContentPreferences.defaults
-        let saved = (defaults.object(forKey: PrivacySettings.encryptedDNSKey), defaults.object(forKey: NetworkBypass.key))
-        defer { defaults.set(saved.0, forKey: PrivacySettings.encryptedDNSKey); defaults.set(saved.1, forKey: NetworkBypass.key) }
+        let keys = [PrivacySettings.encryptedDNSKey, NetworkBypass.legacyKey] + NetworkBypass.Mode.allCases.map(NetworkBypass.key)
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        let setAll = { (on: Bool) in for mode in NetworkBypass.Mode.allCases { defaults.set(on, forKey: NetworkBypass.key(mode)) } }
         defaults.removeObject(forKey: PrivacySettings.encryptedDNSKey)
-        defaults.set(true, forKey: NetworkBypass.key)
+        setAll(true)
         XCTAssertEqual(EncryptedDNS.current, .automatic)
         XCTAssertFalse(EncryptedDNS.choices.contains(.off))
         defaults.set(EncryptedDNS.off.rawValue, forKey: PrivacySettings.encryptedDNSKey)
         XCTAssertEqual(EncryptedDNS.current, .automatic)
-        defaults.set(false, forKey: NetworkBypass.key)
+        setAll(false)
         XCTAssertEqual(EncryptedDNS.current, .off)
         XCTAssertTrue(EncryptedDNS.choices.contains(.off))
-        defaults.set(true, forKey: NetworkBypass.key)
+        defaults.set(true, forKey: NetworkBypass.key(.video))
+        XCTAssertEqual(EncryptedDNS.current, .automatic, "One mode's switch is enough")
+        XCTAssertFalse(EncryptedDNS.choices.contains(.off))
         NetworkBypass.applyStored()
         XCTAssertEqual(defaults.string(forKey: PrivacySettings.encryptedDNSKey), EncryptedDNS.automatic.rawValue)
     }
