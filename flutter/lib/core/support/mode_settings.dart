@@ -1,3 +1,4 @@
+import '../booru/booru_models.dart';
 import '../../presentation/content/reader_models.dart';
 import '../content/content_environment.dart';
 import 'preferences.dart';
@@ -154,6 +155,7 @@ abstract final class ModeSettingsReset {
       SearchHistoryPreferences.retentionKey,
       SearchHistoryPreferences.rememberKey(booru: booru),
       'booru.fitThumbnails',
+      BooruImageQuality.thumbnailKey,
       'booru.useEmbeddedBrowser',
     ]) {
       reader.remove(key);

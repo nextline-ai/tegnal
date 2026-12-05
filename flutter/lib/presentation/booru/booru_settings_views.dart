@@ -408,6 +408,15 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                 value: _booru.fitsThumbnails,
                 onChanged: (value) => _setViewer('booru.fitThumbnails', value),
               ),
+            if (!_video)
+              SettingsPickerRow<BooruImageQuality>(
+                key: const ValueKey('settings.thumbnailQuality'),
+                title: L10n.text('Thumbnail Quality'),
+                help: L10n.text('How large the pictures in grids load. Automatic uses the website’s thumbnails, in a sharper size where the website offers one. Low uses the smallest. High and Highest load larger pictures, which look sharper but use more data and take longer to load.'),
+                options: [for (final level in BooruImageQuality.thumbnailLevels) (level, level.title)],
+                selected: _booru.thumbnailQuality,
+                onSelected: (value) => _setViewer(BooruImageQuality.thumbnailKey, value.rawValue),
+              ),
           ],
         ),
       ],

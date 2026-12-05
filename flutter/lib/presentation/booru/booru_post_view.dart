@@ -133,7 +133,8 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
         if (post.isRemoved) post.id,
     },
   );
-  late bool _original = _defaults.boolean('booru.original') ?? false;
+  /// Original Image, switched for the picture on screen; starts as the Image Quality setting says.
+  late bool _original = _imageQuality == BooruImageQuality.original;
   bool _menuVisible = false;
 
   /// The server's reason for a failed load, shown on the failure screen until the post changes.
@@ -189,12 +190,19 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   bool get _tapNavigation => _defaults.boolean('reader.tapNavigation') ?? true;
   bool get _autoAdvance => _defaults.boolean('reader.autoAdvance') ?? false;
   double get _autoSeconds => (_defaults.object('reader.autoSeconds') as num?)?.toDouble() ?? 10;
-  bool get _reducedData => _defaults.boolean('booru.reducedData') ?? false;
+  BooruImageQuality get _imageQuality => BooruImageQuality.stored(_defaults, BooruImageQuality.viewerKey);
+
+  /// The level the picture on screen loads at: Original Image overrides the setting either way.
+  BooruImageQuality get _shownQuality => _original
+      ? BooruImageQuality.original
+      : _imageQuality == BooruImageQuality.original
+      ? BooruImageQuality.automatic
+      : _imageQuality;
   bool get _showNotes => _defaults.boolean('booru.showNotes') ?? true;
   bool get _helpHidden => _defaults.boolean(ReaderSettingKeys.helpHidden) ?? false;
   bool get _active => !_exiting && !_sheetOpen;
   bool get _resolvesMissingMedia => _server.engine.usesGelbooruPages || _server.engine == BooruEngine.danbooru;
-  String? get _viewerURL => _post.viewerURL(original: _original, reducedData: _reducedData);
+  String? get _viewerURL => _post.viewerURL(quality: _shownQuality);
   bool get _mediaReady => const {'ready', 'playing', 'ended'}.contains(_mediaStatus);
   bool get _removed => _post.isRemoved || _mediaStatus == 'removed';
   bool get _mediaActive => _active && !_removed && _booru.store.isVisible(_post) && !_access.restrictedIDs.contains(_post.id);
@@ -293,7 +301,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     _notes = [];
     _notesError = null;
     if (post.isRemoved) return _removedPost(post.id);
-    if (!_resolvesMissingMedia || post.viewerURL(original: _original, reducedData: _reducedData) != null) return;
+    if (!_resolvesMissingMedia || post.viewerURL(quality: _shownQuality) != null) return;
     try {
       final resolved = await _source.details(_server, post);
       if (!mounted || _post.id != post.id) return;
@@ -366,8 +374,8 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     var item = _posts[next];
     final host = _booru.server(item.serverID);
     if (host == null) return;
-    final original = _defaults.boolean('booru.original') ?? false;
-    if (item.viewerURL(original: original, reducedData: _reducedData) == null && host.engine.usesGelbooruPages) {
+    final quality = _imageQuality;
+    if (item.viewerURL(quality: quality) == null && host.engine.usesGelbooruPages) {
       try {
         item = await _source.details(host, item);
         if (!mounted) return;
@@ -377,7 +385,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
         return;
       }
     }
-    final url = item.viewerURL(original: original, reducedData: _reducedData);
+    final url = item.viewerURL(quality: quality);
     if (!item.isVideo && url != null) _booru.viewerImages.prefetch([(url, host)]);
   }
 
@@ -463,7 +471,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     }
   }
 
-  String? _otherURL(BooruPost item) => item.viewerURL(original: _defaults.boolean('booru.original') ?? false, reducedData: _reducedData);
+  String? _otherURL(BooruPost item) => item.viewerURL(quality: _imageQuality);
 
   /// What is already known without checking: false for videos and animations, the earlier check's answer otherwise.
   bool? _cachedShowsKeptPart(BooruPost item, CensorSettings settings) {
@@ -505,7 +513,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     _recordViewing(_post);
     setState(() {
       _post = _posts[index];
-      _original = _defaults.boolean('booru.original') ?? false;
+      _original = _imageQuality == BooruImageQuality.original;
       _mediaStatus = 'loading';
       _zoomed = false;
       _notes = [];
@@ -765,7 +773,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
       [
         for (final (offset, post) in posts.indexed)
           if (!post.isVideo)
-            if (post.viewerURL(original: _original, reducedData: _reducedData) case final url?)
+            if (post.viewerURL(quality: _shownQuality) case final url?)
               (
                 index: index + offset,
                 key: post.id,
@@ -876,7 +884,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
       preferences: _defaults,
       booru: true,
       scrollController: controller,
-      onChanged: () => setState(() => _original = _defaults.boolean('booru.original') ?? false),
+      onChanged: () => setState(() => _original = _imageQuality == BooruImageQuality.original),
       onShowGuide: () {
         _pendingGuide = true;
         Navigator.of(context).pop();

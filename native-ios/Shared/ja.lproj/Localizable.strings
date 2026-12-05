@@ -1151,7 +1151,6 @@
 
 "In Continuous Scroll, drag down from the top handle to close. Dragging the pages only scrolls." = "連続スクロールでは上部のハンドルを下に引くと閉じます。ページのドラッグではスクロールのみ行います。";
 
-"Reduce Image Data Further" = "画像データをさらに節約";
 
 "Use viewing-size compressed images by default. Enable this option to reduce data further. Original Images takes priority." = "標準では鑑賞用の圧縮画像を使用します。この設定でデータをさらに節約できます。元の画像の設定が優先されます。";
 
@@ -1233,8 +1232,6 @@
 "Opens the website’s connection check. Complete it here if the server blocks searches or image loading." = "サイトの接続確認画面を開きます。検索や画像の読み込みがブロックされた場合、ここで確認を完了してください。";
 "Deletes temporary thumbnails and viewer images from this device. Your saved works stay in the library; images download again when needed." = "端末に一時保存したサムネイルとビューア画像を削除します。保存した作品は残り、必要な画像は再ダウンロードされます。";
 "Swipe up from the bottom of a page to open its work information. Off by default in Continuous Scroll so you can scroll without opening a sheet." = "ページ下部から上にスワイプすると作品情報が開きます。連続スクロールでは誤って開かないよう、初期設定はオフです。";
-"Loads the full-size file from the website. This can use more data and take longer to load." = "サイトの元のサイズのファイルを読み込みます。データ使用量と読み込み時間が増えることがあります。";
-"Uses smaller compressed images when available. Load Original Images takes priority over this setting." = "サイトに用意されている小さな圧縮画像を使います。「元の画像を読み込む」がオンの場合は原本が優先されます。";
 "Keeps the viewer’s quick actions visible along the bottom of the screen." = "ビューアの画面下部にクイックメニューを常に表示します。";
 "Turns pages at your chosen interval. Pauses while a menu, settings, translation or zoom is open, and stops at the last page." = "設定した間隔で次のページへ進みます。メニュー、設定、翻訳、拡大中は一時停止し、最後のページで止まります。";
 "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only." = "次のページを先に読み込み、待ち時間を減らします。追加のデータを使用し、画像はメモリ内だけに保持します。";
@@ -3936,3 +3933,13 @@
 /* Usage page */
 "usage.hours" = "時間";
 "usage.oneDay" = "1日";
+
+/* Image quality (image mode) */
+"Image Quality" = "画質";
+"Thumbnail Quality" = "サムネイルの画質";
+"quality.low" = "低い";
+"quality.high" = "高い";
+"quality.highest" = "最高";
+"quality.original" = "オリジナル";
+"How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original." = "ビューアで各画像をどの大きさで読み込むかを選びます。自動はサイトが表示用に用意したサンプルを表示します。低いはより小さなコピーでデータを節約します。高いはオリジナルより軽い原寸大のコピーがサイトにあればそれを、最高は常に原寸大で読み込みます。オリジナルはアップロードされたファイルをそのまま読み込みます。大きな画像ほどデータを多く使い、読み込みに時間がかかります。保存とダウンロードは常にオリジナルを保存します。";
+"How large the pictures in grids load. Automatic uses the website’s thumbnails, in a sharper size where the website offers one. Low uses the smallest. High and Highest load larger pictures, which look sharper but use more data and take longer to load." = "グリッドの画像をどの大きさで読み込むかを選びます。自動はサイトのサムネイルを使い、より鮮明なサイズがあればそれを使います。低いは最も小さいものを使います。高いと最高はより大きな画像を読み込むので鮮明ですが、データを多く使い、読み込みに時間がかかります。";

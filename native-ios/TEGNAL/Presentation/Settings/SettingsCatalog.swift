@@ -297,10 +297,10 @@ enum SettingsCatalog {
         }
         if booru {
             add(.init(id: "reader.notes", titleKey: "Show Notes on Images", category: .viewer, control: .toggle(reader, "booru.showNotes", default: true)))
-            add(.init(id: "reader.original", titleKey: "Load Original Images", category: .viewer, hint: "full-size files, more data", keywords: "quality data",
-                      control: .toggle(reader, "booru.original", default: false)))
-            add(.init(id: "reader.reducedData", titleKey: "Reduce Image Data Further", category: .viewer, hint: "smaller images, less data", keywords: "data cellular",
-                      control: .toggle(reader, "booru.reducedData", default: false)))
+            add(.init(id: "reader.imageQuality", titleKey: "Image Quality", category: .viewer,
+                      hint: "how large pictures load in the viewer: automatic is the site's sample, low saves data, high/highest full size, original the uploaded file",
+                      keywords: "original full size resolution sample data cellular reduce smaller",
+                      control: .choice(reader, BooruImageQuality.viewerKey, default: BooruImageQuality.automatic.rawValue, BooruImageQuality.allCases.map { ($0.rawValue, $0.title) })))
         }
         add(.init(id: "reader.bottomMenu", titleKey: "Show Quick Menu at Bottom", category: .viewer, control: .toggle(reader, "reader.bottomMenu", default: false)))
         add(.init(id: "reader.pageNumber", titleKey: "Show Page Number", category: .viewer, control: .toggle(reader, "reader.pageNumber", default: false)))
@@ -339,6 +339,10 @@ enum SettingsCatalog {
         if booru {
             add(.init(id: "appearance.fitThumbnails", titleKey: "Fit Entire Thumbnails", category: .appearance, hint: "show whole images instead of cropping them", keywords: "crop",
                       control: .toggle(reader, "booru.fitThumbnails", default: false)))
+            add(.init(id: "appearance.thumbnailQuality", titleKey: "Thumbnail Quality", category: .appearance,
+                      hint: "how large grid thumbnails load: automatic and low are the site's thumbnails, high/highest larger pictures with more data",
+                      keywords: "grid preview resolution sharp blurry data",
+                      control: .choice(reader, BooruImageQuality.thumbnailKey, default: BooruImageQuality.automatic.rawValue, BooruImageQuality.thumbnailLevels.map { ($0.rawValue, $0.title) })))
         } else {
             add(.init(id: "appearance.previewColumns", titleKey: "Preview Columns", category: .appearance, hint: "page preview columns in work information, 0 is twice the grid",
                       control: .intChoice(\.mangaPreviewColumns, [(0, L10n.text("Automatic (2× Grid)"))] + (1...10).map { ($0, String($0)) })))

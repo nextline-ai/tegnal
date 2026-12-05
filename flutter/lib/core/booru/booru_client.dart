@@ -1034,8 +1034,13 @@ abstract final class BooruDecoder {
         categories[tag] = category;
       }
     }
-    // Full-size JPEG or a viewing-size sample, never a grid thumbnail.
-    final sample = _firstURL([row['jpeg_url'], variant('full')?['url'], variant('sample')?['url'], row['sample_url'], row['large_file_url']], base);
+    // The viewing-size sample, as Boorusama reads it: Danbooru's sample variant or `large_file_url`,
+    // Moebooru's and Gelbooru's `sample_url`; never a grid thumbnail. Full-size copies are variants.
+    final sample = _firstURL([variant('sample')?['url'], row['sample_url'], row['large_file_url'], row['jpeg_url'], variant('full')?['url']], base);
+    final sizes = <String, String>{
+      for (final name in const ['180x180', '360x360', '720x720']) name: ?safeURL(variant(name)?['url'], base),
+      'full': ?_firstURL([variant('full')?['url'], row['jpeg_url']], base),
+    };
     final small = variant('720x720') ?? variant('sample');
     final reduced = small == null ? null : safeURL(small['url'], base);
     final fileExtension = (row['file_ext'] is String ? row['file_ext'] as String : urlPathExtension(file)).toLowerCase();
@@ -1076,6 +1081,7 @@ abstract final class BooruDecoder {
       animationVideoURL: animationVideo,
       isDeleted: row['is_deleted'] is bool ? row['is_deleted'] as bool : null,
       isBanned: row['is_banned'] is bool ? row['is_banned'] as bool : null,
+      imageVariants: sizes.isEmpty ? null : sizes,
     );
   }
 

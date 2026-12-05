@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/booru/booru_models.dart';
 import '../../core/chat/cloud_translation.dart';
 import 'cloud_translation_view.dart';
 import '../../core/content/comic_text_models.dart';
@@ -1631,17 +1632,14 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
           header: Text(L10n.text('Media')),
           children: [
             _ToggleRow(title: L10n.text('Show Notes on Images'), value: _bool('booru.showNotes', true), onChanged: (value) => _set('booru.showNotes', value)),
-            _ToggleRow(
-              title: L10n.text('Load Original Images'),
-              help: 'Loads the full-size file from the website. This can use more data and take longer to load.',
-              value: _bool('booru.original', false),
-              onChanged: (value) => _set('booru.original', value),
-            ),
-            _ToggleRow(
-              title: L10n.text('Reduce Image Data Further'),
-              help: 'Uses smaller compressed images when available. Load Original Images takes priority over this setting.',
-              value: _bool('booru.reducedData', false),
-              onChanged: _bool('booru.original', false) ? null : (value) => _set('booru.reducedData', value),
+            _PickerRow<BooruImageQuality>(
+              key: const ValueKey('reader.settings.imageQuality'),
+              title: L10n.text('Image Quality'),
+              help:
+                  'How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original.',
+              options: [for (final level in BooruImageQuality.values) (level, level.title)],
+              selected: BooruImageQuality.stored(_defaults, BooruImageQuality.viewerKey),
+              onSelected: (value) => _set(BooruImageQuality.viewerKey, value.rawValue),
             ),
           ],
         ),

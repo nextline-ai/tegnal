@@ -281,10 +281,12 @@ struct BooruPostView: View {
     @SwiftUI.AppStorage(ViewerGesture.twoFingerTap.key, store: ReaderPreferences.booruDefaults) private var twoFingerAction = ""
     @SwiftUI.AppStorage("reader.autoAdvance", store: ReaderPreferences.booruDefaults) private var autoAdvance = false
     @SwiftUI.AppStorage("reader.autoSeconds", store: ReaderPreferences.booruDefaults) private var autoSeconds = 10.0
-    @SwiftUI.AppStorage("booru.reducedData", store: ReaderPreferences.booruDefaults) private var reducedData = false
-    @SwiftUI.AppStorage("booru.original", store: ReaderPreferences.booruDefaults) private var loadOriginal = false
+    @SwiftUI.AppStorage(BooruImageQuality.viewerKey, store: ReaderPreferences.booruDefaults) private var imageQuality = BooruImageQuality.automatic
     @SwiftUI.AppStorage("booru.showNotes", store: ReaderPreferences.booruDefaults) private var showNotes = true
+    /// Original Image, switched for the picture on screen; starts as the Image Quality setting says.
     @State private var original = false
+    /// The level the picture on screen loads at: Original Image overrides the setting either way.
+    private var shownQuality: BooruImageQuality { original ? .original : imageQuality == .original ? .automatic : imageQuality }
     private var info: Bool {
         get { sheet == .information }
         nonmutating set { setSheet(.information, visible: newValue) }
@@ -304,7 +306,7 @@ struct BooruPostView: View {
         self.challenge = challenge; self.challengeControls = challengeControls
         _posts = State(initialValue: posts); self.loadMore = loadMore; self.positionChanged = positionChanged; self.willClose = willClose; self.contextForPost = contextForPost; self.initialServer = server; self.source = source; _post = State(initialValue: post)
         _accessNavigation = State(initialValue: BooruViewerAccessNavigation(removedIDs: Set(posts.lazy.filter(\.isRemoved).map(\.id))))
-        _original = State(initialValue: ReaderPreferences.booruDefaults.bool(forKey: "booru.original"))
+        _original = State(initialValue: BooruImageQuality.viewer == .original)
     }
     private var index: Int { posts.firstIndex(where: { $0.id == post.id }) ?? 0 }
     /// Changes when the censor window changes, so a picture already open is covered again.
@@ -340,8 +342,8 @@ struct BooruPostView: View {
                 let downloaded = DownloadStore.shared.downloadedMedia(post)
                 if post.isRemoved || mediaStatus == "removed" {
                     BooruMediaFailureView(post: post, server: server, removed: true, onGesture: gesture, retry: {})
-                } else if downloaded != nil || post.viewerURL(original: original, reducedData: reducedData) != nil || resolvesMissingMedia && mediaStatus != "unavailable" {
-                    BooruMediaView(post: downloaded?.post ?? post, server: server, original: original, reducedData: reducedData, active: mediaActive, failed: mediaStatus == "error", notes: notes, showNotes: showNotes,
+                } else if downloaded != nil || post.viewerURL(shownQuality) != nil || resolvesMissingMedia && mediaStatus != "unavailable" {
+                    BooruMediaView(post: downloaded?.post ?? post, server: server, quality: shownQuality, active: mediaActive, failed: mediaStatus == "error", notes: notes, showNotes: showNotes,
                                    onNote: { selectedNote = $0 }, onStatus: { [postID = post.id] status in
                                        if post.id == postID, !accessNavigation.restrictedIDs.contains(postID) { mediaStatus = status }
                                    }, onGesture: gesture, onGoldRequired: { [postID = post.id] in skipGoldRestricted(postID) },
@@ -457,15 +459,15 @@ struct BooruPostView: View {
             .task(id: "\(post.id):\(waitingForMedia):\(isActive)") {
                 loadingIndicatorID = nil
                 guard isActive, waitingForMedia else { return }
-                if !(loadingMore && wantsNext), let url = post.viewerURL(original: original, reducedData: reducedData),
+                if !(loadingMore && wantsNext), let url = post.viewerURL(shownQuality),
                    BooruViewerImageCache.shared.cachedImage(url: url, server: server) != nil { return }
                 do { try await Task.sleep(for: .milliseconds(150)); try Task.checkCancellation() }
                 catch { return }
-                if !(loadingMore && wantsNext), let url = post.viewerURL(original: original, reducedData: reducedData),
+                if !(loadingMore && wantsNext), let url = post.viewerURL(shownQuality),
                    BooruViewerImageCache.shared.cachedImage(url: url, server: server) != nil { return }
                 loadingIndicatorID = post.id
             }
-            .task(id: "\(post.id):\(posts.count):\(loadOriginal):\(reducedData):\(mediaActive):\(mediaReady)") { await preloadNeighbors() }
+            .task(id: "\(post.id):\(posts.count):\(imageQuality.rawValue):\(mediaActive):\(mediaReady)") { await preloadNeighbors() }
             .task(id: "\(post.id):\(mediaReady):\(isActive)") {
                 guard isActive, mediaReady, index >= posts.count - 5 else { return }
                 do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
@@ -534,8 +536,8 @@ struct BooruPostView: View {
                 pagination.isActive = false; pagination.cancelAdvance(); pagingTask?.cancel()
                 recordViewing(post)
             }
-            .onChange(of: loadOriginal) { _, value in original = value }
-            .onChange(of: post.viewerURL(original: original, reducedData: reducedData)) { _, _ in mediaStatus = "loading" }
+            .onChange(of: imageQuality) { _, value in original = value == .original }
+            .onChange(of: post.viewerURL(shownQuality)) { _, _ in mediaStatus = "loading" }
             .onChange(of: post.isVideo, initial: true) { _, video in
                 if video && !videoMenuHintSeen { videoMenuHintSeen = true; toast = L10n.text("Tap with two fingers for the video menu") }
             }
@@ -851,13 +853,13 @@ struct BooruPostView: View {
     private func resolveCurrentPost() async {
         notes = []; notesError = nil
         if post.isRemoved { removedPost(post.id); return }
-        if resolvesMissingMedia && post.viewerURL(original: original, reducedData: reducedData) == nil {
+        if resolvesMissingMedia && post.viewerURL(shownQuality) == nil {
             do {
                 let resolved = try await source.details(server: server, post: post)
                 try Task.checkCancellation()
                 post = resolved; positionChanged(resolved)
                 if let i = posts.firstIndex(where: { $0.id == resolved.id }) { posts[i] = resolved }
-                if resolved.viewerURL(original: original, reducedData: reducedData) == nil { mediaStatus = "unavailable" }
+                if resolved.viewerURL(shownQuality) == nil { mediaStatus = "unavailable" }
                 if let folder = store.folderID(for: post) { try store.saveFavorite(post, folderID: folder) }
             } catch {
                 if !Task.isCancelled {
@@ -1059,13 +1061,13 @@ struct BooruPostView: View {
     /// What is already known without checking: false for videos and animations, the earlier check's answer otherwise.
     private func cachedShowsKeptPart(_ item: BooruPost, censor: CensorSettings) -> Bool? {
         if item.isVideo || item.isAnimated { return false }
-        guard let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
+        guard let url = item.viewerURL(imageQuality),
               let host = store.servers.first(where: { $0.id == item.serverID }) else { return nil }
         return CensorEngine.shared.kept(url: url, server: host, settings: censor)
     }
     /// Whether the censor window shows something of this still; nil when it cannot be told.
     private func showsKeptPart(_ item: BooruPost, censor: CensorSettings) async -> Bool? {
-        guard let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
+        guard let url = item.viewerURL(imageQuality),
               let host = store.servers.first(where: { $0.id == item.serverID }) else { return nil }
         return (try? await CensorEngine.shared.censored(url: url, server: host, settings: censor))?.kept
     }
@@ -1076,7 +1078,7 @@ struct BooruPostView: View {
         while posts.indices.contains(at), pending.count < 4 {
             let item = posts[at]
             at += direction
-            guard !item.isVideo, !item.isAnimated, let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
+            guard !item.isVideo, !item.isAnimated, let url = item.viewerURL(imageQuality),
                   let host = store.servers.first(where: { $0.id == item.serverID }) else { continue }
             pending.append((url, host))
         }
@@ -1084,7 +1086,7 @@ struct BooruPostView: View {
     }
     private func selectPost(at next: Int) {
         viewport.rect = CGRect(x: 0, y: 0, width: 1, height: 1); translationRequest = nil
-        post = posts[next]; original = loadOriginal; mediaStatus = "loading"; zoomed = false; notes = []; loadedNotesKey = nil
+        post = posts[next]; original = imageQuality == .original; mediaStatus = "loading"; zoomed = false; notes = []; loadedNotesKey = nil
         positionChanged(post)
     }
     private func skipGoldRestricted(_ id: String) {
@@ -1153,13 +1155,13 @@ struct BooruPostView: View {
         guard posts.indices.contains(next) else { return }
         var item = posts[next]
         guard let host = store.servers.first(where: { $0.id == item.serverID }) else { return }
-        if item.viewerURL(original: loadOriginal, reducedData: reducedData) == nil, host.engine.usesGelbooruPages,
+        if item.viewerURL(imageQuality) == nil, host.engine.usesGelbooruPages,
            let resolved = try? await source.details(server: host, post: item) {
             guard !Task.isCancelled else { return }
             item = resolved
             if let i = posts.firstIndex(where: { $0.id == item.id }) { posts[i] = item }
         }
-        if !item.isVideo, let url = item.viewerURL(original: loadOriginal, reducedData: reducedData) {
+        if !item.isVideo, let url = item.viewerURL(imageQuality) {
             await BooruViewerImageCache.shared.prefetch(url: url, server: host)
             // With Censor on, check the next still too, so it is covered when the reader gets there.
             let censor = CensorSettings.loadIfEnabled()
@@ -1181,7 +1183,7 @@ extension BooruPostView {
             let item = posts[from]
             from += 1
             if item.isVideo || item.isAnimated { continue }
-            guard let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
+            guard let url = item.viewerURL(imageQuality),
                   let host = store.servers.first(where: { $0.id == item.serverID }) else { return }
             if let known = CensorEngine.shared.kept(url: url, server: host, settings: censor) { if known { return } else { continue } }
             checked += 1

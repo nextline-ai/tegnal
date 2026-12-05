@@ -1494,6 +1494,31 @@ final class BooruUITests: XCTestCase {
         XCTAssertEqual(app.settingsRow("reader.settings.rtl").value as? String, "0")
     }
 
+    /// Image Quality and Thumbnail Quality are one picker each, in place of the two old switches.
+    func testImageQualityAndThumbnailQualityArePickersInSettings() {
+        let app = launch()
+        XCTAssertTrue(element(app, "booru.post.101").waitForExistence(timeout: 10))
+        app.tabBars.buttons["Settings"].tap()
+        app.openSettingsPage("viewer")
+        let viewer = app.settingsRow("reader.settings.imageQuality")
+        XCTAssertTrue(viewer.exists)
+        XCTAssertFalse(element(app, "reader.settings.reducedData").exists, "Reduce Image Data Further is gone")
+        viewer.tap()
+        let highest = app.buttons["Highest"]
+        XCTAssertTrue(highest.waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["Original"].exists)
+        highest.tap()
+        XCTAssertTrue(app.staticTexts["Highest"].waitForExistence(timeout: 5), "the row shows the level chosen")
+        capture(app, "Image Quality in the image viewer settings")
+        app.terminate()
+        // Opened as the appearance test opens it.
+        let again = launch(extra: ["--challenge-scroll-test"])
+        again.tabBars.buttons["Settings"].tap()
+        again.openSettingsPage("appearance")
+        again.settingsRow("settings.thumbnailQuality").tap()
+        XCTAssertTrue(again.buttons["High"].waitForExistence(timeout: 5))
+        XCTAssertFalse(again.buttons["Original"].exists, "the grid offers every level but Original")
+    }
+
     func testImageExploreHeaderAndSearchAcrossAppearances() {
         let app = launch(extra: ["--challenge-scroll-test"])
         for title in ["Light Mode", "Dark Mode"] {

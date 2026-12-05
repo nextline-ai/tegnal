@@ -181,6 +181,7 @@ void main() {
     preferences.set('reader_page_101', 42);
     preferences.set('manga_site_address', 'https://example.com');
     preferences.set('booru.showNotes', false);
+    preferences.set('booru.imageQuality', 'original');
     ReaderPreferenceReset.reset(booru: false, defaults: preferences);
     expect(preferences.object('reader.mode'), isNull);
     expect(preferences.object('reader.continuousWorkSwipe'), isNull);
@@ -189,6 +190,7 @@ void main() {
     expect(preferences.boolean('booru.showNotes'), false);
     ReaderPreferenceReset.reset(booru: true, defaults: preferences);
     expect(preferences.object('booru.showNotes'), isNull);
+    expect(preferences.object('booru.imageQuality'), isNull, reason: 'Image Quality returns to Automatic');
   });
 
   test('continuous information swipe defaults off and paged modes remain enabled', () {

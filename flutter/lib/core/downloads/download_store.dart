@@ -461,10 +461,15 @@ class DownloadStore extends ChangeNotifier {
         item.post!.id: item,
   };
 
-  /// The downloaded file of each image address the viewer may ask for: the sample or the original.
+  /// The downloaded file of each image address the viewer may ask for: the picture each Image
+  /// Quality level picks, or the original; any of them is the downloaded original.
   Map<String, String> get _downloadedFiles => _postFiles ??= {
     for (final item in downloadedPosts.values)
-      for (final address in [item.post!.fileURL, item.post!.isVideo ? null : item.post!.sampleURL].nonNulls) address: urls(item).first.path,
+      for (final address in [
+        item.post!.fileURL,
+        if (!item.post!.isVideo) for (final level in BooruImageQuality.values) item.post!.viewerURL(quality: level),
+      ].nonNulls)
+        address: urls(item).first.path,
   };
 
   bool isPostDownloaded(BooruPost post) => downloadedPosts.containsKey(post.id);

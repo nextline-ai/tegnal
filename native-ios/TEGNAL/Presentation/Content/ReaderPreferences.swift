@@ -4,8 +4,10 @@ import SwiftUI
 enum ReaderPreferences {
     static var booruDefaults: UserDefaults {
         #if DEBUG
-        if ContentPreferences.isIsolated { return testingBooruDefaults }
+        if ContentPreferences.isIsolated { BooruImageQuality.migrate(testingBooruDefaults); return testingBooruDefaults }
         #endif
+        // Two lookups when there is nothing to move; also catches an older backup restored later.
+        BooruImageQuality.migrate(persistentBooruDefaults)
         return persistentBooruDefaults
     }
     /// The image mode's own preferences domain, which backups copy whole.
@@ -145,8 +147,7 @@ struct ReaderSettingsForm: View {
     private var onShowGuide: (() -> Void)?
     @State private var guideQueued = false
     @SwiftUI.AppStorage("reader.resumeBehavior", store: ReaderPreferences.defaults) private var resumeBehavior = ReaderResumeBehavior.ask.rawValue
-    @SwiftUI.AppStorage("booru.reducedData", store: ReaderPreferences.booruDefaults) private var reducedData = false
-    @SwiftUI.AppStorage("booru.original", store: ReaderPreferences.booruDefaults) private var original = false
+    @SwiftUI.AppStorage(BooruImageQuality.viewerKey, store: ReaderPreferences.booruDefaults) private var imageQuality = BooruImageQuality.automatic
     @SwiftUI.AppStorage("booru.showNotes", store: ReaderPreferences.booruDefaults) private var showNotes = true
     @SwiftUI.AppStorage(ReaderLayout.pagesKey, store: ReaderPreferences.defaults) private var pagesPerSpread = ReaderLayout.automatic
     @SwiftUI.AppStorage("reader.autoAdvance", store: ReaderPreferences.defaults) private var autoAdvance = false
@@ -226,12 +227,13 @@ struct ReaderSettingsForm: View {
                 if booru {
                     Section(L10n.text("Media")) {
                         Toggle(L10n.text("Show Notes on Images"), isOn: $showNotes)
-                        Toggle(isOn: $original) {
-                            SettingsHelpLabel("Load Original Images", help: "Loads the full-size file from the website. This can use more data and take longer to load.")
+                        HStack {
+                            SettingsHelpLabel("Image Quality", help: "How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original.")
+                            Spacer()
+                            Picker(L10n.text("Image Quality"), selection: $imageQuality) {
+                                ForEach(BooruImageQuality.allCases) { Text($0.title).tag($0) }
+                            }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("reader.settings.imageQuality")
                         }
-                        Toggle(isOn: $reducedData) {
-                            SettingsHelpLabel("Reduce Image Data Further", help: "Uses smaller compressed images when available. Load Original Images takes priority over this setting.")
-                        }.disabled(original).accessibilityIdentifier("reader.settings.reducedData")
                     }
                 }
                 // The translation options live in Settings → Language & Translation (each mode its own); this opens that page.

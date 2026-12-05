@@ -47,6 +47,25 @@ import XCTest
         XCTAssertTrue(SettingsCatalog.search("right to left", in: korean).contains { $0.id == "reader.rtl" }, "English titles match in every language")
     }
 
+    func testImageQualityPickersReplaceTheOldSwitchesInSearch() throws {
+        L10n.appLanguage = "en"
+        let images = SettingsCatalog.items(booru: true)
+        XCTAssertFalse(images.contains { ["reader.original", "reader.reducedData"].contains($0.id) })
+        for word in ["image quality", "original", "reduce"] {
+            XCTAssertTrue(SettingsCatalog.search(word, in: images).contains { $0.id == "reader.imageQuality" }, word)
+        }
+        XCTAssertTrue(SettingsCatalog.search("thumbnail quality", in: images).contains { $0.id == "appearance.thumbnailQuality" })
+        XCTAssertFalse(SettingsCatalog.items(booru: false).contains { $0.id == "reader.imageQuality" || $0.id == "appearance.thumbnailQuality" }, "comics mode has neither")
+        let viewer = try XCTUnwrap(images.first { $0.id == "reader.imageQuality" }?.control)
+        XCTAssertEqual(viewer.normalized("Highest"), "highest")
+        XCTAssertEqual(viewer.normalized("original"), "original")
+        let grid = try XCTUnwrap(images.first { $0.id == "appearance.thumbnailQuality" }?.control)
+        XCTAssertEqual(grid.normalized("high"), "high")
+        XCTAssertNil(grid.normalized("original"), "the grid offers every level but Original, as Boorusama's does")
+        L10n.appLanguage = "ko"
+        XCTAssertTrue(SettingsCatalog.search("화질", in: SettingsCatalog.items(booru: true)).contains { $0.id == "reader.imageQuality" })
+    }
+
     func testControlsAcceptOnlyValuesTheyAllow() {
         let items = Dictionary(uniqueKeysWithValues: SettingsCatalog.items(booru: false).map { ($0.id, $0) })
         let rtl = try! XCTUnwrap(items["reader.rtl"]?.control)
@@ -246,7 +265,7 @@ import XCTest
         L10n.appLanguage = "en"
         let video = SettingsCatalog.items(booru: true, video: true)
         let images = SettingsCatalog.items(booru: true)
-        for id in ["browse.blacklist", "reader.original", "library.downloads", "taste", "addons", "appearance.fitThumbnails"] {
+        for id in ["browse.blacklist", "reader.imageQuality", "library.downloads", "taste", "addons", "appearance.fitThumbnails", "appearance.thumbnailQuality"] {
             XCTAssertTrue(images.contains { $0.id == id }, id)
             XCTAssertFalse(video.contains { $0.id == id }, "image mode's \(id) is not in video mode's list")
         }

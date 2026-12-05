@@ -998,8 +998,9 @@ struct BooruPostGrid: View {
             let lookaheadEnd = min(posts.count, index + 9)
             if index + 1 < lookaheadEnd {
                 let upcoming = Array(posts[(index + 1)..<lookaheadEnd])
+                let quality = BooruImageQuality.thumbnail
                 let targets = upcoming.compactMap { p -> (URL, BooruServer)? in
-                    guard let url = p.previewURL ?? p.sampleURL else { return nil }
+                    guard let url = p.thumbnailURL(quality) else { return nil }
                     let s = serversByID[p.serverID] ?? server
                     return (url, s)
                 }

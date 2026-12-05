@@ -1042,7 +1042,6 @@
  "Loading work details": "Loading work details",
  "Loading…": "Loading…",
  "Loads each page’s original file instead of the resized one. The website may charge GP for originals; a page it won’t send is shown resized.": "Loads each page’s original file instead of the resized one. The website may charge GP for originals; a page it won’t send is shown resized.",
- "Loads the full-size file from the website. This can use more data and take longer to load.": "Loads the full-size file from the website. This can use more data and take longer to load.",
  "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only.": "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only.",
  "Lock Backup with a Password": "Lock Backup with a Password",
  "Locked": "Locked",
@@ -1448,7 +1447,6 @@
  "Recommendations and insights shaped by what you save.": "Recommendations and insights shaped by what you save.",
  "Recommendations are calculated on your device from your choices. Analysis records sync through iCloud when enabled and remain until you delete them.": "Recommendations are calculated on your device from your choices. Analysis records sync through iCloud when enabled and remain until you delete them.",
  "Recommended": "Recommended",
- "Reduce Image Data Further": "Reduce Image Data Further",
  "Reference Images": "Reference Images",
  "Refining your insights…": "Refining your insights…",
  "Refresh Cover and Title": "Refresh Cover and Title",
@@ -2153,7 +2151,6 @@
  "Username": "Username",
  "Uses Almost No Google Drive Storage": "Uses Almost No Google Drive Storage",
  "Uses Almost No iCloud Storage": "Uses Almost No iCloud Storage",
- "Uses smaller compressed images when available. Load Original Images takes priority over this setting.": "Uses smaller compressed images when available. Load Original Images takes priority over this setting.",
  "Uses the works you view and save to find recommendations and build your statistics. Turn off to pause new analysis without deleting your library.": "Uses the works you view and save to find recommendations and build your statistics. Turn off to pause new analysis without deleting your library.",
  "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.": "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.",
  "Validate Client": "Validate Client",
@@ -3505,5 +3502,13 @@
  "usage.minutes": "Minutes",
  "usage.hours": "Hours",
  "usage.oneDay": "1 day",
- "Library": "Library"
+ "Library": "Library",
+ "Image Quality": "Image Quality",
+ "Thumbnail Quality": "Thumbnail Quality",
+ "quality.low": "Low",
+ "quality.high": "High",
+ "quality.highest": "Highest",
+ "quality.original": "Original",
+ "How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original.": "How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original.",
+ "How large the pictures in grids load. Automatic uses the website’s thumbnails, in a sharper size where the website offers one. Low uses the smallest. High and Highest load larger pictures, which look sharper but use more data and take longer to load.": "How large the pictures in grids load. Automatic uses the website’s thumbnails, in a sharper size where the website offers one. Low uses the smallest. High and Highest load larger pictures, which look sharper but use more data and take longer to load."
 }

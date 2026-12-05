@@ -163,8 +163,9 @@ private struct DownloadSettings: Codable {
         for item in items.reversed() where item.mode == .booru && item.status == .completed && !item.files.isEmpty {
             guard let post = item.post, let file = urls(item).first else { continue }
             index[post.id] = item.id
-            // The viewer asks for the sample or the original; either is the downloaded file.
-            for address in [post.fileURL, post.isVideo ? nil : post.sampleURL].compactMap({ $0 }) { files[address.absoluteString] = file }
+            // The viewer asks for the picture its Image Quality level picks; any of them is the downloaded original.
+            let shown = post.isVideo ? [] : BooruImageQuality.allCases.map(post.viewerURL)
+            for address in ([post.fileURL] + shown).compactMap({ $0 }) { files[address.absoluteString] = file }
         }
         guard index != downloadedPosts || files != postFiles else { return }
         if index != downloadedPosts { downloadedPosts = index }

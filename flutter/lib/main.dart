@@ -373,8 +373,8 @@ Future<AppServices> _launch() async {
   // A saved image keeps its thumbnail for good; the cache asks the library which are saved.
   thumbnails.isSaved = (server, post) => booru.favoriteIDs.contains('$server:$post');
   booru.warmSavedPreview = (post, server) {
-    final url = post.previewURL ?? post.sampleURL;
-    // Loading it keeps the saved image's thumbnail.
+    // The size the grid shows (Thumbnail Quality); loading it keeps the saved image's thumbnail.
+    final url = post.thumbnailURL(BooruImageQuality.stored(preferences.booruDefaults, BooruImageQuality.thumbnailKey));
     if (url != null) thumbnails.load(url, server, post: post).ignore();
   };
   booru.releaseSavedPreview = thumbnails.release;

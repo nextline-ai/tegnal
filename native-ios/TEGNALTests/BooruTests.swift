@@ -240,27 +240,110 @@ final class BooruTests: XCTestCase {
         XCTAssertNil(BooruDecoder.safeURL("http://booru.example.org:8000/api/media/1/file", base: server.baseURL))
     }
 
-    func testReducedDataMediaPreservesOriginalAndAnimationAndDecodesCategoryMetadata() throws {
+    func testLowQualityPreservesOriginalAndAnimationAndDecodesCategoryMetadata() throws {
         let post = try BooruDecoder.post(["id": 42, "file_url": "https://cdn.example/original.png", "file_ext": "png",
             "large_file_url": "https://cdn.example/sample.jpg",
             "tag_string": "sky author series hero", "tag_string_artist": "author", "tag_string_copyright": "series", "tag_string_character": "hero",
             "media_asset": ["variants": [["type": "720x720", "url": "https://cdn.example/small.webp"], ["type": "sample", "url": "https://cdn.example/viewing.jpg"]]]], server: dan)
-        XCTAssertEqual(post.viewerURL(original: false, reducedData: true)?.lastPathComponent, "small.webp")
-        XCTAssertEqual(post.viewerURL(original: false)?.lastPathComponent, "viewing.jpg")
-        XCTAssertEqual(post.viewerURL(original: true, reducedData: true)?.lastPathComponent, "original.png")
+        XCTAssertEqual(post.viewerURL(.low)?.lastPathComponent, "small.webp")
+        XCTAssertEqual(post.viewerURL(.automatic)?.lastPathComponent, "viewing.jpg")
+        XCTAssertEqual(post.viewerURL(.original)?.lastPathComponent, "original.png")
         XCTAssertEqual(post.tagCategories, ["author": 1, "series": 3, "hero": 4])
         var animated = post; animated.fileExtension = "gif"
-        XCTAssertEqual(animated.viewerURL(original: false, reducedData: true), post.fileURL)
+        for quality in BooruImageQuality.allCases { XCTAssertEqual(animated.viewerURL(quality), post.fileURL, "\(quality)") }
         let staticWebP = try BooruDecoder.post(["id": 43, "file_ext": "webp", "file_url": "https://cdn.example/original.webp",
             "media_asset": ["variants": [["type": "full", "url": "https://cdn.example/full.jpg"]]]], server: dan)
         XCTAssertFalse(staticWebP.isAnimated)
-        XCTAssertEqual(staticWebP.viewerURL(original: false)?.lastPathComponent, "full.jpg")
-        XCTAssertEqual(staticWebP.viewerURL(original: true)?.lastPathComponent, "original.webp")
+        XCTAssertEqual(staticWebP.viewerURL(.automatic)?.lastPathComponent, "full.jpg", "with no sample, the full-size copy")
+        XCTAssertEqual(staticWebP.viewerURL(.highest)?.lastPathComponent, "full.jpg")
+        XCTAssertEqual(staticWebP.viewerURL(.original)?.lastPathComponent, "original.webp")
         var fallback = post; fallback.reducedDataURL = nil
-        XCTAssertEqual(fallback.viewerURL(original: false, reducedData: true), post.sampleURL)
+        XCTAssertEqual(fallback.viewerURL(.low), post.sampleURL)
         fallback.sampleURL = nil
-        XCTAssertEqual(fallback.viewerURL(original: false, reducedData: true), post.fileURL)
+        XCTAssertEqual(fallback.viewerURL(.low), post.fileURL)
+    }
 
+    /// Each Image Quality level picks the size Boorusama's levels pick, per site kind, with fallbacks.
+    func testImageQualityPicksEachSitesSizes() throws {
+        let cdn = "https://cdn.example/"
+        func dan(_ ext: String, full: Bool) throws -> BooruPost {
+            var variants: [[String: Any]] = [["type": "180x180", "url": cdn + "180.jpg"], ["type": "360x360", "url": cdn + "360.webp"],
+                                             ["type": "720x720", "url": cdn + "720.webp"], ["type": "sample", "url": cdn + "sample.jpg"],
+                                             ["type": "original", "url": cdn + "original." + ext]]
+            if full { variants.append(["type": "full", "url": cdn + "full.webp"]) }
+            return try BooruDecoder.post(["id": 1, "file_ext": ext, "file_url": cdn + "original." + ext, "large_file_url": cdn + "sample.jpg",
+                                          "preview_file_url": cdn + "180.jpg", "media_asset": ["variants": variants]], server: self.dan)
+        }
+        func names(_ post: BooruPost, _ pick: (BooruPost, BooruImageQuality) -> URL?) -> [String] {
+            BooruImageQuality.allCases.map { pick(post, $0)?.lastPathComponent ?? "-" }
+        }
+        // Levels in order: automatic, low, high, highest, original.
+        let jpeg = try dan("jpg", full: false), png = try dan("png", full: true)
+        XCTAssertEqual(names(jpeg) { $0.viewerURL($1) }, ["sample.jpg", "720.webp", "sample.jpg", "original.jpg", "original.jpg"])
+        XCTAssertEqual(names(png) { $0.viewerURL($1) }, ["sample.jpg", "720.webp", "full.webp", "full.webp", "original.png"])
+        XCTAssertEqual(names(jpeg) { $0.thumbnailURL($1) }, ["720.webp", "360.webp", "720.webp", "sample.jpg", "original.jpg"])
+        XCTAssertEqual(jpeg.previewURL?.lastPathComponent, "180.jpg")
+
+        // Moebooru: jpeg_url is the full-size JPEG (the original itself for a JPEG post), never the default.
+        let moe = BooruServer(id: "moe", name: "Moe", baseURL: URL(string: "https://moe.example")!, engine: .moebooru)
+        let moePNG = try BooruDecoder.post(["id": 2, "file_ext": "png", "file_url": cdn + "file.png", "jpeg_url": cdn + "jpeg.jpg",
+                                            "sample_url": cdn + "sample.jpg", "preview_url": cdn + "preview.jpg"], server: moe)
+        XCTAssertEqual(names(moePNG) { $0.viewerURL($1) }, ["sample.jpg", "sample.jpg", "jpeg.jpg", "jpeg.jpg", "file.png"])
+        XCTAssertEqual(names(moePNG) { $0.thumbnailURL($1) }, ["preview.jpg", "preview.jpg", "sample.jpg", "jpeg.jpg", "jpeg.jpg"])
+        let moeJPEG = try BooruDecoder.post(["id": 3, "file_ext": "jpg", "file_url": cdn + "file.jpg", "jpeg_url": cdn + "file.jpg",
+                                             "sample_url": cdn + "sample.jpg", "preview_url": cdn + "preview.jpg"], server: moe)
+        XCTAssertEqual(moeJPEG.viewerURL(.automatic)?.lastPathComponent, "sample.jpg", "the default no longer loads the original")
+        XCTAssertEqual(moeJPEG.viewerURL(.high)?.lastPathComponent, "file.jpg")
+
+        // Gelbooru: a sample when the site made one; an empty sample_url falls back to the file.
+        let gel = BooruServer(id: "gel", name: "Gel", baseURL: URL(string: "https://gel.example")!, engine: .gelbooru)
+        let sampled = try BooruDecoder.post(["id": 4, "file_url": cdn + "file.png", "sample_url": cdn + "sample.jpg", "preview_url": cdn + "preview.jpg", "sample": 1], server: gel)
+        XCTAssertNil(sampled.imageVariants)
+        XCTAssertEqual(names(sampled) { $0.viewerURL($1) }, ["sample.jpg", "sample.jpg", "sample.jpg", "file.png", "file.png"])
+        XCTAssertEqual(names(sampled) { $0.thumbnailURL($1) }, ["preview.jpg", "preview.jpg", "sample.jpg", "file.png", "file.png"])
+        let unsampled = try BooruDecoder.post(["id": 5, "file_url": cdn + "file.jpg", "sample_url": "", "preview_url": cdn + "preview.jpg", "sample": 0], server: gel)
+        XCTAssertEqual(names(unsampled) { $0.viewerURL($1) }, ["file.jpg", "file.jpg", "file.jpg", "file.jpg", "file.jpg"])
+        XCTAssertEqual(names(unsampled) { $0.thumbnailURL($1) }, ["preview.jpg", "preview.jpg", "file.jpg", "file.jpg", "file.jpg"])
+
+        // Videos keep their file in the viewer and a still preview in the grid at every level.
+        var video = sampled; video.fileExtension = "mp4"
+        XCTAssertEqual(Set(BooruImageQuality.allCases.map { video.viewerURL($0) }), [video.fileURL])
+        XCTAssertEqual(Set(BooruImageQuality.allCases.map { video.thumbnailURL($0) }), [video.previewURL])
+
+        // Images saved before the variants were kept carry on as they were, and survive a backup.
+        var legacy = moePNG; legacy.imageVariants = nil
+        XCTAssertEqual(legacy.viewerURL(.highest), legacy.fileURL)
+        let restored = try JSONDecoder().decode(BooruPost.self, from: JSONEncoder().encode(png))
+        XCTAssertEqual(restored.imageVariants, png.imageVariants)
+        // A copy filed under another server (sync, backups) leaves the sizes out, as it leaves the reduced
+        // and animation fields: it still shows the sample, and Highest the original.
+        let moved = png.onServer("other")
+        XCTAssertEqual(moved.viewerURL(.automatic), png.viewerURL(.automatic))
+        XCTAssertEqual(moved.viewerURL(.highest), png.fileURL)
+    }
+
+    func testImageQualityMigratesTheTwoOldSwitches() throws {
+        let suite = "work.nextline.tegnal.image-quality-tests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite)); defer { defaults.removePersistentDomain(forName: suite) }
+        func migrated(original: Bool?, reduced: Bool?, existing: BooruImageQuality? = nil) -> BooruImageQuality {
+            defaults.removePersistentDomain(forName: suite)
+            if let original { defaults.set(original, forKey: "booru.original") }
+            if let reduced { defaults.set(reduced, forKey: "booru.reducedData") }
+            if let existing { defaults.set(existing.rawValue, forKey: BooruImageQuality.viewerKey) }
+            BooruImageQuality.migrate(defaults)
+            XCTAssertNil(defaults.object(forKey: "booru.original")); XCTAssertNil(defaults.object(forKey: "booru.reducedData"))
+            return BooruImageQuality.stored(BooruImageQuality.viewerKey, in: defaults)
+        }
+        XCTAssertEqual(migrated(original: true, reduced: true), .original)
+        XCTAssertEqual(migrated(original: true, reduced: nil), .original)
+        XCTAssertEqual(migrated(original: false, reduced: true), .low)
+        XCTAssertEqual(migrated(original: false, reduced: false), .automatic)
+        XCTAssertNil(defaults.string(forKey: BooruImageQuality.viewerKey), "off and off keeps the default, unstored")
+        XCTAssertEqual(migrated(original: nil, reduced: nil), .automatic)
+        XCTAssertEqual(migrated(original: true, reduced: nil, existing: .high), .high, "a choice already made stays")
+        XCTAssertEqual(BooruImageQuality.stored(BooruImageQuality.thumbnailKey, in: defaults), .automatic)
+        defaults.set("bogus", forKey: BooruImageQuality.thumbnailKey)
+        XCTAssertEqual(BooruImageQuality.stored(BooruImageQuality.thumbnailKey, in: defaults), .automatic)
     }
 
     func testUgoiraUsesConvertedVideoAndRefreshesOlderSavedZIPPosts() async throws {
@@ -272,7 +355,7 @@ final class BooruTests: XCTestCase {
         let post = try BooruDecoder.post(row, server: dan)
         XCTAssertTrue(post.isVideo); XCTAssertTrue(post.isAnimated)
         for original in [false, true] {
-            XCTAssertEqual(post.viewerURL(original: original, reducedData: true)?.lastPathComponent, "converted")
+            XCTAssertEqual(post.viewerURL(original ? .original : .low)?.lastPathComponent, "converted")
         }
         XCTAssertEqual(post.fileURL?.pathExtension, "zip", "Downloading the original must still retain the archive")
         let restored = try JSONDecoder().decode(BooruPost.self, from: JSONEncoder().encode(post))

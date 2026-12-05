@@ -696,8 +696,12 @@ enum BooruDecoder {
         for (field, category) in [("tag_string_artist", 1), ("tag_string_copyright", 3), ("tag_string_character", 4), ("tag_string_meta", 5)] {
             for tag in (row[field] as? String ?? "").split(whereSeparator: \.isWhitespace) { categories[String(tag)] = category }
         }
-        // Full-size JPEG or a viewing-size sample, never a grid thumbnail.
-        let sample = firstURL([row["jpeg_url"], variant("full"), variant("sample"), row["sample_url"], row["large_file_url"]], base: server.baseURL)
+        // The viewing-size sample, as Boorusama reads it: Danbooru's sample variant or `large_file_url`,
+        // Moebooru's and Gelbooru's `sample_url`; never a grid thumbnail. Full-size copies are variants.
+        let sample = firstURL([variant("sample"), row["sample_url"], row["large_file_url"], row["jpeg_url"], variant("full")], base: server.baseURL)
+        var sizes: [String: URL] = [:]
+        for name in ["180x180", "360x360", "720x720"] { sizes[name] = safeURL(variant(name), base: server.baseURL) }
+        sizes["full"] = firstURL([variant("full"), row["jpeg_url"]], base: server.baseURL)
         let small = variants.first { $0["type"] as? String == "720x720" }
             ?? variants.first { $0["type"] as? String == "sample" }
         let reduced = small.flatMap { safeURL($0["url"], base: server.baseURL) }
@@ -722,7 +726,7 @@ enum BooruDecoder {
                      favoriteCount: row["fav_count"].map(integer), upvoteCount: row["up_score"].map(integer), commentCount: row["comment_count"].map(integer), reducedDataURL: reduced,
                      tagCategories: categories.isEmpty ? nil : categories,
                      animated: variants.contains { $0["type"] as? String == "full" } ? false : nil, animationVideoURL: animationVideo,
-                     isDeleted: row["is_deleted"] as? Bool, isBanned: row["is_banned"] as? Bool)
+                     isDeleted: row["is_deleted"] as? Bool, isBanned: row["is_banned"] as? Bool, imageVariants: sizes.isEmpty ? nil : sizes)
     }
     static func suggestions(_ data: Data, server: BooruServer, limit: Int = 12) throws -> [BooruTag] {
         if let names = try? JSONSerialization.jsonObject(with: data) as? [String] {

@@ -287,14 +287,104 @@ struct BooruPost: Codable, Identifiable, Hashable, Sendable {
     var isVideo: Bool { Self.videoExtensions.contains(fileExtension.lowercased()) || isUgoira && animationPlaybackURL != nil }
     var isAnimated: Bool { isUgoira || tags.contains("animated") || (animated ?? ["gif", "webp", "apng"].contains(fileExtension.lowercased())) }
     var displayURL: URL? { sampleURL ?? fileURL ?? previewURL }
-    // A preview-only post must resolve its details before entering the viewer.
-    func viewerURL(original: Bool, reducedData: Bool = false) -> URL? {
+    /// The sizes a site offers between the thumbnail and the original, by name: Danbooru's
+    /// `180x180`, `360x360` and `720x720` previews, and `full`, a full-size JPEG or WebP copy of a
+    /// file in a heavier format (Danbooru's `full` variant, Moebooru's `jpeg_url`). Images saved
+    /// before Image Quality have none and fall back to the fields above.
+    var imageVariants: [String: URL]? = nil
+    func variant(_ name: String) -> URL? { imageVariants?[name] }
+
+    /// The picture the viewer shows at a quality level (Settings → Viewer → Image Quality).
+    /// A preview-only post must resolve its details before entering the viewer.
+    func viewerURL(_ quality: BooruImageQuality) -> URL? {
         // A ZIP contains animation frames, not a browser-decodable image. Keep
         // the original for downloads and use the site's video conversion to view.
         if isUgoira { return animationPlaybackURL }
-        if isVideo || isAnimated || original { return fileURL ?? sampleURL }
-        if reducedData { return reducedDataURL ?? sampleURL ?? fileURL }
-        return sampleURL ?? fileURL
+        if isVideo || isAnimated || quality == .original { return fileURL ?? sampleURL }
+        switch quality {
+        // Danbooru's 720 px preview, otherwise the sample, as "Reduce Image Data Further" did.
+        case .low: return reducedDataURL ?? sampleURL ?? fileURL
+        // The sample, the site's own viewing size, as Boorusama shows by default.
+        case .automatic: return sampleURL ?? fileURL
+        // A full-size copy where the site keeps a lighter one than the original, otherwise the sample.
+        case .high: return variant("full") ?? sampleURL ?? fileURL
+        // Full size: the lighter copy where there is one, otherwise the original.
+        case .highest, .original: return variant("full") ?? fileURL ?? sampleURL
+        }
+    }
+    func viewerURL(original: Bool) -> URL? { viewerURL(original ? .original : .automatic) }
+
+    /// The picture a grid cell shows at a quality level (Settings → Appearance → Thumbnail Quality),
+    /// mapped as Boorusama's grid maps its own levels for a normal-size grid. Videos and animations
+    /// keep a still preview; anything missing falls back to the site's thumbnail.
+    func thumbnailURL(_ quality: BooruImageQuality) -> URL? {
+        let still = !isVideo && !isAnimated
+        let chosen: URL?
+        if let large = variant("720x720") {
+            // Danbooru's sized previews.
+            switch quality {
+            case .low: chosen = variant("360x360")
+            case .automatic, .high: chosen = large
+            case .highest: chosen = still ? sampleURL ?? large : large
+            case .original: chosen = still ? fileURL ?? sampleURL : large
+            }
+        } else {
+            switch quality {
+            case .low, .automatic: chosen = nil
+            // The sample, or the file where the site made none (it is small then).
+            case .high: chosen = still ? sampleURL ?? fileURL : nil
+            case .highest, .original: chosen = still ? variant("full") ?? fileURL ?? sampleURL : nil
+            }
+        }
+        return chosen ?? previewURL ?? sampleURL
+    }
+    /// The picture a grid cell shows now.
+    var gridThumbnailURL: URL? { thumbnailURL(BooruImageQuality.thumbnail) }
+}
+
+/// How large a picture image mode fetches, with Boorusama's levels and default (its
+/// `ImageQuality`: Automatic, Low, High, Highest, Original). One setting for the viewer, one for
+/// the grid; each maps per site to the sizes it offers (`BooruPost.viewerURL`, `thumbnailURL`).
+/// Saving and downloading always keep the original.
+enum BooruImageQuality: String, CaseIterable, Identifiable, Sendable {
+    case automatic, low, high, highest, original
+    var id: String { rawValue }
+    static let viewerKey = "booru.imageQuality"
+    static let thumbnailKey = "booru.thumbnailQuality"
+    /// The two switches this setting replaced, read once to carry their choice over.
+    static let legacyOriginalKey = "booru.original", legacyReducedDataKey = "booru.reducedData"
+    /// The grid offers every level but Original, as Boorusama's grid setting does.
+    static let thumbnailLevels: [Self] = [.automatic, .low, .high, .highest]
+
+    var titleKey: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .low: "quality.low"
+        case .high: "quality.high"
+        case .highest: "quality.highest"
+        case .original: "quality.original"
+        }
+    }
+    var title: String { L10n.text(titleKey) }
+
+    static func stored(_ key: String, in defaults: UserDefaults) -> Self {
+        defaults.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .automatic
+    }
+    static var viewer: Self { stored(viewerKey, in: ReaderPreferences.booruDefaults) }
+    static var thumbnail: Self { stored(thumbnailKey, in: ReaderPreferences.booruDefaults) }
+
+    /// Moves "Load Original Images" and "Reduce Image Data Further" to Image Quality: Original
+    /// when the first was on, Low when only the second was, and the default otherwise. Runs
+    /// whenever either old key is present, so a restored older backup is carried over too.
+    static func migrate(_ defaults: UserDefaults) {
+        let original = defaults.object(forKey: legacyOriginalKey), reduced = defaults.object(forKey: legacyReducedDataKey)
+        guard original != nil || reduced != nil else { return }
+        if defaults.string(forKey: viewerKey) == nil {
+            if original as? Bool == true { defaults.set(Self.original.rawValue, forKey: viewerKey) }
+            else if reduced as? Bool == true { defaults.set(Self.low.rawValue, forKey: viewerKey) }
+        }
+        defaults.removeObject(forKey: legacyOriginalKey)
+        defaults.removeObject(forKey: legacyReducedDataKey)
     }
 }
 
