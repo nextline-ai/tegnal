@@ -26,6 +26,9 @@ enum CensorEffect {
   /// Mosaic and blur have a strength; black and the band do not.
   bool get hasStrength => this == mosaic || this == blur;
 
+  /// Where a window starts, and where a character's switch to this effect starts: a 3% mosaic, a 2% blur.
+  double get defaultStrength => this == blur ? 0.02 : 0.03;
+
   static CensorEffect? named(Object? name) => values.where((value) => value.name == name).firstOrNull;
 }
 
@@ -409,65 +412,89 @@ class CensorPreset {
     const CensorLayer(id: 'cover.feet', kind: 'feet', blocks: ['feet'], margin: 0.02),
   ]);
 
+  /// Round by default: a kept part reads as a peephole, a covered one as a sticker. Every window puts the black band over
+  /// the eyes, on top, and it carries the character's words. Mosaic starts at 3%.
   static final all = <CensorPreset>[
     const CensorPreset._(
       'face',
       CensorRecipe([
-        CensorLayer(id: 'face.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.mosaic, shape: CensorShape.circle, margin: 0.01),
-        CensorLayer(id: 'face.keep', kind: 'keep', blocks: ['head'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
+        CensorLayer(id: 'face.band', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'face.keep', kind: 'keep', blocks: ['head'], shape: CensorShape.circle, mode: CensorMode.keep, margin: 0.04, strength: 0.03),
       ]),
       ['ahegao', 'torogao'],
     ),
     const CensorPreset._(
       'breasts',
       CensorRecipe([
+        CensorLayer(id: 'breasts.band', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'breasts.nipples', kind: 'exposed', blocks: ['nipples'], shape: CensorShape.circle, margin: 0.015),
         CensorLayer(
           id: 'breasts.keep',
           kind: 'keep',
           blocks: ['bareBreasts', 'bareSideBreast', 'nipples'],
+          shape: CensorShape.circle,
           mode: CensorMode.keep,
           margin: 0.05,
-          strength: 0.06,
+          strength: 0.03,
         ),
       ]),
       ['breasts', 'nipples', 'huge_breasts'],
     ),
     const CensorPreset._(
-      'pussy',
+      'crotch',
       CensorRecipe([
-        CensorLayer(id: 'pussy.keep', kind: 'keep', blocks: ['vulva', 'bareCrotch'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
+        CensorLayer(id: 'crotch.band', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'crotch.vulva', kind: 'exposed', blocks: ['vulva'], shape: CensorShape.circle, margin: 0.015),
+        CensorLayer(
+          id: 'crotch.keep',
+          kind: 'keep',
+          blocks: ['bareCrotch', 'vulva'],
+          shape: CensorShape.circle,
+          mode: CensorMode.keep,
+          margin: 0.06,
+          strength: 0.03,
+        ),
       ]),
-      ['pussy', 'spread_pussy'],
+      ['pussy', 'cum_in_pussy', 'cumdrip', 'spread_legs'],
     ),
     const CensorPreset._(
       'penis',
       CensorRecipe([
-        CensorLayer(id: 'penis.keep', kind: 'keep', blocks: ['penis'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
+        CensorLayer(id: 'penis.band', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'penis.keep', kind: 'keep', blocks: ['penis'], shape: CensorShape.circle, mode: CensorMode.keep, margin: 0.04, strength: 0.03),
       ]),
       ['penis', 'erection'],
     ),
     const CensorPreset._(
       'ass',
       CensorRecipe([
-        CensorLayer(id: 'ass.keep', kind: 'keep', blocks: ['bareButtocks'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+        CensorLayer(id: 'ass.band', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'ass.genitals', kind: 'exposed', blocks: ['vulva', 'penis'], shape: CensorShape.circle, margin: 0.02),
+        CensorLayer(id: 'ass.keep', kind: 'keep', blocks: ['bareButtocks'], shape: CensorShape.circle, mode: CensorMode.keep, margin: 0.05, strength: 0.03),
       ]),
       ['ass', 'ass_focus'],
     ),
     const CensorPreset._(
       'armpit',
       CensorRecipe([
-        CensorLayer(id: 'armpit.keep', kind: 'keep', blocks: ['shoulder'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+        CensorLayer(id: 'armpit.band', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'armpit.nipples', kind: 'exposed', blocks: ['nipples'], shape: CensorShape.circle, margin: 0.015),
+        CensorLayer(id: 'armpit.keep', kind: 'keep', blocks: ['shoulder'], shape: CensorShape.circle, mode: CensorMode.keep, margin: 0.05, strength: 0.03),
       ]),
       ['armpits'],
     ),
     const CensorPreset._(
       'feet',
       CensorRecipe([
-        CensorLayer(id: 'feet.keep', kind: 'keep', blocks: ['feet'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+        CensorLayer(id: 'feet.band', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'feet.keep', kind: 'keep', blocks: ['feet'], shape: CensorShape.circle, mode: CensorMode.keep, margin: 0.05, strength: 0.03),
       ]),
       ['barefoot', 'pantyhose', 'soles', 'toes', 'footjob'],
     ),
   ];
+
+  /// Ids of windows that were renamed, so a saved choice still finds its window.
+  static const renamed = {'pussy': 'crotch'};
 
   static CensorPreset? named(String id) => all.where((preset) => preset.id == id).firstOrNull;
 
@@ -604,16 +631,24 @@ class CensorSettings {
     'selection': selection,
     'edits': {for (final entry in edits.entries) entry.key: entry.value.toJson()},
     'custom': custom.toJson(),
+    'version': presetsVersion,
   };
+
+  /// Goes up when the built-in windows are redrawn. 2: round windows, the eye band, covered nipples and genitals, crotch.
+  /// 3: the eye band on every window, a 3% mosaic.
+  static const presetsVersion = 3;
 
   /// The stored choices (as iOS keeps them under the same key); null when they do not read.
   static CensorSettings? fromJson(Object? json, {bool? enabled}) {
     if (json is! Map) return null;
     final custom = CensorRecipe.fromJson(json['custom']);
-    final selection = json['selection'];
-    if (custom == null || selection is! String) return null;
+    final saved = json['selection'];
+    if (custom == null || saved is! String) return null;
+    final selection = CensorPreset.renamed[saved] ?? saved;
+    final version = json['version'] is int ? json['version'] as int : 1;
+    // Changes kept for windows drawn before the current ones are dropped, so the new windows show.
     final edits = <String, CensorRecipe>{
-      if (json['edits'] is Map)
+      if (version >= presetsVersion && json['edits'] is Map)
         for (final entry in (json['edits'] as Map).entries)
           if (entry.key is String && CensorPreset.named(entry.key as String) != null) entry.key as String: ?CensorRecipe.fromJson(entry.value),
     };

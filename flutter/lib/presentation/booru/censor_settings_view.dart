@@ -119,7 +119,7 @@ abstract final class CensorStyle {
   static IconData presetSymbol(String id) => switch (id) {
     'face' => CupertinoIcons.smiley,
     'breasts' => CupertinoIcons.heart,
-    'pussy' => CupertinoIcons.circle,
+    'crotch' => CupertinoIcons.circle,
     'penis' => CupertinoIcons.arrow_up,
     'ass' => CupertinoIcons.circle_fill,
     'armpit' => CupertinoIcons.person,
