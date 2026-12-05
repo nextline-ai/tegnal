@@ -84,6 +84,19 @@ final class NativeContentTests: XCTestCase {
         XCTAssertEqual(AuthorRuns.rows(count: 7, runs: runs, columns: 2).first, .run(runs[0]))
     }
 
+    func testExploreRunsKeepAPlaceholderArtistOfAWorkWithACircle() {
+        // Saved folders group a work whose only artist is a placeholder under its circle; Explore does not change.
+        let artists: [[String]?] = (1...3).map { id in
+            GalleryFeedPreview.Display(NativeGallery(id: Int64(id), title: "W\(id)", artists: ["original"], language: "", type: "", tags: [], pages: [])).artistNames
+        }
+        XCTAssertEqual(artists, [["original"], ["original"], ["original"]])
+        XCTAssertEqual(AuthorRuns.runs(artists: artists), [AuthorRuns.Run(artist: "original", members: [0, 1, 2])])
+        // The saved work's own names are as before; only Saved's grouping reads its circle.
+        let saved = Work(galleryId: 1, title: "W", artists: "original", groups: "Circle")
+        XCTAssertEqual(saved.artistNames, ["original"])
+        XCTAssertEqual(saved.folderArtistNames, ["Circle"])
+    }
+
     func testASearchForOneArtistNeverRuns() {
         let artists: [[String]?] = [["Some Artist"], ["Some Artist", "Other"], nil, ["some_tag_artist"]]
         XCTAssertTrue(AuthorRuns.searchesOneArtist("artist:some_artist", artists: []))

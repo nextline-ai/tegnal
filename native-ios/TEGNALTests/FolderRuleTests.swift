@@ -879,7 +879,7 @@ final class FolderPaletteTests: XCTestCase {
         XCTAssertEqual(lines.dropFirst().flatMap(\.works).map(\.galleryId), [4, 2])
         XCTAssertEqual(FolderArrangement.members(of: group.page, in: works, sort: .saved).map(\.galleryId), [5, 3, 1])
         // A work that names an artist groups under the artist, not its circle.
-        XCTAssertEqual(work(9, "X", artists: "A", groups: "Circle").artistNames, ["A"])
+        XCTAssertEqual(work(9, "X", artists: "A", groups: "Circle").folderArtistNames, ["A"])
     }
 
     func testCircleAndArtistOfTheSameNameShareAGroup() {

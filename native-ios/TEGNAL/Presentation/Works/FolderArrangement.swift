@@ -151,7 +151,7 @@ extension FolderArrangement {
             // Titles are compared as prepared keys, not one locale-aware comparison per step.
             return ordered(works, by: works.map { naturalKey(displayTitle($0)) })
         case .artist:
-            let primary = primaryNames(works, of: \.artistNames)
+            let primary = primaryNames(works, of: \.folderArtistNames)
             let titles = works.map { naturalKey(displayTitle($0)) }
             let artists = primary.map { $0.map { naturalKey($0.name) } }
             return works.indices.sorted { a, b in
@@ -236,13 +236,13 @@ extension FolderArrangement {
         case .none:
             return works.map { _ in nil }
         case .artist:
-            // A work without an artist groups under its circle (`artistNames`); one with neither
+            // A work without an artist groups under its circle (`folderArtistNames`); one with neither
             // stays loose, where it is, rather than in a group of works by nobody named.
-            return primaryNames(works, of: \.artistNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
+            return primaryNames(works, of: \.folderArtistNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
         case .series:
             return primaryNames(works, of: \.seriesNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
         case .story:
-            let artists = primaryNames(works, of: \.artistNames)
+            let artists = primaryNames(works, of: \.folderArtistNames)
             return works.enumerated().map { index, work in
                 guard work.hasTitle else { return nil }
                 let story = storyTitle(work.title ?? "")
@@ -391,10 +391,14 @@ extension FolderArrangement {
 }
 
 extension Work {
-    /// The names a folder groups and sorts by artist: the work's artists, or its groups (circles)
-    /// when it names no artist, or only names that say nobody in particular. A circle and an
-    /// artist whose names fold alike are one name, so they share a group.
     var artistNames: [String] {
+        let artists = Self.names(artists)
+        return artists.isEmpty ? Self.names(groups) : artists
+    }
+    /// The names a Saved folder groups and sorts by artist: the work's artists, or its groups
+    /// (circles) when it names no artist, or only names that say nobody in particular. A circle
+    /// and an artist whose names fold alike are one name, so they share a group.
+    var folderArtistNames: [String] {
         let artists = Self.names(artists)
         let named = artists.contains { name in
             let key = FolderArrangement.fold(name)
