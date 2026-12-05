@@ -479,6 +479,41 @@ void main() {
       expect(ChatCensorTool.state(state: state), startsWith('Image censor off, preset feet'));
     });
 
+    test('a character holds the censor: the person cannot change it, she still can, and the line says so', () {
+      final defaults = MemoryPreferences();
+      final state = CensorState(defaults);
+      ChatCensorTool.hold(state: state, canEnable: true);
+      expect(state.locked, isTrue);
+      expect(state.settings.enabled, isTrue, reason: 'A task turns the censor on when a model is here');
+      final held = state.settings;
+      state.edit(held.copyWith(enabled: false, selection: 'feet'));
+      expect(state.settings, held, reason: 'The person\'s edit is refused while held');
+      final preset = ChatCensorTool.apply('censor_preset', {'preset': 'feet', 'effect': 'same', 'strength': 'same', 'margin': 'same', 'words': 'same'}, state: state)!;
+      expect(state.settings.selection, 'feet', reason: 'Her own tools still change it');
+      expect(preset.result, contains('preset feet, locked'), reason: 'The hold is named just after the preset');
+      expect(ChatCensorTool.undo(preset.record, state: state), startsWith('The censor is locked, so this was not undone.'));
+      expect(state.settings.selection, 'feet');
+      expect(CensorState(defaults).locked, isTrue, reason: 'The hold is kept across launches');
+
+      state.releaseByPerson();
+      expect(state.locked, isFalse);
+      expect(ChatCensorTool.state(state: state), contains('the person unlocked it'));
+      final lock = ChatCensorTool.apply('censor_lock', {'lock': 'on'}, state: state)!;
+      expect(state.locked, isTrue);
+      expect(state.broken, isFalse, reason: 'Locking again forgets the broken hold');
+      expect(lock.record.before, isNull, reason: 'A lock has no Undo');
+      ChatCensorTool.apply('censor_lock', {'lock': 'same'}, state: state);
+      expect(state.locked, isTrue);
+      ChatCensorTool.apply('censor_lock', {'lock': 'off'}, state: state);
+      expect(state.locked, isFalse);
+      expect(ChatCensorTool.apply('censor_lock', {'lock': 'maybe'}, state: state), isNull);
+
+      final off = CensorState(MemoryPreferences());
+      ChatCensorTool.hold(state: off, canEnable: false);
+      expect(off.locked, isTrue);
+      expect(off.settings.enabled, isFalse, reason: 'Without a model it cannot turn on');
+    });
+
     test('records an older build kept read without Undo', () {
       final old = ChatCensorRecord.parse({
         'enabled': true,

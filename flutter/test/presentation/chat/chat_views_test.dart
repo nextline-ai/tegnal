@@ -18,6 +18,7 @@ import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/presentation/chat/chat_area_views.dart';
 import 'package:tegnal/presentation/chat/chat_bot_info_view.dart';
 import 'package:tegnal/presentation/chat/chat_conversation_view.dart';
+import 'package:tegnal/presentation/chat/chat_pet_view.dart';
 import 'package:tegnal/presentation/chat/chat_tool_views.dart';
 import 'package:tegnal/presentation/chat/chat_views.dart';
 import 'package:tegnal/presentation/design/context_menu.dart';
@@ -481,6 +482,93 @@ void main() {
     expect(chat.run, isNull);
     expect(chat.messages(thread)[1].tools.first.result, 'completed');
     await tester.runAsync(() => chat.idle());
+    await tester.pumpWidget(const SizedBox());
+    run.dispose();
+  });
+
+  testWidgets('the character on the screen: her bubble marks the task, then offers answers that go with the result', (tester) async {
+    final (chat, thread) = store(folder());
+    ChatStore.shared = chat;
+    final answer = chat.messages(thread!)[1];
+    final run = ChatExerciseRun(exercise: ChatExercise.parse(answer.tools[0].input)!, threadID: thread, messageID: answer.id, toolID: answer.tools[0].id)
+      ..resident = true;
+    chat.begin(run);
+    chat.playThread = thread;
+    phone(tester);
+    await tester.pumpWidget(
+      CupertinoApp(
+        theme: tegnalTheme(Brightness.dark),
+        home: const CupertinoPageScaffold(
+          child: Stack(children: [Positioned(right: 8, bottom: 120, child: ChatPet(place: ChatPetPlace.library))]),
+        ),
+      ),
+    );
+    expect(find.byKey(const Key('chat.pet')), findsOneWidget);
+    expect(find.byKey(const Key('chat.pet.timer')), findsOneWidget, reason: 'The task\'s clock sits on her');
+    expect(find.byKey(const Key('chat.pet.field')), findsNothing, reason: 'The bubble opens on a tap');
+    await tester.tap(find.byKey(const Key('chat.pet')));
+    await tester.pump();
+    expect(find.text('명암 연습을 해 볼까요?'), findsOneWidget, reason: 'Her latest line');
+    expect(find.byKey(const Key('chat.pet.away')), findsNothing, reason: 'She stays while the timer runs');
+    await tester.tap(find.byKey(const Key('chat.pet.done')));
+    await tester.pump();
+    expect(chat.run, isNull);
+    expect(chat.messages(thread).length, 2, reason: 'Done waits for an answer');
+    expect(find.byKey(const Key('chat.pet.replies')), findsOneWidget);
+    expect(find.byKey(const Key('chat.pet.away')), findsNothing, reason: 'Not while an answer is waiting');
+    final reply = chat.finishReplies(thread)!.replies[1];
+    await tester.tap(find.byKey(const Key('chat.pet.reply.1')));
+    await tester.pump();
+    expect(chat.messages(thread)[2].text, plain(reply));
+    expect(chat.messages(thread)[2].results, ['completed'], reason: 'The result goes with the answer');
+    await tester.runAsync(() => chat.idle());
+    await tester.pump();
+    expect(find.byKey(const Key('chat.pet.replies')), findsNothing);
+    await tester.tap(find.byKey(const Key('chat.pet.away')));
+    await tester.pump();
+    expect(chat.playThread, isNull);
+    expect(find.byKey(const Key('chat.pet')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    run.dispose();
+  });
+
+  testWidgets('talking opens her conversation in the area; going back to the pictures closes it', (tester) async {
+    final harness = StudyHarness();
+    final (chat, thread) = store(folder());
+    ChatStore.shared = chat;
+    final answer = chat.messages(thread!)[1];
+    final run = ChatExerciseRun(exercise: ChatExercise.parse(answer.tools[0].input)!, threadID: thread, messageID: answer.id, toolID: answer.tools[0].id)
+      ..resident = true;
+    chat.begin(run);
+    chat.playThread = thread;
+    var switched = 0;
+    chat.playInImageMode = () => switched++;
+    phone(tester);
+    await tester.pumpWidget(
+      CupertinoApp(
+        theme: tegnalTheme(Brightness.dark),
+        home: Builder(
+          builder: (context) => CupertinoPageScaffold(
+            child: Center(
+              child: CupertinoButton(
+                key: const Key('open'),
+                onPressed: () => openChatArea(context, booru: harness.booru, chat: chat, opening: thread),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatConversationView), findsOneWidget, reason: 'The conversation opens at once');
+    expect(find.byKey(const Key('chat.pet')), findsOneWidget, reason: 'She sits over the area too');
+    chat.returnToPictures();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat.area')), findsNothing, reason: 'The area closes for the pictures');
+    expect(switched, 1);
+    chat.finishRun(completed: true);
     await tester.pumpWidget(const SizedBox());
     run.dispose();
   });

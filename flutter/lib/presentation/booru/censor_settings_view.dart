@@ -213,7 +213,7 @@ class CensorSettingsLink extends StatelessWidget {
 Listenable _censorListenable() => Listenable.merge([?CensorState.shared, ?CensorModelStore.shared]);
 
 CensorSettings get _settings => CensorState.shared!.settings;
-set _settings(CensorSettings value) => CensorState.shared!.settings = value;
+set _settings(CensorSettings value) => CensorState.shared!.edit(value);
 
 /// Model classes by model id: the listed and installed models, or the published ones before the list loads.
 Map<String, List<String>> _classes() => {
@@ -295,6 +295,22 @@ class _CensorSettingsViewState extends State<CensorSettingsView> {
 
   void _push(Widget page) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => page));
 
+  /// The person opens a character's hold. She learns of it with the next line.
+  Future<void> _breakHold(CensorState state) async {
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text('censor.locked.confirm')),
+        content: Text(L10n.text('censor.locked.confirmBody')),
+        actions: [
+          CupertinoDialogAction(onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Cancel'))),
+          CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('censor.locked.release'))),
+        ],
+      ),
+    );
+    if (confirmed == true) state.releaseByPerson();
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = CensorState.shared, store = CensorModelStore.shared;
@@ -304,6 +320,7 @@ class _CensorSettingsViewState extends State<CensorSettingsView> {
       listenable: _censorListenable(),
       builder: (context, _) {
         final settings = state.settings;
+        final held = state.locked;
         return SettingsPage(
           title: L10n.text('Censor'),
           sheet: widget.sheet,
@@ -311,6 +328,23 @@ class _CensorSettingsViewState extends State<CensorSettingsView> {
               ? CupertinoButton(padding: EdgeInsets.zero, onPressed: () => Navigator.of(context).pop(), child: Text(L10n.text('Done')))
               : null,
           children: [
+            if (held) ...[
+              FormSection(
+                rowColor: row,
+                footer: Text(L10n.text('censor.locked.footer')),
+                children: [
+                  SettingsLinkRow(title: L10n.text('censor.locked.title'), icon: CupertinoIcons.lock_fill, chevron: false),
+                  SettingsLinkRow(
+                    key: const Key('censor.locked.release'),
+                    title: L10n.text('censor.locked.release'),
+                    destructive: true,
+                    chevron: false,
+                    onTap: () => _breakHold(state),
+                  ),
+                ],
+              ),
+              settingsSectionGap,
+            ],
             FormSection(
               rowColor: row,
               footer: Text(L10n.text(store.installed.isEmpty ? 'Download a detection model below to turn this on.' : 'censor.enabled.footer')),
@@ -320,7 +354,7 @@ class _CensorSettingsViewState extends State<CensorSettingsView> {
                   title: L10n.text('Censor Images'),
                   icon: CupertinoIcons.square_grid_2x2_fill,
                   value: settings.enabled,
-                  onChanged: store.installed.isEmpty && !settings.enabled ? null : (value) => state.settings = state.settings.copyWith(enabled: value),
+                  onChanged: held || (store.installed.isEmpty && !settings.enabled) ? null : (value) => state.edit(state.settings.copyWith(enabled: value)),
                 ),
               ],
             ),
@@ -346,7 +380,8 @@ class _CensorSettingsViewState extends State<CensorSettingsView> {
                     summary: preset.summary,
                     edited: settings.isEdited(preset.id),
                     selected: settings.selection == preset.id,
-                    select: () => state.settings = state.settings.copyWith(selection: preset.id),
+                    enabled: !held,
+                    select: () => state.edit(state.settings.copyWith(selection: preset.id)),
                     open: () => _push(CensorPresetView(presetID: preset.id)),
                   ),
               ],
@@ -365,7 +400,8 @@ class _CensorSettingsViewState extends State<CensorSettingsView> {
                   summary: L10n.text('censor.layers.count', ['${settings.custom.layers.length}']),
                   edited: false,
                   selected: settings.selection == CensorPreset.customID,
-                  select: () => state.settings = state.settings.copyWith(selection: CensorPreset.customID),
+                  enabled: !held,
+                  select: () => state.edit(state.settings.copyWith(selection: CensorPreset.customID)),
                   open: () => _push(const CensorRecipeEditor()),
                 ),
               ],
@@ -378,7 +414,7 @@ class _CensorSettingsViewState extends State<CensorSettingsView> {
                   key: const Key('censor.models'),
                   title: L10n.text('Detection Models'),
                   value: '${store.installed.length}/${store.models.length > store.installed.length ? store.models.length : store.installed.length}',
-                  onTap: () => _push(const CensorModelsView()),
+                  onTap: held ? null : () => _push(const CensorModelsView()),
                 ),
               ],
             ),
@@ -409,6 +445,7 @@ class _CensorChoiceRow extends StatelessWidget implements FormSeparatorInset {
     required this.summary,
     required this.edited,
     required this.selected,
+    this.enabled = true,
     required this.select,
     required this.open,
   });
@@ -418,6 +455,9 @@ class _CensorChoiceRow extends StatelessWidget implements FormSeparatorInset {
   final String summary;
   final bool edited;
   final bool selected;
+
+  /// Off while a character holds the censor: the row shows the choice but cannot change it.
+  final bool enabled;
   final VoidCallback select;
   final VoidCallback open;
 
@@ -430,73 +470,79 @@ class _CensorChoiceRow extends StatelessWidget implements FormSeparatorInset {
     return FormRow(
       minHeight: 64,
       separatorInset: separatorInset,
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              button: true,
-              selected: selected,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: select,
-                child: Row(
-                  children: [
-                    SettingsIconTile(icon: icon, tint: tint, size: 30),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+      child: IgnorePointer(
+        ignoring: !enabled,
+        child: Opacity(
+          opacity: enabled ? 1 : 0.45,
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: selected,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: select,
+                    child: Row(
+                      children: [
+                        SettingsIconTile(icon: icon, tint: tint, size: 30),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Flexible(
-                                child: Text(title, style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context))),
-                              ),
-                              if (edited) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                  decoration: ShapeDecoration(color: orange.withValues(alpha: 0.18), shape: const StadiumBorder()),
-                                  child: Text(
-                                    L10n.text('censor.edited'),
-                                    style: TegnalType.style(11, weight: FontWeight.w600, color: orange),
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(title, style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context))),
                                   ),
-                                ),
-                              ],
+                                  if (edited) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                      decoration: ShapeDecoration(color: orange.withValues(alpha: 0.18), shape: const StadiumBorder()),
+                                      child: Text(
+                                        L10n.text('censor.edited'),
+                                        style: TegnalType.style(11, weight: FontWeight.w600, color: orange),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                summary,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                              ),
                             ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            summary,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
-                          ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        Opacity(
+                          opacity: selected ? 1 : 0,
+                          child: Icon(CupertinoIcons.checkmark_alt, size: 20, color: accent, fontWeight: FontWeight.w600),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Opacity(
-                      opacity: selected ? 1 : 0,
-                      child: Icon(CupertinoIcons.checkmark_alt, size: 20, color: accent, fontWeight: FontWeight.w600),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(width: 12),
+              Semantics(
+                button: true,
+                label: L10n.text('censor.details'),
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: open,
+                  child: SizedBox(width: 32, height: 44, child: Icon(CupertinoIcons.slider_horizontal_3, size: 20, color: accent)),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          Semantics(
-            button: true,
-            label: L10n.text('censor.details'),
-            excludeSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: open,
-              child: SizedBox(width: 32, height: 44, child: Icon(CupertinoIcons.slider_horizontal_3, size: 20, color: accent)),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1793,7 +1839,7 @@ class _CensorModelsViewState extends State<CensorModelsView> {
                         title: L10n.text('Delete Model'),
                         destructive: true,
                         chevron: false,
-                        onTap: () => _delete(listing),
+                        onTap: CensorState.shared?.locked == true ? null : () => _delete(listing),
                       ),
                     ],
                   ],

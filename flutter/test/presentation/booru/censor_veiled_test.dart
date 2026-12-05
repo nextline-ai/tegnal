@@ -19,13 +19,13 @@ void main() {
     expect(filter().enabled, isFalse);
     final element = picture.currentContext;
 
-    state.settings = CensorSettings(enabled: true);
+    state.replace(CensorSettings(enabled: true));
     await tester.pump();
     expect(CensorVeiled.on, isTrue);
     expect(filter().enabled, isTrue);
     expect(picture.currentContext, same(element), reason: 'the picture is not loaded again');
 
-    state.settings = CensorSettings();
+    state.replace(CensorSettings());
     await tester.pump();
     expect(filter().enabled, isFalse);
   });

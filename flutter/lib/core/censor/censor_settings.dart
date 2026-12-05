@@ -421,7 +421,14 @@ class CensorPreset {
     const CensorPreset._(
       'breasts',
       CensorRecipe([
-        CensorLayer(id: 'breasts.keep', kind: 'keep', blocks: ['bareBreasts', 'bareSideBreast', 'nipples'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+        CensorLayer(
+          id: 'breasts.keep',
+          kind: 'keep',
+          blocks: ['bareBreasts', 'bareSideBreast', 'nipples'],
+          mode: CensorMode.keep,
+          margin: 0.05,
+          strength: 0.06,
+        ),
       ]),
       ['breasts', 'nipples', 'huge_breasts'],
     ),
@@ -524,6 +531,10 @@ class CensorSettings {
     : custom = custom ?? CensorPreset.standard;
 
   static const enabledKey = 'censor.enabled';
+  static const lockedKey = 'censor.locked';
+
+  /// The person opened the lock themselves. The next censor line tells the character.
+  static const brokenKey = 'censor.lockBroken';
   static const recipesKey = 'censor.recipes.v2';
 
   /// Per-model layers saved before blocks; read once into the new form.
@@ -698,21 +709,62 @@ class CensorSettings {
 /// The censor settings everyone on this device reads and changes: Settings, the chatbots' censor tools, and the app root that
 /// closes Comics and Video Mode while censor is on. Saved on every change.
 class CensorState extends ChangeNotifier {
-  CensorState(this._defaults) : _settings = CensorSettings.load(_defaults);
+  CensorState(this._defaults)
+    : _settings = CensorSettings.load(_defaults),
+      _locked = _defaults.boolean(CensorSettings.lockedKey) ?? false,
+      _broken = _defaults.boolean(CensorSettings.brokenKey) ?? false;
 
   /// Set once the app's preferences are open (`TegnalApp`).
   static CensorState? shared;
 
   final Preferences _defaults;
   CensorSettings _settings;
+  bool _locked;
+  bool _broken;
 
+  /// Changed through [edit] or [replace], so a hold can refuse a person's write. Saved on every accepted change.
   CensorSettings get settings => _settings;
-  set settings(CensorSettings value) {
+
+  bool get enabled => _settings.enabled;
+
+  /// A character is holding the censor. Settings and Undo do not change it until the character lets go, or the person
+  /// breaks the hold on purpose.
+  bool get locked => _locked;
+
+  /// The person broke the hold. Cleared when a character locks or unlocks.
+  bool get broken => _broken;
+
+  /// The person's edit. Ignored while a character holds the censor.
+  void edit(CensorSettings value) {
+    if (_locked) return;
+    _write(value);
+  }
+
+  /// A character's change, or the app's own (a model download turning it on): it applies even while the censor is held.
+  void replace(CensorSettings value) => _write(value);
+
+  /// The character takes the censor. A hold the person broke is forgotten.
+  void hold() => _hold(locked: true, broken: false);
+
+  /// The character gives the censor back.
+  void release() => _hold(locked: false, broken: false);
+
+  /// The person opens the lock themselves. The next censor line says so.
+  void releaseByPerson() => _hold(locked: false, broken: true);
+
+  void _write(CensorSettings value) {
     if (value == _settings) return;
     _settings = value;
     value.save(_defaults);
     notifyListeners();
   }
 
-  bool get enabled => _settings.enabled;
+  void _hold({required bool locked, required bool broken}) {
+    if (locked == _locked && broken == _broken) return;
+    _locked = locked;
+    _broken = broken;
+    _defaults.set(CensorSettings.lockedKey, locked);
+    _defaults.set(CensorSettings.brokenKey, broken);
+    notifyListeners();
+  }
 }

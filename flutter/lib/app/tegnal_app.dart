@@ -31,6 +31,9 @@ import '../core/support/l10n.dart';
 import '../core/support/preferences.dart';
 import '../core/taste/taste_models.dart';
 import '../presentation/booru/booru_common.dart';
+import '../core/chat/chat_store.dart';
+import '../presentation/chat/chat_area_views.dart' show openChatArea;
+import '../presentation/chat/chat_pet_view.dart';
 import '../presentation/browser/in_app_manga_browser_view.dart';
 import '../presentation/imports/import_views.dart';
 import '../presentation/settings/drive_invitation.dart';
@@ -448,9 +451,37 @@ class _RootState extends State<_Root> {
     },
   );
 
+  /// The chatbots' store once it is made: a character's task switches to Image Mode and opens her conversation over the app.
+  ChatStore? _chat;
+  int? _presented;
+
+  void _chatAppeared() {
+    final store = ChatStore.live.value;
+    if (store == _chat) return;
+    _chat?.removeListener(_chatChanged);
+    _chat = store;
+    _presented = store?.presentation?.id;
+    if (store == null) return;
+    store.playInImageMode = () {
+      state.mode = AppMode.booru;
+      state.tab = AppTab.works;
+    };
+    store.addListener(_chatChanged);
+  }
+
+  void _chatChanged() {
+    final presentation = _chat?.presentation;
+    if (presentation == null || presentation.id == _presented || !mounted) return;
+    _presented = presentation.id;
+    openChatArea(context, booru: _booru, opening: presentation.threadID);
+  }
+
   @override
   void initState() {
     super.initState();
+    ChatPetSession.shared.defaults = services.preferences.defaults;
+    ChatStore.live.addListener(_chatAppeared);
+    _chatAppeared();
     // Every library's site menu ends with Connect a Website, which opens the one shared sheet.
     WebsiteConnect.open = (context) => showWebsiteConnectionEditor(context, content: services.content, state: state, booru: services.booru);
     GridColumnsButton.openSettings = (context, mode) => showAppSheet<void>(
@@ -601,6 +632,8 @@ class _RootState extends State<_Root> {
 
   @override
   void dispose() {
+    ChatStore.live.removeListener(_chatAppeared);
+    _chat?.removeListener(_chatChanged);
     _stage.removeListener(_stageChanged);
     _lifecycle.dispose();
     _booruPages.dispose();
@@ -757,7 +790,19 @@ class _RootState extends State<_Root> {
           child: BooruFolderStyleGate(
             store: services.booru,
             state: state,
-            child: HomeRoot(stage: _stage, freeze: widget.homeFreeze, library: _libraryPlace, study: (context) => _studyPlace()),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: HomeRoot(stage: _stage, freeze: widget.homeFreeze, library: _libraryPlace, study: (context) => _studyPlace()),
+                ),
+                // A character whose task plays in Image Mode sits over the app until she is put away.
+                Positioned(
+                  right: 8,
+                  bottom: MediaQuery.paddingOf(context).bottom + 88,
+                  child: const ChatPet(place: ChatPetPlace.library),
+                ),
+              ],
+            ),
           ),
         ),
       ),

@@ -10,6 +10,8 @@ import '../../core/booru/booru_client.dart';
 import '../../core/booru/booru_models.dart';
 import '../../core/booru/booru_support.dart';
 import '../../core/challenge/challenge_engine.dart';
+import '../../core/chat/chat_capabilities.dart' show ChatTags;
+import '../../core/chat/chat_store.dart';
 import '../../core/content/gallery_content.dart' show PageJump;
 import '../../core/support/l10n.dart';
 import '../../core/support/swift_json.dart' show uuidString;
@@ -51,6 +53,7 @@ class BooruFeedView extends StatefulWidget {
     this.challenge,
     this.header,
     this.bar,
+    this.followsChat = false,
   });
 
   final BooruContext booru;
@@ -74,6 +77,9 @@ class BooruFeedView extends StatefulWidget {
 
   /// Replaces the root header, for a feed shown inside another screen.
   final Widget? bar;
+
+  /// Explore's own list: a character's task searches her tags here and opens the first picture (`ChatStore.handoff`).
+  final bool followsChat;
 
   /// Pushes a feed for a tag or pool inside the current tab.
   static Future<void> push(BuildContext context, {required BooruContext booru, required BooruServer server, String query = '', BooruPool? pool}) =>
@@ -118,8 +124,17 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   String? _browserServerID;
   late bool _browsing = _showsBrowser;
 
-  /// `useEmbeddedBrowser && challenge == nil`: the website replaces the grid.
-  bool get _showsBrowser => _booru.useEmbeddedBrowser && widget.challenge == null;
+  /// `useEmbeddedBrowser && challenge == nil`: the website replaces the grid. A character's task needs the grid's pictures.
+  bool get _showsBrowser => _booru.useEmbeddedBrowser && widget.challenge == null && ChatStore.live.value?.run?.resident != true;
+
+  /// The chatbots' store this list follows, once it is made.
+  ChatStore? _chat;
+
+  /// The handoff already searched, so the same tags are not searched twice.
+  int _appliedHandoff = 0;
+
+  /// A character's task waits for its search to show a picture, then opens the first one; the shorter searches left.
+  ({String key, List<String> rest})? _handoffOpening;
 
   BooruContext get _booru => widget.booru;
   List<BooruServer> get _servers => widget.servers;
@@ -157,7 +172,66 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     _booru.state.addListener(_browserChanged);
     GridColumnsButton.changes.addListener(_changed);
     _updateBlacklists();
+    if (widget.followsChat) {
+      ChatStore.live.addListener(_chatAppeared);
+      _chatAppeared();
+    }
     if (widget.isActive) _loadIfNeeded();
+  }
+
+  void _chatAppeared() {
+    final store = ChatStore.live.value;
+    if (store == _chat) return;
+    _chat?.removeListener(_applyHandoff);
+    _chat = store?..addListener(_applyHandoff);
+    _applyHandoff();
+  }
+
+  /// A character's task: search the tags she chose and open the first picture found. A search that finds nothing tries one
+  /// tag fewer from the end, as the chat's own references do (§4).
+  void _applyHandoff() {
+    final chat = _chat, handoff = _chat?.handoff;
+    if (chat == null || handoff == null || handoff.token == _appliedHandoff || chat.run?.resident != true || !mounted) return;
+    _appliedHandoff = handoff.token;
+    _browserChanged();
+    final tags = handoff.query.split(' ').where((tag) => tag.isNotEmpty).toList();
+    final queries = [
+      for (final attempt in ChatTags.attempts(tags))
+        if (attempt.isNotEmpty) attempt.join(' '),
+    ];
+    _searchHandoff(queries.isEmpty ? [handoff.query] : queries);
+  }
+
+  void _searchHandoff(List<String> queries) {
+    if (queries.isEmpty) {
+      _handoffOpening = null;
+      return;
+    }
+    _search.text = queries.first;
+    _submit(queries.first);
+    _handoffOpening = (key: _requestKey, rest: queries.sublist(1));
+  }
+
+  /// The waited-for search showed its pictures or ended.
+  void _openHandoffResult() {
+    final opening = _handoffOpening;
+    if (opening == null || _loader.contentID != opening.key) return;
+    final first = _loader.visiblePosts.firstOrNull;
+    if (first != null) {
+      _handoffOpening = null;
+      // A viewer closed for this search is still leaving; the new one opens once it has gone.
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        final chat = _chat;
+        if (!mounted || chat == null || (chat.run?.resident != true && chat.playThread == null)) return;
+        _open(first);
+      });
+    } else if (!_loader.loading) {
+      if (_loader.errors.isEmpty) {
+        _searchHandoff(opening.rest);
+      } else {
+        _handoffOpening = null;
+      }
+    }
   }
 
   @override
@@ -173,6 +247,8 @@ class _BooruFeedViewState extends State<BooruFeedView> {
 
   @override
   void dispose() {
+    ChatStore.live.removeListener(_chatAppeared);
+    _chat?.removeListener(_applyHandoff);
     _booru.store.removeListener(_storeChanged);
     booruClientValidated.removeListener(_validated);
     _booru.embeddedBrowserChanges.removeListener(_browserChanged);
@@ -189,7 +265,9 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    if (_handoffOpening != null) _openHandoffResult();
   }
 
   /// A server that passed its client check is asked again.
@@ -263,7 +341,8 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   }
 
   Future<void> _loadIfNeeded() async {
-    if (_showsBrowser) return;
+    // A search typed (or handed over by a character) while the list is not on screen loads once it is.
+    if (_showsBrowser || !widget.isActive) return;
     // A server that needed the browser last time starts its hidden page before the first
     // request, once image mode is on screen.
     if (!_booru.fixture) _servers.forEach(BooruWebTransport.warm);
@@ -1049,7 +1128,7 @@ class BooruExploreRoot extends StatelessWidget {
           ),
         );
       }
-      return BooruFeedView(booru: booru, servers: servers, isActive: isActive && booru.state.mode == AppMode.booru, showsServerMenu: true);
+      return BooruFeedView(booru: booru, servers: servers, isActive: isActive && booru.state.mode == AppMode.booru, showsServerMenu: true, followsChat: true);
     },
   );
 }

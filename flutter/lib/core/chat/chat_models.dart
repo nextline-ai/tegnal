@@ -255,6 +255,12 @@ class ChatBot {
   ChatStart? start(String? id) => starts.where((start) => start.id == id).firstOrNull ?? starts.firstOrNull;
   ChatBotImage? image(String name) => images.where((image) => image.name == name).firstOrNull;
 
+  /// The picture for the first pose whose moment is happening, in the character's own order. Null when she listed none.
+  Uri? poseImage(Set<String> moments) {
+    final name = poses.where((pose) => moments.contains(pose.when)).firstOrNull?.image;
+    return name == null ? null : image(name)?.link;
+  }
+
   static final _id = RegExp(r'^[a-z0-9-]{3,48}$');
   static bool validID(String id) => _id.hasMatch(id);
 
@@ -562,6 +568,23 @@ abstract final class ChatUserName {
   }
 }
 
+/// Image Mode should search this for a character's task. The token changes every time, so the same tags are searched again.
+
+class ChatHandoff {
+  const ChatHandoff({required this.token, required this.threadID, required this.query});
+  final int token;
+  final String threadID;
+  final String query;
+}
+
+/// Opens a conversation over the app. A new id presents it again.
+
+class ChatPresentation {
+  const ChatPresentation({required this.id, required this.threadID});
+  final int id;
+  final String threadID;
+}
+
 /// The capabilities this app has code for (§4, §11). A bot that needs any other asks for an update.
 enum ChatCapability {
   exercise,
@@ -573,13 +596,20 @@ enum ChatCapability {
   censor,
 
   /// §13.2: the simpler censor tool, by preset.
-  censorPreset;
+  censorPreset,
+
+  /// Locks the censor so the person cannot change it. A character still can.
+  censorLock;
 
   /// The tool's name on the wire.
-  String get wire => this == censorPreset ? 'censor_preset' : name;
+  String get wire => switch (this) {
+    censorPreset => 'censor_preset',
+    censorLock => 'censor_lock',
+    _ => name,
+  };
 
-  /// Either censor tool.
-  bool get changesCensor => this == censor || this == censorPreset;
+  /// Any censor tool: the picture's part tags, and a task that plays in the image viewer.
+  bool get changesCensor => this == censor || this == censorPreset || this == censorLock;
 
   static ChatCapability? named(String wire) => values.where((value) => value.wire == wire).firstOrNull;
 
@@ -594,9 +624,13 @@ abstract final class ChatSupports {
 
   /// §13: this app can change Image Mode's censor (Android since the censor's port).
   static const censor = 'censor';
+
+  /// An exercise's own answers after Done or Skip are shown ([ChatExercise.replies]).
+  static const replies = 'replies';
   static List<String> current({required bool safeMode, required int videoSites}) => [
     if (videoUsable(safeMode: safeMode, videoSites: videoSites)) videos,
     censor,
+    replies,
   ];
   static bool videoUsable({required bool safeMode, required int videoSites}) => !safeMode && videoSites > 0;
 }
@@ -687,6 +721,21 @@ class ChatBotList {
 // MARK: - Conversation (kept on the device only)
 
 /// A finished exercise: done or skipped, and the time spent or the drawings counted.
+/// An exercise that ended and waits for the person's answer: Done or Skip was pressed and nothing has been sent since.
+class ChatFinishReplies {
+  const ChatFinishReplies({required this.tool, required this.completed, required this.replies});
+  final String tool;
+  final bool completed;
+  final List<String> replies;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChatFinishReplies && other.tool == tool && other.completed == completed && const ListEquality<String>().equals(other.replies, replies);
+
+  @override
+  int get hashCode => Object.hash(tool, completed, Object.hashAll(replies));
+}
+
 class ChatExerciseOutcome {
   const ChatExerciseOutcome({required this.completed, this.seconds, this.count, required this.goal});
   final bool completed;

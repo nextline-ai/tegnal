@@ -77,6 +77,9 @@ class ChatToolView extends StatelessWidget {
       case 'censor_preset':
         if (ChatCensorPreset.parse(tool.input) == null) return const SizedBox.shrink();
         return ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint);
+      case 'censor_lock':
+        if (ChatCensorLock.parse(tool.input) == null) return const SizedBox.shrink();
+        return ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint);
       case 'choices':
         final choices = ChatChoices.parse(tool.input);
         if (choices == null) return const SizedBox.shrink();
@@ -226,7 +229,12 @@ class ChatExerciseMarker extends StatelessWidget {
               else
                 Padding(
                   padding: const EdgeInsets.only(right: 4),
-                  child: Icon(CupertinoIcons.chevron_up, size: 13, color: TegnalColors.tertiaryLabel.resolveFrom(context), fontWeight: FontWeight.w700),
+                  child: Icon(
+                    running?.resident == true ? CupertinoIcons.photo : CupertinoIcons.chevron_up,
+                    size: 13,
+                    color: TegnalColors.tertiaryLabel.resolveFrom(context),
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
             ],
           ),
@@ -1515,7 +1523,9 @@ class ChatCensorCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       L10n.text(
-                        record?.undone == true
+                        tool.name == ChatCapability.censorLock.wire
+                            ? (ChatCensorLock.parse(tool.input)?.lock == 'off' ? 'chat.censor.unlocked' : 'chat.censor.locked')
+                            : record?.undone == true
                             ? 'chat.censor.undone'
                             : record == null
                             ? 'chat.censor.title'
@@ -1597,7 +1607,7 @@ class ChatCensorCard extends StatelessWidget {
               ],
               Row(
                 children: [
-                  if (record != null && !record.undone && record.before != null) ...[
+                  if (record != null && !record.undone && record.before != null && !state.locked) ...[
                     _CardButton(
                       key: const Key('chat.censor.undo'),
                       title: L10n.text('chat.censor.undo'),

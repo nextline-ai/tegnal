@@ -27,6 +27,8 @@ class ChatExercise {
     required this.goalValue,
     this.media,
     this.query,
+    this.doneReplies,
+    this.skipReplies,
   });
   final String title;
   final String instruction;
@@ -41,6 +43,26 @@ class ChatExercise {
 
   /// The video search for reference videos; null or empty: none.
   final String? query;
+
+  /// What the person can answer after Done, and after Skip: the card's own (`supports` `replies`). Null or too few: the
+  /// app's.
+  final List<String>? doneReplies, skipReplies;
+
+  /// The longest reply the server lets a card carry.
+  static const maximumReply = 40;
+
+  /// The answers offered after Done (`completed`) or Skip: the card's own three or four, else the app's three.
+  List<String> replies({required bool completed}) {
+    final own = [
+      for (final reply in (completed ? doneReplies : skipReplies) ?? const <String>[])
+        if (reply.trim().isNotEmpty && reply.trim().characters.length <= maximumReply) reply.trim(),
+    ];
+    final unique = <String>[];
+    for (final reply in own) {
+      if (!unique.contains(reply)) unique.add(reply);
+    }
+    return unique.length >= 3 ? unique.take(4).toList() : ChatExerciseText.replies(completed: completed);
+  }
 
   String get videoQuery => query?.trim() ?? '';
 
@@ -78,7 +100,18 @@ class ChatExercise {
         return null;
     }
     if ((queryText?.trim().characters.length ?? 0) > ChatVideos.maximumQuery) return null;
-    return ChatExercise(title: title, instruction: instruction, tags: tags, goalKind: kind, goalValue: whole, media: mediaText, query: queryText);
+    // Answers that do not read are left out: the card keeps working with the app's own.
+    return ChatExercise(
+      title: title,
+      instruction: instruction,
+      tags: tags,
+      goalKind: kind,
+      goalValue: whole,
+      media: mediaText,
+      query: queryText,
+      doneReplies: _strings(map?['done_replies']),
+      skipReplies: _strings(map?['skip_replies']),
+    );
   }
 
   ChallengeGoalMode get kind => goalKind == 'count' ? ChallengeGoalMode.count : ChallengeGoalMode.time;
@@ -238,6 +271,11 @@ abstract final class ChatExerciseText {
     }
     return L10n.text('chat.exercise.doneShort');
   }
+
+  /// The app's own answers after Done or Skip, for a card that brought none.
+  static List<String> replies({required bool completed}) => [
+    for (var index = 1; index <= 3; index++) L10n.text('chat.finish.${completed ? 'done' : 'skip'}.$index'),
+  ];
 
   /// What the app tells the coach when the user talked on before the exercise ended. The words go to the server as the
   /// user's message, so the joiners that keep Korean words whole on screen are left out.
@@ -519,8 +557,14 @@ class ChatCensorPreset {
   }
 
   /// One line saying how the censor is set now, sent with every request to a bot with a censor tool and returned by this tool.
-  static String state(CensorSettings settings, {required bool missingModels}) {
+  /// The hold is named just after the preset, so it stays if the line is cut at 300 characters.
+  static String state(CensorSettings settings, {required bool missingModels, bool locked = false, bool broken = false}) {
     var text = 'Image censor ${settings.enabled ? 'on' : 'off'}, preset ${settings.selection}${settings.isEdited(settings.selection) ? ' (changed)' : ''}';
+    if (locked) {
+      text += ', locked';
+    } else if (broken) {
+      text += ', the person unlocked it';
+    }
     final search = CensorPreset.named(settings.selection)?.tags ?? const <String>[];
     if (search.isNotEmpty) text += ', part tags ${search.join(', ')}';
     final used = [
@@ -568,12 +612,36 @@ class ChatCensorRecord {
   Map<String, Object?> toJson() => {'before': ?before?.toJson(), 'needsModels': needsModels, 'undone': undone};
 }
 
-/// Applies either censor tool to this device's settings (`CensorState`).
+/// `censor_lock`: the character holds the censor, or gives it back. `same` leaves the hold as it is. The person cannot
+/// change a held censor; the character's other censor tools still can.
+class ChatCensorLock {
+  const ChatCensorLock(this.lock);
+  final String lock;
+  static const values = ['on', 'off', 'same'];
+
+  static ChatCensorLock? parse(Object? input) {
+    final lock = input is Map ? input['lock'] : null;
+    return lock is String && values.contains(lock) ? ChatCensorLock(lock) : null;
+  }
+}
+
+/// Applies a censor tool to this device's settings (`CensorState`).
 abstract final class ChatCensorTool {
   /// The tool's result for the model and the record for its card; null when the input does not read or there is no censor.
   static ({String result, ChatCensorRecord record})? apply(String tool, Object? input, {CensorState? state, CensorModelStore? models}) {
     final censorState = state ?? CensorState.shared, store = models ?? CensorModelStore.shared;
     if (censorState == null) return null;
+    if (tool == ChatCapability.censorLock.wire) {
+      final change = ChatCensorLock.parse(input);
+      if (change == null) return null;
+      switch (change.lock) {
+        case 'on':
+          censorState.hold();
+        case 'off':
+          censorState.release();
+      }
+      return (result: _line(censorState), record: ChatCensorRecord(before: null, needsModels: false));
+    }
     final before = censorState.settings;
     final canEnable = store != null && store.installed.isNotEmpty;
     final CensorSettings after;
@@ -589,24 +657,37 @@ abstract final class ChatCensorTool {
       after = change.applied(before, canEnable: canEnable);
       asksOn = change.censor == 'on';
     }
-    censorState.settings = after;
+    censorState.replace(after);
     final needsModels = asksOn && !canEnable;
     return (
-      result: preset ? ChatCensorPreset.state(after, missingModels: needsModels) : ChatCensor.describe(after, missingModels: needsModels),
+      result: preset ? _line(censorState, missingModels: needsModels) : ChatCensor.describe(after, missingModels: needsModels),
       record: ChatCensorRecord(before: before, needsModels: needsModels),
     );
+  }
+
+  /// A character's task starts: she takes the censor, and turns it on when a model is here. A window she chose while the
+  /// censor was off (or one only kept as the selection) covers nothing until then.
+  static void hold({CensorState? state, required bool canEnable}) {
+    final censorState = state ?? CensorState.shared;
+    if (censorState == null) return;
+    if (canEnable && !censorState.settings.enabled) censorState.replace(censorState.settings.copyWith(enabled: true));
+    censorState.hold();
   }
 
   /// The line sent with requests (§13.3).
   static String? state({CensorState? state}) {
     final censorState = state ?? CensorState.shared;
-    return censorState == null ? null : ChatCensorPreset.state(censorState.settings, missingModels: false);
+    return censorState == null ? null : _line(censorState);
   }
 
-  /// The card's Undo: the settings before, and a result that tells the model so.
+  /// The card's Undo: the settings before, and a result that tells the model so. A held censor stays as it is.
   static String undo(ChatCensorRecord record, {CensorState? state}) {
     final censorState = state ?? CensorState.shared!;
-    if (record.before case final before?) censorState.settings = before;
-    return 'The person undid this change. ${ChatCensorPreset.state(censorState.settings, missingModels: false)}';
+    if (censorState.locked) return 'The censor is locked, so this was not undone. ${_line(censorState)}';
+    if (record.before case final before?) censorState.replace(before);
+    return 'The person undid this change. ${_line(censorState)}';
   }
+
+  static String _line(CensorState state, {bool missingModels = false}) =>
+      ChatCensorPreset.state(state.settings, missingModels: missingModels, locked: state.locked, broken: state.broken);
 }
