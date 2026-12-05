@@ -114,7 +114,7 @@ void main() {
       ContentPreferences.defaults = defaults;
     });
     ContentPreferences.defaults = MemoryPreferences({FeedTitleTranslation.comicsKey: true, 'reader.translationLanguage': 'ko'});
-    FeedTitleTranslation.translator = FeedTitleTranslator(platform: (texts, target) async => [for (final text in texts) '여름의 추억']);
+    FeedTitleTranslation.translator = FeedTitleTranslator(platform: (texts, target) async => [for (final _ in texts) '여름의 추억']);
     await tester.pumpWidget(
       const CupertinoApp(home: CupertinoPageScaffold(child: GalleryDetailHeading(title: '夏の思い出', metadata: 'Japanese'))),
     );

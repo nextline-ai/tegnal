@@ -350,6 +350,9 @@ struct SettingsCategoryPage: View {
     let category: SettingsCategory
     let booru: Bool
     var video = false
+    @Environment(AppEnvironment.self) private var env
+    /// Help's Replay Onboarding. Its cover hangs on the List: attached to the Section inside it, it did not present.
+    @State private var showOnboarding = false
     var body: some View {
         switch category {
         case .playback: VideoSettingsView()
@@ -366,6 +369,7 @@ struct SettingsCategoryPage: View {
                 .listStyle(.insetGrouped)
                 .navigationTitle(category.title).navigationBarTitleDisplayMode(.inline)
                 .accessibilityIdentifier("settings.page." + category.rawValue)
+                .appFullScreenCover(isPresented: $showOnboarding) { OnboardingView().environment(env) }
         }
     }
 
@@ -379,7 +383,7 @@ struct SettingsCategoryPage: View {
             BooruSafeModeSettings()
             CensorSettingsLink()
             StudyModeSettings()
-        case .help: SettingsHelpPage(booru: booru, video: video)
+        case .help: SettingsSupportSection(showOnboarding: $showOnboarding, booru: booru, video: video)
         case .viewer, .privacy, .network, .taste, .addons, .importData, .playback, .usage: EmptyView()
         }
     }
@@ -477,13 +481,3 @@ private struct BooruLibrarySettings: View {
     }
 }
 
-private struct SettingsHelpPage: View {
-    let booru: Bool
-    let video: Bool
-    @Environment(AppEnvironment.self) private var env
-    @State private var showOnboarding = false
-    var body: some View {
-        SettingsSupportSection(showOnboarding: $showOnboarding, booru: booru, video: video)
-            .appFullScreenCover(isPresented: $showOnboarding) { OnboardingView().environment(env) }
-    }
-}

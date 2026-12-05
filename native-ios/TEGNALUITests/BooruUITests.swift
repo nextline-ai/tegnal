@@ -1703,6 +1703,8 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(element(app, "onboarding.tutorial").waitForExistence(timeout: 5))
         element(app, "onboarding.continue").tap()
         XCTAssertTrue(app.tabBars.buttons["Saved"].waitForExistence(timeout: 5))
+        // Replay Onboarding is on the Help page since Settings has pages (7d91e67); the mode switch is on the top level.
+        app.openSettingsTop()
 
         for (mode, button) in [("booru", "booru.createFolder"), ("manga", "manga.createFolder")] {
             selectMode(app, mode)
@@ -2128,6 +2130,8 @@ final class BooruUITests: XCTestCase {
             }
             XCTAssertTrue(app.staticTexts["sample.booru.org"].waitForExistence(timeout: 5))
             app.buttons["Done"].tap()
+            // Replay Onboarding is on the Help page since Settings has pages (7d91e67); the mode switch is on the top level.
+            app.openSettingsTop()
             XCTAssertTrue(element(app, "app.mode").waitForExistence(timeout: 5))
             assertMode(app, mode)
         }
@@ -2546,7 +2550,8 @@ final class BooruUITests: XCTestCase {
         app.buttons["한국어"].tap()
         XCTAssertTrue(app.tabBars.buttons["저장"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.tabBars.buttons.element(boundBy: 2).label, "태그")
-        app.tabBars.buttons["더보기"].tap()
+        // Image Mode's last tab is Settings (설정), not More, since 6d50549.
+        app.tabBars.buttons["설정"].tap()
         app.settingsRow("settings.translationLanguage").tap()
         XCTAssertTrue(reveal(app, "translation.language.en").isSelected)
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -2555,6 +2560,8 @@ final class BooruUITests: XCTestCase {
         capture(app, "Korean replay onboarding")
         // A settings replay remains dismissible without changing the user's library.
         app.buttons["완료"].tap()
+        // Replay Onboarding is on the Help page since Settings has pages (7d91e67); the mode switch is on the top level.
+        app.openSettingsTop()
         selectMode(app, "manga")
         app.tabBars.buttons["설정"].tap()
         app.settingsRow("settings.translationLanguage").tap()

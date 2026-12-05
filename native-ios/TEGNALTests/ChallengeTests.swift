@@ -284,8 +284,10 @@ final class ChallengeTests: XCTestCase {
     func testMediaFilteringRespectsTagsAndBlocks() {
         let post = BooruFixtureSource.post(101, server: BooruServer.presets[0])
         XCTAssertTrue(ChallengeMediaFilter.matches(post, tags: ["scenery"], blacklist: ""))
-        for block in ["scenery", "id:101", "artist:sample_artist"] {
-            XCTAssertFalse(ChallengeMediaFilter.matches(post, tags: [], blacklist: block))
+        // The fixture gives each image an artist of its own (ca765d7), so block the one this image has.
+        XCTAssertEqual(post.artists, ["sample_artist_3"])
+        for block in ["scenery", "id:101", "artist:sample_artist_3"] {
+            XCTAssertFalse(ChallengeMediaFilter.matches(post, tags: [], blacklist: block), block)
         }
         XCTAssertFalse(ChallengeMediaFilter.matches(post, tags: ["missing"], blacklist: ""))
     }

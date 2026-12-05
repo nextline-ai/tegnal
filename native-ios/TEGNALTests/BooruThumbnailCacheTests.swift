@@ -290,23 +290,39 @@ final class ThumbnailLoadingTests: XCTestCase {
     func testGateRunsAFewAtOnceNewestFirstAndDropsCancelledWaiters() async throws {
         let gate = LoadGate(limit: 2)
         let log = OrderLog()
-        let blockers = (0..<2).map { index in Task { try await gate.run { try await Task.sleep(for: .milliseconds(150)); await log.add("b\(index)") } } }
-        try await Task.sleep(for: .milliseconds(20))
+        // The test lets each blocker finish when it chooses, and waits for each step to land, rather than racing
+        // sleeps: when both blockers ended together, "old" and "new" ran at once and either could log first.
+        let holds = [Latch(), Latch()]
+        func waiting(_ count: Int) async throws {
+            for _ in 0..<400 where await gate.waitingCount != count { try await Task.sleep(for: .milliseconds(5)) }
+            let now = await gate.waitingCount
+            XCTAssertEqual(now, count)
+        }
+        let started = OrderLog()
+        let blockers = (0..<2).map { index in
+            Task { try await gate.run { await started.add("b\(index)"); await holds[index].wait(); await log.add("b\(index)") } }
+        }
+        for _ in 0..<400 where await started.items.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
         let old = Task { try await gate.run { await log.add("old") } }
-        try await Task.sleep(for: .milliseconds(10))
+        try await waiting(1)
         let gone = Task { try await gate.run { await log.add("gone") } }
-        try await Task.sleep(for: .milliseconds(10))
+        try await waiting(2)
         let new = Task { try await gate.run { await log.add("new") } }
-        try await Task.sleep(for: .milliseconds(10))
-        let waiting = await gate.waitingCount
-        XCTAssertEqual(waiting, 3, "Two run; the rest wait")
+        try await waiting(3)
+        // Two run; the rest wait.
         gone.cancel()
-        for blocker in blockers { try await blocker.value }
-        try await old.value; try await new.value
-        do { try await gone.value; XCTFail("A cancelled waiter never runs") } catch {}
+        try await waiting(2)
+        // One slot frees while the other blocker still holds its own, so the two waiting run one after the other.
+        await holds[0].open()
+        try await blockers[0].value
+        try await new.value; try await old.value
         let order = await log.items
-        XCTAssertFalse(order.contains("gone"))
-        XCTAssertLessThan(order.firstIndex(of: "new")!, order.firstIndex(of: "old")!, "The newest waiting runs first")
+        XCTAssertEqual(order, ["b0", "new", "old"], "The newest waiting runs first")
+        await holds[1].open()
+        try await blockers[1].value
+        do { try await gone.value; XCTFail("A cancelled waiter never runs") } catch {}
+        let final = await log.items
+        XCTAssertFalse(final.contains("gone"))
     }
 
     @MainActor func testADownloadNoCellWaitsForIsCancelled() async throws {
@@ -350,6 +366,20 @@ final class ThumbnailLoadingTests: XCTestCase {
 private actor OrderLog {
     var items: [String] = []
     func add(_ item: String) { items.append(item) }
+}
+
+/// Holds whoever waits on it until it is opened.
+private actor Latch {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }; waiters = []
+    }
 }
 
 private actor SlowLoader {
