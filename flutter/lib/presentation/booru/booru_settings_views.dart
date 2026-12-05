@@ -16,6 +16,7 @@ import '../../core/booru/booru_models.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/content_errors.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../content/explore_view.dart' show ContentUnavailable;
 import '../content/gallery_detail_view.dart' show GlassIconButton;
 import '../content/reader_view.dart';
@@ -71,6 +72,7 @@ class BooruSettingsDependencies {
     this.invitation,
     this.openTasteSettings,
     this.openImportData,
+    this.openUsage,
   });
 
   final BooruContext booru;
@@ -80,6 +82,9 @@ class BooruSettingsDependencies {
 
   /// Opens the Import Data screen onboarding shows: a page of Settings' top level.
   final void Function(BuildContext context)? openImportData;
+
+  /// Opens Usage, the record of using TEGNAL: a page of Settings' top level.
+  final void Function(BuildContext context)? openUsage;
   final ContentEnvironment content;
   final String version;
   final void Function(BuildContext context)? openLibraryManagement;
@@ -212,6 +217,8 @@ class _BooruMoreViewState extends State<BooruMoreView> {
         _deps.openTasteSettings?.call(context);
       case SettingsCategory.importData:
         _deps.openImportData?.call(context);
+      case SettingsCategory.usage:
+        _deps.openUsage?.call(context);
       case SettingsCategory.addons:
         _push((_) => AddonsView(booru: _booru.store, mode: AddonMode.images));
       case SettingsCategory.privacy:
@@ -414,18 +421,24 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               selected: preferences.string('app.language') ?? 'system',
               onSelected: _setLanguage,
             ),
-            if (AppPlatform.hasImageTranslation)
+            // Video mode translates only its list titles, so its translation language stays here; image mode's is in
+            // the Translation section below.
+            if (_video && AppPlatform.hasImageTranslation)
               SettingsLinkRow(
                 title: L10n.text('Translation Language'),
                 icon: CupertinoIcons.text_bubble,
                 onTap: () => _push(
-                  (_) => _video
-                      ? TranslationLanguagePage(preferences: FeedTitleTranslation.store(video: true), languageKey: FeedTitleTranslation.videoLanguageKey)
-                      : TranslationLanguagePage(preferences: _booru.booruDefaults),
+                  (_) => TranslationLanguagePage(preferences: FeedTitleTranslation.store(video: true), languageKey: FeedTitleTranslation.videoLanguageKey),
                 ),
               ),
           ],
         ),
+        if (!_video && AppPlatform.hasImageTranslation) ...[
+          settingsSectionGap,
+          CloudTranslationSwitchSection(booru: true, rowColor: row, onChanged: () => setState(() {})),
+          settingsSectionGap,
+          ReaderTranslationSettingsSection(preferences: viewer, booru: true, rowColor: row),
+        ],
         // Video titles can show translated; image mode's posts have none.
         if (_video && AppPlatform.hasImageTranslation) ...[
           settingsSectionGap,
@@ -518,7 +531,8 @@ class _BooruMoreViewState extends State<BooruMoreView> {
       SettingsCategory.privacy ||
       SettingsCategory.network ||
       SettingsCategory.importData ||
-      SettingsCategory.playback => const [],
+      SettingsCategory.playback ||
+      SettingsCategory.usage => const [],
     };
     return SettingsPage(
       title: category.title,
@@ -869,7 +883,21 @@ class _BooruValidationViewState extends State<BooruValidationView> {
       );
       return;
     }
-    _controller?.loadRequest(target);
+    // Web views share one proxy setting: image mode's switch decides it before the page loads.
+    unawaited(NetworkBypass.useWebFor(BypassMode.image).then((_) => mounted ? _controller?.loadRequest(target) : null));
+  }
+
+  /// Turns image mode's Strong Network Security off (or back on, as the help above it says) and
+  /// loads the page again through the route that now applies.
+  (String, VoidCallback) _networkSwitch() {
+    final on = NetworkBypass.isOnFor(BypassMode.image);
+    return (
+      L10n.text(on ? 'network.secure.off' : 'network.secure.on', [L10n.text(BypassMode.image.titleKey)]),
+      () async {
+        await NetworkBypass.set(BypassMode.image, !on);
+        if (mounted) _load(_initial);
+      },
+    );
   }
 
   Future<void> _inspect() async {
@@ -1004,6 +1032,8 @@ class _BooruValidationViewState extends State<BooruValidationView> {
                           icon: Symbols.wifiExclamationmark,
                           title: L10n.text('Unable to Load'),
                           message: error,
+                          // Under the VPN/bypass help: image mode's own Strong Network Security switch.
+                          messageAction: error.contains(ContentError.initialConnectionHelp) ? _networkSwitch() : null,
                           action: (L10n.text('Try Again'), () => _load(_initial)),
                         ),
                       ),

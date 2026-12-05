@@ -38,6 +38,8 @@ import 'page_image_store.dart';
 import 'reader_models.dart';
 import 'site_notice_banner.dart';
 import '../booru/censor_settings_view.dart';
+import '../../core/usage/usage_ledger.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// Explore: the connected site's latest works with language, category and sort
 /// filters, and the shared search field above them (`GalleryFeedView`).
@@ -98,16 +100,18 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     return !AuthorRuns.searchesOneArtist(_query.text, artists);
   }
 
+  // The main feed opens on the reader's language and Japanese, popular today (iOS does the same): the list most readers
+  // share, so AI translations made for one reach the next. With Claude AI Translation off it opens as the reader last
+  // left it. A website without the sort shows the latest.
+  late final _opening = ExploreOpening.current();
   late GalleryQuery _query = GalleryQuery(
     language: _browsesArtist
         ? ArtistBrowsing.language
         : _browsesTag
         ? TagBrowsing.language
-        : (widget.initialQuery.isEmpty ? GalleryQuery.recommended : 'all'),
+        : (widget.initialQuery.isEmpty ? _opening.language : 'all'),
     text: widget.initialQuery,
-    // The main feed opens on the reader's language and Japanese, popular today (iOS does the same): the list most
-    // readers share, so AI translations made for one reach the next. A website without that ranking shows the latest.
-    sort: widget.initialQuery.isEmpty && !_browsesArtist ? GallerySort.today : GallerySort.latest,
+    sort: widget.initialQuery.isEmpty && !_browsesArtist ? _opening.sort : GallerySort.latest,
   );
   late String _openedCategory = '';
   late final _search = TextEditingController(text: widget.initialQuery);
@@ -343,8 +347,11 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
         ArtistBrowsing.language = query.language;
       } else if (_browsesTag && query.text == widget.initialQuery) {
         TagBrowsing.language = query.language;
+      } else if (_isMainFeed) {
+        ExploreOpening.language = query.language;
       }
     }
+    if (query.sort != _query.sort && _isMainFeed) ExploreOpening.sort = query.sort;
     setState(() => _query = query);
     _reload();
   }
@@ -354,6 +361,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     // Names typed in a translation add-on's words are searched as their tags, and the field shows the tags searched.
     final typed = (value ?? _search.text).trim();
     final text = AddonRuntime.shared.effects.searchQuery(typed, AddonMode.comics);
+    if (text.isNotEmpty) UsageRecorder.shared.add(UsageKind.searches, UsageArea.comics);
     if (text != typed) {
       final selection = TextSelection.collapsed(offset: text.length);
       _search.value = TextEditingValue(text: text, selection: selection);
@@ -820,11 +828,14 @@ class ComicSiteMenu extends StatelessWidget {
 
 /// `ContentUnavailableView`: a centered symbol, title, message and optional action.
 class ContentUnavailable extends StatelessWidget {
-  const ContentUnavailable({super.key, required this.icon, required this.title, this.message, this.action});
+  const ContentUnavailable({super.key, required this.icon, required this.title, this.message, this.action, this.messageAction});
   final IconData icon;
   final String title;
   final String? message;
   final (String, VoidCallback)? action;
+
+  /// A bordered button right under the message, above [action], for what the message itself suggests.
+  final (String, VoidCallback)? messageAction;
 
   @override
   Widget build(BuildContext context) {
@@ -846,6 +857,15 @@ class ContentUnavailable extends StatelessWidget {
               message!,
               textAlign: TextAlign.center,
               style: TegnalType.style(15, color: secondary),
+            ),
+          ],
+          if (messageAction case (final label, final onPressed)) ...[
+            const SizedBox(height: 16),
+            CupertinoButton.tinted(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              borderRadius: const BorderRadius.all(Radius.circular(999)),
+              onPressed: onPressed,
+              child: Text(label, textAlign: TextAlign.center, style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.tint.resolveFrom(context))),
             ),
           ],
           if (action != null) ...[

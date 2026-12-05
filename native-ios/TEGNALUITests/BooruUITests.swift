@@ -1551,6 +1551,17 @@ final class BooruUITests: XCTestCase {
         capture(app, "Import Data page")
     }
 
+    func testUsageIsASettingsPageNearTheTop() {
+        let app = launch()
+        app.tabBars.buttons["Settings"].tap()
+        app.openSettingsPage("usage")
+        XCTAssertTrue(element(app, "usage.dashboard").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "usage.area.image").exists)
+        capture(app, "Usage page")
+        app.swipeUp(); capture(app, "Usage page, areas")
+        app.swipeUp(); app.swipeUp(); capture(app, "Usage page, library")
+    }
+
     func testDeveloperLogoUpdatesBetweenLightAndDarkAppearance() {
         let app = launch()
         selectMode(app, "manga")

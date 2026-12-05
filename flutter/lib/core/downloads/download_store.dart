@@ -14,6 +14,8 @@ import '../storage/app_storage.dart';
 import '../storage/folder_rules.dart';
 import '../support/l10n.dart';
 import '../support/swift_json.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_recorder.dart';
 
 enum WorkDownloadMode {
   manga,
@@ -905,6 +907,7 @@ class DownloadStore extends ChangeNotifier {
         throw ContentError.invalidResponse;
       }
       _update(item.id, run, (item) => item.status = WorkDownloadStatus.completed);
+      UsageRecorder.shared.add(UsageKind.downloads, item.mode == WorkDownloadMode.booru ? UsageArea.image : UsageArea.comics);
       if (gallery != null && isDownloaded(gallery.id)) comicDownloaded?.call(gallery);
       final finished = _item(item.id)?.post;
       if (item.mode == WorkDownloadMode.booru && finished != null && isPostDownloaded(finished)) postDownloaded?.call(finished);

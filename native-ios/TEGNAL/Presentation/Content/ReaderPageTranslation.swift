@@ -312,7 +312,12 @@ struct ReaderTranslationJob {
     private let cache: ReaderTranslationCache
     /// AI translation goes through the chat server's Claude translation (cloud-translation.md); the on-device model only
     /// stands in when that cannot translate the page. A test model replaces both.
-    private let cloud: CloudTranslator?
+    private let cloudService: CloudTranslator?
+    /// The service while it translates: with Claude AI Translation switched off (Settings → Language & Translation) and no
+    /// own key, there is none and the device translates, read each page so the switch counts at once.
+    private var cloud: CloudTranslator? { cloudService.flatMap { $0.isAvailable ? $0 : nil } }
+    /// Claude AI Translation is switched off in the app (not a test without a server): the device's chain stands in.
+    private var switchedOff: Bool { cloudService != nil && cloud == nil }
     /// The work's tags: the server keeps some works away from the model.
     private var tags: [String] = []
     /// Each translated page's lines and translations, so the next page keeps names and tone.
@@ -327,14 +332,20 @@ struct ReaderTranslationJob {
     /// Each page's shared translation id (by index while translating, then by image key): the reader reports a page by it.
     private var idsByIndex: [Int: String] = [:]
     private(set) var reportIDs: [String: String] = [:]
+    /// Whether a page's shared translation can be reported: it has one, and pages still go to the server.
+    func canReport(_ hash: String) -> Bool { reportIDs[hash] != nil && cloud?.usesServer == true }
     /// Pages this reader already reported, by image key.
     private(set) var reported: Set<String> = []
 
+    /// Where translated pages are counted on the Usage page.
+    private let usageArea: UsageArea
+
     init(model: (@MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?)? = nil,
-         cloud: CloudTranslator? = nil) {
+         cloud: CloudTranslator? = nil, area: UsageArea = .comics) {
+        usageArea = area
         // A test model's results stay out of the shared cache.
         cache = model == nil ? .shared : ReaderTranslationCache()
-        self.cloud = model == nil ? (cloud ?? (CloudTranslator.isTesting ? nil : .shared)) : cloud
+        self.cloudService = model == nil ? (cloud ?? (CloudTranslator.isTesting ? nil : .shared)) : cloud
         self.model = model ?? Self.deviceModel
     }
 
@@ -592,6 +603,7 @@ struct ReaderTranslationJob {
                 } else {
                     pages[job.key] = balloons
                     cache.store(balloons, for: cacheKey(job.key))
+                    UsageRecorder.shared.add(.aiPages, usageArea)
                 }
                 if manual, balloons.isEmpty, visibleKeys.contains(job.key) {
                     message = L10n.text("No text to translate was found in this area.")
@@ -654,6 +666,8 @@ struct ReaderTranslationJob {
                     && (ReaderBalloonGrouping.language(of: region.text) ?? sourceHint) != targetCode
             }
         }
+        /// The page's blocks, detected once and shared by every reading of the page.
+        var detection: ComicTextReader.Detection?
         /// A Japanese work's pages go to the comic text models, which AI translation needs for them.
         func readComic() async throws -> [ReaderTextRegion] {
             guard ComicTextModelFiles.installed() != nil else { throw ComicTextError.modelMissing }
@@ -662,8 +676,37 @@ struct ReaderTranslationJob {
             let ordered = ImprovedReaderOCR.balloons(blocks, language: "ja", sourceHint: "ja", rightToLeft: true, image: pixels, grouped: true)
             return foreign(ordered, sourceHint: "ja")
         }
+        /// Other languages, and pages of no known language (image mode), go to the comic text models too when they
+        /// are installed: the detector finds each block and its lettering, and each block is read on its own (Vision,
+        /// or Manga OCR for Japanese lettering). Nil leaves the page to Vision: no models, a long strip, a model that
+        /// failed, or a page the detector finds no lettering on (Vision may still read something there).
+        func readBlocks(languages: [String]?, sourceHint: String?) async throws -> [ReaderTextRegion]? {
+            guard let recognizer = ComicTextReader.installedRecognizer(forLanguage: sourceHint, languages: languages, target: target,
+                                                                       width: pixels.width, height: pixels.height),
+                  recognizer != .japanese else { return nil }
+            do {
+                let found: ComicTextReader.Detection
+                if let detection { found = detection } else {
+                    found = try await ComicTextReader.shared.detection(pixels)
+                    detection = found
+                }
+                guard !found.blocks.isEmpty else { return nil }
+                let blocks = try await ComicTextReader.shared.read(pixels, recognizer: recognizer, detection: found)
+                try Task.checkCancellation()
+                let source = sourceHint ?? ReaderBalloonGrouping.language(of: blocks.map(\.text).joined(separator: " "))
+                let ordered = ImprovedReaderOCR.balloons(blocks, language: source, sourceHint: sourceHint,
+                                                         rightToLeft: rightToLeft || ["ja", "zh"].contains(source ?? ""), image: pixels, grouped: true)
+                return foreign(ordered, sourceHint: sourceHint)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // A model that cannot run leaves the page to Vision, as before the models were downloaded.
+                return nil
+            }
+        }
         func read(languages: [String]?, sourceHint: String?, thorough: Bool) async throws -> [ReaderTextRegion] {
             if ComicTextReader.needed(forLanguage: sourceHint), targetCode != "ja" { return try await readComic() }
+            if let regions = try await readBlocks(languages: languages, sourceHint: sourceHint) { return regions }
             let read = try await ImprovedReaderOCR.recognize(pixels, languages: languages, loadDetail: detail, thorough: thorough)
             try Task.checkCancellation()
             let detected = ReaderBalloonGrouping.language(of: read.refined.map(\.text).joined(separator: " "))
@@ -718,6 +761,8 @@ struct ReaderTranslationJob {
         let onDevice: Bool
         if let cloud {
             (page, onDevice) = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
+        } else if switchedOff {
+            (page, onDevice) = try await devicePage(sources, target: target, glossary: glossary)
         } else {
             page = try await model(sources, target, glossary)
             onDevice = true
@@ -734,6 +779,7 @@ struct ReaderTranslationJob {
 
     #if DEBUG
     var usesCloudForTests: Bool { cloud != nil }
+    var switchedOffForTests: Bool { switchedOff }
     func translatePageForTests(_ sources: [String], target: String, index: Int) async throws -> [String]? {
         try await translatePage(sources, target: target, index: index).lines
     }
@@ -788,6 +834,14 @@ struct ReaderTranslationJob {
             tell("device", L10n.text("Apple Intelligence couldn’t translate this page, so the standard translation is used."))
             return (try await standardPage(sources, target: target), false)
         }
+    }
+
+    /// Claude AI Translation switched off: Apple Intelligence, then the standard translation, as when the server can't.
+    private func devicePage(_ sources: [String], target: String,
+                            glossary: [ReaderTranslationTerm]) async throws -> (ReaderImprovedTranslation?, onDevice: Bool) {
+        if let page = usable(try? await model(sources, target, glossary), for: sources, target: target) { return (page, true) }
+        tell("device", L10n.text("Apple Intelligence couldn’t translate this page, so the standard translation is used."))
+        return (try await standardPage(sources, target: target), false)
     }
 
     /// A toast once per work for each step that could not translate.

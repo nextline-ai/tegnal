@@ -28,16 +28,28 @@ void main() {
       );
     }
     expect(
-      {...SettingsCategory.groups.expand((group) => group), SettingsCategory.addons, SettingsCategory.playback},
+      {...SettingsCategory.groups.expand((group) => group), SettingsCategory.addons, SettingsCategory.playback, SettingsCategory.usage},
       SettingsCategory.values.toSet(),
-      reason: 'Add-ons sits with the website; Video Playback is video mode\'s',
+      reason: 'Add-ons sits with the website; Video Playback is video mode\'s; Usage is on top in every mode',
     );
     expect(SettingsCategory.groups.first.first, SettingsCategory.browsing, reason: 'what changes the most comes first');
     final group = SettingsCategory.groups.firstWhere((group) => group.contains(SettingsCategory.privacy));
     expect(group.indexOf(SettingsCategory.network), group.indexOf(SettingsCategory.privacy) + 1, reason: 'Network sits right under Privacy & Security');
     final items = SettingsCatalog.items(booru: false);
-    expect(items.firstWhere((item) => item.id == 'network.bypass').category, SettingsCategory.network);
     expect(items.firstWhere((item) => item.id == 'network.dns').category, SettingsCategory.network);
+  });
+
+  test('Strong Network Security has one switch per mode, found by its new name and its old words', () {
+    useLanguage('ko');
+    final items = SettingsCatalog.items(booru: true);
+    final switches = items.where((item) => item.id.startsWith('network.bypass.')).toList();
+    expect(switches.map((item) => item.id), ['network.bypass.image', 'network.bypass.comics', 'network.bypass.video']);
+    expect(switches.every((item) => item.category == SettingsCategory.network), isTrue);
+    expect(switches.first.title.replaceAll('\u2060', ''), '강력한 네트워크 보안 · 이미지 모드', reason: 'Korean keeps words together with word joiners');
+    expect(SettingsCatalog.search('강력한 네트워크 보안', items).where((item) => item.id.startsWith('network.bypass.')).length, 3);
+    expect(SettingsCatalog.search('bypass', items).any((item) => item.id == 'network.bypass.image'), isTrue, reason: 'the old name still finds it');
+    expect(SettingsCatalog.search('strong network security video', items).first.id, 'network.bypass.video', reason: 'English titles match in every language');
+    useLanguage('en');
   });
 
   test('Censor is in every mode\'s settings, since one Censor covers every mode', () {
@@ -58,6 +70,28 @@ void main() {
     expect(SettingsCatalog.search('picture in picture', images), isEmpty);
     expect(SettingsCategory.shown(video: true), isNot(contains(SettingsCategory.viewer)));
     expect(SettingsCategory.shown(video: false), isNot(contains(SettingsCategory.playback)));
+  });
+
+  test('the viewers\' translation settings and the Claude switch are on Language & Translation', () {
+    useLanguage('en');
+    final comics = SettingsCatalog.items(booru: false), images = SettingsCatalog.items(booru: true);
+    for (final id in ['translation.cloud', 'translation.ai', 'translation.comicText']) {
+      expect(comics.firstWhere((item) => item.id == id).category, SettingsCategory.language, reason: id);
+      expect(images.firstWhere((item) => item.id == id).category, SettingsCategory.language, reason: id);
+    }
+    expect(comics.where((item) => item.category == SettingsCategory.viewer && item.id.contains('ranslation')), isEmpty);
+    expect(SettingsCatalog.search('claude', comics).map((item) => item.id), contains('translation.cloud'));
+    expect(SettingsCatalog.items(booru: true, video: true).any((item) => item.id == 'translation.cloud'), isFalse);
+  });
+
+  test('Usage is a page at the top of every mode\'s Settings, and search finds it', () {
+    useLanguage('en');
+    for (final (booru, video) in [(false, false), (true, false), (true, true)]) {
+      expect(SettingsCategory.shown(video: video), contains(SettingsCategory.usage), reason: 'video: $video');
+      final items = SettingsCatalog.items(booru: booru, video: video);
+      expect(SettingsCatalog.search('screen time', items).first.id, 'usage', reason: 'booru: $booru, video: $video');
+      expect(SettingsCatalog.search('streak', items).map((item) => item.id), contains('usage'));
+    }
   });
 
   test('search matches titles, pages and keywords in the app language', () {
@@ -119,6 +153,11 @@ void main() {
       tester.getTopLeft(find.byKey(const Key('settings.category.addons'))).dy,
       closeTo(tester.getBottomLeft(find.byKey(const Key('top'))).dy, 1),
       reason: 'Add-ons sits right under the website',
+    );
+    expect(
+      tester.getTopLeft(find.byKey(const Key('settings.category.usage'))).dy,
+      closeTo(tester.getBottomLeft(find.byKey(const Key('settings.category.addons'))).dy, 1),
+      reason: 'Usage sits right under Add-ons, at the top',
     );
     await tester.tap(find.byKey(const Key('settings.category.viewer')));
     expect(opened, [SettingsCategory.viewer]);

@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		60C5A88E7F9210005BB401BD /* TEGNALTests/UsageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F7E0984C984361F7495064 /* TEGNALTests/UsageTests.swift */; };
+		F8853EC3D19D9508BED1F36E /* TEGNAL/Presentation/Usage/UsageDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BFA3F37640BDEC27522A401 /* TEGNAL/Presentation/Usage/UsageDashboard.swift */; };
+		524B593B45FF076333ACAB97 /* TEGNAL/Core/Usage/UsageRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E8D1292BEE41E095037F9B9 /* TEGNAL/Core/Usage/UsageRecorder.swift */; };
+		86EC66848670AC97FC46AD73 /* TEGNAL/Core/Usage/UsageLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F96A7A5C00035B9A004EA27 /* TEGNAL/Core/Usage/UsageLedger.swift */; };
 		5121A1C0DE00000000000001 /* TEGNAL/App/Siri/SiriSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000002 /* TEGNAL/App/Siri/SiriSupport.swift */; };
 		5121A1C0DE00000000000003 /* TEGNAL/App/Siri/SiriEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000004 /* TEGNAL/App/Siri/SiriEntities.swift */; };
 		5121A1C0DE00000000000005 /* TEGNAL/App/Siri/SiriIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5121A1C0DE00000000000006 /* TEGNAL/App/Siri/SiriIntents.swift */; };
@@ -410,6 +414,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		21F7E0984C984361F7495064 /* TEGNALTests/UsageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNALTests/UsageTests.swift; sourceTree = SOURCE_ROOT; };
+		6BFA3F37640BDEC27522A401 /* TEGNAL/Presentation/Usage/UsageDashboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Usage/UsageDashboard.swift; sourceTree = SOURCE_ROOT; };
+		5E8D1292BEE41E095037F9B9 /* TEGNAL/Core/Usage/UsageRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Usage/UsageRecorder.swift; sourceTree = SOURCE_ROOT; };
+		1F96A7A5C00035B9A004EA27 /* TEGNAL/Core/Usage/UsageLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Core/Usage/UsageLedger.swift; sourceTree = SOURCE_ROOT; };
 		5121A1C0DE00000000000002 /* TEGNAL/App/Siri/SiriSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriSupport.swift; sourceTree = SOURCE_ROOT; };
 		5121A1C0DE00000000000004 /* TEGNAL/App/Siri/SiriEntities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriEntities.swift; sourceTree = SOURCE_ROOT; };
 		5121A1C0DE00000000000006 /* TEGNAL/App/Siri/SiriIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/App/Siri/SiriIntents.swift; sourceTree = SOURCE_ROOT; };
@@ -1055,6 +1063,10 @@
 				7E3B36AFEF810619E0E6206B /* TEGNAL/Core/Video/VideoThumbnailCache.swift */,
 				DF44DBD35E77C5D0F41F5CAE /* TEGNAL/Core/Video/VideoStore.swift */,
 				B1C2D3E4F5A60718293A4B5D /* TEGNAL/Core/Video/VideoRecap.swift */,
+				21F7E0984C984361F7495064 /* TEGNALTests/UsageTests.swift */,
+				6BFA3F37640BDEC27522A401 /* TEGNAL/Presentation/Usage/UsageDashboard.swift */,
+				5E8D1292BEE41E095037F9B9 /* TEGNAL/Core/Usage/UsageRecorder.swift */,
+				1F96A7A5C00035B9A004EA27 /* TEGNAL/Core/Usage/UsageLedger.swift */,
 				A3D4E5F60718293A4B5C6D7E /* TEGNAL/Core/Video/VideoAccount.swift */,
 				E1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoDownloads.swift */,
 				05984D9EC0482F3DF13DF8D1 /* TEGNAL/Core/Video/TubeParser.swift */,
@@ -1615,6 +1627,9 @@
 				F1CE9D9A86841077886C1C87 /* TEGNAL/Core/Video/VideoThumbnailCache.swift in Sources */,
 				0FC1D25B89391F792E341067 /* TEGNAL/Core/Video/VideoStore.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* TEGNAL/Core/Video/VideoRecap.swift in Sources */,
+				F8853EC3D19D9508BED1F36E /* TEGNAL/Presentation/Usage/UsageDashboard.swift in Sources */,
+				524B593B45FF076333ACAB97 /* TEGNAL/Core/Usage/UsageRecorder.swift in Sources */,
+				86EC66848670AC97FC46AD73 /* TEGNAL/Core/Usage/UsageLedger.swift in Sources */,
 				F2C3D4E5F60718293A4B5C6D /* TEGNAL/Core/Video/VideoAccount.swift in Sources */,
 				D0A1B2C3D4E5F60718293A4B /* TEGNAL/Core/Video/VideoDownloads.swift in Sources */,
 				AD3EC34FCAF73012A768E341 /* TEGNAL/Core/Video/TubeParser.swift in Sources */,
@@ -1916,6 +1931,7 @@
 				BA64A4EEBAEB6973149849AB /* GridLayoutTests.swift in Sources */,
 				F01DA77A0000000000000003 /* ViewNestingTests.swift in Sources */,
 				3AA8FEFB13E89750D266EE4F /* SettingsCatalogTests.swift in Sources */,
+				60C5A88E7F9210005BB401BD /* TEGNALTests/UsageTests.swift in Sources */,
 				09739507CAC0DB089B36F2C4 /* TEGNALTests/TasteTests.swift in Sources */,
 				A43254566954AE0472A2ECB5 /* TEGNALTests/FolderRuleTests.swift in Sources */,
 				76B0AA58439BBD62BB95DEA2 /* TEGNALTests/CombinedCatalogTests.swift in Sources */,

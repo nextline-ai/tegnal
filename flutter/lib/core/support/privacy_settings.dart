@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../content/manga_urls.dart';
 import 'l10n.dart';
+import 'network_bypass.dart' show NetworkBypass;
 
 /// `PrivacySettings`: app-wide privacy choices, kept on this device only (never synced or
 /// backed up). The keys match the native app's where the choice is the same.
@@ -75,8 +76,8 @@ enum EncryptedDNS {
   quad9,
   off;
 
-  static const _bypassKey = 'network.bypass';
-  static bool get _bypassOn => ContentPreferences.defaults.boolean(_bypassKey) ?? true;
+  /// Any mode's Strong Network Security switch.
+  static bool get _bypassOn => NetworkBypass.isOn;
 
   /// What the person can pick: while the bypass is on, names are always looked up encrypted on its route.
   static List<EncryptedDNS> get choices => [for (final choice in values) if (choice != off || !_bypassOn) choice];

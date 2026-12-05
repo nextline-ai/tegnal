@@ -18,6 +18,72 @@ final class BooruThumbnailCacheTests: XCTestCase {
         XCTAssertEqual(BooruThumbnailCache.thumbnailPixelSize(width: 800, height: 400), 800, "A small file is never enlarged")
         XCTAssertEqual(BooruThumbnailCache.thumbnailPixelSize(width: 1000, height: 6000), 2048, "A long strip stops at the longest size")
     }
+    /// A first screen of thumbnails starts together, up to the gate: at six at once, thirty
+    /// thumbnails took five round trips before the last one showed.
+    @MainActor func testAScreenOfThumbnailsDownloadsTogetherUpToTheGate() async throws {
+        let root = directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let loader = ThumbnailLoader(data: preview(), delay: .milliseconds(150))
+        let cache = BooruThumbnailCache(directory: root, loadData: { url, _ in try await loader.load(url) })
+        let server = BooruServer.presets[0]
+        let urls = (0..<30).map { URL(string: "https://example.test/screen-\($0).png")! }
+        await withTaskGroup(of: Void.self) { group in
+            for url in urls { group.addTask { _ = try? await cache.image(url: url, server: server) } }
+        }
+        XCTAssertTrue(urls.allSatisfy { cache.cachedImage(url: $0, server: server) != nil })
+        let peak = await loader.peakActive
+        XCTAssertEqual(peak, BooruThumbnailCache.concurrentDownloads, "A screen's thumbnails start together, up to the gate")
+        XCTAssertEqual(BooruThumbnailCache.concurrentDownloads, Int(SiteCooldown.perSecond), "The gate holds about one second of the pace")
+    }
+
+    /// Every thumbnail asked the cookie store before it could start, and the store took 0.5–0.7 s to
+    /// answer while pictures downloaded. Requests share one read until the profile's cookies change.
+    @MainActor func testRequestsShareOneCookieReadUntilTheCookiesChange() async throws {
+        let server = BooruServer(id: "cookie-cache-\(UUID().uuidString)", name: "Images", baseURL: URL(string: "https://images.example")!, engine: .moebooru)
+        let before = BooruBrowserSession.cookieStoreReads
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<40 { group.addTask { _ = await BooruBrowserSession.requestCookies(for: server) } }
+        }
+        XCTAssertEqual(BooruBrowserSession.cookieStoreReads - before, 1, "Forty requests read the store once")
+        // An answer that sets a cookie is sent with the very next request.
+        let response = try XCTUnwrap(HTTPURLResponse(url: URL(string: "https://images.example/post.json")!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                                     headerFields: ["Set-Cookie": "session=answered; Path=/; Secure"]))
+        await BooruBrowserSession.receive(response, server: server)
+        let afterAnswer = await BooruBrowserSession.requestCookies(for: server)
+        XCTAssertEqual(afterAnswer.first { $0.name == "session" }?.value, "answered")
+        // A cookie a web page sets (a passed browser check) reaches requests too.
+        let pass = try XCTUnwrap(HTTPCookie(properties: [.name: "cf_clearance", .value: "passed", .domain: "images.example", .path: "/", .secure: "TRUE"]))
+        await BooruBrowserSession.dataStore(for: server).httpCookieStore.setCookie(pass)
+        var seen = false
+        for _ in 0..<100 where !seen {
+            seen = await BooruBrowserSession.requestCookies(for: server).contains { $0.name == "cf_clearance" && $0.value == "passed" }
+            if !seen { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertTrue(seen, "The profile's own change reaches the next requests")
+        let prepared = await BooruBrowserSession.prepare(URLRequest(url: URL(string: "https://images.example/data/a.jpg")!), server: server)
+        XCTAssertTrue(prepared.value(forHTTPHeaderField: "Cookie")?.contains("cf_clearance=passed") == true)
+        await BooruBrowserSession.reset(server)
+        let cleared = await BooruBrowserSession.requestCookies(for: server)
+        XCTAssertTrue(cleared.isEmpty, "Reset forgets the kept cookies with the profile's own")
+    }
+
+    /// Reading WebKit's agent started a web process, 1.2–1.9 s before the first request of every
+    /// launch. The agent is kept for the system and device it was read on.
+    @MainActor func testTheBrowserAgentIsKeptForThisSystemAndReadAgainAfterAnUpdate() async throws {
+        let suite = "agent-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); BooruBrowserSession.forgetNativeUserAgent() }
+        defaults.set(["identity": BooruBrowserSession.agentIdentity, "agent": "Kept Agent"], forKey: BooruBrowserSession.agentKey)
+        BooruBrowserSession.forgetNativeUserAgent()
+        let kept = await BooruBrowserSession.nativeUserAgent(defaults: defaults)
+        XCTAssertEqual(kept, "Kept Agent", "This system's agent is used without starting a web process")
+        defaults.set(["identity": "an older system", "agent": "Old Agent"], forKey: BooruBrowserSession.agentKey)
+        BooruBrowserSession.forgetNativeUserAgent()
+        let read = await BooruBrowserSession.nativeUserAgent(defaults: defaults)
+        XCTAssertNotEqual(read, "Old Agent", "After an update the agent is read again")
+        XCTAssertTrue(read.contains("AppleWebKit"))
+        XCTAssertEqual((defaults.dictionary(forKey: BooruBrowserSession.agentKey) as? [String: String])?["identity"], BooruBrowserSession.agentIdentity)
+    }
+
     func testDiskCacheBoundsRecencyAndClearAcrossRelaunch() throws {
         let root = directory(); defer { try? FileManager.default.removeItem(at: root) }
         var disk = BooruThumbnailDiskCache(directory: root, capacity: 8)

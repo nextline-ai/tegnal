@@ -276,24 +276,59 @@ object ImageTranslator {
         val layout = if (improved) ImprovedPageLayout.load(file, bounds.outWidth, bounds.outHeight) else null
         if (layout?.isUniform() == true) throw TranslationFailure("noText", "No text was found in this image.")
         val light = isLight()
-        // A Japanese work's pages go to the comic text models when they are downloaded (Dart sends them only for
-        // Japanese works); other languages keep ML Kit.
+        // The comic text models, when downloaded: a Japanese work's pages are read with Manga OCR; other languages and
+        // pages of no known language (image mode) block by block, ML Kit reading each block (ComicTextReader.Recognizer).
         val comicUsable = comicText != null && targetLanguage != TranslateLanguage.JAPANESE
         // Where the comic text models set each translation, from their text mask (ComicTextTypesetting).
         val typeset = java.util.IdentityHashMap<PageText.Piece, ComicTextTypesetting.Layout>()
-        fun readComic(): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>>? {
-            // A model that cannot run leaves the page to ML Kit, as before the models were downloaded.
-            val read = runCatching { readComicPage(file, bounds.outWidth, bounds.outHeight, comicText!!) }.getOrNull() ?: return null
+        // The page decoded and detected once, for every reading of it.
+        var decoded: DecodedPage? = null
+        var detection: ComicTextReader.Detection? = null
+        fun keep(read: List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>>): List<PageText.Piece> {
             typeset.clear()
             for ((piece, layout) in read) if (layout != null) typeset[piece] = layout
-            val pieces = read.map { it.first }
+            return read.map { it.first }
+        }
+        fun readComic(): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>>? {
+            // A model that cannot run leaves the page to ML Kit, as before the models were downloaded.
+            val read = runCatching {
+                val page = decoded ?: decodeComicPage(file, bounds.outWidth, bounds.outHeight).also { decoded = it }
+                val models = ComicTextReader.models(comicText!!.first, comicText.second)
+                val found = detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, models).also { detection = it }
+                ComicTextReader.readTypeset(page.pixels, page.width, page.height, models, page.scale, detection = found)
+            }.getOrNull() ?: return null
+            val pieces = keep(read)
             // The blocks are whole balloons already: they are only ordered, never joined.
             val ordered = layout?.orderBalloons(pieces, rtl = true, join = false) ?: ComicTextDecoding.ordered(pieces)
+            return ordered to emptyMap()
+        }
+        /**
+         * Other languages, and pages of no known language, with the models: null leaves the page to ML Kit (no models,
+         * a long strip, a model that failed, or no lettering found, where ML Kit may still read something).
+         */
+        fun readBlocks(hint: String?): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>>? {
+            val models = comicText ?: return null
+            val recognizer = ComicTextReader.recognizer(hint, targetLanguage, bounds.outWidth, bounds.outHeight) ?: return null
+            if (recognizer == ComicTextReader.Recognizer.Japanese) return null
+            val read = runCatching {
+                val page = decoded ?: decodeComicPage(file, bounds.outWidth, bounds.outHeight).also { decoded = it }
+                val loaded = ComicTextReader.models(models.first, models.second)
+                val found = detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, loaded).also { detection = it }
+                if (found.blocks.isEmpty()) null
+                else ComicTextReader.readTypeset(page.pixels, page.width, page.height, loaded, page.scale, recognizer, found) { area, language ->
+                    readArea(page, area, language)
+                }
+            }.getOrNull() ?: return null
+            val pieces = keep(read)
+            val source = hint ?: pieces.groupingBy { it.language }.eachCount().maxByOrNull { it.value }?.key
+            val rightToLeft = rtl || source == TranslateLanguage.JAPANESE || source == TranslateLanguage.CHINESE
+            val ordered = layout?.orderBalloons(pieces, rightToLeft, join = false) ?: ComicTextDecoding.ordered(pieces, rightToLeft)
             return ordered to emptyMap()
         }
         // `thorough` adds closer readings of balloons and doubtful areas to the page-wide one.
         fun read(hint: String?, thorough: Boolean): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>> {
             if (comicUsable && hint == TranslateLanguage.JAPANESE) readComic()?.let { return it }
+            readBlocks(hint)?.let { return it }
             val lines = readPage(file, bounds.outWidth, bounds.outHeight, hint)
             val likelyJapanese = hint == "ja" || hint == null && lines.any { it.text.any(::isKana) }
             val focused = if (thorough && layout != null && likelyJapanese)
@@ -369,13 +404,15 @@ object ImageTranslator {
         )
     }
 
+    /** A page decoded for the comic text models: ARGB [pixels] at [width] × [height], [scale] page pixels per decoded one. */
+    private class DecodedPage(val pixels: IntArray, val width: Int, val height: Int, val scale: Double)
+
     /**
-     * The page read by the comic text models, in its own pixels. The page is decoded at most 4096
-     * pixels on a side and 8 million pixels in all: the detector sees it at 640 × 640, and a balloon
-     * keeps enough pixels for the recognizer's 224 × 224.
+     * The page for the comic text models. It is decoded at most 4096 pixels on a side and 8 million
+     * pixels in all: the detector sees it at 1024 × 1024, and a balloon keeps enough pixels for the
+     * recognizer's 224 × 224 and for ML Kit.
      */
-    private fun readComicPage(file: File, width: Int, height: Int, comicText: Pair<File, Int>): List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>> {
-        val models = ComicTextReader.models(comicText.first, comicText.second)
+    private fun decodeComicPage(file: File, width: Int, height: Int): DecodedPage {
         var sample = 1
         while (maxOf(width, height) / sample > 4096 || width.toLong() * height / (sample.toLong() * sample) > 8_000_000) sample *= 2
         val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
@@ -389,7 +426,29 @@ object ImageTranslator {
         } finally {
             bitmap.recycle()
         }
-        return ComicTextReader.readTypeset(pixels, decodedWidth, decodedHeight, models, scale = width.toDouble() / decodedWidth)
+        return DecodedPage(pixels, decodedWidth, decodedHeight, width.toDouble() / decodedWidth)
+    }
+
+    /**
+     * ML Kit's reading of [area] of a decoded page, in the work's [language] or (null) by script, as
+     * lines in the decoded page's pixels. Small blocks are read enlarged so their short side has at
+     * least 96 pixels.
+     */
+    private fun readArea(page: DecodedPage, area: PageText.Box, language: String?): List<PageText.Piece> {
+        if (area.width < 4 || area.height < 4) return emptyList()
+        val crop = Bitmap.createBitmap(page.pixels, area.top * page.width + area.left, page.width, area.width, area.height, Bitmap.Config.ARGB_8888)
+        val grow = maxOf(1.0, 96.0 / minOf(area.width, area.height))
+        val bitmap = if (grow > 1) {
+            Bitmap.createScaledBitmap(crop, Math.round(area.width * grow).toInt(), Math.round(area.height * grow).toInt(), true)
+        } else {
+            crop
+        }
+        try {
+            return recognize(InputImage.fromBitmap(bitmap, 0), language).map { it.placed(area.left, area.top, area.width.toDouble() / bitmap.width) }
+        } finally {
+            if (bitmap !== crop) bitmap.recycle()
+            crop.recycle()
+        }
     }
 
     /**
@@ -421,7 +480,8 @@ object ImageTranslator {
             "lines" to block.lines,
             "placement" to area(layout.label),
             "erase" to area(layout.erase),
-            "leaveEffectOriginal" to (keepEffects && PageText.shortLettering(block)),
+            // One to three letters stay as drawn; a known effect too when it is on the art, not in a balloon.
+            "leaveEffectOriginal" to (keepEffects && (PageText.shortLettering(block) || !layout.enclosed && PageText.familiarEffect(block))),
             "background" to ((0xff shl 24) or layout.paper),
             "ink" to layout.ink?.let { (0xff shl 24) or it },
             "patch" to patch,

@@ -8,6 +8,7 @@ import 'keyed_catalog_source.dart';
 import 'manga_urls.dart';
 import 'paged_catalog_source.dart';
 import 'site_account.dart';
+import '../support/network_bypass.dart' show BypassMode;
 import '../support/perf_trace.dart';
 import '../support/privacy_settings.dart';
 import '../support/web_client.dart';
@@ -74,13 +75,14 @@ typedef BrowserPost = Future<ContentResult> Function(Uri url, Uri origin, List<i
 
 /// Bounded downloads. Redirects to hosts outside the connected site are refused before they are followed.
 class ContentTransport {
-  ContentTransport({HttpFetcher? fetcher, this.browserFetch, this.browserPost}) : fetcher = fetcher ?? defaultFetcher();
+  ContentTransport({HttpFetcher? fetcher, this.browserFetch, this.browserPost}) : fetcher = fetcher ?? defaultFetcher(BypassMode.comics);
 
   static ContentTransport shared = ContentTransport();
 
-  /// The connection both libraries use unless a test supplies its own. The app installs one that
-  /// reaches name-filtered sites with Encrypted Client Hello.
-  static HttpFetcher Function() defaultFetcher = IoHttpFetcher.new;
+  /// The connection every mode uses unless a test supplies its own. The app installs one that
+  /// reaches name-filtered sites through the split route of the mode's own Strong Network Security
+  /// switch, then Encrypted Client Hello; without a mode (recognising a website), any mode's switch counts.
+  static HttpFetcher Function([BypassMode? mode]) defaultFetcher = ([_]) => IoHttpFetcher();
 
   final HttpFetcher fetcher;
   final BrowserFetch? browserFetch;

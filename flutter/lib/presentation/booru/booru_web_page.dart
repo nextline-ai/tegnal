@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../core/booru/booru_browser.dart';
 import '../../core/booru/booru_models.dart';
 import '../../core/content/content_errors.dart';
+import '../../core/support/network_bypass.dart' show BypassMode;
 import '../../core/support/perf_trace.dart';
 import '../browser/hidden_web_page.dart';
 
@@ -15,7 +16,7 @@ class WebViewBooruPage implements BooruBrowserPage {
     // Requests need only a document of the server's origin. Its plain-text robots file loads
     // without the site's scripts, images and ads; a server without one serves its home page.
     final start = _start = Uri.parse(server.baseURL).resolve('/robots.txt');
-    _page = HiddenWebPage(start, scriptFailure: () => const BooruError(BooruErrorKind.invalidResponse));
+    _page = HiddenWebPage(start, scriptFailure: () => const BooruError(BooruErrorKind.invalidResponse), mode: BypassMode.image);
     _page.ready().then((_) => PerfTrace.log('booru page load', watch.elapsed, detail: start.path), onError: (_) {});
   }
 

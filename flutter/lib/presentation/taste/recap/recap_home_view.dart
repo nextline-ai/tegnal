@@ -13,6 +13,7 @@ import '../../design/system_colors.dart';
 import '../../design/tegnal_theme.dart';
 import '../../navigation/app_header.dart';
 import '../../navigation/app_state.dart';
+import '../../usage/usage_dashboard.dart';
 import '../taste_context.dart';
 import '../taste_reports_view.dart';
 import 'recap_artwork.dart';
@@ -656,6 +657,25 @@ class _RecapHomeViewState extends State<RecapHomeView> {
             ),
           ),
         ],
+        // The all-time record beside the month's magazine.
+        const SizedBox(height: 10),
+        GestureDetector(
+          key: const Key('recap.usage'),
+          onTap: () => Navigator.of(context).push(
+            CupertinoPageRoute<void>(builder: (_) => UsageDashboard(sources: UsageSources.of(_taste))),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(CupertinoIcons.hourglass, size: 14, color: accent),
+              const SizedBox(width: 6),
+              Text(
+                L10n.text('usage.title'),
+                style: TegnalType.style(13, weight: FontWeight.w500, color: accent),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

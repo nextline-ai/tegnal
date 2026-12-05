@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart' show BypassMode;
 import '../design/grouped_form.dart';
 import '../design/symbols.dart';
 import '../design/system_colors.dart';
@@ -27,7 +28,10 @@ enum SettingsCategory {
   help('Help & About', SystemColors.gray),
 
   /// Video mode's own page, a row at the top of its Settings.
-  playback('Video Playback', SystemColors.orange);
+  playback('Video Playback', SystemColors.orange),
+
+  /// The record of using TEGNAL, a row at the top of every mode's Settings, as Screen Time is in the system's.
+  usage('usage.title', SystemColors.indigo);
 
   const SettingsCategory(this.titleKey, this.tint);
   final String titleKey;
@@ -50,6 +54,7 @@ enum SettingsCategory {
     SettingsCategory.network => Icon(CupertinoIcons.globe, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.help => Icon(CupertinoIcons.question, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.playback => Icon(CupertinoIcons.play_rectangle_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.usage => Icon(CupertinoIcons.hourglass, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
   };
 
   /// Top-level groups, in order: what changes every visit first, help last.
@@ -72,8 +77,8 @@ enum SettingsCategory {
 
   static List<List<SettingsCategory>> groupsFor({required bool video}) => video ? videoGroups : groups;
 
-  /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) on top.
-  static List<SettingsCategory> shown({required bool video}) => [...groupsFor(video: video).expand((group) => group), video ? playback : addons];
+  /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) and Usage on top.
+  static List<SettingsCategory> shown({required bool video}) => [...groupsFor(video: video).expand((group) => group), video ? playback : addons, usage];
 }
 
 /// A row that leads with a tile, as the top level of Settings lists its pages.
@@ -135,15 +140,21 @@ class SettingsTileRow extends StatelessWidget implements FormSeparatorInset {
 
 /// `SettingsItem`: one setting or page search finds, as in iOS's `SettingsCatalog`.
 class SettingsItem {
-  const SettingsItem(this.id, this.titleKey, this.category, {this.keywords = ''});
+  const SettingsItem(this.id, this.titleKey, this.category, {this.detailKey, this.keywords = ''});
   final String id;
   final String titleKey;
   final SettingsCategory category;
 
+  /// What tells apart settings that share a title, such as each mode's Strong Network Security.
+  final String? detailKey;
+
   /// Extra English words search matches, such as "dark" for the theme.
   final String keywords;
 
-  String get title => L10n.text(titleKey);
+  String get title => [L10n.text(titleKey), if (detailKey != null) L10n.text(detailKey!)].join(' · ');
+
+  /// The English title, which search also matches in every language.
+  String get englishTitle => [titleKey, ?detailKey].join(' · ');
 }
 
 /// `SettingsCatalog`: every setting search knows about, for one mode, and the search itself.
@@ -182,9 +193,6 @@ abstract final class SettingsCatalog {
         SettingsItem('reader.original', 'Load Original Images', v, keywords: 'quality data'),
         SettingsItem('reader.reducedData', 'Reduce Image Data Further', v, keywords: 'data cellular'),
       ],
-      if (AppPlatform.hasImageTranslation && !booru) const SettingsItem('reader.aiTranslation', 'Translation Method', v, keywords: 'translate ai'),
-      if (AppPlatform.hasImageTranslation)
-        const SettingsItem('reader.translationEffects', 'Leave Sound Effects Untranslated', v, keywords: 'translate effect onomatopoeia'),
       const SettingsItem('reader.bottomMenu', 'Show Quick Menu at Bottom', v),
       const SettingsItem('reader.pageNumber', 'Show Page Number', v),
       if (!booru) const SettingsItem('reader.versionBanner', 'Preferred Language Version Banner', v),
@@ -214,7 +222,16 @@ abstract final class SettingsCatalog {
         SettingsItem('language.artistWorks', 'Artist Works Language', l),
         SettingsItem('language.tagWorks', 'Tag Works Language', l),
       ],
+      // The viewers' translation, on this page since it left the viewer's settings.
+      const SettingsItem('translation.cloud', 'Claude AI Translation', l, keywords: 'translate ai claude anthropic server privacy cloud'),
+      if (AppPlatform.hasImageTranslation && !booru) const SettingsItem('translation.method', 'Translation Method', l, keywords: 'translate ai'),
       if (AppPlatform.hasImageTranslation) const SettingsItem('language.translation', 'Translation Language', l, keywords: 'translate'),
+      const SettingsItem('translation.ai', 'AI Translation', l, keywords: 'translate pages api key deepl chatgpt gemini'),
+      const SettingsItem('translation.comicText', 'Comic Text Recognition', l, keywords: 'translate ocr japanese model'),
+      if (AppPlatform.hasImageTranslation) ...const [
+        SettingsItem('translation.effects', 'Leave Sound Effects Untranslated', l, keywords: 'translate effect onomatopoeia'),
+        SettingsItem('translation.background', 'Text Background', l, keywords: 'translate color background'),
+      ],
       if (!booru && AppPlatform.hasImageTranslation)
         const SettingsItem('language.feedTitles', 'Translate Titles in Lists', l, keywords: 'translate title feed list'),
       // Library & Storage
@@ -282,13 +299,20 @@ abstract final class SettingsCatalog {
       // Privacy & Security
       const SettingsItem('privacy.incognito', 'Incognito Mode', p, keywords: 'private history'),
       const SettingsItem('privacy.capture', 'Hide During Screen Recording', p, keywords: 'screenshot mirror'),
-      const SettingsItem('network.bypass', 'Bypass Network Filtering', n, keywords: 'network block sni vpn https unicorn'),
+      for (final mode in BypassMode.values)
+        SettingsItem('network.bypass.${mode.name}', 'Strong Network Security', n, detailKey: mode.titleKey, keywords: 'network block bypass filtering sni vpn https unicorn ${mode.name}'),
       const SettingsItem('network.dns', 'Encrypted DNS', n, keywords: 'network dns'),
       // Help & About
       const SettingsItem('help.onboarding', 'Replay Onboarding', h, keywords: 'tutorial'),
       const SettingsItem('help.privacyPolicy', 'Privacy Policy', h),
       const SettingsItem('help.licenses', 'Open Source Licenses', h),
       const SettingsItem('help.reset', 'Reset Settings to Defaults', h, keywords: 'reset default'),
+      const SettingsItem(
+        'usage',
+        'usage.title',
+        SettingsCategory.usage,
+        keywords: 'usage screen time statistics stats history activity streak days record dashboard',
+      ),
     ];
   }
 
@@ -298,14 +322,14 @@ abstract final class SettingsCatalog {
     final words = fold(query).split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList();
     if (words.isEmpty) return const [];
     final matches = items.where((item) {
-      final text = fold([item.title, item.titleKey, item.category.title, item.category.titleKey, item.keywords].join(' '));
+      final text = fold([item.title, item.englishTitle, item.category.title, item.category.titleKey, item.keywords].join(' '));
       // Korean and Japanese are often typed without the spaces a title has.
       final compact = text.replaceAll(' ', '');
       return words.every((word) => text.contains(word) || compact.contains(word));
     }).toList();
     final phrase = words.join(' ');
     int rank(SettingsItem item) {
-      final titles = [fold(item.title), fold(item.titleKey)];
+      final titles = [fold(item.title), fold(item.englishTitle)];
       if (titles.any((title) => title.startsWith(phrase))) return 0;
       return titles.any((title) => title.contains(phrase)) ? 1 : 2;
     }
@@ -428,7 +452,10 @@ class _SettingsHomeState extends State<SettingsHome> {
             ],
           )
         else ...[
-          FormSection(rowColor: row, children: [...widget.top, if (!widget.video) _pageRow(SettingsCategory.addons)]),
+          FormSection(
+            rowColor: row,
+            children: [...widget.top, if (!widget.video) _pageRow(SettingsCategory.addons), _pageRow(SettingsCategory.usage)],
+          ),
           for (final group in SettingsCategory.groupsFor(video: widget.video)) ...[
             const SizedBox(height: 28),
             FormSection(

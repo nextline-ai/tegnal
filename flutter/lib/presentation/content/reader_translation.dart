@@ -13,6 +13,8 @@ import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import 'image_translation.dart';
 import 'page_image_store.dart';
+import '../../core/usage/usage_ledger.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// One image to translate: where it sits in the reading order, the key its balloons are kept
 /// under, and how its bytes are read (`ReaderTranslationJob`).
@@ -45,14 +47,24 @@ class ReaderTranslationCache {
 /// `ReaderTranslationSession`: translation mode. Once on, every page shows its translation over
 /// the original as it comes into view and the next spread is prepared ahead.
 class ReaderTranslationSession extends ChangeNotifier {
-  ReaderTranslationSession(this.preferences, {ReaderTranslationCache? cache, CloudTranslator? cloud})
+  ReaderTranslationSession(this.preferences, {ReaderTranslationCache? cache, CloudTranslator? cloud, this.usageArea = UsageArea.comics})
     : _cache = cache ?? ReaderTranslationCache.shared,
-      _cloud = cloud ?? (AITranslationModel.cloud ? CloudTranslator.shared : null);
+      _cloudService = cloud ?? (AITranslationModel.server ? CloudTranslator.shared : null);
   final ReaderTranslationCache _cache;
+
+  /// Where translated pages are counted on the Usage page.
+  final UsageArea usageArea;
 
   /// AI translation goes through the chat server's Claude translation (cloud-translation.md); the on-device model only
   /// stands in when that cannot translate a page.
-  final CloudTranslator? _cloud;
+  final CloudTranslator? _cloudService;
+
+  /// The service while it translates: with Claude AI Translation switched off (Settings → Language & Translation) and no
+  /// own key there is none, and the device translates; read each page so the switch counts at once.
+  CloudTranslator? get _cloud => _cloudService != null && _cloudService.isAvailable ? _cloudService : null;
+
+  @visibleForTesting
+  bool get usesCloudForTesting => _cloud != null;
 
   /// The server said something that holds for the rest of this work (pages used up, the month's limit, a work it keeps
   /// away from the model): the on-device path translates the following pages. After pages used up or the month's
@@ -75,7 +87,8 @@ class ReaderTranslationSession extends ChangeNotifier {
   final _idsByIndex = <int, String>{};
   final _reportIds = <String, String>{};
   final _reported = <String>{};
-  String? reportId(String hash) => _reportIds[hash];
+  /// A page's shared translation id, while pages still go to the server (only they can be reported).
+  String? reportId(String hash) => _cloud?.usesServer == true ? _reportIds[hash] : null;
   bool isReported(String hash) => _reported.contains(hash);
 
   /// Whether a page already has a translation on it: it is not translated again, only reported.
@@ -353,8 +366,9 @@ class ReaderTranslationSession extends ChangeNotifier {
         }
       }
       _inFlight = job;
-      if (group.length > 1 && _cloud != null) {
-        final batch = ReaderCloudBatch([for (final member in group) member.index], _cloud);
+      final cloud = _cloud;
+      if (group.length > 1 && cloud != null) {
+        final batch = ReaderCloudBatch([for (final member in group) member.index], cloud);
         _batch = batch;
         await Future.wait([for (final member in group) _process(member, generation, batch)]);
         if (identical(_batch, batch)) _batch = null;
@@ -405,7 +419,10 @@ class ReaderTranslationSession extends ChangeNotifier {
         _completed.add(job.key);
         if (_idsByIndex[job.index] case final id?) _reportIds[job.key] = id;
         _storeRegions(job.key, regions, area);
-        if (area == null) _cache.store(regions, _cacheKey(job.key));
+        if (area == null) {
+          _cache.store(regions, _cacheKey(job.key));
+          UsageRecorder.shared.add(usesAI ? UsageKind.aiPages : UsageKind.standardPages, usageArea);
+        }
         if (manual && regions.isEmpty) message ??= L10n.text('No text to translate was found in this area.');
       }
     } on TranslationError catch (error) {

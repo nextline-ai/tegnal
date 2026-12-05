@@ -34,7 +34,6 @@ import 'settings_page.dart';
 import 'settings_rows.dart';
 import 'website_setup.dart';
 import '../content/feed_title_translation.dart';
-import '../content/image_translation.dart';
 import '../../core/content/recent_works.dart';
 import 'recent_works_page.dart';
 import '../../core/support/app_platform.dart';
@@ -63,6 +62,7 @@ class SettingsDependencies {
     this.safeMode,
     this.openAddons,
     this.openImportData,
+    this.openUsage,
     this.recentWorks,
     this.openWork,
   });
@@ -84,6 +84,9 @@ class SettingsDependencies {
 
   /// Opens the Import Data screen onboarding shows: a page of Settings' top level.
   final void Function(BuildContext context)? openImportData;
+
+  /// Opens Usage, the record of using TEGNAL: a page of Settings' top level.
+  final void Function(BuildContext context)? openUsage;
 
   final AppState state;
   final ContentEnvironment content;
@@ -176,6 +179,8 @@ class _SettingsViewState extends State<SettingsView> {
         _deps.openAddons?.call(context);
       case SettingsCategory.importData:
         _deps.openImportData?.call(context);
+      case SettingsCategory.usage:
+        _deps.openUsage?.call(context);
       case SettingsCategory.privacy:
         navigator.push(CupertinoPageRoute<void>(builder: (_) => const PrivacySecurityView()));
       case SettingsCategory.network:
@@ -449,14 +454,13 @@ class _SettingsViewState extends State<SettingsView> {
               selected: _defaults.string(TagBrowsing.preferenceKey) ?? 'all',
               onSelected: (value) => _set(TagBrowsing.preferenceKey, value),
             ),
-            if (AppPlatform.hasImageTranslation)
-              SettingsLinkRow(
-                title: L10n.text('Translation Language'),
-                icon: CupertinoIcons.text_bubble,
-                onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TranslationLanguagePage(preferences: _defaults))),
-              ),
           ],
         ),
+        // The Claude switch and the viewer's translation options (they left the viewer's settings, which open them here).
+        settingsSectionGap,
+        CloudTranslationSwitchSection(rowColor: row, onChanged: () => setState(() {})),
+        settingsSectionGap,
+        ReaderTranslationSettingsSection(preferences: ReaderPreferences.defaults, rowColor: row),
         if (AppPlatform.hasImageTranslation) ...[
           settingsSectionGap,
           section(
@@ -561,7 +565,7 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
       ],
-      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData || SettingsCategory.playback => const [],
+      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData || SettingsCategory.playback || SettingsCategory.usage => const [],
     };
     if (category == SettingsCategory.viewer) {
       return ReaderSettingsView(preferences: ReaderPreferences.defaults, page: true);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -6,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/booru/booru_models.dart';
+import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 
 /// A video the browser's own player streams, as iOS plays every image-mode video. Used when the
 /// server refuses the app's player: the web view carries the validated browser's connection and
@@ -99,10 +101,9 @@ class _BooruWebVideoState extends State<BooruWebVideo> {
     if (platform is AndroidWebViewController) platform.setMediaPlaybackRequiresUserGesture(false);
     final random = math.Random.secure();
     final nonce = base64Url.encode(List<int>.generate(16, (_) => random.nextInt(256)));
-    controller.loadHtmlString(
-      BooruWebVideo.document(url: widget.url, active: widget.active, muted: widget.muted, loop: widget.post.isUgoira, nonce: nonce),
-      baseUrl: widget.server.baseURL,
-    );
+    final document = BooruWebVideo.document(url: widget.url, active: widget.active, muted: widget.muted, loop: widget.post.isUgoira, nonce: nonce);
+    // Web views share one proxy setting: image mode's switch decides it before the video loads.
+    unawaited(NetworkBypass.useWebFor(BypassMode.image).then((_) => mounted ? controller.loadHtmlString(document, baseUrl: widget.server.baseURL) : null));
   }
 
   @override

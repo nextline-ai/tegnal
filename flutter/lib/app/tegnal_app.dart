@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/addons/addon_models.dart';
+import '../core/usage/usage_ledger.dart';
+import '../core/usage/usage_recorder.dart';
 import 'app_notice.dart';
 import '../core/addons/addon_store.dart';
 import '../core/booru/booru_account.dart';
@@ -42,6 +44,7 @@ import '../presentation/settings/drive_suggestion.dart';
 import '../presentation/taste/taste_context.dart';
 import '../presentation/taste/taste_dashboard.dart';
 import '../presentation/taste/taste_settings_view.dart';
+import '../presentation/usage/usage_dashboard.dart';
 import '../presentation/taste/recap/recap_banner.dart';
 import '../presentation/taste/recap/recap_home_view.dart';
 import '../presentation/booru/booru_root.dart';
@@ -541,6 +544,8 @@ class _RootState extends State<_Root> {
         if (!services.isTesting && active) unawaited(MemberBadge.shared.refresh(backups: services.backups.items.map((item) => item.createdAt)));
         // Days of use, for when a rating may be asked for (`StoreReview`).
         if (!services.isTesting && active) StoreReview.shared.opened();
+        // The Usage page's time, while the app is in front.
+        if (!services.isTesting) UsageRecorder.shared.setForeground(active);
         if (!services.isTesting && active) unawaited(_openFromSheetAlert());
       },
     );
@@ -548,6 +553,13 @@ class _RootState extends State<_Root> {
     _libraryWarm = _stage.libraryWarm;
     _libraryOpened = _stage.libraryOpened;
     _stage.addListener(_stageChanged);
+    if (!services.isTesting) {
+      _stage.addListener(_usageAreaChanged);
+      StudyMode.shared.addListener(_usageAreaChanged);
+      state.addListener(_usageAreaChanged);
+      _usageAreaChanged();
+      UsageRecorder.shared.setForeground(WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused);
+    }
     if (!services.isTesting && _libraryWarm) unawaited(services.favorites.setActive(true));
     if (!services.isTesting && _libraryWarm) unawaited(services.booruAccounts.setActive(true));
     if (!services.isTesting) services.sync.restore().then((_) => services.sync.setActive(true));
@@ -564,6 +576,22 @@ class _RootState extends State<_Root> {
 
   late final AppLifecycleListener _lifecycle;
   HomeStage get _stage => HomeStage.shared;
+
+  /// The part of the app on screen, for the Usage page's time: the home scene counts toward the app's
+  /// time only; learning mode covers the library while it is shown.
+  void _usageAreaChanged() {
+    UsageRecorder.shared.setArea(
+      _stage.atHome
+          ? null
+          : StudyMode.shared.active
+          ? UsageArea.learning
+          : switch (state.mode) {
+              AppMode.manga => UsageArea.comics,
+              AppMode.booru => UsageArea.image,
+              AppMode.video => UsageArea.video,
+            },
+    );
+  }
   bool _libraryWarm = false;
   bool _libraryOpened = false;
 
@@ -639,6 +667,11 @@ class _RootState extends State<_Root> {
     ChatStore.live.removeListener(_chatAppeared);
     _chat?.removeListener(_chatChanged);
     _stage.removeListener(_stageChanged);
+    if (!services.isTesting) {
+      _stage.removeListener(_usageAreaChanged);
+      StudyMode.shared.removeListener(_usageAreaChanged);
+      state.removeListener(_usageAreaChanged);
+    }
     _lifecycle.dispose();
     _booruPages.dispose();
     _videoPages.dispose();
@@ -685,6 +718,12 @@ class _RootState extends State<_Root> {
     ),
   );
 
+  void _openUsage(BuildContext context) => Navigator.of(context).push(
+    CupertinoPageRoute<void>(
+      builder: (_) => UsageDashboard(sources: UsageSources.of(_taste)),
+    ),
+  );
+
   late final _booruPages = BooruRootPages(
     booru: _booru,
     content: services.content,
@@ -696,6 +735,7 @@ class _RootState extends State<_Root> {
       version: services.version,
       openOnboarding: _replayOnboarding,
       openImportData: (context) => showImportData(context, _imports),
+      openUsage: _openUsage,
       openTasteSettings: (context) => _openTasteSettings(context, TasteMode.booru),
       openLibraryManagement: (context) =>
           Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => LibraryManagementView(library: _management, booru: true))),
@@ -755,6 +795,7 @@ class _RootState extends State<_Root> {
     openDownloads: (context) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => DownloadsView(downloads: _downloads))),
     openOnboarding: _replayOnboarding,
     openImportData: (context) => showImportData(context, _imports),
+    openUsage: _openUsage,
     openLibraryManagement: (context) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => LibraryManagementView(library: _management))),
     maintenanceLinks: (context) => LibraryMaintenanceLinks(library: _management),
     openTasteSettings: (context) => _openTasteSettings(context, TasteMode.comics),

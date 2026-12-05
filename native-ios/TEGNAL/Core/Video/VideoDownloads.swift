@@ -250,6 +250,7 @@ final class VideoDownloads {
             }
             guard byID[item.id] != nil else { try? FileManager.default.removeItem(at: file(for: item)); try? FileManager.default.removeItem(at: package(for: item)); return }
             set(item.id) { $0.state = .done; $0.height = stream.height; $0.bytes = bytes }
+            UsageRecorder.shared.add(.downloads, .video)
             // Kept with the page's tags, so a search of Saved finds it in Downloads.
             var kept = download(for: item)?.item ?? item
             if kept.tags == nil { kept.tags = detail.tags; kept.categories = detail.categories.map(\.name) }
@@ -261,10 +262,11 @@ final class VideoDownloads {
         progress = 0
     }
 
-    /// One plain download over one connection, moved into place when whole.
+    /// One plain download over one connection, moved into place when whole. A website the network
+    /// filters by name is reached on video mode's split route, as its pages are.
     private nonisolated static let fetchFile: Fetch = { request, destination, report in
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
+        let session = RoutedSessions(configuration: .ephemeral, delegate: nil, mode: .video)
+        defer { session.invalidate() }
         let observer = ProgressObserver(report)
         let (temporary, response) = try await session.download(for: request, delegate: observer)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

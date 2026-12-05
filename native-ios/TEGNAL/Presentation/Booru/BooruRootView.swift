@@ -788,6 +788,7 @@ struct BooruFeedView: View {
         // Names typed in a translation add-on's words are searched as their tags.
         let value = AddonRuntime.shared.effects.searchQuery(text.trimmingCharacters(in: .whitespacesAndNewlines), mode: .images)
         if value != text.trimmingCharacters(in: .whitespacesAndNewlines) { searchText = value }
+        if challenge == nil, !value.isEmpty { UsageRecorder.shared.add(.searches, .image) }
         if rememberHistory && challenge == nil { store.perform {
             for server in servers { try store.recordSearch(value, serverID: server.id) }
             try store.recordTasteSearch(DiscoveryContext(origin: .search, query: value, session: tasteSession), servers: servers)

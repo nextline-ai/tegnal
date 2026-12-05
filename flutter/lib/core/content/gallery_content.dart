@@ -6,7 +6,9 @@ import 'dart:ui' as ui;
 import 'package:characters/characters.dart';
 import 'package:collection/collection.dart';
 
+import '../chat/cloud_translation.dart' show CloudTranslationSwitch;
 import '../support/l10n.dart';
+import '../support/preferences.dart';
 import '../support/swift_json.dart';
 import 'content_errors.dart';
 import 'content_url.dart';
@@ -679,6 +681,27 @@ abstract final class ArtistBrowsing {
     final terms = splitWhitespace(query);
     return terms.length == 1 && terms[0].toLowerCase().startsWith('artist:');
   }
+}
+
+/// How Explore's main feed opens (iOS `ExploreOpening`, cloud-translation.md). While Claude AI Translation is on,
+/// everyone opens on Recommended and Popular Today, so translations made for one reader serve the next; with it off, the
+/// feed opens on the language and sort the reader last chose there. The launch warmup asks for the same.
+abstract final class ExploreOpening {
+  static const languageKey = 'explore.mainLanguage';
+  static const sortKey = 'explore.mainSort';
+
+  static ({String language, GallerySort sort}) current({Preferences? defaults, bool? cloudTranslation}) {
+    if (cloudTranslation ?? CloudTranslationSwitch.isOn) return (language: GalleryQuery.recommended, sort: GallerySort.today);
+    final store = defaults ?? ContentPreferences.defaults;
+    return (
+      language: store.string(languageKey) ?? GalleryQuery.recommended,
+      sort: GallerySort.fromRawValue(store.string(sortKey) ?? '') ?? GallerySort.today,
+    );
+  }
+
+  /// The reader's last choices in the main feed, kept whether or not they open it yet.
+  static set language(String value) => ContentPreferences.defaults.set(languageKey, value);
+  static set sort(GallerySort value) => ContentPreferences.defaults.set(sortKey, value.rawValue);
 }
 
 /// Opening a single tag, as from a work's tags, starts in the language chosen for tags, the way

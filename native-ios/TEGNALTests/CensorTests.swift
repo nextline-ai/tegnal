@@ -29,6 +29,25 @@ final class CensorTests: XCTestCase {
         XCTAssertEqual(settings.custom, settings.recipe, "Advanced starts as the window a new censor uses")
     }
 
+    /// Paths every picture takes read only the switch while Censor is off, never the recipes.
+    func testOffCensorCostsOneSwitchReadAndOnReadsTheWholeSettings() throws {
+        let suite = "censor-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var settings = CensorSettings.load(defaults)
+        settings.selection = CensorPreset.customID
+        settings.custom.layers.removeLast()
+        settings.enabled = false
+        settings.save(defaults)
+        XCTAssertFalse(CensorSettings.loadIfEnabled(defaults).enabled)
+        XCTAssertEqual(CensorSettings.loadIfEnabled(defaults).selection, CensorPreset.standardID, "Off, the stored recipes are not read")
+        defaults.set(true, forKey: CensorSettings.enabledKey)
+        let on = CensorSettings.loadIfEnabled(defaults)
+        XCTAssertTrue(on.enabled)
+        XCTAssertEqual(on.signature, CensorSettings.load(defaults).signature)
+        XCTAssertEqual(on.selection, CensorPreset.customID)
+    }
+
     func testEveryPresetUsesKnownBlocksAndUniqueLayerIDs() {
         let available = Set(CensorPart.parts(for: Set(CensorPart.publishedClasses.values.flatMap { $0 })).map(\.id))
         XCTAssertEqual(CensorPreset.all.map(\.id), ["face", "breasts", "crotch", "penis", "ass", "armpit", "feet"])

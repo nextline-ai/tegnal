@@ -648,6 +648,7 @@ struct VideoFeedView: View {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { if query != nil { request = home }; return }
         store.recordSearch(text)
+        UsageRecorder.shared.add(.searches, .video)
         var next = request
         if query == nil { next.sort = .featured }
         next.scope = .search(text)

@@ -46,6 +46,8 @@ import '../../core/support/privacy_settings.dart';
 import '../../core/support/store_review.dart';
 import '../design/announce.dart';
 import '../chat/chat_pet_view.dart' show ChatHandoffCloser, ChatPet, ChatPetPlace;
+import '../../core/usage/usage_ledger.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// The next page of a feed, handed to an open viewer.
 class BooruViewerBatch {
@@ -156,7 +158,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   bool _seekingShown = false;
 
   /// Translation mode over every post as it comes into view, as the comics reader translates pages.
-  late final _translation = ReaderTranslationSession(_booru.booruDefaults)..addListener(_translationChanged);
+  late final _translation = ReaderTranslationSession(_booru.booruDefaults, usageArea: UsageArea.image)..addListener(_translationChanged);
   bool _showsTranslationBar = false;
   final _translationViewport = TranslationViewport();
 
@@ -247,7 +249,10 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
       return;
     }
     _booru.store.observeTaste(_post, widget.discovery);
-    if (widget.challenge == null) RecentImages.shared?.opened(_post);
+    if (widget.challenge == null) {
+      RecentImages.shared?.opened(_post);
+      UsageRecorder.shared.add(UsageKind.opened, UsageArea.image);
+    }
     _viewing.resume();
     _scheduleLoadingIndicator();
     _resolveCurrentPost();
@@ -510,7 +515,10 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   void _recordViewing(BooruPost post) {
     if (widget.challenge != null) return;
     final dwell = _viewing.finish();
-    if (dwell != null) _booru.store.recordDwell(dwell, post, widget.discovery);
+    if (dwell != null) {
+      UsageRecorder.shared.add(UsageKind.viewing, UsageArea.image, dwell.seconds);
+      _booru.store.recordDwell(dwell, post, widget.discovery);
+    }
   }
 
   void _skipGoldRestricted(String id) {
@@ -723,7 +731,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   void _setTranslationMode(ReaderTranslationMode mode) {
     if (mode == _translationMode) return;
     // AI translation sends the page's text to the chat server: asked once.
-    if (mode == ReaderTranslationMode.ai && AITranslationModel.cloud && !CloudTranslationConsent.given) {
+    if (mode == ReaderTranslationMode.ai && CloudTranslationConsent.needed) {
       showCloudTranslationConsent(context).then((agreed) {
         if (agreed && mounted) _setTranslationMode(ReaderTranslationMode.ai);
       });

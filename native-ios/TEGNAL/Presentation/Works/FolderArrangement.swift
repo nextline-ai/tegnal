@@ -90,7 +90,8 @@ struct FolderArrangement: Codable, Hashable, Sendable {
     /// The order the library reads, with nothing grouped: nothing to work out.
     var isPlain: Bool { sort == .saved && grouping == .none }
 
-    /// The group of works whose artist nobody named. Not a name a work can have.
+    /// The comics feed's run of works whose artist nobody named (`AuthorRuns`). Not a name a work
+    /// can have. A folder makes no such group: a work by nobody named stays loose there.
     static let unknownArtistKey = "\u{0}unknown"
     static var unknownArtistName: String { L10n.text("folder.group.unknownArtist") }
 }
@@ -150,7 +151,7 @@ extension FolderArrangement {
             // Titles are compared as prepared keys, not one locale-aware comparison per step.
             return ordered(works, by: works.map { naturalKey(displayTitle($0)) })
         case .artist:
-            let primary = primaryNames(works, of: \.artistNames)
+            let primary = primaryNames(works, of: \.folderArtistNames)
             let titles = works.map { naturalKey(displayTitle($0)) }
             let artists = primary.map { $0.map { naturalKey($0.name) } }
             return works.indices.sorted { a, b in
@@ -235,13 +236,13 @@ extension FolderArrangement {
         case .none:
             return works.map { _ in nil }
         case .artist:
-            // Works nobody named an artist for make one group of their own.
-            let unknown = unknownArtistName
-            return primaryNames(works, of: \.artistNames).map { Key(key: $0?.key ?? unknownArtistKey, name: $0?.name ?? unknown) }
+            // A work without an artist groups under its circle (`folderArtistNames`); one with neither
+            // stays loose, where it is, rather than in a group of works by nobody named.
+            return primaryNames(works, of: \.folderArtistNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
         case .series:
             return primaryNames(works, of: \.seriesNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
         case .story:
-            let artists = primaryNames(works, of: \.artistNames)
+            let artists = primaryNames(works, of: \.folderArtistNames)
             return works.enumerated().map { index, work in
                 guard work.hasTitle else { return nil }
                 let story = storyTitle(work.title ?? "")
@@ -393,6 +394,17 @@ extension Work {
     var artistNames: [String] {
         let artists = Self.names(artists)
         return artists.isEmpty ? Self.names(groups) : artists
+    }
+    /// The names a Saved folder groups and sorts by artist: the work's artists, or its groups
+    /// (circles) when it names no artist, or only names that say nobody in particular. A circle
+    /// and an artist whose names fold alike are one name, so they share a group.
+    var folderArtistNames: [String] {
+        let artists = Self.names(artists)
+        let named = artists.contains { name in
+            let key = FolderArrangement.fold(name)
+            return !key.isEmpty && !FolderArrangement.anonymous.contains(key)
+        }
+        return named ? artists : Self.names(groups)
     }
     var seriesNames: [String] { Self.names(series) }
     fileprivate static func names(_ value: String?) -> [String] {

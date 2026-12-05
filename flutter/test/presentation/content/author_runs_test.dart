@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/content/fixture_content_source.dart';
 import 'package:tegnal/core/content/gallery_content.dart';
 import 'package:tegnal/core/storage/folder_arrangement.dart';
+import 'package:tegnal/domain/models.dart';
 import 'package:tegnal/presentation/content/author_runs.dart';
 import 'package:tegnal/presentation/content/gallery_feed_loader.dart';
 import 'package:tegnal/presentation/content/page_image_store.dart';
@@ -80,6 +81,23 @@ void main() {
       AuthorRun(FolderArrangement.unknownArtistName, const [0, 2, 4, 6], unknown: true),
     ]);
     expect(AuthorRuns.lines(7, runs, 2).first, AuthorRunLine.run(runs[0]));
+  });
+
+  // testExploreRunsKeepAPlaceholderArtistOfAWorkWithACircle.
+  test("Explore runs keep a placeholder artist's name, circle or not (Saved's circle fallback stays in Saved)", () {
+    NativeGallery gallery(int id) =>
+        NativeGallery(id: id, title: 'W$id', artists: const ['original'], language: '', type: '', tags: const [], pages: const []);
+    final artists = <List<String>?>[for (var id = 1; id <= 3; id++) GalleryDisplay(gallery(id)).artistNames];
+    expect(artists, [
+      ['original'], ['original'], ['original'], //
+    ]);
+    expect(AuthorRuns.runs(artists), [
+      const AuthorRun('original', [0, 1, 2]),
+    ]);
+    // The saved work's own names are as before; only Saved's grouping reads its circle.
+    final saved = Work(galleryId: 1, title: 'W', artists: 'original', groups: 'Circle');
+    expect(saved.artistNames, ['original']);
+    expect(saved.folderArtistNames, ['Circle']);
   });
 
   test('works not loaded yet count as works between, and each work joins one run', () {

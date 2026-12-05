@@ -8,6 +8,7 @@ import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_rows.dart';
+import 'image_translation.dart' show AITranslationModel;
 import 'reader_models.dart';
 
 /// Translation settings → AI Translation (`CloudTranslationSettingsView`): this week's pages, the tier that sets them, and
@@ -19,6 +20,7 @@ class CloudTranslationSettingsView extends StatefulWidget {
   /// The settings row's value.
   static String summary(CloudTranslator translator) {
     if (translator.usesOwnKey) return L10n.text('Own API Key');
+    if (!translator.usesServer) return L10n.text('Off');
     final pages = translator.pages;
     if (pages == null) return '';
     if (pages.isUnlimited()) return L10n.text('Unlimited');
@@ -61,6 +63,14 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
               children: [
                 if (translator.usesOwnKey)
                   SettingsValueRow(title: L10n.text('This Week'), value: L10n.text('Own API Key'))
+                // Claude AI Translation is off: there are no pages to count, and the server isn't asked.
+                else if (!translator.usesServer)
+                  FormRow(
+                    child: Text(
+                      L10n.text('cloudTranslation.switchedOff'),
+                      style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                    ),
+                  )
                 else if (pages == null)
                   const FormRow(child: Center(child: CupertinoActivityIndicator()))
                 else if (pages.isUnlimited() && pages.unlimitedUntil != null) ...[
@@ -366,6 +376,9 @@ class CloudTranslationConsent extends StatelessWidget {
 
   static bool get given => ReaderPreferences.defaults.boolean(CloudTranslator.consentKey) ?? false;
   static set given(bool value) => ReaderPreferences.defaults.set(CloudTranslator.consentKey, value);
+
+  /// Whether this sheet comes before AI translation: only while pages go to the server (Claude AI Translation on).
+  static bool get needed => AITranslationModel.server && CloudTranslationSwitch.isOn && !given;
 
   @override
   Widget build(BuildContext context) {

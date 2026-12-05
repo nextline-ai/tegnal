@@ -402,6 +402,12 @@ struct CensorSettings: Codable, Equatable, Sendable {
     /// 3: the eye band on every window, a 3% mosaic.
     static let presetsVersion = 3
 
+    /// For the paths every picture takes: off, the plain settings without reading the stored
+    /// recipes, so Censor costs nothing while it is off.
+    static func loadIfEnabled(_ defaults: UserDefaults = ReaderPreferences.booruDefaults) -> CensorSettings {
+        defaults.bool(forKey: enabledKey) ? load(defaults) : CensorSettings()
+    }
+
     static func load(_ defaults: UserDefaults = ReaderPreferences.booruDefaults) -> CensorSettings {
         var settings = CensorSettings()
         settings.enabled = defaults.bool(forKey: enabledKey)

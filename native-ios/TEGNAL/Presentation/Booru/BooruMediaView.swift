@@ -8,13 +8,37 @@ import UniformTypeIdentifiers
 /// immutable after initialization, so cells can safely read completed images.
 private final class BooruThumbnailMemoryCache: @unchecked Sendable {
     private let images = NSCache<NSString, UIImage>()
+    private let lock = NSLock()
+    private var cleared = 0
     init(capacity: Int = 128 * 1024 * 1024, countLimit: Int = 256) {
         images.totalCostLimit = capacity
         images.countLimit = countLimit
     }
     func object(forKey key: NSString) -> UIImage? { images.object(forKey: key) }
     func setObject(_ image: UIImage, forKey key: NSString, cost: Int) { images.setObject(image, forKey: key, cost: cost) }
-    func removeAllObjects() { images.removeAllObjects() }
+    /// How many times it was emptied; work started before the last emptying keeps nothing.
+    var epoch: Int { lock.withLock { cleared } }
+    func setObject(_ image: UIImage, forKey key: NSString, cost: Int, epoch: Int) {
+        lock.withLock { if epoch == cleared { images.setObject(image, forKey: key, cost: cost) } }
+    }
+    func removeAllObjects() { lock.withLock { cleared += 1; images.removeAllObjects() } }
+}
+
+/// Work started once per key while it runs; a second ask joins the running one.
+private final class OnceWork: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running: [String: Task<Void, Never>] = [:]
+    func start(_ key: String, _ work: @escaping @Sendable () -> Void) -> Task<Void, Never> {
+        lock.withLock {
+            if let task = running[key] { return task }
+            let task = Task.detached(priority: .utility) { [weak self] in
+                work()
+                self?.lock.withLock { _ = self?.running.removeValue(forKey: key) }
+            }
+            running[key] = task
+            return task
+        }
+    }
 }
 
 actor BooruThumbnailCache {
@@ -24,8 +48,12 @@ actor BooruThumbnailCache {
     /// A download and the cells waiting for it; when every one has gone, it is cancelled.
     private struct Flight { let task: Task<UIImage, Error>; var waiters: Set<UUID> }
     private var inFlight: [String: Flight] = [:]
-    /// Six downloads at once, the newest first, so the cells on screen come before ones scrolled past.
-    private let gate = LoadGate(limit: 6)
+    /// Sixteen downloads at once, the newest first, so the cells on screen come before ones scrolled
+    /// past. A website hears from the app no faster than `SiteCooldown` paces it (16 a second); this
+    /// only bounds how many wait on the network together. At six, a first screen of 30 thumbnails
+    /// took five round trips on a 200 ms network; at sixteen it takes two.
+    static let concurrentDownloads = 16
+    private let gate = LoadGate(limit: concurrentDownloads)
     /// Saved images keep their thumbnail here for good, never cleared for space. Out of iCloud backup:
     /// it can be downloaded again, it just should not have to be.
     private nonisolated let keptDirectory: URL
@@ -41,7 +69,7 @@ actor BooruThumbnailCache {
     private let session: RoutedSessions = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
-        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), guarded: true)
+        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), mode: .image, guarded: true)
     }()
     func clear() {
         generation = UUID(); inFlight.values.forEach { $0.task.cancel() }; inFlight = [:]
@@ -158,8 +186,7 @@ actor BooruThumbnailCache {
         }
         for (data, fromKept) in [(kept.flatMap { try? Data(contentsOf: keptFile($0)) }, true), (disk.read(key), false)] {
             guard let data else { continue }
-            if let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-               let image = Self.thumbnail(source) {
+            if let image = await Self.decoded(data) {
                 cache.setObject(image, forKey: key as NSString, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count)
                 if !fromKept, let kept { keep(data, for: kept) }
                 return image
@@ -173,9 +200,10 @@ actor BooruThumbnailCache {
                 let (source, file) = try await gate.run { try await self.imageSource(url, server: server) }
                 defer { if let file { try? FileManager.default.removeItem(at: file) } }
                 try Task.checkCancellation()
-                guard captured == generation, let image = Self.thumbnail(source), let cgImage = image.cgImage else { throw BooruError.invalidResponse }
+                let rendered = await Self.rendered(source)
+                guard captured == generation, let (image, encoded) = rendered, let cgImage = image.cgImage else { throw BooruError.invalidResponse }
                 cache.setObject(image, forKey: key as NSString, cost: cgImage.bytesPerRow * cgImage.height)
-                if let data = Self.encoded(image, cgImage) {
+                if let data = encoded {
                     disk.write(data, key: key)
                     if let kept { keep(data, for: kept) }
                 }
@@ -211,7 +239,18 @@ actor BooruThumbnailCache {
         return max(1, Int((Double(long) * scale).rounded()))
     }
 
-    private static func thumbnail(_ source: CGImageSource) -> UIImage? {
+    /// Decoding and encoding run beside the cache, not on it: on the cache they took turns, one
+    /// picture at a time, while the cells behind waited even for pictures already on disk.
+    private nonisolated static func decoded(_ data: Data) async -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return thumbnail(source)
+    }
+    private nonisolated static func rendered(_ source: CGImageSource) async -> (UIImage, Data?)? {
+        guard let image = thumbnail(source), let cgImage = image.cgImage else { return nil }
+        return (image, encoded(image, cgImage))
+    }
+
+    private nonisolated static func thumbnail(_ source: CGImageSource) -> UIImage? {
         var longSide = thumbnailShortSide
         if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
            let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
@@ -227,7 +266,7 @@ actor BooruThumbnailCache {
     }
 
     /// Opaque covers go to disk as JPEG, which stays small at the larger decode size.
-    private static func encoded(_ image: UIImage, _ cgImage: CGImage) -> Data? {
+    private nonisolated static func encoded(_ image: UIImage, _ cgImage: CGImage) -> Data? {
         switch cgImage.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast: return image.jpegData(compressionQuality: 0.9)
         default: return image.pngData()
@@ -505,7 +544,7 @@ struct BooruMediaView: UIViewRepresentable {
         coordinator.onGoldRequired = onGoldRequired
         coordinator.onRemoved = onRemoved
         let url = post.viewerURL(original: original, reducedData: reducedData)
-        let censor = CensorSettings.load()
+        let censor = CensorSettings.loadIfEnabled()
         // A still is checked and covered before WebKit sees it; animation and video are blurred whole.
         let coversStill = censor.enabled && !post.isVideo && !post.isAnimated
         let localVideo = post.isVideo ? localVideo : nil
@@ -1088,6 +1127,7 @@ final class BooruImageResourceHandler: NSObject, WKURLSchemeHandler {
 actor BooruViewerImageCache {
     static let shared = BooruViewerImageCache()
     private let displayImages = BooruThumbnailMemoryCache(capacity: 48 * 1024 * 1024, countLimit: 6)
+    private let displayWork = OnceWork()
     private var disk: BooruThumbnailDiskCache
     private struct Flight {
         let id: UUID
@@ -1101,7 +1141,7 @@ actor BooruViewerImageCache {
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = 25
         config.timeoutIntervalForResource = 60
-        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), guarded: true)
+        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), mode: .image, guarded: true)
     }()
     init(directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("BooruViewerImages"),
          capacity: Int = 512 * 1024 * 1024, loadData: (@Sendable (URL, BooruServer) async throws -> Data)? = nil) {
@@ -1120,14 +1160,17 @@ actor BooruViewerImageCache {
     nonisolated func cachedImage(url: URL, server: BooruServer) -> UIImage? {
         displayImages.object(forKey: (server.canonicalAddress + ":" + server.id + ":" + url.absoluteString) as NSString)
     }
-    private func prepareDisplay(_ data: Data, key: String) {
+    /// Decodes the pixels a reopened viewer shows at once. It runs beside the cache, after the bytes
+    /// were handed over: before, the viewer waited for this decode (about 100 ms for a large
+    /// original) and for the disk write before WebKit got the picture.
+    private nonisolated func prepareDisplay(_ data: Data, key: String, epoch: Int) {
         guard displayImages.object(forKey: key as NSString) == nil,
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let pixels = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 2048, kCGImageSourceShouldCacheImmediately: true
               ] as CFDictionary) else { return }
-        displayImages.setObject(UIImage(cgImage: pixels), forKey: key as NSString, cost: pixels.bytesPerRow * pixels.height)
+        displayImages.setObject(UIImage(cgImage: pixels), forKey: key as NSString, cost: pixels.bytesPerRow * pixels.height, epoch: epoch)
     }
     func data(url: URL, server: BooruServer) async throws -> Data {
         try Task.checkCancellation()
@@ -1138,7 +1181,10 @@ actor BooruViewerImageCache {
         }
         let key = server.canonicalAddress + ":" + server.id + ":" + url.absoluteString
         if let data = disk.read(key) {
-            if let image = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary), CGImageSourceGetCount(image) > 0 { prepareDisplay(data, key: key); return data }
+            if let image = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary), CGImageSourceGetCount(image) > 0 {
+                prepareDisplayLater(data, key: key)
+                return data
+            }
             disk.remove(key)
         }
         let waiter = UUID()
@@ -1212,8 +1258,14 @@ actor BooruViewerImageCache {
     private func finish(_ key: String, token: UUID, result: Result<Data, Error>) {
         guard let flight = inFlight[key], flight.id == token else { return }
         inFlight.removeValue(forKey: key)
-        if case .success(let data) = result { disk.write(data, key: key); prepareDisplay(data, key: key) }
+        if case .success(let data) = result { disk.write(data, key: key); prepareDisplayLater(data, key: key) }
         for waiter in flight.waiters.values { waiter.resume(with: result) }
+    }
+    /// Starts decoding the display pixels, once per picture however many ask.
+    @discardableResult private nonisolated func prepareDisplayLater(_ data: Data, key: String) -> Task<Void, Never>? {
+        guard displayImages.object(forKey: key as NSString) == nil else { return nil }
+        let epoch = displayImages.epoch
+        return displayWork.start(key) { self.prepareDisplay(data, key: key, epoch: epoch) }
     }
 
     #if DEBUG
@@ -1225,6 +1277,7 @@ actor BooruViewerImageCache {
     func prefetch(url: URL, server: BooruServer) async {
         // Prepare display pixels as well as bytes, including after a relaunch.
         guard cachedImage(url: url, server: server) == nil, !Task.isCancelled else { return }
-        _ = try? await data(url: url, server: server)
+        guard let data = try? await data(url: url, server: server) else { return }
+        await prepareDisplayLater(data, key: server.canonicalAddress + ":" + server.id + ":" + url.absoluteString)?.value
     }
 }

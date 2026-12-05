@@ -39,7 +39,8 @@ class FolderArrangement {
   /// The order the library reads, with nothing grouped: nothing to work out.
   bool get isPlain => sort == FolderSort.saved && grouping == FolderGrouping.none;
 
-  /// The group of works whose artist nobody named. Not a name a work can have.
+  /// The comics feed's run of works whose artist nobody named (`AuthorRuns`). Not a name a work
+  /// can have. A folder makes no such group: a work by nobody named stays loose there.
   static const unknownArtistKey = '\u0000unknown';
   static String get unknownArtistName => L10n.text('folder.group.unknownArtist');
 
@@ -88,7 +89,7 @@ class FolderArrangement {
           return order != 0 ? order : a.compareTo(b);
         });
       case FolderSort.artist:
-        final primary = primaryNames(works, (work) => work.artistNames);
+        final primary = primaryNames(works, (work) => work.folderArtistNames);
         final titles = [for (final work in works) naturalKey(_displayTitle(work))];
         final artists = [for (final name in primary) name == null ? null : naturalKey(name.name)];
         return _byIndex(works, (a, b) {
@@ -177,13 +178,13 @@ class FolderArrangement {
       case FolderGrouping.none:
         return List.filled(works.length, null);
       case FolderGrouping.artist:
-        // Works nobody named an artist for make one group of their own.
-        final unknown = unknownArtistName;
-        return [for (final name in primaryNames(works, (work) => work.artistNames)) name ?? (key: unknownArtistKey, name: unknown)];
+        // A work without an artist groups under its circle (`folderArtistNames`); one with neither
+        // stays loose, where it is, rather than in a group of works by nobody named.
+        return primaryNames(works, (work) => work.folderArtistNames);
       case FolderGrouping.series:
         return primaryNames(works, (work) => work.seriesNames);
       case FolderGrouping.story:
-        final artists = primaryNames(works, (work) => work.artistNames);
+        final artists = primaryNames(works, (work) => work.folderArtistNames);
         return [
           for (var index = 0; index < works.length; index++)
             () {
@@ -483,6 +484,18 @@ extension WorkArrangementNames on Work {
     return found.isEmpty ? _names(groups) : found;
   }
 
+  /// The names a Saved folder groups and sorts by artist: the work's artists, or its groups
+  /// (circles) when it names no artist, or only names that say nobody in particular. A circle
+  /// and an artist whose names fold alike are one name, so they share a group.
+  List<String> get folderArtistNames {
+    final found = _names(artists);
+    final named = found.any((name) {
+      final key = FolderArrangement.fold(name);
+      return key.isNotEmpty && !FolderArrangement.anonymous.contains(key);
+    });
+    return named ? found : _names(groups);
+  }
+
   List<String> get seriesNames => _names(series);
 
   static List<String> _names(String? value) {
@@ -581,8 +594,7 @@ class _IndexedLayout {
                 id: line.id,
                 grouping: grouping,
                 key: line.key,
-                // Another isolate has no wording loaded, so the unknown artist is named here.
-                title: grouping == FolderGrouping.artist && line.key == FolderArrangement.unknownArtistKey ? FolderArrangement.unknownArtistName : line.title,
+                title: line.title,
                 works: picked(line.works),
               ),
             )

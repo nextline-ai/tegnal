@@ -484,6 +484,7 @@ private struct DownloadSettings: Codable {
                 }
             } else { throw ContentError.invalidResponse }
             try update(item.id) { $0.status = .completed }
+            UsageRecorder.shared.add(.downloads, item.mode == .booru ? .image : .comics)
             if let gallery = item.gallery, isDownloaded(gallery.id) { comicDownloaded?(gallery) }
             if item.mode == .booru, let post = items.first(where: { $0.id == item.id })?.post, isDownloaded(post) { postDownloaded?(post) }
         } catch {
@@ -516,7 +517,7 @@ private struct DownloadSettings: Codable {
                 self?.transferProgress[item.id] = fraction
             }
         }
-        let session = RoutedSessions(configuration: config, delegate: progress)
+        let session = RoutedSessions(configuration: config, delegate: progress, mode: .image)
         defer { session.invalidate() }
         let request = await BooruBrowserSession.prepare(URLRequest(url: url), server: server)
         let (temporary, response) = try await session.download(for: request, delegate: progress)

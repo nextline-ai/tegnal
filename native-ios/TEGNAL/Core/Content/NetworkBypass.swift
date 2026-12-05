@@ -2,35 +2,118 @@ import Foundation
 import Network
 import WebKit
 
-/// The app's own way past a network that cuts connections by the website name it reads in the
-/// first packet. A small proxy inside the app sends that first packet (the TLS ClientHello) in
-/// pieces, so the name never appears whole, and looks names up over encrypted DNS. The website's
-/// certificate is still checked end to end by URLSession or WebKit; the proxy only moves bytes.
+/// Strong Network Security: the app's own way past a network that cuts connections by the website
+/// name it reads in the first packet. A small proxy inside the app sends that first packet (the TLS
+/// ClientHello) in pieces, so the name never appears whole, and looks names up over encrypted DNS.
+/// The website's certificate is still checked end to end by URLSession or WebKit; the proxy only
+/// moves bytes. Each viewing mode has its own switch: one network may need it for one kind of
+/// website and be broken by it for another.
 enum NetworkBypass {
-    static let key = "network.bypass"
+    /// The viewing mode a connection belongs to.
+    enum Mode: String, CaseIterable, Sendable {
+        case image, comics, video
+
+        var titleKey: String {
+            switch self {
+            case .image: return "Image Mode"
+            case .comics: return "Comics Mode"
+            case .video: return "Video Mode"
+            }
+        }
+    }
+
+    /// The one switch from before each mode had its own; a stored value seeds all three, once.
+    static let legacyKey = "network.bypass"
+    static func key(_ mode: Mode) -> String { legacyKey + "." + mode.rawValue }
     static let proxy = HelloSplitProxy()
 
-    static var isOn: Bool { ContentPreferences.defaults.object(forKey: key) as? Bool ?? true }
+    static func isOn(_ mode: Mode, in defaults: UserDefaults = ContentPreferences.defaults) -> Bool {
+        defaults.object(forKey: key(mode)) as? Bool ?? defaults.object(forKey: legacyKey) as? Bool ?? true
+    }
 
-    /// Starts or stops the proxy to match the stored choice. Called at launch, when the app
-    /// returns to the front, and when the choice changes.
+    /// Whether any mode's switch is on: the proxy runs, and Encrypted DNS can't be Off.
+    static var isOn: Bool { Mode.allCases.contains { isOn($0) } }
+
+    /// Turns one mode's switch and applies it at once: the proxy, and the web pages already open.
+    static func set(_ on: Bool, for mode: Mode) {
+        ContentPreferences.defaults.set(on, forKey: key(mode))
+        applyStored()
+    }
+
+    /// The old single switch becomes the three.
+    static func migrate(_ defaults: UserDefaults = ContentPreferences.defaults) {
+        guard let old = defaults.object(forKey: legacyKey) as? Bool else { return }
+        for mode in Mode.allCases where defaults.object(forKey: key(mode)) == nil { defaults.set(old, forKey: key(mode)) }
+        defaults.removeObject(forKey: legacyKey)
+    }
+
+    /// Starts or stops the proxy to match the stored choices, and points the web profiles already
+    /// set up at it or away from it. Called at launch, when the app returns to the front, and when a
+    /// choice changes.
     static func applyStored() {
+        migrate()
         // Off is not a choice while the bypass is on, so a stored Off becomes Auto.
         if isOn, ContentPreferences.defaults.string(forKey: PrivacySettings.encryptedDNSKey) == EncryptedDNS.off.rawValue {
             ContentPreferences.defaults.set(EncryptedDNS.automatic.rawValue, forKey: PrivacySettings.encryptedDNSKey)
         }
         if isOn && !ContentPreferences.isIsolated { proxy.start() } else { proxy.stop() }
+        if Thread.isMainThread { MainActor.assumeIsolated { reapply() } } else { Task { @MainActor in reapply() } }
     }
 
-    /// The route through the proxy, or nil while the bypass is off.
-    static var route: ProxyConfiguration? {
-        guard isOn, let port = proxy.port else { return nil }
+    /// The route through the proxy for one mode's connections, or nil while that mode's switch is off.
+    static func route(for mode: Mode) -> ProxyConfiguration? {
+        guard isOn(mode), let port = proxy.port else { return nil }
         return ProxyConfiguration(httpCONNECTProxy: .hostPort(host: .ipv4(.loopback), port: port))
     }
 
-    /// Web pages have no second try of their own, so their profile always takes the route.
-    @MainActor static func apply(to store: WKWebsiteDataStore) {
-        store.proxyConfigurations = route.map { [$0] } ?? []
+    /// Web profiles set up so far, with the mode each belongs to, so a changed switch reaches them.
+    @MainActor private static let profiles = NSMapTable<WKWebsiteDataStore, NSString>.weakToStrongObjects()
+
+    /// Web pages have no second try of their own, so their profile always takes the mode's route.
+    @MainActor static func apply(to store: WKWebsiteDataStore, mode: Mode) {
+        profiles.setObject(mode.rawValue as NSString, forKey: store)
+        store.proxyConfigurations = route(for: mode).map { [$0] } ?? []
+    }
+
+    @MainActor static func reapply() {
+        for case let store as WKWebsiteDataStore in profiles.keyEnumerator().allObjects {
+            guard let mode = profiles.object(forKey: store).flatMap({ Mode(rawValue: $0 as String) }) else { continue }
+            store.proxyConfigurations = route(for: mode).map { [$0] } ?? []
+        }
+    }
+}
+
+/// A load that failed to connect sends its website back to the usual route (Reset Website Routes,
+/// for that website) and is asked once more, quietly, before the failure shows. A network that
+/// changed since the route was learned, or a pause that no longer applies, then costs nothing.
+/// Refusals and bot checks (401, 403, 429) are answers, not connection failures, and keep their flow.
+enum RouteReset {
+    /// The failures the connection help speaks to: the connection was cut, never made, or the name never found.
+    static func isConnectionFailure(_ error: Error) -> Bool {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain else { return false }
+        return [URLError.secureConnectionFailed, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed]
+            .map(\.rawValue).contains(error.code)
+    }
+
+    /// The website goes back to its usual route and any pause on it ends.
+    static func reset(host: String?) {
+        guard let host, !host.isEmpty else { return }
+        FilteredHosts.forget(host)
+        SiteCooldown.shared.clear(SiteClearance.domain(of: host))
+    }
+
+    /// Runs `work`; after a connection failure, resets the website's routes and runs it once more.
+    /// The second failure is thrown as it is, so a failing website is never asked in a loop.
+    static func retryingOnce<T>(host: String?, isolation: isolated (any Actor)? = #isolation,
+                                reset: (String?) -> Void = { RouteReset.reset(host: $0) },
+                                _ work: () async throws -> T) async throws -> T {
+        do { return try await work() }
+        catch {
+            guard !Task.isCancelled, isConnectionFailure(error) else { throw error }
+            reset(host)
+            return try await work()
+        }
     }
 }
 
@@ -93,17 +176,20 @@ final class RoutedSessions: @unchecked Sendable {
     /// Pictures asked for in bulk (thumbnails, the viewer): paced per website, and held back while a
     /// website is refusing, so scrolling fast through a long list never looks like an attack to it.
     private let guarded: Bool
+    /// The mode whose Strong Network Security switch decides whether the split route is there.
+    let mode: NetworkBypass.Mode
 
-    init(configuration: URLSessionConfiguration, delegate: URLSessionDelegate?, guarded: Bool = false) {
+    init(configuration: URLSessionConfiguration, delegate: URLSessionDelegate?, mode: NetworkBypass.Mode, guarded: Bool = false) {
         self.configuration = configuration
         self.delegate = delegate
+        self.mode = mode
         self.guarded = guarded
         plain = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
-    /// The session through the proxy, or nil while the bypass is off.
+    /// The session through the proxy, or nil while this mode's switch is off.
     var bypass: URLSession? {
-        guard let route = NetworkBypass.route else { return nil }
+        guard let route = NetworkBypass.route(for: mode) else { return nil }
         return lock.withLock {
             if let split { return split }
             let copy = configuration.copy() as! URLSessionConfiguration
@@ -146,12 +232,14 @@ final class RoutedSessions: @unchecked Sendable {
         let result: (T, URLResponse)
         do { result = try await work(first) }
         catch {
-            guard !Task.isCancelled, Self.looksFiltered(error) else { throw error }
-            if first !== plain {
+            guard !Task.isCancelled else { throw error }
+            // The split route that no longer connects at all (its lookup or tunnel failing) sends the
+            // website back to the plain route, as Reset Website Routes would.
+            if first !== plain, RouteReset.isConnectionFailure(error) {
                 FilteredHosts.forget(host)
                 return try await work(plain)
             }
-            guard let bypass else { throw error }
+            guard Self.looksFiltered(error), let bypass else { throw error }
             let result = try await work(bypass)
             FilteredHosts.remember(host)
             return result

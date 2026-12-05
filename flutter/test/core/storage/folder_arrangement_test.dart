@@ -6,15 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/storage/app_database.dart';
 import 'package:tegnal/core/storage/folder_arrangement.dart';
 import 'package:tegnal/core/storage/folder_rules.dart';
-import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/domain/models.dart';
 
-Work work(int id, String title, {String? artists, String? series, String? saved, String? read}) => Work(
+Work work(int id, String title, {String? artists, String? groups, String? series, String? saved, String? read}) => Work(
   id: id,
   galleryId: id,
   title: title,
   artists: artists,
+  groups: groups,
   series: series,
   bookmarkedAt: saved ?? '2026-11-${(id % 28 + 1).toString().padLeft(2, '0')}T00:00:00Z',
   lastOpenedAt: read,
@@ -196,31 +196,66 @@ void main() {
     expect(FolderArrangement.fromJson({'sort': 'title'}), const FolderArrangement(sort: FolderSort.title));
   });
 
-  // testWorksWithoutAnArtistMakeOneGroup.
-  test('works without an artist make one group', () {
+  // testWorksWithoutArtistOrCircleStayLoose.
+  test('works without artist or circle stay loose', () {
     final works = [work(4, 'A1', artists: 'A'), work(3, 'Nobody 1'), work(2, 'Nobody 2', artists: 'anonymous'), work(1, 'A2', artists: 'A')];
     final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
-    final groups = lines.map((line) => line.group).nonNulls.toList();
-    expect(
-      [for (final group in groups) ids(group.works)],
-      [
-        [4, 1],
-        [3, 2],
-      ],
-    );
-    expect(groups[1].key, FolderArrangement.unknownArtistKey);
-    expect(groups[1].title, FolderArrangement.unknownArtistName);
-    // Its page holds them too.
-    expect(ids(FolderArrangement.members(groups[1].page, works, FolderSort.saved)), [3, 2]);
+    expect(lines, hasLength(2));
+    expect(ids(lines[0].group!.works), [4, 1]);
+    // No group of works by nobody named: they stay where they are, in the order saved.
+    expect(lines[1].group, isNull);
+    expect(ids(lines[1].works), [3, 2]);
+    expect(lines.any((line) => line.id.contains(FolderArrangement.unknownArtistKey)), isFalse);
   });
 
-  test("a layout made on another isolate names the unknown artist's group", () async {
-    L10n.table = {'folder.group.unknownArtist': 'Unknown Artist'};
-    addTearDown(() => L10n.table = const {});
+  // testWorksWithoutAnArtistGroupUnderTheirCircle.
+  test('works without an artist group under their circle', () {
+    final works = [
+      work(5, 'C1', groups: 'Circle'),
+      work(4, 'Other', artists: 'B'),
+      work(3, 'C2', artists: 'unknown', groups: 'circle'),
+      work(2, 'Lone', groups: 'Solo Circle'),
+      work(1, 'C3', groups: 'Circle, Second'),
+    ];
+    final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
+    final group = lines.first.group!;
+    expect(group.title, 'Circle');
+    expect(ids(group.works), [5, 3, 1]);
+    // One work of a circle makes no group, as one work of an artist makes none.
+    expect(ids(lines.skip(1).expand((line) => line.works)), [4, 2]);
+    expect(ids(FolderArrangement.members(group.page, works, FolderSort.saved)), [5, 3, 1]);
+    // A work that names an artist groups under the artist, not its circle.
+    expect(work(9, 'X', artists: 'A', groups: 'Circle').folderArtistNames, ['A']);
+  });
+
+  // testCircleAndArtistOfTheSameNameShareAGroup.
+  test('a circle and an artist of the same name share a group', () {
+    final works = [
+      work(4, 'By name', artists: 'Same Name'),
+      work(3, 'By circle', groups: 'same  name'),
+      work(2, 'Else', groups: 'Different'),
+      work(1, 'Else 2', artists: 'Another'),
+    ];
+    final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
+    final group = lines.first.group!;
+    expect(ids(group.works), [4, 3]);
+    expect(group.title, 'Same Name');
+    expect(lines, hasLength(2), reason: 'a circle and an artist of different names stay apart');
+  });
+
+  // testArtistSortUsesTheCircleWhenNoArtistIsNamed.
+  test('artist sort uses the circle when no artist is named', () {
+    final works = [work(4, 'Nobody'), work(3, 'Z work', artists: 'Zed'), work(2, 'Circle work', groups: 'Beta'), work(1, 'A work', artists: 'Alpha')];
+    // Alpha, Beta (a circle), Zed, then the work with neither, last as before.
+    expect(ids(FolderArrangement.sorted(works, FolderSort.artist)), [1, 2, 3, 4]);
+  });
+
+  test('a layout made on another isolate leaves works without an artist loose', () async {
     final works = [for (var n = 1; n <= 6; n++) work(100 - n, 'W$n', artists: n.isEven ? 'A' : null)];
     final there = await WorksLayout.compute(scope: works, arrangement: const FolderArrangement());
-    final unknown = there.lines.map((line) => line.group).nonNulls.firstWhere((group) => group.key == FolderArrangement.unknownArtistKey);
-    expect(unknown.title, 'Unknown Artist');
+    expect([for (final line in there.lines) line.group?.title], [null, 'A', null]);
+    expect(ids(there.lines[0].works), [99]);
+    expect(ids(there.lines[2].works), [97, 95]);
   });
 
   test('unknown choice from a newer version reads as default', () {

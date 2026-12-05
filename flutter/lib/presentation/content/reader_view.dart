@@ -49,9 +49,10 @@ import '../../core/content/manga_urls.dart';
 import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
 import '../browser/in_app_manga_browser_view.dart' show shareBrowserAddress;
-import '../settings/settings_rows.dart' show SettingsLinkRow;
+import '../settings/settings_rows.dart' show SettingsLinkRow, SettingsToggleRow;
 import '../settings/settings_view.dart' show ViewerGestureSettings;
 import '../design/announce.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// Opens the reader full screen over everything, as `fullScreenCover` does.
 Future<void> openReader(
@@ -314,6 +315,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     final gallery = _gallery;
     final dwell = _viewing.finish(null, gallery?.pages.length);
     if (gallery == null || dwell == null) return;
+    UsageRecorder.shared.read(seconds: dwell.seconds, pages: dwell.pages, finished: dwell.finished);
     try {
       widget.database.recordDwell(dwell, id: gallery.id, tags: gallery.tags, context: DiscoveryContext.unknown, artists: gallery.artists);
     } on Object {
@@ -1052,8 +1054,13 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   Future<void> _showSharedTranslation(NativeGallery gallery) async {
     final target = _translationTarget;
     if (_translation.isOn || _showsTranslationBar || _declinedAutoTranslation.contains(gallery.id)) return;
-    if (!AITranslationModel.cloud || gallery.language.toLowerCase() != 'japanese') return;
+    if (!AITranslationModel.server || gallery.language.toLowerCase() != 'japanese') return;
     if (target.toLowerCase().startsWith('ja') || _translationEdition != null) return;
+    // Claude AI Translation switched off: the bar is offered, and nothing is asked of the server.
+    if (!CloudTranslationSwitch.isOn) {
+      setState(() => _showsTranslationBar = true);
+      return;
+    }
     final shared = await CloudTranslator.shared.sharedPages(
       work: gallery.id,
       target: target,
@@ -1109,7 +1116,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       return;
     }
     // AI translation sends the page's text to the chat server: asked once.
-    if (mode == ReaderTranslationMode.ai && AITranslationModel.cloud && !CloudTranslationConsent.given) {
+    if (mode == ReaderTranslationMode.ai && CloudTranslationConsent.needed) {
       showCloudTranslationConsent(context).then((agreed) {
         if (agreed && mounted && _showsTranslationBar) _setTranslationMode(ReaderTranslationMode.ai);
       });
@@ -1529,31 +1536,6 @@ class ReaderSettingsView extends StatefulWidget {
 class _ReaderSettingsViewState extends State<ReaderSettingsView> {
   Preferences get _defaults => widget.preferences;
 
-  @override
-  void initState() {
-    super.initState();
-    // Whether this device has the model AI translation needs, asked again as it may have arrived.
-    AITranslationModel.check().then((_) => mounted ? setState(() {}) : null);
-  }
-
-  /// AI translation turns on only where the on-device AI model is; elsewhere it says why.
-  Future<void> _setAITranslation(bool on) async {
-    if (on && !AITranslationModel.usable) {
-      await showCupertinoDialog<void>(
-        context: context,
-        builder: (context) => TegnalAlertDialog(
-          title: Text(L10n.text('AI Translation Not Available')),
-          content: Text(
-            L10n.text('This device doesn’t have the on-device AI model that AI translation needs. Translate uses the standard on-device translation.'),
-          ),
-          actions: [CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('OK')))],
-        ),
-      );
-      return;
-    }
-    _set(ReaderPreferences.continuousTranslationKey, on);
-  }
-
   void _set(String key, Object? value) {
     setState(() => _defaults.set(key, value));
     widget.onChanged?.call();
@@ -1670,105 +1652,22 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
         const SizedBox(height: 26),
       ],
       if (!widget.booru || AppPlatform.hasImageTranslation) ...[
+        // The translation options live in Settings → Language & Translation (each mode its own); this opens them.
         FormSection(
           prominentHeader: true,
           header: Text(L10n.text('Translation')),
-          // With Claude translation (AI translation through the chat server) Gemini Nano is only the fallback, so its
-          // state is not shown, as on iOS.
-          footer: switch (AITranslationModel.cloud ? null : AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
-            final note? => Text(L10n.text(note)),
-            null => null,
-          },
           children: [
-            // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
-            if (!AITranslationModel.cloud) _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
-            if (!widget.booru)
-              _PickerRow<bool>(
-                key: const ValueKey('reader.settings.continuousTranslation'),
-                title: L10n.text('Translation Method'),
-                help: 'translation.method.help',
-                options: [(true, L10n.text('AI Translation')), (false, L10n.text('Standard Translation'))],
-                selected: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
-                onSelected: _setAITranslation,
-              ),
             SettingsLinkRow(
-              key: const ValueKey('reader.settings.translationLanguage'),
-              title: L10n.text('Translation Language'),
+              key: const ValueKey('reader.settings.translationSettings'),
+              title: L10n.text('Language & Translation Settings'),
+              icon: CupertinoIcons.text_bubble,
               onTap: () async {
-                await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TranslationLanguagePage(preferences: _defaults)));
+                await Navigator.of(context).push(
+                  CupertinoPageRoute<void>(builder: (_) => TranslationSettingsPage(preferences: _defaults, booru: widget.booru)),
+                );
                 if (mounted) setState(() {});
                 widget.onChanged?.call();
               },
-            ),
-            // Claude translation through the chat server: this week's pages and the reader's own key.
-            if (AITranslationModel.cloud)
-              ListenableBuilder(
-                listenable: CloudTranslator.shared,
-                builder: (context, _) => SettingsLinkRow(
-                  key: const ValueKey('reader.settings.cloudTranslation'),
-                  title: L10n.text('AI Translation'),
-                  value: CloudTranslationSettingsView.summary(CloudTranslator.shared),
-                  onTap: () async {
-                    await Navigator.of(context)
-                        .push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationSettingsView(translator: CloudTranslator.shared)));
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ),
-            // The downloadable models that read Japanese comic lettering in place of ML Kit.
-            if (ComicTextModelStore.shared case final comicText?)
-              ListenableBuilder(
-                listenable: comicText,
-                builder: (context, _) => SettingsLinkRow(
-                  key: const ValueKey('reader.settings.comicText'),
-                  title: L10n.text('Comic Text Recognition'),
-                  value: ComicTextPreferences.status(installed: comicText.installed != null),
-                  onTap: () async {
-                    await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const ComicTextSettingsView()));
-                    if (mounted) setState(() {});
-                  },
-                ),
-              ),
-            // The standard translation is drawn over the page too, so these apply to both.
-            _ToggleRow(
-              key: const ValueKey('reader.settings.translationEffects'),
-              title: L10n.text('Leave Sound Effects Untranslated'),
-              help: 'Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.',
-              value: _bool(TranslationStyle.effectsKey, true),
-              onChanged: (value) => _set(TranslationStyle.effectsKey, value),
-            ),
-            _PickerRow<TranslationBackground>(
-              title: L10n.text('Text Background'),
-              help: 'The color behind AI translation’s text. The text turns white on black and black on the others.',
-              options: [for (final background in TranslationBackground.values) (background, L10n.text(background.title))],
-              selected: TranslationStyle.stored(_defaults).background,
-              onSelected: (value) => _set(TranslationStyle.backgroundKey, value.name),
-            ),
-            FormRow(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: Text(L10n.text('Background Opacity'))),
-                      Text(
-                        '${(TranslationStyle.stored(_defaults).opacity * 100).round()}%',
-                        style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    width: double.infinity,
-                    child: TegnalSlider(
-                      value: TranslationStyle.stored(_defaults).opacity,
-                      min: TranslationStyle.minimumOpacity,
-                      label: L10n.text('Background Opacity'),
-                      onChanged: (value) => _set(TranslationStyle.opacityKey, (value * 20).round() / 20),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),
@@ -1941,6 +1840,226 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
     if (reset != true) return;
     setState(() => ReaderPreferenceReset.reset(booru: widget.booru, defaults: _defaults));
     widget.onChanged?.call();
+  }
+}
+
+/// Claude AI Translation (iOS `CloudTranslationSwitchSection`): on (the default), AI translation goes through TEGNAL's
+/// translation server and Claude; off, nothing goes there and the device translates (an own API key still works, from
+/// this device). One switch for the whole app.
+class CloudTranslationSwitchSection extends StatefulWidget {
+  const CloudTranslationSwitchSection({super.key, this.booru = false, this.rowColor, this.onChanged});
+  final bool booru;
+  final Color? rowColor;
+  final VoidCallback? onChanged;
+
+  @override
+  State<CloudTranslationSwitchSection> createState() => _CloudTranslationSwitchSectionState();
+}
+
+class _CloudTranslationSwitchSectionState extends State<CloudTranslationSwitchSection> {
+  @override
+  Widget build(BuildContext context) => FormSection(
+    prominentHeader: true,
+    rowColor: widget.rowColor,
+    footer: Text(L10n.text('cloudTranslation.switch.footer') + (widget.booru ? '' : ' ${L10n.text('cloudTranslation.switch.footer.explore')}')),
+    children: [
+      SettingsToggleRow(
+        key: const ValueKey('settings.cloudTranslationSwitch'),
+        title: L10n.text('Claude AI Translation'),
+        icon: CupertinoIcons.sparkles,
+        value: CloudTranslationSwitch.isOn,
+        onChanged: (value) {
+          setState(() => CloudTranslationSwitch.isOn = value);
+          // The week's pages are asked for only while the switch is on.
+          if (value && AITranslationModel.server) unawaited(CloudTranslator.shared.refresh());
+          widget.onChanged?.call();
+        },
+      ),
+    ],
+  );
+}
+
+/// The viewers' translation options (iOS `ReaderTranslationSettingsSection`), kept per mode in [preferences]: on the
+/// Language & Translation page, which the viewer's settings open.
+class ReaderTranslationSettingsSection extends StatefulWidget {
+  const ReaderTranslationSettingsSection({super.key, required this.preferences, this.booru = false, this.rowColor, this.onChanged});
+  final Preferences preferences;
+  final bool booru;
+  final Color? rowColor;
+  final VoidCallback? onChanged;
+
+  @override
+  State<ReaderTranslationSettingsSection> createState() => _ReaderTranslationSettingsSectionState();
+}
+
+class _ReaderTranslationSettingsSectionState extends State<ReaderTranslationSettingsSection> {
+  Preferences get _defaults => widget.preferences;
+
+  @override
+  void initState() {
+    super.initState();
+    // Whether this device has the model AI translation needs, asked again as it may have arrived.
+    AITranslationModel.check().then((_) => mounted ? setState(() {}) : null);
+  }
+
+  /// AI translation turns on only where the on-device AI model is; elsewhere it says why.
+  Future<void> _setAITranslation(bool on) async {
+    if (on && !AITranslationModel.usable) {
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (context) => TegnalAlertDialog(
+          title: Text(L10n.text('AI Translation Not Available')),
+          content: Text(
+            L10n.text('This device doesn’t have the on-device AI model that AI translation needs. Translate uses the standard on-device translation.'),
+          ),
+          actions: [CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('OK')))],
+        ),
+      );
+      return;
+    }
+    _set(ReaderPreferences.continuousTranslationKey, on);
+  }
+
+  void _set(String key, Object? value) {
+    setState(() => _defaults.set(key, value));
+    widget.onChanged?.call();
+  }
+
+  bool _bool(String key, bool fallback) => _defaults.boolean(key) ?? fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    return     FormSection(
+      prominentHeader: true,
+      rowColor: widget.rowColor,
+      header: Text(L10n.text('Translation')),
+      // With Claude translation (AI translation through the chat server) Gemini Nano is only the fallback, so its
+      // state is not shown, as on iOS.
+      footer: switch (AITranslationModel.cloud ? null : AITranslationModel.note(AITranslationModel.status, checked: AITranslationModel.checked)) {
+        final note? => Text(L10n.text(note)),
+        null => null,
+      },
+      children: [
+        // Whether Gemini Nano runs here, as Android AICore says, so the AI options read at a glance.
+        if (!AITranslationModel.cloud) _AIModelRow(status: AITranslationModel.status, checked: AITranslationModel.checked),
+        if (!widget.booru)
+          _PickerRow<bool>(
+            key: const ValueKey('reader.settings.continuousTranslation'),
+            title: L10n.text('Translation Method'),
+            help: 'translation.method.help',
+            options: [(true, L10n.text('AI Translation')), (false, L10n.text('Standard Translation'))],
+            selected: _bool(ReaderPreferences.continuousTranslationKey, true) && AITranslationModel.usable,
+            onSelected: _setAITranslation,
+          ),
+        SettingsLinkRow(
+          key: const ValueKey('reader.settings.translationLanguage'),
+          title: L10n.text('Translation Language'),
+          icon: CupertinoIcons.text_bubble,
+          onTap: () async {
+            await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TranslationLanguagePage(preferences: _defaults)));
+            if (mounted) setState(() {});
+            widget.onChanged?.call();
+          },
+        ),
+        // Claude translation through the chat server: this week's pages and the reader's own key (which works with
+        // Claude AI Translation off too, so the row stays).
+        if (AITranslationModel.server)
+          ListenableBuilder(
+            listenable: CloudTranslator.shared,
+            builder: (context, _) => SettingsLinkRow(
+              key: const ValueKey('reader.settings.cloudTranslation'),
+              title: L10n.text('AI Translation'),
+              value: CloudTranslationSettingsView.summary(CloudTranslator.shared),
+              onTap: () async {
+                await Navigator.of(context)
+                    .push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationSettingsView(translator: CloudTranslator.shared)));
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+        // The downloadable models that read Japanese comic lettering in place of ML Kit.
+        if (ComicTextModelStore.shared case final comicText?)
+          ListenableBuilder(
+            listenable: comicText,
+            builder: (context, _) => SettingsLinkRow(
+              key: const ValueKey('reader.settings.comicText'),
+              title: L10n.text('Comic Text Recognition'),
+              value: ComicTextPreferences.status(installed: comicText.installed != null),
+              onTap: () async {
+                await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const ComicTextSettingsView()));
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+        // The standard translation is drawn over the page too, so these apply to both.
+        _ToggleRow(
+          key: const ValueKey('reader.settings.translationEffects'),
+          title: L10n.text('Leave Sound Effects Untranslated'),
+          help: 'Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.',
+          value: _bool(TranslationStyle.effectsKey, true),
+          onChanged: (value) => _set(TranslationStyle.effectsKey, value),
+        ),
+        _PickerRow<TranslationBackground>(
+          title: L10n.text('Text Background'),
+          help: 'The color behind AI translation’s text. The text turns white on black and black on the others.',
+          options: [for (final background in TranslationBackground.values) (background, L10n.text(background.title))],
+          selected: TranslationStyle.stored(_defaults).background,
+          onSelected: (value) => _set(TranslationStyle.backgroundKey, value.name),
+        ),
+        FormRow(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: Text(L10n.text('Background Opacity'))),
+                  Text(
+                    '${(TranslationStyle.stored(_defaults).opacity * 100).round()}%',
+                    style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: TegnalSlider(
+                  value: TranslationStyle.stored(_defaults).opacity,
+                  min: TranslationStyle.minimumOpacity,
+                  label: L10n.text('Background Opacity'),
+                  onChanged: (value) => _set(TranslationStyle.opacityKey, (value * 20).round() / 20),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// What the viewer's Translation row opens: the translation part of Settings → Language & Translation for this mode
+/// (the Claude switch and the viewer's translation options), the same rows and storage as that page.
+class TranslationSettingsPage extends StatefulWidget {
+  const TranslationSettingsPage({super.key, required this.preferences, this.booru = false});
+  final Preferences preferences;
+  final bool booru;
+
+  @override
+  State<TranslationSettingsPage> createState() => _TranslationSettingsPageState();
+}
+
+class _TranslationSettingsPageState extends State<TranslationSettingsPage> {
+  @override
+  Widget build(BuildContext context) {
+    final row = FormColors.listRow.resolveFrom(context);
+    return SettingsPage(
+      title: L10n.text('Language & Translation'),
+      children: [
+        CloudTranslationSwitchSection(booru: widget.booru, rowColor: row, onChanged: () => setState(() {})),
+        settingsSectionGap,
+        ReaderTranslationSettingsSection(preferences: widget.preferences, booru: widget.booru, rowColor: row),
+      ],
+    );
   }
 }
 

@@ -6,6 +6,8 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, network, help
     /// Video mode's own page, a row at the top of its Settings.
     case playback
+    /// The record of using TEGNAL, a row at the top of every mode's Settings, as Screen Time is in the system's.
+    case usage
     var id: String { rawValue }
 
     var titleKey: String {
@@ -23,6 +25,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .network: "Network"
         case .help: "Help & About"
         case .playback: "Video Playback"
+        case .usage: "usage.title"
         }
     }
     var title: String { L10n.text(titleKey) }
@@ -42,6 +45,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .network: "globe"
         case .help: "questionmark"
         case .playback: "play.rectangle.fill"
+        case .usage: "hourglass"
         }
     }
 
@@ -61,6 +65,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .network: .purple
         case .help: .gray
         case .playback: .orange
+        case .usage: .indigo
         }
     }
 
@@ -84,8 +89,8 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
     static func groups(video: Bool) -> [[SettingsCategory]] { video ? videoGroups : groups }
 
-    /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) on top.
-    static func shown(video: Bool) -> [SettingsCategory] { groups(video: video).flatMap { $0 } + [video ? .playback : .addons] }
+    /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) and Usage on top.
+    static func shown(video: Bool) -> [SettingsCategory] { groups(video: video).flatMap { $0 } + [video ? .playback : .addons, .usage] }
 }
 
 /// How the assistant may change a setting. Every value is text: "on"/"off", an option, a number or tags.
@@ -297,19 +302,6 @@ enum SettingsCatalog {
             add(.init(id: "reader.reducedData", titleKey: "Reduce Image Data Further", category: .viewer, hint: "smaller images, less data", keywords: "data cellular",
                       control: .toggle(reader, "booru.reducedData", default: false)))
         }
-        if ReaderTranslationSession.isSupported {
-            if !booru {
-                add(.init(id: "reader.aiTranslation", titleKey: "Translation Method", category: .viewer, hint: "AI or standard translation", keywords: "translate ai",
-                          control: .init(kind: .choice([("ai", L10n.text("AI Translation")), ("standard", L10n.text("Standard Translation"))]),
-                                         get: { _ in ReaderPreferences.continuousTranslation ? "ai" : "standard" },
-                                         set: { _, value in ReaderPreferences.continuousTranslation = value == "ai" })))
-            }
-            add(.init(id: "reader.translationEffects", titleKey: "Leave Sound Effects Untranslated", category: .viewer, keywords: "translate effect onomatopoeia",
-                      control: .toggle(reader, ReaderTranslationStyle.effectsKey, default: true)))
-            add(.init(id: "reader.translationBackground", titleKey: "Text Background", category: .viewer, keywords: "translate color background",
-                      control: .choice(reader, ReaderTranslationStyle.backgroundKey, default: ReaderTranslationStyle.Background.white.rawValue,
-                                       ReaderTranslationStyle.Background.allCases.map { ($0.rawValue, $0.title) })))
-        }
         add(.init(id: "reader.bottomMenu", titleKey: "Show Quick Menu at Bottom", category: .viewer, control: .toggle(reader, "reader.bottomMenu", default: false)))
         add(.init(id: "reader.pageNumber", titleKey: "Show Page Number", category: .viewer, control: .toggle(reader, "reader.pageNumber", default: false)))
         if !booru {
@@ -371,7 +363,26 @@ enum SettingsCatalog {
             add(.init(id: "language.tagWorks", titleKey: "Tag Works Language", category: .language,
                       control: .choice(comics, TagBrowsing.preferenceKey, default: "all", languages)))
         }
+        // The viewers' translation, on this page since it left the viewer's settings.
+        add(.init(id: "translation.cloud", titleKey: "Claude AI Translation", category: .language,
+                  hint: "on: AI translation sends page text to TEGNAL's translation server and Claude; off: nothing is sent there and the device translates",
+                  keywords: "translate ai claude anthropic server privacy cloud", control: .toggle(comics, CloudTranslationSwitch.key, default: true)))
+        if ReaderTranslationSession.isSupported && !booru {
+            add(.init(id: "translation.method", titleKey: "Translation Method", category: .language, hint: "AI or standard translation", keywords: "translate ai",
+                      control: .init(kind: .choice([("ai", L10n.text("AI Translation")), ("standard", L10n.text("Standard Translation"))]),
+                                     get: { _ in ReaderPreferences.continuousTranslation ? "ai" : "standard" },
+                                     set: { _, value in ReaderPreferences.continuousTranslation = value == "ai" })))
+        }
         add(.init(id: "language.translation", titleKey: "Translation Language", category: .language, keywords: "translate"))
+        add(.init(id: "translation.ai", titleKey: "AI Translation", category: .language, keywords: "translate pages api key deepl chatgpt gemini"))
+        add(.init(id: "translation.comicText", titleKey: "Comic Text Recognition", category: .language, keywords: "translate ocr japanese model"))
+        if ReaderTranslationSession.isSupported {
+            add(.init(id: "translation.effects", titleKey: "Leave Sound Effects Untranslated", category: .language, keywords: "translate effect onomatopoeia",
+                      control: .toggle(reader, ReaderTranslationStyle.effectsKey, default: true)))
+            add(.init(id: "translation.background", titleKey: "Text Background", category: .language, keywords: "translate color background",
+                      control: .choice(reader, ReaderTranslationStyle.backgroundKey, default: ReaderTranslationStyle.Background.white.rawValue,
+                                       ReaderTranslationStyle.Background.allCases.map { ($0.rawValue, $0.title) })))
+        }
         if !booru && FeedTitleTranslation.isSupported {
             add(.init(id: "language.feedTitles", titleKey: "Translate Titles in Lists", category: .language, hint: "translates work titles in Explore, search and Saved on this device",
                       keywords: "translate title feed list", control: .toggle(comics, FeedTitleTranslation.comicsKey, default: false)))
@@ -480,9 +491,13 @@ enum SettingsCatalog {
         add(.init(id: "privacy.siri", titleKey: "siri.settings.library", category: .privacy, hint: "saved comics and folders can be found in Spotlight and Siri", keywords: "siri spotlight search apple intelligence shortcuts",
                   control: .init(kind: .toggle, get: { _ in onOff(privacy().bool(forKey: SiriLibraryIndex.key)) },
                                  set: { env, value in privacy().set(value == "on", forKey: SiriLibraryIndex.key); SiriLibraryIndex.refresh(env: env) })))
-        add(.init(id: "network.bypass", titleKey: "Bypass Network Filtering", category: .network, hint: "blocked websites connect without a separate VPN or bypass app", keywords: "network block sni vpn https unicorn",
-                  control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn) },
-                                 set: { _, value in privacy().set(value == "on", forKey: NetworkBypass.key); NetworkBypass.applyStored() })))
+        for mode in NetworkBypass.Mode.allCases {
+            add(.init(id: "network.bypass." + mode.rawValue, titleKey: "Strong Network Security", detailKey: mode.titleKey, category: .network,
+                      hint: "\(mode.rawValue) mode's websites the network blocks connect without a separate VPN or bypass app",
+                      keywords: "network block bypass filtering sni vpn https unicorn " + mode.rawValue,
+                      control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn(mode)) },
+                                     set: { _, value in NetworkBypass.set(value == "on", for: mode) })))
+        }
         add(.init(id: "network.dns", titleKey: "Encrypted DNS", category: .network, keywords: "network dns",
                   control: .init(kind: .choice(EncryptedDNS.choices.map { ($0.rawValue, $0.title) }), get: { _ in EncryptedDNS.current.rawValue },
                                  set: { _, value in
@@ -497,6 +512,7 @@ enum SettingsCatalog {
         add(.init(id: "help.privacyPolicy", titleKey: "Privacy Policy", category: .help))
         add(.init(id: "help.licenses", titleKey: "Open Source Licenses", category: .help))
         add(.init(id: "help.reset", titleKey: "Reset Settings to Defaults", category: .help, keywords: "reset default"))
+        add(.init(id: "usage", titleKey: "usage.title", category: .usage, keywords: "usage screen time statistics stats history activity streak days record dashboard"))
         return items
     }
 

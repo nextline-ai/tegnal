@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
 import '../content/site_account.dart' show SiteClearance;
-import '../support/network_bypass.dart' show SiteCooldown, SiteRefusing;
+import '../support/network_bypass.dart' show BypassMode, SiteCooldown, SiteRefusing;
 import '../support/web_client.dart';
 import 'video_models.dart';
 
@@ -103,7 +103,7 @@ class VideoTransport {
     math.Random? random,
   }) : _seeds = Map.of(cookies),
        _cookies = Map.of(cookies),
-       _send = send ?? routed(ContentTransport.defaultFetcher()),
+       _send = send ?? routed(ContentTransport.defaultFetcher(BypassMode.video)),
        politeness = politeness ?? (send == null ? VideoPoliteness.browser : VideoPoliteness.immediate),
        cooldown = cooldown ?? (send == null ? SiteCooldown.shared : SiteCooldown(notifies: false)),
        _solve = send == null ? (solve ?? ((url, agent) => solver?.call(url, agent) ?? Future.value(false))) : solve,

@@ -252,7 +252,7 @@ struct BooruPostView: View {
     }
     @State private var translationRequest: ReaderTranslationRequest?
     /// AI translation over every post as it comes into view, as the comics reader translates pages.
-    @State private var translation = ReaderTranslationSession()
+    @State private var translation = ReaderTranslationSession(area: .image)
     /// The switch under the image stays after it turns translation off, until Translate closes it.
     @State private var showsTranslationBar = false
     @SwiftUI.AppStorage(ReaderTranslationStyle.backgroundKey, store: ReaderPreferences.booruDefaults) private var translationBackground = ReaderTranslationStyle.Background.white.rawValue
@@ -313,6 +313,7 @@ struct BooruPostView: View {
     }
     private func recordViewing(_ post: BooruPost) {
         guard challenge == nil, let dwell = viewing.finish() else { return }
+        UsageRecorder.shared.add(.viewing, .image, dwell.seconds)
         try? store.recordDwell(dwell, post: post, context: contextForPost?(post) ?? discovery)
     }
     private var isActive: Bool { !exiting && (challenge != nil || env.mode == browsingMode) && scenePhase == .active }
@@ -449,7 +450,7 @@ struct BooruPostView: View {
             .task(id: post.id) {
                 if store.confirmedGoldRestrictedIDs.contains(post.id) { skipGoldRestricted(post.id); return }
                 try? store.observeTaste(post, context: activeDiscovery)
-                if challenge == nil { env.recentImages.opened(post) }
+                if challenge == nil { env.recentImages.opened(post); UsageRecorder.shared.add(.opened, .image) }
                 positionChanged(post)
             }
             .task(id: "\(post.id):\(waitingForMedia):\(isActive)") {
@@ -634,7 +635,7 @@ struct BooruPostView: View {
     /// The switch under the image; AI or standard becomes what Translate starts next time.
     private func setTranslationMode(_ mode: ReaderTranslationMode) {
         guard mode != translationMode else { return }
-        if mode == .ai, !CloudTranslator.hasConsent {
+        if mode == .ai, CloudTranslator.needsConsent {
             askingCloudConsent = true
             return
         }
@@ -1010,7 +1011,7 @@ struct BooruPostView: View {
     /// and says so. A new tap replaces a search still going.
     private func moveToShown(_ delta: Int) {
         shownSearch?.cancel(); shownSearch = nil; seekingShown = false
-        let censor = CensorSettings.load()
+        let censor = CensorSettings.loadIfEnabled()
         guard censor.keepsParts, pagination.isActive, delta != 0 else { move(delta); return }
         let direction = delta < 0 ? -1 : 1
         let startID = post.id, searchID = UUID()
@@ -1151,7 +1152,7 @@ struct BooruPostView: View {
         if !item.isVideo, let url = item.viewerURL(original: loadOriginal, reducedData: reducedData) {
             await BooruViewerImageCache.shared.prefetch(url: url, server: host)
             // With Censor on, check the next still too, so it is covered when the reader gets there.
-            let censor = CensorSettings.load()
+            let censor = CensorSettings.loadIfEnabled()
             if censor.enabled, !item.isAnimated, !Task.isCancelled {
                 await CensorEngine.shared.prefetch(url: url, server: host, settings: censor)
             }

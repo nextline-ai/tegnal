@@ -4,7 +4,7 @@ import WebKit
 
 /// Bounded chunked downloads. The delegate rejects foreign redirects before following them.
 final class ContentTransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    static let shared = ContentTransport(splitRoute: { NetworkBypass.route })
+    static let shared = ContentTransport(splitRoute: { NetworkBypass.route(for: .comics) })
     /// The route through the app's own proxy, which sends the first packet in pieces; nil when there is none.
     typealias SplitRoute = @Sendable () -> ProxyConfiguration?
     typealias BrowserFetch = @Sendable (URL, URL, Int, Range<Int>?, TimeInterval) async throws -> (Data, HTTPURLResponse)

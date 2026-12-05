@@ -353,7 +353,7 @@ final class BooruStore: @unchecked Sendable {
             return adding
         }
         revision += 1
-        if adding { warmSavedPreview(post) } else { BooruThumbnailCache.shared.release(post) }
+        if adding { warmSavedPreview(post); Task { @MainActor in UsageRecorder.shared.add(.saves, .image) } } else { BooruThumbnailCache.shared.release(post) }
     }
 
     func favorites(serverIDs: [String], folderID: String? = nil) -> [BooruPost] {
@@ -503,7 +503,7 @@ final class BooruStore: @unchecked Sendable {
     }
 
     func saveFavorite(_ post: BooruPost, folderID: String? = nil, context: DiscoveryContext? = nil) throws {
-        try database.write { db in
+        let added = try database.write { db in
             // Kept only in Downloads, it is saved as a new favorite would be.
             let existing = try String.fetchOne(db, sql: "SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?", arguments: [post.serverID, post.postID])
                 .flatMap { $0 == BooruFolder.downloadsID ? nil : $0 }
@@ -514,9 +514,12 @@ final class BooruStore: @unchecked Sendable {
             if existing == nil, let context { try TasteStore.record(.save, item: Self.tasteItem(post, db: db), context: context, db: db) }
             else if existing == nil { try TasteStore.record(.imported, item: Self.tasteItem(post, db: db), db: db) }
             else if existing != nil { try TasteStore.record(.metadata, item: Self.tasteItem(post, db: db), db: db) }
+            return existing == nil
         }
         revision += 1
         warmSavedPreview(post)
+        // A save chosen in the app; imports and account syncs come without a context.
+        if added, context != nil { Task { @MainActor in UsageRecorder.shared.add(.saves, .image) } }
     }
 
     private func warmSavedPreview(_ post: BooruPost) {

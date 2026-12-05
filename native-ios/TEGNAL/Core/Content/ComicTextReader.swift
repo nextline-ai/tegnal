@@ -3,10 +3,13 @@ import CoreML
 import Foundation
 import ImageIO
 
-/// Reads Japanese comic lettering with two downloaded models instead of Vision: a detector finds each
-/// block of lettering (inside a balloon or not), and a recognizer made for comics reads each block
-/// whole, vertical columns and furigana included. Vision reads printed lines well but splits or
-/// misreads vertical balloon text; these models were trained on comic pages.
+/// Reads comic lettering with downloaded models instead of reading the whole page with Vision: a detector
+/// finds each block of lettering (inside a balloon or not) and its text mask, and each block is read on
+/// its own. Japanese blocks go to a recognizer made for comics that reads a block whole, vertical columns
+/// and furigana included; Vision reads printed lines well but splits or misreads vertical balloon text.
+/// Blocks in other scripts (English, Korean, Chinese…) are read by Vision one block at a time, which keeps
+/// joined balloons apart and reads small lettering closer than a page-wide reading does. Either way the
+/// text mask sets each translation where its lettering was.
 ///
 /// The models: comic-text-detector's text-block output (YOLO-style, GPL-3.0, by dmMaze; converted from
 /// its author's published weights only) and manga-ocr-base (ViT encoder + BERT decoder, Apache-2.0,
@@ -28,13 +31,60 @@ actor ComicTextReader {
         let vocabulary: [String]
     }
 
+    /// How each block of a page is read.
+    enum Recognizer: Equatable, Sendable {
+        /// Manga OCR: a Japanese work.
+        case japanese
+        /// Vision on each block, in the work's recognition languages (an English, Korean or Chinese work…).
+        case vision([String])
+        /// No language is known (image mode, a work without one): each block's script picks its reader,
+        /// Manga OCR for Japanese lettering and Vision for the rest.
+        case script
+    }
+
+    /// The detector's findings on one page: its blocks, and the page and text mask that place each
+    /// translation. A page read a second time (in another language) reuses them instead of detecting again.
+    struct Detection: Sendable {
+        let blocks: [Block]
+        let page: ComicTextTypesetting.Page?
+        let mask: [Float]?
+    }
+
     private var models: Models?
     private var loadedVersion: Int?
 
-    /// Whether a work's pages are read with the models: the work is Japanese (the recognizer reads
-    /// only Japanese; other languages keep Vision) and the models are installed.
+    /// A page taller than this many times its width (a webtoon strip) shrinks so much in the detector's
+    /// square that its lettering is lost; other languages read such pages with Vision as before.
+    nonisolated static let longestShape: CGFloat = 2
+
+    /// Whether a Japanese work's pages are read with the models: the models are installed.
     nonisolated static func usable(forLanguage code: String?) -> Bool {
         needed(forLanguage: code) && ComicTextModelFiles.installed() != nil
+    }
+
+    /// How a page of a work in `code` (nil when unknown) is read with the models, or nil when it is not:
+    /// a Japanese work with Manga OCR; a work Vision has recognition `languages` for with Vision on each
+    /// block; anything else by each block's script. A work already in the `target` language is not read,
+    /// and a long strip only when it is Japanese (the models are required for Japanese AI translation).
+    nonisolated static func recognizer(forLanguage code: String?, languages: [String]?, target: String,
+                                       width: Int, height: Int) -> Recognizer? {
+        let target = Locale.Language(identifier: target).languageCode?.identifier ?? target
+        if code == "ja" { return target == "ja" ? nil : .japanese }
+        guard code != target, width > 0, height > 0,
+              CGFloat(max(width, height)) <= CGFloat(min(width, height)) * longestShape else { return nil }
+        if code != nil, let languages, !languages.isEmpty { return .vision(languages) }
+        return .script
+    }
+
+    /// `recognizer(...)` when the models are installed and this system's Vision has the request the
+    /// per-block reading uses (iOS 18).
+    nonisolated static func installedRecognizer(forLanguage code: String?, languages: [String]?, target: String,
+                                                width: Int, height: Int) -> Recognizer? {
+        #if DEBUG
+        if visionForTests { return nil }
+        #endif
+        guard #available(iOS 18.0, *), ComicTextModelFiles.installed() != nil else { return nil }
+        return recognizer(forLanguage: code, languages: languages, target: target, width: width, height: height)
     }
 
     /// AI translation of a Japanese work needs the models: it does not start without them.
@@ -50,14 +100,14 @@ actor ComicTextReader {
     nonisolated(unsafe) static var visionForTests = false
     #endif
 
-    /// Blocks in Japanese reading order where no panel layout is at hand: rows from the top, each
-    /// row right to left.
-    nonisolated static func ordered(_ regions: [ReaderTextRegion]) -> [ReaderTextRegion] {
+    /// Blocks in reading order where no panel layout is at hand: rows from the top, each row right to
+    /// left (Japanese) or left to right.
+    nonisolated static func ordered(_ regions: [ReaderTextRegion], rightToLeft: Bool = true) -> [ReaderTextRegion] {
         var waiting = regions.sorted { $0.bounds.maxY > $1.bounds.maxY }
         var ordered: [ReaderTextRegion] = []
         while let first = waiting.first {
             let row = waiting.prefix { $0.bounds.maxY >= first.bounds.midY }
-            ordered += row.sorted { $0.bounds.midX > $1.bounds.midX }
+            ordered += row.sorted { rightToLeft ? $0.bounds.midX > $1.bounds.midX : $0.bounds.midX < $1.bounds.midX }
             waiting.removeFirst(row.count)
         }
         return ordered
@@ -68,9 +118,9 @@ actor ComicTextReader {
         loadedVersion = nil
     }
 
-    /// The image's lettering as reader regions (Vision's bottom-left coordinates), one per block,
-    /// each placed where its lettering was (or left to the reader's balloon layout without a mask).
-    func read(_ image: CGImage) async throws -> [ReaderTextRegion] {
+    /// The detector's blocks and text mask for a page. Each page is detected once: its readings in one
+    /// language or another share this.
+    func detection(_ image: CGImage) throws -> Detection {
         let models = try load()
         let found = try detect(image, with: models.detector)
         // The text mask sets each translation where its lettering was (ComicTextTypesetting).
@@ -78,25 +128,87 @@ actor ComicTextReader {
         let mask = page.flatMap { page in
             found.mask.map { ComicTextTypesetting.mask($0, side: ComicTextDecoding.detectorSide, drawn: found.drawn, width: page.width, height: page.height) }
         }
+        return Detection(blocks: found.blocks, page: page, mask: mask)
+    }
+
+    /// The image's lettering as reader regions (Vision's bottom-left coordinates), one per block (or per
+    /// balloon of a block that runs over two), each placed where its lettering was (or left to the reader's
+    /// balloon layout without a mask). `detection` is the page's, when it was detected already.
+    func read(_ image: CGImage, recognizer: Recognizer = .japanese, detection: Detection? = nil) async throws -> [ReaderTextRegion] {
+        let models = try load()
+        let found = try detection ?? self.detection(image)
         var regions: [ReaderTextRegion] = []
         for block in found.blocks {
             try Task.checkCancellation()
-            guard let text = try recognize(block.box, in: image, models: models), text.contains(where: \.isLetter) else { continue }
-            let box = block.box
-            let pixelWidth = box.width * CGFloat(image.width), pixelHeight = box.height * CGFloat(image.height)
-            let layout = ComicTextDecoding.layout(width: pixelWidth, height: pixelHeight, characters: text.count)
-            var region = ReaderTextRegion(text: text, bounds: Self.vision(box), lines: layout.lines, vertical: layout.vertical,
-                                          confidence: block.score)
-            if let page, let mask,
-               let set = ComicTextTypesetting.layout(box: box, page: page, mask: mask, vertical: layout.vertical, columns: layout.lines) {
-                region.placement = ReaderTranslationPlacement(
-                    bounds: Self.vision(set.label), background: set.paper, erase: Self.vision(set.erase), ink: set.ink,
-                    patches: set.patch.map { [ReaderTranslationPatch(area: Self.vision(set.erase), png: $0)] } ?? [],
-                    outlined: !set.enclosed, characterHeight: set.characterHeight)
+            switch recognizer {
+            case .japanese:
+                if let region = try japanese(block, in: image, models: models, found: found) { regions.append(region) }
+            case .vision(let languages):
+                guard #available(iOS 18.0, *) else { throw ComicTextError.modelFailed }
+                regions += try await vision(block, in: image, languages: languages, models: models, found: found)
+            case .script:
+                guard #available(iOS 18.0, *) else { throw ComicTextError.modelFailed }
+                regions += try await vision(block, in: image, languages: nil, models: models, found: found)
             }
-            regions.append(region)
         }
         return regions
+    }
+
+    /// A block read whole by Manga OCR.
+    private func japanese(_ block: Block, in image: CGImage, models: Models, found: Detection) throws -> ReaderTextRegion? {
+        guard let text = try recognize(block.box, in: image, models: models), text.contains(where: \.isLetter) else { return nil }
+        let box = block.box
+        let pixelWidth = box.width * CGFloat(image.width), pixelHeight = box.height * CGFloat(image.height)
+        let layout = ComicTextDecoding.layout(width: pixelWidth, height: pixelHeight, characters: text.count)
+        return region(text, box: box, lines: layout.lines, vertical: layout.vertical, score: block.score, found: found)
+    }
+
+    /// A block read by Vision, in `languages` or (nil) among the languages it detects. A block whose reading
+    /// has kana when no language is known, or a tall one Vision reads nothing of where it may be Japanese or
+    /// Chinese (vertical columns this system cannot read), goes to Manga OCR instead. Lines of two balloons the
+    /// detector took as one block become two regions, each placed over its own lettering.
+    @available(iOS 18.0, *)
+    private func vision(_ block: Block, in image: CGImage, languages: [String]?, models: Models, found: Detection) async throws -> [ReaderTextRegion] {
+        let area = ComicTextDecoding.readingArea(block.box)
+        guard let crop = ComicTextPixels.crop(image, area: area) else { return [] }
+        let read = try await ReaderTextRecognizer.recognize(crop, languages: languages, includesConfidence: true)
+        try Task.checkCancellation()
+        let lines = ComicTextDecoding.latinLookalikes(read.map { ComicTextDecoding.placed($0, readIn: area) }, languages: languages)
+        let tall = block.box.height * CGFloat(image.height) > block.box.width * CGFloat(image.width) * 1.15
+        switch ComicTextDecoding.reader(for: lines.map(\.text).joined(), tall: tall, languages: languages) {
+        case .none:
+            return []
+        case .mangaOCR:
+            guard let region = try japanese(block, in: image, models: models, found: found), ComicTextDecoding.hasCJK(region.text) else { return [] }
+            return [region]
+        case .vision:
+            let code = languages?.first.flatMap { Locale.Language(identifier: $0).languageCode?.identifier }
+            let groups = ReaderBalloonGrouping.balloons(lines, language: code, tight: true).filter { $0.text.contains(where: \.isLetter) }
+            return groups.map { group in
+                // One balloon: the detector's block, which the mask typesetting was made for. Two or more: each
+                // group's own lines, a little grown, inside the block.
+                let box = groups.count == 1 ? block.box : ComicTextDecoding.groupBox(Self.topLeft(group.bounds), in: block.box)
+                return region(group.text, box: box, lines: group.lines, vertical: group.vertical, score: block.score, found: found)
+            }
+        }
+    }
+
+    /// A region for lettering in `box` (normalized, top-left origin), set from the text mask when there is one.
+    private func region(_ text: String, box: CGRect, lines: Int, vertical: Bool, score: Float, found: Detection) -> ReaderTextRegion {
+        var region = ReaderTextRegion(text: text, bounds: Self.vision(box), lines: lines, vertical: vertical, confidence: score)
+        if let page = found.page, let mask = found.mask,
+           let set = ComicTextTypesetting.layout(box: box, page: page, mask: mask, vertical: vertical, columns: lines) {
+            region.placement = ReaderTranslationPlacement(
+                bounds: Self.vision(set.label), background: set.paper, erase: Self.vision(set.erase), ink: set.ink,
+                patches: set.patch.map { [ReaderTranslationPatch(area: Self.vision(set.erase), png: $0)] } ?? [],
+                outlined: !set.enclosed, characterHeight: set.characterHeight)
+        }
+        return region
+    }
+
+    /// A Vision (bottom-left) normalized rectangle with a top-left origin.
+    nonisolated static func topLeft(_ box: CGRect) -> CGRect {
+        CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
     }
 
     /// A top-left normalized rectangle in Vision's bottom-left coordinates.
@@ -280,6 +392,83 @@ enum ComicTextDecoding {
         }))
     }
 
+    /// Which reader a block goes to after Vision read it as `text`.
+    enum BlockReader: Equatable { case vision, mangaOCR, none }
+
+    /// Kana mean Japanese lettering, which Manga OCR reads best, when no language is known (`languages` nil).
+    /// A tall block Vision read nothing of is vertical lettering this system's Vision cannot read: Manga OCR
+    /// tries it when it may be Japanese or Chinese (no language known, or a Chinese work). Anything else Vision
+    /// read stays Vision's; a block with nothing read is left alone.
+    static func reader(for text: String, tall: Bool, languages: [String]?) -> BlockReader {
+        if languages == nil, hasKana(text) { return .mangaOCR }
+        if text.contains(where: \.isLetter) { return .vision }
+        let mayBeVerticalCJK = languages?.contains { ["zh", "yue"].contains(Locale.Language(identifier: $0).languageCode?.identifier ?? "") } ?? true
+        return tall && mayBeVerticalCJK ? .mangaOCR : .none
+    }
+
+    static func hasKana(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x3041...0x3096).contains($0.value) || (0x30A1...0x30FA).contains($0.value) }
+    }
+
+    /// Kana or Han: what Manga OCR's reading must hold to be kept for a block it read in place of Vision.
+    static func hasCJK(_ text: String) -> Bool {
+        hasKana(text) || text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }
+    }
+
+    /// Capital Cyrillic letters drawn like Latin ones, and those Latin letters.
+    private static let lookalikes: [Character: Character] = [
+        "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "У": "Y", "Х": "X",
+        "І": "I", "Ј": "J", "Ѕ": "S",
+    ]
+
+    /// Vision sometimes reads a short line of Latin capitals as Cyrillic ("OKAY?" as "ОКАУ?"), which then
+    /// counts as another language and is translated as nonsense. In a block whose other lines are Latin, a line
+    /// made only of Cyrillic capitals drawn like Latin ones is turned back, unless the work is in a Cyrillic language.
+    static func latinLookalikes(_ lines: [ReaderTextRegion], languages: [String]?) -> [ReaderTextRegion] {
+        if languages?.contains(where: { ["ru", "uk", "bg", "sr", "be", "mk", "kk"].contains(Locale.Language(identifier: $0).languageCode?.identifier ?? "") }) == true {
+            return lines
+        }
+        func cyrillic(_ c: Character) -> Bool { c.unicodeScalars.allSatisfy { (0x0400...0x04FF).contains($0.value) } }
+        let latin = lines.contains { line in line.text.contains { $0.isLetter && $0.isASCII } }
+        guard latin else { return lines }
+        return lines.map { line in
+            let letters = line.text.filter(\.isLetter)
+            guard letters.contains(where: cyrillic), letters.allSatisfy({ $0.isASCII || lookalikes[$0] != nil }) else { return line }
+            var copy = ReaderTextRegion(text: String(line.text.map { lookalikes[$0] ?? $0 }), bounds: line.bounds, lines: line.lines,
+                                        vertical: line.vertical, confidence: line.confidence, recognizedVertical: line.recognizedVertical)
+            copy.placement = line.placement
+            return copy
+        }
+    }
+
+    /// Each side of the area Vision reads a block in grows by this share of the block: Vision misses
+    /// letters that touch its image's edge.
+    static let readingMargin: CGFloat = 0.12
+
+    /// The area (normalized, top-left origin) Vision reads a block in.
+    static func readingArea(_ box: CGRect) -> CGRect {
+        box.insetBy(dx: -box.width * readingMargin, dy: -box.height * readingMargin).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    /// A line Vision read in `area` (normalized to the page, top-left origin), in the page's Vision coordinates.
+    static func placed(_ line: ReaderTextRegion, readIn area: CGRect) -> ReaderTextRegion {
+        let b = line.bounds
+        // Vision's origin is at the bottom left, of the crop and of the page alike.
+        return ReaderTextRegion(text: line.text,
+                                bounds: CGRect(x: area.minX + b.minX * area.width, y: 1 - area.maxY + b.minY * area.height,
+                                               width: b.width * area.width, height: b.height * area.height),
+                                lines: line.lines, vertical: line.vertical, confidence: line.confidence,
+                                recognizedVertical: line.recognizedVertical)
+    }
+
+    /// The box of one balloon's lines inside a block that runs over two: grown by a quarter of its short
+    /// side (Vision's lines hug the letters; the mask's strokes reach a little past them), kept in the block.
+    static func groupBox(_ lines: CGRect, in block: CGRect) -> CGRect {
+        let grow = min(lines.width, lines.height) * 0.25
+        let grown = lines.insetBy(dx: -grow, dy: -grow).intersection(block.insetBy(dx: -block.width * cropMargin, dy: -block.height * cropMargin))
+        return grown.isNull || grown.isEmpty ? lines : grown
+    }
+
     /// How a block of `characters` set in a `width` × `height` box runs: tall blocks are vertical
     /// columns; the count of columns (or lines) comes from the character size that fills the box.
     static func layout(width: CGFloat, height: CGFloat, characters: Int) -> (vertical: Bool, lines: Int) {
@@ -293,6 +482,25 @@ enum ComicTextDecoding {
 
 /// Small bitmaps for the models' inputs.
 enum ComicTextPixels {
+    /// The pixels of `area` (normalized, top-left origin) on white, scaled up so the short side has at
+    /// least `shortSide` pixels: Vision reads small lettering better a little larger.
+    static func crop(_ image: CGImage, area: CGRect, shortSide: CGFloat = 96) -> CGImage? {
+        let pixels = CGRect(x: area.minX * CGFloat(image.width), y: area.minY * CGFloat(image.height),
+                            width: area.width * CGFloat(image.width), height: area.height * CGFloat(image.height)).integral
+            .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard pixels.width >= 4, pixels.height >= 4, let piece = image.cropping(to: pixels) else { return nil }
+        let scale = max(1, shortSide / min(pixels.width, pixels.height))
+        let width = Int((pixels.width * scale).rounded()), height = Int((pixels.height * scale).rounded())
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.interpolationQuality = .high
+        context.draw(piece, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
+    }
+
     /// RGBA bytes of a black `side` square with the image drawn at `size` from its top-left corner.
     static func letterboxed(_ image: CGImage, side: Int, size: CGSize) -> [UInt8]? {
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,

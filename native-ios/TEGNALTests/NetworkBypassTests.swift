@@ -1,5 +1,6 @@
 import XCTest
 import Network
+import WebKit
 @testable import TEGNAL
 
 final class NetworkBypassTests: XCTestCase {
@@ -243,7 +244,7 @@ final class SiteCooldownTests: XCTestCase {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RefusingSite.self]
         RefusingSite.reset()
-        let sessions = RoutedSessions(configuration: config, delegate: nil, guarded: true)
+        let sessions = RoutedSessions(configuration: config, delegate: nil, mode: .image, guarded: true)
         let host = "refuses-\(UUID().uuidString.prefix(8).lowercased()).test"
         let url = URL(string: "https://\(host)/a.jpg")!
         let (_, first) = try await sessions.data(for: URLRequest(url: url))
@@ -274,4 +275,154 @@ private final class RefusingSite: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+}
+
+/// Strong Network Security's three switches, one per viewing mode, and image mode's quiet route reset.
+final class NetworkBypassModeTests: XCTestCase {
+    private let keys = [NetworkBypass.legacyKey] + NetworkBypass.Mode.allCases.map(NetworkBypass.key)
+    private var saved: [Any?] = []
+    private var proxyWasRunning = false
+
+    override func setUp() {
+        super.setUp()
+        saved = keys.map { ContentPreferences.defaults.object(forKey: $0) }
+        proxyWasRunning = NetworkBypass.proxy.port != nil
+    }
+
+    override func tearDown() {
+        for (key, value) in zip(keys, saved) { ContentPreferences.defaults.set(value, forKey: key) }
+        if proxyWasRunning { NetworkBypass.proxy.start() } else { NetworkBypass.proxy.stop() }
+        super.tearDown()
+    }
+
+    private func set(image: Bool, comics: Bool, video: Bool) {
+        let defaults = ContentPreferences.defaults
+        defaults.removeObject(forKey: NetworkBypass.legacyKey)
+        defaults.set(image, forKey: NetworkBypass.key(.image))
+        defaults.set(comics, forKey: NetworkBypass.key(.comics))
+        defaults.set(video, forKey: NetworkBypass.key(.video))
+    }
+
+    func testTheOldSwitchSeedsEveryModeOnce() throws {
+        let name = "bypass-migration-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        for mode in NetworkBypass.Mode.allCases { XCTAssertTrue(NetworkBypass.isOn(mode, in: defaults), "On by default") }
+
+        defaults.set(false, forKey: NetworkBypass.legacyKey)
+        for mode in NetworkBypass.Mode.allCases { XCTAssertFalse(NetworkBypass.isOn(mode, in: defaults), "Read through before the move") }
+        defaults.set(true, forKey: NetworkBypass.key(.video))
+        NetworkBypass.migrate(defaults)
+        XCTAssertNil(defaults.object(forKey: NetworkBypass.legacyKey), "The old switch is gone")
+        XCTAssertEqual(defaults.object(forKey: NetworkBypass.key(.image)) as? Bool, false)
+        XCTAssertEqual(defaults.object(forKey: NetworkBypass.key(.comics)) as? Bool, false)
+        XCTAssertEqual(defaults.object(forKey: NetworkBypass.key(.video)) as? Bool, true, "A mode already set keeps its own value")
+
+        defaults.set(true, forKey: NetworkBypass.legacyKey)
+        defaults.set(false, forKey: NetworkBypass.key(.image))
+        NetworkBypass.migrate(defaults)
+        XCTAssertFalse(NetworkBypass.isOn(.image, in: defaults), "A stray old value never overrides a mode")
+    }
+
+    func testEachModeTakesTheSplitRouteOnlyWhileItsOwnSwitchIsOn() throws {
+        NetworkBypass.proxy.start()
+        XCTAssertNotNil(NetworkBypass.proxy.port)
+        set(image: false, comics: true, video: false)
+        XCTAssertTrue(NetworkBypass.isOn, "The proxy runs while any mode wants it")
+        XCTAssertNil(NetworkBypass.route(for: .image))
+        XCTAssertNotNil(NetworkBypass.route(for: .comics))
+        XCTAssertNil(NetworkBypass.route(for: .video))
+
+        let host = "filtered-\(UUID().uuidString.prefix(8).lowercased()).test"
+        FilteredHosts.remember(host)
+        defer { FilteredHosts.forget(host) }
+        let url = URL(string: "https://\(host)/a.jpg")
+        let image = RoutedSessions(configuration: .ephemeral, delegate: nil, mode: .image)
+        let comics = RoutedSessions(configuration: .ephemeral, delegate: nil, mode: .comics)
+        defer { image.invalidate(); comics.invalidate() }
+        XCTAssertNil(image.bypass)
+        XCTAssertTrue(image.session(for: url) === image.plain, "Image mode never takes the split route while its switch is off")
+        XCTAssertNotNil(comics.bypass)
+        XCTAssertFalse(comics.session(for: url) === comics.plain, "Comics still does, for a website it filters")
+
+        set(image: true, comics: false, video: false)
+        XCTAssertNotNil(image.bypass, "Turned on, it applies without a relaunch")
+        XCTAssertFalse(image.session(for: url) === image.plain)
+        XCTAssertTrue(comics.session(for: url) === comics.plain)
+
+        set(image: false, comics: false, video: false)
+        XCTAssertFalse(NetworkBypass.isOn)
+        XCTAssertTrue(EncryptedDNS.choices.contains(.off))
+    }
+
+    @MainActor func testWebProfilesFollowTheirModesSwitch() throws {
+        set(image: true, comics: true, video: true)
+        NetworkBypass.proxy.start()
+        let image = WKWebsiteDataStore.nonPersistent()
+        let video = WKWebsiteDataStore.nonPersistent()
+        NetworkBypass.apply(to: image, mode: .image)
+        NetworkBypass.apply(to: video, mode: .video)
+        XCTAssertEqual(image.proxyConfigurations.count, 1)
+        XCTAssertEqual(video.proxyConfigurations.count, 1)
+
+        ContentPreferences.defaults.set(false, forKey: NetworkBypass.key(.image))
+        NetworkBypass.reapply()
+        XCTAssertTrue(image.proxyConfigurations.isEmpty, "A profile already open leaves the route at once")
+        XCTAssertEqual(video.proxyConfigurations.count, 1, "Other modes' profiles keep theirs")
+
+        ContentPreferences.defaults.set(true, forKey: NetworkBypass.key(.image))
+        NetworkBypass.reapply()
+        XCTAssertEqual(image.proxyConfigurations.count, 1)
+    }
+
+    func testAConnectionFailureResetsTheRouteAndIsAskedOnceMore() async throws {
+        var calls = 0
+        var resets: [String?] = []
+        let answer = try await RouteReset.retryingOnce(host: "img.example.test", reset: { resets.append($0) }) { () async throws -> Int in
+            calls += 1
+            if calls == 1 { throw URLError(.secureConnectionFailed) }
+            return 7
+        }
+        XCTAssertEqual(answer, 7)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(resets, ["img.example.test"])
+
+        // A second failure is the answer: no loop.
+        calls = 0; resets = []
+        do {
+            _ = try await RouteReset.retryingOnce(host: "img.example.test", reset: { resets.append($0) }) { () async throws -> Int in
+                calls += 1
+                throw URLError(calls == 1 ? .timedOut : .cannotFindHost)
+            }
+            XCTFail("The second failure is thrown")
+        } catch { XCTAssertEqual((error as? URLError)?.code, .cannotFindHost) }
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(resets.count, 1)
+
+        // Refusals and checks keep today's flow: no reset, no second try.
+        let refusals: [Error] = [BooruError.validationRequired, BooruError.rateLimited, BooruError.authentication, URLError(.cancelled), URLError(.badServerResponse)]
+        for refusal in refusals {
+            calls = 0; resets = []
+            _ = try? await RouteReset.retryingOnce(host: "img.example.test", reset: { resets.append($0) }) { () async throws -> Int in
+                calls += 1
+                throw refusal
+            }
+            XCTAssertEqual(calls, 1, "\(refusal)")
+            XCTAssertTrue(resets.isEmpty, "\(refusal)")
+        }
+        for code in [URLError.secureConnectionFailed, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed] {
+            XCTAssertTrue(RouteReset.isConnectionFailure(URLError(code)), "\(code)")
+        }
+    }
+
+    func testResettingAWebsiteForgetsItsRouteAndEndsItsPause() {
+        let host = "img.reset-\(UUID().uuidString.prefix(8).lowercased()).test"
+        FilteredHosts.remember(host)
+        SiteCooldown.shared.refused(host, retryAfter: 60)
+        XCTAssertTrue(FilteredHosts.contains(host))
+        XCTAssertNotNil(SiteCooldown.shared.cooling(host))
+        RouteReset.reset(host: host)
+        XCTAssertFalse(FilteredHosts.contains(host))
+        XCTAssertNil(SiteCooldown.shared.cooling(host))
+    }
 }

@@ -209,6 +209,9 @@ struct ComicNoSiteSelectionView: View {
 struct ContentFailureView: View {
     let message: String
     let retry: () -> Void
+    /// The mode whose Strong Network Security switch sits under the connection help, when the help
+    /// shows: it says to turn a bypass off if it's on and on if it's off, and this is one.
+    var networkSwitch: NetworkBypass.Mode? = nil
     /// Optional because failures also show in screens hosted outside the app's environment.
     @Environment(AppEnvironment.self) private var env: AppEnvironment?
     @State private var signingIn = false
@@ -246,6 +249,15 @@ struct ContentFailureView: View {
         } description: {
             Text(message)
         } actions: {
+            if let mode = networkSwitch, message.contains(ContentError.initialConnectionHelp) {
+                let on = NetworkBypass.isOn(mode)
+                Button(L10n.text(on ? "network.secure.off" : "network.secure.on", L10n.text(mode.titleKey))) {
+                    NetworkBypass.set(!on, for: mode)
+                    retry()
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("content.networkSwitch")
+            }
             if asksForCheck {
                 Button(L10n.text("Validate Client")) { verifying = true }.buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("content.validate")
@@ -431,11 +443,13 @@ private struct GalleryFeedView: View {
         self.browsesTag = browsesTag
         self.initialText = initialQuery
         isMainFeed = artist == nil && initialQuery.isEmpty
-        let language = browsesArtist ? ArtistBrowsing.language : browsesTag ? TagBrowsing.language : initialQuery.isEmpty ? GalleryQuery.recommended : "all"
         // The main feed opens on the reader's language and Japanese, popular today: the list most readers share, so AI
-        // translations made for one reach the next. A website without that ranking falls back to the latest works.
+        // translations made for one reach the next. With Claude AI Translation off it opens as the reader last left it.
+        // A website without the sort falls back to the latest works.
+        let opening = ExploreOpening.current()
+        let language = browsesArtist ? ArtistBrowsing.language : browsesTag ? TagBrowsing.language : initialQuery.isEmpty ? opening.language : "all"
         _query = State(initialValue: GalleryQuery(language: language, artist: artist, text: initialQuery,
-                                                  sort: artist == nil && initialQuery.isEmpty ? .today : .latest))
+                                                  sort: artist == nil && initialQuery.isEmpty ? opening.sort : .latest))
         _searchText = State(initialValue: initialQuery)
     }
 
@@ -604,7 +618,9 @@ private struct GalleryFeedView: View {
         .onChange(of: query.language) { _, language in
             if browsesArtist { ArtistBrowsing.language = language }
             else if browsesTag && query.text == initialText { TagBrowsing.language = language }
+            else if isMainFeed { ExploreOpening.language = language }
         }
+        .onChange(of: query.sort) { _, sort in if isMainFeed { ExploreOpening.sort = sort } }
         .task(id: "\(isSearchFocused):\(searchText)") {
             suggestions = []; suggesting = false
             guard isSearchFocused else { return }
@@ -864,6 +880,7 @@ private struct GalleryFeedView: View {
         // Names typed in a translation add-on's words are searched as their tags, and the field shows the tags searched.
         let text = AddonRuntime.shared.effects.searchQuery(searchText.trimmingCharacters(in: .whitespacesAndNewlines), mode: .comics)
         if text != searchText.trimmingCharacters(in: .whitespacesAndNewlines) { searchText = text }
+        if !text.isEmpty { UsageRecorder.shared.add(.searches, .comics) }
         if ReaderPreferences.defaults.object(forKey: "search.rememberHistory") as? Bool ?? true {
             try? env.database.recordSearch(text)
             try? env.database.recordTasteSearch(DiscoveryContext(origin: .search, query: text, defaults: env.defaultTags + " " + env.defaultExcludedTags, session: tasteSession))
@@ -2268,5 +2285,30 @@ final class GalleryFeedLoader {
     func cancel() {
         task?.cancel(); generation = UUID(); loading = false
         stopPrefetch(cancelCovers: true)
+    }
+}
+
+/// How Explore's main feed opens (cloud-translation.md, Explore default). While Claude AI Translation is on, everyone
+/// opens on Recommended and Popular Today, so translations made for one reader serve the next; with it off, the feed
+/// opens on the language and sort the reader last chose there. The launch warmup asks for the same.
+enum ExploreOpening {
+    static let languageKey = "explore.mainLanguage"
+    static let sortKey = "explore.mainSort"
+
+    static func current(defaults: UserDefaults = ReaderPreferences.defaults,
+                        cloudTranslation: Bool = CloudTranslationSwitch.isOn) -> (language: String, sort: GallerySort) {
+        guard !cloudTranslation else { return (GalleryQuery.recommended, .today) }
+        return (defaults.string(forKey: languageKey) ?? GalleryQuery.recommended,
+                defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .today)
+    }
+
+    /// The reader's last choices in the main feed, kept whether or not they open it yet.
+    static var language: String {
+        get { ReaderPreferences.defaults.string(forKey: languageKey) ?? GalleryQuery.recommended }
+        set { ReaderPreferences.defaults.set(newValue, forKey: languageKey) }
+    }
+    static var sort: GallerySort {
+        get { ReaderPreferences.defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .today }
+        set { ReaderPreferences.defaults.set(newValue.rawValue, forKey: sortKey) }
     }
 }

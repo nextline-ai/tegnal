@@ -32,9 +32,17 @@ struct LanguageSettingsSection: View {
                 languagePicker("Artist Works Language", help: Self.artistHelp, selection: $artistLanguage, identifier: "settings.artistLanguage")
                 languagePicker("Tag Works Language", help: Self.tagHelp, selection: $tagLanguage, identifier: "settings.tagLanguage")
             }
-            NavigationLink { TranslationLanguageSettings(booru: booru, video: video) } label: {
-                Label(L10n.text("Translation Language"), systemImage: "character.bubble")
-            }.accessibilityIdentifier("settings.translationLanguage")
+            // Video mode translates only its list titles, so its translation language stays here; the viewers'
+            // is in the Translation section below.
+            if video {
+                NavigationLink { TranslationLanguageSettings(booru: booru, video: video) } label: {
+                    Label(L10n.text("Translation Language"), systemImage: "character.bubble")
+                }.accessibilityIdentifier("settings.translationLanguage")
+            }
+        }
+        if !video {
+            CloudTranslationSwitchSection(booru: booru)
+            ReaderTranslationSettingsSection(booru: booru)
         }
         // Comics and video lists can show their titles translated; image mode's posts have none.
         if !booru || video {
@@ -56,6 +64,110 @@ struct LanguageSettingsSection: View {
                 Text(L10n.text("Japanese")).tag("japanese")
                 Text(L10n.text("English")).tag("english")
             }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier(identifier)
+        }
+    }
+}
+
+/// Claude AI Translation: on (the default), AI translation goes through TEGNAL's translation server and Claude; off,
+/// nothing goes there and the device translates (an own API key still works, from this device).
+struct CloudTranslationSwitchSection: View {
+    var booru = false
+    @SwiftUI.AppStorage(CloudTranslationSwitch.key, store: ReaderPreferences.defaults) private var enabled = true
+    var body: some View {
+        Section {
+            Toggle(isOn: $enabled) {
+                Label(L10n.text("Claude AI Translation"), systemImage: "sparkles")
+            }.accessibilityIdentifier("settings.cloudTranslationSwitch")
+        } footer: {
+            Text(L10n.text("cloudTranslation.switch.footer") + (booru ? "" : " " + L10n.text("cloudTranslation.switch.footer.explore")))
+        }
+    }
+}
+
+/// The viewers' translation options, kept per mode (comics in `ReaderPreferences.defaults`, image mode in
+/// `booruDefaults`). They used to be in the viewer's settings, which now opens this page.
+struct ReaderTranslationSettingsSection: View {
+    var booru = false
+    @SwiftUI.AppStorage(ReaderPreferences.continuousTranslationKey, store: ReaderPreferences.defaults) private var continuousTranslation = true
+    @SwiftUI.AppStorage(ReaderTranslationStyle.backgroundKey, store: ReaderPreferences.defaults) private var translationBackground = ReaderTranslationStyle.Background.white.rawValue
+    @SwiftUI.AppStorage(ReaderTranslationStyle.opacityKey, store: ReaderPreferences.defaults) private var translationOpacity = 1.0
+    @SwiftUI.AppStorage(ReaderTranslationStyle.effectsKey, store: ReaderPreferences.defaults) private var keepsEffects = true
+    @SwiftUI.AppStorage("reader.translationLanguage", store: ReaderPreferences.defaults) private var translationLanguage = "system"
+    @SwiftUI.AppStorage(CloudTranslationSwitch.key, store: ReaderPreferences.defaults) private var cloudEnabled = true
+    @State private var comicTextModels = ComicTextModelStore.shared
+    @State private var cloudTranslator = CloudTranslator.shared
+
+    init(booru: Bool = false) {
+        self.booru = booru
+        let preferences = booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults
+        _translationBackground = SwiftUI.AppStorage(wrappedValue: ReaderTranslationStyle.Background.white.rawValue, ReaderTranslationStyle.backgroundKey, store: preferences)
+        _translationOpacity = SwiftUI.AppStorage(wrappedValue: 1.0, ReaderTranslationStyle.opacityKey, store: preferences)
+        _keepsEffects = SwiftUI.AppStorage(wrappedValue: true, ReaderTranslationStyle.effectsKey, store: preferences)
+        _translationLanguage = SwiftUI.AppStorage(wrappedValue: "system", "reader.translationLanguage", store: preferences)
+    }
+
+    /// AI translation's own options apply: always in image mode, and in comics when it is the chosen method.
+    private var usesAITranslation: Bool { ReaderTranslationSession.isSupported && (booru || continuousTranslation) }
+
+    var body: some View {
+        Section(L10n.text("Translation")) {
+            if !booru && ReaderTranslationSession.isSupported {
+                HStack {
+                    SettingsHelpLabel("Translation Method", help: "translation.method.help")
+                    Spacer()
+                    Picker(L10n.text("Translation Method"), selection: $continuousTranslation) {
+                        Text(L10n.text("AI Translation")).tag(true)
+                        Text(L10n.text("Standard Translation")).tag(false)
+                    }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("reader.settings.continuousTranslation")
+                }
+            }
+            NavigationLink { TranslationLanguageSettings(booru: booru) } label: {
+                HStack {
+                    Label(L10n.text("Translation Language"), systemImage: "character.bubble")
+                    Spacer()
+                    Text(translationLanguage == "system" ? L10n.text("System Language") : ReaderTranslationLanguage.name(translationLanguage))
+                        .foregroundStyle(.secondary)
+                }
+            }.accessibilityIdentifier("settings.translationLanguage")
+            NavigationLink { CloudTranslationSettingsView() } label: {
+                HStack {
+                    Text(L10n.text("AI Translation"))
+                    Spacer()
+                    Text(CloudTranslationSettingsView.summary(cloudTranslator)).foregroundStyle(.secondary)
+                }
+            }.accessibilityIdentifier("reader.settings.cloudTranslation")
+            // The week's pages come from the server, asked only while Claude AI Translation is on.
+            .task(id: cloudEnabled) { await cloudTranslator.refresh() }
+            NavigationLink { ComicTextSettingsView() } label: {
+                HStack {
+                    Text(L10n.text("Comic Text Recognition"))
+                    Spacer()
+                    Text(ComicTextSettingsView.status(installed: comicTextModels.installed != nil))
+                        .foregroundStyle(.secondary)
+                }
+            }.accessibilityIdentifier("reader.settings.comicText")
+            if usesAITranslation {
+                Toggle(isOn: $keepsEffects) {
+                    SettingsHelpLabel("Leave Sound Effects Untranslated", help: "Sound effects and any line of one to three letters, even in a speech balloon, stay as drawn. Hand-drawn effects are often misread, and translating them shows words that aren’t there.")
+                }.accessibilityIdentifier("reader.settings.translationEffects")
+                HStack {
+                    SettingsHelpLabel("Text Background", help: "The color behind AI translation’s text. The text turns white on black and black on the others.")
+                    Spacer()
+                    Picker(L10n.text("Text Background"), selection: $translationBackground) {
+                        ForEach(ReaderTranslationStyle.Background.allCases) { Text($0.title).tag($0.rawValue) }
+                    }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("reader.settings.translationBackground")
+                }
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text(L10n.text("Background Opacity"))
+                        Spacer()
+                        Text(Int((translationOpacity * 100).rounded()).formatted(.percent)).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Slider(value: $translationOpacity, in: ReaderTranslationStyle.opacityRange, step: 0.05)
+                        .accessibilityLabel(L10n.text("Background Opacity"))
+                        .accessibilityIdentifier("reader.settings.translationOpacity")
+                }
+            }
         }
     }
 }
