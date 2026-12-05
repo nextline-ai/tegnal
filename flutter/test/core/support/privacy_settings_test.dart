@@ -8,6 +8,7 @@ import 'package:tegnal/core/content/manga_urls.dart';
 import 'package:tegnal/core/content/recent_works.dart';
 import 'package:tegnal/core/storage/app_database.dart';
 import 'package:tegnal/core/storage/library_backup.dart';
+import 'package:tegnal/core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/support/privacy_settings.dart';
 import 'package:tegnal/core/taste/taste_models.dart';
@@ -108,17 +109,27 @@ void main() {
       expect(EncryptedDNS.automatic.endpoint, isNull);
     });
 
-    test('Auto is the default, and Off is not a choice while the bypass is on', () {
+    test('Auto is the default, and Off is not a choice while any mode\'s Strong Network Security is on', () {
+      void setAll(bool on) {
+        for (final mode in BypassMode.values) {
+          ContentPreferences.defaults.set(NetworkBypass.key(mode), on);
+        }
+      }
+
       ContentPreferences.defaults.remove(PrivacySettings.encryptedDNSKey);
-      ContentPreferences.defaults.set('network.bypass', true);
+      setAll(true);
       expect(EncryptedDNS.current, EncryptedDNS.automatic);
       expect(EncryptedDNS.choices, isNot(contains(EncryptedDNS.off)));
       ContentPreferences.defaults.set(PrivacySettings.encryptedDNSKey, 'off');
       expect(EncryptedDNS.current, EncryptedDNS.automatic);
-      ContentPreferences.defaults.set('network.bypass', false);
+      setAll(false);
       expect(EncryptedDNS.current, EncryptedDNS.off);
       expect(EncryptedDNS.choices, contains(EncryptedDNS.off));
-      ContentPreferences.defaults.remove('network.bypass');
+      ContentPreferences.defaults.set(NetworkBypass.key(BypassMode.video), true);
+      expect(EncryptedDNS.current, EncryptedDNS.automatic, reason: 'one mode\'s switch is enough');
+      for (final mode in BypassMode.values) {
+        ContentPreferences.defaults.remove(NetworkBypass.key(mode));
+      }
     });
   });
 

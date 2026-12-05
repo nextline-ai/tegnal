@@ -12,25 +12,68 @@ import '../content/encrypted_hello_fetcher.dart' show FilteredNetworkFetcher;
 import '../content/manga_urls.dart';
 import '../content/site_account.dart' show SiteClearance;
 import 'l10n.dart';
+import 'preferences.dart';
 import 'privacy_settings.dart';
 
-/// `NetworkBypass`: the app's own way past a network that cuts connections by the website name it
-/// reads in the first packet. A small proxy inside the app sends that first packet (the TLS
-/// ClientHello) in pieces, so the name never appears whole, and looks names up over encrypted DNS.
-/// The website's certificate is still checked end to end; the proxy only moves bytes.
+/// The viewing mode a connection belongs to; each has its own Strong Network Security switch.
+enum BypassMode {
+  image('Image Mode'),
+  comics('Comics Mode'),
+  video('Video Mode');
+
+  const BypassMode(this.titleKey);
+  final String titleKey;
+}
+
+/// `NetworkBypass` (Strong Network Security): the app's own way past a network that cuts
+/// connections by the website name it reads in the first packet. A small proxy inside the app sends
+/// that first packet (the TLS ClientHello) in pieces, so the name never appears whole, and looks
+/// names up over encrypted DNS. The website's certificate is still checked end to end; the proxy
+/// only moves bytes. Each viewing mode has its own switch: one network may need it for one kind of
+/// website and be broken by it for another.
 abstract final class NetworkBypass {
-  static const key = 'network.bypass';
+  /// The one switch from before each mode had its own; a stored value seeds all three, once.
+  static const legacyKey = 'network.bypass';
+  static String key(BypassMode mode) => '$legacyKey.${mode.name}';
   static const _channel = MethodChannel('work.nextline.tegnal/privacy');
   static final proxy = HelloSplitProxy();
 
-  static bool get isOn => ContentPreferences.defaults.boolean(key) ?? true;
+  static bool isOnFor(BypassMode mode, [Preferences? preferences]) {
+    final defaults = preferences ?? ContentPreferences.defaults;
+    return defaults.boolean(key(mode)) ?? defaults.boolean(legacyKey) ?? true;
+  }
 
-  /// The proxy's port, or null while the bypass is off.
+  /// Whether any mode's switch is on: the proxy runs, and Encrypted DNS can't be Off.
+  static bool get isOn => BypassMode.values.any(isOnFor);
+
+  /// The proxy's port while any mode's switch is on; for requests that belong to no mode yet,
+  /// such as recognising a website's kind.
   static int? get port => isOn ? proxy.port : null;
 
-  /// Starts or stops the proxy to match the stored choice, and points web pages at it: they have
-  /// no second try of their own, so they always take the route.
+  /// The proxy's port for one mode's connections, or null while that mode's switch is off.
+  static int? portFor(BypassMode mode) => isOnFor(mode) ? proxy.port : null;
+
+  /// Turns one mode's switch and applies it at once: the proxy, and web pages.
+  static Future<void> set(BypassMode mode, bool on) {
+    ContentPreferences.defaults.set(key(mode), on);
+    return applyStored();
+  }
+
+  /// The old single switch becomes the three.
+  static void migrate([Preferences? preferences]) {
+    final defaults = preferences ?? ContentPreferences.defaults;
+    final old = defaults.boolean(legacyKey);
+    if (old == null) return;
+    for (final mode in BypassMode.values) {
+      if (defaults.object(key(mode)) == null) defaults.set(key(mode), old);
+    }
+    defaults.remove(legacyKey);
+  }
+
+  /// Starts or stops the proxy to match the stored choices, and points web pages at it: they have
+  /// no second try of their own, so they always take the route of the mode they belong to.
   static Future<void> applyStored() async {
+    migrate();
     // Off is not a choice while the bypass is on, so a stored Off becomes Auto.
     if (isOn && ContentPreferences.defaults.string(PrivacySettings.encryptedDNSKey) == EncryptedDNS.off.name) {
       ContentPreferences.defaults.set(PrivacySettings.encryptedDNSKey, EncryptedDNS.automatic.name);
@@ -40,11 +83,73 @@ abstract final class NetworkBypass {
     } else {
       await proxy.stop();
     }
+    await _applyWebProxy(force: true);
+  }
+
+  /// The mode whose web view opened last. Android's web view proxy (`ProxyController`) is one
+  /// setting for the whole app, not one per web view, so it follows the mode whose web view is
+  /// opening; a web view of another mode still open at the same time follows that mode too.
+  static BypassMode? webMode;
+  static int? _webPort;
+  static var _webApplied = false;
+  static Future<void> _webQueue = Future.value();
+
+  /// Points the app's web views at the route of [mode] before one of that mode opens a page.
+  static Future<void> useWebFor(BypassMode mode) {
+    webMode = mode;
+    return _applyWebProxy();
+  }
+
+  /// The port web views go through now: the last opened web view's mode, or any mode before one opened.
+  static int? get webPort => webMode == null ? port : portFor(webMode!);
+
+  static Future<void> _applyWebProxy({bool force = false}) => _webQueue = _webQueue.then((_) async {
+    final target = webPort;
+    if (!force && _webApplied && target == _webPort) return;
+    _webPort = target;
+    _webApplied = true;
     if (!Platform.isAndroid) return;
     try {
-      await _channel.invokeMethod<void>('webProxy', port);
+      await _channel.invokeMethod<void>('webProxy', target);
     } on Object {
       // A WebView too old for a proxy of its own keeps the system's route.
+    }
+  });
+}
+
+/// `RouteReset`: a load that failed to connect sends its website back to the usual route (Reset
+/// Website Routes, for that website) and is asked once more, quietly, before the failure shows.
+/// Refusals and bot checks (401, 403, 429) are answers, not connection failures, and keep their flow.
+abstract final class RouteReset {
+  /// The failures the connection help speaks to: the connection was cut, never made, or the name never found.
+  static bool isConnectionFailure(Object error) =>
+      error is NetworkError &&
+      const [
+        NetworkErrorCode.secureConnectionFailed,
+        NetworkErrorCode.networkConnectionLost,
+        NetworkErrorCode.timedOut,
+        NetworkErrorCode.cannotConnectToHost,
+        NetworkErrorCode.cannotFindHost,
+        NetworkErrorCode.dnsLookupFailed,
+      ].contains(error.code);
+
+  /// The website goes back to its usual route and any pause on it ends.
+  static void reset(String? host) {
+    final site = SiteCooldown.site(host);
+    if (site == null) return;
+    // Clearing the pause also forgets the website's split route.
+    SiteCooldown.shared.clear(site);
+  }
+
+  /// Runs [work]; after a connection failure, resets the website's routes and runs it once more.
+  /// The second failure is thrown as it is, so a failing website is never asked in a loop.
+  static Future<T> retryingOnce<T>(String? host, Future<T> Function() work, {void Function(String? host)? reset}) async {
+    try {
+      return await work();
+    } catch (error) {
+      if (!isConnectionFailure(error)) rethrow;
+      (reset ?? RouteReset.reset)(host);
+      return work();
     }
   }
 }
@@ -283,7 +388,8 @@ class HelloSplitProxy {
 /// [HttpFetcher] through the split route. It answers as a cut connection while there is no route,
 /// so the next route in line is tried.
 class SplitHelloFetcher extends IoHttpFetcher {
-  SplitHelloFetcher({int? Function()? port}) : _port = port ?? (() => NetworkBypass.port) {
+  /// [mode]'s switch decides whether the route is there; without one, any mode's switch does.
+  SplitHelloFetcher({int? Function()? port, BypassMode? mode}) : _port = port ?? (mode == null ? (() => NetworkBypass.port) : (() => NetworkBypass.portFor(mode))) {
     client.findProxy = (url) => 'PROXY 127.0.0.1:${_port()}';
   }
 

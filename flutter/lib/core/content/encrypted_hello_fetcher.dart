@@ -70,9 +70,17 @@ class EncryptedHelloFetcher implements HttpFetcher {
 /// through [fallback]. Hosts that needed the fallback skip [primary] for a while, across launches,
 /// so a filtered site costs one failed connection rather than one per request.
 class FilteredNetworkFetcher implements HttpFetcher {
-  FilteredNetworkFetcher({required this.primary, required this.fallback, this.preferences, this.memory = const Duration(days: 7)});
+  FilteredNetworkFetcher({required this.primary, required this.fallback, this.preferences, this.memory = const Duration(days: 7)}) : _hosts = _FilteredHosts();
 
-  /// The app's own routed fetcher, set at launch, for Reset Website Routes and Try Again.
+  /// Another pair of routes over the same remembered hosts: each viewing mode has its own split
+  /// route (its own Strong Network Security switch), and a website filtered for one is filtered for all.
+  FilteredNetworkFetcher.sharing(FilteredNetworkFetcher other, {required this.primary, required this.fallback})
+    : preferences = other.preferences,
+      memory = other.memory,
+      _hosts = other._hosts;
+
+  /// The app's own routed fetcher, set at launch, for Reset Website Routes and Try Again. Every
+  /// mode's fetcher shares its remembered hosts.
   static FilteredNetworkFetcher? routed;
 
   final HttpFetcher primary;
@@ -83,8 +91,8 @@ class FilteredNetworkFetcher implements HttpFetcher {
   final Duration memory;
 
   static const _key = 'network.filteredHosts';
-  final _until = <String, DateTime>{};
-  var _loaded = false;
+  final _FilteredHosts _hosts;
+  Map<String, DateTime> get _until => _hosts.until;
 
   /// A connection reset or a failed handshake is what name filtering looks like; a refused
   /// connection or a missing host is not, and stays the primary route's answer.
@@ -129,8 +137,8 @@ class FilteredNetworkFetcher implements HttpFetcher {
   void _store() => preferences?.set(_key, [for (final MapEntry(:key, :value) in _until.entries) '$key ${value.millisecondsSinceEpoch}']);
 
   void _load() {
-    if (_loaded) return;
-    _loaded = true;
+    if (_hosts.loaded) return;
+    _hosts.loaded = true;
     final stored = preferences?.object(_key);
     if (stored is! List) return;
     for (final line in stored.whereType<String>()) {
@@ -186,4 +194,10 @@ class FilteredNetworkFetcher implements HttpFetcher {
     }
     return reply;
   }
+}
+
+/// The hosts that needed the fallback, and until when; shared by fetchers made with `sharing`.
+class _FilteredHosts {
+  final until = <String, DateTime>{};
+  var loaded = false;
 }

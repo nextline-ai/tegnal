@@ -10,6 +10,7 @@ import '../../core/booru/booru_models.dart';
 import '../../core/content/keyed_work_extras.dart';
 import '../../core/content/site_account_actions.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../content/work_extras_views.dart';
 import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
@@ -273,6 +274,7 @@ class _BooruSignInPageState extends State<BooruSignInPage> {
   }
 
   Future<void> _start() async {
+    await NetworkBypass.useWebFor(BypassMode.image);
     late final WebViewController controller;
     controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)

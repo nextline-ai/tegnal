@@ -111,7 +111,7 @@ abstract final class VideoText {
     ),
     VideoErrorKind.blocked => (
       title: L10n.text('Can’t Reach the Website'),
-      detail: L10n.text('The website did not answer. Check your connection, or turn on Bypass Network Filtering in Settings, then try again.'),
+      detail: L10n.text('network.secure.videoBlocked'),
       icon: CupertinoIcons.wifi_exclamationmark,
     ),
     _ => (

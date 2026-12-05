@@ -307,16 +307,22 @@ Future<AppServices> _launch() async {
   // The plain route runs on Chromium's own network stack (Cronet) where the device has it, so a
   // request's TLS and HTTP/2 match the Chrome it claims to be; WebClient fills in that claim.
   unawaited(WebClient.start());
-  final filtered = FilteredNetworkFetcher(primary: SplitHelloFetcher(), fallback: EncryptedHelloFetcher());
-  final routed = FilteredNetworkFetcher.routed = FilteredNetworkFetcher(primary: WebClient.plain, fallback: filtered, preferences: preferences.defaults);
+  // Each viewing mode's split route follows its own Strong Network Security switch; the websites
+  // remembered as filtered are shared.
+  final ech = EncryptedHelloFetcher();
+  FilteredNetworkFetcher filteredFor(BypassMode? mode) => FilteredNetworkFetcher(primary: SplitHelloFetcher(mode: mode), fallback: ech);
+  final routed = FilteredNetworkFetcher.routed = FilteredNetworkFetcher(primary: WebClient.plain, fallback: filteredFor(null), preferences: preferences.defaults);
   final network = WebClient.website(routed);
+  final networks = {
+    for (final mode in BypassMode.values) mode: WebClient.website(FilteredNetworkFetcher.sharing(routed, primary: WebClient.plain, fallback: filteredFor(mode))),
+  };
   unawaited(NetworkBypass.applyStored());
-  ContentTransport.defaultFetcher = () => network;
+  ContentTransport.defaultFetcher = ([mode]) => mode == null ? network : networks[mode]!;
   if (AppPlatform.hasWebView) {
     ContentTransport.shared = ContentTransport(browserFetch: ContentBrowserTransport.get, browserPost: ContentBrowserTransport.post);
     if (AppPlatform.hasWebView) ContentTransport.botCheckSolver = BotCheckAutoPass.attempt;
     // Video websites' checks are passed claiming the browser their pages are read with.
-    VideoTransport.solver = (url, agent) => BotCheckAutoPass.attempt(url, userAgent: agent);
+    VideoTransport.solver = (url, agent) => BotCheckAutoPass.attempt(url, userAgent: agent, mode: BypassMode.video);
     SiteAccount.listeners.add(ContentBrowserTransport.reset);
   }
   // Image servers' API keys and validated cookies stay in the same keystore.
@@ -352,7 +358,7 @@ Future<AppServices> _launch() async {
   _attachVideo(booru, caches: caches, support: support);
   // Saved images keep their thumbnails in BooruPictures beside thumbs/, out of the device's backup.
   // Pictures asked for in bulk are paced per website and held back while one refuses.
-  final pictures = BooruClient(fetcher: SiteGuardedFetcher(ContentTransport.defaultFetcher()));
+  final pictures = BooruClient(fetcher: SiteGuardedFetcher(ContentTransport.defaultFetcher(BypassMode.image)));
   final thumbnails = BooruImageCache.sharedThumbnails = BooruImageCache.thumbnails(
     caches,
     keptDirectory: Directory('${support.path}/BooruPictures'),

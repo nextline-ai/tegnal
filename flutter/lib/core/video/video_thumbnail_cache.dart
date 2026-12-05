@@ -8,7 +8,7 @@ import 'package:crypto/crypto.dart';
 import '../booru/booru_thumbnail_disk_cache.dart';
 import '../content/content_transport.dart';
 import '../support/load_gate.dart';
-import '../support/network_bypass.dart' show SiteGuardedFetcher;
+import '../support/network_bypass.dart' show BypassMode, SiteGuardedFetcher;
 import 'video_models.dart';
 import 'video_sources.dart';
 import 'video_transport.dart';
@@ -55,7 +55,7 @@ class VideoThumbnailCache {
   /// Pictures go the same way the website's pages do, with the website as the referrer.
   static Future<Uint8List> Function(String url, LoadCancel cancel) _routed() {
     // Pictures are paced per website and held back while one refuses.
-    final fetcher = SiteGuardedFetcher(ContentTransport.defaultFetcher());
+    final fetcher = SiteGuardedFetcher(ContentTransport.defaultFetcher(BypassMode.video));
     return (url, cancel) async {
       cancel.check();
       final reply = await fetcher.send(

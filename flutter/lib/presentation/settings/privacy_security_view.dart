@@ -136,7 +136,7 @@ class _NetworkSettingsViewState extends State<NetworkSettingsView> {
     setState(() {});
   }
 
-  /// Every website goes back to its usual route and any pause ends, without turning the bypass off.
+  /// Every website goes back to its usual route and any pause ends, without turning Strong Network Security off.
   Future<void> _resetRoutes() async {
     FilteredNetworkFetcher.routed?.forgetAll();
     SiteCooldown.shared.clearAll();
@@ -162,19 +162,21 @@ class _NetworkSettingsViewState extends State<NetworkSettingsView> {
         settingsSectionGap,
         FormSection(
           rowColor: row,
-          footer: Text(
-            '${L10n.text('Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual.')}\n\n${L10n.text('network.reset.footer')}',
-          ),
+          header: Text(L10n.text('Strong Network Security')),
+          footer: Text('${L10n.text('network.secure.footer')}\n\n${L10n.text('network.reset.footer')}'),
           children: [
-            SettingsToggleRow(
-              title: L10n.text('Bypass Network Filtering'),
-              value: NetworkBypass.isOn,
-              onChanged: (value) {
-                ContentPreferences.defaults.set(NetworkBypass.key, value);
-                unawaited(NetworkBypass.applyStored().then((_) => mounted ? setState(() {}) : null));
-                setState(() {});
-              },
-            ),
+            for (final mode in BypassMode.values)
+              Semantics(
+                identifier: 'privacy.networkBypass.${mode.name}',
+                child: SettingsToggleRow(
+                  title: L10n.text(mode.titleKey),
+                  value: NetworkBypass.isOnFor(mode),
+                  onChanged: (value) {
+                    unawaited(NetworkBypass.set(mode, value).then((_) => mounted ? setState(() {}) : null));
+                    setState(() {});
+                  },
+                ),
+              ),
             Semantics(
               identifier: 'privacy.resetRoutes',
               button: true,
@@ -188,11 +190,7 @@ class _NetworkSettingsViewState extends State<NetworkSettingsView> {
         settingsSectionGap,
         FormSection(
           rowColor: row,
-          footer: Text(
-            L10n.text(
-              'Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it.',
-            ),
-          ),
+          footer: Text(L10n.text('network.dns.footer')),
           children: [
             SettingsPickerRow<EncryptedDNS>(
               title: L10n.text('Encrypted DNS'),

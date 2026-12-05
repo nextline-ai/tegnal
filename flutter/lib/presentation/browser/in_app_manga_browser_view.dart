@@ -5,6 +5,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../booru/censor_settings_view.dart';
 import '../content/explore_view.dart' show ContentUnavailable;
 import '../content/gallery_detail_view.dart' show ContentFailure;
@@ -177,6 +178,7 @@ class _InAppMangaBrowserViewState extends State<InAppMangaBrowserView> {
     }
     if (ContentRoute.initial(_initialUrl) == null) {
       _hasLoaded = true;
+      await NetworkBypass.useWebFor(BypassMode.comics);
       await _controller.loadRequest(url);
       return;
     }
@@ -185,6 +187,7 @@ class _InAppMangaBrowserViewState extends State<InAppMangaBrowserView> {
     await MangaUrls.resolveBackend();
     if (!mounted || opening != _opening || MangaUrls.home != site) return;
     _hasLoaded = true;
+    await NetworkBypass.useWebFor(BypassMode.comics);
     await _controller.loadRequest(ContentRoute.configuredURL(url));
   }
 

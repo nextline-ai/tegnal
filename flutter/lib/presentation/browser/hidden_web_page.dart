@@ -4,12 +4,13 @@ import 'dart:convert';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/content/content_errors.dart';
+import '../../core/support/network_bypass.dart';
 
 /// An off-screen web view page that runs scripts in a website's own origin, so their `fetch`
 /// goes out through the browser's connection and cookies. The image and comics browser routes
 /// both build on it.
 class HiddenWebPage {
-  HiddenWebPage(Uri start, {required this.scriptFailure}) {
+  HiddenWebPage(Uri start, {required this.scriptFailure, required this.mode}) {
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..addJavaScriptChannel(_channel, onMessageReceived: _received)
@@ -37,6 +38,9 @@ class HiddenWebPage {
   /// What a script that threw becomes for the caller.
   final Object Function() scriptFailure;
 
+  /// The mode whose Strong Network Security switch this page's connections follow.
+  final BypassMode mode;
+
   late final WebViewController _controller;
 
   /// The address of the committed document, or null before the first one.
@@ -56,7 +60,8 @@ class HiddenWebPage {
   void load(Uri target) {
     _target = target;
     if (_loaded.isCompleted) _loaded = Completer<void>();
-    _controller.loadRequest(target);
+    // Web views share one proxy setting: this page's mode sets it before the page loads.
+    unawaited(NetworkBypass.useWebFor(mode).then((_) => _stopped ? null : _controller.loadRequest(target)));
   }
 
   void _finishLoad(Object? error) {

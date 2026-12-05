@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../../core/video/video_account.dart';
 import '../../core/video/video_downloads.dart';
 import '../../core/video/video_models.dart';
@@ -394,6 +395,8 @@ class _VideoSignInViewState extends State<VideoSignInView> {
     for (final MapEntry(:key, :value) in (clearance?.cookies ?? const <String, String>{}).entries) {
       await manager.setCookie(WebViewCookie(name: key, value: value, domain: '.$domain'));
     }
+    // Web views share one proxy setting: video mode's switch decides it while this page is open.
+    await NetworkBypass.useWebFor(BypassMode.video);
     late final WebViewController controller;
     controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
