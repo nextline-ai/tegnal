@@ -744,7 +744,7 @@ struct BooruFeedView: View {
         return servers.flatMap { store.history(serverID: $0.id) }.filter { seen.insert($0).inserted }
     }
     /// A character's task: leave the open picture, search the tags she chose, and open the first picture found. A search that
-    /// finds nothing tries one tag fewer from the end, as the chat's own references do (§4).
+    /// finds nothing, or fails, tries one tag fewer from the end, as the chat's own references do (§4).
     private func applyHandoff() {
         guard let handoff = env.chat.handoff, handoff.token != appliedHandoff else { return }
         appliedHandoff = handoff.token
@@ -776,7 +776,8 @@ struct BooruFeedView: View {
                 selectedPost = first
             }
         } else if !loader.loading {
-            if loader.errors.isEmpty { searchHandoff(opening.rest) } else { handoffOpening = nil }
+            // An error is tried with one tag fewer too: Danbooru refuses more tags than the account allows (two for most).
+            searchHandoff(opening.rest)
         }
     }
 

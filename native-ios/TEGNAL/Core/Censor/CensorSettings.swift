@@ -291,30 +291,39 @@ struct CensorPreset: Identifiable, Sendable {
         CensorLayer(id: "cover.feet", kind: "feet", blocks: ["feet"], margin: 0.02),
     ])
 
+    /// Round by default: a kept part reads as a peephole, a covered one as a sticker. The face's eyes get the black band,
+    /// which carries the character's words.
     static let all: [CensorPreset] = [
         CensorPreset(id: "face", symbol: "face.smiling", tags: ["ahegao", "torogao"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "face.eyes", kind: "eyes", blocks: ["eyes"], effect: .mosaic, shape: .circle, margin: 0.01),
-            CensorLayer(id: "face.keep", kind: "keep", blocks: ["head"], mode: .keep, margin: 0.04, strength: 0.06),
+            CensorLayer(id: "face.band", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
+            CensorLayer(id: "face.keep", kind: "keep", blocks: ["head"], shape: .circle, mode: .keep, margin: 0.04, strength: 0.06),
         ])),
         CensorPreset(id: "breasts", symbol: "drop.fill", tags: ["breasts", "nipples", "huge_breasts"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "breasts.keep", kind: "keep", blocks: ["bareBreasts", "bareSideBreast", "nipples"], mode: .keep, margin: 0.05, strength: 0.06),
+            CensorLayer(id: "breasts.nipples", kind: "exposed", blocks: ["nipples"], shape: .circle, margin: 0.015),
+            CensorLayer(id: "breasts.keep", kind: "keep", blocks: ["bareBreasts", "bareSideBreast", "nipples"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.06),
         ])),
-        CensorPreset(id: "pussy", symbol: "circle.circle", tags: ["pussy", "spread_pussy"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "pussy.keep", kind: "keep", blocks: ["vulva", "bareCrotch"], mode: .keep, margin: 0.04, strength: 0.06),
+        CensorPreset(id: "crotch", symbol: "circle.circle", tags: ["pussy", "cum_in_pussy", "cumdrip", "spread_legs"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "crotch.vulva", kind: "exposed", blocks: ["vulva"], shape: .circle, margin: 0.015),
+            CensorLayer(id: "crotch.keep", kind: "keep", blocks: ["bareCrotch", "vulva"], shape: .circle, mode: .keep, margin: 0.06, strength: 0.06),
         ])),
         CensorPreset(id: "penis", symbol: "arrow.up", tags: ["penis", "erection"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "penis.keep", kind: "keep", blocks: ["penis"], mode: .keep, margin: 0.04, strength: 0.06),
+            CensorLayer(id: "penis.keep", kind: "keep", blocks: ["penis"], shape: .circle, mode: .keep, margin: 0.04, strength: 0.06),
         ])),
         CensorPreset(id: "ass", symbol: "circle.bottomhalf.filled", tags: ["ass", "ass_focus"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "ass.keep", kind: "keep", blocks: ["bareButtocks"], mode: .keep, margin: 0.05, strength: 0.06),
+            CensorLayer(id: "ass.genitals", kind: "exposed", blocks: ["vulva", "penis"], shape: .circle, margin: 0.02),
+            CensorLayer(id: "ass.keep", kind: "keep", blocks: ["bareButtocks"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.06),
         ])),
         CensorPreset(id: "armpit", symbol: "figure.arms.open", tags: ["armpits"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "armpit.keep", kind: "keep", blocks: ["shoulder"], mode: .keep, margin: 0.05, strength: 0.06),
+            CensorLayer(id: "armpit.nipples", kind: "exposed", blocks: ["nipples"], shape: .circle, margin: 0.015),
+            CensorLayer(id: "armpit.keep", kind: "keep", blocks: ["shoulder"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.06),
         ])),
         CensorPreset(id: "feet", symbol: "shoeprints.fill", tags: ["barefoot", "pantyhose", "soles", "toes", "footjob"], recipe: CensorRecipe(layers: [
-            CensorLayer(id: "feet.keep", kind: "keep", blocks: ["feet"], mode: .keep, margin: 0.05, strength: 0.06),
+            CensorLayer(id: "feet.keep", kind: "keep", blocks: ["feet"], shape: .circle, mode: .keep, margin: 0.05, strength: 0.06),
         ])),
     ]
+
+    /// Ids of windows that were renamed, so a saved choice still finds its window.
+    static let renamed = ["pussy": "crotch"]
 
     static func named(_ id: String) -> CensorPreset? { all.first { $0.id == id } }
 }
@@ -378,14 +387,18 @@ struct CensorSettings: Codable, Equatable, Sendable {
     /// Changes whenever the covered picture would change, so cached results are not reused across it.
     var signature: String { recipe.signature }
 
-    private struct Stored: Codable { var selection: String; var edits: [String: CensorRecipe]; var custom: CensorRecipe }
+    private struct Stored: Codable { var selection: String; var edits: [String: CensorRecipe]; var custom: CensorRecipe; var version: Int? }
+    /// Goes up when the built-in windows are redrawn. 2: round windows, the eye band, covered nipples and genitals, crotch.
+    static let presetsVersion = 2
 
     static func load(_ defaults: UserDefaults = ReaderPreferences.booruDefaults) -> CensorSettings {
         var settings = CensorSettings()
         settings.enabled = defaults.bool(forKey: enabledKey)
         if let data = defaults.data(forKey: recipesKey), let stored = try? JSONDecoder().decode(Stored.self, from: data) {
-            settings.selection = stored.selection == CensorPreset.customID || CensorPreset.named(stored.selection) != nil ? stored.selection : CensorPreset.standardID
-            settings.edits = stored.edits.filter { CensorPreset.named($0.key) != nil }
+            let selection = CensorPreset.renamed[stored.selection] ?? stored.selection
+            settings.selection = selection == CensorPreset.customID || CensorPreset.named(selection) != nil ? selection : CensorPreset.standardID
+            // Changes kept for windows drawn before the current ones are dropped, so the new windows show.
+            settings.edits = (stored.version ?? 1) < presetsVersion ? [:] : stored.edits.filter { CensorPreset.named($0.key) != nil }
             settings.custom = stored.custom
         } else if let data = defaults.data(forKey: legacyLayersKey), let legacy = try? JSONDecoder().decode([LegacyLayer].self, from: data) {
             settings.adopt(legacy)
@@ -395,7 +408,7 @@ struct CensorSettings: Codable, Equatable, Sendable {
 
     func save(_ defaults: UserDefaults = ReaderPreferences.booruDefaults) {
         defaults.set(enabled, forKey: Self.enabledKey)
-        if let data = try? JSONEncoder().encode(Stored(selection: selection, edits: edits, custom: custom)) { defaults.set(data, forKey: Self.recipesKey) }
+        if let data = try? JSONEncoder().encode(Stored(selection: selection, edits: edits, custom: custom, version: Self.presetsVersion)) { defaults.set(data, forKey: Self.recipesKey) }
     }
 
     /// One model's layer as builds before blocks saved it.

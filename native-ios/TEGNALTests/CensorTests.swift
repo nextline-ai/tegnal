@@ -18,9 +18,9 @@ final class CensorTests: XCTestCase {
         XCTAssertFalse(settings.enabled)
         XCTAssertEqual(settings.selection, CensorPreset.standardID)
         XCTAssertEqual(settings.layers.map(\.kind), ["eyes", "keep"])
-        XCTAssertEqual(settings.layers.map(\.effect), [.mosaic, .mosaic])
+        XCTAssertEqual(settings.layers.map(\.effect), [.band, .mosaic])
         XCTAssertEqual(settings.layers.map(\.mode), [.cover, .keep])
-        XCTAssertEqual(settings.layers.map(\.shape), [.circle, .box])
+        XCTAssertEqual(settings.layers.last?.shape, .circle)
         XCTAssertEqual(CensorPreset.named("face")?.tags, ["ahegao", "torogao"])
         XCTAssertEqual(ChatTags.withPart(["ahegao", "torogao"], extras: ["sex", "embarrassed"]), ["ahegao", "sex", "embarrassed"])
         XCTAssertEqual(ChatTags.withPart(["barefoot", "pantyhose"], extras: ["pantyhose", "toes"]), ["pantyhose", "toes"])
@@ -31,10 +31,19 @@ final class CensorTests: XCTestCase {
 
     func testEveryPresetUsesKnownBlocksAndUniqueLayerIDs() {
         let available = Set(CensorPart.parts(for: Set(CensorPart.publishedClasses.values.flatMap { $0 })).map(\.id))
-        XCTAssertEqual(CensorPreset.all.map(\.id), ["face", "breasts", "pussy", "penis", "ass", "armpit", "feet"])
+        XCTAssertEqual(CensorPreset.all.map(\.id), ["face", "breasts", "crotch", "penis", "ass", "armpit", "feet"])
         XCTAssertEqual(CensorPreset.named("armpit")?.tags, ["armpits"])
-        XCTAssertEqual(CensorPreset.named("armpit")?.recipe.layers.map(\.blocks), [["shoulder"]])
-        XCTAssertEqual(CensorPreset.named("breasts")?.recipe.layers.map(\.blocks), [["bareBreasts", "bareSideBreast", "nipples"]])
+        XCTAssertEqual(CensorPreset.named("armpit")?.recipe.layers.map(\.blocks), [["nipples"], ["shoulder"]])
+        XCTAssertEqual(CensorPreset.named("breasts")?.recipe.layers.map(\.blocks), [["nipples"], ["bareBreasts", "bareSideBreast", "nipples"]])
+        XCTAssertEqual(CensorPreset.named("crotch")?.recipe.layers.map(\.blocks), [["vulva"], ["bareCrotch", "vulva"]])
+        XCTAssertEqual(CensorPreset.named("ass")?.recipe.layers.map(\.blocks), [["vulva", "penis"], ["bareButtocks"]])
+        XCTAssertEqual(CensorPreset.named("crotch")?.tags.prefix(3), ["pussy", "cum_in_pussy", "cumdrip"])
+        XCTAssertEqual(CensorPreset.named("face")?.recipe.layers.first?.effect, .band, "the face's eyes get the black band")
+        // Round windows: every kept part and every cover on top is a circle; the band draws its own bars.
+        for preset in CensorPreset.all {
+            for layer in preset.recipe.layers where layer.effect != .band { XCTAssertEqual(layer.shape, .circle, layer.id) }
+            XCTAssertEqual(preset.recipe.layers.last?.mode, .keep, preset.id)
+        }
         XCTAssertEqual(CensorPreset.named("feet")?.tags.first, "barefoot")
         var ids = Set<String>()
         for preset in CensorPreset.all {
@@ -75,6 +84,41 @@ final class CensorTests: XCTestCase {
         XCTAssertEqual(odd.strength, CensorSettings.strengthRange.upperBound)
         XCTAssertEqual(odd.margin, 0)
         XCTAssertTrue(odd.enabled)
+    }
+
+    func testRenamedWindowsAndChangesToOldWindowsAreReadIntoTheNewOnes() throws {
+        let suite = "censor-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // A build before round windows saved the pussy window with a change to the face; no version.
+        let face = #"{"layers":[{"id":"face.eyes","blocks":["eyes"],"effect":"mosaic","shape":"circle"},{"id":"face.keep","blocks":["head"],"mode":"keep"}]}"#
+        let old = #"{"selection":"pussy","edits":{"face":"# + face + #"},"custom":"# + face + "}"
+        defaults.set(Data(old.utf8), forKey: CensorSettings.recipesKey)
+        let read = CensorSettings.load(defaults)
+        XCTAssertEqual(read.selection, "crotch")
+        XCTAssertTrue(read.edits.isEmpty, "the old face change would hide the new eye band")
+        XCTAssertEqual(read.recipe(for: "face"), CensorPreset.named("face")!.recipe)
+        // What this build saves keeps its changes.
+        var changed = read
+        changed.selection = "feet"; changed.layers[0].margin = 0.2
+        changed.save(defaults)
+        XCTAssertEqual(CensorSettings.load(defaults), changed)
+        XCTAssertEqual(try XCTUnwrap(ChatCensorPreset(.object(["preset": .string("pussy"), "effect": .string("same"), "strength": .string("same"),
+                                                                "margin": .string("same"), "words": .string("same")]))).applied(to: read, canEnable: true).selection, "crotch")
+    }
+
+    func testThePresetToolWritesOnTheBandAndWidensOnlyTheKeptPart() throws {
+        func input(_ preset: String, margin: String = "same", words: String = "same") -> ChatJSON {
+            .object(["preset": .string(preset), "effect": .string("mosaic"), "strength": .string("same"), "margin": .string(margin), "words": .string(words)])
+        }
+        let face = try XCTUnwrap(ChatCensorPreset(input("face", words: "허접"))).applied(to: CensorSettings(), canEnable: true)
+        XCTAssertEqual(face.layers.map(\.effect), [.band, .mosaic])
+        XCTAssertEqual(face.layers.map(\.text), ["허접", ""], "words go on the eye band")
+        let breasts = try XCTUnwrap(ChatCensorPreset(input("breasts", margin: "smaller", words: "NO"))).applied(to: CensorSettings(), canEnable: true)
+        let original = CensorPreset.named("breasts")!.recipe.layers
+        XCTAssertEqual(breasts.layers[0].margin, original[0].margin, "the nipple cover keeps its size")
+        XCTAssertEqual(breasts.layers[1].margin, original[1].margin - 0.02, accuracy: 0.0001)
+        XCTAssertEqual(breasts.layers.map(\.text), ["NO", "NO"], "without a band, words go everywhere")
     }
 
     func testOldPerModelLayersBecomeTheStandardPresetOrAdvanced() {
@@ -493,7 +537,7 @@ final class CensorTests: XCTestCase {
         let again = try JSONDecoder().decode(CensorLayer.self, from: JSONEncoder().encode(layer))
         XCTAssertEqual(again.effect, .band)
         XCTAssertEqual(again.text.count, CensorSettings.maximumText)
-        XCTAssertEqual(CensorSettings().layers.first?.effect, .mosaic, "The eye layer of the face window starts as a mosaic")
+        XCTAssertEqual(CensorSettings().layers.first?.effect, .band, "The eye layer of the face window starts as the black band")
     }
 
     private static func censorInput(_ fields: [String: ChatJSON]) -> ChatJSON {
@@ -587,9 +631,9 @@ final class CensorTests: XCTestCase {
         let made = try XCTUnwrap(ChatCensorTool.apply("censor", Self.censorInput(["layer": .string("eyes"), "effect": .string("blur")]), state: state))
         XCTAssertEqual(state.settings.layers.first { $0.kind == "eyes" }?.effect, .blur)
         XCTAssertEqual(CensorSettings.load(defaults).layers.first { $0.kind == "eyes" }?.effect, .blur, "Saved at once")
-        XCTAssertTrue(made.result.contains("eyes on, cover, blur, circle"), made.result)
+        XCTAssertTrue(made.result.contains("eyes on, cover, blur, box"), made.result)
         let undone = ChatCensorTool.undo(made.record, state: state)
-        XCTAssertEqual(state.settings.layers.first { $0.kind == "eyes" }?.effect, .mosaic)
+        XCTAssertEqual(state.settings.layers.first { $0.kind == "eyes" }?.effect, .band)
         XCTAssertTrue(undone.hasPrefix("The person undid this change."))
         let preset = try XCTUnwrap(ChatCensorTool.apply("censor_preset", .object(["preset": .string("feet"), "effect": .string("same"),
                                                                                "strength": .string("same"), "margin": .string("same"), "words": .string("same")]), state: state))

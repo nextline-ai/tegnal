@@ -3746,20 +3746,20 @@
 "censor.sentence.keep" = "only these blocks; cover the rest";
 "censor.text.card" = "Repeated words (none)";
 "censor.model.finds" = "Finds";
-"censor.preset.face" = "Expression Only";
-"censor.preset.face.summary" = "Keeps the head and mosaics the eyes and everything else. ahegao or torogao puts the face in the picture. Other tags can be added.";
+"censor.preset.face" = "Face Only";
+"censor.preset.face.summary" = "Keeps a circle around the head and mosaics the rest; a black band covers the eyes and can carry words. ahegao or torogao puts a face in the picture.";
 "censor.preset.breasts" = "Breasts Only";
-"censor.preset.breasts.summary" = "Keeps the breasts and nipples. breasts, nipples or huge_breasts puts them in the picture. Other tags can be added.";
-"censor.preset.pussy" = "Pussy Only";
-"censor.preset.pussy.summary" = "Keeps the vulva. pussy or spread_pussy puts it in the picture. Other tags can be added.";
+"censor.preset.breasts.summary" = "Keeps a circle around the breasts and covers the nipples. breasts, nipples or huge_breasts puts them in the picture.";
+"censor.preset.crotch" = "Crotch Only";
+"censor.preset.crotch.summary" = "Keeps a circle around the crotch and covers the vulva. pussy, cum_in_pussy, cumdrip or spread_legs puts it in the picture.";
 "censor.preset.penis" = "Penis Only";
-"censor.preset.penis.summary" = "Keeps the penis. penis or erection puts it in the picture. Other tags can be added.";
+"censor.preset.penis.summary" = "Keeps a circle around the penis. penis or erection puts it in the picture.";
 "censor.preset.ass" = "Ass Only";
-"censor.preset.ass.summary" = "Keeps the bare ass. ass or ass_focus puts it in the picture. Other tags can be added.";
+"censor.preset.ass.summary" = "Keeps a circle around the bare ass and covers the genitals. ass or ass_focus puts it in the picture.";
 "censor.preset.armpit" = "Armpits Only";
-"censor.preset.armpit.summary" = "Keeps the shoulder and side. armpits puts that part in the picture. Other tags can be added.";
+"censor.preset.armpit.summary" = "Keeps a circle around the shoulder and side and covers the nipples. armpits puts them in the picture.";
 "censor.preset.feet" = "Feet Only";
-"censor.preset.feet.summary" = "Keeps the feet. barefoot, pantyhose, soles, toes or footjob puts them in the picture. Other tags can be added.";
+"censor.preset.feet.summary" = "Keeps a circle around the feet. barefoot, pantyhose, soles, toes or footjob puts them in the picture.";
 
 /* Censor in every mode (2026-12-03) */
 "censor.video.soundOnly" = "Sound only while Censor is on";
