@@ -10,7 +10,11 @@ import UIKit
 @MainActor @Observable
 final class ChatPetSession {
     static let shared = ChatPetSession()
-    var open = false
+    var open = false { didSet { if !open { composing = false } } }
+    /// The field is up over the keyboard, apart from her panel, which stays where it is.
+    var composing = false
+    /// What the person is writing to her; kept while the field is down.
+    var draft = ""
     private(set) var anchor: Anchor?
 
     struct Anchor: Equatable {
@@ -61,6 +65,7 @@ struct ChatPet: View {
     @State private var drag: CGSize?
     @State private var peek: String?
     @State private var peekToken = 0
+    @State private var keyboard = ChatPetKeyboard()
 
     static let portrait: CGFloat = 60
     static let head: CGFloat = portrait + 12
@@ -107,8 +112,19 @@ struct ChatPet: View {
                     }
                     portrait(bot: bot, in: proxy.size, top: top)
                         .position(center)
+                    if session.open && session.composing {
+                        // Sits on the keyboard's top, wherever this surface is on the screen.
+                        ChatPetComposer(thread: thread, tint: tint)
+                            .frame(width: min(proxy.size.width - 16, 500))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, (keyboard.top.map { max(0, proxy.size.height - ($0 - top)) } ?? 0) + 8)
+                            .opacity(keyboard.top == nil ? 0 : 1)
+                    }
                 }
+                .animation(.spring(response: 0.32, dampingFraction: 0.9), value: keyboard.top)
             }
+            // The keyboard does not push her or her panel; only the field rides on it.
+            .ignoresSafeArea(.keyboard)
             .onChange(of: latest) { old, new in
                 guard old != nil, new != nil, !session.open, let text = line(thread, bot: bot), !text.isEmpty else { return }
                 showPeek(text)
@@ -294,9 +310,7 @@ private struct ChatPetPanel: View {
     let close: () -> Void
     let talk: () -> Void
     @Environment(AppEnvironment.self) private var env
-    @State private var draft = ""
     @State private var lineHeight: CGFloat = 0
-    @FocusState private var typing: Bool
 
     private var chat: ChatStore { env.chat }
     private var models: CensorModelStore { .shared }
@@ -489,43 +503,37 @@ private struct ChatPetPanel: View {
         .accessibilityIdentifier("chat.pet.replies")
     }
 
+    /// Looks like a field; a tap brings the real one up over the keyboard, so a tall panel never hides it.
     private var field: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(L10n.text("chat.pet.say"), text: $draft, axis: .vertical)
-                .lineLimit(1...4)
-                .focused($typing)
-                .submitLabel(.send)
-                .onSubmit(send)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                .accessibilityIdentifier("chat.pet.field")
-            Button(action: send) {
-                Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 37, height: 37)
-                    .background(canSend ? AnyShapeStyle(tint) : AnyShapeStyle(Color.secondary.opacity(0.35)), in: Circle())
+        let session = ChatPetSession.shared
+        return HStack(alignment: .bottom, spacing: 8) {
+            Button { withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { session.composing = true } } label: {
+                Text(session.draft.isEmpty ? L10n.text("chat.pet.say") : session.draft)
+                    .foregroundStyle(session.draft.isEmpty ? .tertiary : .primary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(chat.closed)
+            .accessibilityLabel(L10n.text("chat.pet.say"))
+            .accessibilityValue(session.draft)
+            .accessibilityIdentifier("chat.pet.field")
+            Button { ChatPetComposer.send(session, chat: chat, thread: thread) } label: {
+                ChatPetSendLabel(enabled: ChatPetComposer.canSend(session, chat: chat, thread: thread), tint: tint)
             }
             .buttonStyle(ChatPetPressStyle())
-            .disabled(!canSend)
+            .disabled(!ChatPetComposer.canSend(session, chat: chat, thread: thread))
             .accessibilityLabel(L10n.text("chat.pet.send"))
             .accessibilityIdentifier("chat.pet.send")
         }
     }
 
-    private var canSend: Bool {
-        !chat.closed && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func send() {
-        guard canSend else { return }
-        let text = draft
-        draft = ""
-        chat.send(text, in: thread)
-    }
-
     /// Done or Skip stays here: the panel offers the answers, the one picked goes with the result, and her answer arrives here.
     private func finish(_ completed: Bool) {
-        typing = false
+        ChatPetSession.shared.composing = false
         withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { chat.finishRun(completed: completed) }
     }
 }
@@ -782,4 +790,84 @@ enum ChatPetFace {
         cache[url] = cut
         return cut
     }
+}
+
+/// The field over the keyboard: what she is told goes from here, and the keyboard folds once it is sent.
+private struct ChatPetComposer: View {
+    let thread: UUID
+    let tint: Color
+    @Environment(AppEnvironment.self) private var env
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        @Bindable var session = ChatPetSession.shared
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(L10n.text("chat.pet.say"), text: $session.draft, axis: .vertical)
+                .lineLimit(1...5)
+                .focused($focused)
+                .submitLabel(.send)
+                .onSubmit { Self.send(session, chat: env.chat, thread: thread) }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .accessibilityIdentifier("chat.pet.composer")
+            Button { Self.send(session, chat: env.chat, thread: thread) } label: {
+                ChatPetSendLabel(enabled: Self.canSend(session, chat: env.chat, thread: thread), tint: tint)
+            }
+            .buttonStyle(ChatPetPressStyle())
+            .disabled(!Self.canSend(session, chat: env.chat, thread: thread))
+            .accessibilityLabel(L10n.text("chat.pet.send"))
+            .accessibilityIdentifier("chat.pet.composer.send")
+        }
+        .padding(8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.16)))
+        .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+        .onAppear { focused = true }
+        // The keyboard went down (a tap elsewhere, or the system): the field goes with it.
+        .onChange(of: focused) { _, now in if !now { session.composing = false } }
+    }
+
+    @MainActor static func canSend(_ session: ChatPetSession, chat: ChatStore, thread: UUID) -> Bool {
+        !chat.closed && !chat.isSending(thread) && !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @MainActor static func send(_ session: ChatPetSession, chat: ChatStore, thread: UUID) {
+        guard canSend(session, chat: chat, thread: thread) else { return }
+        let text = session.draft
+        session.draft = ""
+        session.composing = false
+        chat.send(text, in: thread)
+    }
+}
+
+private struct ChatPetSendLabel: View {
+    let enabled: Bool
+    let tint: Color
+    var body: some View {
+        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 37, height: 37)
+            .background(enabled ? AnyShapeStyle(tint) : AnyShapeStyle(Color.secondary.opacity(0.35)), in: Circle())
+    }
+}
+
+/// Where the keyboard's top is on the screen, or nil while it is down.
+@MainActor @Observable
+private final class ChatPetKeyboard {
+    var top: CGFloat?
+    @ObservationIgnored nonisolated(unsafe) private var tokens: [NSObjectProtocol] = []
+
+    init() {
+        let center = NotificationCenter.default
+        tokens.append(center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let screen = UIScreen.main.bounds.height
+            MainActor.assumeIsolated { self?.top = frame.minY < screen - 1 ? frame.minY : nil }
+        })
+        tokens.append(center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.top = nil }
+        })
+    }
+
+    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 }
