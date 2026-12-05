@@ -3879,3 +3879,8 @@
 "Skipping pictures the window hides" = "창에 안 보이는 그림 건너뛰는 중";
 "No picture ahead shows what the window keeps" = "앞쪽에 창에 보이는 그림이 없어요";
 "No picture before this shows what the window keeps" = "이전 쪽에 창에 보이는 그림이 없어요";
+"Claude AI Translation" = "Claude 기반 AI 번역";
+"cloudTranslation.switch.footer" = "켜면 AI 번역이 각 페이지에서 읽은 글자(이미지는 보내지 않음)를 작품 번호·태그와 함께 TEGNAL 번역 서버로 보내고, Claude(Anthropic)가 번역해 다른 사람과 함께 씁니다. 끄면 TEGNAL 번역 서버와 Claude로 아무것도 보내지 않고 이 기기에서 번역합니다. AI 번역에 내 API 키를 넣었다면 그 키는 그대로 쓰이며, 페이지는 이 기기에서 고른 서비스로 바로 갑니다.";
+"cloudTranslation.switch.footer.explore" = "끈 동안에는 탐색도 추천·오늘 인기순 대신 마지막으로 고른 언어와 정렬로 열립니다.";
+"Language & Translation Settings" = "언어와 번역 설정";
+"cloudTranslation.switchedOff" = "언어와 번역에서 Claude 기반 AI 번역이 꺼져 있어 TEGNAL 번역 서버로 아무것도 보내지 않습니다. 내 서비스로 번역하려면 아래에 API 키를 넣으세요.";

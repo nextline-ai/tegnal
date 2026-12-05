@@ -312,7 +312,12 @@ struct ReaderTranslationJob {
     private let cache: ReaderTranslationCache
     /// AI translation goes through the chat server's Claude translation (cloud-translation.md); the on-device model only
     /// stands in when that cannot translate the page. A test model replaces both.
-    private let cloud: CloudTranslator?
+    private let cloudService: CloudTranslator?
+    /// The service while it translates: with Claude AI Translation switched off (Settings → Language & Translation) and no
+    /// own key, there is none and the device translates, read each page so the switch counts at once.
+    private var cloud: CloudTranslator? { cloudService.flatMap { $0.isAvailable ? $0 : nil } }
+    /// Claude AI Translation is switched off in the app (not a test without a server): the device's chain stands in.
+    private var switchedOff: Bool { cloudService != nil && cloud == nil }
     /// The work's tags: the server keeps some works away from the model.
     private var tags: [String] = []
     /// Each translated page's lines and translations, so the next page keeps names and tone.
@@ -327,6 +332,8 @@ struct ReaderTranslationJob {
     /// Each page's shared translation id (by index while translating, then by image key): the reader reports a page by it.
     private var idsByIndex: [Int: String] = [:]
     private(set) var reportIDs: [String: String] = [:]
+    /// Whether a page's shared translation can be reported: it has one, and pages still go to the server.
+    func canReport(_ hash: String) -> Bool { reportIDs[hash] != nil && cloud?.usesServer == true }
     /// Pages this reader already reported, by image key.
     private(set) var reported: Set<String> = []
 
@@ -334,7 +341,7 @@ struct ReaderTranslationJob {
          cloud: CloudTranslator? = nil) {
         // A test model's results stay out of the shared cache.
         cache = model == nil ? .shared : ReaderTranslationCache()
-        self.cloud = model == nil ? (cloud ?? (CloudTranslator.isTesting ? nil : .shared)) : cloud
+        self.cloudService = model == nil ? (cloud ?? (CloudTranslator.isTesting ? nil : .shared)) : cloud
         self.model = model ?? Self.deviceModel
     }
 
@@ -718,6 +725,8 @@ struct ReaderTranslationJob {
         let onDevice: Bool
         if let cloud {
             (page, onDevice) = try await cloudPage(sources, target: target, index: index, cloud: cloud, glossary: glossary)
+        } else if switchedOff {
+            (page, onDevice) = try await devicePage(sources, target: target, glossary: glossary)
         } else {
             page = try await model(sources, target, glossary)
             onDevice = true
@@ -734,6 +743,7 @@ struct ReaderTranslationJob {
 
     #if DEBUG
     var usesCloudForTests: Bool { cloud != nil }
+    var switchedOffForTests: Bool { switchedOff }
     func translatePageForTests(_ sources: [String], target: String, index: Int) async throws -> [String]? {
         try await translatePage(sources, target: target, index: index).lines
     }
@@ -788,6 +798,14 @@ struct ReaderTranslationJob {
             tell("device", L10n.text("Apple Intelligence couldn’t translate this page, so the standard translation is used."))
             return (try await standardPage(sources, target: target), false)
         }
+    }
+
+    /// Claude AI Translation switched off: Apple Intelligence, then the standard translation, as when the server can't.
+    private func devicePage(_ sources: [String], target: String,
+                            glossary: [ReaderTranslationTerm]) async throws -> (ReaderImprovedTranslation?, onDevice: Bool) {
+        if let page = usable(try? await model(sources, target, glossary), for: sources, target: target) { return (page, true) }
+        tell("device", L10n.text("Apple Intelligence couldn’t translate this page, so the standard translation is used."))
+        return (try await standardPage(sources, target: target), false)
     }
 
     /// A toast once per work for each step that could not translate.

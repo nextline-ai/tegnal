@@ -3879,3 +3879,8 @@
 "Skipping pictures the window hides" = "窓に映らない画像をスキップ中";
 "No picture ahead shows what the window keeps" = "この先に窓に映る画像がありません";
 "No picture before this shows what the window keeps" = "この前に窓に映る画像がありません";
+"Claude AI Translation" = "Claude による AI 翻訳";
+"cloudTranslation.switch.footer" = "オンにすると、AI 翻訳は各ページから読み取った文字（画像は送りません）を作品番号・タグと一緒に TEGNAL の翻訳サーバーに送り、Claude（Anthropic）が翻訳して、その翻訳をほかの人とも共有します。オフにすると、TEGNAL の翻訳サーバーや Claude には何も送らず、この端末で翻訳します。AI 翻訳に自分の API キーを入れている場合はそのまま使え、ページはこの端末から選んだサービスへ直接送られます。";
+"cloudTranslation.switch.footer.explore" = "オフの間は、探索もおすすめ・今日の人気順ではなく、最後に選んだ言語と並び順で開きます。";
+"Language & Translation Settings" = "言語と翻訳の設定";
+"cloudTranslation.switchedOff" = "言語と翻訳で Claude による AI 翻訳がオフのため、TEGNAL の翻訳サーバーには何も送りません。自分のサービスで翻訳するには、下に API キーを入れてください。";

@@ -1379,10 +1379,93 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
 /// AI translation through the chat server (cloud-translation.md).
 @MainActor final class CloudTranslationTests: XCTestCase {
     private func translator(_ transport: StubChatTransport, own: CloudTranslationOwnKey? = nil,
-                            credentials: ChatMemoryCredentials = ChatMemoryCredentials(token: "dev.tok")) -> CloudTranslator {
+                            credentials: ChatMemoryCredentials = ChatMemoryCredentials(token: "dev.tok"), server: Bool = true) -> CloudTranslator {
         let base = URL(string: "https://chat.test")!
         return CloudTranslator(client: CloudTranslationClient(base: base, transport: transport, anthropic: URL(string: "https://anthropic.test/v1/messages")!),
-                               chat: ChatClient(base: base, transport: transport), credentials: credentials, ownKey: { own })
+                               chat: ChatClient(base: base, transport: transport), credentials: credentials, ownKey: { own }, serverEnabled: { server })
+    }
+
+    /// Claude AI Translation switched off (Settings → Language & Translation): the reader's session has no server service,
+    /// the device translates (Apple Intelligence, then the standard translation), and nothing asks the server: not the
+    /// week's pages, not shared pages, not a report.
+    func testSwitchedOffNothingGoesToTheServerAndTheDeviceTranslates() async throws {
+        let transport = StubChatTransport()
+        var calls = 0
+        transport.respond = { request in
+            calls += 1
+            XCTFail("nothing may be sent with Claude AI Translation off: \(request.url?.absoluteString ?? "")")
+            return (500, "{}")
+        }
+        let cloud = translator(transport, server: false)
+        XCTAssertFalse(cloud.isAvailable)
+        XCTAssertEqual(cloud.batchPages, 1)
+        var asked = 0
+        let model: @MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation? = { sources, _, _ in
+            asked += 1
+            return ReaderImprovedTranslation(entries: sources.indices.map { (id: $0 + 1, text: "기기 번역") }, terms: [])
+        }
+        let session = ReaderTranslationSession(model: model, cloud: cloud)
+        XCTAssertFalse(session.usesCloudForTests)
+        XCTAssertTrue(session.switchedOffForTests)
+        let lines = try await session.translateForTests(["先生、本当にすごいです"], target: "ko", index: 0)
+        XCTAssertEqual(lines, ["기기 번역"])
+        XCTAssertEqual(asked, 1, "Apple Intelligence translated the page")
+        // Apple Intelligence leaves the page empty: the standard translation takes it, as when the server can't.
+        let empty = ReaderTranslationSession(model: { sources, _, _ in ReaderImprovedTranslation(entries: sources.indices.map { (id: $0 + 1, text: "") }, terms: []) },
+                                             cloud: cloud)
+        defer { ReaderTranslationSession.standardTranslationForTests = nil }
+        ReaderTranslationSession.standardTranslationForTests = { $0.map { _ in "표준 번역" } }
+        let standard = try await empty.translateForTests(["先生、本当にすごいです"], target: "ko", index: 0)
+        XCTAssertEqual(standard, ["표준 번역"])
+        XCTAssertFalse(empty.canReport("any"))
+
+        await cloud.refresh()
+        XCTAssertNil(cloud.status, "the week's pages are not asked for")
+        let shared = await cloud.sharedPages(work: 7, target: "ko", source: "japanese", effects: false)
+        XCTAssertEqual(shared, 0)
+        do { _ = try await cloud.report(id: "a1", kind: .inaccurate); XCTFail("reports go nowhere") } catch {}
+        do { _ = try await cloud.translatedBatch([CloudTranslationRequest(lines: ["一"], target: "ko")]); XCTFail("batches go nowhere") } catch {}
+        XCTAssertEqual(calls, 0)
+    }
+
+    /// Switched off with the reader's own key: the page goes from the device straight to the key's service with the prompt
+    /// built on the device (never to TEGNAL's server); works the server keeps from the model are kept from it here too.
+    func testSwitchedOffAnOwnKeySendsStraightToItsServiceWithTheLocalPrompt() async throws {
+        let transport = StubChatTransport()
+        var hosts: [String] = []
+        var sent: [String: Any] = [:]
+        transport.respond = { request in
+            hosts.append(request.url?.host ?? "")
+            sent = self.body(request)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "sk-own")
+            let data = try JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": #"{"translations":["안녕"]}"#]]])
+            return (200, String(decoding: data, as: UTF8.self))
+        }
+        let cloud = translator(transport, own: CloudTranslationOwnKey(provider: .anthropic, key: "sk-own", model: "claude-own"), server: false)
+        XCTAssertTrue(cloud.isAvailable)
+        XCTAssertFalse(cloud.usesServer)
+        let session = ReaderTranslationSession(cloud: cloud)
+        XCTAssertTrue(session.usesCloudForTests)
+        let (lines, id) = try await cloud.translated(CloudTranslationRequest(lines: ["こんにちは"], target: "ko", source: "japanese", work: 3, page: 1,
+                                                                             context: [(source: "前", translation: "앞")]))
+        XCTAssertEqual(lines, ["안녕"])
+        XCTAssertNil(id)
+        XCTAssertEqual(hosts, ["anthropic.test"])
+        XCTAssertEqual(sent["model"] as? String, "claude-own")
+        let system = ((sent["system"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertTrue(system.contains("You translate Japanese comics into natural Korean"), system)
+        XCTAssertTrue(system.contains("반말"), "the Korean note follows")
+        let user = ((sent["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
+        XCTAssertEqual(user, "Previous pages:\n前 → 앞\n\nThis page:\n1. こんにちは")
+        XCTAssertNil(sent["work"], "the work's number stays on the device")
+
+        do {
+            _ = try await cloud.translated(CloudTranslationRequest(lines: ["こんにちは"], target: "ko", tags: ["female:Lolicon"]))
+            XCTFail("a blocked work is not sent")
+        } catch let error as CloudTranslationError {
+            XCTAssertEqual(error, .blocked)
+        }
+        XCTAssertEqual(hosts.count, 1)
     }
 
     private func body(_ request: URLRequest) -> [String: Any] {

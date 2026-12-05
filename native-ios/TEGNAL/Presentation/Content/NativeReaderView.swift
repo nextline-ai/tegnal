@@ -361,7 +361,7 @@ struct NativeReaderView: View {
                 let hash = gallery.pages[retryPage].hash
                 // A translated page is not translated again; its shared translation can be reported.
                 if translation.hasTranslation(hash) {
-                    if translation.reportIDs[hash] != nil {
+                    if translation.canReport(hash) {
                         ReaderTranslationReportButton(reported: translation.reported.contains(hash)) { reportTranslation(hash, $0) }
                             .padding(.top, 8)
                     }
@@ -684,7 +684,7 @@ struct NativeReaderView: View {
         guard mode != translationMode else { return }
         if mode == .off, let id = gallery?.id { declinedAutoTranslation.insert(id) }
         if mode != .off, let edition = translationEdition { editionBlock = edition; return }
-        if mode == .ai, !CloudTranslator.hasConsent {
+        if mode == .ai, CloudTranslator.needsConsent {
             askingCloudConsent = true
             return
         }
@@ -721,6 +721,8 @@ struct NativeReaderView: View {
               ReaderTranslationSession.isSupported, !CloudTranslator.isTesting,
               gallery.language.lowercased() == "japanese", translationEdition == nil,
               Locale.Language(identifier: translationTarget).languageCode?.identifier != "ja" else { return }
+        // Claude AI Translation switched off: the bar is offered, and nothing is asked of the server.
+        guard CloudTranslationSwitch.isOn else { showsTranslationBar = true; return }
         let shared = await CloudTranslator.shared.sharedPages(work: gallery.id, target: translationTarget, source: gallery.language,
                                                              effects: !ReaderTranslationStyle.keepsEffects(booru: false))
         guard !Task.isCancelled, self.gallery?.id == gallery.id, !translation.isOn, translationRequest == nil else { return }

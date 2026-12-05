@@ -127,6 +127,74 @@ import XCTest
         XCTAssertFalse(text.contains("browse.recent |"), "pages without a control are not offered to the model")
     }
 
+    /// The viewers' translation options live on Language & Translation (they left the viewer's settings), with the Claude
+    /// AI Translation switch, on by default, in both comics and image mode; video mode has neither.
+    func testTranslationSettingsAreOnLanguageAndTranslationWithTheClaudeSwitch() throws {
+        let comics = SettingsCatalog.items(booru: false), images = SettingsCatalog.items(booru: true), video = SettingsCatalog.items(booru: true, video: true)
+        for items in [comics, images] {
+            let item = try XCTUnwrap(items.first { $0.id == "translation.cloud" })
+            XCTAssertEqual(item.category, .language)
+            XCTAssertEqual(item.titleKey, "Claude AI Translation")
+            for id in ["translation.ai", "translation.comicText", "language.translation"] {
+                XCTAssertEqual(items.first { $0.id == id }?.category, .language, id)
+            }
+            XCTAssertFalse(items.contains { $0.category == .viewer && ($0.id.lowercased().contains("translation") || $0.keywords.contains("translate")) },
+                           "the viewer's page no longer holds translation")
+        }
+        XCTAssertEqual(comics.first { $0.id == "translation.method" }?.category, ReaderTranslationSession.isSupported ? .language : nil)
+        XCTAssertFalse(images.contains { $0.id == "translation.method" }, "image mode always uses AI translation")
+        XCTAssertFalse(video.contains { $0.id.hasPrefix("translation.") }, "video mode only translates list titles")
+
+        let store = ReaderPreferences.defaults
+        let earlier = store.object(forKey: CloudTranslationSwitch.key)
+        defer { store.set(earlier, forKey: CloudTranslationSwitch.key) }
+        store.removeObject(forKey: CloudTranslationSwitch.key)
+        let (env, cleanup) = try environment()
+        defer { cleanup() }
+        let control = try XCTUnwrap(comics.first { $0.id == "translation.cloud" }?.control)
+        XCTAssertEqual(control.get(env), "on", "on by default: today's behaviour")
+        XCTAssertTrue(CloudTranslationSwitch.isOn)
+        control.set(env, "off")
+        XCTAssertFalse(CloudTranslationSwitch.isOn)
+        XCTAssertTrue(LibrarySyncAdapter.commonPreferences.contains(CloudTranslationSwitch.key), "the switch travels with the other translation settings")
+        L10n.appLanguage = "en"
+        XCTAssertTrue(SettingsCatalog.search("claude", in: comics).contains { $0.id == "translation.cloud" })
+    }
+
+    /// Explore's main feed opens on Recommended, Popular Today while Claude AI Translation is on (readers share pages and
+    /// their translations); off, it opens on the reader's last choice there.
+    func testExploreOpensOnTheSharedListUnlessClaudeTranslationIsOff() throws {
+        let name = "explore-opening-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: true).language, GalleryQuery.recommended)
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .today, "nothing chosen yet: the usual opening")
+        defaults.set("korean", forKey: ExploreOpening.languageKey)
+        defaults.set(GallerySort.week.rawValue, forKey: ExploreOpening.sortKey)
+        let on = ExploreOpening.current(defaults: defaults, cloudTranslation: true)
+        XCTAssertEqual(on.language, GalleryQuery.recommended)
+        XCTAssertEqual(on.sort, .today)
+        let off = ExploreOpening.current(defaults: defaults, cloudTranslation: false)
+        XCTAssertEqual(off.language, "korean")
+        XCTAssertEqual(off.sort, .week)
+        defaults.set("gone", forKey: ExploreOpening.sortKey)
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .today)
+
+        // The launch warmup asks for what the feed shows.
+        let store = ReaderPreferences.defaults
+        let saved = [CloudTranslationSwitch.key, ExploreOpening.languageKey, ExploreOpening.sortKey].map { ($0, store.object(forKey: $0)) }
+        defer { for (key, value) in saved { store.set(value, forKey: key) } }
+        let (env, cleanup) = try environment()
+        defer { cleanup() }
+        ExploreOpening.language = "english"
+        ExploreOpening.sort = .latest
+        CloudTranslationSwitch.isOn = true
+        XCTAssertEqual(env.launchMangaQuery.language, GalleryQuery.recommended)
+        CloudTranslationSwitch.isOn = false
+        XCTAssertEqual(env.launchMangaQuery.language, "english")
+        XCTAssertEqual(env.launchMangaQuery.sort, .latest)
+    }
+
     func testListTitleTranslationIsAComicsSettingOffByDefaultAndSkipsTitlesAlreadyInTheTarget() throws {
         let comics = SettingsCatalog.items(booru: false)
         let item = comics.first { $0.id == "language.feedTitles" }
