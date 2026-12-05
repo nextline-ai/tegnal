@@ -820,11 +820,14 @@ class ComicSiteMenu extends StatelessWidget {
 
 /// `ContentUnavailableView`: a centered symbol, title, message and optional action.
 class ContentUnavailable extends StatelessWidget {
-  const ContentUnavailable({super.key, required this.icon, required this.title, this.message, this.action});
+  const ContentUnavailable({super.key, required this.icon, required this.title, this.message, this.action, this.messageAction});
   final IconData icon;
   final String title;
   final String? message;
   final (String, VoidCallback)? action;
+
+  /// A bordered button right under the message, above [action], for what the message itself suggests.
+  final (String, VoidCallback)? messageAction;
 
   @override
   Widget build(BuildContext context) {
@@ -846,6 +849,15 @@ class ContentUnavailable extends StatelessWidget {
               message!,
               textAlign: TextAlign.center,
               style: TegnalType.style(15, color: secondary),
+            ),
+          ],
+          if (messageAction case (final label, final onPressed)) ...[
+            const SizedBox(height: 16),
+            CupertinoButton.tinted(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              borderRadius: const BorderRadius.all(Radius.circular(999)),
+              onPressed: onPressed,
+              child: Text(label, textAlign: TextAlign.center, style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.tint.resolveFrom(context))),
             ),
           ],
           if (action != null) ...[

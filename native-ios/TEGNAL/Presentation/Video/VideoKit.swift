@@ -68,7 +68,7 @@ enum VideoText {
         case .membersOnly:
             return (L10n.text("Members Only"), L10n.text("The website plays this video for paying members only."), "lock")
         case .blocked:
-            return (L10n.text("Can’t Reach the Website"), L10n.text("The website did not answer. Check your connection, or turn on Bypass Network Filtering in Settings, then try again."), "wifi.exclamationmark")
+            return (L10n.text("Can’t Reach the Website"), L10n.text("network.secure.videoBlocked"), "wifi.exclamationmark")
         case .unreadable, .http:
             return (L10n.text("Couldn’t Load"), L10n.text("The website answered in a way this app could not read. Try again in a moment."), "exclamationmark.triangle")
         }

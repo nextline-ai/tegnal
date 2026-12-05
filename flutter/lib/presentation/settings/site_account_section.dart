@@ -18,6 +18,7 @@ import '../../core/content/site_favorites_sync.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/storage/folder_rules.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
@@ -48,8 +49,9 @@ abstract final class BotCheckAutoPass {
   static final _running = <String, Future<bool>>{};
 
   /// [userAgent] makes the hidden browser claim the same browser the app's requests to the website claim
-  /// (video websites tie a passed check to it); without one it is the web view's own.
-  static Future<bool> attempt(Uri url, {String? userAgent}) {
+  /// (video websites tie a passed check to it); without one it is the web view's own. [mode] is the
+  /// mode whose Strong Network Security switch the page's connection follows.
+  static Future<bool> attempt(Uri url, {String? userAgent, BypassMode mode = BypassMode.comics}) {
     if (url.scheme != 'https' || url.host.isEmpty) return Future.value(false);
     final host = url.host.toLowerCase();
     final running = _running[host];
@@ -58,12 +60,13 @@ abstract final class BotCheckAutoPass {
     final last = _attempts[host];
     if (last != null && DateTime.now().difference(last) < const Duration(minutes: 2)) return Future.value(false);
     _attempts[host] = DateTime.now();
-    final task = _run(url, host, userAgent).whenComplete(() => _running.remove(host));
+    final task = _run(url, host, userAgent, mode).whenComplete(() => _running.remove(host));
     _running[host] = task;
     return task;
   }
 
-  static Future<bool> _run(Uri url, String host, String? userAgent) async {
+  static Future<bool> _run(Uri url, String host, String? userAgent, BypassMode mode) async {
+    await NetworkBypass.useWebFor(mode);
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setUserAgent(userAgent)
@@ -750,6 +753,7 @@ class _SiteSignInViewState extends State<SiteSignInView> {
     final url = SiteAccountActions.scoped(widget.site, () => MangaUrls.signInURL);
     if (url == null) return;
     await WebCookies.clear();
+    await NetworkBypass.useWebFor(BypassMode.comics);
     late final WebViewController controller;
     controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -970,11 +974,13 @@ class _SiteVerificationViewState extends State<SiteVerificationView> {
       _loading = true;
       _begun = DateTime.now();
     });
-    if (url != null) {
-      controller.loadRequest(url);
-    } else {
-      controller.reload();
-    }
+    // Web views share one proxy setting: comics mode's switch decides it before the page loads.
+    unawaited(
+      NetworkBypass.useWebFor(BypassMode.comics).then((_) {
+        if (url != null) return controller.loadRequest(url);
+        return controller.reload();
+      }),
+    );
     _monitor?.cancel();
     // Neither page loads nor cookie changes are dependable signals that the check let the
     // browser through, so the page and its cookies are looked at every second.

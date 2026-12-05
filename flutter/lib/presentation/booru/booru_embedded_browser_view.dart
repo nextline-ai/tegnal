@@ -6,6 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/booru/booru_browser.dart';
 import '../../core/booru/booru_models.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../browser/in_app_manga_browser_view.dart' show BrowserIconButton, shareBrowserAddress;
 import '../content/explore_view.dart' show ContentUnavailable;
 import '../content/gallery_detail_view.dart' show ContentFailure;
@@ -231,7 +232,8 @@ class _BooruWebsiteViewState extends State<_BooruWebsiteView> {
       );
       return;
     }
-    _controller.loadRequest(target);
+    // Web views share one proxy setting: image mode's switch decides it before the page loads.
+    unawaited(NetworkBypass.useWebFor(BypassMode.image).then((_) => mounted ? _controller.loadRequest(target) : null));
   }
 
   Future<void> _inspect() async {

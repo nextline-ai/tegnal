@@ -7,6 +7,7 @@ import '../../core/content/content_errors.dart';
 import '../../core/content/content_transport.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/content/site_account.dart';
+import '../../core/support/network_bypass.dart' show BypassMode;
 import '../browser/hidden_web_page.dart';
 
 /// `ContentBrowserTransport`: some network filters let a browser through where a plain app
@@ -42,7 +43,7 @@ abstract final class ContentBrowserTransport {
     }
     // Requests need only a document of the site's origin; its robots file loads without the
     // site's scripts, images and ads.
-    return _sessions[key] = HiddenWebPage(origin.resolve('/robots.txt'), scriptFailure: () => ContentError.invalidResponse);
+    return _sessions[key] = HiddenWebPage(origin.resolve('/robots.txt'), scriptFailure: () => ContentError.invalidResponse, mode: BypassMode.comics);
   }
 
   static Future<ContentResult> _fetch(

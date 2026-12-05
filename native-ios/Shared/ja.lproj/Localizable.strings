@@ -1909,11 +1909,8 @@
 "Covers the app while the screen is being recorded or mirrored. The app switcher always shows the cover instead of your library." = "画面の収録中やミラーリング中はアプリを隠します。Appスイッチャーには常にライブラリの代わりに目隠しが表示されます。";
 "App Lock" = "アプリのロック";
 "Touch and hold TEGNAL on the Home Screen, then choose Require Face ID. The app then asks for Face ID or your passcode each time it opens." = "ホーム画面でTEGNALを長押しし、「Face IDを要求」を選んでください。アプリを開くたびにFace IDかパスコードが求められます。";
-"Bypass Network Filtering" = "ネットワーク制限の回避";
-"Reaches websites the network blocks by name without a separate VPN or bypass app. The start of each connection is sent in pieces and addresses are looked up over encrypted DNS. Websites are still verified as usual." = "ネットワークが名前で遮断するウェブサイトに、別のVPNや回避アプリなしで接続します。接続の最初の部分を分けて送り、アドレスは暗号化DNSで問い合わせます。ウェブサイトの証明書の確認はそのままです。";
 "Encrypted DNS" = "暗号化DNS";
 "Network" = "ネットワーク";
-"Looks up website addresses over an encrypted connection, so the network can’t see or change them. Auto uses it only where Bypass Network Filtering needs it." = "ウェブサイトのアドレスを暗号化された接続で問い合わせ、ネットワークから見られたり書き換えられたりしないようにします。自動は、ネットワーク制限の回避に必要なところでだけ使います。";
 "This backup is locked with a password." = "このバックアップはパスワードでロックされています。";
 "The password is incorrect." = "パスワードが正しくありません。";
 "Export with Password…" = "パスワード付きで書き出す…";
@@ -3120,7 +3117,6 @@
 "Members Only" = "有料会員限定";
 "The website plays this video for paying members only." = "ウェブサイトが有料会員にのみ提供している動画です。";
 "Can’t Reach the Website" = "ウェブサイトに接続できません";
-"The website did not answer. Check your connection, or turn on Bypass Network Filtering in Settings, then try again." = "ウェブサイトから応答がありません。接続を確認するか、設定でネットワークフィルタリングの回避をオンにしてから、もう一度お試しください。";
 "Couldn’t Load" = "読み込めませんでした";
 "The website answered in a way this app could not read. Try again in a moment." = "ウェブサイトの応答を読み取れませんでした。しばらくしてからもう一度お試しください。";
 "Remove from Saved" = "保存から削除";
@@ -3647,8 +3643,14 @@
 "network.cooldown.retry" = "再試行";
 "network.cooldown.error" = "ウェブサイトが一時的にリクエストを止めています。";
 "network.reset.title" = "ウェブサイトの経路をリセット";
-"network.reset.footer" = "ウェブサイトの画像が表示されないときは「ウェブサイトの経路をリセット」を押してください。回避をオフにせずに、すべてのウェブサイトを通常の経路に戻し、一時停止を解除します。";
+"network.reset.footer" = "ウェブサイトの画像が表示されないときは「ウェブサイトの経路をリセット」を押してください。強力なネットワークセキュリティをオフにせずに、すべてのウェブサイトを通常の経路に戻し、一時停止を解除します。";
 "network.reset.done" = "ウェブサイトの経路をリセットしました";
+"Strong Network Security" = "強力なネットワークセキュリティ";
+"network.secure.footer" = "強力なネットワークセキュリティは、ネットワークが名前で遮断するウェブサイトに、別のVPNや回避アプリなしで接続します。接続の最初の部分を分けて送り、アドレスは暗号化DNSで問い合わせます。ウェブサイトの証明書の確認はそのままです。モードごとにオン・オフできるので、役立つところではオンに、妨げになるところではオフにできます。";
+"network.dns.footer" = "ウェブサイトのアドレスを暗号化された接続で問い合わせ、ネットワークから見られたり書き換えられたりしないようにします。自動は、強力なネットワークセキュリティに必要なところでだけ使います。";
+"network.secure.videoBlocked" = "ウェブサイトから応答がありません。接続を確認するか、設定で動画モードの強力なネットワークセキュリティをオンにしてから、もう一度お試しください。";
+"network.secure.off" = "%@の強力なネットワークセキュリティをオフにする";
+"network.secure.on" = "%@の強力なネットワークセキュリティをオンにする";
 
 "website.type" = "タイプ";
 "Bookmarks" = "ブックマーク";

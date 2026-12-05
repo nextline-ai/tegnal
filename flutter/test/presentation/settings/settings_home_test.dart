@@ -36,8 +36,20 @@ void main() {
     final group = SettingsCategory.groups.firstWhere((group) => group.contains(SettingsCategory.privacy));
     expect(group.indexOf(SettingsCategory.network), group.indexOf(SettingsCategory.privacy) + 1, reason: 'Network sits right under Privacy & Security');
     final items = SettingsCatalog.items(booru: false);
-    expect(items.firstWhere((item) => item.id == 'network.bypass').category, SettingsCategory.network);
     expect(items.firstWhere((item) => item.id == 'network.dns').category, SettingsCategory.network);
+  });
+
+  test('Strong Network Security has one switch per mode, found by its new name and its old words', () {
+    useLanguage('ko');
+    final items = SettingsCatalog.items(booru: true);
+    final switches = items.where((item) => item.id.startsWith('network.bypass.')).toList();
+    expect(switches.map((item) => item.id), ['network.bypass.image', 'network.bypass.comics', 'network.bypass.video']);
+    expect(switches.every((item) => item.category == SettingsCategory.network), isTrue);
+    expect(switches.first.title.replaceAll('\u2060', ''), '강력한 네트워크 보안 · 이미지 모드', reason: 'Korean keeps words together with word joiners');
+    expect(SettingsCatalog.search('강력한 네트워크 보안', items).where((item) => item.id.startsWith('network.bypass.')).length, 3);
+    expect(SettingsCatalog.search('bypass', items).any((item) => item.id == 'network.bypass.image'), isTrue, reason: 'the old name still finds it');
+    expect(SettingsCatalog.search('strong network security video', items).first.id, 'network.bypass.video', reason: 'English titles match in every language');
+    useLanguage('en');
   });
 
   test('Censor is in every mode\'s settings, since one Censor covers every mode', () {

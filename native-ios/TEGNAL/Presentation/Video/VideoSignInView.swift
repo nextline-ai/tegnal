@@ -54,7 +54,7 @@ private struct VideoSignInWebView: UIViewRepresentable {
         configuration.websiteDataStore = .nonPersistent()
         // Signing in with another service opens that service in a window of its own, which talks back to this page.
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        NetworkBypass.apply(to: configuration.websiteDataStore)
+        NetworkBypass.apply(to: configuration.websiteDataStore, mode: .video)
         let view = WKWebView(frame: .zero, configuration: configuration)
         // The same browser the app's requests name, so the sign-in holds for them.
         let home = client.signInURL

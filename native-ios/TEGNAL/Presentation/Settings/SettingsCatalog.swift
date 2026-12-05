@@ -480,9 +480,13 @@ enum SettingsCatalog {
         add(.init(id: "privacy.siri", titleKey: "siri.settings.library", category: .privacy, hint: "saved comics and folders can be found in Spotlight and Siri", keywords: "siri spotlight search apple intelligence shortcuts",
                   control: .init(kind: .toggle, get: { _ in onOff(privacy().bool(forKey: SiriLibraryIndex.key)) },
                                  set: { env, value in privacy().set(value == "on", forKey: SiriLibraryIndex.key); SiriLibraryIndex.refresh(env: env) })))
-        add(.init(id: "network.bypass", titleKey: "Bypass Network Filtering", category: .network, hint: "blocked websites connect without a separate VPN or bypass app", keywords: "network block sni vpn https unicorn",
-                  control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn) },
-                                 set: { _, value in privacy().set(value == "on", forKey: NetworkBypass.key); NetworkBypass.applyStored() })))
+        for mode in NetworkBypass.Mode.allCases {
+            add(.init(id: "network.bypass." + mode.rawValue, titleKey: "Strong Network Security", detailKey: mode.titleKey, category: .network,
+                      hint: "\(mode.rawValue) mode's websites the network blocks connect without a separate VPN or bypass app",
+                      keywords: "network block bypass filtering sni vpn https unicorn " + mode.rawValue,
+                      control: .init(kind: .toggle, get: { _ in onOff(NetworkBypass.isOn(mode)) },
+                                     set: { _, value in NetworkBypass.set(value == "on", for: mode) })))
+        }
         add(.init(id: "network.dns", titleKey: "Encrypted DNS", category: .network, keywords: "network dns",
                   control: .init(kind: .choice(EncryptedDNS.choices.map { ($0.rawValue, $0.title) }), get: { _ in EncryptedDNS.current.rawValue },
                                  set: { _, value in

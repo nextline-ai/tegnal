@@ -16,6 +16,7 @@ import '../../core/booru/booru_models.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/content_errors.dart';
 import '../../core/support/l10n.dart';
+import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../content/explore_view.dart' show ContentUnavailable;
 import '../content/gallery_detail_view.dart' show GlassIconButton;
 import '../content/reader_view.dart';
@@ -869,7 +870,21 @@ class _BooruValidationViewState extends State<BooruValidationView> {
       );
       return;
     }
-    _controller?.loadRequest(target);
+    // Web views share one proxy setting: image mode's switch decides it before the page loads.
+    unawaited(NetworkBypass.useWebFor(BypassMode.image).then((_) => mounted ? _controller?.loadRequest(target) : null));
+  }
+
+  /// Turns image mode's Strong Network Security off (or back on, as the help above it says) and
+  /// loads the page again through the route that now applies.
+  (String, VoidCallback) _networkSwitch() {
+    final on = NetworkBypass.isOnFor(BypassMode.image);
+    return (
+      L10n.text(on ? 'network.secure.off' : 'network.secure.on', [L10n.text(BypassMode.image.titleKey)]),
+      () async {
+        await NetworkBypass.set(BypassMode.image, !on);
+        if (mounted) _load(_initial);
+      },
+    );
   }
 
   Future<void> _inspect() async {
@@ -1004,6 +1019,8 @@ class _BooruValidationViewState extends State<BooruValidationView> {
                           icon: Symbols.wifiExclamationmark,
                           title: L10n.text('Unable to Load'),
                           message: error,
+                          // Under the VPN/bypass help: image mode's own Strong Network Security switch.
+                          messageAction: error.contains(ContentError.initialConnectionHelp) ? _networkSwitch() : null,
                           action: (L10n.text('Try Again'), () => _load(_initial)),
                         ),
                       ),

@@ -41,7 +41,7 @@ actor BooruThumbnailCache {
     private let session: RoutedSessions = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
-        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), guarded: true)
+        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), mode: .image, guarded: true)
     }()
     func clear() {
         generation = UUID(); inFlight.values.forEach { $0.task.cancel() }; inFlight = [:]
@@ -1101,7 +1101,7 @@ actor BooruViewerImageCache {
         config.httpCookieStorage = nil
         config.timeoutIntervalForRequest = 25
         config.timeoutIntervalForResource = 60
-        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), guarded: true)
+        return RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(publicMedia: true), mode: .image, guarded: true)
     }()
     init(directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("BooruViewerImages"),
          capacity: Int = 512 * 1024 * 1024, loadData: (@Sendable (URL, BooruServer) async throws -> Data)? = nil) {

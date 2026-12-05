@@ -8,7 +8,7 @@ import '../design/tegnal_theme.dart';
 
 /// `SiteCooldownNotice`: shown while a website is pausing picture downloads because they came too
 /// fast: what is going on, when it ends on its own, and a way to try again now (which also sends the
-/// website back to its usual route, the fix that used to need Bypass Network Filtering turned off).
+/// website back to its usual route, the fix that used to need Strong Network Security turned off).
 class SiteCooldownNotice extends StatefulWidget {
   const SiteCooldownNotice({super.key, this.cooldown});
 

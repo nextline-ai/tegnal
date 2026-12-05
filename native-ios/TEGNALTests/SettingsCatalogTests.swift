@@ -64,6 +64,32 @@ import XCTest
         XCTAssertNil(excluded.normalized(" , "))
     }
 
+    func testStrongNetworkSecurityHasOneSwitchPerModeFoundUnderItsNameAndTheOldOne() throws {
+        let keys = [NetworkBypass.legacyKey] + NetworkBypass.Mode.allCases.map(NetworkBypass.key)
+        let saved = keys.map { ContentPreferences.defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { ContentPreferences.defaults.set(value, forKey: key) }; NetworkBypass.applyStored() }
+        let (env, cleanUp) = try environment()
+        defer { cleanUp() }
+
+        L10n.appLanguage = "ko"
+        let items = SettingsCatalog.items(booru: true)
+        let switches = items.filter { $0.id.hasPrefix("network.bypass.") }
+        XCTAssertEqual(switches.map(\.id), ["network.bypass.image", "network.bypass.comics", "network.bypass.video"])
+        XCTAssertTrue(switches.allSatisfy { $0.category == .network && $0.control != nil })
+        XCTAssertEqual(switches.first?.title, "강력한 네트워크 보안 · 이미지 모드")
+        XCTAssertEqual(SettingsCatalog.search("강력한 네트워크 보안", in: items).filter { $0.id.hasPrefix("network.bypass.") }.count, 3)
+        XCTAssertTrue(SettingsCatalog.search("bypass", in: items).contains { $0.id == "network.bypass.image" }, "the old name still finds it")
+        XCTAssertFalse(items.contains { $0.title.contains("우회") && $0.id.hasPrefix("network.") }, "the old name is gone from titles")
+
+        let image = try XCTUnwrap(switches.first?.control)
+        image.set(env, "off")
+        XCTAssertFalse(NetworkBypass.isOn(.image))
+        XCTAssertTrue(NetworkBypass.isOn(.comics) == ((saved[2] as? Bool) ?? (saved[0] as? Bool) ?? true), "only image mode's switch moved")
+        XCTAssertEqual(image.get(env), "off")
+        image.set(env, "on")
+        XCTAssertTrue(NetworkBypass.isOn(.image))
+    }
+
     func testAssistantAppliesOnlyListedAllowedChangesAndUndoRestoresThem() throws {
         let (env, cleanUp) = try environment()
         defer { cleanUp() }

@@ -139,7 +139,7 @@ enum ContentBrowserTransport {
             self.origin = origin
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
-            NetworkBypass.apply(to: configuration.websiteDataStore)
+            NetworkBypass.apply(to: configuration.websiteDataStore, mode: .comics)
             view = WKWebView(frame: .zero, configuration: configuration)
             super.init()
             view.navigationDelegate = self

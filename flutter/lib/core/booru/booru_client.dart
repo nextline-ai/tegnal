@@ -9,6 +9,7 @@ import '../content/content_errors.dart';
 import '../content/content_transport.dart';
 import '../content/gallery_content.dart' show PageJump;
 import '../support/load_gate.dart';
+import '../support/network_bypass.dart' show BypassMode, RouteReset;
 import '../support/perf_trace.dart';
 import '../study/study_models.dart';
 import '../support/swift_json.dart';
@@ -241,7 +242,7 @@ class BooruClient implements BooruProviding {
     BooruBrowserSession? session,
     this.poolRequestDelay = const Duration(milliseconds: 150),
   }) : browserFallback = fetcher == null,
-       fetcher = fetcher ?? ContentTransport.defaultFetcher(),
+       fetcher = fetcher ?? ContentTransport.defaultFetcher(BypassMode.image),
        _credentialStore = credentials,
        _sessionOverride = session;
 
@@ -385,7 +386,15 @@ class BooruClient implements BooruProviding {
     return BooruResponse(url: head.url, statusCode: head.statusCode, headers: head.headers, data: data.takeBytes());
   }
 
-  Future<Uint8List> _data(BooruServer server, String path, List<(String, String)> values, {bool authenticated = true, String? publicURL}) async {
+  /// A request that couldn't connect resets the server's website routes and is sent once more before
+  /// the error shows (and with it Validate Client). Injected fetchers are tests: they get one try.
+  Future<Uint8List> _data(BooruServer server, String path, List<(String, String)> values, {bool authenticated = true, String? publicURL}) {
+    Future<Uint8List> once() => _fetch(server, path, values, authenticated: authenticated, publicURL: publicURL);
+    if (!browserFallback) return once();
+    return RouteReset.retryingOnce(Uri.tryParse(publicURL ?? server.baseURL)?.host, once);
+  }
+
+  Future<Uint8List> _fetch(BooruServer server, String path, List<(String, String)> values, {bool authenticated = true, String? publicURL}) async {
     final credentials = authenticated ? this.credentials.read(server.id) : const BooruCredentials();
     final request = BooruClient.request(server, path, values, credentials: credentials);
     // The same address without the account's query credentials, for a browser that shares its script world.

@@ -115,7 +115,7 @@ actor BooruClient: BooruProviding {
         config.timeoutIntervalForRequest = 30
         config.httpMaximumConnectionsPerHost = 4
         self.session = session
-        sessions = RoutedSessions(configuration: config, delegate: BooruRedirectPolicy())
+        sessions = RoutedSessions(configuration: config, delegate: BooruRedirectPolicy(), mode: .image)
     }
 
     /// Credentials are only attached to API calls on the configured server.
@@ -143,7 +143,16 @@ actor BooruClient: BooruProviding {
         return request
     }
 
+    /// A request that couldn't connect resets the server's website routes and is sent once more before
+    /// the error shows (and with it Validate Client). Injected sessions are tests: they get one try.
     private func data(_ server: BooruServer, _ path: String, _ values: [(String, String)], authenticated: Bool = true, publicURL: URL? = nil) async throws -> Data {
+        guard browserFallback else { return try await fetch(server, path, values, authenticated: authenticated, publicURL: publicURL) }
+        return try await RouteReset.retryingOnce(host: (publicURL ?? server.baseURL).host) {
+            try await fetch(server, path, values, authenticated: authenticated, publicURL: publicURL)
+        }
+    }
+
+    private func fetch(_ server: BooruServer, _ path: String, _ values: [(String, String)], authenticated: Bool = true, publicURL: URL? = nil) async throws -> Data {
         let credentials = authenticated ? try BooruKeychain.read(serverID: server.id) : BooruCredentials()
         var request = try Self.request(server: server, path: path, items: values.map { .init(name: $0.0, value: $0.1) }, credentials: credentials)
         if server.engine == .danbooru, path.hasPrefix("posts/"), !path.hasSuffix(".json") {
