@@ -3448,5 +3448,8 @@
  "Thanks. This week's AI translation pages are used up, so the page wasn't translated again.": "Thanks. This week's AI translation pages are used up, so the page wasn't translated again.",
  "The report couldn’t be sent. Try again later.": "The report couldn’t be sent. Try again later.",
  "This work isn’t sent to AI translation, so the standard translation is used.": "This work isn’t sent to AI translation, so the standard translation is used.",
- "language.recommended": "Recommended"
+ "language.recommended": "Recommended",
+ "Skipping pictures the window hides": "Skipping pictures the window hides",
+ "No picture ahead shows what the window keeps": "No picture ahead shows what the window keeps",
+ "No picture before this shows what the window keeps": "No picture before this shows what the window keeps"
 }

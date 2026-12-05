@@ -3876,3 +3876,6 @@
 "To translate this work, download %@ in Settings > Apps > Translate." = "To translate this work, download %@ in Settings > Apps > Translate.";
 "To translate this work, download its language in Settings > Apps > Translate." = "To translate this work, download its language in Settings > Apps > Translate.";
 "language.recommended" = "Recommended";
+"Skipping pictures the window hides" = "Skipping pictures the window hides";
+"No picture ahead shows what the window keeps" = "No picture ahead shows what the window keeps";
+"No picture before this shows what the window keeps" = "No picture before this shows what the window keeps";

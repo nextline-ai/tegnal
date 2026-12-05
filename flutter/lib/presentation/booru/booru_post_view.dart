@@ -150,6 +150,11 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   String? _toast;
   Timer? _toastTimer;
 
+  /// A tap looking past pictures the censor window shows nothing of: which search is current, and whether it is still
+  /// looking (the viewer says so at the bottom).
+  int _shownSearch = 0;
+  bool _seekingShown = false;
+
   /// Translation mode over every post as it comes into view, as the comics reader translates pages.
   late final _translation = ReaderTranslationSession(_booru.booruDefaults)..addListener(_translationChanged);
   bool _showsTranslationBar = false;
@@ -393,6 +398,102 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     if (next != _index) _select(next);
   }
 
+  /// How many pictures one tap checks, loading more pages on the way, before it stays put.
+  static const shownSearchLimit = 60;
+
+  /// A tap to the next or the previous picture. With a censor window on (it keeps one part and covers the rest), pictures
+  /// where that part is not found are passed over both ways, and so are videos and animations, which it covers whole; going
+  /// forward, more pages load on the way. A picture that cannot be checked is shown. When none is found the viewer stays
+  /// and says so. A new tap replaces a search still going.
+  Future<void> _moveToShown(int delta) async {
+    final search = ++_shownSearch;
+    if (_seekingShown) setState(() => _seekingShown = false);
+    final censor = CensorState.shared;
+    if (censor == null || !censor.settings.keepsParts || !_active || delta == 0 || _booru.fixture) return _move(delta);
+    final settings = censor.settings;
+    final direction = delta < 0 ? -1 : 1;
+    final startID = _post.id;
+    bool current() => mounted && search == _shownSearch && _post.id == startID;
+    try {
+      var from = _index + direction;
+      var checked = 0;
+      while (checked < shownSearchLimit) {
+        final next = _access.candidate(
+          _posts.map((post) => post.id).toList(),
+          startingAt: from,
+          direction: direction,
+          excluding: _booru.store.confirmedGoldRestrictedIDs,
+        );
+        if (next == null) {
+          // The list ends here: going forward, the next page, and on.
+          final before = _posts.length;
+          if (direction < 0 || widget.loadMore == null || !_hasMore || _loadingMore) break;
+          setState(() => _seekingShown = true);
+          await _loadMorePosts();
+          if (!current() || _posts.length <= before) break;
+          continue;
+        }
+        final item = _posts[next];
+        var shows = _cachedShowsKeptPart(item, settings);
+        if (shows == null && !(item.isVideo || item.isAnimated)) {
+          setState(() => _seekingShown = true);
+          _fetchAhead(next, direction);
+          shows = await _showsKeptPart(item, settings);
+        }
+        if (!current()) return;
+        if (shows != false) {
+          setState(() => _seekingShown = false);
+          return _move(next - _index);
+        }
+        from = next + direction;
+        checked++;
+      }
+      if (!current()) return;
+      setState(() => _seekingShown = false);
+      _showToast(L10n.text(direction > 0 ? 'No picture ahead shows what the window keeps' : 'No picture before this shows what the window keeps'));
+    } finally {
+      if (mounted && search == _shownSearch && _seekingShown) setState(() => _seekingShown = false);
+    }
+  }
+
+  String? _otherURL(BooruPost item) => item.viewerURL(original: _defaults.boolean('booru.original') ?? false, reducedData: _reducedData);
+
+  /// What is already known without checking: false for videos and animations, the earlier check's answer otherwise.
+  bool? _cachedShowsKeptPart(BooruPost item, CensorSettings settings) {
+    if (item.isVideo || item.isAnimated) return false;
+    final url = _otherURL(item);
+    final host = _booru.server(item.serverID);
+    if (url == null || host == null) return null;
+    return CensorEngine.shared.kept(imageKey: '${host.id}:$url', settings: settings);
+  }
+
+  /// Whether the censor window shows something of this still; null when it cannot be told.
+  Future<bool?> _showsKeptPart(BooruPost item, CensorSettings settings) async {
+    final url = _otherURL(item);
+    final host = _booru.server(item.serverID);
+    if (url == null || host == null) return null;
+    try {
+      final data = _booru.viewerImages.cached(url, host) ?? await _booru.viewerImages.load(url, host);
+      await CensorEngine.shared.censored(data, imageKey: '${host.id}:$url', settings: settings);
+      return CensorEngine.shared.kept(imageKey: '${host.id}:$url', settings: settings);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Downloads the next few stills in the search's way at once, so each check finds its picture already there.
+  void _fetchAhead(int start, int direction) {
+    final pending = <(String, BooruServer)>[];
+    for (var at = start + direction; at >= 0 && at < _posts.length && pending.length < 4; at += direction) {
+      final item = _posts[at];
+      if (item.isVideo || item.isAnimated) continue;
+      final url = _otherURL(item);
+      final host = _booru.server(item.serverID);
+      if (url != null && host != null) pending.add((url, host));
+    }
+    if (pending.isNotEmpty) _booru.viewerImages.prefetch(pending);
+  }
+
   void _select(int index) {
     _recordViewing(_post);
     setState(() {
@@ -452,11 +553,17 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   }
 
   Future<void> _requestMore() async {
+    if (!await _loadMorePosts()) return;
+    _completePendingAdvance();
+  }
+
+  /// The next page after the posts here; false when none was asked for.
+  Future<bool> _loadMorePosts() async {
     final loadMore = widget.loadMore;
-    if (loadMore == null || _loadingMore || !_hasMore || !_active) return;
+    if (loadMore == null || _loadingMore || !_hasMore || !_active) return false;
     setState(() => _loadingMore = true);
     final batch = await loadMore();
-    if (!mounted) return;
+    if (!mounted) return false;
     final seen = {for (final post in _posts) post.id};
     setState(() {
       _posts = [..._posts, ...batch.posts.where((post) => seen.add(post.id))];
@@ -465,7 +572,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
       _loadingMore = false;
     });
     if (batch.failure case final failure?) _showToast(failure);
-    _completePendingAdvance();
+    return true;
   }
 
   void _completePendingAdvance() {
@@ -508,7 +615,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
         if (x >= 0.3 && x <= 0.7) {
           _toggleMenu();
         } else if (_tapNavigation) {
-          _move((x < 0.3 ? -1 : 1) * (_rtl ? -1 : 1));
+          _moveToShown((x < 0.3 ? -1 : 1) * (_rtl ? -1 : 1));
         }
       case BooruSwipe(:final delta):
         if (!_zoomed) _move(delta * (_rtl ? -1 : 1));
@@ -690,7 +797,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     _autoTimer = Timer(Duration(milliseconds: (_autoSeconds.clamp(2, 120) * 1000).round()), () {
       if (!mounted || _post.id != id) return;
       if (_index < _posts.length - 1 || widget.loadMore != null && _hasMore) {
-        _move(1);
+        _moveToShown(1);
       } else {
         _defaults.set('reader.autoAdvance', false);
       }
@@ -1001,6 +1108,31 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                       right: 12,
                       bottom: media.padding.bottom + 44,
                       child: ReaderTranslationModeBar(mode: _translationMode, select: _setTranslationMode),
+                    ),
+                  if (_seekingShown)
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: media.padding.bottom + 96,
+                      child: IgnorePointer(
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: const ShapeDecoration(color: Color(0x99000000), shape: StadiumBorder()),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const CupertinoActivityIndicator(radius: 7, color: Color(0xFFFFFFFF)),
+                                const SizedBox(width: 8),
+                                Text(
+                                  L10n.text('Skipping pictures the window hides'),
+                                  style: TegnalType.style(13, weight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   if (_toast != null)
                     Positioned(

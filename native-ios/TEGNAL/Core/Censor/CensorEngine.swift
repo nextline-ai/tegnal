@@ -18,12 +18,16 @@ private final class CensorResultCache: @unchecked Sendable {
     private final class Box { let value: Any; init(_ value: Any) { self.value = value } }
     private let results = NSCache<NSString, Box>()
     private let previews = NSCache<NSString, CGImage>()
-    init() { results.countLimit = 8; previews.countLimit = 8 }
+    /// Whether a window showed something, kept far longer than the pictures: the viewer's skip asks it for every neighbour.
+    private let kept = NSCache<NSString, NSNumber>()
+    init() { results.countLimit = 8; previews.countLimit = 8; kept.countLimit = 2000 }
+    func kept(_ key: String) -> Bool? { kept.object(forKey: key as NSString)?.boolValue }
+    func store(kept value: Bool, key: String) { kept.setObject(NSNumber(value: value), forKey: key as NSString) }
     func result(_ key: String) -> CensoredImage? { results.object(forKey: key as NSString)?.value as? CensoredImage }
     func store(_ result: CensoredImage, key: String) { results.setObject(Box(result), forKey: key as NSString) }
     func preview(_ key: String) -> CGImage? { previews.object(forKey: key as NSString) }
     func store(preview: CGImage, key: String) { previews.setObject(preview, forKey: key as NSString) }
-    func clear() { results.removeAllObjects(); previews.removeAllObjects() }
+    func clear() { results.removeAllObjects(); previews.removeAllObjects(); kept.removeAllObjects() }
 }
 
 /// Checks pictures from every mode with the installed models and covers what the recipe asks for.
@@ -59,6 +63,10 @@ actor CensorEngine {
         cache.preview(key(url: url, server: server, settings: settings))
     }
     nonisolated func preview(key: String) -> CGImage? { cache.preview(key) }
+    /// Whether the window showed something of a picture already checked, without waiting; nil when not checked yet.
+    nonisolated func kept(url: URL, server: BooruServer, settings: CensorSettings) -> Bool? {
+        cache.kept(key(url: url, server: server, settings: settings))
+    }
     /// A finished result, without waiting.
     nonisolated func cached(key: String) -> CensoredImage? { cache.result(key) }
 
@@ -119,6 +127,7 @@ actor CensorEngine {
         let result = try Self.cover(image, originalData: data, originalMime: UTType(type as String)?.preferredMIMEType ?? "image/jpeg",
                                     detectors: detectors, settings: settings)
         cache.store(result.image, key: key)
+        if let kept = result.image.kept { cache.store(kept: kept, key: key) }
         if let preview = result.preview { cache.store(preview: preview, key: key) }
         return result.image
     }

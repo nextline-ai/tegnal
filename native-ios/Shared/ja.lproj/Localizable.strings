@@ -3876,3 +3876,6 @@
 "To translate this work, download %@ in Settings > Apps > Translate." = "この作品を翻訳するには、設定 > アプリ > 翻訳 で%@をダウンロードしてください。";
 "To translate this work, download its language in Settings > Apps > Translate." = "この作品を翻訳するには、設定 > アプリ > 翻訳 で作品の言語をダウンロードしてください。";
 "language.recommended" = "おすすめ";
+"Skipping pictures the window hides" = "窓に映らない画像をスキップ中";
+"No picture ahead shows what the window keeps" = "この先に窓に映る画像がありません";
+"No picture before this shows what the window keeps" = "この前に窓に映る画像がありません";
