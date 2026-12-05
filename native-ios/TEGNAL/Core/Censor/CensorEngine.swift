@@ -9,6 +9,8 @@ struct CensoredImage: Sendable {
     let data: Data
     let mime: String
     let found: Int
+    /// With a layer that keeps parts (a window): whether any of them was found, so something shows; nil without one.
+    var kept: Bool? = nil
 }
 
 /// Thread-safe holder for finished results; NSCache locks itself.
@@ -126,11 +128,18 @@ actor CensorEngine {
     static func cover(_ image: CGImage, originalData: Data, originalMime: String, detectors: [CensorDetector],
                       settings: CensorSettings) throws -> (image: CensoredImage, preview: CGImage?) {
         let layers = try findLayers(image, detectors: detectors, settings: settings)
+        let kept = keptFound(layers)
         guard let covered = CensorRenderer.compose(image, layers: layers) else {
-            return (CensoredImage(data: originalData, mime: originalMime, found: 0), nil)
+            return (CensoredImage(data: originalData, mime: originalMime, found: 0, kept: kept), nil)
         }
         guard let encoded = CensorRenderer.encode(covered, opaque: CensorRenderer.isOpaque(image)) else { throw CensorError.modelFailed }
-        return (CensoredImage(data: encoded.data, mime: encoded.mime, found: layers.reduce(0) { $0 + $1.finds.count }), shrink(covered, longSide: 1600))
+        return (CensoredImage(data: encoded.data, mime: encoded.mime, found: layers.reduce(0) { $0 + $1.finds.count }, kept: kept), shrink(covered, longSide: 1600))
+    }
+
+    /// With layers that keep parts: whether any of them found its part (else the whole picture is covered); nil without one.
+    static func keptFound(_ layers: [(layer: CensorLayer, finds: [CensorDetection])]) -> Bool? {
+        let keeping = layers.filter { $0.layer.mode == .keep }
+        return keeping.isEmpty ? nil : keeping.contains { !$0.finds.isEmpty }
     }
 
     /// Each enabled layer, top first, with what the installed models find of its blocks. Each model runs once, looking only

@@ -214,6 +214,8 @@ struct BooruPostView: View {
     @State private var pagination = BooruViewerPagination()
     @State private var accessNavigation = BooruViewerAccessNavigation()
     @State private var pagingTask: Task<Void, Never>?
+    /// A forward tap looking past pictures the censor window shows nothing of.
+    @State private var shownSearch: Task<Void, Never>?
     private var loadingMore: Bool { pagination.isLoading }
     private var wantsNext: Bool { pagination.wantsNext }
     private var hasMorePages: Bool { pagination.hasMore }
@@ -814,7 +816,10 @@ struct BooruPostView: View {
         case .shortcut(let command): shortcut(command)
         case .tap(let x):
             if (0.3...0.7).contains(x) { withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() } }
-            else if tapNavigation { move((x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)) }
+            else if tapNavigation {
+                let delta = (x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)
+                if delta > 0 { moveToNextShown() } else { move(delta) }
+            }
         case .swipe(let delta): if !zoomed { move(delta * (rtl ? -1 : 1)) }
         case .hold: viewerGesture(.hold)
         case .doubleTap: viewerGesture(.doubleTap)
@@ -990,6 +995,38 @@ struct BooruPostView: View {
         guard next != index else { return }
         selectPost(at: next)
     }
+    /// How many pictures one tap checks before it stops at the next one anyway.
+    static let shownSearchLimit = 12
+    /// A tap forward. With a censor window on (it keeps one part and covers the rest), pictures where that part is not found
+    /// are passed over, and so are videos and animations, which it covers whole. A picture that cannot be checked is shown.
+    private func moveToNextShown() {
+        guard shownSearch == nil else { return }
+        let censor = CensorSettings.load()
+        guard censor.keepsParts, pagination.isActive else { move(1); return }
+        let startID = post.id
+        shownSearch = Task {
+            defer { shownSearch = nil }
+            var from = index + 1, checked = 0
+            var target: Int?
+            while checked < Self.shownSearchLimit,
+                  let next = accessNavigation.candidate(in: posts.map(\.id), startingAt: from, direction: 1, excluding: store.confirmedGoldRestrictedIDs) {
+                if await showsKeptPart(posts[next], censor: censor) != false { target = next; break }
+                guard !Task.isCancelled, post.id == startID else { return }
+                from = next + 1; checked += 1
+            }
+            guard !Task.isCancelled, post.id == startID else { return }
+            // Nothing shown among those checked: the one after them (more are loaded when the list ends there).
+            move((target ?? min(from, posts.count)) - index)
+        }
+    }
+    /// Whether the censor window shows something of this post: false for videos and animations and for a picture where
+    /// no kept part is found, nil when it cannot be told.
+    private func showsKeptPart(_ item: BooruPost, censor: CensorSettings) async -> Bool? {
+        if item.isVideo || item.isAnimated { return false }
+        guard let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
+              let host = store.servers.first(where: { $0.id == item.serverID }) else { return nil }
+        return (try? await CensorEngine.shared.censored(url: url, server: host, settings: censor))?.kept
+    }
     private func selectPost(at next: Int) {
         viewport.rect = CGRect(x: 0, y: 0, width: 1, height: 1); translationRequest = nil
         post = posts[next]; original = loadOriginal; mediaStatus = "loading"; zoomed = false; notes = []; loadedNotesKey = nil
@@ -1074,9 +1111,27 @@ struct BooruPostView: View {
             if censor.enabled, !item.isAnimated, !Task.isCancelled {
                 await CensorEngine.shared.prefetch(url: url, server: host, settings: censor)
             }
+            // With a window on, a tap passes over pictures it shows nothing of: check ahead to the next one it shows.
+            if censor.keepsParts { await prefetchShown(after: next, censor: censor) }
         }
     }
 
+}
+
+extension BooruPostView {
+    /// Checks the stills after `start` until one the window shows something of, at most four, so a tap need not wait.
+    fileprivate func prefetchShown(after start: Int, censor: CensorSettings) async {
+        var from = start, checked = 0
+        while checked < 4, posts.indices.contains(from), !Task.isCancelled {
+            let item = posts[from]
+            from += 1
+            if item.isVideo || item.isAnimated { continue }
+            guard let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
+                  let host = store.servers.first(where: { $0.id == item.serverID }) else { return }
+            checked += 1
+            if (try? await CensorEngine.shared.censored(url: url, server: host, settings: censor))?.kept != false { return }
+        }
+    }
 }
 
 /// Panning updates the next translation crop without rebuilding the viewer.
