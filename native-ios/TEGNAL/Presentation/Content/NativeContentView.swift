@@ -430,6 +430,12 @@ private struct GalleryFeedView: View {
     @State private var loader: GalleryFeedLoader
     /// Which line shows each work, for scrolling back to a work after reading.
     @State private var lineAnchors = FeedLineAnchors()
+    /// The page header a trim brings waits until the trim's line is back in place: the scroll view
+    /// keeps what is on screen still when the header comes in on its own, but not in the same
+    /// update as the trim.
+    @State private var holdsPageHeader = false
+    /// Whether the list is at rest, and its scroll view, for the trim.
+    @State private var feedScroll = FeedScrollState()
 
     init(artist: String? = nil, initialQuery: String = "", source: any ContentProviding, images: PageImageStore, startup: LaunchFeedWarmup? = nil, navigate: @escaping (ContentRoute) -> Void) {
         self.artist = artist
@@ -518,7 +524,7 @@ private struct GalleryFeedView: View {
         } content: {
             LazyVStack(spacing: 8) {
                 if let siteNotice, !picksNoSite { SiteNoticeBanner(notice: siteNotice) }
-                if (loader.firstPage > 1 || loader.startsMidPage) && !picksNoSite {
+                if (loader.firstPage > 1 || loader.startsMidPage) && !picksNoSite && !holdsPageHeader {
                     ExplorePageHeader(page: loader.firstPage, identifier: "content.page", previous: { jump(to: loader.previousPage) }, first: { jump(to: 1) })
                 }
                 if picksNoSite {
@@ -533,7 +539,7 @@ private struct GalleryFeedView: View {
                     let lines = feedLines(visibleEntries, previews: previews, columns: style.columns)
                     // The reader steps through works in the order shown: a run's works together where its row is.
                     let shown = lines.flatMap { $0.row.positions.map { visibleEntries[$0] } }
-                    let _ = (lineAnchors.columns = style.columns)
+                    let _ = (lineAnchors.columns = style.columns, lineAnchors.spacing = style.spacing)
                     ForEach(lines) { line in
                         Group {
                             switch line.row {
@@ -553,11 +559,14 @@ private struct GalleryFeedView: View {
                             }
                         }
                         .id(line.id.id)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("gallery.feedViewport")) } action: { [lineAnchors] in
-                            lineAnchors.frames[line.id.id] = $0
+                        .onGeometryChange(for: FeedLineGeometry.self) {
+                            FeedLineGeometry(screen: $0.frame(in: .named("gallery.feedViewport")), content: $0.frame(in: .named("gallery.feedContent")).minY)
+                        } action: { lineMoved(line, entries: visibleEntries, to: $0) }
+                        .onDisappear { [lineAnchors] in
+                            lineAnchors.shown.remove(line.id.id); lineAnchors.frames[line.id.id] = nil; lineAnchors.contents[line.id.id] = nil
                         }
-                        .onDisappear { [lineAnchors] in lineAnchors.frames[line.id.id] = nil }
                         .onAppear {
+                            lineAnchors.shown.insert(line.id.id)
                             let indices = line.row.positions.map { visibleEntries[$0].offset }
                             if let first = indices.min() {
                                 loader.prioritizeCovers(startingAt: first, count: lookahead, columns: prefetchColumns)
@@ -599,9 +608,16 @@ private struct GalleryFeedView: View {
                     updateFooterVisibility()
                 }
                 }
-            }.padding(.horizontal, 16).padding(.bottom, 16).padding(.top, 8)
+            }
+            .coordinateSpace(name: "gallery.feedContent")
+            .background(FeedScrollViewFinder(state: feedScroll))
+            .padding(.horizontal, 16).padding(.bottom, 16).padding(.top, 8)
         }
         .coordinateSpace(name: "gallery.feedViewport")
+        .modifier(FeedScrollPhase { idle in
+            feedScroll.idle = idle
+            if idle, feedScroll.trimWaiting { trim(keeping: scrollProxy) }
+        })
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             paginationViewport.height = height
             searchViewportHeight = height
@@ -685,23 +701,9 @@ private struct GalleryFeedView: View {
             else { siteNotice = nil; return }
             siteNotice = await MangaContentSource.shared.siteNotice()
         }
-        .task(id: InitialRequest(query: effectiveQuery, site: feedSite)) {
-            guard isActive else { return }
-            loader.resume()
-            guard loadedQuery != effectiveQuery || loadedSite != feedSite || (!loader.didLoad && !loader.loading) else { return }
-            let initial = !loader.didLoad && (loadedQuery == nil || loadedQuery == effectiveQuery) && (loadedSite == nil || loadedSite == feedSite)
-            loadedQuery = effectiveQuery
-            loadedSite = feedSite
-            await reload(useLaunchPage: initial).value
-        }
-        .task(id: "\(footerVisible):\(loader.loading):\(loader.ids.count):\(isActive):\(isVisible)") {
-            guard footerVisible, isActive, isVisible, !picksNoSite, !loader.loading, loader.hasMore, loader.error == nil else { return }
-            // Give appended rows time to move the footer below the viewport.
-            // Recheck after refresh/resume even when the first IDs stay unchanged.
-            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-            guard footerVisible, isActive, isVisible, !picksNoSite, !loader.loading, loader.hasMore, loader.error == nil else { return }
-            loader.load(effectiveQuery, reset: false)
-        }
+        .typeErased()
+        .task(id: InitialRequest(query: effectiveQuery, site: feedSite)) { await loadRequested() }
+        .task(id: "\(footerVisible):\(loader.loading):\(loader.ids.count):\(isActive):\(isVisible)") { await loadAtFooter() }
         .onAppear {
             isVisible = true
             if isActive { resumeFeed() } else { loader.suspend() }
@@ -777,26 +779,83 @@ private struct GalleryFeedView: View {
     /// A list grown past what it keeps lets go of its first works. It cuts where every line after
     /// stays as it is and puts the line at the top of the screen back where it was, so nothing moves.
     private func trim(keeping scrollProxy: ScrollViewProxy) {
+        // The trim waits until the list is at rest: its scroll phase (iOS 18), and the scroll view's
+        // own state, which covers iOS 17 and the last points of a deceleration.
+        let moving = feedScroll.view.map { $0.isTracking || $0.isDragging || $0.isDecelerating } ?? false
+        feedScroll.trimWaiting = !feedScroll.idle || moving
+        // A trim still putting its line back reads lines that have not laid out again yet.
+        guard !feedScroll.trimWaiting, lineAnchors.restoring == nil else { return }
         guard loader.canTrim, !picksNoSite, lineAnchors.columns > 0,
-              let anchor = lineAnchors.frames.filter({ $0.value.maxY > 0 }).min(by: { $0.value.minY < $1.value.minY }) else { return }
+              let anchor = lineAnchors.frames.filter({ $0.value.maxY > 0 && lineAnchors.shown.contains($0.key) }).min(by: { $0.value.minY < $1.value.minY }) else { return }
         let entries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
         // Half of what the list keeps stays above the screen, to scroll back through.
         guard let kept = entries.firstIndex(where: { $0.element.id == anchor.key }),
               kept - GalleryFeedLoader.keptAbove >= GalleryFeedLoader.pageSize else { return }
         let previews = loader.previews
-        let artists = entries.map { previews[$0.element]?.display?.artistNames }
+        let named = entries.map { previews[$0.element]?.display?.artistNames }
+        let cards = loader.keptAsCards
+        let artists = AuthorRuns.artists(named) { cards.contains(entries[$0].element) }
         let columns = lineAnchors.columns
-        let groups = groupsRuns(artists: artists)
+        let groups = groupsRuns(artists: named)
         let rows = AuthorRuns.rows(count: entries.count, runs: groups ? AuthorRuns.runs(artists: artists, columns: columns) : [], columns: columns)
         guard let cut = AuthorRuns.cut(rows: rows, artists: artists, columns: columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove),
               cut <= kept else { return }
-        // Where the line sits on screen, as the point of it that lines up with the same point of the screen.
-        let room = paginationViewport.height - anchor.value.height
-        let point = UnitPoint(x: 0.5, y: room > 1 ? anchor.value.minY / room : 0)
         var transaction = Transaction(); transaction.disablesAnimations = true
+        // The room of the lines let go of, each as tall as when it was last on screen; the list
+        // waits for another trim if one of them never showed.
+        var removed: CGFloat = 0
+        for row in rows where row.first < cut {
+            guard let height = lineAnchors.heights[entries[row.first].element.id] else { return }
+            removed += height + lineAnchors.spacing
+        }
+        guard let scroll = feedScroll.view else {
+            // Where the line sits on screen, as the point of it that lines up with the same point of the screen.
+            let room = paginationViewport.height - anchor.value.height
+            let point = UnitPoint(x: 0.5, y: room > 1 ? anchor.value.minY / room : 0)
+            withTransaction(transaction) {
+                loader.trimLeading(entries[cut].offset)
+                scrollProxy.scrollTo(anchor.key, anchor: point)
+            }
+            return
+        }
+        // `scrollTo` cannot reach the line: once the room above is gone the line is far above the
+        // screen, and the grid's lazy stack has let go of it. The scroll view moves up by that
+        // room instead, and the line, back on screen, is lined up again once it lays out
+        // (`lineMoved`), which also takes in the page header the trim brings.
+        let token = (lineAnchors.restoring?.token ?? 0) + 1
+        lineAnchors.restoring = (anchor.key, anchor.value.minY, lineAnchors.contents[anchor.key], token)
         withTransaction(transaction) {
+            if loader.firstPage == 1 && !loader.startsMidPage { holdsPageHeader = true }
             loader.trimLeading(entries[cut].offset)
-            scrollProxy.scrollTo(anchor.key, anchor: point)
+        }
+        scroll.contentOffset.y -= removed
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [lineAnchors] in
+            guard lineAnchors.restoring?.token == token else { return }
+            lineAnchors.restoring = nil
+            holdsPageHeader = false
+        }
+    }
+
+    private func lineMoved(_ line: FeedLine, entries: [(offset: Int, element: FeedItem)], to new: FeedLineGeometry) {
+        let id = line.id.id
+        let old = lineAnchors.frames[id].flatMap { frame in lineAnchors.contents[id].map { FeedLineGeometry(screen: frame, content: $0) } }
+        lineAnchors.frames[id] = new.screen
+        lineAnchors.contents[id] = new.content
+        lineAnchors.heights[id] = new.screen.height
+        // The line a trim put back, laid out in the shortened list: what is left to move is the page
+        // header above it and any line that changed height since it was last on screen.
+        if let restoring = lineAnchors.restoring, restoring.id == id, let content = restoring.content,
+           abs(new.content - content) > 0.5, abs(new.screen.minY - restoring.minY) < paginationViewport.height / 2 {
+            lineAnchors.restoring = nil
+            let off = new.screen.minY - restoring.minY
+            // Moved in the same layout, before the frame is drawn.
+            if abs(off) > 0.5, let scroll = feedScroll.view { scroll.contentOffset.y += off }
+            if holdsPageHeader { DispatchQueue.main.async { holdsPageHeader = false } }
+            return
+        }
+        // Scrolled with: the row's works stay cards (`GalleryFeedLoader.keptAsCards`).
+        if case .works(let positions) = line.row, let old, new.scrolled(from: old) {
+            loader.keepAsCards(positions.map { entries[$0].element })
         }
     }
 
@@ -815,8 +874,10 @@ private struct GalleryFeedView: View {
     /// The feed's lines: rows of cards, with an artist's run of works as one line. A feed of one
     /// artist's works lists them all as cards.
     private func feedLines(_ entries: [(offset: Int, element: FeedItem)], previews: [FeedItem: GalleryFeedPreview], columns: Int) -> [FeedLine] {
-        let artists = entries.map { previews[$0.element]?.display?.artistNames }
-        let runs = groupsRuns(artists: artists) ? AuthorRuns.runs(artists: artists, columns: columns) : []
+        let named = entries.map { previews[$0.element]?.display?.artistNames }
+        let cards = loader.keptAsCards
+        let runs = groupsRuns(artists: named)
+            ? AuthorRuns.runs(artists: AuthorRuns.artists(named) { cards.contains(entries[$0].element) }, columns: columns) : []
         let lines = AuthorRuns.rows(count: entries.count, runs: runs, columns: columns).map { FeedLine(id: entries[$0.first].element, row: $0) }
         var anchors: [Int64: Int64] = [:]
         for line in lines { for position in line.row.positions { anchors[entries[position].element.id] = line.id.id } }
@@ -839,10 +900,44 @@ private struct GalleryFeedView: View {
         }
     }
 
+    /// Reads the list asked for, unless it is already shown.
+    private func loadRequested() async {
+        guard isActive else { return }
+        loader.resume()
+        guard loadedQuery != effectiveQuery || loadedSite != feedSite || (!loader.didLoad && !loader.loading) else { return }
+        let initial = isInitialLoad
+        loadedQuery = effectiveQuery
+        loadedSite = feedSite
+        await reload(useLaunchPage: initial).value
+    }
+
+    private var footerCanLoad: Bool {
+        guard footerVisible, isActive, isVisible, !picksNoSite else { return false }
+        return !loader.loading && loader.hasMore && loader.error == nil
+    }
+
+    /// Reads the next page while the footer shows.
+    private func loadAtFooter() async {
+        guard footerCanLoad else { return }
+        // Give appended rows time to move the footer below the viewport.
+        // Recheck after refresh/resume even when the first IDs stay unchanged.
+        do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+        guard footerCanLoad else { return }
+        loader.load(effectiveQuery, reset: false)
+    }
+
+    /// The first load of this list, of what it was opened on: it may use the page read at launch.
+    private var isInitialLoad: Bool {
+        guard !loader.didLoad else { return false }
+        let sameQuery = loadedQuery == nil || loadedQuery == effectiveQuery
+        let sameSite = loadedSite == nil || loadedSite == feedSite
+        return sameQuery && sameSite
+    }
+
     private func resumeFeed() {
         loader.resume()
         if (loadedQuery != effectiveQuery || loadedSite != feedSite || !loader.didLoad) && !loader.loading {
-            let initial = !loader.didLoad && (loadedQuery == nil || loadedQuery == effectiveQuery) && (loadedSite == nil || loadedSite == feedSite)
+            let initial = isInitialLoad
             loadedQuery = effectiveQuery
             loadedSite = feedSite
             reload(useLaunchPage: initial)
@@ -1090,7 +1185,71 @@ private final class FeedLineAnchors {
     var ids: [Int64: Int64] = [:]
     /// Where each line on screen is, by the work that names it, and the columns they were laid in.
     var frames: [Int64: CGRect] = [:]
+    /// The lines on screen. A line laid out only for a moment, as when a trim's layout runs before
+    /// the scroll view has moved, gets a frame but never appears, and its frame goes stale.
+    var shown: Set<Int64> = []
+    /// How far down the list's content each line on screen starts.
+    var contents: [Int64: CGFloat] = [:]
+    /// How tall each line was when last on screen, kept after it leaves: a trim adds up the room
+    /// of the lines it lets go of.
+    var heights: [Int64: CGFloat] = [:]
     var columns = 0
+    var spacing: CGFloat = 0
+    /// The line a trim put back, and where on screen it has to be, until it shows there.
+    var restoring: (id: Int64, minY: CGFloat, content: CGFloat?, token: Int)?
+}
+
+/// Where a feed line is on screen, and how far down the list's content it starts.
+struct FeedLineGeometry: Equatable {
+    var screen: CGRect
+    var content: CGFloat
+
+    /// Moved on screen while staying where it is in the list: the list was scrolled. A line that
+    /// moved because something above it changed moved in the list too.
+    func scrolled(from old: FeedLineGeometry) -> Bool {
+        abs(screen.minY - old.screen.minY) > 0.5 && abs(content - old.content) < 0.5
+    }
+}
+
+/// Not observed: read by the trim, written as the list starts and stops moving.
+private final class FeedScrollState {
+    var idle = true
+    var trimWaiting = false
+    /// The list's own scroll view: a trim moves it by the room it took away (`trim(keeping:)`).
+    weak var view: UIScrollView?
+}
+
+/// Finds the scroll view the feed is in.
+private struct FeedScrollViewFinder: UIViewRepresentable {
+    let state: FeedScrollState
+    func makeUIView(context: Context) -> Finder { Finder(state: state) }
+    func updateUIView(_ view: Finder, context: Context) { view.state = state; view.find() }
+
+    final class Finder: UIView {
+        var state: FeedScrollState
+        init(state: FeedScrollState) {
+            self.state = state
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func didMoveToWindow() { super.didMoveToWindow(); find() }
+        func find() {
+            var view = superview
+            while let current = view, !(current is UIScrollView) { view = current.superview }
+            if let scroll = view as? UIScrollView { state.view = scroll }
+        }
+    }
+}
+
+/// Tells whether the list is at rest. Before iOS 18 nothing says so, and the list counts as at rest.
+private struct FeedScrollPhase: ViewModifier {
+    let changed: (Bool) -> Void
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in changed(phase == .idle) }
+        } else { content }
+    }
 }
 
 private final class GalleryPaginationViewport {
@@ -2153,7 +2312,7 @@ final class GalleryFeedLoader {
             stopPrefetch(cancelCovers: true)
             prefetchWindow.removeAll()
             previousCoverIndex = nil
-            retainedCoverIDs.removeAll()
+            retainedCoverIDs.removeAll(); keptAsCards.removeAll()
             items = []; nextOffset = 0; hasMore = false; previews.removeAll(); didLoad = false
             if startPage == nil { firstPage = 1; startsMidPage = false }
         }
@@ -2161,7 +2320,7 @@ final class GalleryFeedLoader {
             // A jump replaces what the list shows with the page it went to.
             if !changedQuery {
                 stopPrefetch(cancelCovers: true)
-                prefetchWindow.removeAll(); previousCoverIndex = nil; retainedCoverIDs.removeAll()
+                prefetchWindow.removeAll(); previousCoverIndex = nil; retainedCoverIDs.removeAll(); keptAsCards.removeAll()
                 items = []; previews.removeAll(); hasMore = false
             }
             firstPage = max(1, startPage)
@@ -2209,7 +2368,7 @@ final class GalleryFeedLoader {
                 if reset { self.stopPrefetch(cancelCovers: false) }
                 // Keep identities/text for loaded rows and decoded covers near
                 // the viewport, rather than only near the pagination cursor.
-                if reset { self.previews = [:]; self.retainedCoverIDs.removeAll(); self.previousCoverIndex = nil }
+                if reset { self.previews = [:]; self.retainedCoverIDs.removeAll(); self.previousCoverIndex = nil; self.keptAsCards.removeAll() }
                 self.retainCovers(around: self.previousCoverIndex ?? max(0, updated.count - 1), in: updated)
                 if self.images != nil {
                     for item in incoming {
@@ -2235,6 +2394,16 @@ final class GalleryFeedLoader {
         return request
     }
 
+    /// Works shown as cards in a row the list has been scrolled with. A work's artists are often
+    /// known only after its row is on screen; pulling it into an artist's run then changed the rows
+    /// on and above the screen while it was scrolled, so it stays a card (`AuthorRuns.artists`).
+    /// Not observed: the list's next layout reads it. A new list starts without any.
+    @ObservationIgnored private(set) var keptAsCards = Set<FeedItem>()
+
+    func keepAsCards(_ works: [FeedItem]) {
+        keptAsCards.formUnion(works)
+    }
+
     /// Whether the list has grown past what it keeps and can start on a later page instead: only
     /// a list of one website whose pages can be gone to, so the works let go of stay reachable.
     var canTrim: Bool { combinedSites == nil && pageJump.isAvailable && !loading && items.count > Self.keptWorks }
@@ -2257,6 +2426,7 @@ final class GalleryFeedLoader {
         pageStarts = [(0, start.offset)] + pageStarts[(page + 1)...].map { ($0.index - count, $0.offset) }
         let dropped = Set(removed)
         retainedCoverIDs.subtract(dropped)
+        keptAsCards.subtract(dropped)
         prefetchWindow.removeAll { dropped.contains($0) }
         prefetchQueue.removeAll { dropped.contains($0) }
         previousCoverIndex = previousCoverIndex.map { max(0, $0 - count) }

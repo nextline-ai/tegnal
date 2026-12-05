@@ -204,6 +204,8 @@ final class NativeContentUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 2.5)
             let after = onScreen()
             for (id, frame) in before { if let now = after[id], abs(now.minY - frame.minY) > 1 { moved.append("\(id) \(frame.minY) → \(now.minY)") } }
+            // A trim that loses its place shows other works altogether.
+            if !before.isEmpty, before.keys.allSatisfy({ after[$0] == nil }) { moved.append("\(before.keys.sorted()) → \(after.keys.sorted())") }
         }
         XCTAssertTrue(moved.isEmpty, moved.joined(separator: "\n"))
         element(app, "content.jump").tap()

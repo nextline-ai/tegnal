@@ -213,6 +213,7 @@ class GalleryFeedLoader extends ChangeNotifier {
       }
       previews.clear();
       _retained = {};
+      _keptAsCards.clear();
       _stopPrefetch();
       items = [];
       _nextOffset = 0;
@@ -231,6 +232,7 @@ class GalleryFeedLoader extends ChangeNotifier {
         }
         previews.clear();
         _retained = {};
+        _keptAsCards.clear();
         _stopPrefetch();
         items = [];
         hasMore = false;
@@ -268,6 +270,7 @@ class GalleryFeedLoader extends ChangeNotifier {
         final updated = [...(resetting ? const <FeedItem>[] : items), ...incoming];
         if (resetting) {
           previews.clear();
+          _keptAsCards.clear();
           _stopPrefetch();
         }
         for (final item in incoming) {
@@ -321,6 +324,16 @@ class GalleryFeedLoader extends ChangeNotifier {
     super.dispose();
   }
 
+  /// `keptAsCards`: works shown as cards in a row the list has been scrolled with. A work's artists
+  /// are often known only after its row is on screen; pulling it into an artist's run then changed
+  /// the rows on and above the screen while it was scrolled, so it stays a card
+  /// ([AuthorRuns.keepingCards]). Not announced: the list's next layout reads it. A new list
+  /// starts without any.
+  Set<FeedItem> get keptAsCards => _keptAsCards;
+  final Set<FeedItem> _keptAsCards = {};
+
+  void keepAsCards(Iterable<FeedItem> works) => _keptAsCards.addAll(works);
+
   /// Whether the list has grown past what it keeps and can start on a later page instead: only a
   /// list of one website whose pages can be gone to, so the works let go of stay reachable.
   bool get canTrim => combinedSites == null && _pageJump.isAvailable && !loading && items.length > keptWorks;
@@ -342,6 +355,7 @@ class GalleryFeedLoader extends ChangeNotifier {
     _firstPage = PageJump.pageAt(offset: offset, pageSize: pageSize);
     _pageStarts = [(0, offset), for (final (start, at) in _pageStarts.skip(page + 1)) (start - count, at)];
     _retained = _retained.difference(removed);
+    _keptAsCards.removeAll(removed);
     _prefetchWindow = [
       for (final item in _prefetchWindow)
         if (!removed.contains(item)) item,

@@ -630,12 +630,15 @@ struct NavigationPopGestureEnabler: UIViewControllerRepresentable {
 /// Accumulate movement so slow drags and 120 Hz displays behave like fast swipes.
 /// This is intentionally not observable: only a visibility change redraws the view.
 final class ScrollSearchVisibility {
+    static let jump: CGFloat = 600
     private var travel: CGFloat = 0
     /// `top` is how far down the list the header always shows: hiding it there would leave a gap.
     func update(oldY: CGFloat, newY: CGFloat, focused: Bool, top: CGFloat = 15) -> Bool? {
         if focused || newY <= top { travel = 0; return true }
         let delta = newY - oldY
-        guard abs(delta) > 0.1 else { return nil }
+        // A jump no finger makes in one frame is the list putting its lines back, as a long comics
+        // list does when it lets go of its first works; the header stays as it is.
+        guard abs(delta) > 0.1, abs(delta) < Self.jump else { return nil }
         if travel * delta < 0 { travel = delta } else { travel += delta }
         if travel >= 32 { travel = 0; return false }
         if travel <= -24 { travel = 0; return true }

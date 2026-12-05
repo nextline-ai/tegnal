@@ -223,6 +223,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   int _columns = 0;
   final _linesInPlace = LinesInPlace();
 
+  /// The rows of cards laid out now, on screen or just beyond it.
+  final _shownLines = <_LineAppearanceState>{};
+
   /// A list grown past what it keeps lets go of its first works, where every line after stays as
   /// it is. Lines are found by their keys, so the ones on screen stay where they are.
   void _trim() {
@@ -237,8 +240,10 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     // Half of what the list keeps stays above the line that came into view last.
     final kept = entries.indexWhere((index) => index >= appeared);
     if (kept < 0 || kept - GalleryFeedLoader.keptAbove < _loader.pageSize) return;
-    final artists = [for (final index in entries) _loader.previews[_loader.items[index]]?.display?.artistNames];
-    final groups = _groupsRuns(artists);
+    final named = [for (final index in entries) _loader.previews[_loader.items[index]]?.display?.artistNames];
+    final cards = _loader.keptAsCards;
+    final artists = AuthorRuns.keepingCards(named, (position) => cards.contains(_loader.items[entries[position]]));
+    final groups = _groupsRuns(named);
     final lines = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: _columns) : const [], _columns);
     final cut = AuthorRuns.cut(lines, artists, columns: _columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove);
     if (cut == null || cut > kept) return;
@@ -326,6 +331,10 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   }
 
   void _onScroll() {
+    // The rows laid out while the list moves keep their works as cards (`GalleryFeedLoader.keptAsCards`).
+    for (final line in _shownLines) {
+      _loader.keepAsCards(line.widget.works);
+    }
     final position = _scroll.position;
     if (position.extentAfter < 600 && !_picksNoSite && _loader.hasMore && !_loader.loading && _loader.error == null) {
       _loader.load(_effectiveQuery, reset: false);
@@ -444,8 +453,10 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
           if (!hidden.contains(item.id)) item,
     ];
     // A feed of one artist's works, or a search for one artist, lists them all as cards.
-    final artists = [for (final item in entries) _loader.previews[item]?.display?.artistNames];
-    final groups = _groupsRuns(artists);
+    final named = [for (final item in entries) _loader.previews[item]?.display?.artistNames];
+    final cards = _loader.keptAsCards;
+    final artists = AuthorRuns.keepingCards(named, (position) => cards.contains(entries[position]));
+    final groups = _groupsRuns(named);
     final linesByColumns = <int, List<AuthorRunLine>>{};
     List<AuthorRunLine> lines(int columns) => linesByColumns.putIfAbsent(
       columns,
@@ -534,6 +545,8 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
                   return _LineAppearance(
                     key: ValueKey(entries[line.first]),
                     onAppear: appeared,
+                    lines: _shownLines,
+                    works: [for (final position in line.positions) entries[position]],
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -889,9 +902,13 @@ class ContentUnavailable extends StatelessWidget {
 /// Runs [onAppear] once when a line of the feed is first laid out, as SwiftUI's `onAppear`
 /// does for a lazy row, rather than on every rebuild.
 class _LineAppearance extends StatefulWidget {
-  const _LineAppearance({super.key, required this.onAppear, required this.child});
+  const _LineAppearance({super.key, required this.onAppear, required this.child, this.lines, this.works = const []});
   final VoidCallback onAppear;
   final Widget child;
+
+  /// Where a row of cards counts itself while it is laid out, with its [works].
+  final Set<_LineAppearanceState>? lines;
+  final List<FeedItem> works;
 
   @override
   State<_LineAppearance> createState() => _LineAppearanceState();
@@ -901,7 +918,23 @@ class _LineAppearanceState extends State<_LineAppearance> {
   @override
   void initState() {
     super.initState();
+    widget.lines?.add(this);
     widget.onAppear();
+  }
+
+  @override
+  void didUpdateWidget(_LineAppearance oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.lines, widget.lines)) {
+      oldWidget.lines?.remove(this);
+      widget.lines?.add(this);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.lines?.remove(this);
+    super.dispose();
   }
 
   @override
