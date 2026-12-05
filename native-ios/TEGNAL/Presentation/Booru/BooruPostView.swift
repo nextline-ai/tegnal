@@ -214,8 +214,10 @@ struct BooruPostView: View {
     @State private var pagination = BooruViewerPagination()
     @State private var accessNavigation = BooruViewerAccessNavigation()
     @State private var pagingTask: Task<Void, Never>?
-    /// A forward tap looking past pictures the censor window shows nothing of.
+    /// A tap looking past pictures the censor window shows nothing of, and whether it is still looking.
     @State private var shownSearch: Task<Void, Never>?
+    @State private var shownSearchID = UUID()
+    @State private var seekingShown = false
     private var loadingMore: Bool { pagination.isLoading }
     private var wantsNext: Bool { pagination.wantsNext }
     private var hasMorePages: Bool { pagination.hasMore }
@@ -367,6 +369,11 @@ struct BooruPostView: View {
                 VStack {
                     if let toast { Text(toast).font(.subheadline.bold()).padding(12).background(.regularMaterial, in: Capsule()).accessibilityIdentifier("booru.toast") }
                     Spacer()
+                    if seekingShown {
+                        Label { Text(L10n.text("Skipping pictures the window hides")) } icon: { ProgressView().controlSize(.small) }
+                            .font(.footnote.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(.black.opacity(0.6), in: Capsule()).accessibilityIdentifier("booru.seekingShown")
+                    }
                     if !showsQuickMenu, pageNumber { Text("\(index + 1) / \(posts.count)").font(.caption).padding(6).background(.black.opacity(0.5), in: Capsule()) }
                 }.padding(16)
                 VStack(spacing: 0) {
@@ -538,7 +545,7 @@ struct BooruPostView: View {
                 do {
                     try await Task.sleep(for: .seconds(min(120, max(2, autoSeconds))))
                     try Task.checkCancellation()
-                    if index < posts.count - 1 || loadMore != nil && hasMorePages { move(1) } else { autoAdvance = false }
+                    if index < posts.count - 1 || loadMore != nil && hasMorePages { moveToShown(1) } else { autoAdvance = false }
                 } catch {}
             }
             .task(id: mediaStatus == "error" ? post.id : "") {
@@ -818,7 +825,7 @@ struct BooruPostView: View {
             if (0.3...0.7).contains(x) { withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() } }
             else if tapNavigation {
                 let delta = (x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)
-                if delta > 0 { moveToNextShown() } else { move(delta) }
+                moveToShown(delta)
             }
         case .swipe(let delta): if !zoomed { move(delta * (rtl ? -1 : 1)) }
         case .hold: viewerGesture(.hold)
@@ -995,37 +1002,74 @@ struct BooruPostView: View {
         guard next != index else { return }
         selectPost(at: next)
     }
-    /// How many pictures one tap checks before it stops at the next one anyway.
-    static let shownSearchLimit = 12
-    /// A tap forward. With a censor window on (it keeps one part and covers the rest), pictures where that part is not found
-    /// are passed over, and so are videos and animations, which it covers whole. A picture that cannot be checked is shown.
-    private func moveToNextShown() {
-        guard shownSearch == nil else { return }
+    /// How many pictures one tap checks, loading more pages on the way, before it stays put.
+    static let shownSearchLimit = 60
+    /// A tap to the next or the previous picture. With a censor window on (it keeps one part and covers the rest), pictures
+    /// where that part is not found are passed over both ways, and so are videos and animations, which it covers whole; going
+    /// forward, more pages load on the way. A picture that cannot be checked is shown. When none is found the viewer stays
+    /// and says so. A new tap replaces a search still going.
+    private func moveToShown(_ delta: Int) {
+        shownSearch?.cancel(); shownSearch = nil; seekingShown = false
         let censor = CensorSettings.load()
-        guard censor.keepsParts, pagination.isActive else { move(1); return }
-        let startID = post.id
+        guard censor.keepsParts, pagination.isActive, delta != 0 else { move(delta); return }
+        let direction = delta < 0 ? -1 : 1
+        let startID = post.id, searchID = UUID()
+        shownSearchID = searchID
         shownSearch = Task {
-            defer { shownSearch = nil }
-            var from = index + 1, checked = 0
-            var target: Int?
-            while checked < Self.shownSearchLimit,
-                  let next = accessNavigation.candidate(in: posts.map(\.id), startingAt: from, direction: 1, excluding: store.confirmedGoldRestrictedIDs) {
-                if await showsKeptPart(posts[next], censor: censor) != false { target = next; break }
+            defer { if shownSearchID == searchID { shownSearch = nil; seekingShown = false } }
+            var from = index + direction, checked = 0
+            while checked < Self.shownSearchLimit {
+                guard let next = accessNavigation.candidate(in: posts.map(\.id), startingAt: from, direction: direction,
+                                                            excluding: store.confirmedGoldRestrictedIDs) else {
+                    // The list ends here: going forward, the next page, and on.
+                    let before = posts.count
+                    guard direction > 0, loadMore != nil, hasMorePages, pagination.beginRequest() else { break }
+                    seekingShown = true
+                    await extendFeed()
+                    pagination.finishRequest()
+                    guard !Task.isCancelled, post.id == startID, posts.count > before else { break }
+                    continue
+                }
+                let item = posts[next]
+                var shows = cachedShowsKeptPart(item, censor: censor)
+                if shows == nil, !(item.isVideo || item.isAnimated) {
+                    seekingShown = true
+                    fetchAhead(from: next, direction: direction)
+                    shows = await showsKeptPart(item, censor: censor)
+                }
                 guard !Task.isCancelled, post.id == startID else { return }
-                from = next + 1; checked += 1
+                if shows != false { move(next - index); return }
+                from = next + direction; checked += 1
             }
             guard !Task.isCancelled, post.id == startID else { return }
-            // Nothing shown among those checked: the one after them (more are loaded when the list ends there).
-            move((target ?? min(from, posts.count)) - index)
+            toast = L10n.text(direction > 0 ? "No picture ahead shows what the window keeps" : "No picture before this shows what the window keeps")
         }
     }
-    /// Whether the censor window shows something of this post: false for videos and animations and for a picture where
-    /// no kept part is found, nil when it cannot be told.
-    private func showsKeptPart(_ item: BooruPost, censor: CensorSettings) async -> Bool? {
+    /// What is already known without checking: false for videos and animations, the earlier check's answer otherwise.
+    private func cachedShowsKeptPart(_ item: BooruPost, censor: CensorSettings) -> Bool? {
         if item.isVideo || item.isAnimated { return false }
         guard let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
               let host = store.servers.first(where: { $0.id == item.serverID }) else { return nil }
+        return CensorEngine.shared.kept(url: url, server: host, settings: censor)
+    }
+    /// Whether the censor window shows something of this still; nil when it cannot be told.
+    private func showsKeptPart(_ item: BooruPost, censor: CensorSettings) async -> Bool? {
+        guard let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
+              let host = store.servers.first(where: { $0.id == item.serverID }) else { return nil }
         return (try? await CensorEngine.shared.censored(url: url, server: host, settings: censor))?.kept
+    }
+    /// Downloads the next few stills in the search's way at once, so each check finds its picture already there.
+    private func fetchAhead(from start: Int, direction: Int) {
+        var pending: [(URL, BooruServer)] = []
+        var at = start + direction
+        while posts.indices.contains(at), pending.count < 4 {
+            let item = posts[at]
+            at += direction
+            guard !item.isVideo, !item.isAnimated, let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
+                  let host = store.servers.first(where: { $0.id == item.serverID }) else { continue }
+            pending.append((url, host))
+        }
+        for (url, host) in pending { Task.detached(priority: .utility) { await BooruViewerImageCache.shared.prefetch(url: url, server: host) } }
     }
     private func selectPost(at next: Int) {
         viewport.rect = CGRect(x: 0, y: 0, width: 1, height: 1); translationRequest = nil
@@ -1119,15 +1163,16 @@ struct BooruPostView: View {
 }
 
 extension BooruPostView {
-    /// Checks the stills after `start` until one the window shows something of, at most four, so a tap need not wait.
+    /// Checks the stills after `start` until one the window shows something of, at most eight, so a tap need not wait.
     fileprivate func prefetchShown(after start: Int, censor: CensorSettings) async {
         var from = start, checked = 0
-        while checked < 4, posts.indices.contains(from), !Task.isCancelled {
+        while checked < 8, posts.indices.contains(from), !Task.isCancelled {
             let item = posts[from]
             from += 1
             if item.isVideo || item.isAnimated { continue }
             guard let url = item.viewerURL(original: loadOriginal, reducedData: reducedData),
                   let host = store.servers.first(where: { $0.id == item.serverID }) else { return }
+            if let known = CensorEngine.shared.kept(url: url, server: host, settings: censor) { if known { return } else { continue } }
             checked += 1
             if (try? await CensorEngine.shared.censored(url: url, server: host, settings: censor))?.kept != false { return }
         }
