@@ -362,6 +362,8 @@ struct CensorSettings: Codable, Equatable, Sendable {
     static let overlap: Float = 0.7
 
     var enabled = false
+    /// On, with a layer that keeps parts (a window): a picture where none of them is found shows nothing.
+    var keepsParts: Bool { enabled && layers.contains { $0.enabled && $0.mode == .keep && !$0.blocks.isEmpty } }
     /// A preset id, or `CensorPreset.customID` for Advanced.
     var selection = CensorPreset.standardID
     /// Presets changed on their own page, by id.
