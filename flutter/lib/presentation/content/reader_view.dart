@@ -29,6 +29,7 @@ import 'gallery_detail_view.dart';
 import 'image_translation.dart';
 import 'page_image_store.dart';
 import 'reader_guide_overlay.dart';
+import 'reader_long_page.dart';
 import 'reader_models.dart';
 import 'viewer_dismiss.dart';
 import 'reader_pager.dart';
@@ -190,6 +191,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   }
 
   final _zoomedPages = <int>{};
+
+  /// Long pages in the paged modes, which a tap on the side or auto-advance scrolls through before turning.
+  final _longPages = ReaderLongPages();
   String? _toast;
   Timer? _toastTimer;
 
@@ -517,9 +521,17 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       });
       _scheduleAuto();
     } else if (_tapNavigation) {
-      _move((x < 0.3 ? -1 : 1) * (_rtl ? -1 : 1));
+      _advance((x < 0.3 ? -1 : 1) * (_rtl ? -1 : 1));
     }
   }
+
+  /// A tap on the side: through a long page a screen at a time, then to the next or previous spread.
+  void _advance(int delta) {
+    if (_stepsThroughPage(delta)) return;
+    _move(delta);
+  }
+
+  bool _stepsThroughPage(int delta) => _mode != ReaderMode.continuous.rawValue && _longPages.step(delta, start: _current, count: _count);
 
   /// Turns pages at the chosen interval, pausing while anything else needs attention.
   void _scheduleAuto() {
@@ -528,6 +540,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (!_autoAdvance || _guide.step != null || !_active || _menuVisible || _zoomed || gallery == null) return;
     _autoTimer = Timer(Duration(milliseconds: (_autoSeconds.clamp(2, 120) * 1000).round()), () {
       if (!mounted) return;
+      // Through a long page first, waiting again before each step.
+      if (_stepsThroughPage(1)) return _scheduleAuto();
       final next = ReaderLayout.next(_current, delta: 1, count: _pagesPerSpread, total: gallery.pages.length);
       if (next == _current) {
         _defaults.set('reader.autoAdvance', false);
@@ -974,7 +988,11 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         () => ViewerPullDownRecognizer(accepts: (point) => false),
         (recognizer) => recognizer
           ..accepts = ((point) =>
-              _active && !_zoomed && (mode == ReaderMode.horizontal.rawValue || ReaderDismissal.isInExitZone(point, bounds, safeTop: media.padding.top)))
+              _active &&
+              !_zoomed &&
+              (mode == ReaderMode.horizontal.rawValue || ReaderDismissal.isInExitZone(point, bounds, safeTop: media.padding.top)) &&
+              // A long page away from its top scrolls back up instead.
+              !_longPages.holdsSwipe(point, down: true))
           ..onStart = (() => _dismiss.begin(context))
           ..onUpdate = ((delta) => _dismiss.update(delta.dy))
           ..onEnd = ((delta, velocity) => _dismiss.end(delta: delta, velocity: velocity, screenHeight: media.size.height, exit: _close))
@@ -989,7 +1007,8 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
               !_zoomed &&
               !_menuVisible &&
               ReaderInformationReveal.isEnabled(mode: mode, continuousOptIn: _defaults.boolean(ReaderSettingKeys.continuousPreviewSwipe) ?? false) &&
-              ReaderInformationReveal.isInZone(point, bounds))
+              ReaderInformationReveal.isInZone(point, bounds) &&
+              !_longPages.holdsSwipe(point, down: false))
           ..onEnd = ((delta, velocity) {
             if (ReaderInformationReveal.shouldReveal(delta: delta, velocity: velocity)) _openInformation();
           }),
@@ -1010,7 +1029,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
           _showToast(switch (outcome) {
             ReaderTranslationReportOutcome.translatedAgain => L10n.text('Translated again. Report it again if it’s still wrong.'),
             ReaderTranslationReportOutcome.sent => L10n.text('Thanks. Pages many readers report are translated again.'),
-            ReaderTranslationReportOutcome.pagesUsedUp => L10n.text("Thanks. This week's AI translation pages are used up, so the page wasn't translated again."),
+            ReaderTranslationReportOutcome.pagesUsedUp => L10n.text(
+              "Thanks. This week's AI translation pages are used up, so the page wasn't translated again.",
+            ),
             ReaderTranslationReportOutcome.failed => L10n.text('The report couldn’t be sent. Try again later.'),
           });
           if (outcome == ReaderTranslationReportOutcome.translatedAgain) _followTranslation();
@@ -1237,6 +1258,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       onZoomChanged: zoomChanged,
       isActive: _active,
       move: _move,
+      longPages: _longPages,
     );
   }
 
@@ -1657,7 +1679,9 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
               icon: CupertinoIcons.text_bubble,
               onTap: () async {
                 await Navigator.of(context).push(
-                  CupertinoPageRoute<void>(builder: (_) => TranslationSettingsPage(preferences: _defaults, booru: widget.booru)),
+                  CupertinoPageRoute<void>(
+                    builder: (_) => TranslationSettingsPage(preferences: _defaults, booru: widget.booru),
+                  ),
                 );
                 if (mounted) setState(() {});
                 widget.onChanged?.call();
@@ -1923,7 +1947,7 @@ class _ReaderTranslationSettingsSectionState extends State<ReaderTranslationSett
 
   @override
   Widget build(BuildContext context) {
-    return     FormSection(
+    return FormSection(
       prominentHeader: true,
       rowColor: widget.rowColor,
       header: Text(L10n.text('Translation')),
@@ -1965,8 +1989,7 @@ class _ReaderTranslationSettingsSectionState extends State<ReaderTranslationSett
               title: L10n.text('AI Translation'),
               value: CloudTranslationSettingsView.summary(CloudTranslator.shared),
               onTap: () async {
-                await Navigator.of(context)
-                    .push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationSettingsView(translator: CloudTranslator.shared)));
+                await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationSettingsView(translator: CloudTranslator.shared)));
                 if (mounted) setState(() {});
               },
             ),

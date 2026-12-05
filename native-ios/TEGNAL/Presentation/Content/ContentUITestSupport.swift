@@ -295,7 +295,10 @@ actor FixtureContentSource: ContentProviding {
         if ProcessInfo.processInfo.arguments.contains("--native-content-image-error") { throw URLError(.timedOut) }
         return await MainActor.run {
             let short = ProcessInfo.processInfo.arguments.contains("--reader-short-page-test")
-            let size = short ? CGSize(width: 1200, height: 400) : CGSize(width: 800, height: 1200)
+            // A webtoon-like strip, far taller than the screen.
+            let long = ProcessInfo.processInfo.arguments.contains("--reader-long-page-test")
+            // The short page is a landscape page, not yet a panorama (ReaderLongPage scrolls those from 2:1).
+            let size = long ? CGSize(width: 600, height: 4000) : short ? CGSize(width: 1200, height: 700) : CGSize(width: 800, height: 1200)
             return UIGraphicsImageRenderer(size: size).image { context in
                 UIColor(red: 0.9, green: 0.94, blue: 1, alpha: 1).setFill()
                 context.fill(CGRect(origin: .zero, size: size))

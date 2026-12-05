@@ -793,6 +793,48 @@ final class NativeContentUITests: XCTestCase {
         XCTAssertTrue(element(app, "content.read").waitForExistence(timeout: 5))
     }
 
+    func testLongPageScrollsWithSideTapsAndSwipesBeforeThePageTurns() {
+        let app = launchReader(extra: ["--reader-long-page-test"])
+        let screen = app.frame
+        func shown() -> XCUIElement {
+            app.images.matching(identifier: "reader.image").allElementsBoundByIndex.first { $0.isHittable } ?? element(app, "reader.image")
+        }
+        expectation(for: NSPredicate { _, _ in shown().frame.height > screen.height * 2 }, evaluatedWith: app)
+        waitForExpectations(timeout: 10)
+        XCTAssertEqual(shown().frame.width, screen.width, accuracy: 2, "A strip fills the width")
+        XCTAssertEqual(shown().frame.minY, screen.minY, accuracy: 2, "It opens at its top")
+        tap(app, x: 0.9)
+        sleep(1)
+        XCTAssertLessThan(shown().frame.minY, screen.minY - screen.height * 0.6, "A side tap scrolls down the page first")
+        // Pulled down away from its top, the page scrolls back up instead of closing the reader.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        sleep(1)
+        XCTAssertTrue(shown().exists, "A pull down inside a long page scrolls it")
+        XCTAssertGreaterThan(shown().frame.minY, screen.minY - screen.height * 0.6, "It moved back up")
+        menu(app)
+        XCTAssertEqual(element(app, "reader.position").label, "페이지 1 / 3")
+        element(app, "reader.menu.close").tap()
+        // Swipes run along the page to its end, without turning it.
+        for _ in 0..<4 { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))) }
+        sleep(1)
+        XCTAssertEqual(shown().frame.maxY, screen.maxY, accuracy: 2, "At the end of the page")
+        capture(app, "Long page scrolled to its end")
+        tap(app, x: 0.9)
+        menu(app)
+        XCTAssertEqual(element(app, "reader.position").label, "페이지 2 / 3", "At its end a side tap turns the page")
+        element(app, "reader.menu.close").tap()
+        // Going back, the page before opens at its end.
+        tap(app, x: 0.1)
+        menu(app)
+        XCTAssertEqual(element(app, "reader.position").label, "페이지 1 / 3")
+        element(app, "reader.menu.close").tap()
+        XCTAssertEqual(shown().frame.maxY, screen.maxY, accuracy: 2, "Reached going back, a long page shows its end")
+        // A swipe across the page turns it at once.
+        app.swipeLeft()
+        menu(app)
+        XCTAssertEqual(element(app, "reader.position").label, "페이지 2 / 3")
+    }
+
     func testFavoritingATagKeepsItOnItsLine() {
         let app = XCUIApplication()
         app.launchArguments = ["--native-content-ui-test", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]

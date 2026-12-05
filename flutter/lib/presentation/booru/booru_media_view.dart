@@ -1,6 +1,7 @@
 import 'censor_settings_view.dart';
 import '../../core/censor/censor_settings.dart';
 import '../../core/censor/censor_engine.dart';
+
 import 'dart:async';
 import 'dart:io' show File;
 import 'dart:math' as math;
@@ -18,6 +19,7 @@ import '../../core/booru/booru_support.dart';
 import '../../core/support/l10n.dart';
 import '../design/tegnal_theme.dart';
 import '../content/image_translation.dart';
+import '../content/reader_long_page.dart';
 import '../content/reader_models.dart';
 import 'booru_common.dart';
 import 'booru_web_video.dart';
@@ -88,6 +90,8 @@ class BooruMediaView extends StatefulWidget {
     required this.onRemoved,
     this.translation = const [],
     this.translationStyle = const TranslationStyle(),
+    this.longPages,
+    this.rtl = false,
   });
 
   final BooruContext booru;
@@ -115,6 +119,13 @@ class BooruMediaView extends StatefulWidget {
   /// Translated balloons over the image, as the comics reader draws them.
   final List<TranslatedRegion> translation;
   final TranslationStyle translationStyle;
+
+  /// A still far taller or wider than the screen is shown at a readable size and scrolled through, as the comics
+  /// reader's long pages are (`ReaderLongPage`); it registers here so taps and auto-advance move through it first.
+  final ReaderLongPages? longPages;
+
+  /// Read right to left: a wide image opens at its right end.
+  final bool rtl;
 
   /// The part of the image on screen once a zoom or a move settles, zoomed in far enough for a
   /// closer reading; normalized to the image with a top-left origin.
@@ -159,6 +170,13 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
   bool _exitDragging = false;
   VelocityTracker? _velocity;
   bool _lastZoomed = false;
+
+  /// This touch moved a long image: it is no swipe to the next image, pull down or swipe up.
+  bool _longDragged = false;
+
+  /// This touch began on a long image that can still move down (or up) from there.
+  bool _longHoldsDown = false;
+  bool _longHoldsUp = false;
 
   double get _zoom => _transform.value.getMaxScaleOnAxis();
   bool get _isVideo => widget.post.isVideo;
@@ -227,6 +245,8 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
     if (zoomed != _lastZoomed) {
       _lastZoomed = zoomed;
       widget.onGesture(BooruZoom(zoomed));
+      // A long image scrolls only at zoom 1.
+      if (mounted) setState(() {});
     }
   }
 
@@ -412,6 +432,9 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
       _touchStart = DateTime.now();
       _touchMoved = false;
       _moved = Offset.zero;
+      _longDragged = false;
+      _longHoldsDown = widget.longPages?.holdsSwipe(event.position, down: true) ?? false;
+      _longHoldsUp = widget.longPages?.holdsSwipe(event.position, down: false) ?? false;
     }
     _pointers[event.pointer] = event.localPosition;
     _maxPointers = math.max(_maxPointers, _pointers.length);
@@ -453,7 +476,7 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
     _velocity?.addPosition(event.timeStamp, event.localPosition);
     if (delta.distance > 10) _cancelHold();
     // A downward drag at original zoom carries the viewer with it until it closes.
-    if (start.zoom <= 1.01 && _zoom <= 1.01 && (_exitDragging || (delta.dy > 12 && delta.dy > delta.dx.abs() * 1.3))) {
+    if (start.zoom <= 1.01 && _zoom <= 1.01 && (_exitDragging || (!_longDragged && !_longHoldsDown && delta.dy > 12 && delta.dy > delta.dx.abs() * 1.3))) {
       _exitDragging = true;
       widget.onExitDrag(math.max(0, delta.dy));
     }
@@ -491,13 +514,18 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
       widget.onExitDrag(delta.dy, end: true, velocity: _velocity?.getVelocity().pixelsPerSecond.dy ?? delta.dy / elapsed * 1000, sideways: delta.dx);
       return;
     }
-    if (atOriginal && delta.dx.abs() > 50 && delta.dx.abs() > delta.dy.abs() * 1.3) {
+    if (atOriginal && !_longDragged && delta.dx.abs() > 50 && delta.dx.abs() > delta.dy.abs() * 1.3) {
       _tapTimer?.cancel();
       widget.onGesture(BooruSwipe(delta.dx < 0 ? 1 : -1));
       return;
     }
     final up = -delta.dy;
-    if (atOriginal && start.position.dy >= size.height * 0.75 && up > delta.dx.abs() * 1.25 && (up >= 96 || (up >= 24 && up / elapsed >= 0.55))) {
+    if (atOriginal &&
+        !_longDragged &&
+        !_longHoldsUp &&
+        start.position.dy >= size.height * 0.75 &&
+        up > delta.dx.abs() * 1.25 &&
+        (up >= 96 || (up >= 24 && up / elapsed >= 0.55))) {
       _tapTimer?.cancel();
       widget.onGesture(const BooruDetails());
       return;
@@ -569,8 +597,11 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
   /// Pinches, pans and double tap zooms all move the transform; the area is reported once it has
   /// stayed still for a moment.
 
+  /// The media's shape: its own size once known, the post's before.
+  Size get _shape => _imageSize ?? Size(math.max(1, widget.post.width).toDouble(), math.max(1, widget.post.height).toDouble());
+
   Rect _mediaRect(Size size) {
-    final media = _imageSize ?? Size(math.max(1, widget.post.width).toDouble(), math.max(1, widget.post.height).toDouble());
+    final media = _shape;
     final scale = math.min(size.width / media.width, size.height / media.height);
     final fitted = Size(media.width * scale, media.height * scale);
     return Offset((size.width - fitted.width) / 2, (size.height - fitted.height) / 2) & fitted;
@@ -587,9 +618,18 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
       child: LayoutBuilder(
         builder: (context, constraints) {
           final size = constraints.biggest;
-          final rect = _mediaRect(size);
+          final longAxis = _isVideo || widget.longPages == null ? null : ReaderLongPage.axis(_shape, size);
+          final rect = longAxis == null ? _mediaRect(size) : Offset.zero & ReaderLongPage.size(_shape, size, longAxis);
           final media = _media(rect.size);
           if (media == null) return const SizedBox.expand();
+          final content = Stack(
+            fit: StackFit.expand,
+            children: [
+              TranslationViewportProbe(imageKey: _isVideo ? null : widget.post.id, child: media),
+              if (widget.translation.isNotEmpty && !_isVideo) TranslatedRegionsLayer(regions: widget.translation, style: widget.translationStyle),
+              if (widget.showNotes && !_isVideo) ..._notes(rect.size),
+            ],
+          );
           return Stack(
             children: [
               Positioned.fill(
@@ -599,25 +639,24 @@ class _BooruMediaViewState extends State<BooruMediaView> with SingleTickerProvid
                   maxScale: 8,
                   panEnabled: !_isVideo,
                   scaleEnabled: !_isVideo,
-                  child: SizedBox.fromSize(
-                    size: size,
-                    child: Stack(
-                      children: [
-                        Positioned.fromRect(
-                          rect: rect,
+                  child: longAxis != null
+                      ? ReaderLongPageScroller(
+                          key: ValueKey(widget.url),
+                          axis: longAxis,
+                          content: rect.size,
+                          viewport: size,
+                          rtl: widget.rtl,
+                          enabled: !_lastZoomed,
+                          pages: widget.longPages,
+                          onDragStart: () => _longDragged = true,
+                          child: content,
+                        )
+                      : SizedBox.fromSize(
+                          size: size,
                           child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              TranslationViewportProbe(imageKey: _isVideo ? null : widget.post.id, child: media),
-                              if (widget.translation.isNotEmpty && !_isVideo)
-                                TranslatedRegionsLayer(regions: widget.translation, style: widget.translationStyle),
-                              if (widget.showNotes && !_isVideo) ..._notes(rect.size),
-                            ],
+                            children: [Positioned.fromRect(rect: rect, child: content)],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
                 ),
               ),
               if (_video case final video? when video.value.isInitialized && _videoControls)

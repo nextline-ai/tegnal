@@ -169,7 +169,9 @@ import WebKit
         web.scrollView.contentInsetAdjustmentBehavior = .never
         controller.view.addSubview(web)
         web.navigationDelegate = recorder
-        for dimensions in [CGSize(width: 800, height: 1600), CGSize(width: 1600, height: 800)] {
+        // Portrait and landscape images shown whole, and one far wider than the screen, shown at a readable height
+        // and scrolled sideways (ReaderLongPage): the region read for translation follows each layout.
+        for dimensions in [CGSize(width: 800, height: 1600), CGSize(width: 1600, height: 1000), CGSize(width: 1600, height: 500)] {
             web.scrollView.setZoomScale(1, animated: false)
             let loaded = expectation(description: "Geometry document loaded")
             recorder.loaded = { loaded.fulfill() }
@@ -192,9 +194,10 @@ import WebKit
                 try await Task.sleep(for: .milliseconds(200))
                 let rect = try XCTUnwrap(recorder.viewport)
                 let size = web.bounds.size, scale = web.scrollView.zoomScale
-                let fit = min(size.width / dimensions.width, size.height / dimensions.height)
-                let imageSize = CGSize(width: dimensions.width * fit, height: dimensions.height * fit)
-                let origin = CGPoint(x: (size.width - imageSize.width) / 2, y: (size.height - imageSize.height) / 2)
+                let axis = ReaderLongPage.axis(image: dimensions, viewport: size)
+                let imageSize = ReaderLongPage.size(image: dimensions, viewport: size, axis: axis)
+                let origin = CGPoint(x: axis == .horizontal ? 0 : (size.width - imageSize.width) / 2,
+                                     y: axis == .vertical ? 0 : (size.height - imageSize.height) / 2)
                 let rawX = (web.scrollView.contentOffset.x / scale - origin.x) / imageSize.width
                 let rawY = (web.scrollView.contentOffset.y / scale - origin.y) / imageSize.height
                 let rawW = size.width / scale / imageSize.width
@@ -213,10 +216,11 @@ import WebKit
             web.scrollView.setContentOffset(.zero, animated: false)
             try await Task.sleep(for: .milliseconds(200))
             let fitRect = try XCTUnwrap(recorder.viewport)
+            let shown = ReaderLongPage.size(image: dimensions, viewport: web.bounds.size, axis: ReaderLongPage.axis(image: dimensions, viewport: web.bounds.size))
             XCTAssertEqual(fitRect.minX, 0, accuracy: 0.015)
             XCTAssertEqual(fitRect.minY, 0, accuracy: 0.015)
-            XCTAssertEqual(fitRect.width, 1, accuracy: 0.015)
-            XCTAssertEqual(fitRect.height, 1, accuracy: 0.015)
+            XCTAssertEqual(fitRect.width, min(1, web.bounds.width / shown.width), accuracy: 0.015, "A wide image shows its first part")
+            XCTAssertEqual(fitRect.height, min(1, web.bounds.height / shown.height), accuracy: 0.015)
         }
     }
 

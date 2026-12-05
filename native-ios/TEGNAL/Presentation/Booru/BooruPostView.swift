@@ -287,6 +287,10 @@ struct BooruPostView: View {
     @State private var original = false
     /// The level the picture on screen loads at: Original Image overrides the setting either way.
     private var shownQuality: BooruImageQuality { original ? .original : imageQuality == .original ? .automatic : imageQuality }
+    /// A long image is moved through by taps on the side, arrow keys and auto-advance before the next one shows.
+    @State private var longSteps = BooruLongImageSteps()
+    /// Auto-advance moved through a long image instead of going on: it waits again before the next step.
+    @State private var autoSteps = 0
     private var info: Bool {
         get { sheet == .information }
         nonmutating set { setSheet(.information, visible: newValue) }
@@ -331,7 +335,7 @@ struct BooruPostView: View {
         autoAdvance && guide.step == nil && isActive && sheet == nil && translationRequest == nil && !menuVisible && !showJump && !zoomed && ["ready", "ended"].contains(mediaStatus)
     }
     private var autoAdvanceTaskID: String {
-        [String(guide.step?.rawValue ?? -1), post.id, mediaStatus, sheet?.id ?? "", translationRequest?.id.uuidString ?? "", String(autoAdvance),
+        [String(guide.step?.rawValue ?? -1), String(autoSteps), post.id, mediaStatus, sheet?.id ?? "", translationRequest?.id.uuidString ?? "", String(autoAdvance),
          String(autoSeconds), String(menuVisible), String(showJump), String(zoomed), String(isActive)].joined(separator: ":")
     }
     var body: some View {
@@ -353,7 +357,7 @@ struct BooruPostView: View {
                                    zoomsOnDoubleTap: viewerAction(.doubleTap) == .zoom,
                                    translation: translation.balloons(for: post.id) ?? [],
                                    translationStyle: ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity),
-                                   localVideo: downloaded?.file)
+                                   localVideo: downloaded?.file, rtl: rtl, steps: longSteps)
                         .ignoresSafeArea().id("\(server.id)-\(retry)-\(censorMark)")
                     #if DEBUG
                     if BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled {
@@ -553,6 +557,8 @@ struct BooruPostView: View {
                 do {
                     try await Task.sleep(for: .seconds(min(120, max(2, autoSeconds))))
                     try Task.checkCancellation()
+                    if await longSteps.step(1) { autoSteps += 1; return }
+                    try Task.checkCancellation()
                     if index < posts.count - 1 || loadMore != nil && hasMorePages { moveToShown(1) } else { autoAdvance = false }
                 } catch {}
             }
@@ -688,8 +694,8 @@ struct BooruPostView: View {
         }
         guard translationRequest == nil else { return }
         switch command {
-        case .previous: move(rtl ? 1 : -1)
-        case .next: move(rtl ? -1 : 1)
+        case .previous: step(rtl ? 1 : -1) { move($0) }
+        case .next: step(rtl ? -1 : 1) { move($0) }
         case .menu: withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() }
         case .favorite: toggleFavorite()
         case .details: info = true
@@ -838,7 +844,7 @@ struct BooruPostView: View {
             if (0.3...0.7).contains(x) { withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() } }
             else if tapNavigation {
                 let delta = (x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)
-                moveToShown(delta)
+                step(delta) { moveToShown($0) }
             }
         case .swipe(let delta): if !zoomed { move(delta * (rtl ? -1 : 1)) }
         case .hold: viewerGesture(.hold)
@@ -848,6 +854,14 @@ struct BooruPostView: View {
         case .viewport(let rect):
             viewport.rect = rect
 
+        }
+    }
+    /// Through a long image a screen at a time in reading order, then on to the next or previous one.
+    private func step(_ delta: Int, otherwise: @escaping (Int) -> Void) {
+        let shown = post.id
+        Task { @MainActor in
+            if await longSteps.step(delta) { return }
+            if post.id == shown { otherwise(delta) }
         }
     }
     private func resolveCurrentPost() async {

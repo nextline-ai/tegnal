@@ -481,6 +481,20 @@ struct BooruVideoAudioPreferences {
     }
 }
 
+/// The viewer's link to the image on screen, so a tap on the side, an arrow key or auto-advance first moves a screen
+/// through a long image (`ReaderLongPage`) and only goes to the next one at its end.
+@MainActor final class BooruLongImageSteps {
+    weak var view: WKWebView?
+    /// Moves through the long image shown, `delta` 1 on and -1 back in reading order; false when it is not
+    /// long, is zoomed, or is at its end that way.
+    func step(_ delta: Int) async -> Bool {
+        guard let view else { return false }
+        return await withCheckedContinuation { continuation in
+            view.evaluateJavaScript("window.stepLong?.(\(delta))===true") { value, _ in continuation.resume(returning: value as? Bool == true) }
+        }
+    }
+}
+
 struct BooruMediaView: UIViewRepresentable {
     let post: BooruPost
     let server: BooruServer
@@ -506,6 +520,10 @@ struct BooruMediaView: UIViewRepresentable {
     var translationStyle = ReaderTranslationStyle()
     /// A downloaded video's file, played from the device instead of the server.
     var localVideo: URL? = nil
+    /// Read Right to Left: a wide image opens at its right end and reads leftwards.
+    var rtl = false
+    /// Taps on the side and auto-advance move through a long image here before going to the next one.
+    var steps: BooruLongImageSteps? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
@@ -544,6 +562,11 @@ struct BooruMediaView: UIViewRepresentable {
             coordinator.doubleTapZoom = doubleTapZoom
             view.evaluateJavaScript("window.doubleTapZoom=\(doubleTapZoom)")
         }
+        if coordinator.rtl != rtl {
+            coordinator.rtl = rtl
+            view.evaluateJavaScript("window.readsRightToLeft=\(rtl)")
+        }
+        steps?.view = view
         coordinator.onGoldRequired = onGoldRequired
         coordinator.onRemoved = onRemoved
         let url = post.viewerURL(quality)
@@ -579,7 +602,7 @@ struct BooruMediaView: UIViewRepresentable {
             coordinator.resources.onCensorFailed = onCensorFailed
             // A snapshot can finish after activity changes. Every new document
             // starts suspended; didFinish applies the current native policy.
-            coordinator.document = url == nil ? "" : Self.document(post: post, url: displayURL, identifier: coordinator.documentID, muted: coordinator.audio.muted, doubleTapZoom: doubleTapZoom, veiled: censor.enabled && !coversStill)
+            coordinator.document = url == nil ? "" : Self.document(post: post, url: displayURL, identifier: coordinator.documentID, muted: coordinator.audio.muted, doubleTapZoom: doubleTapZoom, veiled: censor.enabled && !coversStill, rtl: rtl)
             coordinator.baseURL = server.baseURL
             var preview = url.flatMap { BooruViewerImageCache.shared.cachedImage(url: $0, server: server) }
                 ?? post.gridThumbnailURL.flatMap { BooruThumbnailCache.shared.cachedImage(url: $0, server: server) }
@@ -636,11 +659,15 @@ struct BooruMediaView: UIViewRepresentable {
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "'", with: "&#39;")
     }
-    static func document(post: BooruPost, url: URL?, identifier: String = "", active: Bool = false, muted: Bool = true, doubleTapZoom: Bool = true, veiled: Bool = false) -> String {
+    static func document(post: BooruPost, url: URL?, identifier: String = "", active: Bool = false, muted: Bool = true, doubleTapZoom: Bool = true, veiled: Bool = false, rtl: Bool = false) -> String {
         var source = url?.absoluteString ?? ""
         #if DEBUG
         if BooruUITestSupport.enabled {
-            let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='1200'><rect width='1600' height='1200' fill='#193655'/><path d='M0 1000 L500 250 L850 750 L1150 400 L1600 1000' fill='#65c8cf'/><text x='140' y='160' font-size='64' fill='white'>Booru · Post \(post.postID)</text></svg>"
+            var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='1200'><rect width='1600' height='1200' fill='#193655'/><path d='M0 1000 L500 250 L850 750 L1150 400 L1600 1000' fill='#65c8cf'/><text x='140' y='160' font-size='64' fill='white'>Booru · Post \(post.postID)</text></svg>"
+            if ProcessInfo.processInfo.arguments.contains("--booru-long-image-test") {
+                // A strip far taller than the screen.
+                svg = "<svg xmlns='http://www.w3.org/2000/svg' width='600' height='4000'><rect width='600' height='4000' fill='#193655'/><rect y='3600' width='600' height='400' fill='#65c8cf'/><text x='40' y='120' font-size='48' fill='white'>Post \(post.postID) top</text></svg>"
+            }
             source = "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
             if post.fileExtension == "gif" { source = BooruTestMedia.gif }
             if post.fileExtension == "mp4" { source = BooruTestMedia.mp4 }
@@ -655,11 +682,11 @@ struct BooruMediaView: UIViewRepresentable {
             : "<img id='media' data-source='\(escape(source))'\(sourceAttribute) alt='Post \(post.postID)' />"
         let nonce = UUID().uuidString
         return """
-        <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=8, user-scalable=yes">
+        <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=8, user-scalable=yes">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data: tegnal-image:; media-src https: blob: data: tegnal-image:; style-src 'unsafe-inline'; script-src 'nonce-\(nonce)'; base-uri 'none'; form-action 'none'">
         <meta name="referrer" content="origin"><style>
         html,body{margin:0;width:100%;height:100%;background:#000;color:white;-webkit-touch-callout:none;-webkit-user-select:none}body{display:flex;align-items:center;justify-content:center}
-        #canvas{position:relative;flex:none}#media{display:block;width:100%;height:100%;object-fit:contain;visibility:hidden}
+        #canvas{position:relative;flex:none}html.long,html.long body{height:auto}html.long body{display:block}#media{display:block;width:100%;height:100%;object-fit:contain;visibility:hidden}
         #notes{position:absolute;inset:0;pointer-events:none}.note{position:absolute;box-sizing:border-box;border:0;outline:0;border-radius:6px;appearance:none;background:rgba(0,0,0,0.2);color:white;pointer-events:auto;padding:0;min-width:18px;min-height:18px;display:flex;align-items:center;justify-content:center;text-align:center}
         .note span{background:transparent;color:white;padding:0;font:12px -apple-system;text-shadow:none}
         #translation{position:absolute;inset:0;pointer-events:none;overflow:hidden}.balloon{position:absolute;box-sizing:border-box;display:grid;place-items:center;text-align:center;color:black;font-family:-apple-system;font-weight:500;line-height:1.15;word-break:break-word}
@@ -681,8 +708,33 @@ struct BooruMediaView: UIViewRepresentable {
           if(media.tagName!=='VIDEO'||audioMuted===media.muted)return;
           audioMuted=media.muted;send({audio:{muted:audioMuted}});
         });
+        // A still far taller or wider than the screen is shown at a readable size and scrolled through, as the
+        // comics reader's long pages are (ReaderLongPage): 'tall' fills the width, 'wide' the height.
+        let long=null;window.readsRightToLeft=\(rtl);
+        const longAxis=(w,h,vw,vh)=>{if(media.tagName!=='IMG'||!w||!h||!vw||!vh)return null;const page=h/w,place=vh/vw;
+          if(page>=\(ReaderLongPage.elongation)&&page>=place*\(ReaderLongPage.excess))return 'tall';
+          if(1/page>=\(ReaderLongPage.elongation)&&place>=page*\(ReaderLongPage.excess))return 'wide';return null;};
         const fit=()=>{const w=media.naturalWidth||media.videoWidth||\(max(post.width, 1));const h=media.naturalHeight||media.videoHeight||\(max(post.height, 1));
-          const scale=Math.min(document.body.clientWidth/w,document.body.clientHeight/h);const canvas=document.getElementById('canvas');canvas.style.width=(w*scale)+'px';canvas.style.height=(h*scale)+'px';window.renderTranslation?.(window.translationRegions||[]);};
+          const root=document.documentElement,vw=root.clientWidth,vh=root.clientHeight,axis=longAxis(w,h,vw,vh);
+          const scale=axis==='tall'?Math.min(vw,vh*\(ReaderLongPage.widestTallCrop))/w:axis==='wide'?Math.min(vh,vw*\(ReaderLongPage.tallestWideCrop))/h:Math.min(vw/w,vh/h);
+          const canvas=document.getElementById('canvas');canvas.style.width=(w*scale)+'px';canvas.style.height=(h*scale)+'px';
+          root.classList.toggle('long',!!axis);
+          canvas.style.margin=axis==='tall'?'0 auto':axis==='wide'?Math.max(0,(vh-h*scale)/2)+'px 0 0 0':'';
+          if(axis!==long){long=axis;if(axis)window.scrollTo(axis==='wide'&&window.readsRightToLeft?root.scrollWidth:0,0);}
+          window.renderTranslation?.(window.translationRegions||[]);};
+        // Whether a drag moves through the long image: along it, while it has more that way. One across it or past
+        // its end is left to the swipes (the next image, closing the viewer, the details).
+        const room=(dx,dy)=>{if(!long)return false;const root=document.scrollingElement||document.documentElement;
+          const along=long==='tall'?dy:dx,across=long==='tall'?dx:dy;if(Math.abs(along)<=Math.abs(across))return false;
+          const offset=long==='tall'?window.scrollY:window.scrollX,end=long==='tall'?root.scrollHeight-root.clientHeight:root.scrollWidth-root.clientWidth;
+          return along>0?offset>0.5:offset<end-0.5;};
+        // A screen on (1) or back (-1) through a long image in reading order; false at its end, when the next image shows.
+        window.stepLong=delta=>{if(!long||zoom()>1.01)return false;const root=document.scrollingElement||document.documentElement;
+          const tall=long==='tall',forward=!tall&&window.readsRightToLeft?-1:1,offset=tall?window.scrollY:window.scrollX;
+          const end=tall?root.scrollHeight-root.clientHeight:root.scrollWidth-root.clientWidth;
+          const target=Math.min(end,Math.max(0,offset+forward*Math.sign(delta)*(tall?root.clientHeight:root.clientWidth)*\(ReaderLongPage.stepFraction)));
+          if(Math.abs(target-offset)<1)return false;
+          window.scrollTo({left:tall?window.scrollX:target,top:tall?target:window.scrollY,behavior:'smooth'});return true;};
         let retries=0,retryTimer=null,pendingMediaError=false;
         const retryMedia=()=>{
           if(!media.hasAttribute('src'))return;
@@ -775,14 +827,19 @@ struct BooruMediaView: UIViewRepresentable {
           if(e.touches.length!==1||e.target.closest('button')){start=null;return;}
           const t=e.touches[0],video=!!e.target.closest('video');
           if(video&&t.clientY>media.getBoundingClientRect().bottom-56){start=null;return;}
-          start={x:t.clientX,y:t.clientY,time:Date.now(),zoom:zoom(),video:video};
+          start={x:t.clientX,y:t.clientY,time:Date.now(),zoom:zoom(),video:video,sx:window.scrollX,sy:window.scrollY};
           holdTimer=setTimeout(()=>{if(start){clearTimeout(tapTimer);held=true;send({gesture:'hold'});}},550);
         },{passive:true});
         document.addEventListener('touchmove',e=>{
           if(!start)return;
           if(e.touches.length!==1){start=null;cancelHold();return;}
           const t=e.touches[0];if(Math.hypot(t.clientX-start.x,t.clientY-start.y)>10)cancelHold();
-          if(start.zoom<=1.01&&zoom()<=1.01)e.preventDefault();
+          if(start.zoom<=1.01&&zoom()<=1.01){
+            // Decided on the first clear move, before WebKit starts scrolling: only a long image moves itself.
+            const dx=t.clientX-start.x,dy=t.clientY-start.y;
+            if(start.scrolls===undefined){if(long&&Math.hypot(dx,dy)<2)return;start.scrolls=room(dx,dy);}
+            if(!start.scrolls)e.preventDefault();
+          }
         },{passive:false});
         document.addEventListener('touchcancel',()=>{start=null;cancelHold();},{passive:true});
         document.addEventListener('touchend',e=>{
@@ -790,8 +847,10 @@ struct BooruMediaView: UIViewRepresentable {
           const s=start;start=null;if(held||e.touches.length)return;
           const t=e.changedTouches[0],dx=t.clientX-s.x,dy=t.clientY-s.y,elapsed=Math.max(1,Date.now()-s.time);
           const atOriginal=s.zoom<=1.01&&zoom()<=1.01;
-          if(atOriginal&&Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.3){clearTimeout(tapTimer);send({gesture:'swipe',delta:dx<0?1:-1});return;}
-          if(atOriginal&&s.y>=innerHeight*0.75&&-dy>Math.abs(dx)*1.25&&(-dy>=96||(-dy>=24&&-dy/elapsed>=0.55))){clearTimeout(tapTimer);send({gesture:'details'});return;}
+          // A touch that moved a long image is no swipe, whatever was decided at its start.
+          if(Math.abs(window.scrollX-s.sx)>2||Math.abs(window.scrollY-s.sy)>2)s.scrolls=true;
+          if(atOriginal&&!s.scrolls&&Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.3){clearTimeout(tapTimer);send({gesture:'swipe',delta:dx<0?1:-1});return;}
+          if(atOriginal&&!s.scrolls&&s.y>=innerHeight*0.75&&-dy>Math.abs(dx)*1.25&&(-dy>=96||(-dy>=24&&-dy/elapsed>=0.55))){clearTimeout(tapTimer);send({gesture:'details'});return;}
           if(Math.hypot(dx,dy)>10||s.video)return;
           // Without double tap zoom a tap acts at once, and WebKit never zooms on a quick second one.
           if(!window.doubleTapZoom){e.preventDefault();clearTimeout(tapTimer);send({gesture:'tap',x:atOriginal?t.clientX/innerWidth:0.5});return;}
@@ -851,6 +910,7 @@ struct BooruMediaView: UIViewRepresentable {
         }
         var doubleTapZoom = true
         var zoomsOnDoubleTap = true
+        var rtl = false
         weak var view: WKWebView?
         func observeLifecycle(of view: WKWebView) {
             NotificationCenter.default.removeObserver(self)
@@ -998,7 +1058,9 @@ struct BooruMediaView: UIViewRepresentable {
                 if scroll.zoomScale > scroll.minimumZoomScale * 1.01 { scroll.setZoomScale(scroll.minimumZoomScale, animated: true) }
                 else {
                     let scale = min(scroll.maximumZoomScale, scroll.minimumZoomScale * 2.5)
-                    let point = CGPoint(x: (value["x"] as? Double ?? 0.5) * scroll.bounds.width, y: (value["y"] as? Double ?? 0.5) * scroll.bounds.height)
+                    // In the page's coordinates: a long image may be scrolled along.
+                    let point = CGPoint(x: (scroll.contentOffset.x + (value["x"] as? Double ?? 0.5) * scroll.bounds.width) / scroll.zoomScale,
+                                        y: (scroll.contentOffset.y + (value["y"] as? Double ?? 0.5) * scroll.bounds.height) / scroll.zoomScale)
                     let size = CGSize(width: scroll.bounds.width / scale, height: scroll.bounds.height / scale)
                     scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
                 }

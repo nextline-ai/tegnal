@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 struct ReaderPageImage {
     let hash: String
@@ -47,13 +48,16 @@ struct ReaderPageView: View {
     var measured: (CGSize) -> Void = { _ in }
     var sharedZoom: ((ReaderSharedZoom) -> Void)?
     var sharedScale: CGFloat = 1
+    /// In the paged modes: a long page is shown at a readable size and scrolled through.
+    var longPage: ReaderLongPageContext?
     @Environment(ReaderTranslationSession.self) private var translation: ReaderTranslationSession?
     @State private var loadedImage: ReaderPageImage?
     @State private var error: String?
     @State private var retry = 0
 
-    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil, measured: @escaping (CGSize) -> Void = { _ in }, sharedZoom: ((ReaderSharedZoom) -> Void)? = nil, sharedScale: CGFloat = 1) {
+    init(page: GalleryPage, galleryID: Int64, images: PageImageStore, tap: @escaping (CGFloat) -> Void, gesture: @escaping (ViewerGesture) -> Void, viewport: @escaping (CGRect, CGFloat) -> Void = { _, _ in }, isActive: Bool = true, paging: ReaderAccessiblePaging? = nil, measured: @escaping (CGSize) -> Void = { _ in }, sharedZoom: ((ReaderSharedZoom) -> Void)? = nil, sharedScale: CGFloat = 1, longPage: ReaderLongPageContext? = nil) {
         self.paging = paging
+        self.longPage = longPage
         self.measured = measured
         self.sharedZoom = sharedZoom
         self.sharedScale = sharedScale
@@ -79,7 +83,7 @@ struct ReaderPageView: View {
             if let shown = loadedImage, shown.hash == page.hash, censorKey == nil || shown.censor != nil {
                 ZoomablePageView(image: shown.image, tap: tap, gesture: gesture, viewport: viewport, contentID: page.hash,
                                  translation: translation?.balloons(for: page.hash) ?? [], translationStyle: translation?.style ?? ReaderTranslationStyle(),
-                                 paging: paging, sharedZoom: sharedZoom, sharedScale: sharedScale)
+                                 paging: paging, sharedZoom: sharedZoom, sharedScale: sharedScale, longPage: sharedZoom == nil ? longPage : nil)
                     .overlay(alignment: .bottom) {
                         if let error {
                             Button { retry += 1 } label: {
@@ -154,6 +158,7 @@ struct ZoomablePageView: UIViewRepresentable {
     var paging: ReaderAccessiblePaging?
     var sharedZoom: ((ReaderSharedZoom) -> Void)?
     var sharedScale: CGFloat = 1
+    var longPage: ReaderLongPageContext?
     /// Observed so a change in the viewer settings reaches pages already open.
     @SwiftUI.AppStorage(ReaderPreferences.doubleTapZoomKey, store: ReaderPreferences.defaults) private var doubleTapZoom = true
     @SwiftUI.AppStorage(ViewerGesture.hold.key, store: ReaderPreferences.defaults) private var holdAction = ""
@@ -175,6 +180,7 @@ struct ZoomablePageView: UIViewRepresentable {
         }
         _ = (doubleTapZoom, holdAction, doubleTapAction, twoFingerAction)
         view.setGestureActions(Dictionary(uniqueKeysWithValues: ViewerGesture.allCases.map { ($0, $0.action()) }))
+        view.setLongPage(longPage)
         view.update(image: image, contentID: contentID)
         view.setTranslation(translation, style: translationStyle)
         view.setPaging(paging)
@@ -238,6 +244,10 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         }
     }
     var usesExternalGestures = false
+    /// Set in the paged modes, where a long page scrolls (`ReaderLongPage`); nil shows every page fitted.
+    private var longPage: ReaderLongPageContext?
+    /// Which way the page shown scrolls at zoom 1, when it is a long page.
+    private(set) var longAxis: ReaderLongPage.Axis?
     private var lockedScrollViews: [ObjectIdentifier] = []
     private struct ParentScrollLock {
         weak var view: UIScrollView?
@@ -353,7 +363,13 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     /// A three-finger swipe turns the page the way pages run, unless the page is zoomed and can move itself.
+    /// A long page first moves a screen at a time along its length.
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        if let paging, zoomScale <= 1.01, let axis = longAxis,
+           let step = ReaderAccessiblePaging.step(for: direction, vertical: axis == .vertical, rtl: paging.rtl), stepWithin(step) {
+            UIAccessibility.post(notification: .pageScrolled, argument: paging.label)
+            return true
+        }
         guard let paging, zoomScale <= 1.01,
               let step = ReaderAccessiblePaging.step(for: direction, vertical: paging.vertical, rtl: paging.rtl) else {
             return super.accessibilityScroll(direction)
@@ -520,6 +536,68 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     @objc private func accessibleNext() -> Bool { tap(0.9); return true }
     @objc private func accessiblePrevious() -> Bool { tap(0.1); return true }
 
+    func setLongPage(_ context: ReaderLongPageContext?) {
+        let changed = (longPage == nil) != (context == nil) || longPage?.index != context?.index || longPage?.rtl != context?.rtl
+            || longPage?.steps !== context?.steps
+        longPage = context
+        if let context { context.steps.register(self, index: context.index) }
+        if changed { previousSize = .zero; setNeedsLayout() }
+    }
+
+    /// The offsets along an axis that keep the page on screen.
+    private func offsetRange(_ axis: ReaderLongPage.Axis) -> ClosedRange<CGFloat> {
+        if axis == .vertical {
+            return -contentInset.top...max(-contentInset.top, contentSize.height + contentInset.bottom - bounds.height)
+        }
+        return -contentInset.left...max(-contentInset.left, contentSize.width + contentInset.right - bounds.width)
+    }
+
+    /// Moves a screen through a long page in reading order; false at its end, or when the page is not long or is zoomed.
+    func stepWithin(_ delta: Int) -> Bool {
+        guard zoomScale <= 1.01, let axis = longAxis else { return false }
+        let range = offsetRange(axis)
+        let offset = axis == .vertical ? contentOffset.y : contentOffset.x
+        guard let target = ReaderLongPage.step(delta, axis: axis, rtl: longPage?.rtl ?? false, offset: offset, range: range,
+                                               length: axis == .vertical ? bounds.height : bounds.width) else { return false }
+        let point = axis == .vertical ? CGPoint(x: contentOffset.x, y: target) : CGPoint(x: target, y: contentOffset.y)
+        setContentOffset(point, animated: !UIAccessibility.isReduceMotionEnabled)
+        if UIAccessibility.isReduceMotionEnabled { reportViewport() }
+        return true
+    }
+
+    /// A drag along a long page moves it; one across it, or past the end it has reached, is left to the
+    /// pager, which turns the page, and to the swipes that close the viewer or open the work's information.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        if recognizer === panGestureRecognizer, zoomScale <= 1.01, let axis = longAxis {
+            var movement = panGestureRecognizer.translation(in: self)
+            if movement == .zero { movement = panGestureRecognizer.velocity(in: self) }
+            let offset = axis == .vertical ? contentOffset.y : contentOffset.x
+            guard ReaderLongPage.pansWithin(axis: axis, movement: movement, offset: offset, range: offsetRange(axis)) else { return false }
+        }
+        return super.gestureRecognizerShouldBegin(recognizer)
+    }
+
+    /// A tall page with more above ([down], the finger moving down) or below: the vertical swipe scrolls it, instead of
+    /// closing the viewer or opening the work's information.
+    func holdsSwipe(down: Bool) -> Bool {
+        guard zoomScale <= 1.01, longAxis == .vertical else { return false }
+        let range = offsetRange(.vertical)
+        return down ? contentOffset.y > range.lowerBound + 0.5 : contentOffset.y < range.upperBound - 0.5
+    }
+
+    private func updatePanning() {
+        panGestureRecognizer.isEnabled = !usesExternalGestures && (zoomScale > 1.01 || longAxis != nil)
+    }
+
+    /// Back at zoom 1, a long page stays where it was along its length, within its ends; any other page shows whole.
+    private func restingOffset() -> CGPoint {
+        let origin = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        guard let axis = longAxis else { return origin }
+        let range = offsetRange(axis)
+        if axis == .vertical { return CGPoint(x: origin.x, y: min(range.upperBound, max(range.lowerBound, contentOffset.y))) }
+        return CGPoint(x: min(range.upperBound, max(range.lowerBound, contentOffset.x)), y: origin.y)
+    }
+
     func update(image: UIImage, contentID: String? = nil) {
         guard imageView.image !== image || self.contentID != contentID else { return }
         let preservesViewport = contentID != nil && self.contentID == contentID && imageView.image != nil
@@ -538,12 +616,18 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         if bounds.size != previousSize, bounds.width > 0, bounds.height > 0, let image = imageView.image {
             previousSize = bounds.size
             setZoomScale(1, animated: false)
-            let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
-            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            longAxis = longPage == nil ? nil : ReaderLongPage.axis(image: image.size, viewport: bounds.size)
+            let size = ReaderLongPage.size(image: image.size, viewport: bounds.size, axis: longAxis)
             imageView.frame = CGRect(origin: .zero, size: size)
             contentSize = size
             centerImage()
-            setContentOffset(CGPoint(x: -contentInset.left, y: -contentInset.top), animated: false)
+            updatePanning()
+            var offset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+            if let axis = longAxis, let longPage {
+                let start = ReaderLongPage.start(axis: axis, rtl: longPage.rtl, atEnd: longPage.arrivesAtEnd(), range: offsetRange(axis))
+                if axis == .vertical { offset.y = start } else { offset.x = start }
+            }
+            setContentOffset(offset, animated: false)
             DispatchQueue.main.async { [weak self] in self?.reportViewport() }
         }
         placeTranslation()
@@ -551,7 +635,7 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        panGestureRecognizer.isEnabled = !usesExternalGestures && zoomScale > 1.01
+        updatePanning()
         centerImage()
         updateAncestorScrolling(lock: zoomScale > 1.01)
         geometryChanged()
@@ -559,9 +643,10 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) { geometryChanged() }
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { viewport(.zero, 2) }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        if scale <= 1.01 { setContentOffset(CGPoint(x: -contentInset.left, y: -contentInset.top), animated: false) }
+        if scale <= 1.01 { setContentOffset(restingOffset(), animated: false) }
         reportViewport()
     }
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { reportViewport() }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) { if !decelerate { reportViewport() } }
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { reportViewport() }
     private func reportViewport() {
@@ -620,6 +705,10 @@ struct ReaderSpreadView: View {
     var measured: (Int, CGSize) -> Void = { _, _ in }
     var sharedZoom: ((ReaderSharedZoom) -> Void)?
     var sharedScale: CGFloat = 1
+    /// The paged modes' long pages (`ReaderLongPage`); nil keeps every page fitted.
+    var steps: ReaderPageSteps?
+    /// Whether a page is being reached going back, so a long one opens at its end.
+    var arrivesAtEnd: (Int) -> Bool = { _ in false }
     var body: some View {
         let indices = Array(start..<min(gallery.pages.count, start + ReaderLayout.count(count)))
         HStack(spacing: 2) {
@@ -631,7 +720,10 @@ struct ReaderSpreadView: View {
                                }, gesture: gesture, viewport: { rect, scale in if sharedZoom == nil { viewport(index, rect, scale) } }, isActive: isActive,
                                paging: ReaderAccessiblePaging(label: ReaderAccessiblePaging.label(page: index + 1, total: gallery.pages.count),
                                                               turn: turn ?? { _ in }, vertical: vertical, rtl: rtl),
-                               measured: { size in measured(index, size) }, sharedZoom: sharedZoom, sharedScale: sharedScale)
+                               measured: { size in measured(index, size) }, sharedZoom: sharedZoom, sharedScale: sharedScale,
+                               longPage: steps.map { steps in
+                                   ReaderLongPageContext(index: index, rtl: rtl, arrivesAtEnd: { arrivesAtEnd(index) }, steps: steps)
+                               })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -650,6 +742,8 @@ struct ReaderPager: UIViewControllerRepresentable {
     let viewport: (Int, CGRect, CGFloat) -> Void
     var isActive = true
     var turn: ((Int) -> Void)?
+    /// Long pages register here, so taps and auto-advance scroll through them before turning.
+    var steps: ReaderPageSteps?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIViewController(context: Context) -> UIPageViewController {
@@ -679,9 +773,12 @@ struct ReaderPager: UIViewControllerRepresentable {
         var transitioning = false
         private var transitionStart: Int?
         private var pendingPage: Int?
+        /// The spread shown before the current one, to tell a step back from a step on.
+        private var cameFrom: Int?
         init(_ parent: ReaderPager) { self.parent = parent }
         func update(_ parent: ReaderPager, controller: UIPageViewController) {
             let activityChanged = self.parent.isActive != parent.isActive
+            if self.parent.current != parent.current { cameFrom = self.parent.current }
             self.parent = parent
             // Menu, progress and viewport changes only replace the callbacks held here.
             // Existing hosting roots and their image/zoom state stay intact.
@@ -708,7 +805,15 @@ struct ReaderPager: UIViewControllerRepresentable {
                              rtl: parent.rtl, tap: { [weak self] in self?.parent.tap($0) },
                              gesture: { [weak self] in self?.parent.gesture($0) },
                              viewport: { [weak self] in self?.parent.viewport($0, $1, $2) }, isActive: parent.isActive,
-                             turn: { [weak self] in self?.parent.turn?($0) }, vertical: parent.vertical)
+                             turn: { [weak self] in self?.parent.turn?($0) }, vertical: parent.vertical,
+                             steps: parent.steps, arrivesAtEnd: { [weak self] in self?.arrivesAtEnd($0) ?? false })
+        }
+        /// A page laid out before the current one is being swiped back to; the current one was reached going
+        /// back when the spread after it was shown just before.
+        func arrivesAtEnd(_ index: Int) -> Bool {
+            let current = parent.current, spread = ReaderLayout.start(index, count: parent.count)
+            if spread != current { return spread < current }
+            return cameFrom.map { $0 - current == ReaderLayout.count(parent.count) } ?? false
         }
         func page(_ index: Int) -> PageController {
             if let existing = pages[index] { return existing }
@@ -769,6 +874,105 @@ enum ReaderPageShape {
             for index in 0..<first { result[index] = value }
         }
         return result
+    }
+}
+
+/// A page far taller or far wider than the place it is shown in, in the paged modes: a long webtoon
+/// strip, a panorama. Fitted whole it would be a thin sliver, so it is shown at a readable size, the
+/// screen cropping it to a pleasant shape, and the reader scrolls through it before the page turns.
+/// Ordinary pages and two-page spreads stay fitted (they never reach `elongation`). Continuous Scroll
+/// does not use this: its strip already fits pages to the width and zooms as one.
+enum ReaderLongPage {
+    enum Axis: Equatable { case vertical, horizontal }
+    /// How much more elongated than its place a page must be.
+    static let excess: CGFloat = 1.4
+    /// How elongated a page must be in itself: twice as tall as wide, or twice as wide as tall. An
+    /// ordinary page (about 1.4 tall for 1 wide) and a two-page spread (about 1.4 wide for 1 tall) never are.
+    static let elongation: CGFloat = 2
+    /// The widest the part shown of a tall page gets, for its height: no wider than square, so a strip
+    /// on a landscape iPad or Mac window is not blown up to the full width.
+    static let widestTallCrop: CGFloat = 1
+    /// The tallest the part shown of a wide page gets, for its width: about a page's shape, so a panorama
+    /// on an upright phone is not blown up to the full height.
+    static let tallestWideCrop: CGFloat = 1.5
+    /// How far a tap, a key or auto-advance moves through a long page, in screens: a little stays in view.
+    static let stepFraction: CGFloat = 0.85
+
+    /// Which way a page of `image`'s shape scrolls in a place of `viewport`'s, or nil when it is shown fitted.
+    static func axis(image: CGSize, viewport: CGSize) -> Axis? {
+        guard image.width > 0, image.height > 0, viewport.width > 0, viewport.height > 0 else { return nil }
+        let page = image.height / image.width, place = viewport.height / viewport.width
+        if page >= elongation, page >= place * excess { return .vertical }
+        if 1 / page >= elongation, place >= page * excess { return .horizontal }
+        return nil
+    }
+
+    /// The page's size at zoom 1: fitted, or for a long page filling the place across (within the crop limits).
+    static func size(image: CGSize, viewport: CGSize, axis: Axis?) -> CGSize {
+        guard image.width > 0, image.height > 0, viewport.width > 0, viewport.height > 0 else { return .zero }
+        let scale: CGFloat
+        switch axis {
+        case .vertical: scale = min(viewport.width, viewport.height * widestTallCrop) / image.width
+        case .horizontal: scale = min(viewport.height, viewport.width * tallestWideCrop) / image.height
+        case nil: scale = min(viewport.width / image.width, viewport.height / image.height)
+        }
+        return CGSize(width: image.width * scale, height: image.height * scale)
+    }
+
+    /// Whether a drag moves within the page. A drag across it, or one past the end it has reached, is
+    /// left to the pager (the page turns, as at the end of a zoomed page) or to the swipes that close the viewer.
+    /// `movement` is the finger's; `offset` runs over `range` along the axis.
+    static func pansWithin(axis: Axis, movement: CGPoint, offset: CGFloat, range: ClosedRange<CGFloat>) -> Bool {
+        let along = axis == .vertical ? movement.y : movement.x
+        let across = axis == .vertical ? movement.x : movement.y
+        guard along != 0 || across != 0 else { return true }
+        guard abs(along) > abs(across) else { return false }
+        // A finger moving down (or right) shows what is above (or left of) the screen: the offset falls.
+        return along > 0 ? offset > range.lowerBound + 0.5 : offset < range.upperBound - 0.5
+    }
+
+    /// The offset one step on (`delta` 1) or back (-1) in reading order, or nil when the page has no more
+    /// that way and the page turns instead. A wide page read right to left runs from its right end.
+    static func step(_ delta: Int, axis: Axis, rtl: Bool, offset: CGFloat, range: ClosedRange<CGFloat>, length: CGFloat) -> CGFloat? {
+        let forward: CGFloat = axis == .horizontal && rtl ? -1 : 1
+        let target = min(range.upperBound, max(range.lowerBound, offset + forward * CGFloat(delta.signum()) * length * stepFraction))
+        return abs(target - offset) < 1 ? nil : target
+    }
+
+    /// Where a long page opens: at its start in reading order, or at its end when reached going back.
+    static func start(axis: Axis, rtl: Bool, atEnd: Bool, range: ClosedRange<CGFloat>) -> CGFloat {
+        (axis == .horizontal && rtl) != atEnd ? range.upperBound : range.lowerBound
+    }
+}
+
+/// What a page of the paged modes needs to be shown as a long page.
+struct ReaderLongPageContext {
+    let index: Int
+    let rtl: Bool
+    /// Whether the page is being reached going back, so it opens at its end. Asked when it is laid out.
+    let arrivesAtEnd: () -> Bool
+    let steps: ReaderPageSteps
+}
+
+/// The long pages laid out in the pager, so a tap on the side, an arrow key or auto-advance first moves
+/// through the one on screen and only turns the page at its end.
+@MainActor final class ReaderPageSteps {
+    private struct Entry { weak var view: PageScrollView? }
+    private var views: [Int: Entry] = [:]
+
+    func register(_ view: PageScrollView, index: Int) {
+        views = views.filter { $0.value.view != nil && $0.value.view !== view }
+        views[index] = Entry(view: view)
+    }
+
+    /// Moves a screen through a long page of the spread starting at `start`, in reading order (`delta` 1
+    /// forward, -1 back). False when none of its pages can move that way: the page turns.
+    func step(_ delta: Int, spread start: Int, count: Int) -> Bool {
+        let pages = Array(start..<(start + ReaderLayout.count(count)))
+        for index in delta > 0 ? pages : pages.reversed() {
+            if let view = views[index]?.view, view.window != nil, view.stepWithin(delta) { return true }
+        }
+        return false
     }
 }
 
@@ -1238,7 +1442,9 @@ final class ExitGestureView: UIView, UIGestureRecognizerDelegate {
         var view = touch.view
         while let current = view {
             if current is UIControl { return false }
-            if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming { return false }
+            if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming || page.holdsSwipe(down: true) { return false }
+            // A long image in image mode's web view, scrolled down into it: the pull down scrolls back up.
+            if let web = current as? WKWebView, web.scrollView.contentOffset.y > 0.5 { return false }
             if let strip = current as? ReaderStripScrollView, strip.isZoomedIn { return false }
             view = current.superview
         }
@@ -1376,7 +1582,7 @@ final class InformationGestureView: UIView, UIGestureRecognizerDelegate {
         var view = touch.view
         while let current = view {
             if current is UIControl { return false }
-            if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming { return false }
+            if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming || page.holdsSwipe(down: false) { return false }
             if let strip = current as? ReaderStripScrollView, strip.isZoomedIn { return false }
             view = current.superview
         }
