@@ -18,8 +18,8 @@ struct HomeRootView: View {
                 HomeChrome(stage: stage)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if env.chat.playThread != nil { ChatPet(place: .library).padding(.trailing, 8).padding(.bottom, 88) }
+        .overlay {
+            if env.chat.playThread != nil { ChatPet(place: .library) }
         }
         .appFullScreenCover(item: Binding(get: { env.chat.presentation }, set: { env.chat.presentation = $0 })) { item in
             ChatArea(source: BooruClient.shared, opening: item.threadID)

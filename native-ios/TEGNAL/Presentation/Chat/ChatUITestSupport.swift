@@ -46,7 +46,53 @@ enum ChatUITestSupport {
         if arguments.contains("--chat-unlocked") { transport.device.setTier("베타 테스터", weekly: 5000) }
         if arguments.contains("--chat-low-credits") { transport.device.weeklyLeft = 50 }
         if arguments.contains("--chat-closed") { transport.device.access = "closed" }
-        return ChatStore(client: ChatClient(transport: transport), credentials: credentials, disk: disk)
+        let pet = petStage
+        if pet != nil, let data = ChatFixtureTransport.bots(transport.device).data(using: .utf8),
+           let list = try? JSONDecoder().decode(ChatBotList.self, from: data) {
+            disk.save(list)
+        }
+        let petThread = pet != nil ? seedPet(disk) : nil
+        let store = ChatStore(client: ChatClient(transport: transport), credentials: credentials, disk: disk)
+        if let pet, let petThread {
+            // After the app has set where Image Mode is, so her task opens there as it does for a real answer.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                store.playForFixture(petThread)
+                if pet == "open" || pet == "replies" { ChatPetSession.shared.open = true }
+                if pet == "replies" {
+                    try? await Task.sleep(for: .seconds(1))
+                    store.finishRun(completed: true)
+                }
+                if pet == "chat" { store.present(petThread) }
+            }
+        }
+        return store
+    }
+
+    /// `--chat-pet[=open|replies|chat]`: the censor-holding character (`pet-fixture`, the published character's poses) sits
+    /// on the screen with a running task, its panel open, the answers after Done, or over her conversation.
+    /// Use with `--booru-ui-test` so Image Mode has pictures without a site.
+    static var petStage: String? {
+        ProcessInfo.processInfo.arguments.first { $0 == "--chat-pet" || $0.hasPrefix("--chat-pet=") }
+            .map { $0 == "--chat-pet" ? "library" : String($0.dropFirst(11)) }
+    }
+
+    /// Her conversation: a greeting with a timed task in it.
+    private static func seedPet(_ disk: ChatDisk) -> UUID {
+        let id = UUID()
+        let messages = [
+            ChatMessage(role: .user, text: "시작할게", date: Date().addingTimeInterval(-60)),
+            ChatMessage(role: .assistant, text: "후후, 왔네. 이번엔 **2분**이야. 내가 고른 그림만 보고 있어. 다 보면 말 걸어.", tools: [
+                ChatToolCall(name: "exercise", input: .object([
+                    "title": .string("2분 동안 보기"), "instruction": .string("창 안만 보기."), "tags": .array([.string("solo")]),
+                    "goal": .object(["kind": .string("time"), "value": .number(120)])])),
+            ], date: Date().addingTimeInterval(-50)),
+        ]
+        disk.save(messages, thread: id)
+        let preview = ChatThread.preview(messages)
+        disk.save([ChatThread(id: id, bot: "pet-fixture", created: messages[0].date, updated: messages[1].date,
+                              count: messages.count, preview: preview.text, previewMine: preview.mine)])
+        return id
     }
 
     /// Several conversations: the coach's in the old file, the others in the new store, at different times.
@@ -161,7 +207,7 @@ struct ChatFixtureTransport: ChatTransport {
            "safe": true, "color": "0A84FF", "product": "chatbot.pose-mentor", "capabilities": ["choices"]},
           {"id": "voice-tutor", "revision": 1, "order": 30, "name": "Voice Tutor", "summary": {"ko": "다음 버전에서 쓸 수 있어요", "en": "Needs a newer app"},
            "safe": true, "color": "E8743B", "product": null, "capabilities": ["voice"]},
-        \(characters),\(novel)\(device.unlocked ? tester : "")
+        \(characters),\(novel)\(device.unlocked ? tester : "")\(ChatUITestSupport.petStage != nil ? pet : "")
          ]}
         """ }
     /// Two character bots shaped like imported ones (§7): starts, pictures, a long introduction, `{{user}}`. Invented text.
@@ -205,6 +251,22 @@ struct ChatFixtureTransport: ChatTransport {
            "starts": [{"id": "fog", "title": "안개 낀 밤", "situation": "고갯길에 안개가 내려앉았다. {{user}}는 젖은 망토를 털며 \"달빛 여관\"이라 적힌 낡은 간판 아래에 선다.",
                        "message": "삐걱, 문이 열린다. 카운터 너머의 여주인이 고개를 든다.\n\n“이 시간에 손님이라니. 방은 하나 남았어요.”", "guide": "행동이나 말을 짧게 적어 보세요.", "suggestions": ["방을 달라고 한다", "주변을 둘러본다"]}]}
         """# }
+    /// The censor-holding character for `--chat-pet`: invented text, the published character's pose pictures.
+    static let pet = #"""
+        ,
+          {"id": "pet-fixture", "revision": 1, "order": 3, "safe": false, "color": "E11D48", "product": null,
+           "capabilities": ["exercise", "choices", "censor_preset", "censor_lock"],
+           "name": {"ko": "도트", "en": "Dot", "ja": "ドット"}, "summary": {"ko": "화면에 앉아 있는 캐릭터", "en": "A character who sits on the screen"},
+           "view": "chat",
+           "images": [{"name": "idle", "url": "https://addons.nextline.work/v1/chat/dot/62f30268d446-idle.jpg"},
+                      {"name": "talk", "url": "https://addons.nextline.work/v1/chat/dot/835b3a771664-talk.jpg"},
+                      {"name": "wait", "url": "https://addons.nextline.work/v1/chat/dot/0e9ffdf43d53-wait.jpg"},
+                      {"name": "mercy", "url": "https://addons.nextline.work/v1/chat/dot/a34eeab58f79-mercy.jpg"},
+                      {"name": "caught", "url": "https://addons.nextline.work/v1/chat/dot/d3f3f06a9add-caught.jpg"},
+                      {"name": "done", "url": "https://addons.nextline.work/v1/chat/dot/751d6660f520-done.jpg"}],
+           "poses": [{"when": "unlocked", "image": "caught"}, {"when": "speaking", "image": "talk"}, {"when": "finished", "image": "done"},
+                     {"when": "paused", "image": "wait"}, {"when": "staying", "image": "mercy"}, {"when": "playing", "image": "idle"}]}
+        """#
     static let tester = """
         ,
           {"id": "sketch-buddy", "revision": 1, "order": 40, "safe": false, "name": {"ko": "스케치 친구", "en": "Sketch Buddy", "ja": "スケッチ仲間"},

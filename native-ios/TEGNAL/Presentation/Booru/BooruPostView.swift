@@ -415,9 +415,10 @@ struct BooruPostView: View {
             .overlay(alignment: .topTrailing) {
                 if let challenge, translationRequest == nil {
                     if let challengeControls { challengeControls } else { ChallengeViewerControls(controller: challenge) }
-                } else if translationRequest == nil, env.chat.playThread != nil {
-                    ChatPet(place: .viewer).padding(.top, 28).padding(.trailing, 8)
                 }
+            }
+            .overlay {
+                if challenge == nil, translationRequest == nil, env.chat.playThread != nil { ChatPet(place: .viewer) }
             }
             .onChange(of: challenge?.session.phase) { _, phase in
                 if phase == .idle || phase == .ended { closeViewer() }

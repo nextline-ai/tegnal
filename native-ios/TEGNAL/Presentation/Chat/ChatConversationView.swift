@@ -171,6 +171,8 @@ struct ChatConversationView: View {
                 scrollDown(proxy)
             }
             .onChange(of: chat.panelRaise) { _, _ in panelDetent = .full }
+            // Done or Skip: the answers to pick come up at the bottom.
+            .onChange(of: chat.finishReplies(thread)?.toolID) { _, new in if new != nil { scrollDown(proxy) } }
             // Pulling the panel up puts the keyboard away; the panel needs the room.
             .onChange(of: panelDetent) { _, detent in
                 if detent > .peek { focused = false }
@@ -377,10 +379,19 @@ struct ChatConversationView: View {
                         .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
                         .frame(maxWidth: .infinity)
                 }
-            } else if novel {
-                ChatNovelUserLine(text: message.text, tint: tint)
             } else {
-                ChatBubble(role: .user, text: message.text, name: L10n.text("chat.you"), tint: tint)
+                // An answer picked after Done or Skip carries the exercise's result: how it went shows above it.
+                if let note = Self.resultNote(message) {
+                    Label(note.text, systemImage: note.symbol).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                        .frame(maxWidth: .infinity)
+                }
+                if novel {
+                    ChatNovelUserLine(text: message.text, tint: tint)
+                } else {
+                    ChatBubble(role: .user, text: message.text, name: L10n.text("chat.you"), tint: tint)
+                }
             }
         case .assistant:
             let latest = message.id == messages.last?.id
@@ -478,6 +489,24 @@ struct ChatConversationView: View {
     }
 
     @ViewBuilder private var footer: some View {
+        if let finish = chat.finishReplies(thread) {
+            // Done or Skip was pressed: the result goes with one of these answers (or with what the person types).
+            VStack(alignment: .leading, spacing: 10) {
+                Label(L10n.text(finish.completed ? "chat.finish.prompt.done" : "chat.finish.prompt.skip"),
+                      systemImage: finish.completed ? "checkmark.circle.fill" : "forward.end")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                ChatFlowLayout(spacing: 8) {
+                    ForEach(Array(finish.replies.enumerated()), id: \.offset) { index, reply in
+                        ChatChip(text: reply, tint: tint) { chat.answerFinish(reply, thread: thread) }
+                            .disabled(chat.closed || !chat.state.noticeAccepted)
+                            .accessibilityIdentifier("chat.finish.reply.\(index)")
+                    }
+                }
+            }
+            .padding(.leading, novel ? 0 : ChatLayout.indent)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("chat.finish.replies")
+        }
         if let failure = chat.failure(thread) {
             VStack(alignment: .leading, spacing: 10) {
                 Label(failureText(failure), systemImage: "exclamationmark.triangle.fill").font(.subheadline)

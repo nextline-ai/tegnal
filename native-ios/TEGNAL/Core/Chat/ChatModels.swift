@@ -171,6 +171,13 @@ struct ChatBot: Codable, Equatable, Identifiable, Sendable {
         guard let name = poses.first(where: { moments.contains($0.when) })?.image else { return nil }
         return image(named: name)?.link
     }
+    /// Her round picture for whatever is happening: the pose's own face close-up when it names one that exists, else the
+    /// full pose, which the app crops to her face (`ChatPetFace.crop`). Nil when she listed no pose for these moments.
+    func poseFace(matching moments: Set<String>) -> (url: URL, closeUp: Bool)? {
+        guard let pose = poses.first(where: { moments.contains($0.when) }) else { return nil }
+        if let face = pose.face, let link = image(named: face)?.link { return (link, true) }
+        return image(named: pose.image)?.link.map { ($0, false) }
+    }
 
     static func validID(_ id: String) -> Bool {
         (3...48).contains(id.count) && id.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
@@ -207,16 +214,21 @@ struct ChatStart: Codable, Equatable, Identifiable, Sendable {
 struct ChatPetPose: Codable, Equatable, Sendable {
     var when: String
     var image: String
+    /// One of her `images` drawn as a close-up of her face, for the round picture. Optional: without it the full pose is
+    /// cropped to the face.
+    var face: String?
 
-    init(when: String, image: String) {
+    init(when: String, image: String, face: String? = nil) {
         self.when = when
         self.image = image
+        self.face = face
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         when = (try? c.decode(String.self, forKey: .when)) ?? ""
         image = (try? c.decode(String.self, forKey: .image)) ?? ""
+        face = (try? c.decodeIfPresent(String.self, forKey: .face)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         guard !when.isEmpty, !image.isEmpty else {
             throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "pose"))
         }
@@ -433,7 +445,11 @@ enum ChatSupports {
     static let videos = "videos"
     /// §13: this app can change the censor (every iOS build since the tool).
     static let censor = "censor"
-    static func current(safeMode: Bool, videoSites: Int) -> [String] { (videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : []) + [censor] }
+    /// An exercise's own answers after Done or Skip are shown (`ChatExercise.replies`).
+    static let replies = "replies"
+    static func current(safeMode: Bool, videoSites: Int) -> [String] {
+        (videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : []) + [censor, replies]
+    }
     static func videoUsable(safeMode: Bool, videoSites: Int) -> Bool { !safeMode && videoSites > 0 }
 }
 

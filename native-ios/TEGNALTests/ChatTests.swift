@@ -128,6 +128,27 @@ final class ChatTests: XCTestCase {
         XCTAssertNil(bot.poseImage(matching: ["staying"]))
     }
 
+    func testAPoseMayCarryAFaceCloseUpForTheRoundPicture() throws {
+        let json = """
+        {"id":"dot","name":"도트","images":[{"name":"idle","url":"https://fixture.invalid/idle.jpg"},{"name":"idle-face","url":"https://fixture.invalid/idle-face.jpg"},
+         {"name":"talk","url":"https://fixture.invalid/talk.jpg"}],
+         "poses":[{"when":"speaking","image":"talk","face":"missing"},{"when":"playing","image":"idle","face":"idle-face"},{"when":"staying","image":"idle","face":""}]}
+        """
+        let bot = try JSONDecoder().decode(ChatBot.self, from: Data(json.utf8))
+        let playing = try XCTUnwrap(bot.poseFace(matching: ["playing"]))
+        XCTAssertEqual(playing.url.absoluteString, "https://fixture.invalid/idle-face.jpg")
+        XCTAssertTrue(playing.closeUp)
+        let speaking = try XCTUnwrap(bot.poseFace(matching: ["speaking", "playing"]))
+        XCTAssertEqual(speaking.url.absoluteString, "https://fixture.invalid/talk.jpg", "A face that is not among her images falls back to the pose")
+        XCTAssertFalse(speaking.closeUp, "The pose is cropped to her face")
+        XCTAssertNil(bot.poses[2].face, "An empty face is none")
+        XCTAssertNil(bot.poseFace(matching: ["paused"]))
+        let crop = ChatPetFace.crop(CGSize(width: 832, height: 1216))
+        XCTAssertEqual(crop.width, crop.height, "A square for the circle")
+        XCTAssertEqual(crop.midX, 416, accuracy: 1)
+        XCTAssertLessThan(crop.maxY, 1216 * 0.5, "The upper part, where a standing figure's face is")
+    }
+
     // MARK: Request
 
     func testRequestPairsToolsWithTheNextUserMessagesResults() throws {
@@ -334,13 +355,21 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual((bodies[0]["messages"] as? [[String: Any]])?.count, 1)
         XCTAssertNil(bodies[0]["model"], "No pick made: the server's default")
 
-        // Finishing the exercise asks the coach to react at once, with every tool's result in order.
+        // Finishing the exercise sends nothing yet: the person picks an answer, and it goes with every tool's result in order.
         let answer = messages[1]
         store.finishExercise(.init(completed: true, seconds: 252, goal: 300), kind: .time, tool: answer.tools[0].id, in: answer.id, thread: thread)
         await waitUntilIdle(store)
+        XCTAssertEqual(store.messages(thread).count, 2, "Done waits for an answer")
+        let finish = try XCTUnwrap(store.finishReplies(thread))
+        XCTAssertTrue(finish.completed)
+        XCTAssertEqual(finish.replies, ChatExerciseText.replies(completed: true), "A card without its own answers gets the app's")
+        XCTAssertEqual(finish.replies.count, 3)
+        store.answerFinish(finish.replies[1], thread: thread)
+        await waitUntilIdle(store)
+        XCTAssertNil(store.finishReplies(thread))
         messages = store.messages(thread)
         XCTAssertEqual(messages.map(\.role), [.user, .assistant, .user, .assistant])
-        XCTAssertEqual(messages[2].text, ""); XCTAssertEqual(messages[2].results, ["completed", "shown", "shown"])
+        XCTAssertEqual(messages[2].text, finish.replies[1]); XCTAssertEqual(messages[2].results, ["completed", "shown", "shown"])
         XCTAssertEqual(messages[1].tools[0].result, "completed")
         XCTAssertEqual(messages[1].tools[0].outcome?.seconds, 252, "How it went stays on the card")
         let sent = try XCTUnwrap(bodies.last?["messages"] as? [[String: Any]])
@@ -467,9 +496,9 @@ final class ChatTests: XCTestCase {
     }
 
     func testVideosAreOfferedOnlyWhileVideoModeIsUsable() async throws {
-        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 1), ["videos", "censor"])
-        XCTAssertEqual(ChatSupports.current(safeMode: true, videoSites: 2), ["censor"], "Safe Mode (or censor) hides video mode")
-        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 0), ["censor"], "No video website connected")
+        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 1), ["videos", "censor", "replies"])
+        XCTAssertEqual(ChatSupports.current(safeMode: true, videoSites: 2), ["censor", "replies"], "Safe Mode (or censor) hides video mode")
+        XCTAssertEqual(ChatSupports.current(safeMode: false, videoSites: 0), ["censor", "replies"], "No video website connected")
         let history: [ChatMessage] = [.init(role: .user, text: "hi")]
         func body(_ request: ChatWireRequest?) throws -> [String: Any] {
             try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(request))) as? [String: Any])
@@ -490,9 +519,9 @@ final class ChatTests: XCTestCase {
         store.send("a", in: thread); await waitUntilIdle(store)
         usable = false
         store.send("b", in: thread); await waitUntilIdle(store)
-        XCTAssertEqual(sent.first as? [String], ["videos", "censor"])
+        XCTAssertEqual(sent.first as? [String], ["videos", "censor", "replies"])
         XCTAssertEqual(sent.count, 2)
-        XCTAssertEqual(sent.last as? [String], ["censor"], "Read at each send: Safe Mode turned on in between")
+        XCTAssertEqual(sent.last as? [String], ["censor", "replies"], "Read at each send: Safe Mode turned on in between")
     }
 
     func testAVideoExerciseFindsVideoModesVideosOrSaysItCannot() async throws {
@@ -587,13 +616,18 @@ final class ChatTests: XCTestCase {
         await waitUntilIdle(store)
         XCTAssertEqual(store.messages(thread)[2].results, ["shown"])
         XCTAssertTrue(store.run === run, "The exercise keeps running while the user talks")
-        // Done later: the coach hears it as a note, since the tool was already answered.
+        // Done later: the coach hears it as a note in front of the answer picked, since the tool was already answered.
         store.finishRun(completed: true)
         await waitUntilIdle(store)
         XCTAssertNil(store.run)
+        XCTAssertEqual(store.messages(thread).count, 4, "Done waits for an answer")
+        let finish = try XCTUnwrap(store.finishReplies(thread))
+        store.answerFinish(finish.replies[0], thread: thread)
+        await waitUntilIdle(store)
         let messages = store.messages(thread)
-        XCTAssertEqual(messages[4].note, true)
-        XCTAssertFalse(messages[4].text.isEmpty)
+        XCTAssertNil(messages[4].note)
+        XCTAssertTrue(messages[4].text.hasSuffix("\n" + finish.replies[0]), messages[4].text)
+        XCTAssertNil(store.finishReplies(thread))
         XCTAssertEqual(messages[1].tools[0].result, "completed")
         XCTAssertEqual(messages[1].tools[0].outcome?.completed, true)
         XCTAssertEqual(run.controller.session.phase, .idle, "Ended through the engine, which closes a viewer opened from it")
@@ -1014,6 +1048,7 @@ final class ChatTests: XCTestCase {
         // A finished exercise on the answer: regenerating would lose it.
         let answer = store.messages(thread)[1]
         store.finishExercise(.init(completed: true, seconds: 10, goal: 300), kind: .time, tool: answer.tools[0].id, in: answer.id, thread: thread)
+        store.answerFinish(try XCTUnwrap(store.finishReplies(thread)?.replies.first), thread: thread)
         await waitUntilIdle(store)
         XCTAssertFalse(store.canRegenerate(thread), "The last turn carried a finished exercise")
         store.regenerate(thread)
@@ -1204,6 +1239,18 @@ final class ChatTests: XCTestCase {
 
     static let exerciseJSON = #"{"title":"명암 3단계 크로키","instruction":"밝은 면, 중간, 그림자만 칠해 보세요.","tags":["solo","monochrome","chiaroscuro"],"goal":{"kind":"time","value":300}}"#
     static var exerciseInput: ChatJSON { try! JSONDecoder().decode(ChatJSON.self, from: Data(exerciseJSON.utf8)) }
+
+    func testAnExerciseCarriesItsOwnAnswersForDoneAndSkip() throws {
+        let json = #"{"title":"손 떼기","instruction":"","tags":["feet"],"goal":{"kind":"time","value":30},"done_replies":[" 다 참았어. ","다 참았어.","거의 쌀 뻔했어.","더 줘."],"skip_replies":["못 참겠어.","싫어."]}"#
+        let card = try XCTUnwrap(ChatExercise(try JSONDecoder().decode(ChatJSON.self, from: Data(json.utf8))))
+        XCTAssertEqual(card.replies(completed: true), ["다 참았어.", "거의 쌀 뻔했어.", "더 줘."], "Trimmed, repeats dropped")
+        XCTAssertEqual(card.replies(completed: false), ChatExerciseText.replies(completed: false), "Too few: the app's own")
+        XCTAssertEqual(ChatExerciseText.replies(completed: false).count, 3)
+        XCTAssertNotEqual(ChatExerciseText.replies(completed: true), ChatExerciseText.replies(completed: false))
+        let plain = try XCTUnwrap(ChatExercise(Self.exerciseInput))
+        XCTAssertNil(plain.doneReplies)
+        XCTAssertEqual(plain.replies(completed: true), ChatExerciseText.replies(completed: true))
+    }
 
     /// §13: a censor tool is made once as the answer is kept; its result is the settings after it, and Undo tells the model.
     func testACensorToolIsMadeOnceAndCanBeUndone() async throws {

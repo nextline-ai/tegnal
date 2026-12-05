@@ -201,6 +201,12 @@ extension LibrarySiteMenu where Extra == EmptyView {
     }
 }
 
+/// The search a character's task waits for (`BooruFeedView.requestKey`), and the shorter ones left to try.
+struct BooruHandoffOpening: Equatable {
+    var key: String
+    var rest: [String]
+}
+
 struct BooruServerMenu: View {
     var compact = false
     @Environment(BooruStore.self) private var store
@@ -392,6 +398,8 @@ struct BooruFeedView: View {
     @State private var selectedPost: BooruPost?
     /// The handoff token already searched, so appearing again does not search the same tags twice.
     @State private var appliedHandoff = 0
+    /// A character's task waits for its search to show a picture, then opens the first one in the viewer.
+    @State private var handoffOpening: BooruHandoffOpening?
     @State private var viewerPosition: BooruPost?
     @State private var viewerReturn: ((String?, BooruPost) -> Void)?
     @State private var saveFeedback: WorkSaveFeedback?
@@ -475,6 +483,7 @@ struct BooruFeedView: View {
             applyHandoff()
         }
         .onChange(of: env.chat.handoff?.token) { _, _ in applyHandoff() }
+        .onChange(of: handoffSignal) { _, _ in openHandoffResult() }
         }
         .appFullScreenCover(item: $selectedPost) { post in
             if let server = store.servers.first(where: { $0.id == post.serverID }) { BooruPostView(post: viewerPosition ?? post, posts: viewerPosts, server: server, source: source, loadMore: {
@@ -734,13 +743,41 @@ struct BooruFeedView: View {
         var seen = Set<String>()
         return servers.flatMap { store.history(serverID: $0.id) }.filter { seen.insert($0).inserted }
     }
-    /// A character's task: leave the open picture and search the tags she chose.
+    /// A character's task: leave the open picture, search the tags she chose, and open the first picture found. A search that
+    /// finds nothing tries one tag fewer from the end, as the chat's own references do (§4).
     private func applyHandoff() {
         guard let handoff = env.chat.handoff, handoff.token != appliedHandoff else { return }
         appliedHandoff = handoff.token
         selectedPost = nil
-        searchText = handoff.query
-        submit(handoff.query)
+        let tags = handoff.query.split(separator: " ").map(String.init)
+        let queries = ChatTags.attempts(tags).map { $0.joined(separator: " ") }.filter { !$0.isEmpty }
+        searchHandoff(queries.isEmpty ? [handoff.query] : queries)
+    }
+
+    private func searchHandoff(_ queries: [String]) {
+        guard let first = queries.first else { handoffOpening = nil; return }
+        searchText = first
+        submit(first)
+        handoffOpening = BooruHandoffOpening(key: requestKey, rest: Array(queries.dropFirst()))
+    }
+
+    /// Changes as the waited-for search shows its pictures or ends.
+    private var handoffSignal: String { "\(loader.contentID ?? ""):\(loader.loading):\(visiblePosts.first?.id ?? ""):\(loader.errors.count)" }
+
+    private func openHandoffResult() {
+        guard let opening = handoffOpening, loader.contentID == opening.key else { return }
+        if let first = visiblePosts.first {
+            handoffOpening = nil
+            // A viewer closed for this search is still leaving; the new one is presented once it has gone.
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard selectedPost == nil, env.chat.run?.resident == true || env.chat.playThread != nil else { return }
+                viewerPosition = first
+                selectedPost = first
+            }
+        } else if !loader.loading {
+            if loader.errors.isEmpty { searchHandoff(opening.rest) } else { handoffOpening = nil }
+        }
     }
 
     private func submit(_ text: String) {

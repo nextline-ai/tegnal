@@ -19,9 +19,32 @@ struct ChatExercise: Codable, Equatable, Sendable {
     var media: String?
     /// The video search for reference videos; nil or empty: none.
     var query: String?
+    /// What the person can answer after Done, and after Skip: the card's own (`supports` `replies`). Nil or too few: the app's.
+    var doneReplies: [String]?
+    var skipReplies: [String]?
 
-    init(title: String, instruction: String, tags: [String], goal: Goal, media: String? = nil, query: String? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case title, instruction, tags, goal, media, query
+        case doneReplies = "done_replies", skipReplies = "skip_replies"
+    }
+
+    init(title: String, instruction: String, tags: [String], goal: Goal, media: String? = nil, query: String? = nil,
+         doneReplies: [String]? = nil, skipReplies: [String]? = nil) {
         self.title = title; self.instruction = instruction; self.tags = tags; self.goal = goal; self.media = media; self.query = query
+        self.doneReplies = doneReplies; self.skipReplies = skipReplies
+    }
+
+    /// The longest reply the server lets a card carry.
+    static let maximumReply = 40
+
+    /// The answers offered after Done (`completed`) or Skip: the card's own three or four, else the app's three.
+    func replies(completed: Bool) -> [String] {
+        let own = ((completed ? doneReplies : skipReplies) ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0.count <= Self.maximumReply }
+        var seen = Set<String>()
+        let unique = own.filter { seen.insert($0).inserted }
+        return unique.count >= 3 ? Array(unique.prefix(4)) : ChatExerciseText.replies(completed: completed)
     }
 
     /// Nil unless the input has the shape and limits §4 and §11 give (the server checks the same before sending it). Any atomic
@@ -166,6 +189,11 @@ enum ChatExerciseText {
         }
         return L10n.text("chat.exercise.doneShort")
     }
+    /// The app's own answers after Done or Skip, for a card that brought none.
+    static func replies(completed: Bool) -> [String] {
+        (1...3).map { L10n.text("chat.finish.\(completed ? "done" : "skip").\($0)") }
+    }
+
     /// What the app tells the coach when the user talked on before the exercise ended.
     static func note(_ outcome: ChatExerciseOutcome, kind: ChallengeGoalRule.Mode) -> String {
         guard outcome.completed else { return L10n.text("chat.result.skipped") }
@@ -447,6 +475,17 @@ enum ChatCensorTool {
         let needsModels = asksOn && !canEnable
         let result = preset ? stateLine(state, missingModels: needsModels) : ChatCensor.describe(after, missingModels: needsModels)
         return (result, ChatCensorRecord(before: before, needsModels: needsModels))
+    }
+
+    /// A character's task starts: she takes the censor, and turns it on when a model is here. A window she chose while the
+    /// censor was off (or one only kept as the selection) covers nothing until then.
+    static func hold(state: CensorState = .shared, canEnable: Bool) {
+        if canEnable, !state.settings.enabled {
+            var settings = state.settings
+            settings.enabled = true
+            state.replace(settings)
+        }
+        state.hold()
     }
 
     /// The line sent with requests (§13.3).

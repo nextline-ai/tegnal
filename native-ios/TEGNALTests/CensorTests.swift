@@ -617,6 +617,14 @@ final class CensorTests: XCTestCase {
         XCTAssertFalse(again.locked)
         state.release()
         XCTAssertFalse(CensorState(defaults: defaults).broken)
+        // A character's task takes the censor and turns it on: a window chosen while it was off would cover nothing.
+        state.replace({ var off = state.settings; off.enabled = false; return off }())
+        ChatCensorTool.hold(state: state, canEnable: false)
+        XCTAssertTrue(state.locked); XCTAssertFalse(state.settings.enabled, "Without a model it cannot be on yet")
+        ChatCensorTool.hold(state: state, canEnable: true)
+        XCTAssertTrue(state.locked); XCTAssertTrue(state.settings.enabled)
+        XCTAssertTrue(CensorSettings.load(defaults).enabled, "Saved at once")
+        state.release()
         // A record an older build kept still reads, without Undo.
         let old = try JSONDecoder().decode(ChatCensorRecord.self, from: Data(#"{"enabled":false,"layers":[{"modelID":"m"}],"needsModels":true}"#.utf8))
         XCTAssertNil(old.before); XCTAssertTrue(old.needsModels)

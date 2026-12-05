@@ -67,8 +67,8 @@ struct ChatArea: View {
         .tint(.indigo)
         .environment(\.locale, Locale(identifier: L10n.language))
         .accessibilityIdentifier("chat.area")
-        .overlay(alignment: .topTrailing) {
-            if env.chat.playThread != nil { ChatPet(place: .chat).padding(.top, 52).padding(.trailing, 8) }
+        .overlay {
+            if env.chat.playThread != nil { ChatPet(place: .chat) }
         }
         .onAppear {
             if let opening { tab = .chats; if chats.isEmpty { chats = [.thread(opening)] } }
