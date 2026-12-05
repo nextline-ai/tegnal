@@ -1,3 +1,4 @@
+import '../../core/censor/censor_settings.dart';
 import '../../core/chat/chat_capabilities.dart';
 
 import 'dart:async';
@@ -21,6 +22,7 @@ import '../navigation/app_header.dart' show rootBarHeight;
 import 'chat_bot_info_view.dart';
 import 'chat_conversation_view.dart';
 import 'chat_kit.dart';
+import 'chat_pet_view.dart';
 import 'chat_video_views.dart';
 import 'chat_views.dart';
 
@@ -29,18 +31,23 @@ import 'chat_views.dart';
 // shows inside; the area's dock steps aside inside a character's page and a conversation.
 
 /// Opens the chatbot area over everything, as iOS's full-screen cover.
-Future<void> openChatArea(BuildContext context, {required BooruContext booru, ChatStore? chat}) => Navigator.of(context, rootNavigator: true).push(
-  CupertinoPageRoute<void>(
-    fullscreenDialog: true,
-    builder: (context) => ChatArea(booru: booru, chat: chat),
-  ),
-);
+/// `opening`: the conversation to show at once, as a character's bubble asks to talk.
+Future<void> openChatArea(BuildContext context, {required BooruContext booru, ChatStore? chat, String? opening}) =>
+    Navigator.of(context, rootNavigator: true).push(
+      CupertinoPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (context) => ChatArea(booru: booru, chat: chat, opening: opening),
+      ),
+    );
 
 enum ChatAreaTab { characters, chats, me }
 
 class ChatArea extends StatefulWidget {
-  const ChatArea({super.key, required this.booru, this.chat});
+  const ChatArea({super.key, required this.booru, this.chat, this.opening});
   final BooruContext booru;
+
+  /// Opens this conversation in the chats tab instead of the character list. A character's bubble uses it to talk.
+  final String? opening;
 
   /// The store to show; the app's own when null.
   final ChatStore? chat;
@@ -54,11 +61,18 @@ class _ChatAreaState extends State<ChatArea> {
   late final ChatStore chat = (widget.chat ?? ChatStore.shared)
     ..supports = (() => ChatVideoSupport.supports(widget.booru))
     ..censor = ((tool, input) => ChatCensorTool.apply(tool, input))
-    ..censorState = (() => ChatCensorTool.state());
-  ChatAreaTab _tab = ChatAreaTab.characters;
-  final _opened = <ChatAreaTab>{ChatAreaTab.characters};
+    ..censorState = (() => ChatCensorTool.state())
+    ..censorPartTags = (() => CensorPreset.named(CensorState.shared?.settings.selection ?? '')?.tags ?? const []);
+  late ChatAreaTab _tab = widget.opening == null ? ChatAreaTab.characters : ChatAreaTab.chats;
+  late final _opened = <ChatAreaTab>{_tab};
   final _navigators = {for (final tab in ChatAreaTab.values) tab: GlobalKey<NavigatorState>()};
   late final _depth = {for (final tab in ChatAreaTab.values) tab: _Depth()};
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.opening case final thread?) WidgetsBinding.instance.addPostFrameCallback((_) => _openThread(thread));
+  }
 
   @override
   void dispose() {
@@ -100,52 +114,61 @@ class _ChatAreaState extends State<ChatArea> {
       data: CupertinoTheme.of(context).copyWith(primaryColor: indigo),
       child: KeyedSubtree(
         key: const Key('chat.area'),
-        child: ColoredBox(
-          color: ChatColors.background.resolveFrom(context),
-          child: Stack(
-            children: [
-              for (final tab in ChatAreaTab.values)
-                if (_opened.contains(tab))
-                  Positioned.fill(
-                    key: ValueKey(tab),
-                    child: Offstage(
-                      offstage: tab != _tab,
-                      child: TickerMode(
-                        enabled: tab == _tab,
-                        child: NavigatorPopHandler<Object?>(
-                          enabled: tab == _tab && _depth[tab]!.value > 1,
-                          onPopWithResult: (_) => _navigators[tab]!.currentState?.maybePop(),
-                          child: Navigator(
-                            key: _navigators[tab],
-                            observers: [_depth[tab]!.observer],
-                            onGenerateRoute: (settings) => CupertinoPageRoute<void>(settings: settings, builder: (context) => _root(tab)),
+        // A character's task sends the person to Image Mode: the area closes.
+        child: ChatHandoffCloser(
+          child: ColoredBox(
+            color: ChatColors.background.resolveFrom(context),
+            child: Stack(
+              children: [
+                for (final tab in ChatAreaTab.values)
+                  if (_opened.contains(tab))
+                    Positioned.fill(
+                      key: ValueKey(tab),
+                      child: Offstage(
+                        offstage: tab != _tab,
+                        child: TickerMode(
+                          enabled: tab == _tab,
+                          child: NavigatorPopHandler<Object?>(
+                            enabled: tab == _tab && _depth[tab]!.value > 1,
+                            onPopWithResult: (_) => _navigators[tab]!.currentState?.maybePop(),
+                            child: Navigator(
+                              key: _navigators[tab],
+                              observers: [_depth[tab]!.observer],
+                              onGenerateRoute: (settings) => CupertinoPageRoute<void>(settings: settings, builder: (context) => _root(tab)),
+                            ),
                           ),
                         ),
                       ),
                     ),
+                // The dock steps aside once a tab has pushed something (a page or a conversation).
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: math.max(21, MediaQuery.paddingOf(context).bottom - 13),
+                  child: ListenableBuilder(
+                    listenable: _depth[_tab]!,
+                    builder: (context, _) {
+                      final shown = _depth[_tab]!.value <= 1;
+                      return IgnorePointer(
+                        ignoring: !shown,
+                        child: AnimatedSlide(
+                          offset: shown ? Offset.zero : const Offset(0, 1.6),
+                          duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 280),
+                          curve: Curves.easeOutCubic,
+                          child: ChatDock(current: _tab, select: _select, tint: indigo),
+                        ),
+                      );
+                    },
                   ),
-              // The dock steps aside once a tab has pushed something (a page or a conversation).
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: math.max(21, MediaQuery.paddingOf(context).bottom - 13),
-                child: ListenableBuilder(
-                  listenable: _depth[_tab]!,
-                  builder: (context, _) {
-                    final shown = _depth[_tab]!.value <= 1;
-                    return IgnorePointer(
-                      ignoring: !shown,
-                      child: AnimatedSlide(
-                        offset: shown ? Offset.zero : const Offset(0, 1.6),
-                        duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 280),
-                        curve: Curves.easeOutCubic,
-                        child: ChatDock(current: _tab, select: _select, tint: indigo),
-                      ),
-                    );
-                  },
                 ),
-              ),
-            ],
+                // The character playing in Image Mode sits here too; her bubble goes back to the pictures.
+                Positioned(
+                  top: MediaQuery.paddingOf(context).top + 52,
+                  right: 8,
+                  child: const ChatPet(place: ChatPetPlace.chat),
+                ),
+              ],
+            ),
           ),
         ),
       ),

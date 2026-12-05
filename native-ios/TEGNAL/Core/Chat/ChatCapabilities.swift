@@ -19,16 +19,39 @@ struct ChatExercise: Codable, Equatable, Sendable {
     var media: String?
     /// The video search for reference videos; nil or empty: none.
     var query: String?
+    /// What the person can answer after Done, and after Skip: the card's own (`supports` `replies`). Nil or too few: the app's.
+    var doneReplies: [String]?
+    var skipReplies: [String]?
 
-    init(title: String, instruction: String, tags: [String], goal: Goal, media: String? = nil, query: String? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case title, instruction, tags, goal, media, query
+        case doneReplies = "done_replies", skipReplies = "skip_replies"
+    }
+
+    init(title: String, instruction: String, tags: [String], goal: Goal, media: String? = nil, query: String? = nil,
+         doneReplies: [String]? = nil, skipReplies: [String]? = nil) {
         self.title = title; self.instruction = instruction; self.tags = tags; self.goal = goal; self.media = media; self.query = query
+        self.doneReplies = doneReplies; self.skipReplies = skipReplies
+    }
+
+    /// The longest reply the server lets a card carry.
+    static let maximumReply = 40
+
+    /// The answers offered after Done (`completed`) or Skip: the card's own three or four, else the app's three.
+    func replies(completed: Bool) -> [String] {
+        let own = ((completed ? doneReplies : skipReplies) ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0.count <= Self.maximumReply }
+        var seen = Set<String>()
+        let unique = own.filter { seen.insert($0).inserted }
+        return unique.count >= 3 ? Array(unique.prefix(4)) : ChatExerciseText.replies(completed: completed)
     }
 
     /// Nil unless the input has the shape and limits §4 and §11 give (the server checks the same before sending it). Any atomic
     /// tag reads (§11.3); a video exercise needs a query.
     init?(_ input: ChatJSON) {
         guard let value = input.decoded(ChatExercise.self), !value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              value.tags.count <= 3, value.tags.allSatisfy(ChatTags.atomic) else { return nil }
+              value.tags.count <= ChatTags.maximum, value.tags.allSatisfy(ChatTags.atomic) else { return nil }
         switch value.goal.kind {
         case "time": guard (10...3600).contains(value.goal.value) else { return nil }
         case "count": guard (1...100).contains(value.goal.value) else { return nil }
@@ -65,7 +88,7 @@ struct ChatImages: Codable, Equatable, Sendable {
     var caption: String
 
     init?(_ input: ChatJSON) {
-        guard let value = input.decoded(ChatImages.self), (1...3).contains(value.tags.count), value.tags.allSatisfy(ChatTags.atomic) else { return nil }
+        guard let value = input.decoded(ChatImages.self), (1...ChatTags.maximum).contains(value.tags.count), value.tags.allSatisfy(ChatTags.atomic) else { return nil }
         self = value
     }
 }
@@ -107,6 +130,19 @@ enum ChatTags {
     static func atomic(_ tag: String) -> Bool {
         !tag.isEmpty && tag.count <= 64 && !tag.contains(where: { $0.isWhitespace || $0 == ":" || $0 == "{" || $0 == "}" })
             && !tag.hasPrefix("-") && !tag.hasPrefix("~")
+    }
+
+    /// How many tags a search keeps. The first are the ones a short search falls back to.
+    static let maximum = 5
+
+    /// A window's part tags, then the tags an answer added. When the answer names none of the part tags, the first part
+    /// tag is put in front so the kept part is in the picture. Extras stay, and the list stops at `maximum`.
+    static func withPart(_ part: [String], extras: [String]) -> [String] {
+        let part = part.filter(atomic), extras = extras.filter(atomic)
+        var result: [String] = []
+        if let first = part.first, part.allSatisfy({ !extras.contains($0) }) { result.append(first) }
+        for tag in extras where !result.contains(tag) { result.append(tag) }
+        return Array(result.prefix(maximum))
     }
 
     /// The searches to try in order when one finds nothing (§4): all tags, then one fewer from the end each time, down to none.
@@ -153,6 +189,11 @@ enum ChatExerciseText {
         }
         return L10n.text("chat.exercise.doneShort")
     }
+    /// The app's own answers after Done or Skip, for a card that brought none.
+    static func replies(completed: Bool) -> [String] {
+        (1...3).map { L10n.text("chat.finish.\(completed ? "done" : "skip").\($0)") }
+    }
+
     /// What the app tells the coach when the user talked on before the exercise ended.
     static func note(_ outcome: ChatExerciseOutcome, kind: ChallengeGoalRule.Mode) -> String {
         guard outcome.completed else { return L10n.text("chat.result.skipped") }
@@ -227,9 +268,10 @@ struct ChatCensor: Codable, Equatable, Sendable {
 
     /// The recipe the chosen preset or Advanced started from, for `reset`: a preset's own layers, the standard ones for Advanced.
     static func original(_ settings: CensorSettings) -> CensorRecipe {
-        CensorPreset.named(settings.selection)?.recipe ?? CensorPreset.named(CensorPreset.standardID)!.recipe
+        CensorPreset.named(settings.selection)?.recipe ?? CensorPreset.cover
     }
-    static let standard = CensorPreset.named(CensorPreset.standardID)!.recipe
+    /// The full cover, used when a window has no layer of the kind a change names.
+    static let standard = CensorPreset.cover
 
     /// These settings with the change made to the recipe in use. `canEnable`: a model is downloaded (without one, Censor stays off).
     func applied(to start: CensorSettings, canEnable: Bool) -> CensorSettings {
@@ -308,21 +350,23 @@ struct ChatCensor: Codable, Equatable, Sendable {
     }
 }
 
-/// `censor_preset` (§13.2): picks one of the presets and changes it broadly. Every field is always there; `same` leaves a setting
-/// as it is. Effect, strength and words act on every layer of the preset in use.
+/// `censor_preset` (§13.2): picks one of the windows and changes it broadly. Every field is always there; `same` leaves a setting
+/// as it is. Effect, strength, margin and words act on every layer of the window in use.
 struct ChatCensorPreset: Codable, Equatable, Sendable {
     var preset: String
     var effect: String
     var strength: String
+    var margin: String
     var words: String
 
     static let presets = CensorPreset.all.map(\.id) + [CensorPreset.customID, "off", "same"]
     static let effects = ["mosaic", "blur", "black", "same"]
     static let strengths = ["lower", "higher", "same"]
+    static let margins = ["smaller", "larger", "same"]
 
     init?(_ input: ChatJSON) {
         guard let value = input.decoded(ChatCensorPreset.self), Self.presets.contains(value.preset), Self.effects.contains(value.effect),
-              Self.strengths.contains(value.strength), value.words.count <= 200 else { return nil }
+              Self.strengths.contains(value.strength), Self.margins.contains(value.margin), value.words.count <= 200 else { return nil }
         self = value
     }
 
@@ -338,6 +382,8 @@ struct ChatCensorPreset: Codable, Equatable, Sendable {
             if effect != "same", layers[index].effect != .band, let value = CensorEffect(rawValue: effect) { layers[index].effect = value }
             if strength == "higher" { layers[index].strength = min(CensorSettings.strengthRange.upperBound, layers[index].strength * 1.5) }
             if strength == "lower" { layers[index].strength = max(CensorSettings.strengthRange.lowerBound, layers[index].strength / 1.5) }
+            if margin == "larger" { layers[index].margin = min(CensorSettings.marginRange.upperBound, layers[index].margin + 0.02) }
+            if margin == "smaller" { layers[index].margin = max(CensorSettings.marginRange.lowerBound, layers[index].margin - 0.02) }
             if words != "same" { layers[index].text = String(words.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(CensorSettings.maximumText)) }
         }
         settings.layers = layers
@@ -345,12 +391,21 @@ struct ChatCensorPreset: Codable, Equatable, Sendable {
     }
 
     /// One line saying how the censor is set now, sent with every request to a bot with a censor tool and returned by this tool.
-    static func state(_ settings: CensorSettings, missingModels: Bool) -> String {
+    /// The hold is named just after the preset, so it stays if the line is cut at 300 characters.
+    static func state(_ settings: CensorSettings, missingModels: Bool, locked: Bool = false, broken: Bool = false) -> String {
         var text = "Image censor \(settings.enabled ? "on" : "off"), preset \(settings.selection)\(settings.isEdited(settings.selection) ? " (changed)" : "")"
+        if locked { text += ", locked" }
+        else if broken { text += ", the person unlocked it" }
+        if let tags = CensorPreset.named(settings.selection)?.tags, !tags.isEmpty {
+            text += ", part tags " + tags.joined(separator: ", ")
+        }
         let used = settings.layers.filter { $0.enabled && !$0.blocks.isEmpty }
         var effects: [String] = []
         for layer in used where !effects.contains(layer.effect.rawValue) { effects.append(layer.effect.rawValue) }
         if !effects.isEmpty { text += ", effects " + effects.joined(separator: "/") }
+        if let window = used.first(where: { $0.mode == .keep }) {
+            text += ", strength \(Int((window.strength * 100).rounded()))%, margin \(Int((window.margin * 100).rounded()))%"
+        }
         let words = Set(used.map(\.overlayText).filter { !$0.isEmpty })
         if let first = words.sorted().first { text += ", words \"\(first)\"" }
         text += "."
@@ -380,11 +435,32 @@ struct ChatCensorRecord: Codable, Equatable, Sendable {
     }
 }
 
-/// Applies either censor tool to this device's settings (`CensorState`).
+/// `censor_lock`: the character holds the censor, or gives it back. `same` leaves the hold as it is. The person cannot
+/// change a held censor; the character's other censor tools still can.
+struct ChatCensorLock: Codable, Equatable, Sendable {
+    var lock: String
+    static let values = ["on", "off", "same"]
+
+    init?(_ input: ChatJSON) {
+        guard let value = input.decoded(ChatCensorLock.self), Self.values.contains(value.lock) else { return nil }
+        self = value
+    }
+}
+
+/// Applies a censor tool to this device's settings (`CensorState`).
 @MainActor
 enum ChatCensorTool {
     /// The tool's result for the model and the record for its card; nil when the input does not read (the server checks it).
     static func apply(_ tool: String, _ input: ChatJSON, state: CensorState = .shared, models: CensorModelStore = .shared) -> (result: String, record: ChatCensorRecord)? {
+        if tool == ChatCapability.censorLock.rawValue {
+            guard let change = ChatCensorLock(input) else { return nil }
+            switch change.lock {
+            case "on": state.hold()
+            case "off": state.release()
+            default: break
+            }
+            return (stateLine(state), ChatCensorRecord(before: nil, needsModels: false))
+        }
         let before = state.settings
         let canEnable = !models.installed.isEmpty
         let after: CensorSettings, asksOn: Bool, preset: Bool
@@ -395,20 +471,38 @@ enum ChatCensorTool {
             guard let change = ChatCensor(input) else { return nil }
             after = change.applied(to: before, canEnable: canEnable); asksOn = change.censor == "on"; preset = false
         }
-        state.settings = after
+        state.replace(after)
         let needsModels = asksOn && !canEnable
-        let result = preset ? ChatCensorPreset.state(after, missingModels: needsModels) : ChatCensor.describe(after, missingModels: needsModels)
+        let result = preset ? stateLine(state, missingModels: needsModels) : ChatCensor.describe(after, missingModels: needsModels)
         return (result, ChatCensorRecord(before: before, needsModels: needsModels))
+    }
+
+    /// A character's task starts: she takes the censor, and turns it on when a model is here. A window she chose while the
+    /// censor was off (or one only kept as the selection) covers nothing until then.
+    static func hold(state: CensorState = .shared, canEnable: Bool) {
+        if canEnable, !state.settings.enabled {
+            var settings = state.settings
+            settings.enabled = true
+            state.replace(settings)
+        }
+        state.hold()
     }
 
     /// The line sent with requests (§13.3).
     static func state(_ state: CensorState = .shared, models: CensorModelStore = .shared) -> String {
-        ChatCensorPreset.state(state.settings, missingModels: false)
+        stateLine(state)
     }
 
-    /// The card's Undo: the settings before, and a result that tells the model so.
+    /// The card's Undo: the settings before, and a result that tells the model so. A held censor stays as it is.
     static func undo(_ record: ChatCensorRecord, state: CensorState = .shared) -> String {
-        if let before = record.before { state.settings = before }
-        return "The person undid this change. " + ChatCensorPreset.state(state.settings, missingModels: false)
+        if state.locked {
+            return "The censor is locked, so this was not undone. " + stateLine(state)
+        }
+        if let before = record.before { state.replace(before) }
+        return "The person undid this change. " + stateLine(state)
+    }
+
+    private static func stateLine(_ state: CensorState, missingModels: Bool = false) -> String {
+        ChatCensorPreset.state(state.settings, missingModels: missingModels, locked: state.locked, broken: state.broken)
     }
 }

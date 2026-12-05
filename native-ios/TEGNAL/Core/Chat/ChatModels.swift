@@ -99,8 +99,10 @@ struct ChatBot: Codable, Equatable, Identifiable, Sendable {
     var hashtags: [String] = []
     /// Starting situations. When there are any, the chosen one's message opens the conversation instead of `greeting`.
     var starts: [ChatStart] = []
-    /// Pictures the bot may show with `<img name="…">` in its text.
+    /// Pictures the bot may show with `<img name="…">` in its text. A resident character's poses point at these by name.
     var images: [ChatBotImage] = []
+    /// Which picture to show while she sits on the screen, in the order she prefers. Each `when` is a moment the app can see.
+    var poses: [ChatPetPose] = []
     /// What `{{user}}` becomes when the user has not set a name. Nil: `{{user}}` is left as written.
     var userName: String?
     // §8 (dock, novel mode, model choice, continue)
@@ -116,11 +118,11 @@ struct ChatBot: Codable, Equatable, Identifiable, Sendable {
 
     init(id: String, revision: Int = 0, safe: Bool = true, order: Double = 0, name: ChatText, summary: ChatText? = nil, greeting: ChatText? = nil, avatar: String? = nil,
          color: String? = nil, product: String? = nil, minBuild: MinBuild? = nil, capabilities: [String] = [],
-         description: ChatText? = nil, hashtags: [String] = [], starts: [ChatStart] = [], images: [ChatBotImage] = [], userName: String? = nil,
+         description: ChatText? = nil, hashtags: [String] = [], starts: [ChatStart] = [], images: [ChatBotImage] = [], poses: [ChatPetPose] = [], userName: String? = nil,
          view: ChatView = .chat, continueText: String? = nil, models: [String] = [], efforts: [String] = [], options: ChatBotOptions? = nil) {
         self.id = id; self.revision = revision; self.safe = safe; self.order = order; self.name = name; self.summary = summary; self.greeting = greeting
         self.avatar = avatar; self.color = color; self.product = product; self.minBuild = minBuild; self.capabilities = capabilities
-        self.description = description; self.hashtags = hashtags; self.starts = starts; self.images = images; self.userName = userName
+        self.description = description; self.hashtags = hashtags; self.starts = starts; self.images = images; self.poses = poses; self.userName = userName
         self.view = view; self.continueText = continueText; self.models = models; self.efforts = efforts; self.options = options
     }
 
@@ -144,6 +146,7 @@ struct ChatBot: Codable, Equatable, Identifiable, Sendable {
         hashtags = Array(((try? c.decodeIfPresent([String].self, forKey: .hashtags)) ?? []).filter { !$0.isEmpty }.prefix(10))
         starts = ChatLossy.array(c, .starts)
         images = ChatLossy.array(c, .images)
+        poses = ChatLossy.array(c, .poses)
         userName = (try? c.decodeIfPresent(String.self, forKey: .userName)).flatMap { $0 }.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         view = (try? c.decodeIfPresent(ChatView.self, forKey: .view)).flatMap { $0 } ?? .chat
         continueText = (try? c.decodeIfPresent(String.self, forKey: .continueText)).flatMap { $0 }.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : String($0.prefix(200)) }
@@ -163,6 +166,18 @@ struct ChatBot: Codable, Equatable, Identifiable, Sendable {
     /// The start with this id, else the first (as the server picks).
     func start(_ id: String?) -> ChatStart? { starts.first { $0.id == id } ?? starts.first }
     func image(named name: String) -> ChatBotImage? { images.first { $0.name == name } }
+    /// The picture for the first pose whose moment is happening, in the character's own order. Nil when she listed none.
+    func poseImage(matching moments: Set<String>) -> URL? {
+        guard let name = poses.first(where: { moments.contains($0.when) })?.image else { return nil }
+        return image(named: name)?.link
+    }
+    /// Her round picture for whatever is happening: the pose's own face close-up when it names one that exists, else the
+    /// full pose, which the app crops to her face (`ChatPetFace.crop`). Nil when she listed no pose for these moments.
+    func poseFace(matching moments: Set<String>) -> (url: URL, closeUp: Bool)? {
+        guard let pose = poses.first(where: { moments.contains($0.when) }) else { return nil }
+        if let face = pose.face, let link = image(named: face)?.link { return (link, true) }
+        return image(named: pose.image)?.link.map { ($0, false) }
+    }
 
     static func validID(_ id: String) -> Bool {
         (3...48).contains(id.count) && id.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
@@ -192,6 +207,31 @@ struct ChatStart: Codable, Equatable, Identifiable, Sendable {
         message = (try? c.decodeIfPresent(String.self, forKey: .message)) ?? ""
         guide = (try? c.decodeIfPresent(String.self, forKey: .guide)) ?? ""
         suggestions = Array(((try? c.decodeIfPresent([String].self, forKey: .suggestions)) ?? []).filter { !$0.isEmpty }.prefix(3))
+    }
+}
+
+/// One picture a resident character shows for a moment (`when`) the app can see. The name is one of her `images`.
+struct ChatPetPose: Codable, Equatable, Sendable {
+    var when: String
+    var image: String
+    /// One of her `images` drawn as a close-up of her face, for the round picture. Optional: without it the full pose is
+    /// cropped to the face.
+    var face: String?
+
+    init(when: String, image: String, face: String? = nil) {
+        self.when = when
+        self.image = image
+        self.face = face
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        when = (try? c.decode(String.self, forKey: .when)) ?? ""
+        image = (try? c.decode(String.self, forKey: .image)) ?? ""
+        face = (try? c.decodeIfPresent(String.self, forKey: .face)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        guard !when.isEmpty, !image.isEmpty else {
+            throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "pose"))
+        }
     }
 }
 
@@ -391,8 +431,10 @@ enum ChatCapability: String, CaseIterable, Sendable {
     case exercise, images, videos, choices, censor
     /// §13.2: the simpler censor tool, by preset.
     case censorPreset = "censor_preset"
-    /// Either censor tool.
-    var changesCensor: Bool { self == .censor || self == .censorPreset }
+    /// Locks the censor so the person cannot change it. A character still can.
+    case censorLock = "censor_lock"
+    /// Any censor tool: the picture's part tags, and a task that plays in the image viewer.
+    var changesCensor: Bool { self == .censor || self == .censorPreset || self == .censorLock }
     static let known = Set(allCases.map(\.rawValue))
 }
 
@@ -403,7 +445,11 @@ enum ChatSupports {
     static let videos = "videos"
     /// §13: this app can change the censor (every iOS build since the tool).
     static let censor = "censor"
-    static func current(safeMode: Bool, videoSites: Int) -> [String] { (videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : []) + [censor] }
+    /// An exercise's own answers after Done or Skip are shown (`ChatExercise.replies`).
+    static let replies = "replies"
+    static func current(safeMode: Bool, videoSites: Int) -> [String] {
+        (videoUsable(safeMode: safeMode, videoSites: videoSites) ? [videos] : []) + [censor, replies]
+    }
     static func videoUsable(safeMode: Bool, videoSites: Int) -> Bool { !safeMode && videoSites > 0 }
 }
 

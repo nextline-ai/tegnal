@@ -191,8 +191,9 @@ struct CensorLayer: Codable, Equatable, Identifiable, Sendable {
     var textSize = CensorSettings.defaultTextSize
 
     init(id: String = UUID().uuidString, kind: String? = nil, blocks: [String], effect: CensorEffect = .mosaic, shape: CensorShape = .box,
-         margin: Double = CensorSettings.defaultMargin, strength: Double = CensorSettings.defaultStrength) {
-        self.id = id; self.kind = kind; self.blocks = blocks; self.effect = effect; self.shape = shape; self.margin = margin; self.strength = strength
+         mode: CensorMode = .cover, margin: Double = CensorSettings.defaultMargin, strength: Double = CensorSettings.defaultStrength) {
+        self.id = id; self.kind = kind; self.blocks = blocks; self.effect = effect; self.shape = shape; self.mode = mode
+        self.margin = margin; self.strength = strength
     }
 
     /// Every model class this layer's blocks find.
@@ -254,15 +255,20 @@ struct CensorRecipe: Codable, Equatable, Sendable {
     var usedBlocks: Set<String> { Set(layers.filter(\.enabled).flatMap(\.blocks)) }
 }
 
-/// A ready-made recipe, chosen with one tap. Its layers can be changed on its own page and put back.
+/// A ready-made window, chosen with one tap. It keeps one charged part visible and mosaics the rest. `tags` are the
+/// searches that put that part in the picture: a search that names none of them gets the first one added, and any other
+/// tags stay after it. Without the part, Keep covers the whole image. Layers can be changed on its own page and put back.
 struct CensorPreset: Identifiable, Sendable {
     let id: String
     let symbol: String
+    /// Booru tags that find pictures of the part this window keeps. Empty when the preset does not search.
+    let tags: [String]
     let recipe: CensorRecipe
     var title: String { L10n.text("censor.preset." + id) }
     var summary: String { L10n.text("censor.preset." + id + ".summary") }
 
-    static let standardID = "standard"
+    /// The window a new censor starts on.
+    static let standardID = "face"
     /// The Advanced recipe a person assembles from blocks.
     static let customID = "custom"
 
@@ -276,27 +282,37 @@ struct CensorPreset: Identifiable, Sendable {
     /// Every block of the body model, in its class order.
     static let body = CensorPart.parts(for: Set(CensorPart.publishedClasses["booru-yolo-aa22"] ?? [])).map(\.id)
 
+    /// The old full cover, kept so a chat tool can still name a body layer and so an old per-model save can be read.
+    /// It is not a choice in the list.
+    static let cover = CensorRecipe(layers: [
+        CensorLayer(id: "cover.eyes", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
+        CensorLayer(id: "cover.body", kind: "body", blocks: body, margin: 0.02),
+        CensorLayer(id: "cover.exposed", kind: "exposed", blocks: exposed, shape: .circle, margin: 0.03),
+        CensorLayer(id: "cover.feet", kind: "feet", blocks: ["feet"], margin: 0.02),
+    ])
+
     static let all: [CensorPreset] = [
-        CensorPreset(id: "eyes", symbol: "eye.slash.fill", recipe: CensorRecipe(layers: [
-            CensorLayer(id: "eyes.eyes", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
+        CensorPreset(id: "face", symbol: "face.smiling", tags: ["ahegao", "torogao"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "face.eyes", kind: "eyes", blocks: ["eyes"], effect: .mosaic, shape: .circle, margin: 0.01),
+            CensorLayer(id: "face.keep", kind: "keep", blocks: ["head"], mode: .keep, margin: 0.04, strength: 0.06),
         ])),
-        CensorPreset(id: "light", symbol: "circle.dashed", recipe: CensorRecipe(layers: [
-            CensorLayer(id: "light.exposed", kind: "exposed", blocks: exposed, shape: .circle, margin: 0.03),
+        CensorPreset(id: "breasts", symbol: "drop.fill", tags: ["breasts", "nipples", "huge_breasts"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "breasts.keep", kind: "keep", blocks: ["bareBreasts", "bareSideBreast", "nipples"], mode: .keep, margin: 0.05, strength: 0.06),
         ])),
-        CensorPreset(id: standardID, symbol: "checkerboard.rectangle", recipe: CensorRecipe(layers: [
-            CensorLayer(id: "standard.eyes", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.01),
-            CensorLayer(id: "standard.body", kind: "body", blocks: body, margin: 0.02),
-            CensorLayer(id: "standard.exposed", kind: "exposed", blocks: exposed, shape: .circle, margin: 0.03),
-            CensorLayer(id: "standard.feet", kind: "feet", blocks: ["feet"], margin: 0.02),
+        CensorPreset(id: "pussy", symbol: "circle.circle", tags: ["pussy", "spread_pussy"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "pussy.keep", kind: "keep", blocks: ["vulva", "bareCrotch"], mode: .keep, margin: 0.04, strength: 0.06),
         ])),
-        CensorPreset(id: "strong", symbol: "square.fill", recipe: CensorRecipe(layers: [
-            CensorLayer(id: "strong.eyes", kind: "eyes", blocks: ["eyes"], effect: .band, margin: 0.03),
-            CensorLayer(id: "strong.exposed", kind: "exposed", blocks: exposed + bare + poses, effect: .black, margin: 0.05),
-            CensorLayer(id: "strong.body", kind: "body", blocks: clothed + heads + others, effect: .blur, margin: 0.04, strength: 0.08),
-            CensorLayer(id: "strong.feet", kind: "feet", blocks: ["feet"], effect: .blur, margin: 0.04, strength: 0.08),
+        CensorPreset(id: "penis", symbol: "arrow.up", tags: ["penis", "erection"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "penis.keep", kind: "keep", blocks: ["penis"], mode: .keep, margin: 0.04, strength: 0.06),
         ])),
-        CensorPreset(id: "whole", symbol: "rectangle.fill", recipe: CensorRecipe(layers: [
-            CensorLayer(id: "whole.exposed", kind: "exposed", blocks: exposed + bare + poses, effect: .blur, shape: .whole, strength: 0.12),
+        CensorPreset(id: "ass", symbol: "circle.bottomhalf.filled", tags: ["ass", "ass_focus"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "ass.keep", kind: "keep", blocks: ["bareButtocks"], mode: .keep, margin: 0.05, strength: 0.06),
+        ])),
+        CensorPreset(id: "armpit", symbol: "figure.arms.open", tags: ["armpits"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "armpit.keep", kind: "keep", blocks: ["shoulder"], mode: .keep, margin: 0.05, strength: 0.06),
+        ])),
+        CensorPreset(id: "feet", symbol: "shoeprints.fill", tags: ["barefoot", "pantyhose", "soles", "toes", "footjob"], recipe: CensorRecipe(layers: [
+            CensorLayer(id: "feet.keep", kind: "keep", blocks: ["feet"], mode: .keep, margin: 0.05, strength: 0.06),
         ])),
     ]
 
@@ -307,6 +323,9 @@ struct CensorPreset: Identifiable, Sendable {
 /// the chosen preset or Advanced, each preset's own changes, and the Advanced recipe.
 struct CensorSettings: Codable, Equatable, Sendable {
     static let enabledKey = "censor.enabled"
+    static let lockedKey = "censor.locked"
+    /// The person opened the lock themselves. The next censor line tells the character.
+    static let brokenKey = "censor.lockBroken"
     static let recipesKey = "censor.recipes.v2"
     /// Per-model layers saved before blocks; read once into the new form.
     static let legacyLayersKey = "censor.layers"
@@ -396,7 +415,7 @@ struct CensorSettings: Codable, Equatable, Sendable {
     /// The old per-model layers as blocks: the standard preset when they were never changed, Advanced otherwise.
     mutating func adopt(_ legacy: [LegacyLayer]) {
         let kinds = ["deepghs-eye-v1-n": "eyes", "booru-yolo-aa22": "body", "deepghs-censor-v1-n": "exposed", "foot-anime-v3": "feet"]
-        let standard = CensorPreset.named(CensorPreset.standardID)!.recipe
+        let standard = CensorPreset.cover
         var layers: [CensorLayer] = []
         for old in legacy {
             guard let classes = CensorPart.publishedClasses[old.modelID] else { continue }
@@ -432,18 +451,45 @@ struct CensorSettings: Codable, Equatable, Sendable {
 
 
 /// The censor settings everyone on this device reads and changes: Settings in every mode, the AI chatbots' censor tools,
-/// and each mode's pictures. Saved on every change.
+/// and each mode's pictures. Saved on every change. While `locked`, only a character (through `replace`) can change the
+/// recipe; the person's own edits are put back.
 @MainActor @Observable
 final class CensorState {
     static let shared = CensorState()
-    var settings: CensorSettings { didSet { if settings != oldValue { settings.save(defaults) } } }
+    /// Changed through `edit` or `replace`, so a hold can refuse a person's write. Saved on every accepted change.
+    private(set) var settings: CensorSettings { didSet { if settings != oldValue { settings.save(defaults) } } }
+    /// A character is holding the censor. Settings and Undo do not change it until the character lets go, or the person
+    /// breaks the hold on purpose.
+    var locked = false { didSet { if locked != oldValue { defaults.set(locked, forKey: CensorSettings.lockedKey) } } }
+    /// The person broke the hold. Cleared when a character locks or unlocks.
+    var broken = false { didSet { if broken != oldValue { defaults.set(broken, forKey: CensorSettings.brokenKey) } } }
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = ReaderPreferences.booruDefaults) {
         self.defaults = defaults
         settings = CensorSettings.load(defaults)
+        locked = defaults.bool(forKey: CensorSettings.lockedKey)
+        broken = defaults.bool(forKey: CensorSettings.brokenKey)
     }
 
-    /// Reads again what another part of the app wrote straight to the preferences.
-    func reload() { settings = CensorSettings.load(defaults) }
+    /// Reads again what another part of the app wrote straight to the preferences. A hold does not block this.
+    func reload() { replace(CensorSettings.load(defaults)) }
+
+    /// The person's edit. Ignored while a character holds the censor.
+    func edit(_ settings: CensorSettings) {
+        guard !locked else { return }
+        self.settings = settings
+    }
+
+    /// A character's change: it applies even while the censor is held.
+    func replace(_ settings: CensorSettings) { self.settings = settings }
+
+    /// The character takes the censor. A hold the person broke is forgotten.
+    func hold() { broken = false; locked = true }
+
+    /// The character gives the censor back.
+    func release() { broken = false; locked = false }
+
+    /// The person opens the lock themselves. The next censor line says so.
+    func releaseByPerson() { locked = false; broken = true }
 }

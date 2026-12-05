@@ -166,6 +166,9 @@ final class ChatStore {
     @ObservationIgnored var censor: ((_ tool: String, _ input: ChatJSON) -> (result: String, record: ChatCensorRecord)?)?
     /// §13.3: how the censor is set now, sent with requests to bots that have a censor tool.
     @ObservationIgnored var censorState: () -> String? = { nil }
+    /// The part tags of the window in use now, after a censor tool in this answer has been applied. Empty when the
+    /// choice is Advanced or there is no window.
+    @ObservationIgnored var censorPartTags: () -> [String] = { [] }
 
     /// The server gave this device a token (it registers itself, without a code).
     private(set) var registered: Bool
@@ -354,7 +357,9 @@ final class ChatStore {
     /// Deletes a conversation for good (an answer still arriving or an exercise running in it is stopped first).
     func deleteThread(_ id: UUID) {
         if sendingThread == id { cancel() }
-        if run?.threadID == id { stopRun() }
+        if playThread == id { playThread = nil }
+        waitingNotes[id] = nil
+        if run?.threadID == id { stopRun(release: true) }
         failures[id] = nil
         conversations[id] = nil
         disk.save([], thread: id)
@@ -488,14 +493,20 @@ final class ChatStore {
     /// message to a bot with starts puts the chosen start's opening message in front of it (§7.1).
     func send(_ text: String, in thread: UUID, note: Bool = false) {
         guard sendingThread == nil, !closed, let botID = botID(of: thread) else { return }
-        let text = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatWireRequest.maximumUserText))
+        var text = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(ChatWireRequest.maximumUserText))
+        // An exercise that ended after the person talked on: its result goes as a line in front of what they say now.
+        if let waiting = waitingNotes[thread], !note {
+            text = text.isEmpty ? waiting.note : waiting.note + "\n" + text
+        }
+        let isNote = note || (waitingNotes[thread] != nil && text == waitingNotes[thread]?.note)
+        waitingNotes[thread] = nil
         var messages = messages(thread)
         if messages.isEmpty, let bot = bot(botID), let start = start(of: bot, in: thread) {
             messages.append(ChatMessage(role: .assistant, text: start.message, start: start.id))
         }
         let results = Self.pendingResults(messages)
         guard !text.isEmpty || results != nil else { return }
-        messages.append(ChatMessage(role: .user, text: text, results: results, note: note ? true : nil))
+        messages.append(ChatMessage(role: .user, text: text, results: results, note: isNote ? true : nil))
         setMessages(messages, thread)
         stream(thread)
     }
@@ -523,7 +534,7 @@ final class ChatStore {
         guard canRegenerate(thread) else { return }
         var messages = messages(thread)
         let removed = messages.removeLast()
-        if run?.messageID == removed.id { stopRun() }
+        if run?.messageID == removed.id { stopRun(release: true) }
         setMessages(messages, thread)
         stream(thread)
     }
@@ -552,12 +563,55 @@ final class ChatStore {
         send(option, in: thread)
     }
 
-    /// An exercise was completed or skipped. On the latest answer the coach is told through the tool's result right away.
-    /// When the user talked on meanwhile, the tool was already answered (`shown`), so a short note says how it went.
+    /// An exercise was completed or skipped. Nothing is sent yet: the person picks an answer first (`finishReplies`), and
+    /// the result goes with it. On the latest answer the result is the tool's; when the person talked on meanwhile, the
+    /// tool was already answered (`shown`), so a short note in front of their answer says how it went.
     func finishExercise(_ outcome: ChatExerciseOutcome, kind: ChallengeGoalRule.Mode, tool toolID: UUID, in messageID: UUID, thread: UUID) {
         setResult(outcome.completed ? "completed" : "skipped", outcome: outcome, tool: toolID, in: messageID, thread: thread)
-        if messages(thread).last?.id == messageID { send("", in: thread) }
-        else { send(ChatExerciseText.note(outcome, kind: kind), in: thread, note: true) }
+        if messages(thread).last?.id != messageID {
+            waitingNotes[thread] = WaitingNote(toolID: toolID, completed: outcome.completed, note: ChatExerciseText.note(outcome, kind: kind))
+        }
+    }
+
+    /// An exercise that ended and waits for the person's answer: Done or Skip was pressed and nothing has been sent since.
+    struct FinishReplies: Equatable {
+        var toolID: UUID
+        var completed: Bool
+        var replies: [String]
+    }
+
+    /// The finished exercise's result as a note, for an exercise the person talked over.
+    private struct WaitingNote: Equatable {
+        var toolID: UUID
+        var completed: Bool
+        var note: String
+    }
+    private var waitingNotes: [UUID: WaitingNote] = [:]
+
+    /// The answers to offer now in a conversation, after Done or Skip. Nil while an answer is coming, or when nothing waits.
+    func finishReplies(_ thread: UUID) -> FinishReplies? {
+        guard sendingThread != thread else { return nil }
+        let messages = messages(thread)
+        func exercise(_ toolID: UUID) -> ChatExercise? {
+            for message in messages.reversed() {
+                if let tool = message.tools.first(where: { $0.id == toolID }) { return ChatExercise(tool.input) }
+            }
+            return nil
+        }
+        if let waiting = waitingNotes[thread] {
+            let replies = exercise(waiting.toolID)?.replies(completed: waiting.completed) ?? ChatExerciseText.replies(completed: waiting.completed)
+            return FinishReplies(toolID: waiting.toolID, completed: waiting.completed, replies: replies)
+        }
+        guard let last = messages.last, last.role == .assistant,
+              let tool = last.tools.last(where: { $0.name == ChatCapability.exercise.rawValue && $0.outcome != nil }),
+              let outcome = tool.outcome, let card = ChatExercise(tool.input) else { return nil }
+        return FinishReplies(toolID: tool.id, completed: outcome.completed, replies: card.replies(completed: outcome.completed))
+    }
+
+    /// One of the answers after Done or Skip: it goes with the exercise's result.
+    func answerFinish(_ reply: String, thread: UUID) {
+        guard finishReplies(thread) != nil else { return }
+        send(reply, in: thread)
     }
 
     private func setResult(_ result: String, outcome: ChatExerciseOutcome? = nil, tool toolID: UUID, in messageID: UUID, thread: UUID) {
@@ -575,10 +629,43 @@ final class ChatStore {
     /// The exercise running in a conversation, if any. One at a time.
     private(set) var run: ChatExerciseRun?
 
+    /// Image Mode should search this. The token changes every time, so the same tags are searched again.
+    struct Handoff: Equatable { var token: Int; var threadID: UUID; var query: String }
+    private(set) var handoff: Handoff?
+    /// Opens the conversation over the app. A new id presents it again.
+    struct Presentation: Identifiable, Equatable { var id: Int; var threadID: UUID }
+    var presentation: Presentation?
+    /// Switches the app to Image Mode. The app sets this when the chat store is made.
+    var playInImageMode: () -> Void = {}
+
     func begin(_ run: ChatExerciseRun) {
         stopRun()
         self.run = run
         run.begin()
+    }
+
+    /// The conversation whose character is sitting on the screen. A task in Image Mode puts her there, and she stays
+    /// after the timer so the bubble can keep talking. Putting her away, or deleting that conversation, clears it.
+    private(set) var playThread: UUID?
+
+    /// She leaves the screen and gives the censor back. A running task stays; the timer is the reason she is sitting there.
+    func putPetAway() {
+        guard run == nil else { return }
+        playThread = nil
+        if CensorState.shared.locked { CensorState.shared.release() }
+    }
+
+    /// Opens the conversation. From the picture viewer, dismiss it first and present a moment later.
+    func present(_ thread: UUID) {
+        presentation = Presentation(id: (presentation?.id ?? 0) + 1, threadID: thread)
+    }
+
+    /// Leaves the conversation for the pictures of the running task.
+    func returnToPictures() {
+        guard let run, run.resident else { return }
+        presentation = nil
+        handoff = Handoff(token: (handoff?.token ?? 0) + 1, threadID: run.threadID, query: run.tags.joined(separator: " "))
+        playInImageMode()
     }
 
     /// Exercises closed before they were started (this launch only; the tool goes back as `shown`).
@@ -598,7 +685,11 @@ final class ChatStore {
             }
             return nil
         }
-        if let run, run.threadID == thread, let found = find(run.toolID) { return found }
+        if let run, run.threadID == thread {
+            // A task in Image Mode has no picture panel in the chat. Its pill is the control.
+            if run.resident { return nil }
+            if let found = find(run.toolID) { return found }
+        }
         func open(_ tool: ChatToolCall) -> Bool { tool.result == nil && tool.outcome == nil && !dismissedExercises.contains(tool.id) }
         if let id = shownExercise[thread], let found = find(id), open(found.1) { return found }
         guard let last = messages.last(where: { $0.role == .assistant }) else { return nil }
@@ -608,8 +699,9 @@ final class ChatStore {
         return nil
     }
 
-    /// The marker was tapped: the panel shows that exercise and rises.
+    /// The marker was tapped: the panel shows that exercise and rises. A task already playing in Image Mode goes back there.
     func showExercise(_ toolID: UUID, in messageID: UUID, thread: UUID) {
+        if run?.toolID == toolID, run?.resident == true { returnToPictures(); return }
         dismissedExercises.remove(toolID)
         if run?.toolID != toolID { shownExercise[thread] = toolID }
         panelRaise += 1
@@ -626,13 +718,15 @@ final class ChatStore {
     func startExercise(_ exercise: ChatExercise, tool toolID: UUID, in messageID: UUID, thread: UUID, booru: BooruStore, source: any BooruProviding,
                        videos: (any VideoProviding)? = nil) {
         guard let run = try? ChatExerciseRun(exercise: exercise, threadID: thread, messageID: messageID, toolID: toolID) else { return }
+        if playsInViewer(exercise, thread: thread) { beginInViewer(run); return }
         run.prepare(chat: self, booru: booru, source: source, videos: videos)
         shownExercise[thread] = nil
         begin(run)
         panelRaise += 1
     }
 
-    /// Done or Skip on the running exercise.
+    /// Done or Skip on the running exercise. The answers to pick from then show where Done was pressed: under the
+    /// conversation, or in the bubble of a character sitting on the screen.
     func finishRun(completed: Bool) {
         guard let run else { return }
         let outcome = run.outcome(completed: completed)
@@ -643,10 +737,48 @@ final class ChatStore {
     }
 
     /// Stops the running exercise without a result (another one started, or the conversation was deleted).
-    func stopRun() {
+    /// Deleting the conversation lets go of a censor it was holding, so the pictures are not stuck.
+    func stopRun(release: Bool = false) {
+        let held = run?.resident == true
         run?.end()
         run = nil
+        if release && held { CensorState.shared.release() }
     }
+
+    /// A preset character plays a tagged task in Image Mode. A bot with only the detailed censor tool keeps the chat's
+    /// own picture panel, so a drawing task is not pulled into the viewer.
+    private func playsInViewer(_ exercise: ChatExercise, thread: UUID) -> Bool {
+        !exercise.tags.isEmpty && bot(of: thread)?.capabilities.contains(ChatCapability.censorPreset.rawValue) == true
+    }
+
+    private func ownsCensor(_ thread: UUID) -> Bool {
+        bot(of: thread)?.capabilities.contains { ChatCapability(rawValue: $0)?.changesCensor == true } == true
+    }
+
+    /// Starts the clock, locks the censor, and asks Image Mode to search the task's tags.
+    private func beginInViewer(_ run: ChatExerciseRun) {
+        run.resident = true
+        playThread = run.threadID
+        run.skipReferences()
+        shownExercise[run.threadID] = nil
+        begin(run)
+        // She plays with the censor on: a window that is only chosen, with the censor off, covers nothing.
+        ChatCensorTool.hold(canEnable: !CensorModelStore.shared.installed.isEmpty)
+        presentation = nil
+        handoff = Handoff(token: (handoff?.token ?? 0) + 1, threadID: run.threadID, query: run.tags.joined(separator: " "))
+        playInImageMode()
+    }
+
+    #if DEBUG
+    /// The debug fixture's character starts the task of her last answer, as a real answer does (`--chat-pet`).
+    func playForFixture(_ thread: UUID) {
+        guard let answer = messages(thread).last(where: { $0.role == .assistant }),
+              let tool = answer.tools.last(where: { $0.name == ChatCapability.exercise.rawValue }),
+              let exercise = ChatExercise(tool.input),
+              let run = try? ChatExerciseRun(exercise: exercise, threadID: thread, messageID: answer.id, toolID: tool.id) else { return }
+        beginInViewer(run)
+    }
+    #endif
 
     private func stream(_ thread: UUID) {
         guard let botID = botID(of: thread) else { return }
@@ -782,6 +914,24 @@ final class ChatStore {
         #endif
     }
 
+    /// The part tags to keep in this thread's pictures: only a bot with a censor tool, and only while a window is in use.
+    private func partTags(for thread: UUID) -> [String] {
+        guard ownsCensor(thread) else { return [] }
+        return censorPartTags()
+    }
+
+    private static func tags(in input: ChatJSON) -> [String] {
+        guard case .object(let fields) = input, case .array(let items)? = fields["tags"] else { return [] }
+        return items.compactMap { if case .string(let tag) = $0 { tag } else { nil } }
+    }
+
+    /// The same tool input with the window's part tag in front of the tags the answer chose.
+    private static func mergingPartTags(_ part: [String], into input: ChatJSON) -> ChatJSON {
+        guard case .object(var fields) = input else { return input }
+        fields["tags"] = .array(ChatTags.withPart(part, extras: tags(in: input)).map(ChatJSON.string))
+        return .object(fields)
+    }
+
     private func finishStream(_ thread: UUID, failure: ChatError?, cancelled: Bool) {
         defer { streaming = nil; sendingThread = nil; task = nil }
         guard var answer = streaming else { return }
@@ -808,9 +958,26 @@ final class ChatStore {
                 answer.tools[index].result = "Not changed: this app could not read the change."
             }
         }
+        // A window's part has to be in the picture, or Keep mosaics the whole frame. Tags the answer added stay after it.
+        let part = partTags(for: thread)
+        if !part.isEmpty {
+            if run?.threadID == thread, let tags = run?.tags { run?.use(tags: ChatTags.withPart(part, extras: tags)) }
+            for index in answer.tools.indices where answer.tools[index].name == ChatCapability.exercise.rawValue || answer.tools[index].name == ChatCapability.images.rawValue {
+                let extras = Self.tags(in: answer.tools[index].input)
+                if extras.isEmpty && answer.tools[index].name == ChatCapability.exercise.rawValue { continue }
+                answer.tools[index].input = Self.mergingPartTags(part, into: answer.tools[index].input)
+            }
+        }
         var messages = messages(thread)
         messages.append(answer)
         setMessages(messages, thread)
+        // A character who holds the censor starts the task herself: Image Mode opens on her tags, the timer runs, and
+        // the chat's own picture panel is not the place the pictures are seen.
+        if let tool = answer.tools.last(where: { $0.name == ChatCapability.exercise.rawValue }),
+           let exercise = ChatExercise(tool.input), playsInViewer(exercise, thread: thread),
+           let run = try? ChatExerciseRun(exercise: exercise, threadID: thread, messageID: answer.id, toolID: tool.id) {
+            beginInViewer(run)
+        }
     }
 
     /// §13: the card's Undo put the settings back; the tool's result says so to the model.

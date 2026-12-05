@@ -10,6 +10,7 @@ import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/booru/booru_client.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
+import 'package:tegnal/core/censor/censor_settings.dart';
 import 'package:tegnal/core/challenge/challenge_engine.dart';
 import 'package:tegnal/core/challenge/challenge_models.dart';
 import 'package:tegnal/core/chat/chat_capabilities.dart';
@@ -25,6 +26,7 @@ import 'package:tegnal/core/lab/lab_records.dart';
 import 'package:tegnal/core/lab/lab_shop.dart';
 import 'package:tegnal/core/lab/lab_store.dart';
 import 'package:tegnal/core/support/l10n.dart';
+import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/presentation/chat/chat_rich_text.dart' show ChatInlineText;
 
 /// Canned HTTP for the client: `respond` for JSON calls, `sse` for the SSE call (status and body pieces).
@@ -555,13 +557,21 @@ void main() {
       expect((bodies[0]['messages'] as List).length, 1);
       expect(bodies[0].containsKey('model'), isFalse, reason: "No pick made: the server's default");
 
-      // Finishing the exercise asks the coach to react at once, with every tool's result in order.
+      // Finishing the exercise sends nothing yet: the person picks an answer, and it goes with every tool's result in order.
       final answer = messages[1];
       store.finishExercise(const ChatExerciseOutcome(completed: true, seconds: 252, goal: 300), tool: answer.tools[0].id, message: answer.id, thread: thread);
       await store.idle();
+      expect(store.messages(thread).length, 2, reason: 'Done waits for an answer');
+      final finish = store.finishReplies(thread)!;
+      expect(finish.completed, isTrue);
+      expect(finish.replies, ChatExerciseText.replies(completed: true), reason: "A card without its own answers gets the app's");
+      expect(finish.replies, hasLength(3));
+      store.answerFinish(finish.replies[1], thread: thread);
+      await store.idle();
+      expect(store.finishReplies(thread), isNull);
       messages = store.messages(thread);
       expect(messages.map((message) => message.role), [ChatRole.user, ChatRole.assistant, ChatRole.user, ChatRole.assistant]);
-      expect(messages[2].text, '');
+      expect(messages[2].text, finish.replies[1].replaceAll('\u2060', ''), reason: 'Sent without layout joiners');
       expect(messages[2].results, ['completed', 'shown', 'shown']);
       expect(messages[1].tools[0].result, 'completed');
       expect(messages[1].tools[0].outcome?.seconds, 252, reason: 'How it went stays on the marker');
@@ -1009,6 +1019,7 @@ void main() {
       // A finished exercise on the answer: regenerating would lose it.
       final answer = store.messages(thread)[1];
       store.finishExercise(const ChatExerciseOutcome(completed: true, seconds: 10, goal: 300), tool: answer.tools[0].id, message: answer.id, thread: thread);
+      store.answerFinish(store.finishReplies(thread)!.replies.first, thread: thread);
       await store.idle();
       expect(store.canRegenerate(thread), isFalse, reason: 'The last turn carried a finished exercise');
       store.regenerate(thread);
@@ -1068,7 +1079,7 @@ void main() {
         'tags': tags,
         'goal': {'kind': kind, 'value': value},
       };
-      expect(ChatExercise.parse(input(['a', 'b', 'c', 'd'])), isNull, reason: 'At most three tags');
+      expect(ChatExercise.parse(input(['a', 'b', 'c', 'd', 'e', 'f'])), isNull, reason: 'At most five tags');
       expect(ChatExercise.parse(input(['rating:explicit'])), isNull, reason: 'Tags never carry filters');
       expect(ChatExercise.parse(input(['-solo'])), isNull);
       expect(ChatExercise.parse(input([], value: 5)), isNull, reason: 'time is 10–3600 seconds');
@@ -1167,18 +1178,96 @@ void main() {
       await store.idle();
       expect(store.messages(thread)[2].results, ['shown']);
       expect(store.run, same(run), reason: 'The exercise keeps running while the user talks');
-      // Done later: the coach hears it as a note, since the tool was already answered.
+      // Done later: the coach hears it as a note in front of the answer picked, since the tool was already answered.
       store.finishRun(completed: true);
       await store.idle();
       expect(store.run, isNull);
+      expect(store.messages(thread).length, 4, reason: 'Done waits for an answer');
+      final finish = store.finishReplies(thread)!;
+      store.answerFinish(finish.replies[0], thread: thread);
+      await store.idle();
       final messages = store.messages(thread);
-      expect(messages[4].note, isTrue);
-      expect(messages[4].text, isNotEmpty);
+      expect(messages[4].note, isNull);
+      expect(messages[4].text, endsWith('\n${finish.replies[0].replaceAll('\u2060', '')}'));
+      expect(store.finishReplies(thread), isNull);
       expect(messages[4].text, isNot(contains('⁠')), reason: 'The note goes to the server without layout joiners');
       expect(messages[1].tools[0].result, 'completed');
       expect(messages[1].tools[0].outcome?.completed, isTrue);
       expect(run.controller.session.phase, ChallengePhase.idle, reason: 'Ended through the engine, which closes a viewer opened from it');
       run.dispose();
+    });
+
+    test('a character who holds the censor plays her tagged task in Image Mode', () async {
+      final previous = CensorState.shared;
+      addTearDown(() => CensorState.shared = previous);
+      final censor = CensorState.shared = CensorState(MemoryPreferences());
+      final (store, transport, _, _) = makeStore();
+      transport.respond = (_) => (
+        200,
+        '{"access":"code","tier":"","credits":{"weekly":100,"weeklyLeft":12,"bonus":0},"notice":"",'
+            '"bots":[{"id":"dot","name":"Dot","capabilities":["exercise","censor_preset","censor_lock"],'
+            '"images":[{"name":"stay","url":"https://example.com/stay.png"},{"name":"play","url":"https://example.com/play.png"}],'
+            '"poses":[{"when":"speaking","image":"play"},{"when":"playing","image":"play"},{"when":"staying","image":"stay"}]}]}',
+      );
+      await store.refreshBots();
+      final dot = store.bot('dot')!;
+      expect(dot.poseImage({'staying'}).toString(), 'https://example.com/stay.png');
+      expect(dot.poseImage({'staying', 'speaking'}).toString(), 'https://example.com/play.png', reason: 'Her own order decides');
+      expect(dot.poseImage({'finished'}), isNull);
+      var switched = 0;
+      store.playInImageMode = () => switched++;
+      transport.sse = (_) => (200, ['event: text\ndata: {"delta":"Look."}\n\nevent: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\nevent: done\ndata: {}\n\n']);
+      final thread = store.newThread('dot');
+      store.send('give me one', thread: thread);
+      await store.idle();
+      final run = store.run!;
+      expect(run.resident, isTrue, reason: 'She starts the task herself');
+      expect(run.searching, isFalse, reason: 'No reference search: the pictures are Image Mode\'s');
+      expect(store.playThread, thread);
+      expect(store.handoff?.query, 'solo monochrome chiaroscuro');
+      expect(switched, 1);
+      expect(censor.locked, isTrue);
+      expect(store.panelExercise(thread), isNull, reason: 'No picture panel in the chat');
+      final token = store.handoff!.token;
+      store.showExercise(run.toolID, thread: thread);
+      expect(store.handoff!.token, token + 1, reason: 'The marker goes back to the pictures');
+      expect(switched, 2);
+      store.present(thread);
+      expect(store.presentation?.threadID, thread);
+      store.putPetAway();
+      expect(store.playThread, thread, reason: 'She stays while the timer runs');
+
+      store.finishRun(completed: false);
+      expect(store.run, isNull);
+      expect(store.finishReplies(thread)?.completed, isFalse);
+      expect(censor.locked, isTrue, reason: 'The hold outlasts the task');
+      store.putPetAway();
+      expect(store.playThread, isNull);
+      expect(censor.locked, isFalse, reason: 'Putting her away gives the censor back');
+
+      // A coach without a censor tool keeps the chat's own panel.
+      transport.sse = (_) => (200, ['event: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\nevent: done\ndata: {}\n\n']);
+      final coach = store.newThread('croquis-coach');
+      store.send('one', thread: coach);
+      await store.idle();
+      expect(store.run, isNull);
+      expect(store.panelExercise(coach), isNotNull);
+      run.dispose();
+    });
+
+    test('an exercise carries its own answers for Done and Skip', () {
+      final card = ChatExercise.parse({
+        'title': '손 떼기',
+        'instruction': '',
+        'tags': ['feet'],
+        'goal': {'kind': 'time', 'value': 30},
+        'done_replies': [' 다 참았어. ', '다 참았어.', '거의 쌀 뻔했어.', '더 줘.'],
+        'skip_replies': ['못 참겠어.', '싫어.'],
+      })!;
+      expect(card.replies(completed: true), ['다 참았어.', '거의 쌀 뻔했어.', '더 줘.'], reason: 'Trimmed, repeats dropped');
+      expect(card.replies(completed: false), ChatExerciseText.replies(completed: false), reason: "Too few: the app's own");
+      expect(ChatExerciseText.replies(completed: false), hasLength(3));
+      expect(ChatExerciseText.replies(completed: true), isNot(ChatExerciseText.replies(completed: false)));
     });
 
     test('exercise wording is the chat’s own', () {
@@ -1297,9 +1386,9 @@ void main() {
     });
 
     test('videos are offered only while video mode is usable, read at each send', () async {
-      expect(ChatSupports.current(safeMode: false, videoSites: 1), ['videos', 'censor']);
-      expect(ChatSupports.current(safeMode: true, videoSites: 2), ['censor'], reason: 'Safe Mode (or censor) hides video mode');
-      expect(ChatSupports.current(safeMode: false, videoSites: 0), ['censor'], reason: 'No video website connected');
+      expect(ChatSupports.current(safeMode: false, videoSites: 1), ['videos', 'censor', 'replies']);
+      expect(ChatSupports.current(safeMode: true, videoSites: 2), ['censor', 'replies'], reason: 'Safe Mode (or censor) hides video mode');
+      expect(ChatSupports.current(safeMode: false, videoSites: 0), ['censor', 'replies'], reason: 'No video website connected');
       final history = [ChatMessage(role: ChatRole.user, text: 'hi')];
       expect(ChatWireRequest.make(bot: 'croquis-coach', locale: 'ko', supports: ['videos'], history: history)!.toJson()['supports'], ['videos']);
       expect(ChatWireRequest.make(bot: 'croquis-coach', locale: 'ko', history: history)!.toJson().containsKey('supports'), isFalse);
@@ -1319,8 +1408,8 @@ void main() {
       store.send('b', thread: thread);
       await store.idle();
       expect(sent, [
-        ['videos', 'censor'],
-        ['censor'],
+        ['videos', 'censor', 'replies'],
+        ['censor', 'replies'],
       ]);
     });
 

@@ -24,6 +24,8 @@ struct ChatToolView: View {
             if ChatCensor(tool.input) != nil { ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint) }
         case ChatCapability.censorPreset.rawValue:
             if ChatCensorPreset(tool.input) != nil { ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint) }
+        case ChatCapability.censorLock.rawValue:
+            if ChatCensorLock(tool.input) != nil { ChatCensorCard(chat: chat, thread: thread, messageID: message.id, tool: tool, tint: tint) }
         case ChatCapability.choices.rawValue:
             if let choices = ChatChoices(tool.input) {
                 ChatChoicesView(choices: choices, chosen: tool.result, enabled: latest && !chat.isSending(thread) && !chat.closed, tint: tint) { option in
@@ -152,7 +154,7 @@ struct ChatExerciseMarker: View {
                     .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(tint)
                     .accessibilityIdentifier("chat.exercise.again")
             } else {
-                Image(systemName: "chevron.up").font(.caption.weight(.bold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                Image(systemName: running?.resident == true ? "photo" : "chevron.up").font(.caption.weight(.bold)).foregroundStyle(.tertiary).accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -656,6 +658,14 @@ struct ChatExercisePill: View {
     var centered = false
     /// From the top of the safe area; over the player sheet, below its grabber.
     var top: CGFloat = 20
+    /// Opens the conversation, or, from the conversation, goes back to the pictures.
+    var talk: (() -> Void)? = nil
+    var talkSymbol = "bubble.left.fill"
+    var talkLabel = ""
+    /// Done and Skip. Absent, they finish the task and open the conversation.
+    var onFinish: ((Bool) -> Void)? = nil
+    /// Folded, the pill is only as wide as itself, so the rest of that edge still receives touches.
+    var hugs = false
     @State private var open = false
     /// Goes up with every touch inside the open pill, restarting the wait before it folds.
     @State private var touched = 0
@@ -673,7 +683,7 @@ struct ChatExercisePill: View {
             pill
                 .padding(.horizontal, 14).padding(.top, top)
         }
-        .frame(maxWidth: .infinity, maxHeight: open ? .infinity : nil, alignment: corner)
+        .frame(maxWidth: (open || !hugs) ? .infinity : nil, maxHeight: open ? .infinity : nil, alignment: corner)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: open)
         .task(id: open ? touched : -1) {
             // VoiceOver users fold it themselves.
@@ -704,20 +714,24 @@ struct ChatExercisePill: View {
             .accessibilityHint(L10n.text(open ? "chat.pill.fold" : "chat.pill.open"))
             .accessibilityIdentifier("chat.exercise.pill")
             if open {
+                if let talk {
+                    control(talkSymbol, talkLabel.isEmpty ? L10n.text("chat.play.talk") : talkLabel, talk)
+                        .accessibilityIdentifier("chat.play.talk")
+                }
                 if run.isTime {
                     control(run.paused ? "play.fill" : "pause.fill", L10n.text(run.paused ? "chat.exercise.resume" : "chat.exercise.pause")) { run.togglePause() }
                         .disabled(run.goalReached)
                 } else {
                     control("plus", L10n.text("Increase Count")) { run.adjust(1) }
                 }
-                Button { chat.finishRun(completed: true) } label: {
+                Button { finish(true) } label: {
                     Label(L10n.text("chat.exercise.done"), systemImage: "checkmark").font(.subheadline.weight(.bold)).labelStyle(.titleAndIcon)
                         .padding(.horizontal, 12).frame(height: 32)
                         .foregroundStyle(.white).background(tint, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("chat.exercise.pillDone")
-                Button { chat.finishRun(completed: false) } label: {
+                Button { finish(false) } label: {
                     Text(L10n.text("chat.exercise.skip")).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
                         .padding(.horizontal, 8).frame(height: 32)
                 }
@@ -764,6 +778,10 @@ struct ChatExercisePill: View {
     }
 
     private func fold() { open = false }
+
+    private func finish(_ completed: Bool) {
+        if let onFinish { onFinish(completed) } else { chat.finishRun(completed: completed) }
+    }
 }
 
 /// Where the pictures come from: servers or a saved folder (the user's own image settings still apply).
@@ -966,6 +984,14 @@ struct ChatCensorCard: View {
     @State private var settingsOpen = false
     private var state: CensorState { .shared }
     private var models: CensorModelStore { .shared }
+    private var heading: String {
+        if tool.name == ChatCapability.censorLock.rawValue {
+            return L10n.text(ChatCensorLock(tool.input)?.lock == "off" ? "chat.censor.unlocked" : "chat.censor.locked")
+        }
+        if record?.undone == true { return L10n.text("chat.censor.undone") }
+        return L10n.text(record == nil ? "chat.censor.title" : "chat.censor.changed")
+    }
+    private var record: ChatCensorRecord? { tool.censor }
 
     var body: some View {
         let settings = state.settings
@@ -974,7 +1000,7 @@ struct ChatCensorCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "checkerboard.rectangle").foregroundStyle(tint)
-                Text(L10n.text(record?.undone == true ? "chat.censor.undone" : record == nil ? "chat.censor.title" : "chat.censor.changed"))
+                Text(heading)
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 8)
                 Text(L10n.text(settings.enabled ? "settings.value.on" : "settings.value.off"))
@@ -1012,7 +1038,7 @@ struct ChatCensorCard: View {
                 if case .failed(let message) = models.phase { Text(message).font(.caption).foregroundStyle(.secondary) }
             }
             HStack(spacing: 8) {
-                if let record, !record.undone, record.before != nil {
+                if let record, !record.undone, record.before != nil, !state.locked {
                     Button(L10n.text("chat.censor.undo"), systemImage: "arrow.uturn.backward") {
                         chat.undoCensor(ChatCensorTool.undo(record), tool: tool.id, in: messageID, thread: thread)
                     }

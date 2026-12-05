@@ -303,7 +303,7 @@ class CensorModelStore extends ChangeNotifier {
       _set(CensorModelPhaseKind.idle);
       if (thenEnable && installed.isNotEmpty) {
         final state = CensorState.shared;
-        if (state != null) state.settings = state.settings.copyWith(enabled: true);
+        state?.replace(state.settings.copyWith(enabled: true));
       }
     } on CensorError catch (error) {
       _set(_cancelled ? CensorModelPhaseKind.idle : CensorModelPhaseKind.failed, failure: _cancelled ? null : error.description);
@@ -357,13 +357,15 @@ class CensorModelStore extends ChangeNotifier {
   }
 
   /// Deleting the last model also turns Censor off: nothing could cover images without one.
+  /// A character holding the censor keeps the models; deleting one would drop the window.
   Future<void> remove(CensorModelListing listing) async {
+    if (CensorState.shared?.locked == true) return;
     files.remove(listing.id);
     installed = files.installed();
     await CensorEngine.forgetSessions();
     if (installed.isEmpty) {
       final state = CensorState.shared;
-      if (state != null) state.settings = state.settings.copyWith(enabled: false);
+      state?.edit(state.settings.copyWith(enabled: false));
     }
     notifyListeners();
   }

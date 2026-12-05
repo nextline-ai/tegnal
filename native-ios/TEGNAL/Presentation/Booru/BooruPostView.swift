@@ -302,6 +302,11 @@ struct BooruPostView: View {
         _original = State(initialValue: ReaderPreferences.booruDefaults.bool(forKey: "booru.original"))
     }
     private var index: Int { posts.firstIndex(where: { $0.id == post.id }) ?? 0 }
+    /// Changes when the censor window changes, so a picture already open is covered again.
+    private var censorMark: String {
+        let settings = CensorState.shared.settings
+        return settings.enabled ? settings.signature : "off"
+    }
     private func recordViewing(_ post: BooruPost) {
         guard challenge == nil, let dwell = viewing.finish() else { return }
         try? store.recordDwell(dwell, post: post, context: contextForPost?(post) ?? discovery)
@@ -341,7 +346,7 @@ struct BooruPostView: View {
                                    translation: translation.balloons(for: post.id) ?? [],
                                    translationStyle: ReaderTranslationStyle(background: translationBackground, opacity: translationOpacity),
                                    localVideo: downloaded?.file)
-                        .ignoresSafeArea().id("\(server.id)-\(retry)")
+                        .ignoresSafeArea().id("\(server.id)-\(retry)-\(censorMark)")
                     #if DEBUG
                     if BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled {
                         Text("\(post.postID):\(zoomed ? "zoomed" : "fit")").font(.caption2).foregroundStyle(.white).accessibilityIdentifier("booru.viewerState").frame(maxHeight: .infinity, alignment: .bottom).allowsHitTesting(false)
@@ -407,10 +412,13 @@ struct BooruPostView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if bottomMenu && !menuVisible && translationRequest == nil { menuActions(compact: true).padding(12).modifier(ReaderMenuGlass()).padding(.horizontal, 12).padding(.bottom, 6) }
             }
-            .overlay(alignment: .top) {
+            .overlay(alignment: .topTrailing) {
                 if let challenge, translationRequest == nil {
                     if let challengeControls { challengeControls } else { ChallengeViewerControls(controller: challenge) }
                 }
+            }
+            .overlay {
+                if challenge == nil, translationRequest == nil, env.chat.playThread != nil { ChatPet(place: .viewer) }
             }
             .onChange(of: challenge?.session.phase) { _, phase in
                 if phase == .idle || phase == .ended { closeViewer() }

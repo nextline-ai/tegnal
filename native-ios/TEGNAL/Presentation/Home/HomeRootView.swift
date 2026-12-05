@@ -3,6 +3,7 @@ import SwiftUI
 /// The app's root: the library and learning mode, with the home scene over them until one is chosen.
 struct HomeRootView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(AppEnvironment.self) private var env
     @State private var stage = HomeStage.shared
 
     var body: some View {
@@ -16,6 +17,12 @@ struct HomeRootView: View {
                     .accessibilityHidden(true)
                 HomeChrome(stage: stage)
             }
+        }
+        .overlay {
+            if env.chat.playThread != nil { ChatPet(place: .library) }
+        }
+        .appFullScreenCover(item: Binding(get: { env.chat.presentation }, set: { env.chat.presentation = $0 })) { item in
+            ChatArea(source: BooruClient.shared, opening: item.threadID)
         }
     }
 }

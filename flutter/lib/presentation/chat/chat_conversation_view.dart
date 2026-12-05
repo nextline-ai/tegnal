@@ -766,29 +766,16 @@ class _ChatConversationViewState extends State<ChatConversationView> {
         if (message.note == true || message.text.isEmpty) {
           final note = resultNote(message);
           if (note == null) return const SizedBox.shrink();
-          final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
-          return Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: ShapeDecoration(color: ChatColors.surface.resolveFrom(context), shape: const StadiumBorder()),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(note.icon, size: 14, color: secondary),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      note.text,
-                      style: TegnalType.style(13, weight: FontWeight.w600, color: secondary),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
+          return Center(child: _resultCapsule(context, note));
         }
-        if (novel) return ChatNovelUserLine(text: message.text, tint: tint);
-        return ChatBubble(text: message.text, tint: tint);
+        // An answer picked after Done or Skip carries the exercise's result: how it went shows above it.
+        final carried = resultNote(message);
+        final line = novel ? ChatNovelUserLine(text: message.text, tint: tint) : ChatBubble(text: message.text, tint: tint);
+        if (carried == null) return line;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [Center(child: _resultCapsule(context, carried)), const SizedBox(height: 14), line],
+        );
       case ChatRole.assistant:
         final latest = message.id == messages.lastOrNull?.id;
         final carried = ChatMarkdown.continuing(message.text, after: _cutBefore(message.id));
@@ -874,6 +861,27 @@ class _ChatConversationViewState extends State<ChatConversationView> {
   /// A tool this app can draw; any other leaves no gap.
   static bool _shows(ChatToolCall tool) => ChatCapability.known.contains(tool.name);
 
+  Widget _resultCapsule(BuildContext context, ({String text, IconData icon}) note) {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: ShapeDecoration(color: ChatColors.surface.resolveFrom(context), shape: const StadiumBorder()),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(note.icon, size: 14, color: secondary),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              note.text,
+              style: TegnalType.style(13, weight: FontWeight.w600, color: secondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// The line shown for a message that only says what happened to an exercise.
   static ({String text, IconData icon})? resultNote(ChatMessage message) {
     String plain(String text) => text.replaceAll('⁠', '');
@@ -958,7 +966,46 @@ class _ChatConversationViewState extends State<ChatConversationView> {
       small: true,
       onPressed: () => chat.retry(thread),
     );
+    final finish = chat.finishReplies(thread);
     return [
+      // Done or Skip was pressed: the result goes with one of these answers (or with what the person types).
+      if (finish != null)
+        Padding(
+          key: const Key('chat.finish.replies'),
+          padding: EdgeInsets.only(left: _indent),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(finish.completed ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.forward_end, size: 14, color: secondary),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      L10n.text(finish.completed ? 'chat.finish.prompt.done' : 'chat.finish.prompt.skip'),
+                      style: TegnalType.style(13, weight: FontWeight.w600, color: secondary),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (index, reply) in finish.replies.indexed)
+                    ChatChip(
+                      key: Key('chat.finish.reply.$index'),
+                      text: reply,
+                      tint: tint,
+                      enabled: chat.state.noticeAccepted && !chat.closed,
+                      onPressed: () => chat.answerFinish(reply, thread: thread),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
       if (failure != null)
         Container(
           key: const Key('chat.failure'),

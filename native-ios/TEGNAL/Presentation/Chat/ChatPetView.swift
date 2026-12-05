@@ -1,0 +1,785 @@
+import SwiftUI
+import UIKit
+
+// The character who holds the censor, sitting on the screen while her task plays in Image Mode. Folded, she is a round
+// portrait of her face with the task's ring and time; she rests against either side and can be dragged or thrown there.
+// A new line from her peeks out beside the portrait. Tapped, a panel opens with her line, the task, the answers to pick
+// after Done or Skip, and a field to talk.
+
+/// Which side she rests on, and how far down, per surface; whether her panel is open.
+@MainActor @Observable
+final class ChatPetSession {
+    static let shared = ChatPetSession()
+    var open = false
+    private var anchors: [String: Anchor] = [:]
+
+    struct Anchor: Equatable {
+        /// She rests against the trailing edge, else the leading one.
+        var trailing: Bool
+        /// Her centre, as a share of the surface's height.
+        var height: CGFloat
+    }
+
+    private init() {}
+
+    func anchor(_ place: ChatPet.Place) -> Anchor {
+        if let anchor = anchors[place.key] { return anchor }
+        let defaults = UserDefaults.standard
+        guard let height = defaults.object(forKey: "chat.pet.y.\(place.key)") as? Double else { return place.anchor }
+        return Anchor(trailing: defaults.object(forKey: "chat.pet.trailing.\(place.key)") as? Bool ?? true, height: CGFloat(height))
+    }
+
+    func move(_ place: ChatPet.Place, to anchor: Anchor) {
+        anchors[place.key] = anchor
+        UserDefaults.standard.set(anchor.trailing, forKey: "chat.pet.trailing.\(place.key)")
+        UserDefaults.standard.set(Double(anchor.height), forKey: "chat.pet.y.\(place.key)")
+    }
+}
+
+/// She sits over a whole surface (`overlay { ChatPet(place:) }`) while a conversation's character is playing
+/// (`ChatStore.playThread`). Only her portrait, her peek and her open panel take touches.
+struct ChatPet: View {
+    enum Place {
+        case library, viewer, chat
+        var key: String {
+            switch self {
+            case .library: "library"
+            case .viewer: "viewer"
+            case .chat: "chat"
+            }
+        }
+        /// Where she first rests: above the dock in the library, near the top elsewhere.
+        var anchor: ChatPetSession.Anchor {
+            ChatPetSession.Anchor(trailing: true, height: self == .library ? 0.7 : 0.2)
+        }
+        /// Room kept clear at the bottom: the dock, or the viewer's menu.
+        var bottomInset: CGFloat { self == .viewer ? 64 : 84 }
+    }
+
+    var place: Place
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var session: ChatPetSession { .shared }
+    @State private var drag: CGSize?
+    @State private var peek: String?
+    @State private var peekToken = 0
+
+    static let portrait: CGFloat = 60
+    static let head: CGFloat = portrait + 12
+    private static let margin: CGFloat = 8
+
+    private var thread: UUID? { env.chat.playThread }
+    private var bot: ChatBot? { thread.flatMap { env.chat.bot(of: $0) } }
+    private var run: ChatExerciseRun? {
+        guard let run = env.chat.run, run.resident, run.threadID == thread else { return nil }
+        return run
+    }
+    private var tint: Color { bot.map(ChatAvatar.color) ?? Color(red: 0.88, green: 0.11, blue: 0.28) }
+    private var speaking: Bool { thread.map { env.chat.isSending($0) } ?? false }
+    private var finishing: ChatStore.FinishReplies? { thread.flatMap { env.chat.finishReplies($0) } }
+    private var goal: Bool { run?.goalReached == true }
+    /// Her latest answer, so a new one can peek out.
+    private var latest: UUID? { thread.flatMap { env.chat.messages($0).last(where: { $0.role == .assistant })?.id } }
+
+    /// Moments the app can see. She decides which picture each one uses, and which one wins.
+    private var moments: Set<String> {
+        var on: Set<String> = []
+        if CensorState.shared.broken { on.insert("unlocked") }
+        if session.open || speaking { on.insert("speaking") }
+        if run?.goalReached == true { on.insert("finished") }
+        if run?.paused == true { on.insert("paused") }
+        on.insert(run == nil ? "staying" : "playing")
+        return on
+    }
+
+    var body: some View {
+        if let thread, let bot {
+            GeometryReader { proxy in
+                let center = headCenter(in: proxy.size)
+                ZStack(alignment: .topLeading) {
+                    if session.open {
+                        // A tap outside folds her panel, as a popover does.
+                        Color.black.opacity(0.001)
+                            .onTapGesture { setOpen(false) }
+                            .accessibilityHidden(true)
+                        panel(thread: thread, bot: bot, center: center, in: proxy.size)
+                    } else if let peek {
+                        peekBubble(peek, center: center, in: proxy.size)
+                    }
+                    portrait(bot: bot, in: proxy.size)
+                        .position(center)
+                }
+            }
+            .onChange(of: latest) { old, new in
+                guard old != nil, new != nil, !session.open, let text = line(thread, bot: bot), !text.isEmpty else { return }
+                showPeek(text)
+            }
+            .onChange(of: finishing?.toolID) { _, toolID in
+                if toolID != nil { setOpen(true) }
+            }
+            .sensoryFeedback(.success, trigger: goal) { old, new in !old && new }
+        }
+    }
+
+    // MARK: Portrait
+
+    private func headCenter(in size: CGSize) -> CGPoint {
+        let anchor = session.anchor(place)
+        let half = Self.head / 2
+        let x = anchor.trailing ? size.width - Self.margin - half : Self.margin + half
+        let low = half + 6, high = max(low, size.height - place.bottomInset - half)
+        var center = CGPoint(x: x, y: min(high, max(low, anchor.height * size.height)))
+        if let drag {
+            center.x = min(size.width - half, max(half, center.x + drag.width))
+            center.y = min(high, max(low, center.y + drag.height))
+        }
+        return center
+    }
+
+    private func portrait(bot: ChatBot, in size: CGSize) -> some View {
+        ZStack {
+            ChatPetRing(run: run, tint: tint)
+            ChatPetPortrait(bot: bot, picture: bot.poseFace(matching: moments), tint: tint)
+                .frame(width: Self.portrait, height: Self.portrait)
+                .overlay(Circle().strokeBorder(.white.opacity(0.92), lineWidth: 2))
+        }
+        .frame(width: Self.head, height: Self.head)
+        .overlay(alignment: .bottom) {
+            if let run { ChatPetClock(run: run, tint: tint).offset(y: 9) }
+        }
+        .overlay(alignment: .topLeading) {
+            if speaking && !session.open { ChatPetTyping(tint: tint).offset(x: -6, y: -4).transition(.scale.combined(with: .opacity)) }
+        }
+        .scaleEffect(drag == nil ? 1 : 1.08)
+        .shadow(color: .black.opacity(drag == nil ? 0.28 : 0.38), radius: drag == nil ? 10 : 16, y: drag == nil ? 4 : 8)
+        .contentShape(Circle())
+        .onTapGesture { setOpen(!session.open) }
+        .gesture(
+            DragGesture(minimumDistance: 6, coordinateSpace: .local)
+                .onChanged { value in
+                    if drag == nil { withAnimation(.easeOut(duration: 0.15)) { peek = nil } }
+                    drag = value.translation
+                }
+                .onEnded { value in
+                    drag = value.translation
+                    let end = headCenter(in: size)
+                    var landed = ChatPetSession.Anchor(trailing: end.x > size.width / 2, height: end.y / max(1, size.height))
+                    // Thrown towards a side, she lands there.
+                    let thrown = value.predictedEndTranslation.width - value.translation.width
+                    if abs(thrown) > 120 { landed.trailing = thrown > 0 }
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.74)) {
+                        session.move(place, to: landed)
+                        drag = nil
+                    }
+                }
+        )
+        .sensoryFeedback(.impact(weight: .light), trigger: session.open)
+        .sensoryFeedback(.selection, trigger: session.anchor(place).trailing)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(bot.name.text)
+        .accessibilityValue(status(bot: bot, at: .now))
+        .accessibilityHint(L10n.text(session.open ? "chat.pet.fold" : "chat.pet.unfold"))
+        .accessibilityAction { setOpen(!session.open) }
+        .accessibilityIdentifier("chat.pet")
+    }
+
+    private func setOpen(_ open: Bool) {
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.84)) {
+            session.open = open
+            if open { peek = nil }
+        }
+    }
+
+    private func showPeek(_ text: String) {
+        peekToken += 1
+        let token = peekToken
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.34, dampingFraction: 0.8)) { peek = text }
+        Task {
+            try? await Task.sleep(for: .seconds(7))
+            guard token == peekToken else { return }
+            withAnimation(.easeOut(duration: 0.3)) { peek = nil }
+        }
+    }
+
+    /// Her new line, beside the portrait towards the middle of the screen. A tap opens the panel.
+    private func peekBubble(_ text: String, center: CGPoint, in size: CGSize) -> some View {
+        let trailing = session.anchor(place).trailing
+        let width = max(120, min(250, size.width - Self.head - Self.margin * 4))
+        let x = trailing ? center.x - Self.head / 2 - 8 - width / 2 : center.x + Self.head / 2 + 8 + width / 2
+        return Text(ChatPet.plain(text))
+            .font(.subheadline)
+            .foregroundStyle(.primary)
+            .lineLimit(3)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(.regularMaterial, in: ChatPetBubbleShape(tail: trailing ? .trailing : .leading))
+            .overlay(ChatPetBubbleShape(tail: trailing ? .trailing : .leading).stroke(tint.opacity(0.35), lineWidth: 1))
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+            .contentShape(Rectangle())
+            .onTapGesture { setOpen(true) }
+            .frame(width: width, alignment: trailing ? .trailing : .leading)
+            .position(x: x, y: center.y)
+            .transition(.asymmetric(insertion: .scale(scale: 0.5, anchor: trailing ? .trailing : .leading).combined(with: .opacity),
+                                    removal: .opacity))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(ChatPet.plain(text))
+            .accessibilityHint(L10n.text("chat.pet.unfold"))
+            .accessibilityIdentifier("chat.pet.peek")
+    }
+
+    // MARK: Panel
+
+    /// The panel opens above her when she sits low, below her when she sits high, against her side.
+    private func panel(thread: UUID, bot: ChatBot, center: CGPoint, in size: CGSize) -> some View {
+        let width = min(size.width - 16, 380)
+        let above = center.y > size.height * 0.55
+        let gap = Self.head / 2 + 14
+        let trailing = session.anchor(place).trailing
+        return ChatPetPanel(place: place, thread: thread, bot: bot, run: run, tint: tint, picture: bot.poseFace(matching: moments),
+                            close: { setOpen(false) }, talk: { talk(thread) })
+            .frame(width: width)
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: Alignment(horizontal: trailing ? .trailing : .leading, vertical: above ? .bottom : .top))
+            .padding(.horizontal, 8)
+            .padding(.top, above ? 0 : center.y + gap)
+            .padding(.bottom, above ? max(0, size.height - center.y + gap) : 0)
+            .transition(.scale(scale: 0.86, anchor: UnitPoint(x: trailing ? 0.95 : 0.05, y: above ? 1 : 0)).combined(with: .opacity))
+    }
+
+    private func talk(_ thread: UUID) {
+        setOpen(false)
+        switch place {
+        case .chat:
+            env.chat.returnToPictures()
+        case .library:
+            env.chat.present(thread)
+        case .viewer:
+            dismiss()
+            Task { try? await Task.sleep(for: .milliseconds(450)); env.chat.present(thread) }
+        }
+    }
+
+    // MARK: Words
+
+    private func status(bot: ChatBot, at date: Date) -> String {
+        ChatPetPanel.status(run: run, speaking: speaking, finishing: finishing != nil, at: date)
+    }
+
+    private func line(_ thread: UUID, bot: ChatBot) -> String? {
+        env.chat.messages(thread).last(where: { $0.role == .assistant }).map { env.chat.display($0.text, bot: bot) }
+    }
+
+    /// One plain line for the peek: pictures and Markdown marks dropped.
+    static func plain(_ text: String) -> String {
+        var out = text.replacingOccurrences(of: #"<img[^>]*>"#, with: "", options: .regularExpression)
+        out = out.replacingOccurrences(of: #"!\[[^\]]*\]\([^)]*\)"#, with: "", options: .regularExpression)
+        for mark in ["**", "__", "`", "#", "> "] { out = out.replacingOccurrences(of: mark, with: "") }
+        return out.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+}
+
+/// The open panel: who she is and how the task stands, her line, the task's controls, the answers to pick, and the field.
+private struct ChatPetPanel: View {
+    let place: ChatPet.Place
+    let thread: UUID
+    let bot: ChatBot
+    let run: ChatExerciseRun?
+    let tint: Color
+    let picture: (url: URL, closeUp: Bool)?
+    let close: () -> Void
+    let talk: () -> Void
+    @Environment(AppEnvironment.self) private var env
+    @State private var draft = ""
+    @State private var lineHeight: CGFloat = 0
+    @FocusState private var typing: Bool
+
+    private var chat: ChatStore { env.chat }
+    private var models: CensorModelStore { .shared }
+    private var finishing: ChatStore.FinishReplies? { chat.finishReplies(thread) }
+    private var sending: Bool { chat.isSending(thread) }
+
+    /// The line under her name: writing, the time left or the count, done, paused, or waiting for an answer.
+    static func status(run: ChatExerciseRun?, speaking: Bool, finishing: Bool, at date: Date) -> String {
+        if speaking { return L10n.text("chat.typing") }
+        guard let run else { return L10n.text(finishing ? "chat.pet.status.answer" : "chat.pet.status.staying") }
+        if run.goalReached { return L10n.text("chat.pet.status.finished") }
+        if run.paused { return L10n.text("chat.pet.status.paused") }
+        if run.isTime { return L10n.text("chat.pet.status.left", ChatExerciseText.clock(run.remaining(at: date))) }
+        return L10n.text("chat.pet.status.count", String(run.count), String(run.exercise.goal.value))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            message
+            if let failure = chat.failures[thread] { failureRow(failure) }
+            if models.installed.isEmpty { modelRow }
+            if let run { ChatPetTaskCard(run: run, tint: tint, finish: finish) }
+            if let finishing { replies(finishing) } else if let offered { offered }
+            field
+            if run == nil && finishing == nil && !sending {
+                Button { withAnimation { chat.putPetAway() } } label: {
+                    Label(L10n.text("chat.pet.away"), systemImage: "xmark.circle")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).frame(minHeight: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat.pet.away")
+            }
+        }
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.16)))
+        .shadow(color: .black.opacity(0.3), radius: 24, y: 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.pet.panel")
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            ChatPetPortrait(bot: bot, picture: picture, tint: tint)
+                .frame(width: 42, height: 42)
+                .overlay(Circle().strokeBorder(tint.opacity(0.7), lineWidth: 1.5))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(bot.name.text).font(.headline).lineLimit(1)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(Self.status(run: run, speaking: sending, finishing: finishing != nil, at: context.date))
+                        .font(.caption).monospacedDigit()
+                        .foregroundStyle(sending ? tint : .secondary)
+                        .lineLimit(1)
+                }
+                .accessibilityIdentifier("chat.pet.status")
+            }
+            Spacer(minLength: 8)
+            headerButton(place == .chat ? "photo.on.rectangle" : "bubble.left.and.text.bubble.right",
+                         L10n.text(place == .chat ? "chat.play.pictures" : "chat.play.talk"), action: talk)
+                .accessibilityIdentifier(place == .chat ? "chat.pet.pictures" : "chat.pet.talk")
+            headerButton("chevron.down", L10n.text("chat.pet.fold"), action: close)
+                .accessibilityIdentifier("chat.pet.fold")
+        }
+    }
+
+    private func headerButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 36, height: 36)
+                .background(Color.primary.opacity(0.08), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(ChatPetPressStyle())
+        .accessibilityLabel(label)
+    }
+
+    /// Her latest line in a speech bubble that grows up to a few lines, then scrolls; dots while she starts writing.
+    private var message: some View {
+        let text = line
+        return Group {
+            if sending && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ChatTypingIndicator(tint: tint, bare: true)
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView {
+                    ChatRichText(text: text, images: bot.images, tint: tint)
+                        .padding(.horizontal, 14).padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lineHeight = $0 }
+                }
+                .defaultScrollAnchor(sending ? .bottom : .top)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(max(lineHeight, 44), 210))
+            }
+        }
+        .background(Color.primary.opacity(0.06), in: ChatPetBubbleShape(tail: .top))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.pet.line")
+    }
+
+    /// What she is writing now, else her latest answer.
+    private var line: String {
+        if sending { return chat.display(chat.streaming?.text ?? "", bot: bot) }
+        return chat.messages(thread).last(where: { $0.role == .assistant }).map { chat.display($0.text, bot: bot) } ?? ""
+    }
+
+    /// The choices her latest answer offers, as under it in the conversation, until one is picked.
+    private var offered: AnyView? {
+        guard !sending, let answer = chat.messages(thread).last, answer.role == .assistant,
+              let tool = answer.tools.last(where: { $0.name == ChatCapability.choices.rawValue && $0.result == nil }),
+              let choices = ChatChoices(tool.input) else { return nil }
+        return AnyView(
+            ChatChoicesView(choices: choices, chosen: nil, enabled: !chat.closed, tint: tint) { option in
+                chat.choose(option, tool: tool.id, in: answer.id, thread: thread)
+            }
+            .accessibilityIdentifier("chat.pet.choices")
+        )
+    }
+
+    private func failureRow(_ failure: ChatError) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(failure.localizedDescription).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+            Spacer(minLength: 4)
+            if failure.retryable {
+                Button(L10n.text("Try Again")) { chat.retry(thread) }
+                    .font(.caption.weight(.semibold)).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(tint)
+                    .disabled(sending)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Without a detection model the window covers nothing: the download, then the censor turns on.
+    private var modelRow: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "eye.slash.fill").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.text("chat.censor.needsModels")).font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let progress = models.progressText {
+                    Text(progress).font(.caption2).foregroundStyle(.secondary)
+                } else if case .failed(let message) = models.phase {
+                    Text(message).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+            if models.progressText == nil {
+                Button(L10n.text("chat.censor.download")) { models.downloadAll(thenEnable: true) }
+                    .font(.caption.weight(.semibold)).buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small).tint(tint)
+                    .disabled(models.isBusy)
+                    .accessibilityIdentifier("chat.pet.download")
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    /// Done or Skip was pressed: one of these goes with the result. Typing below works too.
+    private func replies(_ finishing: ChatStore.FinishReplies) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.text(finishing.completed ? "chat.finish.prompt.done" : "chat.finish.prompt.skip"))
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(Array(finishing.replies.enumerated()), id: \.offset) { index, reply in
+                Button { chat.answerFinish(reply, thread: thread) } label: {
+                    HStack(spacing: 8) {
+                        Text(reply).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 19))
+                    }
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(tint.opacity(0.3)))
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(ChatPetPressStyle())
+                .disabled(chat.closed || sending)
+                .accessibilityIdentifier("chat.pet.reply.\(index)")
+            }
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.pet.replies")
+    }
+
+    private var field: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(L10n.text("chat.pet.say"), text: $draft, axis: .vertical)
+                .lineLimit(1...4)
+                .focused($typing)
+                .submitLabel(.send)
+                .onSubmit(send)
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                .accessibilityIdentifier("chat.pet.field")
+            Button(action: send) {
+                Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 37, height: 37)
+                    .background(canSend ? AnyShapeStyle(tint) : AnyShapeStyle(Color.secondary.opacity(0.35)), in: Circle())
+            }
+            .buttonStyle(ChatPetPressStyle())
+            .disabled(!canSend)
+            .accessibilityLabel(L10n.text("chat.pet.send"))
+            .accessibilityIdentifier("chat.pet.send")
+        }
+    }
+
+    private var canSend: Bool {
+        !chat.closed && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func send() {
+        guard canSend else { return }
+        let text = draft
+        draft = ""
+        chat.send(text, in: thread)
+    }
+
+    /// Done or Skip stays here: the panel offers the answers, the one picked goes with the result, and her answer arrives here.
+    private func finish(_ completed: Bool) {
+        typing = false
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { chat.finishRun(completed: completed) }
+    }
+}
+
+/// The task as it stands: its title, the time left or the count, a bar, and Done and Skip.
+private struct ChatPetTaskCard: View {
+    let run: ChatExerciseRun
+    let tint: Color
+    let finish: (Bool) -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let accent = run.goalReached ? Color.green : tint
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(L10n.text("chat.pet.task")).font(.caption2.weight(.heavy)).foregroundStyle(accent)
+                    Text(run.exercise.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                HStack(alignment: .center, spacing: 12) {
+                    Text(run.isTime ? ChatExerciseText.clock(run.remaining(at: context.date)) : "\(run.count) / \(run.exercise.goal.value)")
+                        .font(.system(size: 30, weight: .bold, design: .rounded)).monospacedDigit()
+                        .contentTransition(.numericText(countsDown: run.isTime))
+                        .foregroundStyle(run.paused ? .secondary : .primary)
+                        .accessibilityIdentifier("chat.pet.timer")
+                    if run.goalReached {
+                        Image(systemName: "checkmark.seal.fill").font(.title3).foregroundStyle(.green)
+                            .transition(.scale.combined(with: .opacity))
+                            .accessibilityLabel(L10n.text("chat.pet.status.finished"))
+                    }
+                    Spacer(minLength: 4)
+                    if run.isTime {
+                        roundButton(run.paused ? "play.fill" : "pause.fill",
+                                    L10n.text(run.paused ? "chat.exercise.resume" : "chat.exercise.pause")) { run.togglePause() }
+                            .disabled(run.goalReached)
+                            .opacity(run.goalReached ? 0.35 : 1)
+                    } else {
+                        roundButton("plus", L10n.text("Increase Count")) { run.adjust(1) }
+                    }
+                }
+                ProgressView(value: ChatPetRing.progress(run, at: context.date)).tint(accent)
+                    .animation(.linear(duration: 0.9), value: ChatPetRing.progress(run, at: context.date))
+                HStack(spacing: 8) {
+                    Button { finish(true) } label: {
+                        Label(L10n.text("chat.exercise.done"), systemImage: "checkmark")
+                            .font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 42)
+                            .background(accent, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(ChatPetPressStyle())
+                    .accessibilityIdentifier("chat.pet.done")
+                    Button { finish(false) } label: {
+                        Text(L10n.text("chat.exercise.skip")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 18).frame(height: 42)
+                            .background(Color.primary.opacity(0.07), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(ChatPetPressStyle())
+                    .accessibilityIdentifier("chat.pet.skip")
+                }
+            }
+            .padding(12)
+            .background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .animation(.snappy, value: run.goalReached)
+        }
+    }
+
+    private func roundButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(tint)
+                .frame(width: 42, height: 42)
+                .background(tint.opacity(0.16), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(ChatPetPressStyle())
+        .accessibilityLabel(label)
+    }
+}
+
+/// The ring around her portrait: how much of the task is done, green once the goal is reached.
+private struct ChatPetRing: View {
+    let run: ChatExerciseRun?
+    let tint: Color
+
+    static func progress(_ run: ChatExerciseRun, at date: Date) -> Double {
+        if run.goalReached { return 1 }
+        let goal = Double(max(1, run.exercise.goal.value))
+        if run.isTime { return min(1, max(0, 1 - Double(run.remaining(at: date)) / goal)) }
+        return min(1, Double(run.count) / goal)
+    }
+
+    var body: some View {
+        if let run {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let accent = run.goalReached ? Color.green : tint
+                let progress = Self.progress(run, at: context.date)
+                ZStack {
+                    Circle().fill(.ultraThinMaterial)
+                    Circle().inset(by: 2.5).stroke(Color.primary.opacity(0.16), lineWidth: 5)
+                    Circle().inset(by: 2.5)
+                        .trim(from: 0, to: progress)
+                        .stroke(accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.9), value: progress)
+                }
+            }
+        } else {
+            Circle().fill(.ultraThinMaterial).overlay(Circle().inset(by: 1.5).stroke(tint.opacity(0.75), lineWidth: 3))
+        }
+    }
+}
+
+/// Time left (or the count) on a small capsule under the portrait.
+private struct ChatPetClock: View {
+    let run: ChatExerciseRun
+    let tint: Color
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 3) {
+                if run.goalReached {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy))
+                } else if run.paused {
+                    Image(systemName: "pause.fill").font(.system(size: 8, weight: .heavy))
+                }
+                Text(run.isTime ? ChatExerciseText.clock(run.remaining(at: context.date)) : "\(run.count)/\(run.exercise.goal.value)")
+                    .font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(run.goalReached ? Color.green : run.paused ? Color.gray : tint, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
+            .fixedSize()
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Three dots on her portrait while she writes.
+private struct ChatPetTyping: View {
+    let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.3)) { context in
+            let step = Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3
+            HStack(spacing: 3) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle().fill(tint).frame(width: 5, height: 5).opacity(reduceMotion || index == step ? 1 : 0.35)
+                }
+            }
+            .padding(.horizontal, 7).padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.35)))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A rounded bubble with a small tail: sideways towards her portrait, or up towards the panel's header.
+private struct ChatPetBubbleShape: Shape {
+    enum Tail { case leading, trailing, top }
+    var tail: Tail
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(roundedRect: rect, cornerRadius: 16, style: .continuous)
+        switch tail {
+        case .top:
+            let x = rect.minX + 26
+            path.move(to: CGPoint(x: x - 7, y: rect.minY + 0.5))
+            path.addLine(to: CGPoint(x: x, y: rect.minY - 6))
+            path.addLine(to: CGPoint(x: x + 7, y: rect.minY + 0.5))
+            path.closeSubpath()
+        case .leading, .trailing:
+            let edge = tail == .trailing ? rect.maxX : rect.minX
+            let out: CGFloat = tail == .trailing ? 6 : -6
+            let inside: CGFloat = tail == .trailing ? -0.5 : 0.5
+            path.move(to: CGPoint(x: edge + inside, y: rect.midY - 7))
+            path.addLine(to: CGPoint(x: edge + out, y: rect.midY))
+            path.addLine(to: CGPoint(x: edge + inside, y: rect.midY + 7))
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+
+/// Shrinks a little under the finger.
+private struct ChatPetPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+/// Her face in a circle: the pose's close-up, or the pose cropped to her face. Her colour and initial until it arrives;
+/// the last face stays while the next one loads, then cross-fades.
+struct ChatPetPortrait: View {
+    let bot: ChatBot
+    let picture: (url: URL, closeUp: Bool)?
+    let tint: Color
+    @State private var image: UIImage?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Circle().fill(LinearGradient(colors: [tint.opacity(0.7), tint], startPoint: .topLeading, endPoint: .bottomTrailing))
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .id(image)
+                        .transition(.opacity)
+                } else {
+                    Text(String(bot.name.text.prefix(1)))
+                        .font(.system(size: proxy.size.width * 0.42, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipShape(Circle())
+        }
+        .task(id: picture?.url) {
+            guard let picture, let face = await ChatPetFace.image(picture.url, closeUp: picture.closeUp) else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { image = face }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Her face from a pose. A close-up (`poses[].face`) is shown as it is; a full pose is cropped to a square around where a
+/// standing figure's face is, the upper middle. Pictures come through `ChatPictureCache`; nothing is stored beyond this launch.
+@MainActor
+enum ChatPetFace {
+    private static var cache: [URL: UIImage] = [:]
+
+    /// The square kept from a full pose of this size: centred across, a little below the top, 38% of the width wide.
+    nonisolated static func crop(_ size: CGSize) -> CGRect {
+        let side = min(size.width * 0.38, size.height)
+        let top = max(0, min(size.height * 0.06, size.height - side))
+        return CGRect(x: (size.width - side) / 2, y: top, width: side, height: side)
+    }
+
+    static func image(_ url: URL, closeUp: Bool) async -> UIImage? {
+        if !closeUp, let cut = cache[url] { return cut }
+        guard let full = await ChatPictureCache.shared.image(url) else { return nil }
+        if closeUp { return full }
+        let rect = crop(full.size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = full.scale
+        format.opaque = true
+        let cut = UIGraphicsImageRenderer(size: rect.size, format: format).image { _ in
+            full.draw(at: CGPoint(x: -rect.minX, y: -rect.minY))
+        }
+        cache[url] = cut
+        return cut
+    }
+}

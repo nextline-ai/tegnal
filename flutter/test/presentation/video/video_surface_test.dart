@@ -91,7 +91,7 @@ void main() {
       expect(find.byType(VideoSoundOnlyCover), findsOneWidget);
       expect(VideoPlayback.shared.controller, same(controller), reason: 'the player keeps its sound');
 
-      state.settings = CensorSettings();
+      state.replace(CensorSettings());
       await tester.pump();
       expect(find.byType(VideoSoundOnlyCover), findsNothing);
       expect(find.byType(vp.VideoPlayer), findsOneWidget);

@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 
 import '../booru/booru_client.dart';
 import '../booru/booru_store.dart';
+import '../censor/censor_models.dart' show CensorModelStore;
+import '../censor/censor_settings.dart' show CensorState;
 import '../content/site_account.dart' show SiteAccount;
 import '../support/l10n.dart';
 import '../video/video_models.dart' show VideoProviding;
@@ -354,15 +356,29 @@ class ChatStore extends ChangeNotifier {
   /// §13.3: how the censor is set now, sent with requests to bots that have a censor tool.
   String? Function() censorState = () => null;
 
+  /// The part tags of the window in use now, after a censor tool in this answer has been applied.
+  List<String> Function() censorPartTags = () => const [];
+
   static ChatStore? _shared;
 
   /// The app's store, made the first time the chatbots open: the real server and secure storage, or the debug fixture
   /// (`TEGNAL_CHAT_FIXTURE`, [ChatFixture]).
-  static ChatStore get shared => _shared ??=
-      ChatFixture.store() ??
-      ChatFixture.redeemHidden(ChatStore(client: ChatClient(), credentials: SecretChatCredentials(SiteAccount.store), disk: ChatDisk.standard));
+  static ChatStore get shared {
+    if (_shared case final store?) return store;
+    final store = _shared =
+        ChatFixture.store() ??
+        ChatFixture.redeemHidden(ChatStore(client: ChatClient(), credentials: SecretChatCredentials(SiteAccount.store), disk: ChatDisk.standard));
+    // Often first asked for while a screen is being built: the screens that follow [live] hear of it once that is done.
+    scheduleMicrotask(() => live.value = store);
+    return store;
+  }
+
   @visibleForTesting
-  static set shared(ChatStore value) => _shared = value;
+  static set shared(ChatStore value) => live.value = _shared = value;
+
+  /// The app's store once it has been made, for screens that only follow a character's play (Image Mode, the viewer,
+  /// the app's root) and should not make the store themselves.
+  static final live = ValueNotifier<ChatStore?>(null);
 
   /// The server gave this device a token (it registers itself, without a code).
   late bool registered;
@@ -564,7 +580,9 @@ class ChatStore extends ChangeNotifier {
   /// Deletes a conversation for good (an answer still arriving or an exercise running in it is stopped first).
   void deleteThread(String id) {
     if (sendingThread == id) cancel();
-    if (run?.threadID == id) stopRun();
+    if (playThread == id) playThread = null;
+    if (run?.threadID == id) stopRun(release: true);
+    _waitingNotes.remove(id);
     _failures.remove(id);
     _conversations.remove(id);
     disk.saveMessages([], id);
@@ -714,7 +732,11 @@ class ChatStore extends ChangeNotifier {
   void send(String text, {required String thread, bool note = false}) {
     final botID = botIDOf(thread);
     if (sendingThread != null || closed || botID == null) return;
-    final trimmed = text.trim().characters.take(ChatWireRequest.maximumUserText).toString();
+    var trimmed = text.trim().characters.take(ChatWireRequest.maximumUserText).toString();
+    // An exercise that ended after the person talked on: its result goes as a line in front of what they say now.
+    final waiting = _waitingNotes.remove(thread);
+    if (waiting != null && !note) trimmed = trimmed.isEmpty ? waiting.note : '${waiting.note}\n$trimmed';
+    final isNote = note || (waiting != null && trimmed == waiting.note);
     final messages = [...this.messages(thread)];
     if (messages.isEmpty) {
       final bot = this.bot(botID);
@@ -723,7 +745,7 @@ class ChatStore extends ChangeNotifier {
     }
     final results = pendingResults(messages);
     if (trimmed.isEmpty && results == null) return;
-    messages.add(ChatMessage(role: ChatRole.user, text: trimmed, results: results, note: note ? true : null));
+    messages.add(ChatMessage(role: ChatRole.user, text: trimmed, results: results, note: isNote ? true : null));
     _setMessages(messages, thread);
     _stream(thread);
   }
@@ -753,7 +775,7 @@ class ChatStore extends ChangeNotifier {
     if (!canRegenerate(thread)) return;
     final messages = [...this.messages(thread)];
     final removed = messages.removeLast();
-    if (run?.messageID == removed.id) stopRun();
+    if (run?.messageID == removed.id) stopRun(release: true);
     _setMessages(messages, thread);
     _stream(thread);
   }
@@ -795,16 +817,56 @@ class ChatStore extends ChangeNotifier {
     send(option, thread: thread);
   }
 
-  /// An exercise was completed or skipped. On the latest answer the coach is told through the tool's result right away.
-  /// When the user talked on meanwhile, the tool was already answered (`shown`), so a short note says how it went.
+  /// An exercise was completed or skipped. Nothing is sent yet: the person picks an answer first ([finishReplies]), and
+  /// the result goes with it. On the latest answer the result is the tool's; when the person talked on meanwhile, the
+  /// tool was already answered (`shown`), so a short note in front of their answer says how it went.
   void finishExercise(ChatExerciseOutcome outcome, {required String tool, required String message, required String thread}) {
     _setResult(outcome.completed ? 'completed' : 'skipped', outcome: outcome, tool: tool, message: message, thread: thread);
-    if (messages(thread).lastOrNull?.id == message) {
-      send('', thread: thread);
-    } else {
-      send(ChatExerciseText.note(outcome), thread: thread, note: true);
+    if (messages(thread).lastOrNull?.id != message) {
+      _waitingNotes[thread] = (tool: tool, completed: outcome.completed, note: ChatExerciseText.note(outcome));
     }
     _changed();
+  }
+
+  /// Finished exercises the person talked over, by thread: the result goes as a note in front of their answer.
+  final Map<String, ({String tool, bool completed, String note})> _waitingNotes = {};
+
+  /// The answers to offer now in a conversation, after Done or Skip. Null while an answer is coming, or when nothing waits.
+  ChatFinishReplies? finishReplies(String thread) {
+    if (sendingThread == thread) return null;
+    final messages = this.messages(thread);
+    ChatExercise? exercise(String toolID) {
+      for (final message in messages.reversed) {
+        for (final tool in message.tools) {
+          if (tool.id == toolID) return ChatExercise.parse(tool.input);
+        }
+      }
+      return null;
+    }
+
+    final waiting = _waitingNotes[thread];
+    if (waiting != null) {
+      final replies = exercise(waiting.tool)?.replies(completed: waiting.completed) ?? ChatExerciseText.replies(completed: waiting.completed);
+      return ChatFinishReplies(tool: waiting.tool, completed: waiting.completed, replies: replies);
+    }
+    final last = messages.lastOrNull;
+    if (last == null || last.role != ChatRole.assistant) return null;
+    final tool = last.tools.where((tool) => tool.name == ChatCapability.exercise.wire && tool.outcome != null).lastOrNull;
+    final card = tool == null ? null : ChatExercise.parse(tool.input);
+    if (tool == null || card == null) return null;
+    final completed = tool.outcome!.completed;
+    return ChatFinishReplies(
+      tool: tool.id,
+      completed: completed,
+      replies: card.replies(completed: completed),
+    );
+  }
+
+  /// One of the answers after Done or Skip: it goes with the exercise's result, without the joiners that keep Korean words
+  /// whole on screen.
+  void answerFinish(String reply, {required String thread}) {
+    if (finishReplies(thread) == null) return;
+    send(reply.replaceAll('\u2060', ''), thread: thread);
   }
 
   /// §13: the card's Undo put the settings back; the tool's result says so to the model.
@@ -836,11 +898,49 @@ class ChatStore extends ChangeNotifier {
   /// The exercise running in a conversation, if any. One at a time.
   ChatExerciseRun? run;
 
+  /// Image Mode should search this. The token changes every time, so the same tags are searched again.
+  ChatHandoff? handoff;
+
+  /// Opens the conversation over the app. A new id presents it again.
+  ChatPresentation? presentation;
+
+  /// Switches the app to Image Mode's Explore. The app sets this once the store is made.
+  void Function() playInImageMode = () {};
+
   void begin(ChatExerciseRun run) {
     stopRun();
     // Views that show the clock listen to the run itself, so its ticks do not redraw every conversation.
     this.run = run;
     run.begin();
+    _changed();
+  }
+
+  /// The conversation whose character is sitting on the screen. A task in Image Mode puts her there, and she stays
+  /// after the timer so the bubble can keep talking. Putting her away, or deleting that conversation, clears it.
+  String? playThread;
+
+  /// She leaves the screen and gives the censor back. A running task stays; the timer is the reason she is sitting there.
+  void putPetAway() {
+    if (run != null) return;
+    playThread = null;
+    final censor = CensorState.shared;
+    if (censor != null && censor.locked) censor.release();
+    _changed();
+  }
+
+  /// Opens the conversation. From the picture viewer, close it first and present a moment later.
+  void present(String thread) {
+    presentation = ChatPresentation(id: (presentation?.id ?? 0) + 1, threadID: thread);
+    _changed();
+  }
+
+  /// Leaves the conversation for the pictures of the running task.
+  void returnToPictures() {
+    final run = this.run;
+    if (run == null || !run.resident) return;
+    presentation = null;
+    handoff = ChatHandoff(token: (handoff?.token ?? 0) + 1, threadID: run.threadID, query: run.tags.join(' '));
+    playInImageMode();
     _changed();
   }
 
@@ -870,6 +970,8 @@ class ChatStore extends ChangeNotifier {
 
     final run = this.run;
     if (run != null && run.threadID == thread) {
+      // A task in Image Mode has no picture panel in the chat. Her bubble is the control.
+      if (run.resident) return null;
       if (find(run.toolID) case final found?) return found;
     }
     bool open(ChatToolCall tool) => tool.result == null && tool.outcome == null && !dismissedExercises.contains(tool.id);
@@ -888,8 +990,9 @@ class ChatStore extends ChangeNotifier {
     return null;
   }
 
-  /// The marker was tapped: the panel shows that exercise and rises.
+  /// The marker was tapped: the panel shows that exercise and rises. A task already playing in Image Mode goes back there.
   void showExercise(String toolID, {required String thread}) {
+    if (run?.toolID == toolID && run?.resident == true) return returnToPictures();
     dismissedExercises.remove(toolID);
     if (run?.toolID != toolID) shownExercise[thread] = toolID;
     panelRaise += 1;
@@ -919,6 +1022,10 @@ class ChatStore extends ChangeNotifier {
     } on Object {
       return false;
     }
+    if (_playsInViewer(exercise, thread: thread)) {
+      _beginInViewer(run);
+      return true;
+    }
     // §11.2: `videos` is video mode's reader while video mode can be used now; null shows the quiet unavailable state.
     run.prepare(chat: this, booru: booru, source: source, videos: videos);
     shownExercise.remove(thread);
@@ -940,11 +1047,36 @@ class ChatStore extends ChangeNotifier {
   }
 
   /// Stops the running exercise without a result (another one started, or the conversation was deleted).
-  void stopRun() {
+  /// Deleting the conversation lets go of a censor it was holding, so the pictures are not stuck.
+  void stopRun({bool release = false}) {
     final run = this.run;
     if (run == null) return;
     run.end();
     this.run = null;
+    if (release && run.resident) CensorState.shared?.release();
+    _changed();
+  }
+
+  /// A preset character plays a tagged task in Image Mode. A bot with only the detailed censor tool keeps the chat's
+  /// own picture panel, so a drawing task is not pulled into the viewer.
+  bool _playsInViewer(ChatExercise exercise, {required String thread}) =>
+      exercise.tags.isNotEmpty && (botOf(thread)?.capabilities.contains(ChatCapability.censorPreset.wire) ?? false);
+
+  bool _ownsCensor(String thread) => botOf(thread)?.capabilities.any((name) => ChatCapability.named(name)?.changesCensor == true) ?? false;
+
+  /// Starts the clock, takes the censor (turning it on), and asks Image Mode to search the task's tags.
+  void _beginInViewer(ChatExerciseRun run) {
+    run
+      ..resident = true
+      ..skipReferences();
+    playThread = run.threadID;
+    shownExercise.remove(run.threadID);
+    begin(run);
+    // She plays with the censor on: a window that is only chosen, with the censor off, covers nothing.
+    ChatCensorTool.hold(canEnable: CensorModelStore.shared?.installed.isNotEmpty ?? false);
+    presentation = null;
+    handoff = ChatHandoff(token: (handoff?.token ?? 0) + 1, threadID: run.threadID, query: run.tags.join(' '));
+    playInImageMode();
     _changed();
   }
 
@@ -1133,6 +1265,19 @@ class ChatStore extends ChangeNotifier {
     if (kDebugMode) debugPrint('chat: compacted thread ${thread.substring(0, 8)} through message ${summary.through.substring(0, 8)}');
   }
 
+  /// The part tags to keep in this thread's pictures: only a bot with a censor tool, and only while a window is in use.
+  List<String> _partTags(String thread) => _ownsCensor(thread) ? censorPartTags() : const [];
+
+  List<String> _tagsOf(Object? input) {
+    final tags = input is Map ? input['tags'] : null;
+    return tags is List
+        ? [
+            for (final tag in tags)
+              if (tag is String) tag,
+          ]
+        : const [];
+  }
+
   void _finishStream(String thread, {ChatError? failure, bool cancelled = false}) {
     final answer = streaming;
     streaming = null;
@@ -1155,7 +1300,31 @@ class ChatStore extends ChangeNotifier {
           tool.result = (made?.result ?? 'Not changed: this app could not read the change.').characters.take(ChatWireRequest.maximumResultText).toString();
           tool.censor = made?.record;
         }
+        // A window's part has to be in the picture, or Keep mosaics the whole frame. Tags the answer added stay after it.
+        final part = _partTags(thread);
+        if (part.isNotEmpty) {
+          if (run?.threadID == thread) run!.useTags(ChatTags.withPart(part, run!.tags));
+          for (final tool in answer.tools) {
+            if (tool.name != ChatCapability.exercise.wire && tool.name != ChatCapability.images.wire) continue;
+            final input = tool.input;
+            if (input is! Map) continue;
+            final extras = _tagsOf(input);
+            if (extras.isEmpty && tool.name == ChatCapability.exercise.wire) continue;
+            input['tags'] = ChatTags.withPart(part, extras);
+          }
+        }
         _setMessages([...messages(thread), answer], thread);
+        // A character who holds the censor starts the task herself: Image Mode opens on her tags, the timer runs, and
+        // the chat's own picture panel is not the place the pictures are seen.
+        final tool = answer.tools.where((tool) => tool.name == ChatCapability.exercise.wire).lastOrNull;
+        final exercise = tool == null ? null : ChatExercise.parse(tool.input);
+        if (tool != null && exercise != null && _playsInViewer(exercise, thread: thread)) {
+          try {
+            _beginInViewer(ChatExerciseRun(exercise: exercise, threadID: thread, messageID: answer.id, toolID: tool.id));
+          } on Object {
+            // An exercise the session engine cannot run stays a card.
+          }
+        }
       }
     }
     _changed();

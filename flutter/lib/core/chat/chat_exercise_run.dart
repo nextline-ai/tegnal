@@ -61,6 +61,12 @@ class ChatExerciseRun extends ChangeNotifier {
   int _videoSearch = 0;
   VideoProviding? videoSource;
 
+  /// The task plays in Image Mode, with the character's timer over the app, instead of the chat's own picture panel.
+  bool resident = false;
+
+  /// No reference search: the pictures are Image Mode's own.
+  void skipReferences() => searching = false;
+
   bool get isTime => exercise.kind == ChallengeGoalMode.time;
 
   /// The clock is stopped (time) — counts are never paused.
@@ -178,7 +184,7 @@ class ChatExerciseRun extends ChangeNotifier {
   }
 
   void useTags(List<String> tags) {
-    this.tags = tags.where(ChatTags.atomic).take(3).toList();
+    this.tags = tags.where(ChatTags.atomic).take(ChatTags.maximum).toList();
     refresh(fallback: false);
   }
 

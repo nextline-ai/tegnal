@@ -373,14 +373,18 @@ class CensorRecipe {
 
 /// A ready-made recipe, chosen with one tap (`CensorPreset`). Its layers can be changed on its own page and put back.
 class CensorPreset {
-  const CensorPreset._(this.id, this.recipe);
+  const CensorPreset._(this.id, this.recipe, [this.tags = const []]);
   final String id;
   final CensorRecipe recipe;
+
+  /// Searches that put this window's part in the picture. A search that names none of them gets the first one added.
+  final List<String> tags;
 
   String get title => L10n.text('censor.preset.$id');
   String get summary => L10n.text('censor.preset.$id.summary');
 
-  static const standardID = 'standard';
+  /// The window a new censor starts on.
+  static const standardID = 'face';
 
   /// The Advanced recipe a person assembles from blocks.
   static const customID = 'custom';
@@ -396,49 +400,78 @@ class CensorPreset {
   /// Every block of the body model, in catalog order.
   static final body = [for (final part in CensorPart.partsFor(CensorPart.publishedClasses['booru-yolo-aa22']!.toSet())) part.id];
 
+  /// The old full cover, kept so a chat tool can still name a body layer and so an old per-model save can be read.
+  /// It is not a choice in the list.
+  static final cover = CensorRecipe([
+    const CensorLayer(id: 'cover.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+    CensorLayer(id: 'cover.body', kind: 'body', blocks: body, margin: 0.02),
+    const CensorLayer(id: 'cover.exposed', kind: 'exposed', blocks: exposed, shape: CensorShape.circle, margin: 0.03),
+    const CensorLayer(id: 'cover.feet', kind: 'feet', blocks: ['feet'], margin: 0.02),
+  ]);
+
   static final all = <CensorPreset>[
     const CensorPreset._(
-      'eyes',
+      'face',
       CensorRecipe([
-        CensorLayer(id: 'eyes.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
+        CensorLayer(id: 'face.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.mosaic, shape: CensorShape.circle, margin: 0.01),
+        CensorLayer(id: 'face.keep', kind: 'keep', blocks: ['head'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
       ]),
-    ),
-    const CensorPreset._('light', CensorRecipe([CensorLayer(id: 'light.exposed', kind: 'exposed', blocks: exposed, shape: CensorShape.circle, margin: 0.03)])),
-    CensorPreset._(
-      standardID,
-      CensorRecipe([
-        const CensorLayer(id: 'standard.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.01),
-        CensorLayer(id: 'standard.body', kind: 'body', blocks: body, margin: 0.02),
-        const CensorLayer(id: 'standard.exposed', kind: 'exposed', blocks: exposed, shape: CensorShape.circle, margin: 0.03),
-        const CensorLayer(id: 'standard.feet', kind: 'feet', blocks: ['feet'], margin: 0.02),
-      ]),
+      ['ahegao', 'torogao'],
     ),
     const CensorPreset._(
-      'strong',
-      CensorRecipe([
-        CensorLayer(id: 'strong.eyes', kind: 'eyes', blocks: ['eyes'], effect: CensorEffect.band, margin: 0.03),
-        CensorLayer(id: 'strong.exposed', kind: 'exposed', blocks: [...exposed, ...bare, ...poses], effect: CensorEffect.black, margin: 0.05),
-        CensorLayer(id: 'strong.body', kind: 'body', blocks: [...clothed, ...heads, ...others], effect: CensorEffect.blur, margin: 0.04, strength: 0.08),
-        CensorLayer(id: 'strong.feet', kind: 'feet', blocks: ['feet'], effect: CensorEffect.blur, margin: 0.04, strength: 0.08),
-      ]),
-    ),
-    const CensorPreset._(
-      'whole',
+      'breasts',
       CensorRecipe([
         CensorLayer(
-          id: 'whole.exposed',
-          kind: 'exposed',
-          blocks: [...exposed, ...bare, ...poses],
-          effect: CensorEffect.blur,
-          shape: CensorShape.whole,
-          strength: 0.12,
+          id: 'breasts.keep',
+          kind: 'keep',
+          blocks: ['bareBreasts', 'bareSideBreast', 'nipples'],
+          mode: CensorMode.keep,
+          margin: 0.05,
+          strength: 0.06,
         ),
       ]),
+      ['breasts', 'nipples', 'huge_breasts'],
+    ),
+    const CensorPreset._(
+      'pussy',
+      CensorRecipe([
+        CensorLayer(id: 'pussy.keep', kind: 'keep', blocks: ['vulva', 'bareCrotch'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
+      ]),
+      ['pussy', 'spread_pussy'],
+    ),
+    const CensorPreset._(
+      'penis',
+      CensorRecipe([
+        CensorLayer(id: 'penis.keep', kind: 'keep', blocks: ['penis'], mode: CensorMode.keep, margin: 0.04, strength: 0.06),
+      ]),
+      ['penis', 'erection'],
+    ),
+    const CensorPreset._(
+      'ass',
+      CensorRecipe([
+        CensorLayer(id: 'ass.keep', kind: 'keep', blocks: ['bareButtocks'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+      ]),
+      ['ass', 'ass_focus'],
+    ),
+    const CensorPreset._(
+      'armpit',
+      CensorRecipe([
+        CensorLayer(id: 'armpit.keep', kind: 'keep', blocks: ['shoulder'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+      ]),
+      ['armpits'],
+    ),
+    const CensorPreset._(
+      'feet',
+      CensorRecipe([
+        CensorLayer(id: 'feet.keep', kind: 'keep', blocks: ['feet'], mode: CensorMode.keep, margin: 0.05, strength: 0.06),
+      ]),
+      ['barefoot', 'pantyhose', 'soles', 'toes', 'footjob'],
     ),
   ];
 
   static CensorPreset? named(String id) => all.where((preset) => preset.id == id).firstOrNull;
 
+  /// The window a new censor starts on.
   static CensorRecipe get standard => named(standardID)!.recipe;
 }
 
@@ -498,6 +531,10 @@ class CensorSettings {
     : custom = custom ?? CensorPreset.standard;
 
   static const enabledKey = 'censor.enabled';
+  static const lockedKey = 'censor.locked';
+
+  /// The person opened the lock themselves. The next censor line tells the character.
+  static const brokenKey = 'censor.lockBroken';
   static const recipesKey = 'censor.recipes.v2';
 
   /// Per-model layers saved before blocks; read once into the new form.
@@ -619,7 +656,7 @@ class CensorSettings {
   /// The old per-model layers as blocks: the standard preset when they were never changed, Advanced otherwise.
   CensorSettings adopt(List<CensorLegacyLayer> legacy) {
     const kinds = {'deepghs-eye-v1-n': 'eyes', 'booru-yolo-aa22': 'body', 'deepghs-censor-v1-n': 'exposed', 'foot-anime-v3': 'feet'};
-    final standard = CensorPreset.standard;
+    final standard = CensorPreset.cover;
     final layers = <CensorLayer>[];
     for (final old in legacy) {
       final classes = CensorPart.publishedClasses[old.modelID];
@@ -672,21 +709,62 @@ class CensorSettings {
 /// The censor settings everyone on this device reads and changes: Settings, the chatbots' censor tools, and the app root that
 /// closes Comics and Video Mode while censor is on. Saved on every change.
 class CensorState extends ChangeNotifier {
-  CensorState(this._defaults) : _settings = CensorSettings.load(_defaults);
+  CensorState(this._defaults)
+    : _settings = CensorSettings.load(_defaults),
+      _locked = _defaults.boolean(CensorSettings.lockedKey) ?? false,
+      _broken = _defaults.boolean(CensorSettings.brokenKey) ?? false;
 
   /// Set once the app's preferences are open (`TegnalApp`).
   static CensorState? shared;
 
   final Preferences _defaults;
   CensorSettings _settings;
+  bool _locked;
+  bool _broken;
 
+  /// Changed through [edit] or [replace], so a hold can refuse a person's write. Saved on every accepted change.
   CensorSettings get settings => _settings;
-  set settings(CensorSettings value) {
+
+  bool get enabled => _settings.enabled;
+
+  /// A character is holding the censor. Settings and Undo do not change it until the character lets go, or the person
+  /// breaks the hold on purpose.
+  bool get locked => _locked;
+
+  /// The person broke the hold. Cleared when a character locks or unlocks.
+  bool get broken => _broken;
+
+  /// The person's edit. Ignored while a character holds the censor.
+  void edit(CensorSettings value) {
+    if (_locked) return;
+    _write(value);
+  }
+
+  /// A character's change, or the app's own (a model download turning it on): it applies even while the censor is held.
+  void replace(CensorSettings value) => _write(value);
+
+  /// The character takes the censor. A hold the person broke is forgotten.
+  void hold() => _hold(locked: true, broken: false);
+
+  /// The character gives the censor back.
+  void release() => _hold(locked: false, broken: false);
+
+  /// The person opens the lock themselves. The next censor line says so.
+  void releaseByPerson() => _hold(locked: false, broken: true);
+
+  void _write(CensorSettings value) {
     if (value == _settings) return;
     _settings = value;
     value.save(_defaults);
     notifyListeners();
   }
 
-  bool get enabled => _settings.enabled;
+  void _hold({required bool locked, required bool broken}) {
+    if (locked == _locked && broken == _broken) return;
+    _locked = locked;
+    _broken = broken;
+    _defaults.set(CensorSettings.lockedKey, locked);
+    _defaults.set(CensorSettings.brokenKey, broken);
+    notifyListeners();
+  }
 }
