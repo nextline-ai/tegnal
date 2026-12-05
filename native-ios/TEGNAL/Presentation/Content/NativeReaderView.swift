@@ -60,6 +60,10 @@ struct NativeReaderView: View {
     @State private var guide = ReaderGuideSession()
     @State private var pendingGuide = false
     @State private var viewports: [Int: CGRect] = [:]
+    /// Long pages in the paged modes, which a tap on the side, an arrow key or auto-advance scrolls through before turning.
+    @State private var pageSteps = ReaderPageSteps()
+    /// Auto-advance moved through a long page instead of turning: it waits again before the next step.
+    @State private var autoSteps = 0
     @State private var toast: String?
     @State private var confirmingDownloadDelete = false
     /// AI translation was asked for on a Japanese work before the comic text models were downloaded.
@@ -328,6 +332,7 @@ struct NativeReaderView: View {
             do {
                 try await Task.sleep(for: .seconds(min(120, max(2, autoSeconds))))
                 try Task.checkCancellation()
+                if stepsThroughPage(1) { autoSteps += 1; return }
                 let next = ReaderLayout.next(currentPage, delta: 1, count: pagesPerSpread, total: gallery.pages.count)
                 if next == currentPage { autoAdvance = false } else { currentPage = next }
             } catch {}
@@ -341,7 +346,11 @@ struct NativeReaderView: View {
             let start = ReaderLayout.start(page, count: pagesPerSpread)
             if start != page { currentPage = start }
             translationRequest = nil
-            if mode != ReaderMode.continuous.rawValue { viewports = [:]; zoomed = false; zoomedPages = [] }
+            if mode != ReaderMode.continuous.rawValue {
+                // A page of the new spread may already have told what part of it shows (a long page, laid out as it came in).
+                let shown = start..<(start + ReaderLayout.count(pagesPerSpread))
+                viewports = viewports.filter { shown.contains($0.key) }; zoomed = false; zoomedPages = []
+            }
             if savesProgress && !opening.needsConfirmation { ReaderPreferences.defaults.set(page + 1, forKey: "reader_page_\(galleryID)") }
             showViewingPage()
             if mode != ReaderMode.continuous.rawValue { followTranslation() }
@@ -432,7 +441,7 @@ struct NativeReaderView: View {
         } else {
             ReaderPager(gallery: gallery, images: images, vertical: mode == ReaderMode.vertical.rawValue, rtl: rtl,
                         current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), viewport: viewportChanged, isActive: readerActive,
-                        turn: accessibleTurn)
+                        turn: accessibleTurn, steps: pageSteps)
                 .id("\(gallery.id):\(mode):\(rtl):\(pagesPerSpread)")
         }
     }
@@ -559,14 +568,16 @@ struct NativeReaderView: View {
     }
 
     private var autoTaskID: String {
-        "\(guide.step?.rawValue ?? -1):\(autoAdvance):\(autoSeconds):\(currentPage):\(pagesPerSpread):\(menuVisible):\(sheet?.rawValue ?? ""):\(showJump):\(zoomed):\(exiting):\(translationRequest?.id.uuidString ?? ""):\(scenePhase):\(gallery?.id ?? 0):\(opening.needsConfirmation)"
+        "\(guide.step?.rawValue ?? -1):\(autoSteps):\(autoAdvance):\(autoSeconds):\(currentPage):\(pagesPerSpread):\(menuVisible):\(sheet?.rawValue ?? ""):\(showJump):\(zoomed):\(exiting):\(translationRequest?.id.uuidString ?? ""):\(scenePhase):\(gallery?.id ?? 0):\(opening.needsConfirmation)"
     }
     private var readerActive: Bool { scenePhase == .active && !exiting && translationRequest == nil && !opening.needsConfirmation }
     private var mayPrefetch: Bool { readerActive && sheet == nil && !zoomed }
     private func viewportChanged(_ index: Int, rect: CGRect, scale: CGFloat) {
         if scale > 1.01 { zoomedPages.insert(index) } else { zoomedPages.remove(index) }
         zoomed = !zoomedPages.isEmpty
-        if rect.width > 0.01, rect.height > 0.01, scale > 1.01 {
+        // Zoomed, or a long page showing part of itself: Translate reads what is on screen.
+        let partial = rect.width < 0.99 || rect.height < 0.99
+        if rect.width > 0.01, rect.height > 0.01, scale > 1.01 || partial {
             if viewports[index] != rect { viewports[index] = rect }
         } else { viewports.removeValue(forKey: index) }
 
@@ -580,8 +591,8 @@ struct NativeReaderView: View {
         }
         guard translationRequest == nil else { return }
         switch command {
-        case .previous: move(rtl ? 1 : -1)
-        case .next: move(rtl ? -1 : 1)
+        case .previous: advance(rtl ? 1 : -1)
+        case .next: advance(rtl ? -1 : 1)
         case .menu: withAnimation(Self.menuMotion) { menuVisible.toggle() }
         case .favorite: bookmark()
         case .details: sheet = .information
@@ -592,7 +603,15 @@ struct NativeReaderView: View {
     static let menuMotion = Animation.spring(response: 0.34, dampingFraction: 0.86)
     private func tapped(_ x: CGFloat) {
         if (0.3...0.7).contains(x) { withAnimation(Self.menuMotion) { menuVisible.toggle() } }
-        else if tapNavigation { move((x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)) }
+        else if tapNavigation { advance((x < 0.3 ? -1 : 1) * (rtl ? -1 : 1)) }
+    }
+    /// A tap on the side or an arrow key: through a long page a screen at a time, then to the next or previous spread.
+    private func advance(_ delta: Int) {
+        if stepsThroughPage(delta) { return }
+        move(delta)
+    }
+    private func stepsThroughPage(_ delta: Int) -> Bool {
+        mode != ReaderMode.continuous.rawValue && pageSteps.step(delta, spread: currentPage, count: pagesPerSpread)
     }
     /// VoiceOver's Next Page and Previous Page, and its three-finger swipe: the page turns and its number is read.
     private func accessibleTurn(_ delta: Int) {

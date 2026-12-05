@@ -25,6 +25,128 @@ final class ReaderUXTests: XCTestCase {
         XCTAssertNil(ReaderPageShape.ratio(.zero))
     }
 
+    func testOnlyFarTallerOrWiderPagesScrollAndSpreadsStayFitted() {
+        let phone = CGSize(width: 440, height: 956), phoneSide = CGSize(width: 956, height: 440)
+        let iPad = CGSize(width: 1032, height: 1376), iPadSide = CGSize(width: 1376, height: 1032)
+        // Automatic shows two pages side by side on an iPad turned on its side: each gets half the width.
+        let iPadHalf = CGSize(width: (1376 - 2) / 2, height: 1032)
+        let page = CGSize(width: 800, height: 1200), spread = CGSize(width: 1600, height: 1130)
+        for place in [phone, phoneSide, iPad, iPadSide, iPadHalf] {
+            XCTAssertNil(ReaderLongPage.axis(image: page, viewport: place), "An ordinary page stays fitted in \(place)")
+            XCTAssertNil(ReaderLongPage.axis(image: spread, viewport: place), "A two-page spread stays fitted in \(place)")
+            XCTAssertEqual(ReaderLongPage.size(image: page, viewport: place, axis: nil).height, min(place.height, place.width * 1.5), accuracy: 0.5)
+        }
+        // A webtoon strip fills an upright phone's width and runs down past the screen.
+        let strip = CGSize(width: 800, height: 12000)
+        XCTAssertEqual(ReaderLongPage.axis(image: strip, viewport: phone), .vertical)
+        func same(_ size: CGSize, _ expected: CGSize, _ message: String = "", line: UInt = #line) {
+            XCTAssertEqual(size.width, expected.width, accuracy: 0.01, message, line: line)
+            XCTAssertEqual(size.height, expected.height, accuracy: 0.01, message, line: line)
+        }
+        same(ReaderLongPage.size(image: strip, viewport: phone, axis: .vertical), CGSize(width: 440, height: 6600))
+        // On an iPad or Mac window on its side the shown part is no wider than it is tall.
+        XCTAssertEqual(ReaderLongPage.size(image: strip, viewport: iPadSide, axis: ReaderLongPage.axis(image: strip, viewport: iPadSide)).width, 1032, accuracy: 0.01)
+        // A strip only a little longer than the phone stays fitted there; an upright iPad, wider for its height, scrolls it.
+        let chunk = CGSize(width: 720, height: 2000)
+        XCTAssertNil(ReaderLongPage.axis(image: chunk, viewport: phone))
+        XCTAssertEqual(ReaderLongPage.axis(image: chunk, viewport: iPad), .vertical)
+        // A panorama on an upright phone is shown about a page's shape tall and pans sideways.
+        let panorama = CGSize(width: 3000, height: 1000)
+        XCTAssertEqual(ReaderLongPage.axis(image: panorama, viewport: phone), .horizontal)
+        same(ReaderLongPage.size(image: panorama, viewport: phone, axis: .horizontal), CGSize(width: 1980, height: 660))
+        XCTAssertEqual(ReaderLongPage.axis(image: panorama, viewport: iPad), .horizontal)
+        XCTAssertEqual(ReaderLongPage.size(image: panorama, viewport: iPad, axis: .horizontal).height, 1376, accuracy: 0.01, "Filling an upright iPad's height")
+        // On a phone on its side the same panorama fits well enough whole.
+        XCTAssertNil(ReaderLongPage.axis(image: panorama, viewport: phoneSide))
+        XCTAssertNil(ReaderLongPage.axis(image: .zero, viewport: phone))
+        XCTAssertNil(ReaderLongPage.axis(image: strip, viewport: .zero))
+    }
+
+    func testDraggingPastALongPagesEndIsLeftToThePagerAndStepsTurnAtTheEnd() {
+        let range: ClosedRange<CGFloat> = 0...1000
+        // Along the page: it moves while there is more that way.
+        XCTAssertTrue(ReaderLongPage.pansWithin(axis: .vertical, movement: CGPoint(x: 0, y: -20), offset: 0, range: range), "Up at the top reads on")
+        XCTAssertFalse(ReaderLongPage.pansWithin(axis: .vertical, movement: CGPoint(x: 0, y: 20), offset: 0, range: range), "Down at the top closes the viewer or goes back")
+        XCTAssertTrue(ReaderLongPage.pansWithin(axis: .vertical, movement: CGPoint(x: 2, y: 20), offset: 500, range: range))
+        XCTAssertFalse(ReaderLongPage.pansWithin(axis: .vertical, movement: CGPoint(x: 0, y: -20), offset: 1000, range: range), "Up at the bottom turns the page")
+        // Across the page the pager always has it.
+        XCTAssertFalse(ReaderLongPage.pansWithin(axis: .vertical, movement: CGPoint(x: -30, y: 5), offset: 500, range: range))
+        XCTAssertFalse(ReaderLongPage.pansWithin(axis: .horizontal, movement: CGPoint(x: -20, y: 0), offset: 1000, range: range), "Left at the right end turns")
+        XCTAssertTrue(ReaderLongPage.pansWithin(axis: .horizontal, movement: CGPoint(x: 20, y: 0), offset: 1000, range: range))
+        XCTAssertFalse(ReaderLongPage.pansWithin(axis: .horizontal, movement: CGPoint(x: 0, y: 40), offset: 500, range: range))
+
+        // A step is most of a screen; at the end it is nil, and the page turns.
+        XCTAssertEqual(ReaderLongPage.step(1, axis: .vertical, rtl: false, offset: 0, range: range, length: 800), 680)
+        XCTAssertEqual(ReaderLongPage.step(1, axis: .vertical, rtl: false, offset: 680, range: range, length: 800), 1000)
+        XCTAssertNil(ReaderLongPage.step(1, axis: .vertical, rtl: false, offset: 1000, range: range, length: 800))
+        XCTAssertNil(ReaderLongPage.step(-1, axis: .vertical, rtl: false, offset: 0, range: range, length: 800))
+        XCTAssertEqual(ReaderLongPage.step(-1, axis: .vertical, rtl: true, offset: 1000, range: range, length: 800), 320, "Up a tall page whatever the reading direction")
+        // Read right to left, a wide page starts at its right end and reads leftwards.
+        XCTAssertEqual(ReaderLongPage.start(axis: .horizontal, rtl: true, atEnd: false, range: range), 1000)
+        XCTAssertEqual(ReaderLongPage.step(1, axis: .horizontal, rtl: true, offset: 1000, range: range, length: 400), 660)
+        XCTAssertNil(ReaderLongPage.step(1, axis: .horizontal, rtl: true, offset: 0, range: range, length: 400))
+        XCTAssertEqual(ReaderLongPage.start(axis: .horizontal, rtl: false, atEnd: false, range: range), 0)
+        // Reached going back, a page opens at its end.
+        XCTAssertEqual(ReaderLongPage.start(axis: .vertical, rtl: false, atEnd: true, range: range), 1000)
+        XCTAssertEqual(ReaderLongPage.start(axis: .horizontal, rtl: true, atEnd: true, range: range), 0)
+    }
+
+    @MainActor func testLongPageScrollsWithItsTranslationAndStepsBeforeTheSpreadTurns() {
+        let steps = ReaderPageSteps()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let view = PageScrollView()
+        view.frame = window.bounds
+        window.addSubview(view)
+        view.setLongPage(ReaderLongPageContext(index: 4, rtl: false, arrivesAtEnd: { false }, steps: steps))
+        view.update(image: UIGraphicsImageRenderer(size: CGSize(width: 100, height: 1000)).image { _ in }, contentID: "long")
+        view.setTranslation([ReaderTextRegion(text: "Down here", bounds: CGRect(x: 0.1, y: 0.05, width: 0.5, height: 0.02))])
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.longAxis, .vertical)
+        XCTAssertEqual(view.contentSize.width, 400, accuracy: 0.01, "Filling the width")
+        XCTAssertEqual(view.contentSize.height, 4000, accuracy: 0.01)
+        XCTAssertEqual(view.contentOffset, .zero, "Opening at its top")
+        // The label is drawn in the page's coordinates, so it moves with the page.
+        let label = view.imageView.subviews.compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "reader.translation.text.0" }
+        XCTAssertEqual(label?.frame.minY ?? 0, 4000 * 0.93 - 3, accuracy: 1, "Its box, padded by 3 points")
+        let onScreen = { label.map { window.convert($0.frame, from: view.imageView).minY } ?? 0 }
+        let before = onScreen()
+        view.contentOffset = CGPoint(x: 0, y: 3000)
+        XCTAssertEqual(onScreen(), before - 3000, accuracy: 1)
+
+        // A step on moves within the page while it has more; at the end the spread turns instead.
+        XCTAssertFalse(steps.step(1, spread: 2, count: 2), "Not the spread on screen")
+        view.contentOffset = CGPoint(x: 0, y: 3200)
+        XCTAssertFalse(steps.step(1, spread: 4, count: 1), "At its end")
+        XCTAssertTrue(steps.step(-1, spread: 4, count: 1), "Back up the page")
+        view.setContentOffset(CGPoint(x: 0, y: 1000), animated: false)
+        XCTAssertTrue(steps.step(1, spread: 4, count: 2))
+
+        // Reached going back, it opens at its end; a page that is not long stays fitted and steps nowhere.
+        let back = PageScrollView()
+        back.frame = window.bounds
+        window.addSubview(back)
+        back.setLongPage(ReaderLongPageContext(index: 3, rtl: false, arrivesAtEnd: { true }, steps: steps))
+        back.update(image: UIGraphicsImageRenderer(size: CGSize(width: 100, height: 1000)).image { _ in }, contentID: "back")
+        back.layoutIfNeeded()
+        XCTAssertEqual(back.contentOffset.y, 3200, accuracy: 0.5)
+        let ordinary = PageScrollView()
+        ordinary.frame = window.bounds
+        window.addSubview(ordinary)
+        ordinary.setLongPage(ReaderLongPageContext(index: 6, rtl: false, arrivesAtEnd: { false }, steps: steps))
+        ordinary.update(image: UIGraphicsImageRenderer(size: CGSize(width: 800, height: 1200)).image { _ in }, contentID: "page")
+        ordinary.layoutIfNeeded()
+        XCTAssertNil(ordinary.longAxis)
+        XCTAssertFalse(ordinary.panGestureRecognizer.isEnabled, "An ordinary page leaves swipes to the pager")
+        XCTAssertFalse(steps.step(1, spread: 6, count: 1))
+        // Without the paged modes' context (Continuous Scroll, translation canvases) a long page stays fitted.
+        let fitted = PageScrollView()
+        fitted.frame = window.bounds
+        fitted.update(image: UIGraphicsImageRenderer(size: CGSize(width: 100, height: 1000)).image { _ in })
+        fitted.layoutIfNeeded()
+        XCTAssertNil(fitted.longAxis)
+        XCTAssertEqual(fitted.contentSize.height, 800, accuracy: 0.5)
+    }
+
     func testTranslationJoinsTheLinesOfOneBalloonAndKeepsNeighboursApart() {
         // Vision's origin is at the bottom left; three close lines and one balloon beside them.
         let lines = [
