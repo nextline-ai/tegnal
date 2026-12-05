@@ -214,6 +214,24 @@ void main() {
       expect(loader.lastLoadedPage, 5);
     });
 
+    // testWorksKeptAsCardsLastUntilTheListStartsOver.
+    test('works kept as cards last until the list starts over; trimmed ones are forgotten', () async {
+      final source = _PageRecordingSource();
+      final loader = GalleryFeedLoader(
+        source: source,
+        images: PageImageStore(source: source),
+      );
+      addTearDown(loader.dispose);
+      await loader.load(const GalleryQuery(), reset: true, site: 'catalog.example');
+      await loader.load(const GalleryQuery(), reset: false);
+      loader.keepAsCards(loader.items.take(30));
+      expect(loader.keptAsCards, hasLength(30));
+      loader.trimLeading(24);
+      expect(loader.keptAsCards, loader.items.take(6).toSet());
+      await loader.load(const GalleryQuery(), reset: true);
+      expect(loader.keptAsCards, isEmpty);
+    });
+
     // testSearchFieldSettlesWholeAndTucksAwayOnlyBeforeUse: Saved's folder lists.
     test('the search field settles whole and tucks away only before the list is used', () {
       expect(SearchFieldPlacement.settle(0), isNull);

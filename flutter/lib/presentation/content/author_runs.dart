@@ -68,6 +68,14 @@ abstract final class AuthorRuns {
     return accepted;
   }
 
+  /// `AuthorRuns.artists(_:keptAsCards:)`: the artists runs are made from, with each work kept as
+  /// a card standing as one not loaded yet: it counts as a work between two of a run but joins
+  /// none. A work stays a card once its row has been scrolled with; a run taking it later moved
+  /// the rows on screen, and every row above the screen, while the list was scrolled.
+  static List<List<String>?> keepingCards(List<List<String>?> artists, bool Function(int index) keptAsCard) => [
+    for (var index = 0; index < artists.length; index++) keptAsCard(index) ? null : artists[index],
+  ];
+
   /// A search for one artist lists that artist's works, which are never folded into a run of
   /// theirs: an `artist:` term, or words that are the name of an artist of the first works found
   /// ("Some Artist", "some_artist" and "artist:some_artist" all count).

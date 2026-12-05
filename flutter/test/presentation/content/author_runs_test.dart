@@ -117,6 +117,26 @@ void main() {
     ]);
   });
 
+  // testWorksKeptAsCardsNeverJoinALaterRun.
+  test('works whose rows were scrolled with stay cards when their artist turns out to have a run', () {
+    // Works 0–3 were on screen as cards before anyone knew works 4, 6 and 7 are by A as well.
+    final artists = <List<String>?>[
+      ['X'], ['A'], ['Y'], ['A'], ['A'], ['Z'], ['A'], ['A'], //
+    ];
+    final kept = AuthorRuns.keepingCards(artists, (index) => index < 4);
+    expect(kept.take(4), everyElement(isNull));
+    expect(kept.skip(4), artists.skip(4));
+    // Without the rows kept, A's run takes works 1 and 3 out of the first two rows.
+    expect(AuthorRuns.runs(artists, columns: 2), [
+      const AuthorRun('A', [1, 3, 4, 6, 7]),
+    ]);
+    final before = AuthorRuns.lines(4, const [], 2);
+    final after = AuthorRuns.lines(8, AuthorRuns.runs(kept, columns: 2), 2);
+    expect(after.take(before.length), before, reason: 'the rows already shown stay as they were');
+    expect(after[2].run, const AuthorRun('A', [4, 6, 7]));
+    expect(after.last.positions, [5]);
+  });
+
   test("a run takes its first work's place after the row it starts in", () {
     const run = AuthorRun('A', [1, 2, 4]);
     expect(AuthorRuns.lines(7, [run], 2), [

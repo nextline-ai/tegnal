@@ -41,6 +41,53 @@ void main() {
     expect(ContentEnvironment.fixture(preferences: preferences).mangaUsesLegacySingleColumn, isTrue);
   });
 
+  // testCardsKeepTheirHeightWhenTheirDetailsArrive.
+  for (final listsTags in [false, true]) {
+    testWidgets('a ${listsTags ? 'tag list row' : 'card'} is as tall before its details arrive as after', (tester) async {
+      expect(ComicsTagRow.chipsHeight(15.6, lines: 3), 3 * 20 + 2 * 4);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Future<double> height(GalleryCardLayout Function(ArtworkCellStyle style) card) async {
+        await tester.pumpWidget(
+          CupertinoApp(
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(390, 844)),
+              child: CustomScrollView(
+                slivers: [
+                  ArtworkGridSliver(
+                    itemCount: 1,
+                    preferences: ArtworkGridPreferences(listsTags: listsTags, showsCategories: true),
+                    itemBuilder: (context, index, style) => card(style),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        return tester.getSize(find.byType(GalleryCardLayout)).height;
+      }
+
+      const cover = ColoredBox(color: Color(0xFF808080));
+      final waiting = await height((style) => GalleryCardLayout(style: style, title: 'Work 900000001', artists: '', language: '', cover: cover));
+      final loaded = await height(
+        (style) => GalleryCardLayout(
+          style: style,
+          title: 'A long work title that needs two lines to be read in full on a phone screen',
+          artists: 'Some Artist',
+          language: 'japanese',
+          pages: 24,
+          category: 'Doujinshi',
+          categoryColor: galleryCategoryColor('doujinshi'),
+          tags: ['series:sample series', 'female:long hair', for (var tag = 0; tag < 30; tag++) 'tag:sample $tag'],
+          cover: cover,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(waiting, closeTo(loaded, 0.5));
+    });
+  }
+
   for (final (name, scale) in [('standard', 1.0), ('accessibility', 2.0)]) {
     testWidgets('a row lays out at phone width without overflow, $name text', (tester) async {
       tester.view.physicalSize = const Size(390, 844);

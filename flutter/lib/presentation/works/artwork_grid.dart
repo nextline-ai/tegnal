@@ -400,7 +400,7 @@ class GalleryCardLayout extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (style.showsTitle || style.showsArtists && artists.isNotEmpty) ...[
+                if (style.showsTitle || style.showsArtists) ...[
                   SizedBox(height: style.inset(6)),
                   Padding(
                     padding: EdgeInsets.symmetric(horizontal: style.inset(2)),
@@ -422,10 +422,13 @@ class GalleryCardLayout extends StatelessWidget {
                             ).copyWith(height: 1.2),
                             textScaler: TextScaler.noScaling,
                           ),
-                        if (style.showsTitle && style.showsArtists && artists.isNotEmpty) SizedBox(height: style.inset(2)),
-                        if (style.showsArtists && artists.isNotEmpty)
+                        if (style.showsTitle && style.showsArtists) SizedBox(height: style.inset(2)),
+                        // The artists' line keeps its room before they are known (and for a work that
+                        // names none): a card that grew when its details arrived pushed every row under
+                        // it down while the list was scrolled, which read as the list jittering.
+                        if (style.showsArtists)
                           Text(
-                            artists,
+                            artists.isEmpty ? ' ' : artists,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TegnalType.style(style.fontSize(textScale.scale(12), minimum: 9), color: TegnalColors.secondaryLabel.resolveFrom(context)),
@@ -447,65 +450,78 @@ class GalleryCardLayout extends StatelessWidget {
     final label = TegnalColors.label.resolveFrom(context);
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     final details = [_pageText, showsLanguage ? language : ''].where((part) => part.isNotEmpty).join(' · ');
-    final capsule = !style.showsCategory || category.isEmpty
+    Widget categoryCapsule(String text) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: ShapeDecoration(color: categoryColor, shape: const StadiumBorder()),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TegnalType.style(11, weight: FontWeight.w700, color: const Color(0xFFFFFFFF)),
+      ),
+    );
+    // Every line keeps its room while the work's details are still on their way, so a row never
+    // grows under the reader's eyes and pushes the rows below it down.
+    Widget unseen(Widget child) => Visibility(visible: false, maintainSize: true, maintainAnimation: true, maintainState: true, child: child);
+    final capsule = !style.showsCategory
         ? null
-        : Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: ShapeDecoration(color: categoryColor, shape: const StadiumBorder()),
-            child: Text(
-              category,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TegnalType.style(11, weight: FontWeight.w700, color: const Color(0xFFFFFFFF)),
-            ),
-          );
-    final detail = details.isEmpty
-        ? null
-        : Text(
-            details,
-            maxLines: accessibility ? 2 : 1,
-            overflow: TextOverflow.ellipsis,
-            style: TegnalType.style(12, color: secondary),
-          );
+        : category.isEmpty
+        ? unseen(categoryCapsule(' '))
+        : categoryCapsule(category);
+    final detail = Text(
+      details.isEmpty ? ' ' : details,
+      maxLines: accessibility ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+      style: TegnalType.style(12, color: secondary),
+    );
     final lines = <Widget>[
       if (style.showsTitle)
         Padding(
           padding: EdgeInsets.only(right: marked ? 26 : 0),
-          child: Text(
-            title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TegnalType.style(15, weight: FontWeight.w600, color: label),
+          child: Stack(
+            children: [
+              // Two lines tall, however long the title.
+              unseen(Text('\n', maxLines: 2, style: TegnalType.style(15, weight: FontWeight.w600, color: label))),
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TegnalType.style(15, weight: FontWeight.w600, color: label),
+              ),
+            ],
           ),
         ),
-      if (style.showsArtists && artists.isNotEmpty)
+      if (style.showsArtists)
         Text(
-          artists,
+          artists.isEmpty ? ' ' : artists,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TegnalType.style(12, color: secondary),
         ),
       // Large text puts the pages and language under the category instead of cutting them off.
-      if (capsule != null || detail != null)
-        if (accessibility)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [?capsule, if (capsule != null && detail != null) const SizedBox(height: 4), ?detail],
-          )
-        else
-          Row(
-            children: [
-              ?capsule,
-              if (capsule != null && detail != null) const SizedBox(width: 6),
-              if (detail != null) Flexible(child: detail),
-            ],
-          ),
-      if (chips.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: ComicsTagChips(chips: chips, width: style.width - coverWidth - 22),
+      if (accessibility)
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [?capsule, if (capsule != null) const SizedBox(height: 4), detail],
+        )
+      else
+        Stack(
+          children: [
+            // The category's height, kept before the category is known.
+            if (capsule != null && category.isEmpty) capsule,
+            Row(
+              children: [
+                if (capsule != null && category.isNotEmpty) ...[capsule, const SizedBox(width: 6)],
+                Flexible(child: detail),
+              ],
+            ),
+          ],
         ),
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: ComicsTagChips(chips: chips, width: style.width - coverWidth - 22),
+      ),
     ];
     return ClipRSuperellipse(
       borderRadius: BorderRadius.circular(12),

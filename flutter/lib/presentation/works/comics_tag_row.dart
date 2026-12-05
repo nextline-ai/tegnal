@@ -35,6 +35,12 @@ abstract final class ComicsTagRow {
   static const double stripWidth = 130;
   static const lines = 3;
 
+  /// The height the tag chips take at most: [lines] lines of pills 4 points apart.
+  static double chipsHeight(double lineHeight, {required int lines}) {
+    final count = math.max(1, lines);
+    return count * (lineHeight.ceilToDouble() + 4) + (count - 1) * 4;
+  }
+
   static String key(int kind, String name) => '$kind:${SavedCollectionKind.identity(name)}';
 
   static Set<String> savedKeys(List<ArtistMemo> values) => {for (final value in values) key(value.kind, value.name)};
@@ -146,8 +152,19 @@ class ComicsTagChips extends StatelessWidget {
         style: style.copyWith(color: color),
       ),
     );
-    return SizedBox(
+    final line = TextPainter(
+      text: TextSpan(text: 'Ag', style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final lineHeight = line.height;
+    line.dispose();
+    // As tall as its lines can be, tags or not yet: the row keeps one height from the start.
+    return Container(
       width: available,
+      constraints: BoxConstraints(minHeight: ComicsTagRow.chipsHeight(lineHeight, lines: accessibility ? 2 : ComicsTagRow.lines)),
+      alignment: AlignmentDirectional.topStart,
       child: Wrap(
         spacing: 4,
         runSpacing: 4,
