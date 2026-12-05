@@ -359,7 +359,7 @@ struct ChatCensorPreset: Codable, Equatable, Sendable {
     var margin: String
     var words: String
 
-    static let presets = CensorPreset.all.map(\.id) + [CensorPreset.customID, "off", "same"]
+    static let presets = CensorPreset.all.map(\.id) + Array(CensorPreset.renamed.keys) + [CensorPreset.customID, "off", "same"]
     static let effects = ["mosaic", "blur", "black", "same"]
     static let strengths = ["lower", "higher", "same"]
     static let margins = ["smaller", "larger", "same"]
@@ -375,16 +375,19 @@ struct ChatCensorPreset: Codable, Equatable, Sendable {
         switch preset {
         case "off": settings.enabled = false
         case "same": break
-        default: settings.selection = preset; settings.enabled = canEnable
+        default: settings.selection = CensorPreset.renamed[preset] ?? preset; settings.enabled = canEnable
         }
         var layers = settings.layers
+        // Words go on the eye band when the window has one, else over everything it covers.
+        let banded = layers.contains { $0.effect == .band }
         for index in layers.indices {
             if effect != "same", layers[index].effect != .band, let value = CensorEffect(rawValue: effect) { layers[index].effect = value }
             if strength == "higher" { layers[index].strength = min(CensorSettings.strengthRange.upperBound, layers[index].strength * 1.5) }
             if strength == "lower" { layers[index].strength = max(CensorSettings.strengthRange.lowerBound, layers[index].strength / 1.5) }
-            if margin == "larger" { layers[index].margin = min(CensorSettings.marginRange.upperBound, layers[index].margin + 0.02) }
-            if margin == "smaller" { layers[index].margin = max(CensorSettings.marginRange.lowerBound, layers[index].margin - 0.02) }
-            if words != "same" { layers[index].text = String(words.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(CensorSettings.maximumText)) }
+            // The margin is the room around the kept part; what a window covers on top keeps its own.
+            if margin == "larger", layers[index].mode == .keep { layers[index].margin = min(CensorSettings.marginRange.upperBound, layers[index].margin + 0.02) }
+            if margin == "smaller", layers[index].mode == .keep { layers[index].margin = max(CensorSettings.marginRange.lowerBound, layers[index].margin - 0.02) }
+            if words != "same", !banded || layers[index].effect == .band { layers[index].text = String(words.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(CensorSettings.maximumText)) }
         }
         settings.layers = layers
         return settings
