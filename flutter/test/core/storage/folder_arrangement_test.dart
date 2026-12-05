@@ -225,7 +225,7 @@ void main() {
     expect(ids(lines.skip(1).expand((line) => line.works)), [4, 2]);
     expect(ids(FolderArrangement.members(group.page, works, FolderSort.saved)), [5, 3, 1]);
     // A work that names an artist groups under the artist, not its circle.
-    expect(work(9, 'X', artists: 'A', groups: 'Circle').artistNames, ['A']);
+    expect(work(9, 'X', artists: 'A', groups: 'Circle').folderArtistNames, ['A']);
   });
 
   // testCircleAndArtistOfTheSameNameShareAGroup.

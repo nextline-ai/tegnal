@@ -89,7 +89,7 @@ class FolderArrangement {
           return order != 0 ? order : a.compareTo(b);
         });
       case FolderSort.artist:
-        final primary = primaryNames(works, (work) => work.artistNames);
+        final primary = primaryNames(works, (work) => work.folderArtistNames);
         final titles = [for (final work in works) naturalKey(_displayTitle(work))];
         final artists = [for (final name in primary) name == null ? null : naturalKey(name.name)];
         return _byIndex(works, (a, b) {
@@ -178,13 +178,13 @@ class FolderArrangement {
       case FolderGrouping.none:
         return List.filled(works.length, null);
       case FolderGrouping.artist:
-        // A work without an artist groups under its circle (`artistNames`); one with neither
+        // A work without an artist groups under its circle (`folderArtistNames`); one with neither
         // stays loose, where it is, rather than in a group of works by nobody named.
-        return primaryNames(works, (work) => work.artistNames);
+        return primaryNames(works, (work) => work.folderArtistNames);
       case FolderGrouping.series:
         return primaryNames(works, (work) => work.seriesNames);
       case FolderGrouping.story:
-        final artists = primaryNames(works, (work) => work.artistNames);
+        final artists = primaryNames(works, (work) => work.folderArtistNames);
         return [
           for (var index = 0; index < works.length; index++)
             () {
@@ -479,10 +479,15 @@ class GroupPage {
 }
 
 extension WorkArrangementNames on Work {
-  /// The names a folder groups and sorts by artist: the work's artists, or its groups (circles)
-  /// when it names no artist, or only names that say nobody in particular. A circle and an
-  /// artist whose names fold alike are one name, so they share a group.
   List<String> get artistNames {
+    final found = _names(artists);
+    return found.isEmpty ? _names(groups) : found;
+  }
+
+  /// The names a Saved folder groups and sorts by artist: the work's artists, or its groups
+  /// (circles) when it names no artist, or only names that say nobody in particular. A circle
+  /// and an artist whose names fold alike are one name, so they share a group.
+  List<String> get folderArtistNames {
     final found = _names(artists);
     final named = found.any((name) {
       final key = FolderArrangement.fold(name);
