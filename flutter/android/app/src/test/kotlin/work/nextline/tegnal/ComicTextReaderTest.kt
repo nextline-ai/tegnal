@@ -64,6 +64,60 @@ class ComicTextReaderTest {
         }
     }
 
+    /** A balloon of the language samples (docs/ocr/model/samples/expected-lang.json): its text and its outline's box. */
+    private class Drawn(val text: String, val language: String, val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        /** About where the lettering sits inside the outline. */
+        val lettering get() = PageText.Box(left + (right - left) * 22 / 100, top + (bottom - top) * 30 / 100, right - (right - left) * 22 / 100, bottom - (bottom - top) * 30 / 100)
+    }
+
+    /** ML Kit stands in by the samples' own text: each balloon whose lettering lies in the area comes back as one line. */
+    private fun drawnText(balloons: List<Drawn>) = ComicTextReader.BlockText { area, _ ->
+        balloons.filter { it.lettering.centerX in area.left until area.right && it.lettering.centerY in area.top until area.bottom }
+            .map { PageText.Piece(it.lettering, it.text, it.language, 1) }
+    }
+
+    /**
+     * English and a mixed page of no known language (`testModelsReadOtherLanguagesBlockByBlock` on iOS): the detector finds
+     * every balloon, the two balloons it takes as one block come back as two pieces each set over its own lettering, and on the
+     * mixed page the Japanese balloon goes to Manga OCR while the English and Korean ones keep the text recognizer's reading.
+     */
+    @Test fun otherLanguagesAreReadBlockByBlock() {
+        val english = File(root ?: File("."), "samples/lang-en.png")
+        assumeTrue("The language samples are not on this computer.", english.isFile)
+        val folder = modelFolder()
+        try {
+            val models = ComicTextReader.models(folder, 3)
+            val balloons = listOf(
+                Drawn("WAIT FOR ME...", "en", 647, 80, 953, 284), Drawn("I WON'T RUN AWAY AGAIN!", "en", 121, 110, 479, 314),
+                Drawn("THAT'S NOT FAIR!", "en", 234, 730, 600, 934), Drawn("ARE YOU REALLY OKAY?", "en", 520, 778, 950, 982),
+                Drawn("THAT NIGHT, IN TOKYO", "en", 60, 1420, 490, 1490),
+            )
+            val (argb, width, height) = pixels(english)
+            val read = ComicTextReader.readTypeset(argb, width, height, models, recognizer = ComicTextReader.Recognizer.Known("en"), blockText = drawnText(balloons))
+            println(read.map { (piece, layout) -> "${piece.text} ${piece.box} enclosed=${layout?.enclosed}" })
+            for (balloon in balloons) assertTrue("${balloon.text} in ${read.map { it.first.text }}", read.count { it.first.text == balloon.text } == 1)
+            val left = read.first { it.first.text == "THAT'S NOT FAIR!" }.first.box
+            val right = read.first { it.first.text == "ARE YOU REALLY OKAY?" }.first.box
+            assertTrue("the joined balloons keep apart: $left $right", left.centerX < right.left && right.centerX > left.right)
+            assertTrue(read.all { it.second?.patch != null })
+
+            val mixed = listOf(
+                Drawn("どうしてここにいるの？", "ja", 713, 80, 927, 469), Drawn("ARE YOU REALLY OKAY?", "en", 125, 130, 535, 334),
+                Drawn("내일 아침 역에서 만나자", "ko", 393, 870, 727, 1092),
+            )
+            val (page, mixedWidth, mixedHeight) = pixels(File(root, "samples/lang-mixed.png"))
+            // The stand-in reads the Japanese balloon as kana, which sends it to Manga OCR: it reads the page itself.
+            val stand = drawnText(mixed.map { if (it.language == "ja") Drawn("どうし", "ja", it.left, it.top, it.right, it.bottom) else it })
+            val script = ComicTextReader.readTypeset(page, mixedWidth, mixedHeight, models, recognizer = ComicTextReader.Recognizer.Script, blockText = stand)
+            println(script.map { it.first.text })
+            assertTrue(script.map { it.first.text }.toString(), script.map { it.first.text }.toSet() == mixed.map { it.text }.toSet())
+            assertEquals("ja", script.first { it.first.text.startsWith("どう") }.first.language)
+        } finally {
+            ComicTextReader.forget()
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun inkColorTakesThePaperBackOutOfSoftStrokes() {
         fun blend(ink: Int, paper: Int, share: Double): Int {
             fun c(shift: Int) = (((ink shr shift) and 255) * share + ((paper shr shift) and 255) * (1 - share)).roundToInt()

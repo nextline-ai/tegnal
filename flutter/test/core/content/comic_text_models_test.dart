@@ -11,6 +11,7 @@ import 'package:tegnal/core/content/comic_text_models.dart';
 import 'package:tegnal/core/content/manga_urls.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/presentation/content/comic_text_settings_view.dart';
+import 'package:tegnal/presentation/content/image_translation.dart';
 import 'package:tegnal/presentation/design/ios_controls.dart';
 
 import '../../support/addon_market_fixtures.dart';
@@ -126,6 +127,38 @@ void main() {
       expect(installed.usable, (folder: files.current.path, version: 4));
       installed.offered = listing(version: 5);
       expect(installed.updateAvailable, isTrue);
+    });
+
+    // Since 2026-12-06 every page goes to the native reader with the models once they are here: Japanese works are read
+    // with Manga OCR, other languages and image mode (no language) block by block; the native side picks the reader.
+    test('image translation hands the models over for every language, image mode included', () async {
+      const translation = MethodChannel('work.nextline.tegnal/translation');
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <Map<Object?, Object?>>[];
+      messenger.setMockMethodCallHandler(paths, (call) async => root.path);
+      messenger.setMockMethodCallHandler(translation, (call) async {
+        calls.add(call.arguments as Map<Object?, Object?>);
+        return {'regions': <Object?>[]};
+      });
+      final previous = ComicTextModelStore.shared;
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(paths, null);
+        messenger.setMockMethodCallHandler(translation, null);
+        ComicTextModelStore.shared = previous;
+      });
+      final files = ComicTextModelFiles(Directory('${root.path}/ComicTextModels'));
+      ComicTextModelStore.shared = ComicTextModelStore(files: files, key: key.public);
+      await ImageTranslation.translate(Uint8List(4), 'ko', language: 'english');
+      expect(calls.single.containsKey('comicText'), isFalse, reason: 'Without the models every page keeps the standard text recognition');
+      files.install(download(files), listing());
+      ComicTextModelStore.shared = ComicTextModelStore(files: files, key: key.public);
+      for (final language in ['japanese', 'english', 'korean', null]) {
+        calls.clear();
+        await ImageTranslation.translate(Uint8List(4), 'ko', language: language);
+        expect(calls.single['comicText'], files.current.path, reason: '$language');
+        expect(calls.single['comicTextVersion'], 3);
+      }
     });
   });
 

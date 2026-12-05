@@ -121,6 +121,56 @@ class ComicTextDecodingTest {
         assertEquals(listOf(57, 183, 57, 183), ComicTextPixels.resize({ x, y -> ramp[y * 4 + x] }, 4, 4, 2, 2).toList())
     }
 
+    /**
+     * Japanese works keep Manga OCR; other known languages go block by block with ML Kit; pages of no known language
+     * (image mode) choose by script; long strips of other languages and works in the target language keep ML Kit's
+     * page-wide reading (`testRecognizerFollowsTheWorkLanguage` on iOS).
+     */
+    @Test fun recognizerFollowsTheWorkLanguage() {
+        assertEquals(ComicTextReader.Recognizer.Japanese, ComicTextReader.recognizer("ja", "ko", 1100, 1560))
+        assertEquals(null, ComicTextReader.recognizer("ja", "ja", 1100, 1560))
+        assertEquals(ComicTextReader.Recognizer.Japanese, ComicTextReader.recognizer("ja", "ko", 800, 9000))
+        assertEquals(ComicTextReader.Recognizer.Known("en"), ComicTextReader.recognizer("en", "ko", 1100, 1560))
+        assertEquals(ComicTextReader.Recognizer.Known("zh"), ComicTextReader.recognizer("zh", "ko", 1100, 1560))
+        assertEquals(null, ComicTextReader.recognizer("ko", "ko", 1100, 1560))
+        assertEquals(null, ComicTextReader.recognizer("ko", "en", 800, 9000))
+        assertEquals(ComicTextReader.Recognizer.Script, ComicTextReader.recognizer(null, "ko", 1100, 1560))
+        assertEquals(ComicTextReader.Recognizer.Script, ComicTextReader.recognizer(null, "ja", 2000, 1400))
+    }
+
+    /** Kana go to Manga OCR when no language is known; a tall block ML Kit read nothing of tries it where it may be CJK. */
+    @Test fun blocksChooseTheirReaderByScript() {
+        val ocr = ComicTextDecoding.BlockReader.MANGA_OCR
+        val kit = ComicTextDecoding.BlockReader.TEXT_RECOGNITION
+        val none = ComicTextDecoding.BlockReader.NONE
+        assertEquals(ocr, ComicTextDecoding.reader("どうしてここにいるの？", tall = true, language = null))
+        assertEquals(ocr, ComicTextDecoding.reader("ドキドキ", tall = false, language = null))
+        assertEquals(kit, ComicTextDecoding.reader("ARE YOU REALLY OKAY?", tall = false, language = null))
+        assertEquals(kit, ComicTextDecoding.reader("내일 아침 역에서 만나자", tall = false, language = null))
+        assertEquals(kit, ComicTextDecoding.reader("這樣太狡猾了", tall = true, language = null))
+        assertEquals(ocr, ComicTextDecoding.reader("", tall = true, language = null))
+        assertEquals(none, ComicTextDecoding.reader("…", tall = false, language = null))
+        assertEquals(kit, ComicTextDecoding.reader("WAIT", tall = false, language = "en"))
+        assertEquals(none, ComicTextDecoding.reader("", tall = true, language = "en"))
+        assertEquals(ocr, ComicTextDecoding.reader("", tall = true, language = "zh"))
+        assertTrue(ComicTextDecoding.hasCjk("你好"))
+        assertFalse(ComicTextDecoding.hasCjk("ＡＢＣ"))
+    }
+
+    @Test fun blocksAreReadWithRoomAndJoinedBalloonsKeepTheirOwnBoxes() {
+        val block = ComicTextDecoding.Block(0.9f, 0.5, 0.5, 0.6, 0.6)
+        val area = ComicTextDecoding.readingArea(block, 1000, 1000)
+        for ((value, wanted) in listOf(area.left to 488, area.top to 488, area.right to 612, area.bottom to 612)) assertEquals(wanted.toDouble(), value.toDouble(), 1.0)
+        val crop = PageText.Box(200, 400, 800, 600)
+        assertEquals(PageText.Box(200, 400, 440, 520), ComicTextDecoding.groupBox(PageText.Box(220, 420, 420, 500), crop))
+        assertEquals(200, ComicTextDecoding.groupBox(PageText.Box(205, 420, 300, 500), crop).left)
+        // Rows from the top: right to left for Japanese, left to right otherwise.
+        fun piece(text: String, left: Int) = PageText.Piece(PageText.Box(left, 100, left + 50, 150), text, "en", 1)
+        val row = listOf(piece("a", 10), piece("b", 300))
+        assertEquals(listOf("b", "a"), ComicTextDecoding.ordered(row).map { it.text })
+        assertEquals(listOf("a", "b"), ComicTextDecoding.ordered(row, rtl = false).map { it.text })
+    }
+
     @Test fun greyIsPillowsLumaAndTransparencySitsOnWhite() {
         assertEquals(76, ComicTextPixels.gray(0xFFFF0000.toInt()))
         assertEquals(255, ComicTextPixels.gray(0x00000000))
