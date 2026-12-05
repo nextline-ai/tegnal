@@ -661,6 +661,8 @@ struct ReaderTranslationJob {
                     && (ReaderBalloonGrouping.language(of: region.text) ?? sourceHint) != targetCode
             }
         }
+        /// The page's blocks, detected once and shared by every reading of the page.
+        var detection: ComicTextReader.Detection?
         /// A Japanese work's pages go to the comic text models, which AI translation needs for them.
         func readComic() async throws -> [ReaderTextRegion] {
             guard ComicTextModelFiles.installed() != nil else { throw ComicTextError.modelMissing }
@@ -669,8 +671,37 @@ struct ReaderTranslationJob {
             let ordered = ImprovedReaderOCR.balloons(blocks, language: "ja", sourceHint: "ja", rightToLeft: true, image: pixels, grouped: true)
             return foreign(ordered, sourceHint: "ja")
         }
+        /// Other languages, and pages of no known language (image mode), go to the comic text models too when they
+        /// are installed: the detector finds each block and its lettering, and each block is read on its own (Vision,
+        /// or Manga OCR for Japanese lettering). Nil leaves the page to Vision: no models, a long strip, a model that
+        /// failed, or a page the detector finds no lettering on (Vision may still read something there).
+        func readBlocks(languages: [String]?, sourceHint: String?) async throws -> [ReaderTextRegion]? {
+            guard let recognizer = ComicTextReader.installedRecognizer(forLanguage: sourceHint, languages: languages, target: target,
+                                                                       width: pixels.width, height: pixels.height),
+                  recognizer != .japanese else { return nil }
+            do {
+                let found: ComicTextReader.Detection
+                if let detection { found = detection } else {
+                    found = try await ComicTextReader.shared.detection(pixels)
+                    detection = found
+                }
+                guard !found.blocks.isEmpty else { return nil }
+                let blocks = try await ComicTextReader.shared.read(pixels, recognizer: recognizer, detection: found)
+                try Task.checkCancellation()
+                let source = sourceHint ?? ReaderBalloonGrouping.language(of: blocks.map(\.text).joined(separator: " "))
+                let ordered = ImprovedReaderOCR.balloons(blocks, language: source, sourceHint: sourceHint,
+                                                         rightToLeft: rightToLeft || ["ja", "zh"].contains(source ?? ""), image: pixels, grouped: true)
+                return foreign(ordered, sourceHint: sourceHint)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // A model that cannot run leaves the page to Vision, as before the models were downloaded.
+                return nil
+            }
+        }
         func read(languages: [String]?, sourceHint: String?, thorough: Bool) async throws -> [ReaderTextRegion] {
             if ComicTextReader.needed(forLanguage: sourceHint), targetCode != "ja" { return try await readComic() }
+            if let regions = try await readBlocks(languages: languages, sourceHint: sourceHint) { return regions }
             let read = try await ImprovedReaderOCR.recognize(pixels, languages: languages, loadDetail: detail, thorough: thorough)
             try Task.checkCancellation()
             let detected = ReaderBalloonGrouping.language(of: read.refined.map(\.text).joined(separator: " "))

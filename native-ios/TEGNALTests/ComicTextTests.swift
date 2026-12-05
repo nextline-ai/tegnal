@@ -57,6 +57,95 @@ final class ComicTextTests: XCTestCase {
         XCTAssertEqual(ReaderSourceLanguage.code(for: "english"), "en")
     }
 
+    /// Japanese works keep Manga OCR; works in a language Vision reads go block by block with Vision in that
+    /// language; images of no known language (image mode) choose by script; long strips of other languages and
+    /// works already in the target language keep the page-wide reading.
+    func testRecognizerFollowsTheWorkLanguage() {
+        func route(_ tag: String?, target: String = "ko", width: Int = 1100, height: Int = 1560) -> ComicTextReader.Recognizer? {
+            ComicTextReader.recognizer(forLanguage: ReaderSourceLanguage.code(for: tag), languages: ReaderSourceLanguage.recognitionLanguages(for: tag),
+                                       target: target, width: width, height: height)
+        }
+        XCTAssertEqual(route("japanese"), .japanese)
+        XCTAssertNil(route("japanese", target: "ja"))
+        XCTAssertEqual(route("japanese", width: 800, height: 9000), .japanese, "Japanese strips still need the models")
+        XCTAssertEqual(route("english"), .vision(["en-US"]))
+        XCTAssertEqual(route("korean", target: "en"), .vision(["ko-KR"]))
+        XCTAssertEqual(route("chinese"), .vision(["zh-Hans", "zh-Hant"]))
+        XCTAssertNil(route("english", target: "en-GB"), "already in the target language")
+        XCTAssertNil(route("korean", target: "en", width: 800, height: 9000), "a webtoon strip shrinks too far in the detector's square")
+        XCTAssertEqual(route(nil), .script)
+        XCTAssertEqual(route(nil, target: "ja"), .script, "an image of no known language may hold other languages")
+        XCTAssertEqual(route("klingon"), .script, "a language Vision has no recognition for")
+    }
+
+    /// Image mode and works of no known language: kana go to Manga OCR, hangul, Latin letters and Han without
+    /// kana stay Vision's; a tall block Vision reads nothing of (vertical columns an older Vision cannot read)
+    /// goes to Manga OCR where it may be Japanese or Chinese.
+    func testBlocksChooseTheirReaderByScript() {
+        XCTAssertEqual(ComicTextDecoding.reader(for: "どうしてここにいるの？", tall: true, languages: nil), .mangaOCR)
+        XCTAssertEqual(ComicTextDecoding.reader(for: "ドキドキ", tall: false, languages: nil), .mangaOCR)
+        XCTAssertEqual(ComicTextDecoding.reader(for: "ARE YOU REALLY OKAY?", tall: false, languages: nil), .vision)
+        XCTAssertEqual(ComicTextDecoding.reader(for: "내일 아침 역에서 만나자", tall: false, languages: nil), .vision)
+        XCTAssertEqual(ComicTextDecoding.reader(for: "這樣太狡猾了", tall: true, languages: nil), .vision)
+        XCTAssertEqual(ComicTextDecoding.reader(for: "", tall: true, languages: nil), .mangaOCR)
+        XCTAssertEqual(ComicTextDecoding.reader(for: "…", tall: false, languages: nil), ComicTextDecoding.BlockReader.none)
+        // A work's own language: Vision reads its blocks; only a Chinese work's unread tall block tries Manga OCR.
+        XCTAssertEqual(ComicTextDecoding.reader(for: "WAIT", tall: false, languages: ["en-US"]), .vision)
+        XCTAssertEqual(ComicTextDecoding.reader(for: "", tall: true, languages: ["en-US"]), ComicTextDecoding.BlockReader.none)
+        XCTAssertEqual(ComicTextDecoding.reader(for: "", tall: true, languages: ["zh-Hans", "zh-Hant"]), .mangaOCR)
+        XCTAssertTrue(ComicTextDecoding.hasCJK("你好"))
+        XCTAssertTrue(ComicTextDecoding.hasCJK("どう"))
+        XCTAssertFalse(ComicTextDecoding.hasCJK("ＡＢＣ"))
+    }
+
+    /// Vision read the mixed sample's "OKAY?" as Cyrillic "ОКАУ?" under "ARE YOU REALLY": it is turned back to Latin
+    /// letters so the balloon stays one English line; a Russian work's Cyrillic and a lone Cyrillic line stay.
+    func testCyrillicLookalikesInALatinBlockTurnBack() {
+        func line(_ text: String, _ y: CGFloat) -> ReaderTextRegion { ReaderTextRegion(text: text, bounds: CGRect(x: 0.2, y: y, width: 0.2, height: 0.03)) }
+        let read = [line("ARE YOU REALLY", 0.6), line("ОКАУ?", 0.56)]
+        XCTAssertEqual(ComicTextDecoding.latinLookalikes(read, languages: nil).map(\.text), ["ARE YOU REALLY", "OKAY?"])
+        XCTAssertEqual(ComicTextDecoding.latinLookalikes(read, languages: ["en-US"]).map(\.text), ["ARE YOU REALLY", "OKAY?"])
+        XCTAssertEqual(ComicTextDecoding.latinLookalikes(read, languages: ["ru-RU"]).map(\.text), ["ARE YOU REALLY", "ОКАУ?"])
+        XCTAssertEqual(ComicTextDecoding.latinLookalikes([line("ОКАУ?", 0.5)], languages: nil).map(\.text), ["ОКАУ?"])
+        XCTAssertEqual(ComicTextDecoding.latinLookalikes([line("HELLO", 0.6), line("ПРИВЕТ", 0.5)], languages: nil).map(\.text), ["HELLO", "ПРИВЕТ"],
+                       "Cyrillic letters with no Latin double are Cyrillic")
+    }
+
+    /// A known sound effect the models set on the art (outlined, no balloon) stays as drawn when effects are kept,
+    /// as it did when the page-wide reading found it; the same word inside a balloon is dialogue.
+    func testKnownEffectsOnTheArtStayAsDrawnWhenTypeset() async throws {
+        let image = try XCTUnwrap(CGContext(data: nil, width: 200, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage())
+        func region(outlined: Bool) -> ReaderTextRegion {
+            var region = ReaderTextRegion(text: "WHAM!", bounds: CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.1))
+            region.placement = ReaderTranslationPlacement(bounds: region.bounds, background: 0xFFFFFF, erase: region.bounds, outlined: outlined)
+            return region
+        }
+        let kept = await ImprovedReaderOCR.effectsToLeaveOriginal([region(outlined: true), region(outlined: false)], in: image)
+        XCTAssertEqual(kept, [0])
+    }
+
+    /// A line read in a block's crop comes back in the page's Vision coordinates; one balloon's lines inside a
+    /// block that runs over two get a box of their own inside the block.
+    func testLinesReadInABlockReturnToThePage() {
+        let area = CGRect(x: 0.5, y: 0.25, width: 0.2, height: 0.1)
+        // In the crop: the lower-left quarter (Vision's origin at the bottom left).
+        let line = ComicTextDecoding.placed(ReaderTextRegion(text: "HI", bounds: CGRect(x: 0, y: 0, width: 0.5, height: 0.5)), readIn: area)
+        XCTAssertEqual(line.bounds.minX, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(line.bounds.minY, 1 - 0.35, accuracy: 1e-9)
+        XCTAssertEqual(line.bounds.width, 0.1, accuracy: 1e-9)
+        XCTAssertEqual(line.bounds.height, 0.05, accuracy: 1e-9)
+        XCTAssertEqual(ComicTextReader.topLeft(line.bounds).minY, 0.30, accuracy: 1e-9)
+        XCTAssertEqual(ComicTextDecoding.readingArea(CGRect(x: 0.5, y: 0.5, width: 0.1, height: 0.1)).minX, 0.488, accuracy: 1e-9)
+        let block = CGRect(x: 0.2, y: 0.4, width: 0.6, height: 0.2)
+        let left = ComicTextDecoding.groupBox(CGRect(x: 0.22, y: 0.42, width: 0.2, height: 0.08), in: block)
+        XCTAssertEqual(left.minX, 0.20, accuracy: 1e-9, "grown by a quarter of the lines' short side")
+        XCTAssertEqual(left.minY, 0.40, accuracy: 1e-9)
+        XCTAssertEqual(left.maxX, 0.44, accuracy: 1e-9)
+        let edge = ComicTextDecoding.groupBox(CGRect(x: 0.18, y: 0.40, width: 0.1, height: 0.1), in: block)
+        XCTAssertEqual(edge.minX, 0.2 - 0.6 * ComicTextDecoding.cropMargin, accuracy: 1e-9, "kept inside the block's crop")
+    }
+
     func testLayoutCountsColumnsOfTallBlocksAndLinesOfWideOnes() {
         // Two columns of eight 34-point characters.
         let tall = ComicTextDecoding.layout(width: 2 * 34 * 1.3, height: 8 * 34, characters: 16)
@@ -263,6 +352,91 @@ final class ComicTextTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(hit, total - 1, "read \(hit) of \(total)")
     }
+    /// The drawn pages in English, Korean, Chinese (across and in columns) and a mixed page of no known language
+    /// (docs/ocr/model/make_lang_samples.py): the detector with Vision on each block (Manga OCR for the Japanese
+    /// balloon of the mixed page) reads every balloon and caption whole and alone, joined balloons included, at
+    /// least as well as today's page-wide Vision reading. Skips when the models or samples are not on this Mac.
+    @MainActor func testModelsReadOtherLanguagesBlockByBlock() async throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("Requires iOS 18 text recognition") }
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "docs/ocr/model")
+        let models = root.appending(path: "publish/comic-text", directoryHint: .isDirectory)
+        guard FileManager.default.fileExists(atPath: models.appending(path: "vocab.txt").path),
+              let data = try? Data(contentsOf: root.appending(path: "samples/expected-lang.json")) else {
+            throw XCTSkip("comic text models or the language samples are not on this Mac")
+        }
+        let listing = ComicTextModelListing(id: "comic-text", version: 3, title: "t", credit: "c", source: "s", license: "l", files: [])
+        try await ComicTextModelFiles.install(download: models, listing: listing)
+        await ComicTextReader.shared.reset()
+        defer { ComicTextModelFiles.remove() }
+        struct Item: Decodable { let text: String; let box: [CGFloat]; let kind: String; let lang: String }
+        let expected = try JSONDecoder().decode([String: [Item]].self, from: data)
+        let tags: [String: String?] = ["lang-en.png": "english", "lang-ko.png": "korean", "lang-zh.png": "chinese", "lang-zhv.png": "chinese", "lang-mixed.png": nil]
+        func letters(_ text: String) -> [Character] { Array(text.uppercased().filter { $0.isLetter || $0.isNumber }) }
+        /// The share of the expected letters read, in order.
+        func accuracy(_ read: String, _ wanted: String) -> Double {
+            let a = letters(read), b = letters(wanted)
+            guard !b.isEmpty else { return 0 }
+            var row = Array(0...b.count)
+            for i in a.indices {
+                var previous = row[0]
+                row[0] = i + 1
+                for j in 1...b.count {
+                    let saved = row[j]
+                    row[j] = min(row[j] + 1, row[j - 1] + 1, previous + (a[i] == b[j - 1] ? 0 : 1))
+                    previous = saved
+                }
+            }
+            return max(0, 1 - Double(row[b.count]) / Double(b.count))
+        }
+        /// Per balloon, the best single region: a balloon read whole and alone scores 1, two balloons read as one about half.
+        func scores(_ regions: [ReaderTextRegion], _ items: [Item], width: CGFloat, height: CGFloat) -> [Double] {
+            items.map { item in
+                let area = CGRect(x: item.box[0] / width, y: item.box[1] / height, width: (item.box[2] - item.box[0]) / width, height: (item.box[3] - item.box[1]) / height)
+                return regions.filter { area.contains(CGPoint(x: $0.bounds.midX, y: 1 - $0.bounds.midY)) }.map { accuracy($0.text, item.text) }.max() ?? 0
+            }
+        }
+        var report: [String] = []
+        for name in tags.keys.sorted() {
+            let tag = tags[name] ?? nil
+            guard let items = expected[name]?.filter({ $0.kind != "effect" }),
+                  let pixels = UIImage(contentsOfFile: root.appending(path: "samples/" + name).path)?.cgImage else { continue }
+            let code = ReaderSourceLanguage.code(for: tag), languages = ReaderSourceLanguage.recognitionLanguages(for: tag)
+            let recognizer = try XCTUnwrap(ComicTextReader.installedRecognizer(forLanguage: code, languages: languages, target: code == "ko" ? "en" : "ko",
+                                                                               width: pixels.width, height: pixels.height))
+            var started = Date()
+            let blocks = try await ComicTextReader.shared.read(pixels, recognizer: recognizer)
+            let source = code ?? ReaderBalloonGrouping.language(of: blocks.map(\.text).joined(separator: " "))
+            let new = ImprovedReaderOCR.mergingNearby(ImprovedReaderOCR.balloons(blocks, language: source, sourceHint: code,
+                                                                                 rightToLeft: ["ja", "zh"].contains(source ?? ""), image: pixels, grouped: true))
+            let newTime = Date().timeIntervalSince(started)
+            started = Date()
+            let read = try await ImprovedReaderOCR.recognize(pixels, languages: languages, thorough: true)
+            let detected = ReaderBalloonGrouping.language(of: read.refined.map(\.text).joined(separator: " ")) ?? code
+            let old = ImprovedReaderOCR.mergingNearby(ImprovedReaderOCR.balloons(read.refined, original: read.original, language: detected, sourceHint: code,
+                                                                                 rightToLeft: ["ja", "zh"].contains(detected ?? ""), image: pixels))
+            let oldTime = Date().timeIntervalSince(started)
+            let width = CGFloat(pixels.width), height = CGFloat(pixels.height)
+            let newScores = scores(new, items, width: width, height: height), oldScores = scores(old, items, width: width, height: height)
+            let newMean = newScores.reduce(0, +) / Double(items.count), oldMean = oldScores.reduce(0, +) / Double(items.count)
+            report.append(String(format: "%@ blocks %.2f (%.1f s) page %.2f (%.1f s)", name, newMean, newTime, oldMean, oldTime))
+            report.append("   blocks: " + new.map(\.text).joined(separator: " | "))
+            report.append("   page:   " + old.map(\.text).joined(separator: " | "))
+            XCTAssertGreaterThanOrEqual(newMean, 0.9, "\(name): \(new.map(\.text))")
+            XCTAssertGreaterThanOrEqual(newMean, oldMean - 0.001, name)
+            for (item, score) in zip(items, newScores) where item.kind == "joined" {
+                XCTAssertGreaterThanOrEqual(score, 0.9, "\(name): each joined balloon is read alone: \(item.text) in \(new.map(\.text))")
+            }
+            if name == "lang-mixed.png" {
+                XCTAssertTrue(new.contains { $0.text == "どうしてここにいるの？" }, "the Japanese balloon is read by Manga OCR: \(new.map(\.text))")
+                XCTAssertTrue(new.contains { $0.text == "ARE YOU REALLY OKAY?" }, "the English balloon stays one Latin line: \(new.map(\.text))")
+            }
+            XCTAssertTrue(new.allSatisfy { !($0.placement?.patches.isEmpty ?? true) }, "\(name): every block is typeset from the mask")
+        }
+        print(report.joined(separator: "\n"))
+        try report.joined(separator: "\n").write(to: root.appending(path: "build/lang-ios.txt"), atomically: true, encoding: .utf8)
+    }
+
     /// A typeset translation gets a balloon that hugs its wrapped lines: it covers every line with some room, stays
     /// narrower than the label's frame where a line is short, and is one shape.
     @MainActor func testTypesetLabelsGetABalloonAroundTheirLines() throws {

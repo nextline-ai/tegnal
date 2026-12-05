@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Translation settings → Comic Text Recognition: downloads and deletes the models that read
-/// Japanese comic lettering. AI translation of a Japanese work needs them; other languages keep
-/// Apple's text recognition.
+/// Translation settings → Comic Text Recognition: downloads and deletes the models that find comic
+/// lettering and read Japanese. AI translation of a Japanese work needs them; with them, other
+/// languages and image mode are read balloon by balloon too (Apple's text recognition reads each
+/// block), and without them those keep reading the whole page with Apple's text recognition.
 struct ComicTextSettingsView: View {
     @State private var store = ComicTextModelStore.shared
     @State private var deleting = false

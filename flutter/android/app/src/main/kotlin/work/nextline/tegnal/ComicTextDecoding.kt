@@ -130,19 +130,67 @@ object ComicTextDecoding {
     }
 
     /**
-     * Blocks in Japanese reading order where no panel layout is at hand: rows from the top, each row
-     * right to left.
+     * Blocks in reading order where no panel layout is at hand: rows from the top, each row right to
+     * left (Japanese) or left to right.
      */
-    fun ordered(pieces: List<PageText.Piece>): List<PageText.Piece> {
+    fun ordered(pieces: List<PageText.Piece>, rtl: Boolean = true): List<PageText.Piece> {
         val waiting = pieces.sortedBy { it.box.top }.toMutableList()
         val ordered = mutableListOf<PageText.Piece>()
         while (waiting.isNotEmpty()) {
             val first = waiting.first()
             val row = waiting.takeWhile { it.box.top <= first.box.centerY }
-            ordered += row.sortedByDescending { it.box.centerX }
+            ordered += if (rtl) row.sortedByDescending { it.box.centerX } else row.sortedBy { it.box.centerX }
             repeat(row.size) { waiting.removeAt(0) }
         }
         return ordered
+    }
+
+    /** Which reader a block goes to after ML Kit read it (`ComicTextDecoding.BlockReader` on iOS). */
+    enum class BlockReader { TEXT_RECOGNITION, MANGA_OCR, NONE }
+
+    /**
+     * Kana mean Japanese lettering, which Manga OCR reads best, when no language is known ([language]
+     * null). A tall block ML Kit read nothing of is vertical lettering it cannot read: Manga OCR tries it
+     * when it may be Japanese or Chinese (no language known, or a Chinese work). Anything else ML Kit read
+     * stays ML Kit's; a block with nothing read is left alone.
+     */
+    fun reader(text: String, tall: Boolean, language: String?): BlockReader {
+        if (language == null && hasKana(text)) return BlockReader.MANGA_OCR
+        if (text.any(Char::isLetter)) return BlockReader.TEXT_RECOGNITION
+        val mayBeVerticalCjk = language == null || language == PageText.CHINESE
+        return if (tall && mayBeVerticalCjk) BlockReader.MANGA_OCR else BlockReader.NONE
+    }
+
+    fun hasKana(text: String) = text.any { it in 'ぁ'..'ゖ' || it in 'ァ'..'ヺ' }
+
+    /** Kana or Han: what Manga OCR's reading must hold to be kept for a block it read in place of ML Kit. */
+    fun hasCjk(text: String) = hasKana(text) || text.any { it in '一'..'鿿' || it in '㐀'..'䶿' }
+
+    /** Each side of the area ML Kit reads a block in grows by this share of the block: letters at an image's edge get lost. */
+    const val READING_MARGIN = 0.12
+
+    /** The pixels ML Kit reads a block in, on a [width] × [height] page. */
+    fun readingArea(block: Block, width: Int, height: Int): PageText.Box {
+        val padX = block.width * READING_MARGIN
+        val padY = block.height * READING_MARGIN
+        return PageText.Box(
+            maxOf(0, ((block.left - padX) * width).toInt()), maxOf(0, ((block.top - padY) * height).toInt()),
+            minOf(width, ((block.right + padX) * width).roundToInt()), minOf(height, ((block.bottom + padY) * height).roundToInt()),
+        )
+    }
+
+    /**
+     * The box of one balloon's lines inside a block that runs over two: grown by a quarter of its short
+     * side (recognized lines hug the letters; the mask's strokes reach a little past them), kept inside
+     * the block's [crop].
+     */
+    fun groupBox(lines: PageText.Box, crop: PageText.Box): PageText.Box {
+        val grow = (minOf(lines.width, lines.height) * 0.25).roundToInt()
+        val box = PageText.Box(
+            maxOf(lines.left - grow, crop.left), maxOf(lines.top - grow, crop.top),
+            minOf(lines.right + grow, crop.right), minOf(lines.bottom + grow, crop.bottom),
+        )
+        return if (box.width > 0 && box.height > 0) box else lines
     }
 
     /**

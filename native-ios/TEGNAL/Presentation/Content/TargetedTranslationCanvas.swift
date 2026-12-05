@@ -78,15 +78,24 @@ struct TargetedTranslationCanvas: View {
         } catch { if !Task.isCancelled { failed(error.localizedDescription) } }
     }
 
-    /// A Japanese work's pages are read by the comic text models when they are downloaded; other
-    /// languages, and Japanese without them, by Vision.
+    /// Pages are read by the comic text models when they are downloaded: a Japanese work's with Manga OCR, other
+    /// languages' and images of no known language block by block (ComicTextReader.Recognizer). Without them, on a
+    /// long strip, or where the detector finds no lettering, by Vision.
     private func regions(in input: UIImage) async throws -> [ReaderTextRegion] {
         let known = ReaderSourceLanguage.code(for: source)
-        if ComicTextReader.usable(forLanguage: known), Locale.Language(identifier: target).languageCode?.identifier != "ja",
-           let pixels = input.cgImage {
-            let blocks = try await ComicTextReader.shared.read(pixels)
-            try Task.checkCancellation()
-            return ComicTextReader.ordered(blocks)
+        if let pixels = input.cgImage,
+           let recognizer = ComicTextReader.installedRecognizer(forLanguage: known, languages: ReaderSourceLanguage.recognitionLanguages(for: source),
+                                                                target: target, width: pixels.width, height: pixels.height) {
+            do {
+                let blocks = try await ComicTextReader.shared.read(pixels, recognizer: recognizer)
+                try Task.checkCancellation()
+                let rightToLeft = recognizer == .japanese || ["ja", "zh"].contains(known ?? ReaderBalloonGrouping.language(of: blocks.map(\.text).joined(separator: " ")) ?? "")
+                if !blocks.isEmpty || recognizer == .japanese { return ComicTextReader.ordered(blocks, rightToLeft: rightToLeft) }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch where recognizer != .japanese {
+                // A model that cannot run leaves other languages to Vision.
+            }
         }
         let lines = try await ReaderTextRecognizer.shared.recognize(input, languages: ReaderSourceLanguage.recognitionLanguages(for: source))
         try Task.checkCancellation()

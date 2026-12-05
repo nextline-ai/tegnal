@@ -318,10 +318,14 @@ enum ImprovedReaderOCR {
     /// Sound effects stay as drawn and never reach the model: any lettering of one to three letters,
     /// in a balloon or not, since hand-drawn effects are nearly always misread and a short reaction
     /// says little; and known effects outside balloons. Longer lettering inside a balloon, found or
-    /// enclosed by paper, is dialogue.
+    /// enclosed by paper, is dialogue. Lettering the comic text models set on the art (outlined, no
+    /// balloon around it) counts as outside one.
     static func effectsToLeaveOriginal(_ regions: [ReaderTextRegion], in image: CGImage) async -> Set<Int> {
         let short = Set(regions.indices.filter { isShortLettering(regions[$0]) })
-        let familiar = regions.indices.filter { !short.contains($0) && regions[$0].placement?.erase == nil && familiarEffect(regions[$0]) }
+        let familiar = regions.indices.filter { index in
+            let placement = regions[index].placement
+            return !short.contains(index) && (placement?.erase == nil || placement?.outlined == true) && familiarEffect(regions[index])
+        }
         guard !familiar.isEmpty, let pixels = ReaderPagePixels(image) else { return short }
         return short.union(familiar.filter { !pixels.hasEnclosedPaper(regions[$0].bounds) })
     }

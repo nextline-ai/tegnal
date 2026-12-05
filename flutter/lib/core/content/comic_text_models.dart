@@ -160,9 +160,11 @@ class ComicTextModelFiles {
   }
 }
 
-/// Which works the models read (`ComicTextReader.needed` / `usable` on iOS).
+/// Which works need the models (`ComicTextReader.needed` on iOS). Every page is read with them once they are downloaded
+/// (Japanese with Manga OCR, other languages and image mode block by block; the native `ComicTextReader.recognizer`
+/// decides), but only Japanese works need them.
 abstract final class ComicTextPreferences {
-  /// Only Japanese works are read by the models; English and other languages keep the standard text recognition.
+  /// Japanese works are read by Manga OCR, which only the models have; other languages can do without them.
   static bool needed(String? workLanguage) => const {'japanese', 'ja'}.contains(workLanguage?.trim().toLowerCase());
 
   /// AI translation of a Japanese work into another language needs the models: it does not start without them.
@@ -205,7 +207,7 @@ class ComicTextModelStore extends ChangeNotifier {
     return mine != null && latest != null && latest.version > mine.version;
   }
 
-  /// The folder and version image translation reads Japanese works' pages with, when the models are here.
+  /// The folder and version image translation reads pages with, when the models are here.
   ({String folder, int version})? get usable {
     final listing = installed;
     if (listing == null) return null;
