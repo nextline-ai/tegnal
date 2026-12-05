@@ -28,6 +28,23 @@ object ComicTextTypesetting {
     /** Pages are measured at most this many pixels a side. */
     const val ANALYSIS_SIDE = 1600
 
+    /**
+     * A page detected in tiles is measured with its short side at most [ANALYSIS_SIDE] and at most this many pixels
+     * in all, rather than its long side: a webtoon strip would otherwise shrink to a ribbon.
+     */
+    const val TILED_ANALYSIS_PIXELS = 4_000_000
+
+    /**
+     * The size a [width] × [height] page is measured at: its long side at most [side], or for a page detected in
+     * tiles its short side at most [side] and at most [TILED_ANALYSIS_PIXELS] in all.
+     */
+    fun analysisSize(width: Int, height: Int, tiled: Boolean, side: Int = ANALYSIS_SIDE): Pair<Int, Int> {
+        val w = max(1, width).toDouble()
+        val h = max(1, height).toDouble()
+        val scale = if (tiled) minOf(1.0, side / min(w, h), sqrt(TILED_ANALYSIS_PIXELS / (w * h))) else min(1.0, side / max(w, h))
+        return max(1, (w * scale).roundToInt()) to max(1, (h * scale).roundToInt())
+    }
+
     /** Two colours this close in every channel are the same paper. */
     private const val SAME_COLOR = 40
 
@@ -35,10 +52,12 @@ object ComicTextTypesetting {
     class Page(val width: Int, val height: Int, val rgb: IntArray) {
         companion object {
             /** [argb] at [width] × [height], shrunk to at most [side] pixels a side by averaging. */
-            fun of(argb: IntArray, width: Int, height: Int, side: Int = ANALYSIS_SIDE): Page {
-                val scale = min(1.0, side.toDouble() / max(1, max(width, height)))
-                val w = max(1, (width * scale).roundToInt())
-                val h = max(1, (height * scale).roundToInt())
+            fun of(argb: IntArray, width: Int, height: Int, side: Int = ANALYSIS_SIDE): Page =
+                of(argb, width, height, analysisSize(width, height, tiled = false, side = side))
+
+            /** [argb] at [width] × [height], shrunk to [size] by averaging. */
+            fun of(argb: IntArray, width: Int, height: Int, size: Pair<Int, Int>): Page {
+                val (w, h) = size
                 if (w == width && h == height) return Page(w, h, IntArray(w * h) { argb[it] and 0xffffff })
                 val out = IntArray(w * h)
                 for (y in 0 until h) {
@@ -98,6 +117,36 @@ object ComicTextTypesetting {
             }
         }
         return result
+    }
+
+    /**
+     * One tile's mask [side × side] (the tile drawn at [drawnWidth] × [drawnHeight]) laid onto the page's [width] ×
+     * [height] [mask] where the tile lies ([area], normalized). Where tiles overlap the stronger value stays, so
+     * lettering one tile's edge cut comes whole from the tile that holds it.
+     */
+    fun stamp(values: FloatArray, side: Int, drawnWidth: Double, drawnHeight: Double, area: Area, mask: FloatArray, width: Int, height: Int) {
+        if (values.size < side * side || mask.size < width * height || drawnWidth < 1 || drawnHeight < 1) return
+        val left = area.left * width
+        val top = area.top * height
+        val across = area.width * width
+        val down = area.height * height
+        if (across <= 0 || down <= 0) return
+        val sx = drawnWidth / across
+        val sy = drawnHeight / down
+        val lastX = min(side, drawnWidth.toInt()) - 1
+        val lastY = min(side, drawnHeight.toInt()) - 1
+        for (y in max(0, kotlin.math.floor(top).toInt()) until min(height, ceil(top + down).toInt())) {
+            val fy = min(lastY.toDouble(), max(0.0, (y + 0.5 - top) * sy - 0.5))
+            val y0 = fy.toInt(); val y1 = min(lastY, y0 + 1); val wy = (fy - y0).toFloat()
+            for (x in max(0, kotlin.math.floor(left).toInt()) until min(width, ceil(left + across).toInt())) {
+                val fx = min(lastX.toDouble(), max(0.0, (x + 0.5 - left) * sx - 0.5))
+                val x0 = fx.toInt(); val x1 = min(lastX, x0 + 1); val wx = (fx - x0).toFloat()
+                val upper = values[y0 * side + x0] * (1 - wx) + values[y0 * side + x1] * wx
+                val lower = values[y1 * side + x0] * (1 - wx) + values[y1 * side + x1] * wx
+                val value = upper * (1 - wy) + lower * wy
+                if (value > mask[y * width + x]) mask[y * width + x] = value
+            }
+        }
     }
 
     /** One block's layout. [box] is normalized (top-left origin); [columns] is how many columns or lines the lettering runs over. */

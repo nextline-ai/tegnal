@@ -8,15 +8,16 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 
 /**
- * Reads Japanese comic lettering with two downloaded models instead of ML Kit (`ComicTextReader` on
- * iOS): a detector finds each block of lettering (inside a balloon or not), and a recognizer made
- * for comics reads each block whole, vertical columns and furigana included. ML Kit reads printed
+ * Reads comic lettering with two downloaded models instead of ML Kit's page-wide reading (`ComicTextReader`
+ * on iOS): a detector finds each block of lettering (inside a balloon or not), and a recognizer made
+ * for comics reads each Japanese block whole, vertical columns and furigana included. ML Kit reads printed
  * lines well but splits or misreads vertical balloon text; these models were trained on comic pages.
  *
  * The models: comic-text-detector's text-block and text-mask outputs (GPL-3.0, by dmMaze; its
  * author's published ONNX weights, pruned to those outputs) and manga-ocr-base (ViT encoder + BERT decoder, Apache-2.0,
  * by kha-white, int8), as ONNX files the app downloads in Translation settings
- * (`ComicTextModelStore` in Dart). Only Japanese works use them. Nothing leaves the device.
+ * (`ComicTextModelStore` in Dart). Every language and image mode use them once they are here (Japanese with
+ * Manga OCR, other scripts block by block with ML Kit); AI translation needs them. Nothing leaves the device.
  *
  * Uses no Android types, so a JVM test runs the whole pipeline on sample pages.
  */
@@ -113,20 +114,14 @@ object ComicTextReader {
     }
 
     /**
-     * A page taller than this many times its width (a webtoon strip) shrinks so much in the detector's
-     * square that its lettering is lost; other languages read such pages with ML Kit as before.
-     */
-    const val LONGEST_SHAPE = 2.0
-
-    /**
      * How a page of a work in [language] (ML Kit's code; null when unknown) is read with the models, or
      * null when it is not: a Japanese work with Manga OCR, any other known language with ML Kit on each
      * block, no known language by each block's script. A work already in the [target] language is not
-     * read, and a long strip only when it is Japanese (the models are required for Japanese AI translation).
+     * read. Pages of any shape are read: a long strip or a wide page is detected in tiles ([ComicTextDecoding.tiles]).
      */
-    fun recognizer(language: String?, target: String, width: Int, height: Int): Recognizer? {
+    fun recognizer(language: String?, target: String): Recognizer? {
         if (language == PageText.JAPANESE) return if (target == PageText.JAPANESE) null else Recognizer.Japanese
-        if (language == target || width <= 0 || height <= 0 || maxOf(width, height) > minOf(width, height) * LONGEST_SHAPE) return null
+        if (language == target) return null
         return if (language != null) Recognizer.Known(language) else Recognizer.Script
     }
 
@@ -136,15 +131,39 @@ object ComicTextReader {
      */
     class Detection(val blocks: List<ComicTextDecoding.Block>, val page: ComicTextTypesetting.Page?, val mask: FloatArray?)
 
-    /** The detector's blocks and text mask for [argb] at [width] × [height]. */
-    fun detect(argb: IntArray, width: Int, height: Int, models: Models): Detection {
-        val (rows, values) = models.detect(ComicTextPixels.detectorInput(argb, width, height))
-        val (drawnWidth, drawnHeight) = ComicTextDecoding.drawnSize(width, height)
-        val page = values?.let { ComicTextTypesetting.Page.of(argb, width, height) }
-        val mask = page?.let {
-            ComicTextTypesetting.mask(values, ComicTextDecoding.DETECTOR_SIDE, drawnWidth.toDouble(), drawnHeight.toDouble(), it.width, it.height)
+    /**
+     * The detector's blocks and text mask for [argb] at [width] × [height]. A page much longer than wide (a webtoon
+     * strip) or much wider than tall is detected tile by tile ([ComicTextDecoding.tiles], at most [limit] tiles); the
+     * tiles' blocks come back once each in the page's coordinates and their masks make one mask for the page.
+     */
+    fun detect(argb: IntArray, width: Int, height: Int, models: Models, limit: Int = ComicTextDecoding.MAXIMUM_TILES): Detection {
+        val tiles = ComicTextDecoding.tiles(width, height, limit)
+        if (tiles.size == 1) {
+            val (rows, values) = models.detect(ComicTextPixels.detectorInput(argb, width, height))
+            val (drawnWidth, drawnHeight) = ComicTextDecoding.drawnSize(width, height)
+            val page = values?.let { ComicTextTypesetting.Page.of(argb, width, height) }
+            val mask = page?.let {
+                ComicTextTypesetting.mask(values, ComicTextDecoding.DETECTOR_SIDE, drawnWidth.toDouble(), drawnHeight.toDouble(), it.width, it.height)
+            }
+            return Detection(ComicTextDecoding.blocks(rows, drawnWidth.toDouble(), drawnHeight.toDouble()), page, mask)
         }
-        return Detection(ComicTextDecoding.blocks(rows, drawnWidth.toDouble(), drawnHeight.toDouble()), page, mask)
+        val found = mutableListOf<List<ComicTextDecoding.Block>>()
+        var page: ComicTextTypesetting.Page? = null
+        var mask: FloatArray? = null
+        for (tile in tiles) {
+            val (rows, values) = models.detect(ComicTextPixels.detectorInput(argb, width, height, area = tile))
+            val (drawnWidth, drawnHeight) = ComicTextDecoding.drawnSize(tile.width, tile.height)
+            found.add(ComicTextDecoding.blocks(rows, drawnWidth.toDouble(), drawnHeight.toDouble()))
+            if (values == null) continue
+            val measured = page ?: ComicTextTypesetting.Page.of(argb, width, height, ComicTextTypesetting.analysisSize(width, height, tiled = true))
+                .also { page = it }
+            val into = mask ?: FloatArray(measured.width * measured.height).also { mask = it }
+            val area = ComicTextTypesetting.Area(
+                tile.left.toDouble() / width, tile.top.toDouble() / height, tile.width.toDouble() / width, tile.height.toDouble() / height,
+            )
+            ComicTextTypesetting.stamp(values, ComicTextDecoding.DETECTOR_SIDE, drawnWidth.toDouble(), drawnHeight.toDouble(), area, into, measured.width, measured.height)
+        }
+        return Detection(ComicTextDecoding.merged(found, tiles, width, height), if (mask == null) null else page, mask)
     }
 
     /**

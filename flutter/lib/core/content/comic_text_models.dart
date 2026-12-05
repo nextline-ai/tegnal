@@ -160,15 +160,17 @@ class ComicTextModelFiles {
   }
 }
 
-/// Which works need the models (`ComicTextReader.needed` on iOS). Every page is read with them once they are downloaded
-/// (Japanese with Manga OCR, other languages and image mode block by block; the native `ComicTextReader.recognizer`
-/// decides), but only Japanese works need them.
+/// One rule for every reader (`ComicTextReader.needed(ai:)` on iOS): once downloaded, every page is read with the models
+/// (Japanese with Manga OCR, other languages and image mode block by block, long strips in tiles; the native
+/// `ComicTextReader.recognizer` decides), and AI translation needs them in every language and in image mode, so it waits
+/// for them. Standard translation never asks for them.
 abstract final class ComicTextPreferences {
-  /// Japanese works are read by Manga OCR, which only the models have; other languages can do without them.
-  static bool needed(String? workLanguage) => const {'japanese', 'ja'}.contains(workLanguage?.trim().toLowerCase());
+  /// AI translation (`ai`) needs the models; standard translation does not.
+  static bool needed({required bool ai}) => ai;
 
-  /// AI translation of a Japanese work into another language needs the models: it does not start without them.
-  static bool neededForAI(String? workLanguage, String target) => needed(workLanguage) && target.split(RegExp('[-_]')).first.toLowerCase() != 'ja';
+  /// Whether choosing AI (`ai`) or standard translation must first offer the download: the models are needed and this
+  /// device has none. Without a model store (a platform without the models) nothing waits.
+  static bool waits({required bool ai, ComicTextModelStore? store}) => needed(ai: ai) && store != null && store.installed == null;
 
   /// The settings row's value.
   static String status({required bool installed}) => L10n.text(installed ? 'Downloaded' : 'Not Downloaded');

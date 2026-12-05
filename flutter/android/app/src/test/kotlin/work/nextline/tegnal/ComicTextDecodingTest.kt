@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class ComicTextDecodingTest {
     /** One detector row: centre, size (square pixels), objectness and the two class scores. */
@@ -17,7 +18,7 @@ class ComicTextDecodingTest {
         // A 512 × 1024 page drawn in the square.
         val found = detections(512.0, 1024.0,
             row(256f, 300f, 100f, 200f, 0.9f, 0.1f, 0.95f),
-            row(100f, 100f, 50f, 50f, 0.9f, 0.3f, 0.2f),
+            row(100f, 100f, 50f, 50f, 0.9f, 0.2f, 0.2f),
             row(100f, 800f, 80f, 40f, 0.7f, 0.8f, 0.1f),
         )
         assertEquals(2, found.size)
@@ -27,6 +28,17 @@ class ComicTextDecodingTest {
         assertEquals(306.0 / 512, found[0].right, 1e-9)
         assertEquals(400.0 / 1024, found[0].bottom, 1e-9)
         assertEquals(780.0 / 1024, found[1].top, 1e-9)
+    }
+
+    /** The same threshold as iOS: a jagged balloon scoring about 0.27 is kept, noise under 0.25 is not. */
+    @Test fun blocksScoringAQuarterAreKept() {
+        assertEquals(0.25f, ComicTextDecoding.THRESHOLD, 0f)
+        val found = detections(1024.0, 1024.0,
+            row(200f, 200f, 100f, 100f, 0.9f, 0.3f, 0.2f),
+            row(600f, 600f, 100f, 100f, 0.5f, 0.5f, 0.1f),
+            row(800f, 200f, 100f, 100f, 0.9f, 0.2f, 0.1f),
+        )
+        assertEquals(listOf(0.27f, 0.25f), found.map { (it.score * 100).roundToInt() / 100f })
     }
 
     @Test fun boxesAreClippedToTheDrawnPageAndSpecksDropped() {
@@ -123,19 +135,122 @@ class ComicTextDecodingTest {
 
     /**
      * Japanese works keep Manga OCR; other known languages go block by block with ML Kit; pages of no known language
-     * (image mode) choose by script; long strips of other languages and works in the target language keep ML Kit's
-     * page-wide reading (`testRecognizerFollowsTheWorkLanguage` on iOS).
+     * (image mode) choose by script; only works already in the target language keep ML Kit's page-wide reading. Long
+     * strips are read like any page, in tiles (`testRecognizerFollowsTheWorkLanguage` on iOS).
      */
     @Test fun recognizerFollowsTheWorkLanguage() {
-        assertEquals(ComicTextReader.Recognizer.Japanese, ComicTextReader.recognizer("ja", "ko", 1100, 1560))
-        assertEquals(null, ComicTextReader.recognizer("ja", "ja", 1100, 1560))
-        assertEquals(ComicTextReader.Recognizer.Japanese, ComicTextReader.recognizer("ja", "ko", 800, 9000))
-        assertEquals(ComicTextReader.Recognizer.Known("en"), ComicTextReader.recognizer("en", "ko", 1100, 1560))
-        assertEquals(ComicTextReader.Recognizer.Known("zh"), ComicTextReader.recognizer("zh", "ko", 1100, 1560))
-        assertEquals(null, ComicTextReader.recognizer("ko", "ko", 1100, 1560))
-        assertEquals(null, ComicTextReader.recognizer("ko", "en", 800, 9000))
-        assertEquals(ComicTextReader.Recognizer.Script, ComicTextReader.recognizer(null, "ko", 1100, 1560))
-        assertEquals(ComicTextReader.Recognizer.Script, ComicTextReader.recognizer(null, "ja", 2000, 1400))
+        assertEquals(ComicTextReader.Recognizer.Japanese, ComicTextReader.recognizer("ja", "ko"))
+        assertEquals(null, ComicTextReader.recognizer("ja", "ja"))
+        assertEquals(ComicTextReader.Recognizer.Known("en"), ComicTextReader.recognizer("en", "ko"))
+        assertEquals(ComicTextReader.Recognizer.Known("zh"), ComicTextReader.recognizer("zh", "ko"))
+        assertEquals(ComicTextReader.Recognizer.Known("ko"), ComicTextReader.recognizer("ko", "en"))
+        assertEquals(null, ComicTextReader.recognizer("ko", "ko"))
+        assertEquals(ComicTextReader.Recognizer.Script, ComicTextReader.recognizer(null, "ko"))
+        assertEquals(ComicTextReader.Recognizer.Script, ComicTextReader.recognizer(null, "ja"))
+    }
+
+    /**
+     * Pages up to twice as long as wide are detected whole; a strip or a wide page is cut into tiles across its whole
+     * short side, 1.5 times as long, spread evenly, each overlapping the next by at least half the short side, at most
+     * eight (four when reading light), longer tiles past that (`testLongPagesAreCutIntoOverlappingTiles` on iOS).
+     */
+    @Test fun longPagesAreCutIntoOverlappingTiles() {
+        assertEquals(listOf(PageText.Box(0, 0, 1100, 1560)), ComicTextDecoding.tiles(1100, 1560))
+        assertEquals(1, ComicTextDecoding.tiles(1000, 2000).size)
+        assertEquals(2, ComicTextDecoding.tiles(1000, 2001).size)
+        val tall = ComicTextDecoding.tiles(1100, 4696)
+        assertEquals(listOf(0, 1015, 2031, 3046), tall.map { it.top })
+        assertTrue(tall.all { it.left == 0 && it.right == 1100 && it.height == 1650 })
+        val wide = ComicTextDecoding.tiles(3688, 1560)
+        assertEquals(listOf(PageText.Box(0, 0, 2340, 1560), PageText.Box(1348, 0, 3688, 1560)), wide)
+        for ((width, height, limit) in listOf(Triple(800, 24000, 8), Triple(800, 24000, ComicTextDecoding.LIGHT_TILES), Triple(1100, 4696, 8), Triple(30000, 900, 8))) {
+            val tiles = ComicTextDecoding.tiles(width, height, limit)
+            val down = height > width
+            val short = minOf(width, height)
+            assertTrue(tiles.size <= limit)
+            assertEquals(0, if (down) tiles.first().top else tiles.first().left)
+            assertEquals(maxOf(width, height), if (down) tiles.last().bottom else tiles.last().right)
+            for ((a, b) in tiles.zipWithNext()) {
+                val overlap = if (down) a.bottom - b.top else a.right - b.left
+                assertTrue("$width × $height: overlap $overlap", overlap >= short / 2 - 1)
+            }
+        }
+        assertEquals(8, ComicTextDecoding.tiles(800, 24000).size)
+        assertEquals(4, ComicTextDecoding.tiles(800, 24000, ComicTextDecoding.LIGHT_TILES).size)
+    }
+
+    /**
+     * Blocks found in each tile come back in the page's coordinates, each balloon once: one cut by a tile edge is taken
+     * whole from the neighbour that holds it, one found whole in two tiles is kept from the tile that owns its centre,
+     * and one longer than the overlap, cut in every tile, is joined (`testTileBlocksReturnToThePageOnce` on iOS).
+     */
+    @Test fun tileBlocksReturnToThePageOnce() {
+        val width = 1000
+        val height = 3000
+        val tiles = ComicTextDecoding.tiles(width, height)
+        assertEquals(listOf(0 to 1500, 750 to 2250, 1500 to 3000), tiles.map { it.top to it.bottom })
+        /** A balloon at page pixels [left, top, right, bottom] as tile [index] sees it (clipped to the tile). */
+        fun seen(index: Int, score: Float, left: Int, top: Int, right: Int, bottom: Int): ComicTextDecoding.Block {
+            val tile = tiles[index]
+            return ComicTextDecoding.Block(
+                score, left.toDouble() / width, (maxOf(top, tile.top) - tile.top).toDouble() / tile.height,
+                right.toDouble() / width, (minOf(bottom, tile.bottom) - tile.top).toDouble() / tile.height,
+            )
+        }
+        val found = listOf(
+            listOf(
+                seen(0, 0.8f, 100, 800, 300, 1000), // in the overlap of tiles 0 and 1, owned by 0
+                seen(0, 0.9f, 300, 1400, 700, 1600), // cut by tile 0's bottom edge
+                seen(0, 0.7f, 750, 1400, 950, 2300), // a long balloon, cut
+            ),
+            listOf(
+                seen(1, 0.95f, 102, 804, 298, 1004), // the same balloon, stronger, but not owned by tile 1
+                seen(1, 0.85f, 300, 1400, 700, 1600), // whole here
+                seen(1, 0.6f, 750, 1400, 950, 2300), // cut again
+            ),
+            listOf(
+                seen(2, 0.75f, 750, 1400, 950, 2300), // and again
+                seen(2, 0.9f, 400, 2600, 600, 2800),
+            ),
+        )
+        val blocks = ComicTextDecoding.merged(found, tiles, width, height)
+        fun pixels(block: ComicTextDecoding.Block) = listOf(block.left * width, block.top * height, block.right * width, block.bottom * height).map { it.roundToInt() }
+        val boxes = blocks.map(::pixels)
+        assertEquals(boxes.toString(), 4, blocks.size)
+        assertTrue(boxes.toString(), boxes.contains(listOf(100, 800, 300, 1000)))
+        assertTrue("the cut balloon comes back whole once: $boxes", boxes.count { it[0] == 300 } == 1 && boxes.contains(listOf(300, 1400, 700, 1600)))
+        assertTrue("the long balloon is joined: $boxes", boxes.contains(listOf(750, 1400, 950, 2300)))
+        assertTrue(boxes.contains(listOf(400, 2600, 600, 2800)))
+        assertEquals(blocks.map { it.score }.sortedDescending(), blocks.map { it.score })
+        // One tile: the detector's blocks as they are.
+        val one = listOf(listOf(ComicTextDecoding.Block(0.5f, 0.1, 0.1, 0.2, 0.2)))
+        assertEquals(one[0], ComicTextDecoding.merged(one, listOf(PageText.Box(0, 0, 100, 100)), 100, 100))
+    }
+
+    /** Tile masks make one page mask: each lands where its tile lies, and the stronger value wins where tiles overlap. */
+    @Test fun tileMasksMakeOnePageMask() {
+        val side = 8
+        // A 10 × 30 page measured as is; tiles at rows 0–15 and 10–30, each drawn 4 × 6 or 4 × 8 in the square.
+        val mask = FloatArray(10 * 30)
+        fun constant(value: Float) = FloatArray(side * side) { value }
+        ComicTextTypesetting.stamp(constant(0.2f), side, 4.0, 6.0, ComicTextTypesetting.Area(0.0, 0.0, 1.0, 0.5), mask, 10, 30)
+        ComicTextTypesetting.stamp(constant(0.9f), side, 4.0, 8.0, ComicTextTypesetting.Area(0.0, 10.0 / 30, 1.0, 20.0 / 30), mask, 10, 30)
+        assertEquals(0.2f, mask[5 * 10 + 3], 1e-6f)
+        assertEquals(0.9f, mask[12 * 10 + 3], 1e-6f) // the overlap keeps the stronger
+        assertEquals(0.9f, mask[29 * 10 + 9], 1e-6f)
+        // Lettering one tile cut at its edge comes whole from the other.
+        val cut = FloatArray(10 * 30)
+        val upper = FloatArray(side * side).also { values -> for (y in 4 until 6) for (x in 0 until 4) values[y * side + x] = 1f }
+        val lower = FloatArray(side * side).also { values -> for (y in 0 until 4) for (x in 0 until 4) values[y * side + x] = 1f }
+        ComicTextTypesetting.stamp(upper, side, 4.0, 6.0, ComicTextTypesetting.Area(0.0, 0.0, 1.0, 0.5), cut, 10, 30)
+        ComicTextTypesetting.stamp(lower, side, 4.0, 8.0, ComicTextTypesetting.Area(0.0, 10.0 / 30, 1.0, 20.0 / 30), cut, 10, 30)
+        for (y in 11..18) assertTrue("row $y", cut[y * 10 + 5] > 0.5f)
+        // A whole page stamped onto an empty mask matches the page's own mask inside the drawn part.
+        val values = FloatArray(side * side) { (it % 7) / 7f }
+        val stamped = FloatArray(6 * 6)
+        ComicTextTypesetting.stamp(values, side, 4.0, 4.0, ComicTextTypesetting.Area(0.0, 0.0, 1.0, 1.0), stamped, 6, 6)
+        val whole = ComicTextTypesetting.mask(values, side, 4.0, 4.0, 6, 6)
+        for (y in 0 until 5) for (x in 0 until 5) assertEquals("$x,$y", whole[y * 6 + x], stamped[y * 6 + x], 1e-6f)
     }
 
     /** Kana go to Manga OCR when no language is known; a tall block ML Kit read nothing of tries it where it may be CJK. */

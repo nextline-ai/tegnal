@@ -1122,7 +1122,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       });
       return;
     }
-    // AI translation reads a Japanese work with the comic text models only, so it waits for them.
+    // AI translation reads every page with the comic text models, so it waits for them.
     if (mode == ReaderTranslationMode.ai && _needsComicTextModels) {
       showComicTextDownloadPrompt(context).then((installed) {
         if (installed && mounted && _showsTranslationBar) _setTranslationMode(ReaderTranslationMode.ai);
@@ -1141,11 +1141,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     _scheduleAuto();
   }
 
-  bool get _needsComicTextModels {
-    final store = ComicTextModelStore.shared;
-    final target = TranslationLanguage.resolved(TranslationLanguage.preference(_translation.preferences));
-    return store != null && store.installed == null && ComicTextPreferences.neededForAI(_gallery?.language, target);
-  }
+  bool get _needsComicTextModels => ComicTextPreferences.waits(ai: true, store: ComicTextModelStore.shared);
 
   void _followTranslation({bool retryCurrent = false}) {
     final gallery = _gallery;

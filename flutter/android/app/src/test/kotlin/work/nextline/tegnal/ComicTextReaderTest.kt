@@ -14,7 +14,9 @@ import java.io.File
  * is skipped.
  */
 class ComicTextReaderTest {
-    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "docs/ocr/model") }.firstOrNull { it.isDirectory }
+    // The nearest docs/ocr/model that holds the samples: a worktree's own docs folder may hold only scripts.
+    private val root = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "docs/ocr/model") }
+        .firstOrNull { File(it, "samples").isDirectory }
 
     /**
      * A PNG's ARGB pixels through the desktop's `javax.imageio`, by reflection: unit tests compile
@@ -112,6 +114,74 @@ class ComicTextReaderTest {
             println(script.map { it.first.text })
             assertTrue(script.map { it.first.text }.toString(), script.map { it.first.text }.toSet() == mixed.map { it.text }.toSet())
             assertEquals("ja", script.first { it.first.text.startsWith("どう") }.first.language)
+        } finally {
+            ComicTextReader.forget()
+            folder.deleteRecursively()
+        }
+    }
+
+    /** One sample of docs/ocr/model/samples/expected-strip.json (make_strip_samples.py): its balloons and the ones on a tile edge. */
+    private class Strip(val balloons: List<Drawn>, val straddles: List<String>)
+
+    private fun strips(): Map<String, Strip> {
+        val text = File(root, "samples/expected-strip.json").readText()
+        val quoted = Regex(""""([^"]*)"""")
+        val starts = Regex(""""(strip-[a-z]+\.png)": \{""").findAll(text).toList()
+        return starts.mapIndexed { index, match ->
+            val part = text.substring(match.range.last, if (index + 1 < starts.size) starts[index + 1].range.first else text.length)
+            val straddles = Regex(""""straddles": \[(.*?)]""", RegexOption.DOT_MATCHES_ALL).find(part)!!.groupValues[1]
+                .let { list -> quoted.findAll(list).map { it.groupValues[1] }.toList() }
+            val balloons = Regex("""\{([^{}]*)}""").findAll(part).map { it.groupValues[1] }.filter { "\"text\"" in it }.map { item ->
+                val box = Regex(""""box": \[([^\]]*)]""").find(item)!!.groupValues[1].split(",").map { it.trim().toInt() }
+                fun field(name: String) = Regex(""""$name": "((?:[^"\\]|\\.)*)"""").find(item)!!.groupValues[1].replace("\\\"", "\"")
+                Drawn(field("text"), field("lang"), box[0], box[1], box[2], box[3])
+            }.toList()
+            match.groupValues[1] to Strip(balloons, straddles)
+        }.toMap()
+    }
+
+    /**
+     * A long strip and a wide page drawn from the samples (`testModelsReadLongPagesInTiles` on iOS): the detector reads them
+     * in tiles, every balloon and caption comes back once, the balloon a tile edge runs through comes back whole, and every
+     * piece is typeset from the page mask the tiles' masks make. Pages of no known language, read by script (image mode).
+     */
+    @Test fun longPagesAreReadInTiles() {
+        val tall = File(root ?: File("."), "samples/strip-tall.png")
+        assumeTrue("The strip samples are not on this computer (make_strip_samples.py).", tall.isFile)
+        val folder = modelFolder()
+        try {
+            val models = ComicTextReader.models(folder, 3)
+            val strips = strips()
+            assertEquals(setOf("strip-tall.png", "strip-wide.png"), strips.keys)
+            for ((name, strip) in strips) {
+                val (argb, width, height) = pixels(File(root, "samples/$name"))
+                val tiles = ComicTextDecoding.tiles(width, height)
+                assertTrue("$name: ${tiles.size} tiles", tiles.size > 1)
+                val started = System.nanoTime()
+                val detection = ComicTextReader.detect(argb, width, height, models)
+                // Kana make the stand-in hand the block to Manga OCR, which reads it from the page.
+                val read = ComicTextReader.readTypeset(argb, width, height, models, recognizer = ComicTextReader.Recognizer.Script,
+                    detection = detection, blockText = drawnText(strip.balloons))
+                println("$name ${width}x$height ${tiles.size} tiles (${(System.nanoTime() - started) / 1_000_000} ms): ${read.map { "${it.first.text} ${it.first.box}" }}")
+                fun same(piece: String, balloon: Drawn) = piece == balloon.text || piece == balloon.text.replace("．．．", "…")
+                for (balloon in strip.balloons) {
+                    assertEquals("$name: ${balloon.text} once in ${read.map { it.first.text }}", 1, read.count { same(it.first.text, balloon) })
+                }
+                val down = height > width
+                assertTrue(name, strip.straddles.isNotEmpty())
+                // A piece cut by a tile edge would end at that edge: the balloon read whole reaches past it on both sides.
+                val edges = tiles.drop(1).map { if (down) it.top else it.left } + tiles.dropLast(1).map { if (down) it.bottom else it.right }
+                for (text in strip.straddles) {
+                    val balloon = strip.balloons.first { it.text == text }
+                    val box = read.first { same(it.first.text, balloon) }.first.box
+                    val (start, end) = if (down) box.top to box.bottom else box.left to box.right
+                    val (from, to) = if (down) balloon.top to balloon.bottom else balloon.left to balloon.right
+                    val through = edges.filter { it in from..to }
+                    assertTrue("$name: a tile edge runs through $text", through.isNotEmpty())
+                    for (edge in through) assertTrue("$name: $text on the tile edge $edge comes back whole: $box", start < edge - 8 && end > edge + 8)
+                }
+                assertTrue("$name: typeset from the page's mask", read.all { it.second?.patch != null })
+            }
         } finally {
             ComicTextReader.forget()
             folder.deleteRecursively()

@@ -1,4 +1,4 @@
-// The comic text models' signed list, the installed set on disk, which works need them, and the
+// The comic text models' signed list, the installed set on disk, when translation needs them, and the
 // settings page and reader prompt that download them.
 
 import 'dart:convert';
@@ -11,7 +11,9 @@ import 'package:tegnal/core/content/comic_text_models.dart';
 import 'package:tegnal/core/content/manga_urls.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/presentation/content/comic_text_settings_view.dart';
+import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/presentation/content/image_translation.dart';
+import 'package:tegnal/presentation/content/reader_translation.dart';
 import 'package:tegnal/presentation/design/ios_controls.dart';
 
 import '../../support/addon_market_fixtures.dart';
@@ -160,16 +162,67 @@ void main() {
         expect(calls.single['comicTextVersion'], 3);
       }
     });
+
+    // Since 2026-12-06 (user's decision) one rule: AI translation waits for the models in every language, a work of no
+    // known language and image mode (`testAITranslationNeedsTheModelsInEveryLanguage` on iOS); standard never asks.
+    test('AI translation waits for the models in every language and in image mode; standard translation never does', () async {
+      const translation = MethodChannel('work.nextline.tegnal/translation');
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var reads = 0;
+      messenger.setMockMethodCallHandler(paths, (call) async => root.path);
+      messenger.setMockMethodCallHandler(translation, (call) async {
+        if (call.method != 'translate') return null;
+        reads++;
+        return {
+          'regions': [
+            {'text': '번역', 'source': 'line', 'left': 0.1, 'top': 0.1, 'width': 0.3, 'height': 0.1},
+          ],
+        };
+      });
+      final previous = ComicTextModelStore.shared;
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(paths, null);
+        messenger.setMockMethodCallHandler(translation, null);
+        ComicTextModelStore.shared = previous;
+      });
+      final files = ComicTextModelFiles(Directory('${root.path}/ComicTextModels'));
+      final missing = ComicTextModelStore(files: files, key: key.public);
+      expect(ComicTextPreferences.needed(ai: true), isTrue);
+      expect(ComicTextPreferences.needed(ai: false), isFalse);
+      expect(ComicTextPreferences.waits(ai: true, store: missing), isTrue);
+      expect(ComicTextPreferences.waits(ai: false, store: missing), isFalse);
+      expect(ComicTextPreferences.waits(ai: true, store: null), isFalse, reason: 'a platform without the models waits for nothing');
+
+      ComicTextModelStore.shared = missing;
+      Future<ReaderTranslationSession> run(String? language, {required bool ai}) async {
+        final session = ReaderTranslationSession(MemoryPreferences({TranslationLanguage.key: 'ko'}), cache: ReaderTranslationCache())..toggle(ai: ai);
+        session.followJobs([(index: 0, key: 'page-$language-$ai', load: () async => Uint8List(4))], language: language);
+        for (var i = 0; i < 200 && session.isWorkingAny; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        return session;
+      }
+
+      // A Japanese, an English and a Korean work, a work of no known language and an image in image mode (no language).
+      for (final language in ['japanese', 'english', 'korean', null]) {
+        reads = 0;
+        final ai = await run(language, ai: true);
+        expect(ai.message, L10n.text('AI translation needs the comic text models. Download them in Translation settings.'), reason: '$language');
+        expect(reads, 0, reason: '$language: AI translation does not read pages without the models');
+        ai.stop();
+        final standard = await run(language, ai: false);
+        expect(reads, greaterThan(0), reason: '$language: standard translation reads without the models');
+        expect(standard.message, isNull, reason: '$language');
+        standard.stop();
+      }
+      files.install(download(files), listing());
+      ComicTextModelStore.shared = ComicTextModelStore(files: files, key: key.public);
+      expect(ComicTextPreferences.waits(ai: true, store: ComicTextModelStore.shared), isFalse);
+    });
   });
 
-  test('only Japanese works use the models, and AI translation into Japanese does not need them', () {
-    expect(ComicTextPreferences.needed('japanese'), isTrue);
-    expect(ComicTextPreferences.needed(' Japanese '), isTrue);
-    expect(ComicTextPreferences.needed('english'), isFalse);
-    expect(ComicTextPreferences.needed(null), isFalse);
-    expect(ComicTextPreferences.neededForAI('japanese', 'ko'), isTrue);
-    expect(ComicTextPreferences.neededForAI('japanese', 'ja'), isFalse);
-    expect(ComicTextPreferences.neededForAI('english', 'ko'), isFalse);
+  test('the settings row says whether the models are here', () {
     expect(ComicTextPreferences.status(installed: false), 'Not Downloaded');
     expect(ComicTextPreferences.status(installed: true), 'Downloaded');
   });

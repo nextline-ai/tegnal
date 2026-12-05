@@ -140,7 +140,7 @@ class _ComicTextSettingsViewState extends State<ComicTextSettingsView> {
   }
 }
 
-/// Shown when AI translation starts on a Japanese work before the comic text models are here (`ComicTextDownloadPrompt`):
+/// Shown when AI translation starts (comics in any language, image mode) before the comic text models are here (`ComicTextDownloadPrompt`):
 /// it cannot run without them, so this downloads them. Resolves true once they are installed.
 Future<bool> showComicTextDownloadPrompt(BuildContext context) async {
   final store = ComicTextModelStore.shared;

@@ -453,10 +453,11 @@ class ReaderTranslationSession extends ChangeNotifier {
     final index = job.index;
     bool current() => generation == _generation && _on;
     if (!current()) return [];
-    // AI translation of a Japanese work reads it with the comic text models only (the reader asks to download them first).
-    if (_ai && ComicTextPreferences.neededForAI(language, target) && ComicTextModelStore.shared?.installed == null) {
+    // AI translation reads every page with the comic text models, in any language and in image mode (the reader asks to
+    // download them first).
+    if (ComicTextPreferences.waits(ai: _ai, store: ComicTextModelStore.shared)) {
       throw TranslationError(
-        L10n.text('AI translation of Japanese works needs the comic text models. Download them in Translation settings.'),
+        L10n.text('AI translation needs the comic text models. Download them in Translation settings.'),
         code: 'comicTextMissing',
       );
     }

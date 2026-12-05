@@ -348,7 +348,8 @@ abstract final class ImageTranslation {
     // Each request its own file, so two pages read at once never trade images.
     final file = File('${folder.path}/page-${DateTime.now().microsecondsSinceEpoch}-${_files++}');
     // Pages are read by the comic text models when they are downloaded: a Japanese work's with Manga OCR, other
-    // languages' and images of no known language (image mode) block by block (`ComicTextReader.recognizer` decides).
+    // languages' and images of no known language (image mode) block by block, long strips in tiles
+    // (`ComicTextReader.recognizer` and `ComicTextDecoding.tiles` decide).
     final comicText = ComicTextModelStore.shared?.usable;
     await file.writeAsBytes(image, flush: true);
     try {

@@ -1,4 +1,6 @@
 import '../content/cloud_translation_view.dart';
+import '../content/comic_text_settings_view.dart';
+import '../../core/content/comic_text_models.dart';
 import '../../core/censor/censor_settings.dart';
 import '../../core/censor/censor_engine.dart';
 
@@ -734,6 +736,13 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     if (mode == ReaderTranslationMode.ai && CloudTranslationConsent.needed) {
       showCloudTranslationConsent(context).then((agreed) {
         if (agreed && mounted) _setTranslationMode(ReaderTranslationMode.ai);
+      });
+      return;
+    }
+    // AI translation reads images with the comic text models, as in the comics reader: it waits for them.
+    if (mode == ReaderTranslationMode.ai && ComicTextPreferences.waits(ai: true, store: ComicTextModelStore.shared)) {
+      showComicTextDownloadPrompt(context).then((installed) {
+        if (installed && mounted && _showsTranslationBar) _setTranslationMode(ReaderTranslationMode.ai);
       });
       return;
     }

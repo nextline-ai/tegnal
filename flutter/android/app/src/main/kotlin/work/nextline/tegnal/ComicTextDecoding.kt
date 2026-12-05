@@ -18,8 +18,11 @@ object ComicTextDecoding {
     /** Per row: centre x, centre y, width, height (square pixels), objectness, two class scores. */
     const val ROW_LENGTH = 7
 
-    /** A block is read when objectness × its better class score reaches this. */
-    const val THRESHOLD = 0.4f
+    /**
+     * A block is read when objectness × its better class score reaches this. Jagged or hand-drawn balloons
+     * can score about 0.3 (0.29 on a page that lost one at 0.4); noise stays under 0.1. The same as iOS.
+     */
+    const val THRESHOLD = 0.25f
 
     /** Of two blocks overlapping more than this (intersection over union), the weaker is dropped. */
     const val DUPLICATE_OVERLAP = 0.35
@@ -71,6 +74,127 @@ object ComicTextDecoding {
         val shared = w * width * h * height
         val both = a.width * width * a.height * height + b.width * width * b.height * height - shared
         return if (both > 0) shared / both else 0.0
+    }
+
+    /**
+     * A page whose long side is more than this many times its short side is detected in tiles: drawn whole in
+     * the detector's square, a webtoon strip's lettering would shrink to a few pixels.
+     */
+    const val TILE_FROM = 2.0
+
+    /**
+     * A tile runs the page's whole short side and this many times as far along the long side: about the shape of
+     * the comic pages the detector learned from, so it sees a tile at about the size it sees a page.
+     */
+    const val TILE_SHAPE = 1.5
+
+    /** Neighbouring tiles share at least this share of the short side: a balloon up to that size lies wholly in one tile. */
+    const val TILE_OVERLAP = 0.5
+
+    /**
+     * At most this many detector passes a page (a strip up to about 8.5 times as long as wide keeps full-size tiles);
+     * a longer page gets longer tiles instead of more passes. Light reading (a hot or power-saving phone) takes at
+     * most [LIGHT_TILES].
+     */
+    const val MAXIMUM_TILES = 8
+    const val LIGHT_TILES = 4
+
+    /** A block this close to a tile's inner edge (a share of the tile's length) was cut by it. */
+    const val TILE_EDGE = 0.004
+
+    /** Two finds from different tiles sharing this much of the smaller one are one block. */
+    const val TILE_CONTAINED = 0.5
+
+    /**
+     * Where the detector looks on a [width] × [height] page, in its pixels (`ComicTextDecoding.tiles` on iOS): the
+     * whole page, or for a page more than [TILE_FROM] times as long as wide (or wide as tall), overlapping tiles
+     * across its whole short side, [TILE_SHAPE] long, spread evenly from one end to the other so each overlaps the
+     * next by at least [TILE_OVERLAP]. At most [limit] tiles: a longer page gets tiles long enough to keep that overlap.
+     */
+    fun tiles(width: Int, height: Int, limit: Int = MAXIMUM_TILES): List<PageText.Box> {
+        val long = maxOf(width, height).toDouble()
+        val short = minOf(width, height).toDouble()
+        if (short <= 0 || long <= short * TILE_FROM) return listOf(PageText.Box(0, 0, width, height))
+        val overlap = short * TILE_OVERLAP
+        var length = short * TILE_SHAPE
+        var count = Math.ceil((long - overlap) / (length - overlap)).toInt()
+        if (count > maxOf(2, limit)) {
+            count = maxOf(2, limit)
+            length = (long + (count - 1) * overlap) / count
+        }
+        val step = (long - length) / (count - 1)
+        fun rounded(value: Double) = Math.floor(value + 0.5)
+        return (0 until count).map { index ->
+            val start = if (index == count - 1) long - rounded(length) else rounded(index * step)
+            val end = if (index == count - 1) long else minOf(long, start + rounded(length))
+            if (width < height) PageText.Box(0, start.toInt(), width, end.toInt()) else PageText.Box(start.toInt(), 0, end.toInt(), height)
+        }
+    }
+
+    /**
+     * The blocks the detector found in each tile ([found] at i normalized to [tiles] at i) as the page's blocks,
+     * normalized to the [width] × [height] page, strongest first, each balloon once (`ComicTextDecoding.merged` on iOS):
+     * - a block touching a tile's inner edge was cut by it; the neighbour, which overlaps by more than a balloon,
+     *   holds it whole, so the piece is dropped when a whole block covers it;
+     * - a balloon found whole in two tiles is kept from the tile whose own half of the overlaps holds its centre;
+     * - pieces of a balloon longer than the overlap (cut in both tiles) are joined into one block.
+     */
+    fun merged(found: List<List<Block>>, tiles: List<PageText.Box>, width: Int, height: Int): List<Block> {
+        if (tiles.size <= 1) return found.firstOrNull().orEmpty()
+        val w = width.toDouble()
+        val h = height.toDouble()
+        val down = height > width
+        class Find(var block: Block, var tile: Int, val cut: Boolean, val owned: Boolean)
+        fun start(box: PageText.Box) = (if (down) box.top else box.left).toDouble()
+        fun end(box: PageText.Box) = (if (down) box.bottom else box.right).toDouble()
+        val finds = mutableListOf<Find>()
+        for ((index, tile) in tiles.withIndex()) {
+            if (index >= found.size) break
+            // This tile's own part: from halfway through the overlap before it to halfway through the one after.
+            val from = if (index == 0) Double.NEGATIVE_INFINITY else (start(tile) + end(tiles[index - 1])) / 2
+            val to = if (index == tiles.size - 1) Double.POSITIVE_INFINITY else (end(tile) + start(tiles[index + 1])) / 2
+            for (block in found[index]) {
+                val cut = (index > 0 && (if (down) block.top else block.left) <= TILE_EDGE) ||
+                    (index < tiles.size - 1 && (if (down) block.bottom else block.right) >= 1 - TILE_EDGE)
+                val page = Block(
+                    block.score,
+                    (tile.left + block.left * tile.width) / w, (tile.top + block.top * tile.height) / h,
+                    (tile.left + block.right * tile.width) / w, (tile.top + block.bottom * tile.height) / h,
+                )
+                val centre = if (down) (page.top + page.bottom) / 2 * h else (page.left + page.right) / 2 * w
+                finds.add(Find(page, index, cut, centre >= from && centre < to))
+            }
+        }
+        fun area(b: Block) = b.width * w * b.height * h
+        fun shared(a: Block, b: Block): Double {
+            val across = minOf(a.right, b.right) - maxOf(a.left, b.left)
+            val along = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+            return if (across <= 0 || along <= 0) 0.0 else across * w * along * h
+        }
+        fun duplicate(a: Find, b: Find): Boolean {
+            if (union(a.block, b.block, w, h) > DUPLICATE_OVERLAP) return true
+            return a.tile != b.tile && shared(a.block, b.block) >= TILE_CONTAINED * minOf(area(a.block), area(b.block))
+        }
+        val kept = mutableListOf<Find>()
+        val whole = finds.filter { !it.cut }.sortedWith(compareByDescending<Find> { it.owned }.thenByDescending { it.block.score })
+        for (find in whole) if (kept.none { duplicate(it, find) }) kept.add(find)
+        // Pieces no whole block covers: a balloon longer than the overlap, cut in both tiles, comes back joined.
+        val pieces = mutableListOf<Find>()
+        for (find in finds.filter { it.cut }.sortedByDescending { it.block.score }) {
+            val joined = pieces.firstOrNull {
+                it.tile != find.tile && shared(it.block, find.block) > 0.2 * minOf(area(it.block), area(find.block))
+            }
+            if (joined != null) {
+                val a = joined.block
+                val b = find.block
+                joined.block = Block(maxOf(a.score, b.score), minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom))
+                joined.tile = -1
+            } else {
+                pieces.add(find)
+            }
+        }
+        for (piece in pieces) if (kept.none { duplicate(it, piece) }) kept.add(piece)
+        return kept.map { it.block }.sortedByDescending { it.score }
     }
 
     /** The size the page is drawn at in the detector's square: its long side fills it. */
@@ -210,16 +334,20 @@ object ComicTextDecoding {
 
 object ComicTextPixels {
     /**
-     * The page for comic-text-detector: scaled so its long side fills the square, drawn from the
+     * The page (or its [area]) for comic-text-detector: scaled so its long side fills the square, drawn from the
      * top-left corner on black, RGB scaled to 0…1, planar [3, side, side].
      */
-    fun detectorInput(argb: IntArray, width: Int, height: Int, side: Int = ComicTextDecoding.DETECTOR_SIDE): FloatArray {
-        val (drawnWidth, drawnHeight) = ComicTextDecoding.drawnSize(width, height, side)
+    fun detectorInput(
+        argb: IntArray, width: Int, height: Int, side: Int = ComicTextDecoding.DETECTOR_SIDE,
+        area: PageText.Box = PageText.Box(0, 0, width, height),
+    ): FloatArray {
+        // [area] of the page (a tile of a long strip) is what fills the square.
+        val (drawnWidth, drawnHeight) = ComicTextDecoding.drawnSize(area.width, area.height, side)
         val plane = side * side
         val output = FloatArray(3 * plane)
         for (channel in 0 until 3) {
             val shift = 16 - 8 * channel
-            val resized = resize({ x, y -> channel(argb[y * width + x], shift) }, width, height, drawnWidth, drawnHeight)
+            val resized = resize({ x, y -> channel(argb[(area.top + y) * width + area.left + x], shift) }, area.width, area.height, drawnWidth, drawnHeight)
             for (y in 0 until drawnHeight) {
                 for (x in 0 until drawnWidth) output[channel * plane + y * side + x] = resized[y * drawnWidth + x] / 255f
             }

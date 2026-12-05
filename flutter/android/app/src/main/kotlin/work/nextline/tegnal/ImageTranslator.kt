@@ -281,7 +281,8 @@ object ImageTranslator {
         val comicUsable = comicText != null && targetLanguage != TranslateLanguage.JAPANESE
         // Where the comic text models set each translation, from their text mask (ComicTextTypesetting).
         val typeset = java.util.IdentityHashMap<PageText.Piece, ComicTextTypesetting.Layout>()
-        // The page decoded and detected once, for every reading of it.
+        // The page decoded and detected once, for every reading of it; a long strip in tiles, fewer when reading light.
+        val tileLimit = if (light) ComicTextDecoding.LIGHT_TILES else ComicTextDecoding.MAXIMUM_TILES
         var decoded: DecodedPage? = null
         var detection: ComicTextReader.Detection? = null
         fun keep(read: List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>>): List<PageText.Piece> {
@@ -294,7 +295,7 @@ object ImageTranslator {
             val read = runCatching {
                 val page = decoded ?: decodeComicPage(file, bounds.outWidth, bounds.outHeight).also { decoded = it }
                 val models = ComicTextReader.models(comicText!!.first, comicText.second)
-                val found = detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, models).also { detection = it }
+                val found = detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, models, tileLimit).also { detection = it }
                 ComicTextReader.readTypeset(page.pixels, page.width, page.height, models, page.scale, detection = found)
             }.getOrNull() ?: return null
             val pieces = keep(read)
@@ -304,16 +305,17 @@ object ImageTranslator {
         }
         /**
          * Other languages, and pages of no known language, with the models: null leaves the page to ML Kit (no models,
-         * a long strip, a model that failed, or no lettering found, where ML Kit may still read something).
+         * a work already in the target language, a model that failed, or no lettering found, where ML Kit may still
+         * read something).
          */
         fun readBlocks(hint: String?): Pair<List<PageText.Piece>, Map<PageText.Piece, ImprovedPageLayout.Interior>>? {
             val models = comicText ?: return null
-            val recognizer = ComicTextReader.recognizer(hint, targetLanguage, bounds.outWidth, bounds.outHeight) ?: return null
+            val recognizer = ComicTextReader.recognizer(hint, targetLanguage) ?: return null
             if (recognizer == ComicTextReader.Recognizer.Japanese) return null
             val read = runCatching {
                 val page = decoded ?: decodeComicPage(file, bounds.outWidth, bounds.outHeight).also { decoded = it }
                 val loaded = ComicTextReader.models(models.first, models.second)
-                val found = detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, loaded).also { detection = it }
+                val found = detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, loaded, tileLimit).also { detection = it }
                 if (found.blocks.isEmpty()) null
                 else ComicTextReader.readTypeset(page.pixels, page.width, page.height, loaded, page.scale, recognizer, found) { area, language ->
                     readArea(page, area, language)
@@ -410,15 +412,32 @@ object ImageTranslator {
     /**
      * The page for the comic text models. It is decoded at most 4096 pixels on a side and 8 million
      * pixels in all: the detector sees it at 1024 × 1024, and a balloon keeps enough pixels for the
-     * recognizer's 224 × 224 and for ML Kit.
+     * recognizer's 224 × 224 and for ML Kit. A page the detector reads in tiles (a webtoon strip,
+     * `ComicTextDecoding.tiles`) keeps its short side up to 4096 instead of its long side, and is scaled
+     * to exactly 8 million pixels when larger, rather than halved, so its lettering keeps its size.
      */
     private fun decodeComicPage(file: File, width: Int, height: Int): DecodedPage {
+        val tiled = ComicTextDecoding.tiles(width, height).size > 1
+        val limit = 8_000_000.0
         var sample = 1
-        while (maxOf(width, height) / sample > 4096 || width.toLong() * height / (sample.toLong() * sample) > 8_000_000) sample *= 2
-        val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
+        if (!tiled) {
+            while (maxOf(width, height) / sample > 4096 || width.toLong() * height / (sample.toLong() * sample) > 8_000_000) sample *= 2
+        }
+        val scale = if (tiled) minOf(1.0, 4096.0 / minOf(width, height), Math.sqrt(limit / (width.toDouble() * height))) else 1.0
+        // Decoded at the smallest power-of-two reduction that keeps at least the size wanted (no more than four
+        // times its pixels), then scaled down to it.
+        if (tiled) while (scale * sample * 2 <= 1.0 && width.toLong() * height / (sample.toLong() * sample) > limit * 4) sample *= 2
+        val sampled = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }) ?: throw TranslationFailure("unsupported", "The image could not be read.")
+        val targetWidth = maxOf(1, Math.round(width * scale).toInt())
+        val targetHeight = maxOf(1, Math.round(height * scale).toInt())
+        val bitmap = if (tiled && sampled.width.toLong() * sampled.height > targetWidth.toLong() * targetHeight) {
+            Bitmap.createScaledBitmap(sampled, targetWidth, targetHeight, true).also { if (it !== sampled) sampled.recycle() }
+        } else {
+            sampled
+        }
         val decodedWidth = bitmap.width
         val decodedHeight = bitmap.height
         val pixels = try {
