@@ -19,6 +19,8 @@ import '../video/video_downloads.dart';
 import '../video/video_store.dart';
 import 'booru_models.dart';
 import '../support/privacy_settings.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_recorder.dart';
 
 class FavoriteRecord {
   const FavoriteRecord({required this.post, required this.folderID, required this.savedAt});
@@ -538,6 +540,7 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
     revision += 1;
     if (adding) {
       _warmSavedPreview(post);
+      UsageRecorder.shared.add(UsageKind.saves, UsageArea.image);
     } else {
       releaseSavedPreview?.call(post);
     }
@@ -720,6 +723,7 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
       database.read((db) => db.value<String>('SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]));
 
   void saveFavorite(BooruPost post, {String? folderID, DiscoveryContext? context}) {
+    var added = false;
     database.write((db) {
       // Kept only in Downloads, it is saved as a new favorite would be.
       final stored = db.value<String>('SELECT folder_id FROM favorites WHERE server_id = ? AND post_id = ?', [post.serverID, post.postID]);
@@ -732,6 +736,7 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
         [post.serverID, post.postID, encodeSwiftJson(post.toJson()), unixSeconds(), target],
       );
       final item = tasteItem(post, db);
+      added = existing == null;
       if (existing == null && context != null) {
         TasteStore.record(TasteEventKind.save, item, db, context: context);
       } else if (existing == null) {
@@ -742,6 +747,8 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
     });
     revision += 1;
     _warmSavedPreview(post);
+    // A save chosen in the app; imports and account syncs come without a context.
+    if (added && context != null) UsageRecorder.shared.add(UsageKind.saves, UsageArea.image);
   }
 
   void organizeLegacyImports() => database.write(organizeLegacyImportsIn);

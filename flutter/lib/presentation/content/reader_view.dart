@@ -52,6 +52,7 @@ import '../browser/in_app_manga_browser_view.dart' show shareBrowserAddress;
 import '../settings/settings_rows.dart' show SettingsLinkRow, SettingsToggleRow;
 import '../settings/settings_view.dart' show ViewerGestureSettings;
 import '../design/announce.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// Opens the reader full screen over everything, as `fullScreenCover` does.
 Future<void> openReader(
@@ -314,6 +315,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     final gallery = _gallery;
     final dwell = _viewing.finish(null, gallery?.pages.length);
     if (gallery == null || dwell == null) return;
+    UsageRecorder.shared.read(seconds: dwell.seconds, pages: dwell.pages, finished: dwell.finished);
     try {
       widget.database.recordDwell(dwell, id: gallery.id, tags: gallery.tags, context: DiscoveryContext.unknown, artists: gallery.artists);
     } on Object {

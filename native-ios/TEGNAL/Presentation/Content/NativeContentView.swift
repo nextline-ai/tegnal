@@ -880,6 +880,7 @@ private struct GalleryFeedView: View {
         // Names typed in a translation add-on's words are searched as their tags, and the field shows the tags searched.
         let text = AddonRuntime.shared.effects.searchQuery(searchText.trimmingCharacters(in: .whitespacesAndNewlines), mode: .comics)
         if text != searchText.trimmingCharacters(in: .whitespacesAndNewlines) { searchText = text }
+        if !text.isEmpty { UsageRecorder.shared.add(.searches, .comics) }
         if ReaderPreferences.defaults.object(forKey: "search.rememberHistory") as? Bool ?? true {
             try? env.database.recordSearch(text)
             try? env.database.recordTasteSearch(DiscoveryContext(origin: .search, query: text, defaults: env.defaultTags + " " + env.defaultExcludedTags, session: tasteSession))

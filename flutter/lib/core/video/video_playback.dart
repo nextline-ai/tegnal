@@ -15,6 +15,8 @@ import 'video_downloads.dart';
 import 'video_models.dart';
 import 'video_store.dart';
 import 'video_thumbnail_cache.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_recorder.dart';
 
 /// Video mode's own choices, kept on this device under the keys the iOS app uses.
 enum VideoPreviews { always, wifi, never }
@@ -236,6 +238,9 @@ class VideoPlayback extends ChangeNotifier {
   Timer? _ticker;
   Timer? _sleepTimer;
   DateTime _lastRecorded = DateTime.fromMillisecondsSinceEpoch(0);
+  /// Playback time for the Usage page: the last tick while playing, and the seconds not yet handed over.
+  DateTime? _watchMark;
+  double _watched = 0;
   bool _retried = false;
   String? _learned;
 
@@ -324,6 +329,7 @@ class VideoPlayback extends ChangeNotifier {
       return;
     }
     _recordProgress(force: true);
+    UsageRecorder.shared.add(UsageKind.opened, UsageArea.video);
     final current = item;
     if (!keepsTrail && current != null) {
       trail.add(current);
@@ -657,6 +663,11 @@ class VideoPlayback extends ChangeNotifier {
     final seconds = value.position.inMilliseconds / 1000;
     final buffered = value.buffered.isEmpty ? null : value.buffered.map((range) => range.end.inMilliseconds / 1000).reduce((a, b) => math.max(a, b));
     clock.set(time: isScrubbing ? null : seconds, buffered: buffered);
+    // Ticks come four times a second while playing; a gap (a stall, the app asleep) counts as one second at most.
+    final moment = DateTime.now(), mark = _watchMark;
+    final playing = isPlaying && value.isPlaying && !isScrubbing;
+    if (playing && mark != null) _watched += math.min(1.0, math.max(0.0, moment.difference(mark).inMilliseconds / 1000));
+    _watchMark = playing ? moment : null;
     if (_loops && value.duration > Duration.zero && value.position >= value.duration - const Duration(milliseconds: 300)) {
       controller?.seekTo(Duration.zero);
       controller?.play();
@@ -679,6 +690,10 @@ class VideoPlayback extends ChangeNotifier {
     if (current == null || phase != VideoPhaseKind.ready || clock.duration <= 0) return;
     if (!force && DateTime.now().difference(_lastRecorded) < const Duration(seconds: 5)) return;
     _lastRecorded = DateTime.now();
+    if (_watched > 0) {
+      UsageRecorder.shared.add(UsageKind.viewing, UsageArea.video, _watched);
+      _watched = 0;
+    }
     store.record(current, position: clock.time, duration: clock.duration);
     // A video watched for a while, not one glanced at, tells Smart what the person likes.
     final found = detail;

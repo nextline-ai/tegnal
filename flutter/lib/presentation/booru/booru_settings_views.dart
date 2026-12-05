@@ -72,6 +72,7 @@ class BooruSettingsDependencies {
     this.invitation,
     this.openTasteSettings,
     this.openImportData,
+    this.openUsage,
   });
 
   final BooruContext booru;
@@ -81,6 +82,9 @@ class BooruSettingsDependencies {
 
   /// Opens the Import Data screen onboarding shows: a page of Settings' top level.
   final void Function(BuildContext context)? openImportData;
+
+  /// Opens Usage, the record of using TEGNAL: a page of Settings' top level.
+  final void Function(BuildContext context)? openUsage;
   final ContentEnvironment content;
   final String version;
   final void Function(BuildContext context)? openLibraryManagement;
@@ -213,6 +217,8 @@ class _BooruMoreViewState extends State<BooruMoreView> {
         _deps.openTasteSettings?.call(context);
       case SettingsCategory.importData:
         _deps.openImportData?.call(context);
+      case SettingsCategory.usage:
+        _deps.openUsage?.call(context);
       case SettingsCategory.addons:
         _push((_) => AddonsView(booru: _booru.store, mode: AddonMode.images));
       case SettingsCategory.privacy:
@@ -525,7 +531,8 @@ class _BooruMoreViewState extends State<BooruMoreView> {
       SettingsCategory.privacy ||
       SettingsCategory.network ||
       SettingsCategory.importData ||
-      SettingsCategory.playback => const [],
+      SettingsCategory.playback ||
+      SettingsCategory.usage => const [],
     };
     return SettingsPage(
       title: category.title,

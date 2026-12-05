@@ -21,6 +21,8 @@ import 'chat_exercise_run.dart';
 import 'chat_fixture.dart';
 import 'chat_markdown.dart' show ChatImageTags;
 import 'chat_models.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_recorder.dart';
 
 /// One conversation with a bot, as the chat list shows it (§8.1). Its messages are in their own file.
 class ChatThread {
@@ -747,6 +749,7 @@ class ChatStore extends ChangeNotifier {
     if (trimmed.isEmpty && results == null) return;
     messages.add(ChatMessage(role: ChatRole.user, text: trimmed, results: results, note: isNote ? true : null));
     _setMessages(messages, thread);
+    if (!isNote) UsageRecorder.shared.add(UsageKind.messages, null);
     _stream(thread);
   }
 

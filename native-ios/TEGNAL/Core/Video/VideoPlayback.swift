@@ -165,6 +165,9 @@ final class VideoPlayback: NSObject {
     @ObservationIgnored private var itemObservations: [NSKeyValueObservation] = []
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var lastRecorded = Date.distantPast
+    /// Playback time for the Usage page: the last tick while playing, and the seconds not yet handed over.
+    @ObservationIgnored private var watchMark: Date?
+    @ObservationIgnored private var watched: Double = 0
     @ObservationIgnored private var retried = false
     @ObservationIgnored private var pictureInPicture: AVPictureInPictureController?
     /// The picture is about to float, or floats: the audio session must not mix with other apps then, even without
@@ -268,6 +271,7 @@ final class VideoPlayback: NSObject {
             return
         }
         recordProgress(force: true)
+        UsageRecorder.shared.add(.opened, .video)
         if !keepsTrail, let current = self.item {
             trail.append(current)
             if trail.count > 30 { trail.removeFirst() }
@@ -522,6 +526,10 @@ final class VideoPlayback: NSObject {
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, phase == .ready else { return }
         if !isScrubbing { clock.time = seconds }
+        // Ticks come four times a second while playing; a gap (a stall, the app asleep) counts as one second at most.
+        let moment = Date()
+        if isPlaying, !isScrubbing, let mark = watchMark { watched += min(1, max(0, moment.timeIntervalSince(mark))) }
+        watchMark = isPlaying && !isScrubbing ? moment : nil
         if let range = player.currentItem?.loadedTimeRanges.first?.timeRangeValue {
             let end = (range.start + range.duration).seconds
             if end.isFinite { clock.buffered = end }
@@ -547,6 +555,7 @@ final class VideoPlayback: NSObject {
         guard let item, phase == .ready, clock.duration > 0 else { return }
         guard force || Date().timeIntervalSince(lastRecorded) >= 5 else { return }
         lastRecorded = Date()
+        if watched > 0 { UsageRecorder.shared.add(.viewing, .video, watched); watched = 0 }
         store.record(item, position: clock.time, duration: clock.duration)
         // A video watched for a while, not one glanced at, tells Smart what the person likes.
         if learned != item.id, let detail, detail.item.id == item.id, clock.time >= min(45, clock.duration * 0.25) {

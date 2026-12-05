@@ -62,6 +62,7 @@ class SettingsDependencies {
     this.safeMode,
     this.openAddons,
     this.openImportData,
+    this.openUsage,
     this.recentWorks,
     this.openWork,
   });
@@ -83,6 +84,9 @@ class SettingsDependencies {
 
   /// Opens the Import Data screen onboarding shows: a page of Settings' top level.
   final void Function(BuildContext context)? openImportData;
+
+  /// Opens Usage, the record of using TEGNAL: a page of Settings' top level.
+  final void Function(BuildContext context)? openUsage;
 
   final AppState state;
   final ContentEnvironment content;
@@ -175,6 +179,8 @@ class _SettingsViewState extends State<SettingsView> {
         _deps.openAddons?.call(context);
       case SettingsCategory.importData:
         _deps.openImportData?.call(context);
+      case SettingsCategory.usage:
+        _deps.openUsage?.call(context);
       case SettingsCategory.privacy:
         navigator.push(CupertinoPageRoute<void>(builder: (_) => const PrivacySecurityView()));
       case SettingsCategory.network:
@@ -559,7 +565,7 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
       ],
-      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData || SettingsCategory.playback => const [],
+      SettingsCategory.taste || SettingsCategory.addons || SettingsCategory.privacy || SettingsCategory.network || SettingsCategory.importData || SettingsCategory.playback || SettingsCategory.usage => const [],
     };
     if (category == SettingsCategory.viewer) {
       return ReaderSettingsView(preferences: ReaderPreferences.defaults, page: true);

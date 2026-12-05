@@ -28,6 +28,8 @@ import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
 import '../works/search_controls.dart';
 import 'video_kit.dart';
+import '../../core/usage/usage_ledger.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// One list of videos, read a page at a time as the person scrolls (`VideoFeedLoader`).
 /// A tube website numbers the pages of its listings, searches and people's pages (`page=N`, as
@@ -921,6 +923,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
       return;
     }
     _store.recordSearch(text);
+    UsageRecorder.shared.add(UsageKind.searches, UsageArea.video);
     var next = _request;
     if (_query == null) next = next.copyWith(sort: VideoSort.featured);
     _setRequest(next.copyWith(scope: VideoSearchScope(text)));

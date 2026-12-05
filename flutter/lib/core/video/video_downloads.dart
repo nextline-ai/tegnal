@@ -13,6 +13,8 @@ import 'video_playback.dart';
 import 'video_sources.dart';
 import 'video_store.dart';
 import 'video_thumbnail_cache.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_recorder.dart';
 
 enum VideoDownloadState { waiting, loading, done, failed }
 
@@ -370,6 +372,7 @@ class VideoDownloads extends ChangeNotifier {
         entry.height = stream.height;
         entry.bytes = bytes;
       });
+      UsageRecorder.shared.add(UsageKind.downloads, UsageArea.video);
       // Kept with the page's tags, so a search of Saved finds it in Downloads.
       var kept = download(item)?.item ?? item;
       if (kept.tags == null) {

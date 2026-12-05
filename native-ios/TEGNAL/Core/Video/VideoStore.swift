@@ -298,6 +298,8 @@ final class VideoStore {
         var item = stamped(item)
         // Saved again from a list, it keeps the tags it already has.
         if item.tags == nil, let kept = allSaved.first(where: { $0.id == item.id })?.item { item.tags = kept.tags; item.categories = kept.categories }
+        // A video newly kept in the library; Downloads and account imports (`readsPage` off) are not saves of their own.
+        if readsPage, folderID != VideoFolder.downloadsID, !savedIDs.contains(item.id) { UsageRecorder.shared.add(.saves, .video) }
         allSaved.removeAll { $0.id == item.id }
         allSaved.insert(VideoSaved(item: item, savedAt: date, folderID: folderID), at: 0)
         index()

@@ -23,8 +23,8 @@ import XCTest
                 XCTAssertTrue(items.contains { $0.category == category && $0.listed }, "\(category) has a setting search finds, booru: \(booru), video: \(video)")
             }
         }
-        XCTAssertEqual(Set(SettingsCategory.groups.joined() + [.addons, .playback]), Set(SettingsCategory.allCases), "every page is on the top level once; Add-ons sits with the website, Video Playback is video mode's")
-        XCTAssertEqual(SettingsCategory.groups.joined().count + 2, SettingsCategory.allCases.count)
+        XCTAssertEqual(Set(SettingsCategory.groups.joined() + [.addons, .playback, .usage]), Set(SettingsCategory.allCases), "every page is on the top level once; Add-ons sits with the website, Video Playback is video mode's, Usage tops every mode's")
+        XCTAssertEqual(SettingsCategory.groups.joined().count + 3, SettingsCategory.allCases.count)
         XCTAssertEqual(Set(SettingsCategory.shown(video: false)).count, SettingsCategory.shown(video: false).count)
         XCTAssertEqual(SettingsCategory.groups.first?.first, .browsing, "what changes the most comes first")
     }

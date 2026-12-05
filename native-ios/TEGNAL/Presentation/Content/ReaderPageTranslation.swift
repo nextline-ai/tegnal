@@ -337,8 +337,12 @@ struct ReaderTranslationJob {
     /// Pages this reader already reported, by image key.
     private(set) var reported: Set<String> = []
 
+    /// Where translated pages are counted on the Usage page.
+    private let usageArea: UsageArea
+
     init(model: (@MainActor ([String], String, [ReaderTranslationTerm]) async throws -> ReaderImprovedTranslation?)? = nil,
-         cloud: CloudTranslator? = nil) {
+         cloud: CloudTranslator? = nil, area: UsageArea = .comics) {
+        usageArea = area
         // A test model's results stay out of the shared cache.
         cache = model == nil ? .shared : ReaderTranslationCache()
         self.cloudService = model == nil ? (cloud ?? (CloudTranslator.isTesting ? nil : .shared)) : cloud
@@ -599,6 +603,7 @@ struct ReaderTranslationJob {
                 } else {
                     pages[job.key] = balloons
                     cache.store(balloons, for: cacheKey(job.key))
+                    UsageRecorder.shared.add(.aiPages, usageArea)
                 }
                 if manual, balloons.isEmpty, visibleKeys.contains(job.key) {
                     message = L10n.text("No text to translate was found in this area.")

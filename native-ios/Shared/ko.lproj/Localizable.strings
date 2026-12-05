@@ -3886,3 +3886,53 @@
 "cloudTranslation.switch.footer.explore" = "끈 동안에는 탐색도 추천·오늘 인기순 대신 마지막으로 고른 언어와 정렬로 열립니다.";
 "Language & Translation Settings" = "언어와 번역 설정";
 "cloudTranslation.switchedOff" = "언어와 번역에서 Claude 기반 AI 번역이 꺼져 있어 TEGNAL 번역 서버로 아무것도 보내지 않습니다. 내 서비스로 번역하려면 아래에 API 키를 넣으세요.";
+
+/* Usage page */
+"usage.title" = "사용 기록";
+"usage.withSince" = "%@부터 TEGNAL과 함께";
+"usage.days" = "%@일";
+"usage.empty" = "지금부터 기록이 시작됩니다. TEGNAL을 쓰는 동안 시간과 활동이 여기에 쌓여요.";
+"usage.totalTime" = "총 사용 시간";
+"usage.today" = "오늘";
+"usage.daysUsed" = "사용한 날";
+"usage.dailyAverage" = "하루 평균";
+"usage.streak" = "연속 사용";
+"usage.longestStreak" = "최장 연속";
+"usage.dayCount" = "%@일";
+"usage.recordedSince" = "시간과 횟수는 %@부터 기록했어요";
+"usage.weeklyTime" = "주별 사용 시간";
+"usage.weeklyTimeOf" = "%@ 주별 사용 시간";
+"usage.worksRead" = "읽은 작품";
+"usage.pagesRead" = "읽은 페이지";
+"usage.finished" = "끝까지 읽음";
+"usage.readingTime" = "읽은 시간";
+"usage.imagesViewed" = "본 이미지";
+"usage.viewingTime" = "감상 시간";
+"usage.videosPlayed" = "재생한 동영상";
+"usage.watchTime" = "시청 시간";
+"usage.gemsEarned" = "모은 보석";
+"usage.cards" = "새긴 카드";
+"usage.lessons" = "마친 레슨";
+"usage.answers" = "푼 문제";
+"usage.courses" = "코스";
+"usage.flops" = "전시한 망작";
+"usage.saved" = "저장";
+"usage.savedAllTime" = "기록을 시작한 뒤 저장 %1$@번, 다운로드 %2$@번";
+"usage.downloadStorage" = "다운로드 용량";
+"usage.highlights" = "올해의 취향";
+"usage.highlightsDetail" = "이 기기에서 만든 리캡에서";
+"usage.topArtists" = "작가";
+"usage.topComicsTags" = "만화 태그";
+"usage.topImageTags" = "이미지 태그";
+"usage.topChannels" = "채널";
+"usage.chatMessages" = "챗봇 메시지";
+"usage.aiPages" = "AI 번역 페이지";
+"usage.standardPages" = "기본 번역";
+"usage.privacy" = "여기 있는 기록은 이 기기와 내 백업에만 남고, 개발자에게 전송되지 않습니다.";
+"usage.incognito" = "시크릿 모드가 켜져 있어 지금은 기록하지 않습니다.";
+"usage.hiddenModes" = "세이프 모드로 닫힌 모드는 모든 수치에서 빠집니다.";
+"usage.minutes" = "분";
+
+/* Usage page */
+"usage.hours" = "시간";
+"usage.oneDay" = "1일";

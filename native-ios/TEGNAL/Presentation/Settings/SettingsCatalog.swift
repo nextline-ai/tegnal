@@ -6,6 +6,8 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     case browsing, viewer, appearance, language, library, importData, taste, addons, start, privacy, network, help
     /// Video mode's own page, a row at the top of its Settings.
     case playback
+    /// The record of using TEGNAL, a row at the top of every mode's Settings, as Screen Time is in the system's.
+    case usage
     var id: String { rawValue }
 
     var titleKey: String {
@@ -23,6 +25,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .network: "Network"
         case .help: "Help & About"
         case .playback: "Video Playback"
+        case .usage: "usage.title"
         }
     }
     var title: String { L10n.text(titleKey) }
@@ -42,6 +45,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .network: "globe"
         case .help: "questionmark"
         case .playback: "play.rectangle.fill"
+        case .usage: "hourglass"
         }
     }
 
@@ -61,6 +65,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .network: .purple
         case .help: .gray
         case .playback: .orange
+        case .usage: .indigo
         }
     }
 
@@ -84,8 +89,8 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
 
     static func groups(video: Bool) -> [[SettingsCategory]] { video ? videoGroups : groups }
 
-    /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) on top.
-    static func shown(video: Bool) -> [SettingsCategory] { groups(video: video).flatMap { $0 } + [video ? .playback : .addons] }
+    /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) and Usage on top.
+    static func shown(video: Bool) -> [SettingsCategory] { groups(video: video).flatMap { $0 } + [video ? .playback : .addons, .usage] }
 }
 
 /// How the assistant may change a setting. Every value is text: "on"/"off", an option, a number or tags.
@@ -507,6 +512,7 @@ enum SettingsCatalog {
         add(.init(id: "help.privacyPolicy", titleKey: "Privacy Policy", category: .help))
         add(.init(id: "help.licenses", titleKey: "Open Source Licenses", category: .help))
         add(.init(id: "help.reset", titleKey: "Reset Settings to Defaults", category: .help, keywords: "reset default"))
+        add(.init(id: "usage", titleKey: "usage.title", category: .usage, keywords: "usage screen time statistics stats history activity streak days record dashboard"))
         return items
     }
 

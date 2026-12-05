@@ -11,6 +11,8 @@ import 'lab_records.dart';
 import 'lab_sheet.dart';
 import 'lab_shop.dart';
 import '../support/store_review.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_recorder.dart';
 
 // The lab's progress and its money: one shared store, saved after every change. Ported from `LabStore.swift`.
 
@@ -233,9 +235,24 @@ class LabStore extends ChangeNotifier {
       progress = next;
       notifyListeners();
     }
+    // Records from another device or a backup are not this device's earnings.
+    _countedIncome = _incomeOrNull;
+  }
+
+  /// The gems earned as last counted for the Usage page, so each save adds only what it newly paid.
+  int? _countedIncome;
+  int? get _incomeOrNull {
+    try {
+      return income;
+    } on Object {
+      return null;
+    }
   }
 
   void _save() {
+    final earned = _incomeOrNull, counted = _countedIncome;
+    if (earned != null && counted != null && earned > counted) UsageRecorder.shared.add(UsageKind.gems, UsageArea.learning, (earned - counted).toDouble());
+    if (earned != null) _countedIncome = earned;
     try {
       _records.replace(progress.records);
     } on Object catch (error) {
