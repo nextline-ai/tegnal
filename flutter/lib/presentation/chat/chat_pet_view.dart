@@ -142,7 +142,26 @@ class ChatPet extends StatefulWidget {
   State<ChatPet> createState() => _ChatPetState();
 }
 
-class _ChatPetState extends State<ChatPet> {
+class _ChatPetState extends State<ChatPet> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// The keyboard moved. A surface that does not resize for it (the viewer) would not rebuild her, and the field over the
+  /// keyboard reads the keyboard's height from the window, so it is drawn again here.
+  @override
+  void didChangeMetrics() {
+    if (mounted && _session.composing) setState(() {});
+  }
+
   /// The finger's travel while she is dragged.
   Offset? _drag;
   String? _finishingSeen;
