@@ -209,7 +209,11 @@ struct CloudTranslationClient: Sendable {
     var transport: any ChatTransport = URLSessionChatTransport()
     var anthropic = URL(string: "https://api.anthropic.com/v1/messages")!
 
-    struct Status: Equatable, Sendable { var enabled: Bool; var tier: String; var pages: CloudTranslationPages? }
+    struct Status: Equatable, Sendable {
+        var enabled: Bool; var tier: String; var pages: CloudTranslationPages?
+        /// Most pages one `POST /v1/translate/batch` may carry; 1 (or an older server) = every page alone.
+        var batchPages = 1
+    }
 
     /// What `POST /v1/translate` answered: translations (from the cache or the model), or the request to send with an
     /// own key.
@@ -218,7 +222,7 @@ struct CloudTranslationClient: Sendable {
     struct Unauthorized: Error {}
 
     func status(token: String) async throws -> Status {
-        struct Body: Decodable { var enabled: Bool; var tier: String?; var pages: CloudTranslationPages? }
+        struct Body: Decodable { var enabled: Bool; var tier: String?; var pages: CloudTranslationPages?; var batchPages: Int? }
         var request = URLRequest(url: base.appending(path: "v1/translation"))
         request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -226,11 +230,12 @@ struct CloudTranslationClient: Sendable {
         let (data, response) = try await data(request)
         if response.statusCode == 401 { throw Unauthorized() }
         guard response.statusCode == 200, let body = try? JSONDecoder().decode(Body.self, from: data) else { throw CloudTranslationError.server }
-        return Status(enabled: body.enabled, tier: body.tier ?? "", pages: body.pages)
+        return Status(enabled: body.enabled, tier: body.tier ?? "", pages: body.pages, batchPages: max(1, body.batchPages ?? 1))
     }
 
-    func translate(_ page: CloudTranslationRequest, own: Bool, token: String) async throws -> Answer {
-        var body: [String: Any] = ["lines": page.lines, "target": page.target, "own": own, "tags": Array(page.tags.prefix(300)),
+    /// The fields a page and a batch share: target, tags, the previous pages' lines, source, work, page.
+    static func body(_ page: CloudTranslationRequest) -> [String: Any] {
+        var body: [String: Any] = ["lines": page.lines, "target": page.target, "tags": Array(page.tags.prefix(300)),
                                    // Lines left as drawn (sound effects, empty) tell the model nothing about names or tone.
                                    "context": page.context.filter { !$0.translation.isEmpty && $0.translation != $0.source }.suffix(40)
                                        .map { ["source": String($0.source.prefix(600)), "translation": String($0.translation.prefix(1200))] }]
@@ -239,6 +244,12 @@ struct CloudTranslationClient: Sendable {
         if let source = page.source, source.range(of: #"^[A-Za-z][A-Za-z -]{1,40}$"#, options: .regularExpression) != nil { body["source"] = source }
         if let work = page.work, work > 0 { body["work"] = work }
         if let index = page.page, index >= 0 { body["page"] = index }
+        return body
+    }
+
+    func translate(_ page: CloudTranslationRequest, own: Bool, token: String) async throws -> Answer {
+        var body = Self.body(page)
+        body["own"] = own
         var request = URLRequest(url: base.appending(path: "v1/translate"))
         request.httpMethod = "POST"
         request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
@@ -258,6 +269,49 @@ struct CloudTranslationClient: Sendable {
             throw CloudTranslationError.server
         case 401: throw Unauthorized()
         default: throw Self.error(object["error"] as? String, status: response.statusCode, pages: pages)
+        }
+    }
+
+    /// One page of a batch answer: its translations, or what kept it from the model.
+    enum BatchItem: Sendable, Equatable {
+        case translated([String], cached: Bool, id: String?)
+        case failed(CloudTranslationError)
+    }
+
+    /// `POST /v1/translate/batch`: pages of one work in reading order, in one call. The first page's context and the
+    /// shared fields go once; the server reads the later pages' context from the batch itself. One item per page.
+    func translateBatch(_ pages: [CloudTranslationRequest], token: String) async throws -> (items: [BatchItem], pages: CloudTranslationPages?) {
+        guard let first = pages.first else { return ([], nil) }
+        var body = Self.body(first)
+        body.removeValue(forKey: "lines")
+        body.removeValue(forKey: "page")
+        body["pages"] = pages.map { page -> [String: Any] in
+            var entry: [String: Any] = ["lines": page.lines]
+            if let index = page.page, index >= 0 { entry["page"] = index }
+            return entry
+        }
+        var request = URLRequest(url: base.appending(path: "v1/translate/batch"))
+        request.httpMethod = "POST"
+        request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 90
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await data(request)
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let weekly = (object["pages"]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode(CloudTranslationPages.self, from: $0) }
+        switch response.statusCode {
+        case 200:
+            guard let results = object["results"] as? [[String: Any]], results.count == pages.count else { throw CloudTranslationError.server }
+            let items = results.map { result -> BatchItem in
+                if let list = result["translations"] as? [String] {
+                    return .translated(list, cached: result["cached"] as? Bool ?? false, id: result["id"] as? String)
+                }
+                return .failed(Self.error(result["error"] as? String, status: 200, pages: weekly))
+            }
+            return (items, weekly)
+        case 401: throw Unauthorized()
+        default: throw Self.error(object["error"] as? String, status: response.statusCode, pages: weekly)
         }
     }
 
@@ -567,6 +621,8 @@ struct CloudTranslationClient: Sendable {
 
     var pages: CloudTranslationPages? { status?.pages }
     var usesOwnKey: Bool { ownKey() != nil }
+    /// Pages read ahead may go to the server together, this many at most (1 = alone; an own key always goes alone).
+    var batchPages: Int { usesOwnKey ? 1 : (status?.batchPages ?? 1) }
 
     private func token() async throws -> String {
         if let token = credentials.token { return token }
@@ -597,7 +653,7 @@ struct CloudTranslationClient: Sendable {
         let answer = try await authorized { try await client.translate(page, own: own != nil, token: $0) }
         switch answer {
         case .translated(let list, _, let id, let pages):
-            if let pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages) }
+            if let pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages, batchPages: status?.batchPages ?? 1) }
             return (list, id)
         case .send(let body, _):
             guard let own else { throw CloudTranslationError.server }
@@ -623,6 +679,14 @@ struct CloudTranslationClient: Sendable {
 
     static let ownKeyRetries = 3
 
+    /// Pages of one work in reading order, in one call; one item per page. Throws when the call itself fails, and the
+    /// pages are then asked for alone.
+    func translatedBatch(_ pages: [CloudTranslationRequest]) async throws -> [CloudTranslationClient.BatchItem] {
+        let answer = try await authorized { try await client.translateBatch(pages, token: $0) }
+        if let weekly = answer.pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: weekly, batchPages: status?.batchPages ?? 1) }
+        return answer.items
+    }
+
     /// The server's request with the model the reader chose for their own Anthropic key (the server's otherwise).
     nonisolated static func withModel(_ body: Data, _ model: String?) -> Data {
         guard let model, !model.isEmpty, var object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return body }
@@ -647,7 +711,7 @@ struct CloudTranslationClient: Sendable {
 
     func report(id: String, kind: CloudTranslationReport) async throws -> CloudTranslationClient.ReportAnswer {
         let answer = try await authorized { try await client.report(id: id, kind: kind, token: $0) }
-        if let pages = answer.pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages) }
+        if let pages = answer.pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages, batchPages: status?.batchPages ?? 1) }
         return answer
     }
 }

@@ -383,6 +383,8 @@ struct ReaderTranslationJob {
             if target != nextTarget || keepsEffects != nextEffects { clearResults() }
             target = nextTarget
             keepsEffects = nextEffects
+            // The server says how many pages read ahead may share a call; until it has, pages go alone.
+            if let cloud, cloud.status == nil { Task { await cloud.refresh() } }
         }
     }
 
@@ -461,7 +463,19 @@ struct ReaderTranslationJob {
         // only reads the pages, so it reads three pages ahead (at least a spread) and turning pages waits less.
         let next = (visiblePages.max() ?? index) + 1
         let aheadPages = cloud != nil ? max(Self.cloudPagesAhead, count) : count
-        let ahead = prepareNext ? Array(next..<min(gallery.pages.count, next + aheadPages)) : []
+        var ahead = prepareNext ? Array(next..<min(gallery.pages.count, next + aheadPages)) : []
+        // With batches, pages ahead are asked for in chunks: while two or more pages ahead are translated (or on their
+        // way) nothing new is added; then the next batch's worth is, so each call carries several pages instead of the
+        // one a page turn uncovers.
+        if prepareNext, batchPages > 1 {
+            let size = batchPages
+            let ready = (next..<min(gallery.pages.count, next + aheadPages + size)).prefix { position in
+                let key = gallery.pages[position].hash
+                return completed.contains(key) || working.contains(key) || queue.contains { $0.key == key }
+            }.count
+            let end = ready >= 2 ? next + ready : next + ready + size
+            ahead = Array(next..<min(gallery.pages.count, max(end, next + count)))
+        }
         let wanted = visiblePages + ahead.filter { !visiblePages.contains($0) }
         follow(wanted.map { position in
             let page = gallery.pages[position], id = gallery.id
@@ -526,41 +540,76 @@ struct ReaderTranslationJob {
         while isOn, self.activation == activation, !Task.isCancelled, !queue.isEmpty {
             let job = queue.removeFirst()
             guard !completed.contains(job.key) else { continue }
-            let manual = requestedRetry == job.key
-            if manual { requestedRetry = nil }
-            working.insert(job.key)
-            inFlight = job
-            do {
-                let balloons = try await translate(job, light: !manual && ReaderTranslationEffort.isLight)
-                try Task.checkCancellation()
-                if isOn, self.activation == activation {
-                    completed.insert(job.key)
-                    if let id = idsByIndex[job.index] { reportIDs[job.key] = id }
-                    if let crop = job.crop {
-                        pages[job.key] = ReaderTranslationCrop.replacing(pages[job.key] ?? [], with: balloons, in: crop)
-                    } else {
-                        pages[job.key] = balloons
-                        cache.store(balloons, for: cacheKey(job.key))
-                    }
-                    if manual, balloons.isEmpty, visibleKeys.contains(job.key) {
-                        message = L10n.text("No text to translate was found in this area.")
-                    }
-                }
-            } catch is CancellationError {
-            } catch {
-                if isOn, self.activation == activation {
-                    let failure = (error as? ReaderModelTranslationError)?.localizedDescription
-                        ?? (error as? CloudTranslationError)?.localizedDescription
-                        ?? (error as? ReaderStandardTranslationError)?.localizedDescription
-                        ?? (error as? ComicTextError)?.localizedDescription ?? ContentError.message(error)
-                    completed.insert(job.key)
-                    failures[job.key] = failure
-                    if visibleKeys.contains(job.key), message == nil { message = failure }
+            // Pages read ahead go to the server together (cloud-translation.md, batches): the next pages in reading order,
+            // up to the server's batch size, are read at once and their lines sent in one call.
+            var group = [job]
+            if canBatch(job) {
+                while group.count < batchPages, let next = queue.first, canBatch(next), next.index == group[group.count - 1].index + 1 {
+                    group.append(queue.removeFirst())
                 }
             }
-            if self.activation == activation { working.remove(job.key); inFlight = nil }
+            inFlight = job
+            if group.count > 1, let cloud {
+                let gate = ReaderCloudBatch(indices: group.map(\.index), cloud: cloud)
+                batch = gate
+                await withTaskGroup(of: Void.self) { tasks in
+                    for member in group { tasks.addTask { await self.process(member, activation: activation, batch: gate) } }
+                }
+                if batch === gate { batch = nil }
+            } else {
+                await process(job, activation: activation, batch: nil)
+            }
+            if self.activation == activation { inFlight = nil }
         }
         if self.activation == activation { worker = nil }
+    }
+
+    /// Pages the server translates together at most; 1 when batches are off (an own key, an older server, a test model).
+    private var batchPages: Int { min(5, cloud?.batchPages ?? 1) }
+    /// The batch the pages being read now belong to, if any.
+    private var batch: ReaderCloudBatch?
+
+    /// A page read ahead of the screen that may share a call: a whole page (no crop), not on screen, not a retry.
+    private func canBatch(_ job: ReaderTranslationJob) -> Bool {
+        batchPages > 1 && !blockedWork && job.crop == nil && !visibleKeys.contains(job.key) && requestedRetry != job.key
+            && !completed.contains(job.key)
+    }
+
+    private func process(_ job: ReaderTranslationJob, activation: UUID, batch: ReaderCloudBatch?) async {
+        let manual = requestedRetry == job.key
+        if manual { requestedRetry = nil }
+        working.insert(job.key)
+        // A page that leaves before asking (no text, an error) must not keep the others of its batch waiting.
+        defer { batch?.leave(job.index) }
+        do {
+            let balloons = try await translate(job, light: !manual && ReaderTranslationEffort.isLight)
+            try Task.checkCancellation()
+            if isOn, self.activation == activation {
+                completed.insert(job.key)
+                if let id = idsByIndex[job.index] { reportIDs[job.key] = id }
+                if let crop = job.crop {
+                    pages[job.key] = ReaderTranslationCrop.replacing(pages[job.key] ?? [], with: balloons, in: crop)
+                } else {
+                    pages[job.key] = balloons
+                    cache.store(balloons, for: cacheKey(job.key))
+                }
+                if manual, balloons.isEmpty, visibleKeys.contains(job.key) {
+                    message = L10n.text("No text to translate was found in this area.")
+                }
+            }
+        } catch is CancellationError {
+        } catch {
+            if isOn, self.activation == activation {
+                let failure = (error as? ReaderModelTranslationError)?.localizedDescription
+                    ?? (error as? CloudTranslationError)?.localizedDescription
+                    ?? (error as? ReaderStandardTranslationError)?.localizedDescription
+                    ?? (error as? ComicTextError)?.localizedDescription ?? ContentError.message(error)
+                completed.insert(job.key)
+                failures[job.key] = failure
+                if visibleKeys.contains(job.key), message == nil { message = failure }
+            }
+        }
+        if self.activation == activation { working.remove(job.key) }
     }
 
     /// `light` reads the page once, without closer second readings, for a hot or low-power phone.
@@ -693,6 +742,19 @@ struct ReaderTranslationJob {
     }
     #endif
 
+    /// The server's answer for a page: through its batch when it is read with others ahead of the screen, alone otherwise
+    /// (and alone too when the batch call itself fails, so an older server or a lost connection costs nothing extra).
+    private func cloudAnswer(_ request: CloudTranslationRequest, index: Int, cloud: CloudTranslator) async throws -> (lines: [String], id: String?) {
+        if let batch, batch.includes(index) {
+            switch await batch.answer(index, request) {
+            case .translated(let list, _, let id): return (list, id)
+            case .failed(let error): throw error
+            case nil: break
+            }
+        }
+        return try await cloud.translated(request)
+    }
+
     /// One page through the chat server. When the server cannot translate it (pages used up, the month's limit, a work
     /// it keeps away from the model, a refusal, no connection) the on-device model translates it where there is one.
     private func cloudPage(_ sources: [String], target: String, index: Int, cloud: CloudTranslator,
@@ -703,7 +765,7 @@ struct ReaderTranslationJob {
         let request = CloudTranslationRequest(lines: sources, target: target, source: source, work: continues ? workID : nil,
                                               page: continues ? index : nil, tags: tags, context: context, effects: !keepsEffects)
         do {
-            let (list, id) = try await cloud.translated(request)
+            let (list, id) = try await cloudAnswer(request, index: index, cloud: cloud)
             if let id { idsByIndex[index] = id } else { idsByIndex.removeValue(forKey: index) }
             guard list.count == sources.count else { throw CloudTranslationError.server }
             let page = ReaderImprovedTranslation(entries: list.enumerated().map { (id: $0.offset + 1, text: $0.element) }, terms: [])
@@ -887,5 +949,58 @@ struct ReaderVersionBanner: View {
         .foregroundStyle(.white)
         .modifier(GlassCapsuleModifier())
         .environment(\.colorScheme, .dark)
+    }
+}
+
+
+/// Pages read ahead that share one server call (cloud-translation.md, batches). Each page is read on its own and hands its
+/// request in; when every page has handed one in or left (no text, an error, cancelled), the requests go in one call and
+/// each page gets its own item back. One request alone, or a failed call, answers nil: the page asks for itself.
+@MainActor final class ReaderCloudBatch {
+    private let indices: [Int]
+    private let cloud: CloudTranslator
+    private var requests: [Int: CloudTranslationRequest] = [:]
+    private var left: Set<Int> = []
+    private var waiting: [Int: CheckedContinuation<CloudTranslationClient.BatchItem?, Never>] = [:]
+    private var sent = false
+
+    init(indices: [Int], cloud: CloudTranslator) {
+        self.indices = indices
+        self.cloud = cloud
+    }
+
+    func includes(_ index: Int) -> Bool { indices.contains(index) && !sent && requests[index] == nil && !left.contains(index) }
+
+    func answer(_ index: Int, _ request: CloudTranslationRequest) async -> CloudTranslationClient.BatchItem? {
+        await withCheckedContinuation { continuation in
+            requests[index] = request
+            waiting[index] = continuation
+            sendIfReady()
+        }
+    }
+
+    func leave(_ index: Int) {
+        guard indices.contains(index), requests[index] == nil, !left.contains(index) else { return }
+        left.insert(index)
+        sendIfReady()
+    }
+
+    private func sendIfReady() {
+        guard !sent, requests.count + left.count == indices.count else { return }
+        sent = true
+        let order = indices.filter { requests[$0] != nil }
+        guard order.count > 1 else { return finish(order, with: nil) }
+        // The first page's context reaches back before the batch; the later pages' context is the batch itself.
+        let pages = order.map { requests[$0]! }
+        Task { @MainActor in
+            let items = try? await cloud.translatedBatch(pages)
+            finish(order, with: items)
+        }
+    }
+
+    private func finish(_ order: [Int], with items: [CloudTranslationClient.BatchItem]?) {
+        for (n, index) in order.enumerated() {
+            waiting.removeValue(forKey: index)?.resume(returning: items.flatMap { n < $0.count ? $0[n] : nil })
+        }
     }
 }
