@@ -91,6 +91,14 @@ enum AuthorRuns {
         return accepted.sorted { $0.members[0] < $1.members[0] }
     }
 
+    /// The artists runs are made from, with each work kept as a card standing as one not loaded
+    /// yet: it counts as a work between two of a run but joins none. A work stays a card once its
+    /// row has been scrolled with; a run taking it later moved the rows on screen, and every row
+    /// above the screen, while the list was scrolled.
+    static func artists(_ artists: [[String]?], keptAsCards: (Int) -> Bool) -> [[String]?] {
+        artists.indices.map { keptAsCards($0) ? nil : artists[$0] }
+    }
+
     /// A search for one artist lists that artist's works, which are never folded into a run of
     /// theirs: an `artist:` term, or words that are the name of an artist of the first works found
     /// ("Some Artist", "some_artist" and "artist:some_artist" all count).

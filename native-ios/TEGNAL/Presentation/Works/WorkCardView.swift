@@ -219,28 +219,28 @@ struct GalleryCardLayout<Cover: View>: View {
             Color.clear.frame(width: coverWidth, height: (coverWidth / 0.72).rounded())
                 .overlay { cover() }.clipped()
             VStack(alignment: .leading, spacing: 4) {
+                // Every line keeps its room while the work's details are still on their way, so a row
+                // never grows under the reader's eyes and pushes the rows below it down.
                 if style.showsTitle {
-                    Text(shownTitle).font(.subheadline.weight(.semibold)).lineLimit(2).foregroundStyle(.primary).padding(.trailing, rowMarked ? 26 : 0)
+                    Text(shownTitle).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true).foregroundStyle(.primary).padding(.trailing, rowMarked ? 26 : 0)
                 }
-                if style.showsArtists && !artists.isEmpty { Text(artists).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if style.showsArtists { Text(artists.isEmpty ? " " : artists).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 let badge = style.showsCategory ? category : ""
-                if !badge.isEmpty || !details.isEmpty {
-                    // Large text puts the pages and language under the category instead of cutting them off.
-                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+                // Large text puts the pages and language under the category instead of cutting them off.
+                let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+                ZStack(alignment: .topLeading) {
+                    // The category's height, kept before the category is known.
+                    if style.showsCategory && badge.isEmpty && !typeSize.isAccessibilitySize { categoryBadge(" ").hidden() }
                     layout {
-                        if !badge.isEmpty {
-                            Text(badge).font(.caption2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
-                                .padding(.horizontal, 6).padding(.vertical, 2).background(GalleryCategory.color(type), in: Capsule())
-                        }
-                        if !details.isEmpty { Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1) }
+                        if !badge.isEmpty { categoryBadge(badge) }
+                        else if style.showsCategory && typeSize.isAccessibilitySize { categoryBadge(" ").hidden() }
+                        Text(details.isEmpty ? " " : details).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     }
                 }
                 if let recommendationTag {
                     Label(recommendationTag, systemImage: "number").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if !chips.isEmpty {
-                    ComicsTagChips(chips: chips, width: style.width - coverWidth - 22).padding(.top, 2)
-                }
+                ComicsTagChips(chips: chips, width: style.width - coverWidth - 22).padding(.top, 2)
             }
             .padding(.vertical, 8).padding(.trailing, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,6 +248,11 @@ struct GalleryCardLayout<Cover: View>: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(Color(uiColor: .secondarySystemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func categoryBadge(_ text: String) -> some View {
+        Text(text).font(.caption2.weight(.bold)).foregroundStyle(.white).lineLimit(1)
+            .padding(.horizontal, 6).padding(.vertical, 2).background(GalleryCategory.color(type), in: Capsule())
     }
 
     private var card: some View {
@@ -262,7 +267,7 @@ struct GalleryCardLayout<Cover: View>: View {
                     }.padding(style.inset(6))
                 }
             }.clipShape(RoundedRectangle(cornerRadius: style.radius(12), style: .continuous))
-            if style.showsTitle || style.showsArtists && !artists.isEmpty || recommendationTag != nil {
+            if style.showsTitle || style.showsArtists || recommendationTag != nil {
                 VStack(alignment: .leading, spacing: style.inset(2)) {
                     // One line, so cards side by side are all one height: a two-line title made its
                     // card taller than its neighbours and the covers in a strip no longer matched.
@@ -270,7 +275,10 @@ struct GalleryCardLayout<Cover: View>: View {
                     if let recommendationTag {
                         Label(recommendationTag, systemImage: "number").font(.system(size: textSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(style.width < 110 ? 1 : 2)
                     }
-                    if style.showsArtists && !artists.isEmpty { Text(artists).font(.system(size: textSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(1) }
+                    // The artists' line keeps its room before they are known (and for a work that names
+                    // none): a card that grew when its details arrived pushed every row under it down
+                    // while the list was scrolled, which read as the list jittering.
+                    if style.showsArtists { Text(artists.isEmpty ? " " : artists).font(.system(size: textSize(captionSize, minimum: 9))).foregroundStyle(.secondary).lineLimit(1) }
                 }.padding(.horizontal, style.inset(2))
             }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
@@ -321,6 +329,12 @@ enum ComicsTagRow {
         let category: ArtworkTagCategory
         let saved: Bool
         var text: String { (saved ? "★ " : "") + name }
+    }
+
+    /// The height the tag chips take at most: `lines` lines of pills 4 points apart.
+    static func chipsHeight(lineHeight: CGFloat, lines: Int) -> CGFloat {
+        let lines = CGFloat(max(1, lines))
+        return lines * (ceil(lineHeight) + 4) + (lines - 1) * 4
     }
 
     static func key(_ kind: Int, _ name: String) -> String { String(kind) + ":" + SavedCollectionKind.identity(name) }
@@ -377,13 +391,16 @@ private struct ComicsTagChips: View {
         var count = ComicsTagRow.shown(widths: candidates.map { measure($0.text) }, available: available, spacing: 4,
                                        more: measure("+999"), lines: typeSize.isAccessibilitySize ? 2 : ComicsTagRow.lines)
         if chips.count > candidates.count { count = min(count, candidates.count - 1) }
+        let lines = typeSize.isAccessibilitySize ? 2 : ComicsTagRow.lines
         return FlowLayout(spacing: 4) {
             ForEach(candidates.prefix(count)) { chip in
                 pill(chip.text, color: chip.category == .general ? .secondary : chip.category.color, font: font, saved: chip.saved)
             }
             if chips.count > count { pill("+\(chips.count - count)", color: .secondary, font: font, saved: false) }
         }
-        .frame(width: available, alignment: .leading)
+        // As tall as its lines can be, tags or not yet: the row keeps one height from the start.
+        .frame(width: available, alignment: .topLeading)
+        .frame(minHeight: ComicsTagRow.chipsHeight(lineHeight: font.lineHeight, lines: lines), alignment: .topLeading)
     }
 
     private func pill(_ text: String, color: Color, font: UIFont, saved: Bool) -> some View {

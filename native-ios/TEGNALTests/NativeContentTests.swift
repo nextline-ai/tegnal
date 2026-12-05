@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 import UIKit
 @testable import TEGNAL
 
@@ -142,6 +143,67 @@ final class NativeContentTests: XCTestCase {
         XCTAssertEqual(laid, [.works([0, 3]), .run(run), .works([5, 6]), .works([7])])
         XCTAssertEqual(AuthorRuns.cut(rows: laid, artists: artists, columns: 2, groups: true, atLeast: 1), 5)
         XCTAssertEqual(AuthorRuns.cut(rows: laid, artists: artists, columns: 2, groups: true, atLeast: 6), 7)
+    }
+
+    /// Works whose rows were scrolled with stay cards when their artist turns out to have a run: the
+    /// run is made of the works after them, and every line up to them stays as it was.
+    func testWorksKeptAsCardsNeverJoinALaterRun() {
+        // Works 0–3 were on screen as cards before anyone knew work 4, 6 and 7 are by A as well.
+        let artists: [[String]?] = [["X"], ["A"], ["Y"], ["A"], ["A"], ["Z"], ["A"], ["A"]]
+        let shown = Set(0..<4)
+        let kept = AuthorRuns.artists(artists) { shown.contains($0) }
+        XCTAssertEqual(kept.prefix(4).map { $0 == nil }, [true, true, true, true])
+        XCTAssertEqual(Array(kept.suffix(4)), Array(artists.suffix(4)))
+        // Without the rows kept, A's run takes works 1 and 3 out of the first two rows.
+        XCTAssertEqual(AuthorRuns.runs(artists: artists, columns: 2), [AuthorRuns.Run(artist: "A", members: [1, 3, 4, 6, 7])])
+        let before = AuthorRuns.rows(count: 4, runs: [], columns: 2)
+        let after = AuthorRuns.rows(count: 8, runs: AuthorRuns.runs(artists: kept, columns: 2), columns: 2)
+        XCTAssertEqual(Array(after.prefix(before.count)), before, "The rows already shown stay as they were")
+        XCTAssertEqual(after, [.works([0, 1]), .works([2, 3]), .run(AuthorRuns.Run(artist: "A", members: [4, 6, 7])), .works([5])])
+    }
+
+    /// A line counts as scrolled with when it moves on screen but not in the list; one pushed by a
+    /// change above it moves in the list as well.
+    func testALineCountsAsScrolledWithOnlyWhenTheListMoved() {
+        let line = FeedLineGeometry(screen: CGRect(x: 0, y: 300, width: 300, height: 280), content: 900)
+        var scrolled = line; scrolled.screen.origin.y = 260
+        XCTAssertTrue(scrolled.scrolled(from: line))
+        var pushed = line; pushed.screen.origin.y = 316; pushed.content = 916
+        XCTAssertFalse(pushed.scrolled(from: line))
+        XCTAssertFalse(line.scrolled(from: line))
+    }
+
+    /// A list that starts over lays its works out afresh; trimmed works are forgotten.
+    @MainActor func testWorksKeptAsCardsLastUntilTheListStartsOver() async {
+        let loader = GalleryFeedLoader(source: PageRecordingSource())
+        await loader.load(GalleryQuery(), reset: true, site: "catalog.example").value
+        await loader.load(GalleryQuery(), reset: false).value
+        loader.keepAsCards(Array(loader.items.prefix(30)))
+        XCTAssertEqual(loader.keptAsCards.count, 30)
+        loader.trimLeading(24)
+        XCTAssertEqual(loader.keptAsCards, Set(loader.items.prefix(6)))
+        await loader.load(GalleryQuery(), reset: true).value
+        XCTAssertTrue(loader.keptAsCards.isEmpty)
+    }
+
+    /// A card, and a row of the tag list, is as tall before its work's details arrive as after: one
+    /// that grew pushed the rows under it down while the list was scrolled.
+    @MainActor func testCardsKeepTheirHeightWhenTheirDetailsArrive() {
+        XCTAssertEqual(ComicsTagRow.chipsHeight(lineHeight: 15.6, lines: 3), 3 * 20 + 2 * 4)
+        XCTAssertEqual(ComicsTagRow.chipsHeight(lineHeight: 16, lines: 2), 2 * 20 + 4)
+        let tags = ["series:sample series", "female:long hair", "tag:full color"] + (0..<30).map { "tag:sample tag \($0)" }
+        for listsTags in [false, true] {
+            var style = ArtworkCellStyle(width: listsTags ? 358 : 175, showsCategory: true, columns: listsTags ? 1 : 2)
+            style.listsTags = listsTags
+            func height(_ card: GalleryCardLayout<Color>) -> CGFloat {
+                let host = UIHostingController(rootView: card.environment(\.artworkCellStyle, style).frame(width: style.width))
+                return host.sizeThatFits(in: CGSize(width: style.width, height: 2000)).height
+            }
+            let waiting = height(GalleryCardLayout(title: "Work 900000001", artists: "", language: "") { Color.gray })
+            let loaded = height(GalleryCardLayout(title: "A long work title that takes two lines to read in a row of the tag list",
+                                                  artists: "Some Artist", language: "japanese", type: "doujinshi", pages: 24, tags: tags) { Color.gray })
+            XCTAssertEqual(waiting, loaded, accuracy: 0.5, listsTags ? "Tag list row" : "Card")
+        }
     }
 
     /// After a trim the list starts on the page of its first work, and Previous Page goes back to that page's start.
@@ -301,6 +363,9 @@ final class NativeContentTests: XCTestCase {
         }
         XCTAssertNil(tracker.update(oldY: 132, newY: 130, focused: false))
         XCTAssertEqual(tracker.update(oldY: 130, newY: 108, focused: false), true)
+        XCTAssertNil(tracker.update(oldY: 108, newY: 120, focused: false))
+        XCTAssertNil(tracker.update(oldY: 4_000, newY: 400, focused: false), "A long list putting its lines back after a trim is no scroll up")
+        XCTAssertEqual(tracker.update(oldY: 400, newY: 420, focused: false), false)
         XCTAssertEqual(tracker.update(oldY: 108, newY: 160, focused: true), true)
         XCTAssertEqual(tracker.update(oldY: 160, newY: 0, focused: false), true)
     }
