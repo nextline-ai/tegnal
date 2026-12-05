@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/foundation.dart' show Uint8List;
+import 'package:flutter/foundation.dart' show Uint8List, listEquals;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart' show HapticFeedback;
 
@@ -197,6 +197,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
       setState(() {});
     });
     _search.addListener(_textChanged);
+    _loader.artistsArrived = _relayOutForArtists;
     _loader.addListener(() {
       setState(() {});
       _checkNotice();
@@ -221,6 +222,30 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   /// The list's length when a trim was last considered, and the columns its lines were laid in.
   int _trimmedAt = 0;
   int _columns = 0;
+
+  /// The lines as last laid out, and their columns.
+  (int, List<AuthorRunLine>)? _laidOut;
+
+  /// Works' artists arrived: the feed is built again only if its lines change, as when a run
+  /// forms. Every work's details arriving used to build the whole feed again (iOS:
+  /// `relayOutForArtists`).
+  void _relayOutForArtists() {
+    final laidOut = _laidOut;
+    if (!mounted) return;
+    if (laidOut == null) return setState(() {});
+    final hidden = _hidden;
+    final entries = [
+      if (!_picksNoSite)
+        for (final item in _loader.items)
+          if (!hidden.contains(item.id)) item,
+    ];
+    final named = [for (final item in entries) _loader.previews[item]?.display?.artistNames];
+    final cards = _loader.keptAsCards;
+    final artists = AuthorRuns.keepingCards(named, (position) => cards.contains(entries[position]));
+    final columns = laidOut.$1;
+    final lines = AuthorRuns.lines(entries.length, _groupsRuns(named) ? AuthorRuns.runs(artists, columns: columns) : const [], columns);
+    if (!listEquals(lines, laidOut.$2)) setState(() {});
+  }
   final _linesInPlace = LinesInPlace();
 
   /// The rows of cards laid out now, on screen or just beyond it.
@@ -458,10 +483,11 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final artists = AuthorRuns.keepingCards(named, (position) => cards.contains(entries[position]));
     final groups = _groupsRuns(named);
     final linesByColumns = <int, List<AuthorRunLine>>{};
-    List<AuthorRunLine> lines(int columns) => linesByColumns.putIfAbsent(
-      columns,
-      () => AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: columns) : const [], columns),
-    );
+    List<AuthorRunLine> lines(int columns) => linesByColumns.putIfAbsent(columns, () {
+      final laid = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: columns) : const [], columns);
+      _laidOut = (columns, laid);
+      return laid;
+    });
     final lineIndicesByColumns = <int, Map<Key, int>>{};
     Map<Key, int> lineIndices(int columns) => lineIndicesByColumns.putIfAbsent(columns, () {
       final all = lines(columns);

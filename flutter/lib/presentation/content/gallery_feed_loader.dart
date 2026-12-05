@@ -297,6 +297,11 @@ class GalleryFeedLoader extends ChangeNotifier {
     }();
   }
 
+  /// Called when works' artists arrive, which may change the feed's author runs; the feed lays its
+  /// lines out again only if they change. Without it the loader tells its listeners, and the
+  /// whole feed is built again for every work's details.
+  void Function()? artistsArrived;
+
   /// A feed groups works by artist, so it lays out again when a work's artists become known.
   GalleryFeedPreview _watchArtists(GalleryFeedPreview preview) {
     var known = preview.display?.artistNames;
@@ -309,7 +314,13 @@ class GalleryFeedLoader extends ChangeNotifier {
       // Covers arriving together lay the feed out once.
       scheduleMicrotask(() {
         _artistsChanged = false;
-        if (!_disposed) notifyListeners();
+        if (_disposed) return;
+        final arrived = artistsArrived;
+        if (arrived != null) {
+          arrived();
+        } else {
+          notifyListeners();
+        }
       });
     });
     return preview;

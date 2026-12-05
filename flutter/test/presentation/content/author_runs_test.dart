@@ -202,6 +202,25 @@ void main() {
     expect(AuthorRuns.cut(laid, artists, columns: 2, groups: true, atLeast: 6), 7);
   });
 
+  // testArrivingArtistsLayTheLinesOutAgainOnlyWhenTheyChange.
+  test("a work's artists arriving asks the feed to check its lines instead of rebuilding it", () async {
+    final source = _CountingFeed();
+    final loader = GalleryFeedLoader(source: source, images: PageImageStore(source: source));
+    await loader.load(const GalleryQuery(), reset: true, site: 'fixture');
+    var notified = 0, arrived = 0;
+    loader.addListener(() => notified++);
+    loader.artistsArrived = () => arrived++;
+    await Future.wait([for (final item in loader.items.take(3)) loader.previews[item]!.load()]);
+    await Future<void>.delayed(Duration.zero);
+    expect(arrived, greaterThan(0));
+    expect(notified, 0, reason: 'the feed builds again only when the check finds its lines changed');
+    // Without the check, the loader tells its listeners as before.
+    loader.artistsArrived = null;
+    await loader.previews[loader.items[5]]!.load();
+    await Future<void>.delayed(Duration.zero);
+    expect(notified, 1);
+  });
+
   test('details load ahead for the rows near the viewport, two at a time', () async {
     final source = _CountingFeed();
     final loader = GalleryFeedLoader(
