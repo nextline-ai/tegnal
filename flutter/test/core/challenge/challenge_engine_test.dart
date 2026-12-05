@@ -312,7 +312,9 @@ void main() {
   test('media filtering respects tags and blocks', () {
     final post = BooruFixtureSource.post(101, BooruFixtureEnvironment.servers.first);
     expect(ChallengeMediaFilter.matches(post, tags: ['scenery'], blacklist: ''), isTrue);
-    for (final block in ['scenery', 'id:101', 'artist:sample_artist']) {
+    // The fixture gives each image an artist of its own (ca765d7), so block the one this image has.
+    expect(post.artists, ['sample_artist_3']);
+    for (final block in ['scenery', 'id:101', 'artist:${post.artists.single}']) {
       expect(
         ChallengeMediaFilter.matches(post, tags: [], blacklist: block),
         isFalse,
