@@ -6,33 +6,32 @@ import UIKit
 // A new line from her peeks out beside the portrait. Tapped, a panel opens with her line, the task, the answers to pick
 // after Done or Skip, and a field to talk.
 
-/// Which side she rests on, and how far down, per surface; whether her panel is open.
+/// Where she rests, the same on every screen: the side, and her centre's height on the device's screen. Whether her panel is open.
 @MainActor @Observable
 final class ChatPetSession {
     static let shared = ChatPetSession()
     var open = false
-    private var anchors: [String: Anchor] = [:]
+    private(set) var anchor: Anchor?
 
     struct Anchor: Equatable {
         /// She rests against the trailing edge, else the leading one.
         var trailing: Bool
-        /// Her centre, as a share of the surface's height.
-        var height: CGFloat
+        /// Her centre, in points from the top of the screen (not of the view she is drawn over), so going into the viewer or
+        /// the chat does not move her.
+        var screenY: CGFloat
     }
 
-    private init() {}
-
-    func anchor(_ place: ChatPet.Place) -> Anchor {
-        if let anchor = anchors[place.key] { return anchor }
+    private init() {
         let defaults = UserDefaults.standard
-        guard let height = defaults.object(forKey: "chat.pet.y.\(place.key)") as? Double else { return place.anchor }
-        return Anchor(trailing: defaults.object(forKey: "chat.pet.trailing.\(place.key)") as? Bool ?? true, height: CGFloat(height))
+        if let y = defaults.object(forKey: "chat.pet.screenY") as? Double {
+            anchor = Anchor(trailing: defaults.object(forKey: "chat.pet.trailing") as? Bool ?? true, screenY: CGFloat(y))
+        }
     }
 
-    func move(_ place: ChatPet.Place, to anchor: Anchor) {
-        anchors[place.key] = anchor
-        UserDefaults.standard.set(anchor.trailing, forKey: "chat.pet.trailing.\(place.key)")
-        UserDefaults.standard.set(Double(anchor.height), forKey: "chat.pet.y.\(place.key)")
+    func move(to anchor: Anchor) {
+        self.anchor = anchor
+        UserDefaults.standard.set(anchor.trailing, forKey: "chat.pet.trailing")
+        UserDefaults.standard.set(Double(anchor.screenY), forKey: "chat.pet.screenY")
     }
 }
 
@@ -48,10 +47,8 @@ struct ChatPet: View {
             case .chat: "chat"
             }
         }
-        /// Where she first rests: above the dock in the library, near the top elsewhere.
-        var anchor: ChatPetSession.Anchor {
-            ChatPetSession.Anchor(trailing: true, height: self == .library ? 0.7 : 0.2)
-        }
+        /// Where she first rests, before she is ever moved: a share of the surface's height.
+        var firstHeight: CGFloat { self == .library ? 0.7 : 0.3 }
         /// Room kept clear at the bottom: the dock, or the viewer's menu.
         var bottomInset: CGFloat { self == .viewer ? 64 : 84 }
     }
@@ -96,7 +93,8 @@ struct ChatPet: View {
     var body: some View {
         if let thread, let bot {
             GeometryReader { proxy in
-                let center = headCenter(in: proxy.size)
+                let top = proxy.frame(in: .global).minY
+                let center = headCenter(in: proxy.size, top: top)
                 ZStack(alignment: .topLeading) {
                     if session.open {
                         // A tap outside folds her panel, as a popover does.
@@ -107,7 +105,7 @@ struct ChatPet: View {
                     } else if let peek {
                         peekBubble(peek, center: center, in: proxy.size)
                     }
-                    portrait(bot: bot, in: proxy.size)
+                    portrait(bot: bot, in: proxy.size, top: top)
                         .position(center)
                 }
             }
@@ -124,12 +122,15 @@ struct ChatPet: View {
 
     // MARK: Portrait
 
-    private func headCenter(in size: CGSize) -> CGPoint {
-        let anchor = session.anchor(place)
+    private var trailing: Bool { session.anchor?.trailing ?? true }
+
+    /// `top`: the surface's top on the screen, so the stored height means the same place on every surface.
+    private func headCenter(in size: CGSize, top: CGFloat) -> CGPoint {
         let half = Self.head / 2
-        let x = anchor.trailing ? size.width - Self.margin - half : Self.margin + half
+        let x = trailing ? size.width - Self.margin - half : Self.margin + half
         let low = half + 6, high = max(low, size.height - place.bottomInset - half)
-        var center = CGPoint(x: x, y: min(high, max(low, anchor.height * size.height)))
+        let y = session.anchor.map { $0.screenY - top } ?? place.firstHeight * size.height
+        var center = CGPoint(x: x, y: min(high, max(low, y)))
         if let drag {
             center.x = min(size.width - half, max(half, center.x + drag.width))
             center.y = min(high, max(low, center.y + drag.height))
@@ -137,7 +138,7 @@ struct ChatPet: View {
         return center
     }
 
-    private func portrait(bot: ChatBot, in size: CGSize) -> some View {
+    private func portrait(bot: ChatBot, in size: CGSize, top: CGFloat) -> some View {
         ZStack {
             ChatPetRing(run: run, tint: tint)
             ChatPetPortrait(bot: bot, picture: bot.poseFace(matching: moments), tint: tint)
@@ -156,26 +157,27 @@ struct ChatPet: View {
         .contentShape(Circle())
         .onTapGesture { setOpen(!session.open) }
         .gesture(
-            DragGesture(minimumDistance: 6, coordinateSpace: .local)
+            // Measured on the screen: in her own space the circle moves under the finger and each step skews the next.
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
                 .onChanged { value in
                     if drag == nil { withAnimation(.easeOut(duration: 0.15)) { peek = nil } }
                     drag = value.translation
                 }
                 .onEnded { value in
                     drag = value.translation
-                    let end = headCenter(in: size)
-                    var landed = ChatPetSession.Anchor(trailing: end.x > size.width / 2, height: end.y / max(1, size.height))
+                    let end = headCenter(in: size, top: top)
+                    var landed = ChatPetSession.Anchor(trailing: end.x > size.width / 2, screenY: end.y + top)
                     // Thrown towards a side, she lands there.
                     let thrown = value.predictedEndTranslation.width - value.translation.width
                     if abs(thrown) > 120 { landed.trailing = thrown > 0 }
                     withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.74)) {
-                        session.move(place, to: landed)
+                        session.move(to: landed)
                         drag = nil
                     }
                 }
         )
         .sensoryFeedback(.impact(weight: .light), trigger: session.open)
-        .sensoryFeedback(.selection, trigger: session.anchor(place).trailing)
+        .sensoryFeedback(.selection, trigger: trailing)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(bot.name.text)
@@ -205,8 +207,7 @@ struct ChatPet: View {
 
     /// Her new line, beside the portrait towards the middle of the screen. A tap opens the panel.
     private func peekBubble(_ text: String, center: CGPoint, in size: CGSize) -> some View {
-        let trailing = session.anchor(place).trailing
-        let width = max(120, min(250, size.width - Self.head - Self.margin * 4))
+                let width = max(120, min(250, size.width - Self.head - Self.margin * 4))
         let x = trailing ? center.x - Self.head / 2 - 8 - width / 2 : center.x + Self.head / 2 + 8 + width / 2
         return Text(ChatPet.plain(text))
             .font(.subheadline)
@@ -236,8 +237,7 @@ struct ChatPet: View {
         let width = min(size.width - 16, 380)
         let above = center.y > size.height * 0.55
         let gap = Self.head / 2 + 14
-        let trailing = session.anchor(place).trailing
-        return ChatPetPanel(place: place, thread: thread, bot: bot, run: run, tint: tint, picture: bot.poseFace(matching: moments),
+                return ChatPetPanel(place: place, thread: thread, bot: bot, run: run, tint: tint, picture: bot.poseFace(matching: moments),
                             close: { setOpen(false) }, talk: { talk(thread) })
             .frame(width: width)
             .frame(maxWidth: .infinity, maxHeight: .infinity,

@@ -261,6 +261,17 @@ class ChatBot {
     return name == null ? null : image(name)?.link;
   }
 
+  /// Her face for the first pose whose moment is happening: the pose's close-up, else the pose itself to be cropped.
+  ({Uri url, bool closeUp})? poseFace(Set<String> moments) {
+    final pose = poses.where((pose) => moments.contains(pose.when)).firstOrNull;
+    if (pose == null) return null;
+    if (pose.face case final face?) {
+      if (image(face)?.link case final link?) return (url: link, closeUp: true);
+    }
+    final link = image(pose.image)?.link;
+    return link == null ? null : (url: link, closeUp: false);
+  }
+
   static final _id = RegExp(r'^[a-z0-9-]{3,48}$');
   static bool validID(String id) => _id.hasMatch(id);
 
@@ -299,17 +310,22 @@ class ChatStart {
 
 /// One picture a resident character shows for a moment (`when`) the app can see.
 class ChatPetPose {
-  const ChatPetPose({required this.when, required this.image});
+  const ChatPetPose({required this.when, required this.image, this.face});
   final String when;
   final String image;
+
+  /// One of her `images` drawn as a close-up of her face, for the round picture. Without it the pose is cropped to her face.
+  final String? face;
 
   static ChatPetPose? parse(Object? json) {
     final map = _object(json);
     final when = _string(map?['when']), image = _string(map?['image']);
-    return when == null || when.isEmpty || image == null || image.isEmpty ? null : ChatPetPose(when: when, image: image);
+    final face = _string(map?['face']);
+    if (when == null || when.isEmpty || image == null || image.isEmpty) return null;
+    return ChatPetPose(when: when, image: image, face: face == null || face.isEmpty ? null : face);
   }
 
-  Map<String, Object?> toJson() => {'when': when, 'image': image};
+  Map<String, Object?> toJson() => {'when': when, 'image': image, 'face': ?face};
 }
 
 class ChatBotImage {

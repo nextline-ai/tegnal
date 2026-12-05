@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Size;
 
 import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +29,7 @@ import 'package:tegnal/core/lab/lab_store.dart';
 import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/presentation/chat/chat_rich_text.dart' show ChatInlineText;
+import 'package:tegnal/presentation/chat/chat_pet_view.dart';
 
 /// Canned HTTP for the client: `respond` for JSON calls, `sse` for the SSE call (status and body pieces).
 class _StubTransport implements ChatTransport {
@@ -1214,6 +1216,18 @@ void main() {
       expect(dot.poseImage({'staying'}).toString(), 'https://example.com/stay.png');
       expect(dot.poseImage({'staying', 'speaking'}).toString(), 'https://example.com/play.png', reason: 'Her own order decides');
       expect(dot.poseImage({'finished'}), isNull);
+      expect(dot.poseFace({'staying'}), (url: Uri.parse('https://example.com/stay.png'), closeUp: false), reason: 'Without a close-up the pose is cropped');
+      final faced = ChatBot.parse({
+        'id': 'faced', 'name': 'F',
+        'images': [{'name': 'pose', 'url': 'https://example.com/pose.png'}, {'name': 'face', 'url': 'https://example.com/face.png'}],
+        'poses': [{'when': 'playing', 'image': 'pose', 'face': 'face'}, {'when': 'staying', 'image': 'pose', 'face': ''}],
+      })!;
+      expect(faced.poseFace({'playing'}), (url: Uri.parse('https://example.com/face.png'), closeUp: true));
+      expect(faced.poses[1].face, isNull, reason: 'An empty face is none');
+      final square = ChatPetFace.crop(const Size(832, 1216));
+      expect(square.width, closeTo(square.height, 0.001));
+      expect(square.center.dx, closeTo(416, 0.5));
+      expect(square.bottom, lessThan(608), reason: 'The upper half, where her face is');
       var switched = 0;
       store.playInImageMode = () => switched++;
       transport.sse = (_) => (200, ['event: text\ndata: {"delta":"Look."}\n\nevent: tool\ndata: {"name":"exercise","input":$exerciseJSON}\n\nevent: done\ndata: {}\n\n']);

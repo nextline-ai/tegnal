@@ -1058,11 +1058,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                     Positioned(left: 0, right: 0, top: 0, child: widget.challengeControls ?? ChallengeViewerControls(controller: challenge))
                   else if (!_sheetOpen)
                     // The character playing a task sits on the picture; her bubble talks and marks the task.
-                    Positioned(
-                      top: media.padding.top + 28,
-                      right: 8,
-                      child: const ChatPet(place: ChatPetPlace.viewer),
-                    ),
+                    const Positioned.fill(child: ChatPet(place: ChatPetPlace.viewer)),
                   if (_guide.step case final step? when !_sheetOpen)
                     Positioned.fill(
                       child: ReaderGuideOverlay(

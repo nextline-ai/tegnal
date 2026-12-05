@@ -1064,6 +1064,15 @@ class ChatStore extends ChangeNotifier {
 
   bool _ownsCensor(String thread) => botOf(thread)?.capabilities.any((name) => ChatCapability.named(name)?.changesCensor == true) ?? false;
 
+  /// The debug fixture's character starts the task of her last answer, as a real answer does (`TEGNAL_CHAT_PET`).
+  void playForFixture(String thread) {
+    final answer = messages(thread).where((message) => message.role == ChatRole.assistant).lastOrNull;
+    final tool = answer?.tools.where((tool) => tool.name == ChatCapability.exercise.wire).lastOrNull;
+    final exercise = tool == null ? null : ChatExercise.parse(tool.input);
+    if (answer == null || tool == null || exercise == null) return;
+    _beginInViewer(ChatExerciseRun(exercise: exercise, threadID: thread, messageID: answer.id, toolID: tool.id));
+  }
+
   /// Starts the clock, takes the censor (turning it on), and asks Image Mode to search the task's tags.
   void _beginInViewer(ChatExerciseRun run) {
     run
