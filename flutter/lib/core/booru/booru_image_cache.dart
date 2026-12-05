@@ -171,8 +171,12 @@ class BooruImageCache {
   /// Whether an image is saved, so its thumbnail is kept. Set once the library is open.
   bool Function(String serverID, int postID) isSaved = (_, _) => false;
 
-  /// Six downloads at once, the newest first, so the cells on screen come before ones scrolled past.
-  final gate = LoadGate(limit: 6);
+  /// Sixteen downloads at once, the newest first, so the cells on screen come before ones scrolled
+  /// past. A website hears from the app no faster than `SiteCooldown` paces it (16 a second); this
+  /// only bounds how many wait on the network together. At six, a first screen of 30 thumbnails
+  /// took five round trips on a 200 ms network; at sixteen it takes two.
+  static const concurrentDownloads = 16;
+  final gate = LoadGate(limit: concurrentDownloads);
 
   /// The client whose connection and profile downloads use; [BooruClient.shared] without one.
   final BooruClient? client;

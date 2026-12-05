@@ -1010,7 +1010,7 @@ struct BooruPostView: View {
     /// and says so. A new tap replaces a search still going.
     private func moveToShown(_ delta: Int) {
         shownSearch?.cancel(); shownSearch = nil; seekingShown = false
-        let censor = CensorSettings.load()
+        let censor = CensorSettings.loadIfEnabled()
         guard censor.keepsParts, pagination.isActive, delta != 0 else { move(delta); return }
         let direction = delta < 0 ? -1 : 1
         let startID = post.id, searchID = UUID()
@@ -1151,7 +1151,7 @@ struct BooruPostView: View {
         if !item.isVideo, let url = item.viewerURL(original: loadOriginal, reducedData: reducedData) {
             await BooruViewerImageCache.shared.prefetch(url: url, server: host)
             // With Censor on, check the next still too, so it is covered when the reader gets there.
-            let censor = CensorSettings.load()
+            let censor = CensorSettings.loadIfEnabled()
             if censor.enabled, !item.isAnimated, !Task.isCancelled {
                 await CensorEngine.shared.prefetch(url: url, server: host, settings: censor)
             }
