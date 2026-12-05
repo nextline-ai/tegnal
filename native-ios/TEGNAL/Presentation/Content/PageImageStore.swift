@@ -177,7 +177,7 @@ actor PageImageStore {
     /// Decode the original at a higher bounded resolution only for zoom OCR; never OCR translated pixels.
     /// With Censor on, the covered page is read instead, so recognition never sees what Censor covers.
     func translationCrop(_ page: GalleryPage, galleryID: Int64, rect: CGRect) async throws -> UIImage {
-        let censor = CensorSettings.load()
+        let censor = CensorSettings.loadIfEnabled()
         let data: Data
         if censor.enabled { data = try await censoredData(page, galleryID: galleryID, settings: censor).data }
         else { data = try await originalData(page, galleryID: galleryID) }
@@ -222,7 +222,7 @@ actor PageImageStore {
 
     /// The full page as the reader shows it now: covered while Censor is on, the original otherwise.
     func displayed(_ page: GalleryPage, galleryID: Int64) async throws -> UIImage {
-        let censor = CensorSettings.load()
+        let censor = CensorSettings.loadIfEnabled()
         return censor.enabled ? try await censored(page, galleryID: galleryID, settings: censor) : try await load(page, galleryID: galleryID)
     }
 
@@ -330,7 +330,7 @@ actor PageImageStore {
         let task = Task(priority: priority) { [weak self] in
             _ = try? await images.load(gallery.pages[index], galleryID: gallery.id)
             // With Censor on, a page ahead is covered too, so it is ready when the reader gets there.
-            let censor = CensorSettings.load()
+            let censor = CensorSettings.loadIfEnabled()
             if censor.enabled, priority != .userInitiated, !Task.isCancelled {
                 _ = try? await images.censored(gallery.pages[index], galleryID: gallery.id, settings: censor)
             }
