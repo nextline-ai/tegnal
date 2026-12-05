@@ -221,6 +221,21 @@ void main() {
     expect(notified, 1);
   });
 
+  // testAPageComingInChangesOnlyWhatItChanges: the feed builds again only when its works change.
+  test('a page starting keeps the list of works; a page coming in replaces it', () async {
+    final source = _CountingFeed();
+    final loader = GalleryFeedLoader(source: source, images: PageImageStore(source: source));
+    await loader.load(const GalleryQuery(), reset: true, site: 'fixture');
+    final before = loader.items;
+    final next = loader.load(const GalleryQuery(), reset: false);
+    expect(loader.loading, isTrue);
+    expect(identical(loader.items, before), isTrue, reason: 'only the footer follows a page starting');
+    await next;
+    expect(loader.loading, isFalse);
+    expect(identical(loader.items, before), isFalse);
+    expect(loader.items, hasLength(48));
+  });
+
   test('details load ahead for the rows near the viewport, two at a time', () async {
     final source = _CountingFeed();
     final loader = GalleryFeedLoader(

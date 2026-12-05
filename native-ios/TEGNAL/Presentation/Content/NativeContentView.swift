@@ -512,7 +512,6 @@ private struct GalleryFeedView: View {
     private var isActive: Bool { env.mode == .manga && scenePhase == .active }
 
     var body: some View {
-        let visibleEntries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
         ScrollViewReader { scrollProxy in
         SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", topID: "content.top", submit: submitSearch) {
             searchPanel
@@ -534,9 +533,11 @@ private struct GalleryFeedView: View {
                     ComicNoSiteSelectionView().padding(.top, 40)
                 } else {
                 ArtworkGrid(mode: .manga, surroundingPadding: 16, topMarginScale: 0.5, rows: true) { style in
+                    // Read here rather than by the whole screen: a page coming in lays out the list,
+                    // not the search field, menus and everything around it.
+                    let visibleEntries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
                     let prefetchColumns = style.columns
                     let lookahead = prefetchColumns * 6
-                    let prefetchThresholdIndex = max(0, loader.ids.count - lookahead)
                     // Read once for the grid: each lazy cell reading the loader would observe it again.
                     let previews = loader.previews
                     let _ = linesRevision
@@ -544,46 +545,55 @@ private struct GalleryFeedView: View {
                     // The reader steps through works in the order shown: a run's works together where its row is.
                     let shown = lines.flatMap { $0.row.positions.map { visibleEntries[$0] } }
                     let _ = (lineAnchors.columns = style.columns, lineAnchors.spacing = style.spacing, lineAnchors.order = shown.map(\.element))
+                    let marks = CardMarks(several: env.listsSeveralComicSites, checked: env.mangaSiteAddress)
                     ForEach(lines) { line in
-                        Group {
-                            switch line.row {
-                            case .works(let positions):
-                                HStack(alignment: .top, spacing: style.spacing) {
-                                    ForEach(positions.map { visibleEntries[$0] }, id: \.element) { entry in
-                                        card(entry.element, preview: previews[entry.element]).frame(width: style.width)
-                                    }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            case .run(let run):
-                                AuthorRunCard(artist: run.artist, count: run.members.count, openArtist: run.unknown ? nil : { navigate(.artist(run.artist)) }) {
-                                    ForEach(run.members.map { visibleEntries[$0] }, id: \.element) { entry in
-                                        card(entry.element, preview: previews[entry.element])
-                                            .frame(width: style.stripWidth)
-                                    }
-                                }.accessibilityElement(children: .contain).accessibilityIdentifier("content.authorRun.\(line.id.id)")
+                        let works = line.row.positions.map { visibleEntries[$0].element }
+                        // Lays out again only when what the line shows changes: a page coming in, or a
+                        // work's details or artists arriving, no longer lays out every line already made.
+                        FeedLineView(key: FeedLineKey(works: works, run: line.row.run.map { ($0.artist, $0.unknown) }, style: style, context: discovery,
+                                                      previews: works.map { previews[$0].map(ObjectIdentifier.init) },
+                                                      bookmarked: works.map { bookmarkedIDs.contains($0.id) }, marked: works.map { marks.marks($0) })) {
+                            Group {
+                                if let run = line.row.run {
+                                    AuthorRunCard(artist: run.artist, count: works.count, openArtist: run.unknown ? nil : { navigate(.artist(run.artist)) }) {
+                                        ForEach(works, id: \.self) { item in
+                                            card(item, preview: previews[item], marks: marks).frame(width: style.stripWidth)
+                                        }
+                                    }.accessibilityElement(children: .contain).accessibilityIdentifier("content.authorRun.\(line.id.id)")
+                                } else {
+                                    HStack(alignment: .top, spacing: style.spacing) {
+                                        ForEach(works, id: \.self) { item in
+                                            card(item, preview: previews[item], marks: marks).frame(width: style.width)
+                                        }
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .onGeometryChange(for: FeedLineGeometry.self) {
+                                FeedLineGeometry(screen: $0.frame(in: .named("gallery.feedViewport")), content: $0.frame(in: .named("gallery.feedContent")).minY)
+                            } action: { lineMoved(line, works: works, to: $0) }
+                            .onDisappear { [lineAnchors] in
+                                lineAnchors.shown.remove(line.id.id); lineAnchors.frames[line.id.id] = nil; lineAnchors.contents[line.id.id] = nil
+                            }
+                            .onAppear {
+                                lineAnchors.shown.insert(line.id.id)
+                                // Read as the list is now: the line may have been made before pages came in.
+                                let indices = works.compactMap { loader.items.firstIndex(of: $0) }
+                                if let first = indices.min() {
+                                    loader.prioritizeCovers(startingAt: first, count: lookahead, columns: prefetchColumns)
+                                }
+                                if let last = indices.max(), last >= max(0, loader.ids.count - lookahead) && loader.hasMore && !loader.loading && loader.error == nil {
+                                    loader.load(effectiveQuery, reset: false)
+                                }
                             }
                         }
+                        .equatable()
                         .id(line.id.id)
-                        .onGeometryChange(for: FeedLineGeometry.self) {
-                            FeedLineGeometry(screen: $0.frame(in: .named("gallery.feedViewport")), content: $0.frame(in: .named("gallery.feedContent")).minY)
-                        } action: { lineMoved(line, entries: visibleEntries, to: $0) }
-                        .onDisappear { [lineAnchors] in
-                            lineAnchors.shown.remove(line.id.id); lineAnchors.frames[line.id.id] = nil; lineAnchors.contents[line.id.id] = nil
-                        }
-                        .onAppear {
-                            lineAnchors.shown.insert(line.id.id)
-                            let indices = line.row.positions.map { visibleEntries[$0].offset }
-                            if let first = indices.min() {
-                                loader.prioritizeCovers(startingAt: first, count: lookahead, columns: prefetchColumns)
-                            }
-                            if let last = indices.max(), last >= prefetchThresholdIndex && loader.hasMore && !loader.loading && loader.error == nil {
-                                loader.load(effectiveQuery, reset: false)
-                            }
-                        }
                     }
                 }.accessibilityIdentifier("content.grid")
                 // Keep one lazy footer alive across loading changes. Recreating
                 // a non-lazy button here starts another page as soon as each request ends.
-                VStack {
+                // It watches the loader on its own: a page starting or ending lays out only the footer.
+                ObservingView { VStack {
                     if loader.loading { ProgressView(L10n.text("Loading")).accessibilityIdentifier("content.loading") }
                     else if let error = loader.error { ContentFailureView(message: error) { loader.retry(effectiveQuery) } }
                     else if loader.ids.isEmpty, browsesArtist, query.language != "all" {
@@ -605,7 +615,7 @@ private struct GalleryFeedView: View {
                         Button(L10n.text("Load More")) { loader.load(effectiveQuery, reset: false) }
                             .frame(maxWidth: .infinity).accessibilityIdentifier("content.more")
                     }
-                }.onGeometryChange(for: CGRect.self) { proxy in
+                } }.onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .named("gallery.feedViewport"))
                 } action: { frame in
                     paginationViewport.footer = frame
@@ -632,7 +642,10 @@ private struct GalleryFeedView: View {
             do { try env.database.clearSearchHistory(); reloadSearches() } catch { toast = error.localizedDescription }
         }
         .pageJumpPrompt(isPresented: $choosingPage, jump: loader.pageJump, suggested: loader.lastLoadedPage + 1) { jump(to: $0) }
-        .onChange(of: loader.items.count) { trim(keeping: scrollProxy) }
+        .background {
+            FeedLoadTrigger(loader: loader, key: "\(footerVisible):\(isActive):\(isVisible)", load: { await loadAtFooter() },
+                            itemsChanged: { trim(keeping: scrollProxy) })
+        }
         .onChange(of: isSearchFocused) { _, focused in if focused { reloadSearches() } }
         .typeErased()
         .onChange(of: query.language) { _, language in
@@ -707,7 +720,6 @@ private struct GalleryFeedView: View {
         }
         .typeErased()
         .task(id: InitialRequest(query: effectiveQuery, site: feedSite)) { await loadRequested() }
-        .task(id: "\(footerVisible):\(loader.loading):\(loader.ids.count):\(isActive):\(isVisible)") { await loadAtFooter() }
         .onAppear {
             isVisible = true
             loader.artistsArrived = { relayOutForArtists() }
@@ -841,7 +853,7 @@ private struct GalleryFeedView: View {
         }
     }
 
-    private func lineMoved(_ line: FeedLine, entries: [(offset: Int, element: FeedItem)], to new: FeedLineGeometry) {
+    private func lineMoved(_ line: FeedLine, works: [FeedItem], to new: FeedLineGeometry) {
         let id = line.id.id
         let old = lineAnchors.frames[id].flatMap { frame in lineAnchors.contents[id].map { FeedLineGeometry(screen: frame, content: $0) } }
         lineAnchors.frames[id] = new.screen
@@ -859,8 +871,8 @@ private struct GalleryFeedView: View {
             return
         }
         // Scrolled with: the row's works stay cards (`GalleryFeedLoader.keptAsCards`).
-        if case .works(let positions) = line.row, let old, new.scrolled(from: old) {
-            loader.keepAsCards(positions.map { entries[$0].element })
+        if line.row.run == nil, let old, new.scrolled(from: old) {
+            loader.keepAsCards(works)
         }
     }
 
@@ -885,6 +897,14 @@ private struct GalleryFeedView: View {
         let row: AuthorRuns.Row
     }
 
+    /// Which cards name their website: in a list of several, those from a website other than the
+    /// checked one. Read once for the list rather than for every card.
+    struct CardMarks {
+        let several: Bool
+        let checked: String?
+        func marks(_ item: FeedItem) -> Bool { several && item.site != checked }
+    }
+
     /// The feed's lines: rows of cards, with an artist's run of works as one line. A feed of one
     /// artist's works lists them all as cards.
     private func feedLines(_ entries: [(offset: Int, element: FeedItem)], previews: [FeedItem: GalleryFeedPreview], columns: Int) -> [FeedLine] {
@@ -904,12 +924,12 @@ private struct GalleryFeedView: View {
     /// a work's details arriving used to lay out every card on screen again, and with details
     /// coming in as the list moved down, frames were dropped. Its actions read the list as it is
     /// when tapped (`FeedLineAnchors.order`), not as it was when the card was made.
-    private func card(_ item: FeedItem, preview: GalleryFeedPreview?) -> some View {
+    private func card(_ item: FeedItem, preview: GalleryFeedPreview?, marks: CardMarks) -> some View {
         let id = item.id
         let itemImages = loader.images(for: item) ?? images
         let lineAnchors = lineAnchors
         return GalleryGridCard(id: id, preview: preview, isBookmarked: bookmarkedIDs.contains(id), source: loader.source(for: item), images: itemImages, site: item.site,
-                               marksSite: env.listsSeveralComicSites && item.site != env.mangaSiteAddress, actionContext: discovery,
+                               marksSite: marks.marks(item), actionContext: discovery,
                                details: { showing(item) { navigate(MangaThumbnailOpening.information.route(for: id, context: discovery)) } },
                                open: { showing(item) {
                                    // The reader steps through works of the website it reads.
@@ -1366,18 +1386,21 @@ private struct GalleryGridCard: View, Equatable {
         }
         .environment(\.artworkRowMarked, isQueued)
         .overlay(alignment: .topLeading) {
-            HStack(spacing: style.inset(4)) {
-                if isBookmarked {
-                    Image(systemName: "bookmark.fill").font(.system(size: style.fontSize(14), weight: .semibold))
-                        .foregroundStyle(.yellow).padding(style.inset(8)).background(.black.opacity(0.72), in: Circle())
+            // Made only for a card that shows a mark: most cards show none.
+            if isBookmarked || (marksSite && site != nil) {
+                HStack(spacing: style.inset(4)) {
+                    if isBookmarked {
+                        Image(systemName: "bookmark.fill").font(.system(size: style.fontSize(14), weight: .semibold))
+                            .foregroundStyle(.yellow).padding(style.inset(8)).background(.black.opacity(0.72), in: Circle())
+                    }
+                    if marksSite, let site {
+                        Text(Self.shortName(site)).font(.system(size: style.fontSize(11), weight: .semibold)).lineLimit(1)
+                            .foregroundStyle(.white).padding(.horizontal, style.inset(8)).padding(.vertical, style.inset(5))
+                            .background(.black.opacity(0.72), in: Capsule())
+                    }
                 }
-                if marksSite, let site {
-                    Text(Self.shortName(site)).font(.system(size: style.fontSize(11), weight: .semibold)).lineLimit(1)
-                        .foregroundStyle(.white).padding(.horizontal, style.inset(8)).padding(.vertical, style.inset(5))
-                        .background(.black.opacity(0.72), in: Capsule())
-                }
+                .padding(style.inset(7)).accessibilityHidden(true).allowsHitTesting(false)
             }
-            .padding(style.inset(7)).accessibilityHidden(true).allowsHitTesting(false)
         }
         .overlay(alignment: .topTrailing) {
             if isQueued {
@@ -2244,7 +2267,8 @@ final class GalleryFeedLoader {
     @ObservationIgnored private(set) var combinedSites: [String]?
     @ObservationIgnored private let combined: CombinedCatalog
     private var generation = UUID()
-    private var nextOffset = 0
+    /// Not observed: only the page jump prompt reads it, through `lastLoadedPage`, when it opens.
+    @ObservationIgnored private var nextOffset = 0
     private var currentQuery: GalleryQuery?
     private var currentSite: String?
     private var lastReset = true
@@ -2384,8 +2408,8 @@ final class GalleryFeedLoader {
         lastReset = reset
         let token = UUID()
         generation = token
-        loading = true
-        error = nil
+        if !loading { loading = true }
+        if error != nil { error = nil }
         let offset = reset ? PageJump.offset(page: firstPage, pageSize: Self.pageSize) : nextOffset
         let source = source
         let startup = combinedSites == nil && firstPage == 1 ? startup : nil
@@ -2432,11 +2456,12 @@ final class GalleryFeedLoader {
                 if reset { self.pageStarts = [(0, offset)]; self.startsMidPage = false }
                 else { self.pageStarts.append((self.items.count, offset)) }
                 self.items = updated
-                self.didLoad = true
+                if !self.didLoad { self.didLoad = true }
                 if reset { self.pageJump = jump }
                 if reset && useLaunchPage { startup?.didPublishManga(query: query, site: site) }
                 self.nextOffset = offset + batch.items.count
-                self.hasMore = batch.hasMore && !batch.items.isEmpty && (reset || !incoming.isEmpty)
+                let hasMore = batch.hasMore && !batch.items.isEmpty && (reset || !incoming.isEmpty)
+                if self.hasMore != hasMore { self.hasMore = hasMore }
                 self.prefetchQueue = self.prefetchQueue.filter { self.retainedCoverIDs.contains($0) }
                 self.startPrefetch()
             } catch {
@@ -2538,4 +2563,56 @@ enum ExploreOpening {
         get { ReaderPreferences.defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .today }
         set { ReaderPreferences.defaults.set(newValue.rawValue, forKey: sortKey) }
     }
+}
+
+/// Its content, which reads observed values in this view's own update: a change to them lays out
+/// this part only, not the view that holds it.
+private struct ObservingView<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+}
+
+/// Loads the next page when the footer shows or a page ends, and trims a long list, watching the
+/// loader on its own: the feed screen around the list is not laid out again for every page.
+private struct FeedLoadTrigger: View {
+    let loader: GalleryFeedLoader
+    /// What else decides whether to load: the footer showing, the mode and the screen being shown.
+    let key: String
+    let load: () async -> Void
+    let itemsChanged: () -> Void
+
+    var body: some View {
+        Color.clear
+            .task(id: "\(key):\(loader.loading):\(loader.items.count)") { await load() }
+            .onChange(of: loader.items.count) { itemsChanged() }
+            .accessibilityHidden(true)
+    }
+}
+
+/// What a line of the comics feed shows. Its actions read the list as it is when they run, so a
+/// line that shows the same skips laying out again (`FeedLineView`).
+struct FeedLineKey: Equatable {
+    let works: [FeedItem]
+    /// An artist's run: the artist, and whether the works name none.
+    let run: (artist: String, unknown: Bool)?
+    let style: ArtworkCellStyle
+    let context: AnyHashable
+    /// Each work's preview, by identity: a new one is a work loaded again.
+    let previews: [ObjectIdentifier?]
+    let bookmarked: [Bool]
+    let marked: [Bool]
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.works == rhs.works && lhs.run?.artist == rhs.run?.artist && lhs.run?.unknown == rhs.run?.unknown
+            && lhs.previews == rhs.previews && lhs.bookmarked == rhs.bookmarked && lhs.marked == rhs.marked
+            && lhs.context == rhs.context && lhs.style == rhs.style
+    }
+}
+
+/// A line of the comics feed, laid out again only when its key changes.
+struct FeedLineView<Content: View>: View, Equatable {
+    let key: FeedLineKey
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { MainActor.assumeIsolated { lhs.key == rhs.key } }
 }

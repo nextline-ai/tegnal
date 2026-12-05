@@ -31,6 +31,12 @@ enum AuthorRuns {
             }
         }
 
+        /// The run the line shows, if it is one.
+        var run: Run? {
+            if case .run(let run) = self { return run }
+            return nil
+        }
+
         /// Every position the line shows.
         var positions: [Int] {
             switch self {

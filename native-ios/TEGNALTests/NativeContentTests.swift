@@ -206,6 +206,51 @@ final class NativeContentTests: XCTestCase {
         XCTAssertEqual(arrived, 1)
     }
 
+    /// A page coming in tells the screen only what it changed: the loaded flag and "more to come"
+    /// stay quiet when they stay the same, so the feed around the list is not laid out again.
+    @MainActor func testAPageComingInChangesOnlyWhatItChanges() async {
+        let source = ArtistListSource()
+        let loader = GalleryFeedLoader(source: source, images: PageImageStore(source: source))
+        await loader.load(GalleryQuery(), reset: true, site: "catalog.example").value
+        XCTAssertTrue(loader.didLoad)
+        XCTAssertTrue(loader.hasMore)
+        XCTAssertEqual(loader.lastLoadedPage, 1)
+        var notified = false
+        withObservationTracking { _ = (loader.didLoad, loader.hasMore, loader.error) } onChange: { notified = true }
+        await loader.load(GalleryQuery(), reset: false).value
+        XCTAssertEqual(loader.items.count, 2 * GalleryFeedLoader.pageSize)
+        XCTAssertFalse(notified)
+        XCTAssertFalse(loader.loading)
+        // The page the jump prompt suggests next still follows, though nothing watches it.
+        XCTAssertEqual(loader.lastLoadedPage, 2)
+    }
+
+    /// A line of the feed lays out again only when what it shows changes: its works, their
+    /// previews, saved and website marks, the run it is, the list's style or its context.
+    @MainActor func testAFeedLineLaysOutAgainOnlyWhenWhatItShowsChanges() {
+        let works = [FeedItem(id: 1, site: "a.example"), FeedItem(id: 2, site: "a.example")]
+        let first = GalleryFeedPreview(id: 1, source: ArtistListSource(), images: PageImageStore(source: ArtistListSource()))
+        let style = ArtworkCellStyle(width: 175, columns: 2)
+        func key(works: [FeedItem] = works, run: (String, Bool)? = nil, style: ArtworkCellStyle = style, context: AnyHashable = "feed",
+                 previews: [ObjectIdentifier?] = [ObjectIdentifier(first), nil], bookmarked: [Bool] = [false, false], marked: [Bool] = [false, false]) -> FeedLineKey {
+            FeedLineKey(works: works, run: run, style: style, context: context, previews: previews, bookmarked: bookmarked, marked: marked)
+        }
+        XCTAssertEqual(key(), key())
+        XCTAssertEqual(key(run: ("A", false)), key(run: ("A", false)))
+        XCTAssertNotEqual(key(), key(works: works.reversed()))
+        XCTAssertNotEqual(key(), key(run: ("A", false)))
+        XCTAssertNotEqual(key(run: ("A", false)), key(run: ("A", true)))
+        XCTAssertNotEqual(key(), key(previews: [nil, nil]))
+        XCTAssertNotEqual(key(), key(bookmarked: [true, false]))
+        XCTAssertNotEqual(key(), key(marked: [false, true]))
+        XCTAssertNotEqual(key(), key(context: "search"))
+        var wider = style
+        wider.width = 200
+        XCTAssertNotEqual(key(), key(style: wider))
+        XCTAssertEqual(AuthorRuns.Row.run(.init(artist: "A", members: [1, 2, 3])).run?.artist, "A")
+        XCTAssertNil(AuthorRuns.Row.works([0, 1]).run)
+    }
+
     /// A card, and a row of the tag list, is as tall before its work's details arrive as after: one
     /// that grew pushed the rows under it down while the list was scrolled.
     @MainActor func testCardsKeepTheirHeightWhenTheirDetailsArrive() {

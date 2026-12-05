@@ -199,7 +199,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     _search.addListener(_textChanged);
     _loader.artistsArrived = _relayOutForArtists;
     _loader.addListener(() {
-      setState(() {});
+      // A page starting, failing or ending changes only the footer, which follows the loader on
+      // its own; the feed builds again when its works change (iOS: the footer's `ObservingView`).
+      if (!identical(_loader.items, _builtItems)) setState(() {});
       _checkNotice();
       if (_loader.items.length != _trimmedAt) {
         _trimmedAt = _loader.items.length;
@@ -218,6 +220,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   }
 
   StreamSubscription<int>? _libraryChanges;
+
+  /// The works the feed was last built with.
+  List<FeedItem>? _builtItems;
 
   /// The list's length when a trim was last considered, and the columns its lines were laid in.
   int _trimmedAt = 0;
@@ -472,6 +477,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final media = MediaQuery.of(context);
     final barBottom = rootContentTop(context, pushed: widget.onBack != null);
     final hidden = _hidden;
+    _builtItems = _loader.items;
     final entries = [
       if (!_picksNoSite)
         for (final item in _loader.items)
@@ -587,7 +593,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
               ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + tabBarClearance(context)),
-                sliver: SliverToBoxAdapter(child: _footer(context)),
+                sliver: SliverToBoxAdapter(child: ListenableBuilder(listenable: _loader, builder: (context, _) => _footer(context))),
               ),
             ],
           ),
