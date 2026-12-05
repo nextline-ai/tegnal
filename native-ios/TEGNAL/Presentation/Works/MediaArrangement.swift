@@ -248,12 +248,8 @@ extension MediaArrangement {
         case .none:
             return facts.map { _ in nil }
         case .artist:
-            // Items whose artist nobody named make one group of their own.
-            let unknown = FolderArrangement.unknownArtistName
-            return zip(FolderArrangement.primaryNames(lists: facts.map(\.artists)), facts).map { name, fact in
-                if let name { return FolderArrangement.Key(key: name.key, name: name.name) }
-                return FolderArrangement.Key(key: FolderArrangement.unknownArtistKey, name: unknown)
-            }
+            // Items whose artist nobody named stay loose, where they are, as comics works do.
+            return FolderArrangement.primaryNames(lists: facts.map(\.artists)).map { $0.map { FolderArrangement.Key(key: $0.key, name: $0.name) } }
         case .series:
             return FolderArrangement.primaryNames(lists: facts.map(\.series)).map { $0.map { FolderArrangement.Key(key: $0.key, name: $0.name) } }
         case .story:

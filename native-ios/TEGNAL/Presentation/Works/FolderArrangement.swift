@@ -90,7 +90,8 @@ struct FolderArrangement: Codable, Hashable, Sendable {
     /// The order the library reads, with nothing grouped: nothing to work out.
     var isPlain: Bool { sort == .saved && grouping == .none }
 
-    /// The group of works whose artist nobody named. Not a name a work can have.
+    /// The comics feed's run of works whose artist nobody named (`AuthorRuns`). Not a name a work
+    /// can have. A folder makes no such group: a work by nobody named stays loose there.
     static let unknownArtistKey = "\u{0}unknown"
     static var unknownArtistName: String { L10n.text("folder.group.unknownArtist") }
 }
@@ -235,9 +236,9 @@ extension FolderArrangement {
         case .none:
             return works.map { _ in nil }
         case .artist:
-            // Works nobody named an artist for make one group of their own.
-            let unknown = unknownArtistName
-            return primaryNames(works, of: \.artistNames).map { Key(key: $0?.key ?? unknownArtistKey, name: $0?.name ?? unknown) }
+            // A work without an artist groups under its circle (`artistNames`); one with neither
+            // stays loose, where it is, rather than in a group of works by nobody named.
+            return primaryNames(works, of: \.artistNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
         case .series:
             return primaryNames(works, of: \.seriesNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
         case .story:
@@ -390,9 +391,16 @@ extension FolderArrangement {
 }
 
 extension Work {
+    /// The names a folder groups and sorts by artist: the work's artists, or its groups (circles)
+    /// when it names no artist, or only names that say nobody in particular. A circle and an
+    /// artist whose names fold alike are one name, so they share a group.
     var artistNames: [String] {
         let artists = Self.names(artists)
-        return artists.isEmpty ? Self.names(groups) : artists
+        let named = artists.contains { name in
+            let key = FolderArrangement.fold(name)
+            return !key.isEmpty && !FolderArrangement.anonymous.contains(key)
+        }
+        return named ? artists : Self.names(groups)
     }
     var seriesNames: [String] { Self.names(series) }
     fileprivate static func names(_ value: String?) -> [String] {
