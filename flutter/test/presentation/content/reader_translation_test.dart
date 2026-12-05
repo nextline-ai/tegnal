@@ -807,6 +807,63 @@ void main() {
     AITranslationModel.status = AITranslationModel.available;
     expect(ReaderTranslationModes.available, ReaderTranslationMode.values);
   });
+
+  test('pages read ahead together share one batch call (ChatTests.testPagesReadAheadShareOneBatchCall)', () async {
+    final sent = <(String, Map<String, Object?>)>[];
+    final transport = _ServerTransport((request) {
+      final body = jsonDecode(utf8.decode(request.body!)) as Map<String, Object?>;
+      sent.add((request.url.path, body));
+      return (
+        200,
+        jsonEncode({
+          'results': [
+            {'translations': ['다섯'], 'cached': false, 'id': 'a5'},
+            {'error': 'refused'},
+          ],
+          'pages': {'weekly': 200, 'weeklyLeft': 190, 'resetsAt': '2026-12-13T15:00:00Z'},
+        }),
+      );
+    });
+    final cloud = CloudTranslator(
+      chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport),
+      credentials: MemoryChatCredentials(token: 'dev.tok'),
+      key: CloudTranslationKey(MemorySecretStore()),
+    );
+    CloudTranslationRequest page(int index, String line) => CloudTranslationRequest(
+      lines: [line],
+      target: 'ko',
+      work: 77,
+      page: index,
+      context: index == 4 ? const [('前', '앞')] : const [],
+    );
+    final batch = ReaderCloudBatch(const [4, 5, 6], cloud);
+    expect(batch.includes(4), isTrue);
+    batch.leave(6);
+    final four = batch.answer(4, page(4, 'ご'));
+    expect(sent, isEmpty, reason: 'waits for page 5');
+    expect(batch.includes(4), isFalse);
+    final five = batch.answer(5, page(5, 'ろく'));
+    final (first, second) = (await four, await five);
+    expect(first?.lines, ['다섯']);
+    expect(first?.id, 'a5');
+    expect(second?.error?.kind, CloudTranslationFailure.refused);
+    final (path, body) = sent.single;
+    expect(path, '/v1/translate/batch');
+    expect(body['pages'], [
+      {'lines': ['ご'], 'page': 4},
+      {'lines': ['ろく'], 'page': 5},
+    ]);
+    expect(body.containsKey('lines'), isFalse);
+    expect(body['work'], 77);
+    expect((body['context'] as List).single, {'source': '前', 'translation': '앞'});
+    expect(cloud.status?.pages?.weeklyLeft, 190);
+
+    // A page left alone in its batch is asked for on its own.
+    final lone = ReaderCloudBatch(const [8, 9], cloud);
+    lone.leave(9);
+    expect(await lone.answer(8, page(8, 'はち')), isNull);
+    expect(sent, hasLength(1));
+  });
 }
 
 class _ServerTransport implements ChatTransport {
