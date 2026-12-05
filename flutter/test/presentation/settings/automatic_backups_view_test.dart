@@ -20,8 +20,12 @@ Future<void> _until(WidgetTester tester, bool Function() done) async {
 }
 
 /// A library with one backup from before an update (data from 1.5.1, made by 1.6.0).
-Future<({AutomaticBackups model, BackupFixture fixture, (AppDatabase, BooruStore) library})> _seeded(WidgetTester tester) async {
-  final fixture = BackupFixture(addTearDown);
+/// [now] is the engine's clock; the rows measure each backup's age on it too.
+Future<({AutomaticBackups model, BackupFixture fixture, (AppDatabase, BooruStore) library})> _seeded(
+  WidgetTester tester, {
+  DateTime Function()? now,
+}) async {
+  final fixture = BackupFixture(addTearDown, now: now);
   late final (AppDatabase, BooruStore) library;
   late final AutomaticBackups model;
   await tester.runAsync(() async {
@@ -84,12 +88,16 @@ void main() {
 
   testWidgets('Back Up Now adds a row', (tester) async {
     _phone(tester);
-    final seeded = await _seeded(tester);
+    // A clock that stands still while the backup does its real file work, which can take over a second in a busy
+    // full run: on the real clock the new row then read "1 second ago".
+    var clock = DateTime(2026, 12, 6, 12);
+    final seeded = await _seeded(tester, now: () => clock);
     final model = seeded.model;
     await tester.pumpWidget(CupertinoApp(home: AutomaticBackupsView(backups: model, hasDrive: false)));
     await _until(tester, () => !model.isWorking);
     expect(find.textContaining('Manual backup'), findsNothing);
 
+    clock = clock.add(const Duration(minutes: 5));
     await tester.tap(find.text('Back Up Now'));
     await _until(tester, () => model.items.length == 2 && !model.isWorking);
     expect(find.text('Manual backup · 0 seconds ago'), findsOneWidget);

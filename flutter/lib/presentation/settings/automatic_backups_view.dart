@@ -400,7 +400,7 @@ class _AutomaticBackupsViewState extends State<AutomaticBackupsView> {
                 ),
               ),
               children: [
-                for (final item in always) _BackupRow(key: ValueKey(item.id), item: item, blocked: blocked, actions: _actions(item)),
+                for (final item in always) _BackupRow(key: ValueKey(item.id), item: item, now: _backups.setup.now(), blocked: blocked, actions: _actions(item)),
               ],
             ),
           ),
@@ -450,7 +450,7 @@ class _AutomaticBackupsViewState extends State<AutomaticBackupsView> {
                   child: Text(L10n.text('No backups yet. One is made automatically every 3 days and before each update.'), style: TegnalType.style(17, color: secondary)),
                 ),
               ),
-            for (final item in rest) _BackupRow(key: ValueKey(item.id), item: item, blocked: blocked, actions: _actions(item)),
+            for (final item in rest) _BackupRow(key: ValueKey(item.id), item: item, now: _backups.setup.now(), blocked: blocked, actions: _actions(item)),
           ],
         ),
       ],
@@ -497,8 +497,11 @@ class _Notice extends StatelessWidget {
 }
 
 class _BackupRow extends StatelessWidget {
-  const _BackupRow({super.key, required this.item, required this.blocked, required this.actions});
+  const _BackupRow({super.key, required this.item, required this.now, required this.blocked, required this.actions});
   final BackupItem item;
+
+  /// The backup engine's clock, which stamped [item]: its age is measured on the same clock.
+  final DateTime now;
   final bool blocked;
   final List<ContextMenuAction> actions;
 
@@ -548,7 +551,7 @@ class _BackupRow extends StatelessWidget {
                           style: TegnalType.style(17, weight: FontWeight.w600, color: label),
                         ),
                         const SizedBox(height: 3),
-                        Text('${AutomaticBackupText.title(item)} · ${AutomaticBackupText.age(item.createdAt)}', style: TegnalType.style(15, color: label)),
+                        Text('${AutomaticBackupText.title(item)} · ${AutomaticBackupText.age(item.createdAt, now: now)}', style: TegnalType.style(15, color: label)),
                         const SizedBox(height: 3),
                         Text(
                           '${AutomaticBackupText.dataVersion(item.dataVersion)} · ${AutomaticBackupText.size(item.size)}',
