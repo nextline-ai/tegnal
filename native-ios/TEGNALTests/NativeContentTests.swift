@@ -186,6 +186,26 @@ final class NativeContentTests: XCTestCase {
         XCTAssertTrue(loader.keptAsCards.isEmpty)
     }
 
+    /// A work's details arriving tells the feed its artists without the feed observing every work:
+    /// the feed checks whether its lines change instead of laying every card out again.
+    @MainActor func testArrivingArtistsLayTheLinesOutAgainOnlyWhenTheyChange() async throws {
+        let source = ArtistListSource()
+        let loader = GalleryFeedLoader(source: source, images: PageImageStore(source: source))
+        await loader.load(GalleryQuery(), reset: true, site: "catalog.example").value
+        var arrived = 0
+        loader.artistsArrived = { arrived += 1 }
+        let preview = try XCTUnwrap(loader.previews[loader.items[0]])
+        XCTAssertNil(preview.artistNames)
+        await preview.load()
+        XCTAssertEqual(preview.artistNames, ["Artist 1"])
+        XCTAssertEqual(preview.artistNames, preview.display?.artistNames)
+        XCTAssertEqual(arrived, 1)
+        // The same details again (a cover restored, a row coming back) are no news.
+        preview.restoreCachedContent()
+        await preview.load()
+        XCTAssertEqual(arrived, 1)
+    }
+
     /// A card, and a row of the tag list, is as tall before its work's details arrive as after: one
     /// that grew pushed the rows under it down while the list was scrolled.
     @MainActor func testCardsKeepTheirHeightWhenTheirDetailsArrive() {
@@ -721,6 +741,18 @@ extension NativeContentTests {
         XCTAssertEqual(tracker.update(oldY: 110, newY: 150, focused: false, top: 100), false)
         XCTAssertEqual(tracker.update(oldY: 150, newY: 120, focused: false, top: 100), true)
     }
+}
+
+/// Works by "Artist N", with no pages, so a preview's details arrive without a cover.
+private actor ArtistListSource: ContentProviding {
+    func suggestions(for token: String) async throws -> [TagSuggestion] { [] }
+    func gallery(_ id: Int64) async throws -> NativeGallery {
+        NativeGallery(id: id, title: "Work \(id)", artists: ["Artist \(id % 3)"], language: "", type: "", tags: [], pages: [])
+    }
+    func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch {
+        GalleryBatch(ids: (offset..<offset + count).map { Int64($0 + 1) }, hasMore: true)
+    }
+    func image(_ page: GalleryPage, galleryID: Int64, thumbnail: Bool) async throws -> Data { Data() }
 }
 
 private actor PageRecordingSource: ContentProviding {

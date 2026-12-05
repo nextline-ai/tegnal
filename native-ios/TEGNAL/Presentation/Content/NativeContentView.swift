@@ -434,6 +434,9 @@ private struct GalleryFeedView: View {
     /// keeps what is on screen still when the header comes in on its own, but not in the same
     /// update as the trim.
     @State private var holdsPageHeader = false
+    /// Bumped when arriving artists change the lines (`relayOutForArtists`); the lines read artists
+    /// without observing each work's details.
+    @State private var linesRevision = 0
     /// Whether the list is at rest, and its scroll view, for the trim.
     @State private var feedScroll = FeedScrollState()
 
@@ -536,23 +539,24 @@ private struct GalleryFeedView: View {
                     let prefetchThresholdIndex = max(0, loader.ids.count - lookahead)
                     // Read once for the grid: each lazy cell reading the loader would observe it again.
                     let previews = loader.previews
+                    let _ = linesRevision
                     let lines = feedLines(visibleEntries, previews: previews, columns: style.columns)
                     // The reader steps through works in the order shown: a run's works together where its row is.
                     let shown = lines.flatMap { $0.row.positions.map { visibleEntries[$0] } }
-                    let _ = (lineAnchors.columns = style.columns, lineAnchors.spacing = style.spacing)
+                    let _ = (lineAnchors.columns = style.columns, lineAnchors.spacing = style.spacing, lineAnchors.order = shown.map(\.element))
                     ForEach(lines) { line in
                         Group {
                             switch line.row {
                             case .works(let positions):
                                 HStack(alignment: .top, spacing: style.spacing) {
                                     ForEach(positions.map { visibleEntries[$0] }, id: \.element) { entry in
-                                        card(entry.element, preview: previews[entry.element], entries: shown).frame(width: style.width)
+                                        card(entry.element, preview: previews[entry.element]).frame(width: style.width)
                                     }
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             case .run(let run):
                                 AuthorRunCard(artist: run.artist, count: run.members.count, openArtist: run.unknown ? nil : { navigate(.artist(run.artist)) }) {
                                     ForEach(run.members.map { visibleEntries[$0] }, id: \.element) { entry in
-                                        card(entry.element, preview: previews[entry.element], entries: shown)
+                                        card(entry.element, preview: previews[entry.element])
                                             .frame(width: style.stripWidth)
                                     }
                                 }.accessibilityElement(children: .contain).accessibilityIdentifier("content.authorRun.\(line.id.id)")
@@ -706,6 +710,7 @@ private struct GalleryFeedView: View {
         .task(id: "\(footerVisible):\(loader.loading):\(loader.ids.count):\(isActive):\(isVisible)") { await loadAtFooter() }
         .onAppear {
             isVisible = true
+            loader.artistsArrived = { relayOutForArtists() }
             if isActive { resumeFeed() } else { loader.suspend() }
         }
         .onDisappear { isVisible = false; loader.suspend() }
@@ -792,7 +797,7 @@ private struct GalleryFeedView: View {
         guard let kept = entries.firstIndex(where: { $0.element.id == anchor.key }),
               kept - GalleryFeedLoader.keptAbove >= GalleryFeedLoader.pageSize else { return }
         let previews = loader.previews
-        let named = entries.map { previews[$0.element]?.display?.artistNames }
+        let named = entries.map { previews[$0.element]?.artistNames }
         let cards = loader.keptAsCards
         let artists = AuthorRuns.artists(named) { cards.contains(entries[$0].element) }
         let columns = lineAnchors.columns
@@ -859,6 +864,15 @@ private struct GalleryFeedView: View {
         }
     }
 
+    /// A work's artists arrived: the lines are laid out again only if they change, as when a run
+    /// forms. Every work's details arriving used to lay out the whole list again.
+    private func relayOutForArtists() {
+        guard lineAnchors.columns > 0 else { return }
+        let rows = lineAnchors.rows
+        let entries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
+        if feedLines(entries, previews: loader.previews, columns: lineAnchors.columns).map(\.row) != rows { linesRevision &+= 1 }
+    }
+
     /// An artist's feed, or a search for one artist, lists their works as cards, not as one run.
     private func groupsRuns(artists: [[String]?]) -> Bool {
         guard !browsesArtist, query.artist == nil else { return false }
@@ -874,30 +888,36 @@ private struct GalleryFeedView: View {
     /// The feed's lines: rows of cards, with an artist's run of works as one line. A feed of one
     /// artist's works lists them all as cards.
     private func feedLines(_ entries: [(offset: Int, element: FeedItem)], previews: [FeedItem: GalleryFeedPreview], columns: Int) -> [FeedLine] {
-        let named = entries.map { previews[$0.element]?.display?.artistNames }
+        let named = entries.map { previews[$0.element]?.artistNames }
         let cards = loader.keptAsCards
         let runs = groupsRuns(artists: named)
             ? AuthorRuns.runs(artists: AuthorRuns.artists(named) { cards.contains(entries[$0].element) }, columns: columns) : []
         let lines = AuthorRuns.rows(count: entries.count, runs: runs, columns: columns).map { FeedLine(id: entries[$0.first].element, row: $0) }
         var anchors: [Int64: Int64] = [:]
         for line in lines { for position in line.row.positions { anchors[entries[position].element.id] = line.id.id } }
+        lineAnchors.rows = lines.map(\.row)
         lineAnchors.ids = anchors
         return lines
     }
 
-    private func card(_ item: FeedItem, preview: GalleryFeedPreview?, entries: [(offset: Int, element: FeedItem)]) -> some View {
+    /// A work's card. It lays out again only when what it shows changes (`GalleryGridCard.==`):
+    /// a work's details arriving used to lay out every card on screen again, and with details
+    /// coming in as the list moved down, frames were dropped. Its actions read the list as it is
+    /// when tapped (`FeedLineAnchors.order`), not as it was when the card was made.
+    private func card(_ item: FeedItem, preview: GalleryFeedPreview?) -> some View {
         let id = item.id
         let itemImages = loader.images(for: item) ?? images
+        let lineAnchors = lineAnchors
         return GalleryGridCard(id: id, preview: preview, isBookmarked: bookmarkedIDs.contains(id), source: loader.source(for: item), images: itemImages, site: item.site,
-                               marksSite: env.listsSeveralComicSites && item.site != env.mangaSiteAddress,
+                               marksSite: env.listsSeveralComicSites && item.site != env.mangaSiteAddress, actionContext: discovery,
                                details: { showing(item) { navigate(MangaThumbnailOpening.information.route(for: id, context: discovery)) } },
                                open: { showing(item) {
                                    // The reader steps through works of the website it reads.
-                                   readerSequence?.ids = entries.map(\.element).filter { $0.site == item.site }.map(\.id)
+                                   readerSequence?.ids = lineAnchors.order.filter { $0.site == item.site }.map(\.id)
                                    navigate(MangaThumbnailOpening.stored().route(for: id, context: discovery))
                                } }) { gallery in
             saveFeedback = .perform(galleryID: id) { try ContentBookmarkAction.toggle(id: id, gallery: gallery, env: env, images: itemImages, context: discovery, site: item.site) }
-        }
+        }.equatable()
     }
 
     /// Reads the list asked for, unless it is already shown.
@@ -1195,6 +1215,10 @@ private final class FeedLineAnchors {
     var heights: [Int64: CGFloat] = [:]
     var columns = 0
     var spacing: CGFloat = 0
+    /// The works in the order the lines show them, for the reader to step through.
+    var order: [FeedItem] = []
+    /// The lines as last laid out.
+    var rows: [AuthorRuns.Row] = []
     /// The line a trim put back, and where on screen it has to be, until it shows there.
     var restoring: (id: Int64, minY: CGFloat, content: CGFloat?, token: Int)?
 }
@@ -1256,7 +1280,7 @@ private final class GalleryPaginationViewport {
     var footer: CGRect?
     var height: CGFloat = 0
 }
-private struct GalleryGridCard: View {
+private struct GalleryGridCard: View, Equatable {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.artworkCellStyle) private var style
     @Environment(\.isDisplayedAppModeActive) private var modeActive
@@ -1274,6 +1298,19 @@ private struct GalleryGridCard: View {
     let details: () -> Void
     let bookmark: (NativeGallery?) -> Void
     private let suppliedPreview: GalleryFeedPreview?
+    /// What the card's actions read besides its own work, when it can skip laying out again while
+    /// that and what it shows stay the same; nil lays it out with every change around it.
+    private let actionContext: AnyHashable?
+
+    /// Its actions are closures, which never compare equal: a card that would show the same lays
+    /// out again only when its context changes. What it reads from its preview it observes itself.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        MainActor.assumeIsolated {
+            guard let context = lhs.actionContext, context == rhs.actionContext else { return false }
+            return lhs.id == rhs.id && lhs.isBookmarked == rhs.isBookmarked && lhs.site == rhs.site && lhs.marksSite == rhs.marksSite
+                && lhs.suppliedPreview === rhs.suppliedPreview
+        }
+    }
     @SwiftUI.AppStorage(ThumbnailGesture.doubleTap.key(), store: ReaderPreferences.defaults) private var doubleTapAction = ThumbnailGesture.doubleTap.standard().rawValue
     @State private var preview: GalleryFeedPreview
     private var gallery: NativeGallery? { preview.gallery }
@@ -1306,8 +1343,10 @@ private struct GalleryGridCard: View {
     }
 
     init(id: Int64, preview: GalleryFeedPreview?, isBookmarked: Bool, source: any ContentProviding, images: PageImageStore, site: String? = nil,
-         marksSite: Bool = false, details: (() -> Void)? = nil, open: @escaping () -> Void, bookmark: @escaping (NativeGallery?) -> Void) {
+         marksSite: Bool = false, actionContext: AnyHashable? = nil, details: (() -> Void)? = nil, open: @escaping () -> Void,
+         bookmark: @escaping (NativeGallery?) -> Void) {
         self.id = id
+        self.actionContext = actionContext
         self.site = site
         self.marksSite = marksSite
         self.isBookmarked = isBookmarked
@@ -2090,9 +2129,17 @@ final class GalleryFeedPreview {
         self.images = images
         gallery = source.cachedPreview(id)
         display = gallery.map(Display.init)
+        artistNames = display?.artistNames
         coverHash = gallery?.pages.first?.hash
         image = gallery?.pages.first.flatMap { images.cachedImage(hash: $0.hash, thumbnail: true) }
     }
+
+    /// The work's artists, as `display` has them, read without observing: the feed lays its lines
+    /// out again only when an arrival changes them (`GalleryFeedLoader.artistsArrived`), not for
+    /// every work's details.
+    @ObservationIgnored private(set) var artistNames: [String]?
+    /// Called when the artists become known or change.
+    @ObservationIgnored var artistsArrived: (() -> Void)?
 
     var displayImage: UIImage? {
         guard !cancelled else { return nil }
@@ -2110,7 +2157,10 @@ final class GalleryFeedPreview {
     private func setGallery(_ gallery: NativeGallery) {
         self.gallery = gallery
         let display = Display(gallery)
-        if self.display != display { self.display = display }
+        if self.display != display {
+            self.display = display
+            if artistNames != display.artistNames { artistNames = display.artistNames; artistsArrived?() }
+        }
         coverHash = gallery.pages.first?.hash
     }
 
@@ -2372,7 +2422,11 @@ final class GalleryFeedLoader {
                 self.retainCovers(around: self.previousCoverIndex ?? max(0, updated.count - 1), in: updated)
                 if self.images != nil {
                     for item in incoming {
-                        if let images = self.images(for: item) { self.previews[item] = GalleryFeedPreview(id: item.id, source: self.source(for: item), images: images) }
+                        if let images = self.images(for: item) {
+                            let preview = GalleryFeedPreview(id: item.id, source: self.source(for: item), images: images)
+                            preview.artistsArrived = { [weak self] in self?.artistsArrived?() }
+                            self.previews[item] = preview
+                        }
                     }
                 }
                 if reset { self.pageStarts = [(0, offset)]; self.startsMidPage = false }
@@ -2399,6 +2453,9 @@ final class GalleryFeedLoader {
     /// on and above the screen while it was scrolled, so it stays a card (`AuthorRuns.artists`).
     /// Not observed: the list's next layout reads it. A new list starts without any.
     @ObservationIgnored private(set) var keptAsCards = Set<FeedItem>()
+
+    /// Called when a work's artists arrive, which may change the list's author runs.
+    @ObservationIgnored var artistsArrived: (() -> Void)?
 
     func keepAsCards(_ works: [FeedItem]) {
         keptAsCards.formUnion(works)
