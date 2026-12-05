@@ -22,6 +22,7 @@ import '../../core/taste/taste_viewing.dart';
 import '../content/content_bookmark.dart';
 import '../content/viewer_dismiss.dart';
 import '../content/reader_guide_overlay.dart';
+import '../content/reader_long_page.dart';
 import '../content/reader_models.dart';
 import '../content/reader_view.dart' show ReaderMenuGlass, ReaderScreen, ReaderSettingsView;
 import '../content/work_save_feedback.dart';
@@ -166,6 +167,9 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   ReaderTranslationMode get _translationMode =>
       !_translation.isOn ? ReaderTranslationMode.off : (_translation.usesAI ? ReaderTranslationMode.ai : ReaderTranslationMode.standard);
   Timer? _autoTimer;
+
+  /// A long image is moved through by taps on the side and auto-advance before the next one shows (`ReaderLongPage`).
+  final _longPages = ReaderLongPages();
   late final _dismiss = ViewerDismiss(vsync: this);
   bool _loadingMore = false;
   late bool _hasMore = widget.loadMore != null;
@@ -623,7 +627,9 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
         if (x >= 0.3 && x <= 0.7) {
           _toggleMenu();
         } else if (_tapNavigation) {
-          _moveToShown((x < 0.3 ? -1 : 1) * (_rtl ? -1 : 1));
+          final delta = (x < 0.3 ? -1 : 1) * (_rtl ? -1 : 1);
+          // Through a long image a screen at a time in reading order, then on to the next or previous one.
+          if (!_longPages.step(delta, start: 0, count: 1)) _moveToShown(delta);
         }
       case BooruSwipe(:final delta):
         if (!_zoomed) _move(delta * (_rtl ? -1 : 1));
@@ -804,6 +810,8 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     final id = _post.id;
     _autoTimer = Timer(Duration(milliseconds: (_autoSeconds.clamp(2, 120) * 1000).round()), () {
       if (!mounted || _post.id != id) return;
+      // Through a long image first, waiting again before each step.
+      if (_longPages.step(1, start: 0, count: 1)) return _scheduleAuto();
       if (_index < _posts.length - 1 || widget.loadMore != null && _hasMore) {
         _moveToShown(1);
       } else {
@@ -1051,6 +1059,8 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
                             onRemoved: () => _removedPost(_post.id),
                             translation: _translation.balloons(_post.id) ?? const [],
                             translationStyle: _translation.style,
+                            longPages: _longPages,
+                            rtl: _rtl,
                           ),
                         ),
                       ),
