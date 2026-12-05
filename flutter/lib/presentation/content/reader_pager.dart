@@ -13,6 +13,7 @@ import '../../core/content/gallery_content.dart';
 import '../../core/support/l10n.dart';
 import 'image_translation.dart';
 import 'page_image_store.dart';
+import 'reader_long_page.dart';
 import 'reader_models.dart';
 import 'reader_translation.dart';
 
@@ -38,6 +39,7 @@ class ReaderPager extends StatefulWidget {
     required this.onZoomChanged,
     this.isActive = true,
     this.move,
+    this.longPages,
   });
 
   final NativeGallery gallery;
@@ -57,6 +59,9 @@ class ReaderPager extends StatefulWidget {
   /// Turns a spread forward (1) or back (-1) in reading order, for TalkBack's page actions.
   final ValueChanged<int>? move;
 
+  /// Long pages register here, so taps and auto-advance scroll through them before turning (`ReaderLongPage`).
+  final ReaderLongPages? longPages;
+
   @override
   State<ReaderPager> createState() => _ReaderPagerState();
 }
@@ -68,9 +73,30 @@ class _ReaderPagerState extends State<ReaderPager> {
   int _spread(int page) => page ~/ widget.count;
   int get _spreads => (widget.gallery.pages.length + widget.count - 1) ~/ widget.count;
 
+  /// The spread shown before the current one, to tell a step back from a step on.
+  int? _cameFrom;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.longPages?.arrivesAtEnd = _arrivesAtEnd;
+  }
+
+  /// A page laid out before the current spread is being swiped back to; the current one was reached going back
+  /// when the spread after it was shown just before.
+  bool _arrivesAtEnd(int index) {
+    if (!mounted) return false;
+    final current = ReaderLayout.start(widget.current, count: widget.count), spread = ReaderLayout.start(index, count: widget.count);
+    if (spread != current) return spread < current;
+    final from = _cameFrom;
+    return from != null && from - current == ReaderLayout.count(widget.count);
+  }
+
   @override
   void didUpdateWidget(ReaderPager old) {
     super.didUpdateWidget(old);
+    if (old.current != widget.current) _cameFrom = ReaderLayout.start(old.current, count: widget.count);
+    widget.longPages?.arrivesAtEnd = _arrivesAtEnd;
     final target = _spread(widget.current);
     if (_controller.hasClients && (_controller.page?.round() ?? target) != target) {
       _controller.jumpToPage(target);
@@ -103,6 +129,7 @@ class _ReaderPagerState extends State<ReaderPager> {
         tap: widget.tap,
         gesture: widget.gesture,
         isActive: widget.isActive,
+        longPages: widget.longPages,
         onZoomChanged: (index, zoomed) {
           setState(() => zoomed ? _zoomed.add(index) : _zoomed.remove(index));
           widget.onZoomChanged(index, zoomed);
@@ -507,7 +534,11 @@ class ReaderSpreadView extends StatelessWidget {
     this.move,
     this.onMeasured,
     this.sharedZoom,
+    this.longPages,
   });
+
+  /// The paged modes' long pages (`ReaderLongPage`); null keeps every page fitted.
+  final ReaderLongPages? longPages;
 
   /// A page's image size once it shows, preview or full page, by page index.
   final void Function(int index, Size size)? onMeasured;
@@ -558,6 +589,8 @@ class ReaderSpreadView extends StatelessWidget {
                   tap: (x) => tap((slotIndex + x) / ordered.length),
                   gesture: gesture,
                   sharedZoom: sharedZoom,
+                  longPages: longPages,
+                  rtl: rtl,
                   onZoomChanged: (zoomed) => onZoomChanged(index, zoomed),
                   onMeasured: onMeasured == null ? null : (size) => onMeasured!(index, size),
                 ),
@@ -617,11 +650,17 @@ class ReaderPageView extends StatefulWidget {
     this.isActive = true,
     this.onMeasured,
     this.sharedZoom,
+    this.longPages,
+    this.rtl = false,
   });
 
   /// The size of the image shown, preview or full page, whenever it changes.
   final ValueChanged<Size>? onMeasured;
   final ValueChanged<Offset>? sharedZoom;
+
+  /// In the paged modes: a long page is shown at a readable size and scrolled through.
+  final ReaderLongPages? longPages;
+  final bool rtl;
 
   /// Where the page sits in the work, for the lines AI translation reads on from.
   final int index;
@@ -753,6 +792,9 @@ class _ReaderPageViewState extends State<ReaderPageView> {
                   image: shown.image,
                   pageKey: '${widget.page.hash}:${widget.index}',
                   sharedZoom: widget.sharedZoom,
+                  longPages: widget.sharedZoom == null ? widget.longPages : null,
+                  index: widget.index,
+                  rtl: widget.rtl,
                   tap: widget.tap,
                   gesture: widget.gesture,
                   onZoomChanged: widget.onZoomChanged,
@@ -851,8 +893,16 @@ class ZoomablePageView extends StatefulWidget {
     this.translation = const [],
     this.pageKey,
     this.sharedZoom,
+    this.longPages,
+    this.index = 0,
+    this.rtl = false,
   });
   final ui.Image image;
+
+  /// Set in the paged modes, where a long page scrolls (`ReaderLongPage`); null shows every page fitted.
+  final ReaderLongPages? longPages;
+  final int index;
+  final bool rtl;
   final String? pageKey;
   final ValueChanged<Offset>? sharedZoom;
 
@@ -937,6 +987,33 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
     );
   }
 
+  /// A long page at its readable size, scrolled along its length at zoom 1; zoomed in, the part on screen
+  /// zooms and pans as any page does. Translated balloons are drawn in the page and move with it.
+  Widget _longPage(ReaderLongPageAxis axis, ReaderLongPages pages, Size image, Size viewport) {
+    final content = ReaderLongPage.size(image, viewport, axis);
+    return ReaderLongPageScroller(
+      axis: axis,
+      content: content,
+      viewport: viewport,
+      rtl: widget.rtl,
+      atEnd: pages.arrivesAtEnd(widget.index),
+      enabled: !_zoomed,
+      pages: pages,
+      index: widget.index,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          TranslationViewportProbe(
+            imageKey: widget.pageKey,
+            child: RawImage(image: widget.image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium),
+          ),
+          if (widget.translation.isNotEmpty)
+            TranslatedRegionsLayer(regions: widget.translation, style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle()),
+        ],
+      ),
+    );
+  }
+
   /// Where the fitted page sits inside the view.
   Rect _imageRect(Size size) {
     final fitted = applyBoxFit(BoxFit.contain, Size(widget.image.width.toDouble(), widget.image.height.toDouble()), size).destination;
@@ -949,25 +1026,33 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
       builder: (context, constraints) {
         final size = constraints.biggest;
         final doubleTaps = _action(ViewerGesture.doubleTap) != ViewerAction.none;
-        final page = SizedBox.fromSize(
-          size: size,
-          child: Stack(
-            children: [
-              Positioned.fromRect(
-                rect: _imageRect(size),
-                child: TranslationViewportProbe(
-                  imageKey: widget.pageKey,
-                  child: RawImage(image: widget.image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium),
+        final imageSize = Size(widget.image.width.toDouble(), widget.image.height.toDouble());
+        final longPages = widget.longPages;
+        final longAxis = longPages == null || widget.sharedZoom != null ? null : ReaderLongPage.axis(imageSize, size);
+        final page = longAxis != null && longPages != null
+            ? _longPage(longAxis, longPages, imageSize, size)
+            : SizedBox.fromSize(
+                size: size,
+                child: Stack(
+                  children: [
+                    Positioned.fromRect(
+                      rect: _imageRect(size),
+                      child: TranslationViewportProbe(
+                        imageKey: widget.pageKey,
+                        child: RawImage(image: widget.image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium),
+                      ),
+                    ),
+                    if (widget.translation.isNotEmpty)
+                      Positioned.fromRect(
+                        rect: _imageRect(size),
+                        child: TranslatedRegionsLayer(
+                          regions: widget.translation,
+                          style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle(),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-              if (widget.translation.isNotEmpty)
-                Positioned.fromRect(
-                  rect: _imageRect(size),
-                  child: TranslatedRegionsLayer(regions: widget.translation, style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle()),
-                ),
-            ],
-          ),
-        );
+              );
         final viewer = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (details) => widget.tap(_zoomed ? 0.5 : details.localPosition.dx / math.max(1, size.width)),

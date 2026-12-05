@@ -456,6 +456,76 @@ abstract final class ReaderLayout {
   }
 }
 
+/// Which way a long page scrolls: a tall strip down, a panorama sideways.
+enum ReaderLongPageAxis { vertical, horizontal }
+
+/// A page far taller or far wider than the place it is shown in, in the paged modes and the image
+/// viewer (iOS `ReaderLongPage`): a long webtoon strip, a panorama. Fitted whole it would be a thin
+/// sliver, so it is shown at a readable size, the screen cropping it to a pleasant shape, and the
+/// reader scrolls through it before the page turns. Ordinary pages and two-page spreads stay fitted
+/// (they never reach [elongation]). Continuous Scroll does not use this.
+abstract final class ReaderLongPage {
+  /// How much more elongated than its place a page must be.
+  static const excess = 1.4;
+
+  /// How elongated a page must be in itself: twice as tall as wide, or twice as wide as tall. An
+  /// ordinary page (about 1.4 tall for 1 wide) and a two-page spread (about 1.4 wide for 1 tall) never are.
+  static const elongation = 2.0;
+
+  /// The widest the part shown of a tall page gets, for its height: no wider than square.
+  static const widestTallCrop = 1.0;
+
+  /// The tallest the part shown of a wide page gets, for its width: about a page's shape.
+  static const tallestWideCrop = 1.5;
+
+  /// How far a tap or auto-advance moves through a long page, in screens: a little stays in view.
+  static const stepFraction = 0.85;
+
+  /// Which way a page of [image]'s shape scrolls in a place of [viewport]'s, or null when it is shown fitted.
+  static ReaderLongPageAxis? axis(Size image, Size viewport) {
+    if (image.width <= 0 || image.height <= 0 || viewport.width <= 0 || viewport.height <= 0) return null;
+    final page = image.height / image.width, place = viewport.height / viewport.width;
+    if (page >= elongation && page >= place * excess) return ReaderLongPageAxis.vertical;
+    if (1 / page >= elongation && place >= page * excess) return ReaderLongPageAxis.horizontal;
+    return null;
+  }
+
+  /// The page's size at zoom 1: fitted, or for a long page filling the place across (within the crop limits).
+  static Size size(Size image, Size viewport, ReaderLongPageAxis? axis) {
+    if (image.width <= 0 || image.height <= 0 || viewport.width <= 0 || viewport.height <= 0) return Size.zero;
+    final scale = switch (axis) {
+      ReaderLongPageAxis.vertical => math.min(viewport.width, viewport.height * widestTallCrop) / image.width,
+      ReaderLongPageAxis.horizontal => math.min(viewport.height, viewport.width * tallestWideCrop) / image.height,
+      null => math.min(viewport.width / image.width, viewport.height / image.height),
+    };
+    return Size(image.width * scale, image.height * scale);
+  }
+
+  /// Whether a drag moves within the page. One across it, or past the end it has reached, is left to the
+  /// pager (the page turns) or to the swipes that close the viewer. [movement] is the finger's; [offset]
+  /// is how far into the page the screen is, from 0 to [extent].
+  static bool pansWithin(ReaderLongPageAxis axis, Offset movement, double offset, double extent) {
+    final along = axis == ReaderLongPageAxis.vertical ? movement.dy : movement.dx;
+    final across = axis == ReaderLongPageAxis.vertical ? movement.dx : movement.dy;
+    if (along == 0 && across == 0) return true;
+    if (along.abs() <= across.abs()) return false;
+    // A finger moving down (or right) shows what is above (or left of) the screen: the offset falls.
+    return along > 0 ? offset > 0.5 : offset < extent - 0.5;
+  }
+
+  /// The offset one step on (1) or back (-1) in reading order, or null at the end, when the page turns.
+  /// A wide page read right to left runs from its right end.
+  static double? step(int delta, ReaderLongPageAxis axis, {required bool rtl, required double offset, required double extent, required double length}) {
+    final forward = axis == ReaderLongPageAxis.horizontal && rtl ? -1 : 1;
+    final target = (offset + forward * delta.sign * length * stepFraction).clamp(0.0, math.max(0.0, extent)).toDouble();
+    return (target - offset).abs() < 1 ? null : target;
+  }
+
+  /// Where a long page opens: at its start in reading order, or at its end when reached going back.
+  static double start(ReaderLongPageAxis axis, {required bool rtl, required bool atEnd, required double extent}) =>
+      (axis == ReaderLongPageAxis.horizontal && rtl) != atEnd ? math.max(0, extent) : 0;
+}
+
 enum ReaderGuideStep {
   navigation,
   tools,
