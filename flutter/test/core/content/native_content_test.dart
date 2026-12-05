@@ -242,6 +242,19 @@ void main() {
 
   setUp(() => resetContent(site: 'comics.example'));
 
+  test('Explore opens on the shared list unless Claude AI Translation is off, then as the reader left it', () {
+    final defaults = MemoryPreferences({ExploreOpening.languageKey: 'korean', ExploreOpening.sortKey: GallerySort.latest.rawValue});
+    final shared = ExploreOpening.current(defaults: defaults, cloudTranslation: true);
+    expect(shared.language, GalleryQuery.recommended);
+    expect(shared.sort, GallerySort.today);
+    final own = ExploreOpening.current(defaults: defaults, cloudTranslation: false);
+    expect(own.language, 'korean');
+    expect(own.sort, GallerySort.latest);
+    final fresh = ExploreOpening.current(defaults: MemoryPreferences(), cloudTranslation: false);
+    expect(fresh.language, GalleryQuery.recommended, reason: 'nothing chosen yet opens as before');
+    expect(fresh.sort, GallerySort.today);
+  });
+
   test('language exceptions default off and persist into launch queries', () {
     final defaults = MemoryPreferences();
     final env = ContentEnvironment(browserPreferences: defaults);

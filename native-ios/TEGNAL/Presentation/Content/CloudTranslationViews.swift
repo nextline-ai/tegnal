@@ -8,6 +8,7 @@ struct CloudTranslationSettingsView: View {
     /// The settings row's value.
     @MainActor static func summary(_ translator: CloudTranslator) -> String {
         if CloudTranslationKey.isSet { return L10n.text("Own API Key") }
+        guard translator.usesServer else { return L10n.text("Off") }
         guard let pages = translator.pages else { return "" }
         if pages.isUnlimited() { return L10n.text("Unlimited") }
         return L10n.text("%@ Pages Left", pages.weeklyLeft.formatted())
@@ -18,6 +19,9 @@ struct CloudTranslationSettingsView: View {
             Section {
                 if hasKey {
                     LabeledContent(L10n.text("This Week"), value: L10n.text("Own API Key"))
+                } else if !translator.usesServer {
+                    // Claude AI Translation is off: there are no pages to count, and the server isn't asked.
+                    Text(L10n.text("cloudTranslation.switchedOff")).foregroundStyle(.secondary)
                 } else if let pages = translator.pages {
                     if pages.isUnlimited(), let until = pages.unlimitedUntil {
                         LabeledContent(L10n.text("This Week"), value: L10n.text("Unlimited"))

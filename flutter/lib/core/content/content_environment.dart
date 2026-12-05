@@ -336,9 +336,11 @@ class ContentEnvironment extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The first feed of the comics tab as Explore opens it: the reader's language and Japanese, popular today.
+  /// The first feed of the comics tab as Explore opens it: the reader's language and Japanese, popular today, or the
+  /// reader's last choice there when Claude AI Translation is off.
   GalleryQuery get launchMangaQuery {
-    final query = const GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.today)
+    final opening = ExploreOpening.current();
+    final query = GalleryQuery(language: opening.language, sort: opening.sort)
         .filteredTo(mangaBrowseCategory)
         .applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
         .copyWith(allowsLanguageExceptions: allowsMangaLanguageExceptions);

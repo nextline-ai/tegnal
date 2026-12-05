@@ -98,16 +98,18 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     return !AuthorRuns.searchesOneArtist(_query.text, artists);
   }
 
+  // The main feed opens on the reader's language and Japanese, popular today (iOS does the same): the list most readers
+  // share, so AI translations made for one reach the next. With Claude AI Translation off it opens as the reader last
+  // left it. A website without the sort shows the latest.
+  late final _opening = ExploreOpening.current();
   late GalleryQuery _query = GalleryQuery(
     language: _browsesArtist
         ? ArtistBrowsing.language
         : _browsesTag
         ? TagBrowsing.language
-        : (widget.initialQuery.isEmpty ? GalleryQuery.recommended : 'all'),
+        : (widget.initialQuery.isEmpty ? _opening.language : 'all'),
     text: widget.initialQuery,
-    // The main feed opens on the reader's language and Japanese, popular today (iOS does the same): the list most
-    // readers share, so AI translations made for one reach the next. A website without that ranking shows the latest.
-    sort: widget.initialQuery.isEmpty && !_browsesArtist ? GallerySort.today : GallerySort.latest,
+    sort: widget.initialQuery.isEmpty && !_browsesArtist ? _opening.sort : GallerySort.latest,
   );
   late String _openedCategory = '';
   late final _search = TextEditingController(text: widget.initialQuery);
@@ -343,8 +345,11 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
         ArtistBrowsing.language = query.language;
       } else if (_browsesTag && query.text == widget.initialQuery) {
         TagBrowsing.language = query.language;
+      } else if (_isMainFeed) {
+        ExploreOpening.language = query.language;
       }
     }
+    if (query.sort != _query.sort && _isMainFeed) ExploreOpening.sort = query.sort;
     setState(() => _query = query);
     _reload();
   }

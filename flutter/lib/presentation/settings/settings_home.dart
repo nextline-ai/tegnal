@@ -189,9 +189,6 @@ abstract final class SettingsCatalog {
         SettingsItem('reader.original', 'Load Original Images', v, keywords: 'quality data'),
         SettingsItem('reader.reducedData', 'Reduce Image Data Further', v, keywords: 'data cellular'),
       ],
-      if (AppPlatform.hasImageTranslation && !booru) const SettingsItem('reader.aiTranslation', 'Translation Method', v, keywords: 'translate ai'),
-      if (AppPlatform.hasImageTranslation)
-        const SettingsItem('reader.translationEffects', 'Leave Sound Effects Untranslated', v, keywords: 'translate effect onomatopoeia'),
       const SettingsItem('reader.bottomMenu', 'Show Quick Menu at Bottom', v),
       const SettingsItem('reader.pageNumber', 'Show Page Number', v),
       if (!booru) const SettingsItem('reader.versionBanner', 'Preferred Language Version Banner', v),
@@ -221,7 +218,16 @@ abstract final class SettingsCatalog {
         SettingsItem('language.artistWorks', 'Artist Works Language', l),
         SettingsItem('language.tagWorks', 'Tag Works Language', l),
       ],
+      // The viewers' translation, on this page since it left the viewer's settings.
+      const SettingsItem('translation.cloud', 'Claude AI Translation', l, keywords: 'translate ai claude anthropic server privacy cloud'),
+      if (AppPlatform.hasImageTranslation && !booru) const SettingsItem('translation.method', 'Translation Method', l, keywords: 'translate ai'),
       if (AppPlatform.hasImageTranslation) const SettingsItem('language.translation', 'Translation Language', l, keywords: 'translate'),
+      const SettingsItem('translation.ai', 'AI Translation', l, keywords: 'translate pages api key deepl chatgpt gemini'),
+      const SettingsItem('translation.comicText', 'Comic Text Recognition', l, keywords: 'translate ocr japanese model'),
+      if (AppPlatform.hasImageTranslation) ...const [
+        SettingsItem('translation.effects', 'Leave Sound Effects Untranslated', l, keywords: 'translate effect onomatopoeia'),
+        SettingsItem('translation.background', 'Text Background', l, keywords: 'translate color background'),
+      ],
       if (!booru && AppPlatform.hasImageTranslation)
         const SettingsItem('language.feedTitles', 'Translate Titles in Lists', l, keywords: 'translate title feed list'),
       // Library & Storage

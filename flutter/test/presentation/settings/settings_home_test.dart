@@ -72,6 +72,18 @@ void main() {
     expect(SettingsCategory.shown(video: false), isNot(contains(SettingsCategory.playback)));
   });
 
+  test('the viewers\' translation settings and the Claude switch are on Language & Translation', () {
+    useLanguage('en');
+    final comics = SettingsCatalog.items(booru: false), images = SettingsCatalog.items(booru: true);
+    for (final id in ['translation.cloud', 'translation.ai', 'translation.comicText']) {
+      expect(comics.firstWhere((item) => item.id == id).category, SettingsCategory.language, reason: id);
+      expect(images.firstWhere((item) => item.id == id).category, SettingsCategory.language, reason: id);
+    }
+    expect(comics.where((item) => item.category == SettingsCategory.viewer && item.id.contains('ranslation')), isEmpty);
+    expect(SettingsCatalog.search('claude', comics).map((item) => item.id), contains('translation.cloud'));
+    expect(SettingsCatalog.items(booru: true, video: true).any((item) => item.id == 'translation.cloud'), isFalse);
+  });
+
   test('search matches titles, pages and keywords in the app language', () {
     useLanguage('en');
     final comics = SettingsCatalog.items(booru: false);

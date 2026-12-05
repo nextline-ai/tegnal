@@ -167,6 +167,32 @@ void main() {
     expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('번역 '));
   });
 
+  test('Claude AI Translation off: the device translates, nothing goes to the server and no page can be reported', () async {
+    final transport = _ServerTransport((request) => fail('nothing may reach ${request.url}'));
+    var server = false;
+    final cloud = CloudTranslator(
+      chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport),
+      credentials: MemoryChatCredentials(token: 'dev.tok'),
+      key: CloudTranslationKey(MemorySecretStore()),
+      serverEnabled: () => server,
+    );
+    final source = FixtureContentSource();
+    final gallery = await source.gallery(1001);
+    final images = PageImageStore(source: source, allowsPrefetch: () => false);
+    final session = ReaderTranslationSession(MemoryPreferences(), cloud: cloud, cache: ReaderTranslationCache())..toggle();
+    addTearDown(session.dispose);
+    expect(session.usesCloudForTesting, isFalse);
+
+    session.follow(gallery, index: 0, count: 1, images: images, visibleSpreads: const [0]);
+    await settle(session);
+    expect(session.balloons(gallery.pages[0].hash)?.single.text, startsWith('AI '), reason: 'the on-device model translates');
+    expect(refines, isNotEmpty);
+    expect(session.reportId(gallery.pages[0].hash), isNull);
+    // Turned back on, the next page goes to the server again.
+    server = true;
+    expect(session.usesCloudForTesting, isTrue);
+  });
+
   test('Claude translation: a shared page shows with an id to report, and every page is asked for in full', () async {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(translation, (call) async {

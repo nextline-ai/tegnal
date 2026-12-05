@@ -634,7 +634,7 @@ struct BooruPostView: View {
     /// The switch under the image; AI or standard becomes what Translate starts next time.
     private func setTranslationMode(_ mode: ReaderTranslationMode) {
         guard mode != translationMode else { return }
-        if mode == .ai, !CloudTranslator.hasConsent {
+        if mode == .ai, CloudTranslator.needsConsent {
             askingCloudConsent = true
             return
         }

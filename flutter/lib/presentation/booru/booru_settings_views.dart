@@ -415,18 +415,24 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               selected: preferences.string('app.language') ?? 'system',
               onSelected: _setLanguage,
             ),
-            if (AppPlatform.hasImageTranslation)
+            // Video mode translates only its list titles, so its translation language stays here; image mode's is in
+            // the Translation section below.
+            if (_video && AppPlatform.hasImageTranslation)
               SettingsLinkRow(
                 title: L10n.text('Translation Language'),
                 icon: CupertinoIcons.text_bubble,
                 onTap: () => _push(
-                  (_) => _video
-                      ? TranslationLanguagePage(preferences: FeedTitleTranslation.store(video: true), languageKey: FeedTitleTranslation.videoLanguageKey)
-                      : TranslationLanguagePage(preferences: _booru.booruDefaults),
+                  (_) => TranslationLanguagePage(preferences: FeedTitleTranslation.store(video: true), languageKey: FeedTitleTranslation.videoLanguageKey),
                 ),
               ),
           ],
         ),
+        if (!_video && AppPlatform.hasImageTranslation) ...[
+          settingsSectionGap,
+          CloudTranslationSwitchSection(booru: true, rowColor: row, onChanged: () => setState(() {})),
+          settingsSectionGap,
+          ReaderTranslationSettingsSection(preferences: viewer, booru: true, rowColor: row),
+        ],
         // Video titles can show translated; image mode's posts have none.
         if (_video && AppPlatform.hasImageTranslation) ...[
           settingsSectionGap,

@@ -3453,5 +3453,10 @@
  "language.recommended": "Recommended",
  "Skipping pictures the window hides": "Skipping pictures the window hides",
  "No picture ahead shows what the window keeps": "No picture ahead shows what the window keeps",
- "No picture before this shows what the window keeps": "No picture before this shows what the window keeps"
+ "No picture before this shows what the window keeps": "No picture before this shows what the window keeps",
+ "Claude AI Translation": "Claude AI Translation",
+ "cloudTranslation.switch.footer": "When on, AI translation sends the text read from each page (never the image), with the work’s number and tags, to TEGNAL’s translation server, where Claude (Anthropic) translates it and the translation is shared with other readers. When off, nothing goes to TEGNAL’s translation server or Claude, and pages are translated on this device. Your own API key, if you add one in AI Translation, still works: pages go from this device straight to the service you chose.",
+ "cloudTranslation.switch.footer.explore": "While it is off, Explore also opens on the language and sort you last chose there instead of Recommended and Popular Today.",
+ "Language & Translation Settings": "Language & Translation Settings",
+ "cloudTranslation.switchedOff": "Claude AI Translation is off in Language & Translation, so nothing is sent to TEGNAL’s translation server. To translate with a service of your own, add its API key below."
 }

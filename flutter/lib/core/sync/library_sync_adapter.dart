@@ -6,6 +6,7 @@ import 'package:collection/collection.dart';
 
 import '../../domain/models.dart';
 import '../booru/booru_models.dart';
+import '../chat/cloud_translation.dart' show CloudTranslationSwitch;
 import '../booru/booru_store.dart';
 import '../challenge/challenge_models.dart';
 import '../content/recent_works.dart';
@@ -105,6 +106,7 @@ class LibrarySyncAdapter {
     'search.retentionDays',
     'search.rememberHistory',
     'reader.translationLanguage',
+    CloudTranslationSwitch.key,
     LibrarySavePreferences.defaultFolderKey,
     LibrarySavePreferences.rulesEnabledKey,
     RecentWorks.limitKey,
