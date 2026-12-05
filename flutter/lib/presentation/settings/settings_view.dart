@@ -34,7 +34,6 @@ import 'settings_page.dart';
 import 'settings_rows.dart';
 import 'website_setup.dart';
 import '../content/feed_title_translation.dart';
-import '../content/image_translation.dart';
 import '../../core/content/recent_works.dart';
 import 'recent_works_page.dart';
 import '../../core/support/app_platform.dart';
@@ -449,14 +448,13 @@ class _SettingsViewState extends State<SettingsView> {
               selected: _defaults.string(TagBrowsing.preferenceKey) ?? 'all',
               onSelected: (value) => _set(TagBrowsing.preferenceKey, value),
             ),
-            if (AppPlatform.hasImageTranslation)
-              SettingsLinkRow(
-                title: L10n.text('Translation Language'),
-                icon: CupertinoIcons.text_bubble,
-                onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TranslationLanguagePage(preferences: _defaults))),
-              ),
           ],
         ),
+        // The Claude switch and the viewer's translation options (they left the viewer's settings, which open them here).
+        settingsSectionGap,
+        CloudTranslationSwitchSection(rowColor: row, onChanged: () => setState(() {})),
+        settingsSectionGap,
+        ReaderTranslationSettingsSection(preferences: ReaderPreferences.defaults, rowColor: row),
         if (AppPlatform.hasImageTranslation) ...[
           settingsSectionGap,
           section(

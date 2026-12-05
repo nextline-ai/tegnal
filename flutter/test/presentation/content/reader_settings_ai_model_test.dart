@@ -1,5 +1,5 @@
-// The viewer settings' Translation section says whether Gemini Nano runs on this device, and the
-// translation method reads Standard where it cannot.
+// The viewers' translation options (Settings → Language & Translation, which the viewer's settings open) say whether
+// Gemini Nano runs on this device, and the translation method reads Standard where it cannot.
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
@@ -41,7 +41,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       CupertinoApp(
-        home: CupertinoPageScaffold(child: ReaderSettingsView(preferences: MemoryPreferences({ReaderPreferences.continuousTranslationKey: true}))),
+        home: TranslationSettingsPage(preferences: MemoryPreferences({ReaderPreferences.continuousTranslationKey: true})),
       ),
     );
     await tester.pumpAndSettle();
@@ -61,6 +61,28 @@ void main() {
     expect(find.text('Text Background'), findsOneWidget);
     expect(find.byKey(const ValueKey('reader.settings.translationEffects')), findsOneWidget);
     expect(find.byKey(const ValueKey('reader.settings.translationLanguage')), findsOneWidget);
+  });
+
+  testWidgets('the viewer settings keep one row for translation, opening Language & Translation', semanticsEnabled: false, (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async => null);
+    tester.view.physicalSize = const Size(1200, 6000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      CupertinoApp(
+        home: CupertinoPageScaffold(child: ReaderSettingsView(preferences: MemoryPreferences({ReaderPreferences.continuousTranslationKey: true}))),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('reader.settings.continuousTranslation')), findsNothing);
+    expect(find.byKey(const ValueKey('reader.settings.translationEffects')), findsNothing);
+    final shortcut = find.byKey(const ValueKey('reader.settings.translationSettings'));
+    expect(shortcut, findsOneWidget);
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    expect(find.byType(TranslationSettingsPage), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings.cloudTranslationSwitch')), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader.settings.continuousTranslation')), findsOneWidget);
   });
 
   testWidgets('a device with the model shows Available and the AI switch on', semanticsEnabled: false, (tester) async {

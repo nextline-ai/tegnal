@@ -723,7 +723,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
   void _setTranslationMode(ReaderTranslationMode mode) {
     if (mode == _translationMode) return;
     // AI translation sends the page's text to the chat server: asked once.
-    if (mode == ReaderTranslationMode.ai && AITranslationModel.cloud && !CloudTranslationConsent.given) {
+    if (mode == ReaderTranslationMode.ai && CloudTranslationConsent.needed) {
       showCloudTranslationConsent(context).then((agreed) {
         if (agreed && mounted) _setTranslationMode(ReaderTranslationMode.ai);
       });

@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/chat/cloud_translation.dart';
 import '../../core/content/comic_text_models.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
@@ -509,8 +510,13 @@ abstract final class AITranslationModel {
   /// or with the on-device model installed or on its way.
   static bool get usable => cloud || status != unavailable;
 
-  /// AI translation goes through the chat server (cloud-translation.md). Off in widget tests, which have no server.
-  static bool cloud = !Platform.environment.containsKey('FLUTTER_TEST');
+  /// The app may use the chat server's translation at all (cloud-translation.md). Off in widget tests, which have no
+  /// server.
+  static bool server = !Platform.environment.containsKey('FLUTTER_TEST');
+
+  /// AI translation goes through `CloudTranslator`: the chat server while Claude AI Translation is on (Settings →
+  /// Language & Translation), or the reader's own API key when it is off. Neither, and the device translates.
+  static bool get cloud => server && CloudTranslator.shared.isAvailable;
 
   /// Asks the device; [prepare] starts a download it offers and loads an installed model.
   static Future<String> check({bool prepare = false}) async {

@@ -26,6 +26,17 @@ void main() {
       expect(tester.takeException(), isNull);
       handle.dispose();
     });
+
+    testWidgets('the translation settings page builds its semantics without an assertion (booru: $booru)', (tester) async {
+      final handle = tester.ensureSemantics();
+      tester.view.physicalSize = const Size(1206, 2622);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(CupertinoApp(home: TranslationSettingsPage(preferences: MemoryPreferences(), booru: booru)));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      handle.dispose();
+    });
   }
 
   testWidgets('a slider says what TalkBack’s increase and decrease lead to', (tester) async {

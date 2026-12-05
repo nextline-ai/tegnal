@@ -29,11 +29,12 @@ void main() {
   late MemoryChatCredentials credentials;
   late CloudTranslationKey key;
 
-  CloudTranslator translator() => CloudTranslator(
+  CloudTranslator translator({bool server = true}) => CloudTranslator(
     chat: ChatClient(base: Uri.parse('https://chat.test/'), transport: transport),
     credentials: credentials,
     key: key,
     anthropic: Uri.parse('https://anthropic.test/v1/messages'),
+    serverEnabled: () => server,
   );
 
   setUp(() {
@@ -314,6 +315,56 @@ void main() {
     );
     key.apiKey = null;
     expect(key.isSet, isFalse);
+  });
+
+  test('Claude AI Translation off: nothing goes to the server and the device translates', () async {
+    transport.respond = (request) => fail('nothing may reach ${request.url}');
+    final service = translator(server: false);
+    expect(service.usesServer, isFalse);
+    expect(service.isAvailable, isFalse, reason: 'the reader session then translates on the device');
+    expect(service.batchPages, 1);
+    await service.refresh();
+    expect(service.status, isNull);
+    expect(await service.sharedPages(work: 1, target: 'ko'), 0);
+    await expectLater(
+      service.translate(const CloudTranslationRequest(lines: ['x'], target: 'ko')),
+      throwsA(const CloudTranslationError(CloudTranslationFailure.off)),
+    );
+    await expectLater(service.report('id', CloudTranslationReport.values.first), throwsA(isA<CloudTranslationError>()));
+    expect(transport.requests, isEmpty);
+    expect(CloudTranslationSwitch.isOn, isTrue, reason: 'on unless the reader turns it off');
+  });
+
+  test('Claude AI Translation off: an own key sends the page straight to its service with the prompt built here', () async {
+    key.apiKey = 'sk-ant-test';
+    transport.respond = (request) {
+      expect(request.url.host, 'anthropic.test', reason: 'TEGNAL\'s server is never asked for the prompt');
+      return (200, '{"stop_reason":"end_turn","content":[{"type":"text","text":"{\\"translations\\":[\\"안녕\\"]}"}]}');
+    };
+    final service = translator(server: false);
+    expect(service.isAvailable, isTrue);
+    expect(service.usesServer, isFalse);
+    final page = await service.translated(
+      const CloudTranslationRequest(lines: ['こんにちは'], target: 'ko', source: 'japanese', context: [('前', '앞')], effects: true),
+    );
+    expect(page.lines, ['안녕']);
+    expect(page.id, isNull);
+    final sent = _body(transport.requests.single);
+    expect(sent['model'], CloudTranslationLocalPrompt.model);
+    final system = ((sent['system'] as List).single as Map)['text'] as String;
+    expect(system, contains('Korean'));
+    expect(system, contains('Japanese'));
+    final text = ((sent['messages'] as List).single as Map)['content'] as String;
+    expect(text, contains('Previous pages:\n前 → 앞'));
+    expect(text, endsWith('This page:\n1. こんにちは'));
+    expect(((sent['output_config'] as Map)['format'] as Map)['type'], 'json_schema');
+
+    // A work the server keeps from the model is kept from it here too.
+    await expectLater(
+      service.translate(const CloudTranslationRequest(lines: ['x'], target: 'ko', tags: ['female:Low_Lolicon'])),
+      throwsA(const CloudTranslationError(CloudTranslationFailure.blocked)),
+    );
+    expect(transport.requests, hasLength(1));
   });
 
   test('leftover small tsu is dropped unless the target is Japanese', () {
