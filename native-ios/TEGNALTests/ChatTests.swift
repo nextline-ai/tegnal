@@ -1619,6 +1619,42 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertEqual((requests.last?["context"] as? [[String: String]])?.first?["source"], "Hello there")
     }
 
+    /// Pages read ahead share one batch call: the first page's context goes once, each page gets its own item, and a page
+    /// that leaves without asking does not keep the others waiting. One request alone is answered nil (asked alone).
+    func testPagesReadAheadShareOneBatchCall() async throws {
+        let transport = StubChatTransport()
+        var paths: [String] = []
+        var sent: [String: Any] = [:]
+        transport.respond = { request in
+            paths.append(request.url?.path ?? "")
+            sent = self.body(request)
+            let data = try JSONSerialization.data(withJSONObject: ["results": [
+                ["translations": ["가"], "cached": false, "id": "a1"], ["error": "refused"],
+            ], "pages": ["weekly": 200, "weeklyLeft": 198]])
+            return (200, String(decoding: data, as: UTF8.self))
+        }
+        let cloud = translator(transport)
+        let batch = ReaderCloudBatch(indices: [4, 5, 6], cloud: cloud)
+        XCTAssertTrue(batch.includes(5))
+        batch.leave(6)
+        async let first = batch.answer(4, CloudTranslationRequest(lines: ["一"], target: "ko", work: 7, page: 4, context: [("前", "앞")]))
+        async let second = batch.answer(5, CloudTranslationRequest(lines: ["二"], target: "ko", work: 7, page: 5))
+        let (a, b) = await (first, second)
+        XCTAssertEqual(a, .translated(["가"], cached: false, id: "a1"))
+        XCTAssertEqual(b, .failed(.refused))
+        XCTAssertEqual(paths, ["/v1/translate/batch"])
+        XCTAssertEqual((sent["pages"] as? [[String: Any]])?.compactMap { $0["page"] as? Int }, [4, 5])
+        XCTAssertEqual((sent["context"] as? [[String: String]])?.first?["source"], "前")
+        XCTAssertNil(sent["lines"])
+        XCTAssertEqual(cloud.pages?.weeklyLeft, 198)
+
+        let alone = ReaderCloudBatch(indices: [8, 9], cloud: cloud)
+        alone.leave(9)
+        let answer = await alone.answer(8, CloudTranslationRequest(lines: ["三"], target: "ko"))
+        XCTAssertNil(answer)
+        XCTAssertEqual(paths.count, 1)
+    }
+
     /// Claude declines a page: Apple Intelligence stands in, and when it leaves every line empty (explicit pages) the
     /// standard translation fills the page; each step that failed says so once. Without a language pack the error says
     /// which language to download.

@@ -169,6 +169,8 @@ class ReaderTranslationSession extends ChangeNotifier {
     _target = target;
     _keepsEffects = keepsEffects;
     _ai = ai;
+    // The server says how many pages read ahead may share a call; until it has, pages go alone.
+    if (ai && _cloud?.status == null) unawaited(_cloud?.refresh());
     notifyListeners();
   }
 
@@ -234,8 +236,23 @@ class ReaderTranslationSession extends ChangeNotifier {
     // The next spread (a page in continuous reading) is translated ahead. With Claude translation the device only reads
     // the pages, so it reads three pages ahead (at least a spread) and turning pages waits less.
     final spread = continuous ? 1 : count;
-    final aheadPages = _ai && _cloud != null ? math.max(cloudPagesAhead, spread) : spread;
+    var aheadPages = _ai && _cloud != null ? math.max(cloudPagesAhead, spread) : spread;
     final first = forward ? edge + count : edge - 1;
+    // With batches, pages ahead are asked for in chunks: while two or more pages ahead are translated (or on their way)
+    // nothing new is added; then the next batch's worth is, so each call carries several pages instead of the one a page
+    // turn uncovers (iOS does the same).
+    final size = _batchPages;
+    if (size > 1) {
+      var ready = 0;
+      while (ready < aheadPages + size) {
+        final position = forward ? first + ready : first - ready;
+        if (position < 0 || position >= total) break;
+        final key = gallery.pages[position].hash;
+        if (!(_completed.contains(key) || _working.contains(key) || _queue.any((job) => job.key == key))) break;
+        ready++;
+      }
+      aheadPages = math.max(spread, ready >= 2 ? ready : ready + size);
+    }
     // A retried page, such as the one at the middle of a scrolled screen, is read first, once.
     final indexes = <int>{
       if (retryCurrent) index,
@@ -326,39 +343,25 @@ class ReaderTranslationSession extends ChangeNotifier {
     while (_on && generation == _generation && _queue.isNotEmpty) {
       final job = _queue.removeAt(0);
       if (_completed.contains(job.key)) continue;
-      final manual = _requestedRetry == job.key;
-      final area = manual ? _retryArea : null;
-      if (manual) {
-        _requestedRetry = null;
-        _retryArea = null;
+      // Pages read ahead go to the server together (cloud-translation.md, batches): the next pages in reading order, up
+      // to the server's batch size, are read at once and their lines sent in one call.
+      final group = [job];
+      if (_canBatch(job)) {
+        while (group.length < _batchPages && _queue.isNotEmpty && _canBatch(_queue.first) && (_queue.first.index - group.last.index).abs() == 1
+            && (group.length < 2 || _queue.first.index - group.last.index == group[1].index - group[0].index)) {
+          group.add(_queue.removeAt(0));
+        }
       }
-      _working.add(job.key);
       _inFlight = job;
-      notifyListeners();
-      try {
-        final regions = await _translate(job, generation, area);
-        if (generation == _generation) {
-          _completed.add(job.key);
-          if (_idsByIndex[job.index] case final id?) _reportIds[job.key] = id;
-          _storeRegions(job.key, regions, area);
-          if (area == null) _cache.store(regions, _cacheKey(job.key));
-          if (manual && regions.isEmpty) message ??= L10n.text('No text to translate was found in this area.');
-        }
-      } on TranslationError catch (error) {
-        if (error.isQuiet) {
-          if (generation == _generation) {
-            _completed.add(job.key);
-            _storeRegions(job.key, const [], area);
-            if (manual) message ??= L10n.text('No text to translate was found in this area.');
-          }
-        } else if (generation == _generation) {
-          message ??= error.message;
-        }
-      } on Object catch (error) {
-        if (generation == _generation) message ??= ContentError.message(error);
+      if (group.length > 1 && _cloud != null) {
+        final batch = ReaderCloudBatch([for (final member in group) member.index], _cloud);
+        _batch = batch;
+        await Future.wait([for (final member in group) _process(member, generation, batch)]);
+        if (identical(_batch, batch)) _batch = null;
+      } else {
+        await _process(job, generation, null);
       }
       if (generation == _generation) {
-        _working.remove(job.key);
         _inFlight = null;
         notifyListeners();
       }
@@ -377,6 +380,56 @@ class ReaderTranslationSession extends ChangeNotifier {
   }
 
   /// Uses the model to classify and translate the current page with its verified glossary.
+  /// Pages the server translates together at most; 1 when batches are off (an own key, an older server, no AI).
+  int get _batchPages => _ai ? math.min(5, _cloud?.batchPages ?? 1) : 1;
+
+  /// The batch the pages being read now belong to, if any.
+  ReaderCloudBatch? _batch;
+
+  /// A page read ahead of the screen that may share a call: not a retry, not already done, the server still asked.
+  bool _canBatch(ReaderTranslationJob job) =>
+      _batchPages > 1 && _cloudDown == null && job.key != _requestedRetry && !_completed.contains(job.key) && job.key != _inFlight?.key;
+
+  Future<void> _process(ReaderTranslationJob job, int generation, ReaderCloudBatch? batch) async {
+    final manual = _requestedRetry == job.key;
+    final area = manual ? _retryArea : null;
+    if (manual) {
+      _requestedRetry = null;
+      _retryArea = null;
+    }
+    _working.add(job.key);
+    notifyListeners();
+    try {
+      final regions = await _translate(job, generation, area);
+      if (generation == _generation) {
+        _completed.add(job.key);
+        if (_idsByIndex[job.index] case final id?) _reportIds[job.key] = id;
+        _storeRegions(job.key, regions, area);
+        if (area == null) _cache.store(regions, _cacheKey(job.key));
+        if (manual && regions.isEmpty) message ??= L10n.text('No text to translate was found in this area.');
+      }
+    } on TranslationError catch (error) {
+      if (error.isQuiet) {
+        if (generation == _generation) {
+          _completed.add(job.key);
+          _storeRegions(job.key, const [], area);
+          if (manual) message ??= L10n.text('No text to translate was found in this area.');
+        }
+      } else if (generation == _generation) {
+        message ??= error.message;
+      }
+    } on Object catch (error) {
+      if (generation == _generation) message ??= ContentError.message(error);
+    } finally {
+      // A page that leaves before asking (no text, an error) must not keep the others of its batch waiting.
+      batch?.leave(job.index);
+    }
+    if (generation == _generation) {
+      _working.remove(job.key);
+      notifyListeners();
+    }
+  }
+
   Future<List<TranslatedRegion>> _translate(ReaderTranslationJob job, int generation, Rect? area) async {
     final target = _target, language = _language, rtl = _rtl;
     final bytes = await job.load();
@@ -451,18 +504,29 @@ class ReaderTranslationSession extends ChangeNotifier {
   /// One page through the chat server, with the two pages before it as context.
   Future<List<String>> _cloudLines(CloudTranslator cloud, List<TranslatedRegion> regions, int index, String target) async {
     final sources = [for (final region in regions) region.source ?? region.text];
-    final (:lines, :id) = await cloud.translated(
-      CloudTranslationRequest(
-        lines: sources,
-        target: target,
-        source: _language,
-        work: _continues ? _workId : null,
-        page: _continues ? index : null,
-        tags: _tags,
-        context: _continues ? [...?_history[index - 2], ...?_history[index - 1]] : const [],
-        effects: !_keepsEffects,
-      ),
+    final request = CloudTranslationRequest(
+      lines: sources,
+      target: target,
+      source: _language,
+      work: _continues ? _workId : null,
+      page: _continues ? index : null,
+      tags: _tags,
+      context: _continues ? [...?_history[index - 2], ...?_history[index - 1]] : const [],
+      effects: !_keepsEffects,
     );
+    // Through its batch when the page is read with others ahead of the screen; alone otherwise, and alone too when the
+    // batch call itself fails (an older server, a lost connection).
+    final batch = _batch;
+    final batched = batch != null && batch.includes(index) ? await batch.answer(index, request) : null;
+    if (batched?.error case final error?) throw error;
+    final List<String> lines;
+    final String? id;
+    if (batched?.lines case final list?) {
+      lines = list;
+      id = batched!.id;
+    } else {
+      (:lines, :id) = await cloud.translated(request);
+    }
     if (id != null) {
       _idsByIndex[index] = id;
     } else {
@@ -545,3 +609,55 @@ class ReaderTranslationModeBar extends StatelessWidget {
 /// What became of a report: taken (reported once), translated again at once (read again, reportable again), taken
 /// while this week's pages are used up, or not sent.
 enum ReaderTranslationReportOutcome { sent, translatedAgain, pagesUsedUp, failed }
+
+
+/// Pages read ahead that share one server call (cloud-translation.md, batches; iOS `ReaderCloudBatch`). Each page is read
+/// on its own and hands its request in; when every page has handed one in or left (no text, an error), the requests go in
+/// one call and each page gets its own item back. One request alone, or a failed call, answers null: the page asks alone.
+class ReaderCloudBatch {
+  ReaderCloudBatch(this.indices, this.cloud);
+  final List<int> indices;
+  final CloudTranslator cloud;
+  final _requests = <int, CloudTranslationRequest>{};
+  final _left = <int>{};
+  final _waiting = <int, Completer<CloudBatchItem?>>{};
+  bool _sent = false;
+
+  bool includes(int index) => indices.contains(index) && !_sent && !_requests.containsKey(index) && !_left.contains(index);
+
+  Future<CloudBatchItem?> answer(int index, CloudTranslationRequest request) {
+    final done = Completer<CloudBatchItem?>();
+    _requests[index] = request;
+    _waiting[index] = done;
+    _sendIfReady();
+    return done.future;
+  }
+
+  void leave(int index) {
+    if (!indices.contains(index) || _requests.containsKey(index) || !_left.add(index)) return;
+    _sendIfReady();
+  }
+
+  void _sendIfReady() {
+    if (_sent || _requests.length + _left.length != indices.length) return;
+    _sent = true;
+    final order = [for (final index in indices) if (_requests.containsKey(index)) index];
+    if (order.length < 2) return _finish(order, null);
+    // The first page's context reaches back before the batch; the later pages' context is the batch itself.
+    unawaited(() async {
+      List<CloudBatchItem>? items;
+      try {
+        items = await cloud.translatedBatch([for (final index in order) _requests[index]!]);
+      } on Object {
+        items = null;
+      }
+      _finish(order, items);
+    }());
+  }
+
+  void _finish(List<int> order, List<CloudBatchItem>? items) {
+    for (final (n, index) in order.indexed) {
+      _waiting.remove(index)?.complete(items != null && n < items.length ? items[n] : null);
+    }
+  }
+}

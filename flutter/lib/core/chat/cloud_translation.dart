@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -137,6 +138,12 @@ class CloudTranslationRequest {
     'lines': lines,
     'target': target,
     'own': own,
+    ...shared(),
+    if (page != null && page! >= 0) 'page': page,
+  };
+
+  /// The fields a page and a batch share (cloud-translation.md, batches): tags, the previous pages' lines, source, work.
+  Map<String, Object?> shared() => {
     'tags': tags.take(300).toList(),
     'context': [
       for (final (source, translation) in _usefulContext.length > 40 ? _usefulContext.sublist(_usefulContext.length - 40) : _usefulContext)
@@ -144,7 +151,6 @@ class CloudTranslationRequest {
     ],
     if (source != null && RegExp(r'^[A-Za-z][A-Za-z -]{1,40}$').hasMatch(source!)) 'source': source,
     if (work != null && work! > 0) 'work': work,
-    if (page != null && page! >= 0) 'page': page,
     if (effects) 'effects': true,
     if (cacheOnly) 'cacheOnly': true,
   };
@@ -254,10 +260,23 @@ class CloudTranslationKey {
 }
 
 class CloudTranslationStatus {
-  const CloudTranslationStatus({required this.enabled, this.tier = '', this.pages});
+  const CloudTranslationStatus({required this.enabled, this.tier = '', this.pages, this.batchPages = 1});
   final bool enabled;
   final String tier;
   final CloudTranslationPages? pages;
+
+  /// Most pages one `POST /v1/translate/batch` may carry; 1 (or an older server) = every page alone.
+  final int batchPages;
+}
+
+/// One page of a batch answer: its translations and shared id, or what kept it from the model.
+@immutable
+class CloudBatchItem {
+  const CloudBatchItem.translated(List<String> this.lines, {this.id}) : error = null;
+  const CloudBatchItem.failed(CloudTranslationError this.error) : lines = null, id = null;
+  final List<String>? lines;
+  final String? id;
+  final CloudTranslationError? error;
 }
 
 /// What the server did with a report: the page's new shared translation when it translated it again, and whether this
@@ -289,6 +308,9 @@ class CloudTranslator extends ChangeNotifier {
   CloudTranslationStatus? status;
   CloudTranslationPages? get pages => status?.pages;
   bool get usesOwnKey => key.isSet;
+
+  /// Pages read ahead may go to the server together, this many at most (1 = alone; an own key always goes alone).
+  int get batchPages => usesOwnKey ? 1 : (status?.batchPages ?? 1);
 
   Future<String> _token() async {
     if (credentials.token case final token?) return token;
@@ -350,6 +372,7 @@ class CloudTranslator extends ChangeNotifier {
         enabled: body['enabled'] == true,
         tier: body['tier'] is String ? body['tier'] as String : '',
         pages: CloudTranslationPages.parse(body['pages']),
+        batchPages: body['batchPages'] is int ? math.max(1, body['batchPages'] as int) : 1,
       );
       notifyListeners();
     } on CloudTranslationError {
@@ -366,10 +389,7 @@ class CloudTranslator extends ChangeNotifier {
     final (status, body) = await _call('POST', 'v1/translate', body: page.toJson(own: ownKey != null));
     final map = body is Map ? body : const {};
     final pages = CloudTranslationPages.parse(map['pages']);
-    if (pages != null) {
-      this.status = CloudTranslationStatus(enabled: true, tier: this.status?.tier ?? '', pages: pages);
-      notifyListeners();
-    }
+    if (pages != null) _keepPages(pages);
     if (status != 200) throw error(map['error'] is String ? map['error'] as String : null, pages);
     if (map['translations'] case final List list when list.every((item) => item is String)) {
       return (lines: list.cast<String>(), id: map['id'] is String ? map['id'] as String : null);
@@ -378,6 +398,39 @@ class CloudTranslator extends ChangeNotifier {
       return (lines: await _sendOwn(request, ownKey, page), id: null);
     }
     throw const CloudTranslationError(CloudTranslationFailure.server);
+  }
+
+  void _keepPages(CloudTranslationPages pages) {
+    status = CloudTranslationStatus(enabled: true, tier: status?.tier ?? '', pages: pages, batchPages: status?.batchPages ?? 1);
+    notifyListeners();
+  }
+
+  /// `POST /v1/translate/batch`: pages of one work in reading order, in one call. The first page's context and the
+  /// shared fields go once; the server reads the later pages' context from the batch itself. One item per page; throws
+  /// when the call itself fails, and the pages are then asked for alone.
+  Future<List<CloudBatchItem>> translatedBatch(List<CloudTranslationRequest> pages) async {
+    if (pages.isEmpty) return const [];
+    final body = {
+      ...pages.first.shared(),
+      'target': pages.first.target,
+      'pages': [
+        for (final page in pages) {'lines': page.lines, if (page.page != null && page.page! >= 0) 'page': page.page},
+      ],
+    };
+    final (status, answer) = await _call('POST', 'v1/translate/batch', body: body);
+    final map = answer is Map ? answer : const {};
+    final weekly = CloudTranslationPages.parse(map['pages']);
+    if (weekly != null) _keepPages(weekly);
+    if (status != 200) throw error(map['error'] is String ? map['error'] as String : null, weekly);
+    final results = map['results'];
+    if (results is! List || results.length != pages.length) throw const CloudTranslationError(CloudTranslationFailure.server);
+    return [
+      for (final result in results)
+        if (result is Map && result['translations'] is List && (result['translations'] as List).every((item) => item is String))
+          CloudBatchItem.translated((result['translations'] as List).cast<String>(), id: result['id'] is String ? result['id'] as String : null)
+        else
+          CloudBatchItem.failed(error(result is Map && result['error'] is String ? result['error'] as String : null, weekly)),
+    ];
   }
 
   /// How many pages of a work others already translated for this reader (0 when anything goes wrong). Translation turns
@@ -407,7 +460,7 @@ class CloudTranslator extends ChangeNotifier {
     final map = body is Map ? body : const {};
     final pages = CloudTranslationPages.parse(map['pages']);
     if (pages != null) {
-      this.status = CloudTranslationStatus(enabled: true, tier: this.status?.tier ?? '', pages: pages);
+      this.status = CloudTranslationStatus(enabled: true, tier: this.status?.tier ?? '', pages: pages, batchPages: this.status?.batchPages ?? 1);
       notifyListeners();
     }
     final list = map['translations'];
