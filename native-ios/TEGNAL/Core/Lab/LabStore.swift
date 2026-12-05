@@ -97,6 +97,8 @@ final class LabStore {
     private(set) var edition: LabEdition?
     /// Where the records are kept: the image database once it is reached, so they travel in iCloud sync and backups.
     private var records: LabRecordStore
+    /// The gems earned as last counted for the Usage page, so each save adds only what it newly paid.
+    @ObservationIgnored private var countedIncome = 0
 
     /// Where the shop list stands. `newer`: the server's list is for a later app.
     enum ShopState: Equatable { case loading, ready, failed, newer }
@@ -111,6 +113,7 @@ final class LabStore {
         self.records = records
         self.edition = edition
         progress = LabProgress(records: (try? records.all()) ?? [])
+        countedIncome = income
     }
 
     /// Reads the records from the image database. Called when the app starts, before anything asks what is owned.
@@ -126,9 +129,14 @@ final class LabStore {
     func reload() {
         let next = LabProgress(records: (try? records.all()) ?? [])
         if next != progress { progress = next }
+        // Records from another device or a backup are not this device's earnings.
+        countedIncome = income
     }
 
     private func save() {
+        let earned = income
+        if earned > countedIncome { UsageRecorder.shared.add(.gems, .learning, Double(earned - countedIncome)) }
+        countedIncome = earned
         do { try records.replace(with: progress.records) } catch { assertionFailure("Lab records could not be saved: \(error)") }
     }
 

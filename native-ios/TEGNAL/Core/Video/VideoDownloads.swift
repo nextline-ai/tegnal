@@ -250,6 +250,7 @@ final class VideoDownloads {
             }
             guard byID[item.id] != nil else { try? FileManager.default.removeItem(at: file(for: item)); try? FileManager.default.removeItem(at: package(for: item)); return }
             set(item.id) { $0.state = .done; $0.height = stream.height; $0.bytes = bytes }
+            UsageRecorder.shared.add(.downloads, .video)
             // Kept with the page's tags, so a search of Saved finds it in Downloads.
             var kept = download(for: item)?.item ?? item
             if kept.tags == nil { kept.tags = detail.tags; kept.categories = detail.categories.map(\.name) }

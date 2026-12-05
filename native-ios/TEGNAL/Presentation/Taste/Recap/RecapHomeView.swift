@@ -220,6 +220,9 @@ struct RecapHomeView: View {
             if !video {
                 NavigationLink { TasteReportsView(mode: mode, period: .week) } label: { Label(L10n.text("Weekly statistics"), systemImage: "chart.bar.xaxis").font(.footnote.weight(.medium)) }
             }
+            // The all-time record beside the month's magazine.
+            NavigationLink { UsageDashboard() } label: { Label(L10n.text("usage.title"), systemImage: "hourglass").font(.footnote.weight(.medium)) }
+                .accessibilityIdentifier("recap.usage")
         }
     }
 }

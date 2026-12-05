@@ -24,6 +24,20 @@ struct HomeRootView: View {
         .appFullScreenCover(item: Binding(get: { env.chat.presentation }, set: { env.chat.presentation = $0 })) { item in
             ChatArea(source: BooruClient.shared, opening: item.threadID)
         }
+        // The Usage page's time: which part of the app is on screen, while the app is in front.
+        .onChange(of: usageArea, initial: true) { _, area in UsageRecorder.shared.setArea(area) }
+        .onChange(of: scenePhase, initial: true) { _, phase in UsageRecorder.shared.setForeground(phase == .active) }
+    }
+
+    /// The home scene counts toward the app's time only; learning mode covers the library while it is shown.
+    private var usageArea: UsageArea? {
+        if stage.atHome { return nil }
+        if StudyMode.shared.active { return .learning }
+        switch env.mode {
+        case .manga: return .comics
+        case .booru: return .image
+        case .video: return .video
+        }
     }
 }
 

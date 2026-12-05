@@ -419,6 +419,7 @@ struct NativeReaderView: View {
     }
     private func recordViewing() {
         guard let gallery = viewedGallery, let dwell = viewing.finish(total: gallery.pages.count) else { viewing = .init(); return }
+        UsageRecorder.shared.read(dwell, area: .comics)
         let database = env.database, context = discovery
         Task.detached(priority: .utility) { try? database.recordDwell(dwell, gallery: gallery, context: context) }
     }

@@ -508,6 +508,7 @@ final class ChatStore {
         guard !text.isEmpty || results != nil else { return }
         messages.append(ChatMessage(role: .user, text: text, results: results, note: isNote ? true : nil))
         setMessages(messages, thread)
+        if !isNote { UsageRecorder.shared.add(.messages, nil) }
         stream(thread)
     }
 

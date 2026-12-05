@@ -564,6 +564,7 @@ enum ContentBookmarkAction {
             guard try env.database.isOnlyInDownloads(galleryId: id) else { return .unchanged(.comics) }
             let folder = try env.database.defaultSaveFolder()
             if let folderID = folder.id { try env.database.addWork(galleryId: id, folderID: folderID); env.savedFolders[id] = folderID }
+            UsageRecorder.shared.add(.saves, .comics)
             return .added(.comics)
         }
         let removed = env.removedBookmarks.removeValue(forKey: id)
@@ -593,6 +594,7 @@ enum ContentBookmarkAction {
         #else
         env.startCoverQueue()
         #endif
+        UsageRecorder.shared.add(.saves, .comics)
         return .added(.comics)
     }
 }

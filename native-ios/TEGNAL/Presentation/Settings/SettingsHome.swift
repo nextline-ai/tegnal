@@ -57,6 +57,7 @@ struct SettingsHome<Top: View>: View {
                 Section {
                     top()
                     if !video { SettingsCategoryRow(category: .addons, booru: booru) }
+                    SettingsCategoryRow(category: .usage, booru: booru)
                 }
                 ForEach(Array(SettingsCategory.groups(video: video).enumerated()), id: \.offset) { _, group in
                     Section {
@@ -359,6 +360,7 @@ struct SettingsCategoryPage: View {
         case .importData: OnboardingImportsPage()
         case .taste: TasteSettingsView(mode: booru ? .booru : .comics)
         case .addons: AddonsView(mode: booru ? .images : .comics)
+        case .usage: UsageDashboard()
         default:
             List { sections }
                 .listStyle(.insetGrouped)
@@ -378,7 +380,7 @@ struct SettingsCategoryPage: View {
             CensorSettingsLink()
             StudyModeSettings()
         case .help: SettingsHelpPage(booru: booru, video: video)
-        case .viewer, .privacy, .network, .taste, .addons, .importData, .playback: EmptyView()
+        case .viewer, .privacy, .network, .taste, .addons, .importData, .playback, .usage: EmptyView()
         }
     }
 }

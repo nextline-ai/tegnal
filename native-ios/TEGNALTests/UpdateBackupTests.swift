@@ -715,6 +715,31 @@ final class UpdateBackupTests: XCTestCase {
         }
     }
 
+    /// The Usage page's record is one preferences value, so a backup carries it and a restore puts it back.
+    @MainActor func testUsageRecordComesBackWithARestore() throws {
+        let setup = makeSetup()
+        let comics = UserDefaults(suiteName: setup.preferences[BackupEntry.standardPreferences]!)!
+        let recorder = UsageRecorder(defaults: comics, isIncognito: { false })
+        recorder.add(.pages, .comics, 42)
+        recorder.add(.gems, .learning, 30)
+        recorder.save()
+        let kept = recorder.ledger
+        try makeLibrary(setup, works: [1])
+        let backup: URL
+        do { let (memo, booru) = try openLibrary(setup); backup = try manualBackup(setup, memo: memo, booru: booru); try close(memo, booru) }
+
+        let later = UsageRecorder(defaults: comics, isIncognito: { false })
+        later.add(.pages, .comics, 8)
+        later.save()
+        XCTAssertNotEqual(UsageRecorder.read(comics), kept)
+
+        let prepared = try UpdateBackup.prepareRestore(backup, setup: setup)
+        try UpdateBackup.stageRestore(prepared.folder, manifest: prepared.manifest, setup: setup)
+        XCTAssertEqual(UpdateBackup.runAtLaunch(setup).restored, true)
+        XCTAssertEqual(UsageRecorder.read(comics), kept)
+        XCTAssertEqual(UsageRecorder(defaults: comics, isIncognito: { false }).ledger.value(.pages, .comics), 42)
+    }
+
     // MARK: Library sync after a restore
 
     func testReplacementOnADeviceThatNeverSyncedSendsNoDeletions() throws {

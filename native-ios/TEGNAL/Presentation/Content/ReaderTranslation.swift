@@ -244,6 +244,7 @@ struct ReaderTranslationView: View {
     private let targetLanguage: String
     /// The work's language tag, when the work states it.
     private let sourceLanguage: String?
+    private let usageArea: UsageArea
     @State private var image: UIImage?
     @State private var analyzing = true
     @State private var retry = 0
@@ -254,11 +255,13 @@ struct ReaderTranslationView: View {
         self.failed = failed
         self.targetLanguage = ReaderTranslationLanguage.preference(booru: false)
         self.sourceLanguage = language
+        self.usageArea = .comics
     }
     init(loadImage: @escaping () async throws -> UIImage, booru: Bool = false, failed: @escaping (String) -> Void) {
         self.loadImage = loadImage; self.failed = failed
         self.targetLanguage = ReaderTranslationLanguage.preference(booru: booru)
         self.sourceLanguage = nil
+        self.usageArea = booru ? .image : .comics
     }
 
     /// Live Text has no Mac interface, so the Mac always reads and translates the text itself. On
@@ -303,6 +306,7 @@ struct ReaderTranslationView: View {
             do {
                 // Decode the original pixels, including the current enlarged viewport, without painting over them.
                 image = try await loadImage()
+                UsageRecorder.shared.add(.standardPages, usageArea)
             } catch { if !Task.isCancelled { failed(ContentError.message(error)) } }
         }
     }
