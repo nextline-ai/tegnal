@@ -155,6 +155,21 @@ final class CensorTests: XCTestCase {
         XCTAssertEqual(assigned[1].finds.map(\.className), ["hrabb", "eye"])
     }
 
+    func testAWindowTellsWhetherItsKeptPartWasFound() {
+        let find = { (name: String) in CensorDetection(className: name, score: 0.9, box: CGRect(x: 0, y: 0, width: 10, height: 10)) }
+        var keep = CensorLayer(blocks: ["rabbitHead"]); keep.mode = .keep
+        let cover = CensorLayer(blocks: ["eyes"])
+        XCTAssertNil(CensorEngine.keptFound(CensorEngine.assign([find("eye")], to: [cover])), "Without a window there is nothing to tell")
+        XCTAssertEqual(CensorEngine.keptFound(CensorEngine.assign([find("eye")], to: [cover, keep])), false, "Only the eyes: the window shows nothing")
+        XCTAssertEqual(CensorEngine.keptFound(CensorEngine.assign([find("hrabb")], to: [cover, keep])), true)
+        var settings = CensorSettings()
+        XCTAssertFalse(settings.keepsParts, "Off")
+        settings.enabled = true; settings.selection = "feet"
+        XCTAssertTrue(settings.keepsParts, "Every window keeps a part")
+        settings.enabled = false
+        XCTAssertFalse(settings.keepsParts, "Off again")
+    }
+
     func testCatalogNamesEveryClassOfTheOfferedModelsOnce() {
         let aa = ["head", "bust", "boob", "shld", "sideb", "belly", "nopan", "butt", "ass", "split", "sprd", "vsplt", "vsprd", "hip", "wing",
                   "feral", "hdrago", "hpony", "hfox", "hrabb", "hcat", "hbear", "jacko", "jackx", "hhorse", "hbird"]
