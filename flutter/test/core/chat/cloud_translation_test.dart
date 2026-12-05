@@ -359,12 +359,9 @@ void main() {
     expect(text, endsWith('This page:\n1. こんにちは'));
     expect(((sent['output_config'] as Map)['format'] as Map)['type'], 'json_schema');
 
-    // A work the server keeps from the model is kept from it here too.
-    await expectLater(
-      service.translate(const CloudTranslationRequest(lines: ['x'], target: 'ko', tags: ['female:Low_Lolicon'])),
-      throwsA(const CloudTranslationError(CloudTranslationFailure.blocked)),
-    );
-    expect(transport.requests, hasLength(1));
+    // No work is held back by its tags here: the page goes to the reader's own service whatever the work is tagged.
+    await service.translate(const CloudTranslationRequest(lines: ['x'], target: 'ko', tags: ['female:Low_Lolicon']));
+    expect(transport.requests, hasLength(2));
   });
 
   test('leftover small tsu is dropped unless the target is Japanese', () {

@@ -1459,13 +1459,9 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         XCTAssertEqual(user, "Previous pages:\n前 → 앞\n\nThis page:\n1. こんにちは")
         XCTAssertNil(sent["work"], "the work's number stays on the device")
 
-        do {
-            _ = try await cloud.translated(CloudTranslationRequest(lines: ["こんにちは"], target: "ko", tags: ["female:Lolicon"]))
-            XCTFail("a blocked work is not sent")
-        } catch let error as CloudTranslationError {
-            XCTAssertEqual(error, .blocked)
-        }
-        XCTAssertEqual(hosts.count, 1)
+        // No work is held back by its tags here: the page goes to the reader's own service whatever the work is tagged.
+        _ = try await cloud.translated(CloudTranslationRequest(lines: ["こんにちは"], target: "ko", tags: ["female:Lolicon"]))
+        XCTAssertEqual(hosts.count, 2)
     }
 
     private func body(_ request: URLRequest) -> [String: Any] {
