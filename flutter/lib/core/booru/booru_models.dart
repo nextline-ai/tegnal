@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../storage/folder_rules.dart';
 import '../support/l10n.dart';
+import '../support/preferences.dart';
 import '../support/swift_json.dart';
 import '../support/swift_url.dart';
 
@@ -231,6 +232,7 @@ class BooruPost {
     this.animationVideoURL,
     this.isDeleted,
     this.isBanned,
+    this.imageVariants,
   });
 
   final String serverID;
@@ -257,6 +259,13 @@ class BooruPost {
   bool? isDeleted;
   bool? isBanned;
 
+  /// The sizes a site offers between the thumbnail and the original, by name: Danbooru's
+  /// `180x180`, `360x360` and `720x720` previews, and `full`, a full-size JPEG or WebP copy of a
+  /// file in a heavier format (Danbooru's `full` variant, Moebooru's `jpeg_url`). Images saved
+  /// before Image Quality have none and fall back to the fields above.
+  Map<String, String>? imageVariants;
+  String? variant(String name) => imageVariants?[name];
+
   bool get isRemoved => isDeleted == true || isBanned == true;
   String get id => '$serverID:$postID';
 
@@ -268,14 +277,51 @@ class BooruPost {
   bool get isAnimated => isUgoira || tags.contains('animated') || (animated ?? ['gif', 'webp', 'apng'].contains(fileExtension.toLowerCase()));
   String? get displayURL => sampleURL ?? fileURL ?? previewURL;
 
-  /// A preview-only post must resolve its details before entering the viewer.
-  String? viewerURL({required bool original, bool reducedData = false}) {
+  /// The picture the viewer shows at a quality level (Settings → Viewer → Image Quality);
+  /// `original` is the Original level. A preview-only post must resolve its details before
+  /// entering the viewer.
+  String? viewerURL({bool original = false, BooruImageQuality quality = BooruImageQuality.automatic}) {
+    if (original) quality = BooruImageQuality.original;
     // A ZIP contains animation frames, not a browser-decodable image. Keep
     // the original for downloads and use the site's video conversion to view.
     if (isUgoira) return animationPlaybackURL;
-    if (isVideo || isAnimated || original) return fileURL ?? sampleURL;
-    if (reducedData) return reducedDataURL ?? sampleURL ?? fileURL;
-    return sampleURL ?? fileURL;
+    if (isVideo || isAnimated || quality == BooruImageQuality.original) return fileURL ?? sampleURL;
+    return switch (quality) {
+      // Danbooru's 720 px preview, otherwise the sample, as "Reduce Image Data Further" did.
+      BooruImageQuality.low => reducedDataURL ?? sampleURL ?? fileURL,
+      // The sample, the site's own viewing size, as Boorusama shows by default.
+      BooruImageQuality.automatic => sampleURL ?? fileURL,
+      // A full-size copy where the site keeps a lighter one than the original, otherwise the sample.
+      BooruImageQuality.high => variant('full') ?? sampleURL ?? fileURL,
+      // Full size: the lighter copy where there is one, otherwise the original.
+      BooruImageQuality.highest || BooruImageQuality.original => variant('full') ?? fileURL ?? sampleURL,
+    };
+  }
+
+  /// The picture a grid cell shows at a quality level (Settings → Appearance → Thumbnail Quality),
+  /// mapped as Boorusama's grid maps its own levels for a normal-size grid. Videos and animations
+  /// keep a still preview; anything missing falls back to the site's thumbnail.
+  String? thumbnailURL(BooruImageQuality quality) {
+    final still = !isVideo && !isAnimated;
+    final String? chosen;
+    final large = variant('720x720');
+    if (large != null) {
+      // Danbooru's sized previews.
+      chosen = switch (quality) {
+        BooruImageQuality.low => variant('360x360'),
+        BooruImageQuality.automatic || BooruImageQuality.high => large,
+        BooruImageQuality.highest => still ? sampleURL ?? large : large,
+        BooruImageQuality.original => still ? fileURL ?? sampleURL : large,
+      };
+    } else {
+      chosen = switch (quality) {
+        BooruImageQuality.low || BooruImageQuality.automatic => null,
+        // The sample, or the file where the site made none (it is small then).
+        BooruImageQuality.high => still ? sampleURL ?? fileURL : null,
+        BooruImageQuality.highest || BooruImageQuality.original => still ? variant('full') ?? fileURL ?? sampleURL : null,
+      };
+    }
+    return chosen ?? previewURL ?? sampleURL;
   }
 
   BooruPost copy() => BooruPost.fromJson(toJson());
@@ -304,7 +350,16 @@ class BooruPost {
     animationVideoURL: _url(json, 'animationVideoURL'),
     isDeleted: json.booleanOrNull('isDeleted'),
     isBanned: json.booleanOrNull('isBanned'),
+    imageVariants: _urls(json, 'imageVariants'),
   );
+
+  static Map<String, String>? _urls(JsonObject json, String key) {
+    final values = json.dictionaryOrNull(key, jsonString);
+    for (final value in values?.values ?? const <String>[]) {
+      if (SwiftURLComponents.parse(value) == null) throw SwiftJsonError('Invalid URL for "$key"');
+    }
+    return values;
+  }
 
   /// `URL` decoding fails for a string `URL(string:)` cannot read.
   static String? _url(JsonObject json, String key) {
@@ -338,7 +393,8 @@ class BooruPost {
         ..putIfPresent('animated', animated)
         ..putIfPresent('animationVideoURL', animationVideoURL)
         ..putIfPresent('isDeleted', isDeleted)
-        ..putIfPresent('isBanned', isBanned);
+        ..putIfPresent('isBanned', isBanned)
+        ..putIfPresent('imageVariants', imageVariants);
 
   /// The same post filed under another server ID. Like the native copy, it
   /// leaves out the reduced, category, animation and video fields.
@@ -370,7 +426,12 @@ class BooruPost {
     return BooruPost.fromJson(toJson())
       ..previewURL = remote(previewURL)
       ..sampleURL = remote(sampleURL)
-      ..fileURL = remote(fileURL);
+      ..fileURL = remote(fileURL)
+      ..imageVariants = imageVariants == null
+          ? null
+          : {
+              for (final entry in imageVariants!.entries) entry.key: ?remote(entry.value),
+            };
   }
 }
 
@@ -704,4 +765,61 @@ abstract final class BooruRating {
     'e' || 'explicit' => 'e',
     final other => other,
   };
+}
+
+/// How large a picture image mode fetches, with Boorusama's levels and default (its
+/// `ImageQuality`: Automatic, Low, High, Highest, Original). One setting for the viewer, one for
+/// the grid; each maps per site to the sizes it offers (`BooruPost.viewerURL`, `thumbnailURL`).
+/// Saving and downloading always keep the original. Stored as on iOS.
+enum BooruImageQuality {
+  automatic,
+  low,
+  high,
+  highest,
+  original;
+
+  static const viewerKey = 'booru.imageQuality';
+  static const thumbnailKey = 'booru.thumbnailQuality';
+
+  /// The two switches this setting replaced, read once to carry their choice over.
+  static const legacyOriginalKey = 'booru.original';
+  static const legacyReducedDataKey = 'booru.reducedData';
+
+  /// The grid offers every level but Original, as Boorusama's grid setting does.
+  static const thumbnailLevels = [automatic, low, high, highest];
+
+  String get rawValue => name;
+  static BooruImageQuality? fromRawValue(String? value) => values.where((level) => level.name == value).firstOrNull;
+
+  String get titleKey => switch (this) {
+    automatic => 'Automatic',
+    low => 'quality.low',
+    high => 'quality.high',
+    highest => 'quality.highest',
+    original => 'quality.original',
+  };
+  String get title => L10n.text(titleKey);
+
+  /// The stored level; reading the viewer's carries over the switches it replaced.
+  static BooruImageQuality stored(Preferences defaults, String key) {
+    if (key == viewerKey) migrate(defaults);
+    return fromRawValue(defaults.string(key)) ?? automatic;
+  }
+
+  /// Moves "Load Original Images" and "Reduce Image Data Further" to Image Quality: Original
+  /// when the first was on, Low when only the second was, and the default otherwise. Runs
+  /// whenever either old key is present, so a restored older backup is carried over too.
+  static void migrate(Preferences defaults) {
+    final original = defaults.object(legacyOriginalKey), reduced = defaults.object(legacyReducedDataKey);
+    if (original == null && reduced == null) return;
+    if (defaults.string(viewerKey) == null) {
+      if (original == true) {
+        defaults.set(viewerKey, BooruImageQuality.original.name);
+      } else if (reduced == true) {
+        defaults.set(viewerKey, low.name);
+      }
+    }
+    defaults.remove(legacyOriginalKey);
+    defaults.remove(legacyReducedDataKey);
+  }
 }

@@ -18,8 +18,12 @@ import 'package:tegnal/core/booru/booru_html.dart';
 import 'package:tegnal/core/booru/booru_models.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/content/content_transport.dart';
+import 'package:tegnal/core/support/preferences.dart';
 
 import '../content/content_test_support.dart';
+
+/// The file name an address ends in, or `-` for none.
+String _lastPath(String? url) => url == null ? '-' : Uri.parse(url).pathSegments.last;
 
 final dan = BooruServer(id: 'test-dan', name: 'Test', baseURL: 'https://example.com/booru', engine: BooruEngine.danbooru);
 final legacy = BooruServer(id: 'legacy', name: 'Legacy', baseURL: 'https://legacy.example', engine: BooruEngine.oldGelbooru);
@@ -257,7 +261,7 @@ void main() {
     expect(BooruDecoder.safeURL('http://booru.example.org:8000/api/media/1/file', server.baseURL), isNull);
   });
 
-  test('reduced data media preserves original and animation and decodes category metadata', () {
+  test('low quality preserves original and animation and decodes category metadata', () {
     final post = BooruDecoder.post({
       'id': 42,
       'file_url': 'https://cdn.example/original.png',
@@ -274,12 +278,14 @@ void main() {
         ],
       },
     }, dan);
-    expect(post.viewerURL(original: false, reducedData: true), endsWith('small.webp'));
+    expect(post.viewerURL(quality: BooruImageQuality.low), endsWith('small.webp'));
     expect(post.viewerURL(original: false), endsWith('viewing.jpg'));
-    expect(post.viewerURL(original: true, reducedData: true), endsWith('original.png'));
+    expect(post.viewerURL(original: true, quality: BooruImageQuality.low), endsWith('original.png'));
     expect(post.tagCategories, {'author': 1, 'series': 3, 'hero': 4});
     final animated = post.copy()..fileExtension = 'gif';
-    expect(animated.viewerURL(original: false, reducedData: true), post.fileURL);
+    for (final quality in BooruImageQuality.values) {
+      expect(animated.viewerURL(quality: quality), post.fileURL, reason: '$quality');
+    }
     final staticWebP = BooruDecoder.post({
       'id': 43,
       'file_ext': 'webp',
@@ -291,12 +297,108 @@ void main() {
       },
     }, dan);
     expect(staticWebP.isAnimated, isFalse);
-    expect(staticWebP.viewerURL(original: false), endsWith('full.jpg'));
+    expect(staticWebP.viewerURL(original: false), endsWith('full.jpg'), reason: 'with no sample, the full-size copy');
+    expect(staticWebP.viewerURL(quality: BooruImageQuality.highest), endsWith('full.jpg'));
     expect(staticWebP.viewerURL(original: true), endsWith('original.webp'));
     final fallback = post.copy()..reducedDataURL = null;
-    expect(fallback.viewerURL(original: false, reducedData: true), post.sampleURL);
+    expect(fallback.viewerURL(quality: BooruImageQuality.low), post.sampleURL);
     fallback.sampleURL = null;
-    expect(fallback.viewerURL(original: false, reducedData: true), post.fileURL);
+    expect(fallback.viewerURL(quality: BooruImageQuality.low), post.fileURL);
+  });
+
+  // Each Image Quality level picks the size Boorusama's levels pick, per site kind, with fallbacks.
+  test('image quality picks each sites sizes', () {
+    const cdn = 'https://cdn.example/';
+    BooruPost danbooru(String ext, {required bool full}) => BooruDecoder.post({
+      'id': 1,
+      'file_ext': ext,
+      'file_url': '${cdn}original.$ext',
+      'large_file_url': '${cdn}sample.jpg',
+      'preview_file_url': '${cdn}180.jpg',
+      'media_asset': {
+        'variants': [
+          {'type': '180x180', 'url': '${cdn}180.jpg'},
+          {'type': '360x360', 'url': '${cdn}360.webp'},
+          {'type': '720x720', 'url': '${cdn}720.webp'},
+          {'type': 'sample', 'url': '${cdn}sample.jpg'},
+          {'type': 'original', 'url': '${cdn}original.$ext'},
+          if (full) {'type': 'full', 'url': '${cdn}full.webp'},
+        ],
+      },
+    }, dan);
+    List<String> viewer(BooruPost post) => [for (final level in BooruImageQuality.values) _lastPath(post.viewerURL(quality: level))];
+    List<String> grid(BooruPost post) => [for (final level in BooruImageQuality.values) _lastPath(post.thumbnailURL(level))];
+    // Levels in order: automatic, low, high, highest, original.
+    final jpeg = danbooru('jpg', full: false), png = danbooru('png', full: true);
+    expect(viewer(jpeg), ['sample.jpg', '720.webp', 'sample.jpg', 'original.jpg', 'original.jpg']);
+    expect(viewer(png), ['sample.jpg', '720.webp', 'full.webp', 'full.webp', 'original.png']);
+    expect(grid(jpeg), ['720.webp', '360.webp', '720.webp', 'sample.jpg', 'original.jpg']);
+    expect(_lastPath(jpeg.previewURL), '180.jpg');
+
+    // Moebooru: jpeg_url is the full-size JPEG (the original itself for a JPEG post), never the default.
+    final moe = BooruServer(id: 'moe', name: 'Moe', baseURL: 'https://moe.example', engine: BooruEngine.moebooru);
+    final moePNG = BooruDecoder.post({
+      'id': 2, 'file_ext': 'png', 'file_url': '${cdn}file.png', 'jpeg_url': '${cdn}jpeg.jpg', //
+      'sample_url': '${cdn}sample.jpg', 'preview_url': '${cdn}preview.jpg',
+    }, moe);
+    expect(viewer(moePNG), ['sample.jpg', 'sample.jpg', 'jpeg.jpg', 'jpeg.jpg', 'file.png']);
+    expect(grid(moePNG), ['preview.jpg', 'preview.jpg', 'sample.jpg', 'jpeg.jpg', 'jpeg.jpg']);
+    final moeJPEG = BooruDecoder.post({
+      'id': 3, 'file_ext': 'jpg', 'file_url': '${cdn}file.jpg', 'jpeg_url': '${cdn}file.jpg', //
+      'sample_url': '${cdn}sample.jpg', 'preview_url': '${cdn}preview.jpg',
+    }, moe);
+    expect(_lastPath(moeJPEG.viewerURL()), 'sample.jpg', reason: 'the default no longer loads the original');
+    expect(_lastPath(moeJPEG.viewerURL(quality: BooruImageQuality.high)), 'file.jpg');
+
+    // Gelbooru: a sample when the site made one; an empty sample_url falls back to the file.
+    final gel = BooruServer(id: 'gel', name: 'Gel', baseURL: 'https://gel.example', engine: BooruEngine.gelbooru);
+    final sampled = BooruDecoder.post({'id': 4, 'file_url': '${cdn}file.png', 'sample_url': '${cdn}sample.jpg', 'preview_url': '${cdn}preview.jpg', 'sample': 1}, gel);
+    expect(sampled.imageVariants, isNull);
+    expect(viewer(sampled), ['sample.jpg', 'sample.jpg', 'sample.jpg', 'file.png', 'file.png']);
+    expect(grid(sampled), ['preview.jpg', 'preview.jpg', 'sample.jpg', 'file.png', 'file.png']);
+    final unsampled = BooruDecoder.post({'id': 5, 'file_url': '${cdn}file.jpg', 'sample_url': '', 'preview_url': '${cdn}preview.jpg', 'sample': 0}, gel);
+    expect(viewer(unsampled), List.filled(5, 'file.jpg'));
+    expect(grid(unsampled), ['preview.jpg', 'preview.jpg', 'file.jpg', 'file.jpg', 'file.jpg']);
+
+    // Videos keep their file in the viewer and a still preview in the grid at every level.
+    final video = sampled.copy()..fileExtension = 'mp4';
+    expect({for (final level in BooruImageQuality.values) video.viewerURL(quality: level)}, {video.fileURL});
+    expect({for (final level in BooruImageQuality.values) video.thumbnailURL(level)}, {video.previewURL});
+
+    // Images saved before the variants were kept carry on as they were; the sizes survive a backup
+    // as iOS writes them, and a copy under another server leaves them out as iOS's does.
+    final legacy = moePNG.copy()..imageVariants = null;
+    expect(legacy.viewerURL(quality: BooruImageQuality.highest), legacy.fileURL);
+    expect(BooruPost.fromJson(png.toJson()).imageVariants, png.imageVariants);
+    final moved = png.onServer('other');
+    expect(moved.viewerURL(), png.viewerURL());
+    expect(moved.viewerURL(quality: BooruImageQuality.highest), png.fileURL);
+    final local = png.copy()..imageVariants = {'full': 'file:///private/full.webp', '720x720': '${cdn}720.webp'};
+    expect(local.cloudMetadata.imageVariants, {'720x720': '${cdn}720.webp'}, reason: 'device paths never become cloud media');
+  });
+
+  test('image quality migrates the two old switches', () {
+    BooruImageQuality migrated({bool? original, bool? reduced, BooruImageQuality? existing}) {
+      final defaults = MemoryPreferences({
+        'booru.original': ?original,
+        'booru.reducedData': ?reduced,
+        BooruImageQuality.viewerKey: ?existing?.rawValue,
+      });
+      final level = BooruImageQuality.stored(defaults, BooruImageQuality.viewerKey);
+      expect(defaults.object('booru.original'), isNull);
+      expect(defaults.object('booru.reducedData'), isNull);
+      return level;
+    }
+
+    expect(migrated(original: true, reduced: true), BooruImageQuality.original);
+    expect(migrated(original: true), BooruImageQuality.original);
+    expect(migrated(original: false, reduced: true), BooruImageQuality.low);
+    expect(migrated(original: false, reduced: false), BooruImageQuality.automatic);
+    expect(migrated(), BooruImageQuality.automatic);
+    expect(migrated(original: true, existing: BooruImageQuality.high), BooruImageQuality.high, reason: 'a choice already made stays');
+    final defaults = MemoryPreferences({BooruImageQuality.thumbnailKey: 'bogus', 'booru.original': true});
+    expect(BooruImageQuality.stored(defaults, BooruImageQuality.thumbnailKey), BooruImageQuality.automatic);
+    expect(defaults.object('booru.original'), isTrue, reason: 'only reading the viewer level carries the switches over');
   });
 
   test('ugoira uses converted video and refreshes older saved ZIP posts', () async {
@@ -317,7 +419,7 @@ void main() {
     expect(post.isVideo, isTrue);
     expect(post.isAnimated, isTrue);
     for (final original in [false, true]) {
-      expect(post.viewerURL(original: original, reducedData: true), endsWith('converted'));
+      expect(post.viewerURL(original: original, quality: BooruImageQuality.low), endsWith('converted'));
     }
     expect(urlPathExtension(post.fileURL), 'zip', reason: 'Downloading the original must still retain the archive');
     expect(BooruPost.fromJson(post.toJson()).animationVideoURL, post.animationVideoURL);

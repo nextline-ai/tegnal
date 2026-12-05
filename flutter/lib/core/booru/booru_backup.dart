@@ -327,7 +327,7 @@ class BooruBackup {
         (lab ?? const <BooruBackupLab>[]).map((record) => record.key).toSet().length == (lab ?? const <BooruBackupLab>[]).length;
     if (!valid) throw const BooruError(BooruErrorKind.invalidResponse);
     for (final post in [for (final favorite in favorites) favorite.post, for (final recent in recentImages ?? const <BooruBackupRecent>[]) recent.post]) {
-      for (final url in [post.previewURL, post.sampleURL, post.fileURL, post.animationVideoURL].nonNulls) {
+      for (final url in [post.previewURL, post.sampleURL, post.fileURL, post.animationVideoURL, ...?post.imageVariants?.values].nonNulls) {
         if (!isRemoteURL(url, allowCredentials: false)) throw const BooruError(BooruErrorKind.invalidResponse);
       }
     }

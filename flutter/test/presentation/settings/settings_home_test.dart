@@ -59,10 +59,23 @@ void main() {
     }
   });
 
+  test('the image quality pickers replace the old switches in search', () {
+    useLanguage('en');
+    final images = SettingsCatalog.items(booru: true);
+    expect(images.where((item) => item.id == 'reader.original' || item.id == 'reader.reducedData'), isEmpty);
+    for (final word in ['image quality', 'original', 'reduce']) {
+      expect(SettingsCatalog.search(word, images).any((item) => item.id == 'reader.imageQuality'), isTrue, reason: word);
+    }
+    expect(SettingsCatalog.search('thumbnail quality', images).any((item) => item.id == 'appearance.thumbnailQuality'), isTrue);
+    expect(SettingsCatalog.items(booru: false).where((item) => item.id == 'reader.imageQuality' || item.id == 'appearance.thumbnailQuality'), isEmpty);
+    useLanguage('ko');
+    expect(SettingsCatalog.search('화질', SettingsCatalog.items(booru: true)).any((item) => item.id == 'reader.imageQuality'), isTrue);
+  });
+
   test('video mode has its own pages and search list, apart from image mode', () {
     useLanguage('en');
     final video = SettingsCatalog.items(booru: true, video: true), images = SettingsCatalog.items(booru: true);
-    for (final id in ['browse.blacklist', 'reader.original', 'library.downloads', 'taste', 'addons', 'appearance.fitThumbnails']) {
+    for (final id in ['browse.blacklist', 'reader.imageQuality', 'library.downloads', 'taste', 'addons', 'appearance.fitThumbnails', 'appearance.thumbnailQuality']) {
       expect(images.any((item) => item.id == id), isTrue, reason: id);
       expect(video.any((item) => item.id == id), isFalse, reason: 'image mode\'s $id is not in video mode\'s list');
     }

@@ -1042,7 +1042,6 @@
  "Loading work details": "작품 정보 불러오는 중",
  "Loading…": "불러오는 중…",
  "Loads each page’s original file instead of the resized one. The website may charge GP for originals; a page it won’t send is shown resized.": "축소본 대신 각 페이지의 원본 파일을 불러옵니다. 웹사이트가 원본에 GP를 청구할 수 있으며, 보내 주지 않는 페이지는 축소본으로 표시합니다.",
- "Loads the full-size file from the website. This can use more data and take longer to load.": "사이트의 원본 크기 파일을 불러옵니다. 데이터 사용량과 불러오는 시간이 늘어날 수 있습니다.",
  "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only.": "다음 페이지를 미리 불러와 기다리는 시간을 줄입니다. 데이터를 추가로 사용하며 이미지는 메모리에만 보관합니다.",
  "Lock Backup with a Password": "백업을 암호로 잠그기",
  "Locked": "잠김",
@@ -1448,7 +1447,6 @@
  "Recommendations and insights shaped by what you save.": "저장한 작품에서 찾는 새로운 추천과 취향 이야기.",
  "Recommendations are calculated on your device from your choices. Analysis records sync through iCloud when enabled and remain until you delete them.": "선택한 작품과 태그를 바탕으로 기기 안에서 추천을 계산합니다. 분석 기록은 직접 삭제할 때까지 보관하며, 동기화를 켜면 iCloud로 동기화됩니다.",
  "Recommended": "추천순",
- "Reduce Image Data Further": "이미지 데이터 추가 절약",
  "Reference Images": "참고 이미지",
  "Refining your insights…": "취향 이야기를 정리하고 있어요…",
  "Refresh Cover and Title": "커버·제목 다시 받기",
@@ -2153,7 +2151,6 @@
  "Username": "사용자 이름",
  "Uses Almost No Google Drive Storage": "Google 드라이브 저장 공간을 거의 쓰지 않습니다",
  "Uses Almost No iCloud Storage": "iCloud 용량은 거의 쓰지 않습니다",
- "Uses smaller compressed images when available. Load Original Images takes priority over this setting.": "사이트에서 제공하는 더 작은 압축 이미지를 사용합니다. 원본 이미지 불러오기가 켜져 있으면 원본을 우선합니다.",
  "Uses the works you view and save to find recommendations and build your statistics. Turn off to pause new analysis without deleting your library.": "열어본 작품과 보관한 작품을 바탕으로 추천과 통계를 만듭니다. 끄면 새 분석만 멈추며 보관함은 유지됩니다.",
  "Uses your device’s language unless you choose another language below. Each mode remembers its own choice.": "따로 선택하지 않으면 기기의 언어로 번역합니다. 번역 언어는 모드마다 따로 기억합니다.",
  "Validate Client": "클라이언트 확인",
@@ -3505,5 +3502,13 @@
  "usage.minutes": "분",
  "usage.hours": "시간",
  "usage.oneDay": "1일",
- "Library": "보관함"
+ "Library": "보관함",
+ "Image Quality": "이미지 화질",
+ "Thumbnail Quality": "썸네일 화질",
+ "quality.low": "낮음",
+ "quality.high": "높음",
+ "quality.highest": "매우 높음",
+ "quality.original": "원본",
+ "How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original.": "뷰어에서 각 그림을 어떤 크기로 불러올지 정합니다. 자동은 웹사이트가 보기용으로 준비한 샘플을 보여 줍니다. 낮음은 더 작은 사본으로 데이터를 아낍니다. 높음은 웹사이트에 원본보다 가벼운 원본 크기 사본이 있으면 그것을 불러오고, 매우 높음은 언제나 원본 크기로 불러옵니다. 원본은 올라온 파일을 그대로 불러옵니다. 큰 그림일수록 데이터를 더 쓰고 불러오는 데 오래 걸립니다. 저장과 다운로드는 언제나 원본을 받습니다.",
+ "How large the pictures in grids load. Automatic uses the website’s thumbnails, in a sharper size where the website offers one. Low uses the smallest. High and Highest load larger pictures, which look sharper but use more data and take longer to load.": "그리드의 그림을 어떤 크기로 불러올지 정합니다. 자동은 웹사이트의 썸네일을 쓰되, 더 선명한 크기가 있으면 그 크기를 씁니다. 낮음은 가장 작은 것을 씁니다. 높음과 매우 높음은 더 큰 그림을 불러와 선명하지만 데이터를 더 쓰고 불러오는 데 오래 걸립니다."
 }

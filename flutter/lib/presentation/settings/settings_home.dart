@@ -190,8 +190,7 @@ abstract final class SettingsCatalog {
       const SettingsItem('reader.gestures', 'Gestures in the Viewer', v, keywords: 'hold long press two fingers double tap'),
       if (booru) ...const [
         SettingsItem('reader.notes', 'Show Notes on Images', v),
-        SettingsItem('reader.original', 'Load Original Images', v, keywords: 'quality data'),
-        SettingsItem('reader.reducedData', 'Reduce Image Data Further', v, keywords: 'data cellular'),
+        SettingsItem('reader.imageQuality', 'Image Quality', v, keywords: 'original full size resolution sample data cellular reduce smaller'),
       ],
       const SettingsItem('reader.bottomMenu', 'Show Quick Menu at Bottom', v),
       const SettingsItem('reader.pageNumber', 'Show Page Number', v),
@@ -207,6 +206,7 @@ abstract final class SettingsCatalog {
       const SettingsItem('appearance.folderSize', 'Folder Columns', a),
       const SettingsItem('appearance.noSpacing', 'Show Without Spacing', a, keywords: 'padding gap margin'),
       if (booru) const SettingsItem('appearance.fitThumbnails', 'Fit Entire Thumbnails', a, keywords: 'crop'),
+      if (booru) const SettingsItem('appearance.thumbnailQuality', 'Thumbnail Quality', a, keywords: 'grid preview resolution sharp blurry data'),
       if (!booru) ...const [
         SettingsItem('appearance.previewColumns', 'Preview Columns', a),
         SettingsItem('appearance.previewRows', 'Preview Rows per Page', a),

@@ -82,6 +82,12 @@ class BooruContext {
 
   bool get fitsThumbnails => booruDefaults.boolean('booru.fitThumbnails') ?? false;
 
+  /// Settings → Appearance → Thumbnail Quality: which of a site's sizes grid cells load.
+  BooruImageQuality get thumbnailQuality => BooruImageQuality.stored(booruDefaults, BooruImageQuality.thumbnailKey);
+
+  /// Settings → Viewer → Image Quality: which of a site's sizes the viewer loads.
+  BooruImageQuality get imageQuality => BooruImageQuality.stored(booruDefaults, BooruImageQuality.viewerKey);
+
   bool get remembersHistory => booruDefaults.boolean('booru.rememberHistory') ?? true;
 
   /// `booru.useEmbeddedBrowser`: Explore shows the website instead of the image grid.
@@ -167,7 +173,11 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
   /// Decode widths of recent thumbnails, so cached ones draw at once.
   static final _decodeWidths = <String, int>{};
 
-  String? get _url => widget.post.previewURL ?? widget.post.sampleURL;
+  /// Settings → Appearance → Thumbnail Quality picks which of the site's sizes the cell loads.
+  String? get _url => widget.post.thumbnailURL(widget.booru.thumbnailQuality);
+
+  /// The address the cell last asked for, so a new one (another image or level) loads again.
+  String? _requested;
 
   @override
   void initState() {
@@ -186,7 +196,7 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
   @override
   void didUpdateWidget(BooruThumbnail old) {
     super.didUpdateWidget(old);
-    if (old.post.id != widget.post.id || (old.post.previewURL ?? old.post.sampleURL) != _url) {
+    if (old.post.id != widget.post.id || _requested != _url) {
       _image = null;
       _decodeWidth = null;
       _load();
@@ -206,7 +216,7 @@ class _BooruThumbnailState extends State<BooruThumbnail> {
     _cancel?.cancel();
     _cancel = null;
     _failed = false;
-    final url = _url;
+    final url = _requested = _url;
     if (widget.booru.fixture) return;
     if (url == null) {
       setState(() => _failed = true);

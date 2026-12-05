@@ -3,6 +3,7 @@ import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
+import '../../core/booru/booru_models.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/support/l10n.dart';
@@ -43,8 +44,8 @@ abstract final class ReaderPreferences {
 /// Preference keys and native defaults of the viewer settings.
 abstract final class ReaderSettingKeys {
   static const resumeBehavior = 'reader.resumeBehavior';
-  static const reducedData = 'booru.reducedData'; // false, image mode
-  static const original = 'booru.original'; // false, image mode
+  static const imageQuality = BooruImageQuality.viewerKey; // automatic, image mode
+  static const thumbnailQuality = BooruImageQuality.thumbnailKey; // automatic, image mode (Appearance)
   static const showNotes = 'booru.showNotes'; // true, image mode
   static const pagesPerSpread = 'reader.pagesPerSpread'; // 1
   static const autoAdvance = 'reader.autoAdvance'; // false
@@ -91,8 +92,7 @@ class ReaderSettings {
   bool get continuousWorkSwipe => defaults.boolean(ReaderSettingKeys.continuousWorkSwipe) ?? false;
   bool get continuousPreviewSwipe => defaults.boolean(ReaderSettingKeys.continuousPreviewSwipe) ?? false;
   bool get helpHidden => defaults.boolean(ReaderSettingKeys.helpHidden) ?? false;
-  bool get reducedData => defaults.boolean(ReaderSettingKeys.reducedData) ?? false;
-  bool get original => defaults.boolean(ReaderSettingKeys.original) ?? false;
+  BooruImageQuality get imageQuality => BooruImageQuality.stored(defaults, ReaderSettingKeys.imageQuality);
   bool get showNotes => defaults.boolean(ReaderSettingKeys.showNotes) ?? true;
 }
 
@@ -128,7 +128,7 @@ abstract final class ReaderPreferenceReset {
     final store = defaults ?? (booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults);
     for (final key in [
       ...keys,
-      if (booru) ...['booru.original', 'booru.reducedData', 'booru.showNotes'],
+      if (booru) ...[BooruImageQuality.viewerKey, BooruImageQuality.legacyOriginalKey, BooruImageQuality.legacyReducedDataKey, 'booru.showNotes'],
     ]) {
       store.remove(key);
     }
