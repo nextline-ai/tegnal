@@ -134,12 +134,8 @@ class MediaArrangement {
       case MediaGrouping.none:
         return List.filled(facts.length, null);
       case MediaGrouping.artist:
-        // Items whose artist nobody named make one group of their own.
-        final unknown = FolderArrangement.unknownArtistName;
-        return [
-          for (final name in FolderArrangement.primaryNamesOf([for (final fact in facts) fact.artists]))
-            name ?? (key: FolderArrangement.unknownArtistKey, name: unknown),
-        ];
+        // Items whose artist nobody named stay loose, where they are, as comics works do.
+        return FolderArrangement.primaryNamesOf([for (final fact in facts) fact.artists]);
       case MediaGrouping.series:
         return FolderArrangement.primaryNamesOf([for (final fact in facts) fact.series]);
       case MediaGrouping.story:

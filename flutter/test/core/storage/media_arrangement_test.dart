@@ -2,7 +2,6 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/booru/booru_models.dart';
-import 'package:tegnal/core/storage/folder_arrangement.dart';
 import 'package:tegnal/core/storage/media_arrangement.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/video/video_models.dart';
@@ -47,8 +46,8 @@ void main() {
     expect(BooruPostGridSliver.displayOrder(posts, 2).map((post) => post.postID), [1, 3, 5, 2, 4, 6]);
   });
 
-  // testImagesGroupByArtistAndSeriesWithUnknownArtistsTogether.
-  test('images group by artist and series, with unknown artists together', () {
+  // testImagesGroupByArtistAndSeriesLeavingUnknownArtistsLoose.
+  test('images group by artist and series, leaving unknown artists loose', () {
     final posts = [
       post(5, artists: ['some_artist'], score: 1),
       post(4, artists: [], copyright: ['show'], score: 9),
@@ -63,12 +62,12 @@ void main() {
       ],
       [
         [5, 3],
-        [4, 2],
-        [1],
+        [4, 2, 1],
       ],
     );
     expect(byArtist.lines[0].group?.title, 'some artist');
-    expect(byArtist.lines[1].group?.key, FolderArrangement.unknownArtistKey);
+    // Images by nobody named stay loose, in the order saved, among the others.
+    expect(byArtist.lines[1].group, isNull);
     expect([for (final post in byArtist.items) post.postID], [5, 3, 4, 2, 1]);
 
     final bySeries = arrangePosts(const MediaArrangement(grouping: MediaGrouping.series), posts);
@@ -108,8 +107,8 @@ void main() {
       ],
       [
         ['e', 'c'],
-        ['d', 'a'],
-        ['b'],
+        // Videos without an uploader stay loose, where they are.
+        ['d', 'b', 'a'],
       ],
     );
 
