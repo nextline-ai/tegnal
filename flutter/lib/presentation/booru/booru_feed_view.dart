@@ -187,8 +187,8 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     _applyHandoff();
   }
 
-  /// A character's task: search the tags she chose and open the first picture found. A search that finds nothing tries one
-  /// tag fewer from the end, as the chat's own references do (§4).
+  /// A character's task: search the tags she chose and open the first picture found. A search that finds nothing, or fails,
+  /// tries one tag fewer from the end, as the chat's own references do (§4).
   void _applyHandoff() {
     final chat = _chat, handoff = _chat?.handoff;
     if (chat == null || handoff == null || handoff.token == _appliedHandoff || chat.run?.resident != true || !mounted) return;
@@ -226,11 +226,8 @@ class _BooruFeedViewState extends State<BooruFeedView> {
         _open(first);
       });
     } else if (!_loader.loading) {
-      if (_loader.errors.isEmpty) {
-        _searchHandoff(opening.rest);
-      } else {
-        _handoffOpening = null;
-      }
+      // An error is tried with one tag fewer too: Danbooru refuses more tags than the account allows (two for most).
+      _searchHandoff(opening.rest);
     }
   }
 

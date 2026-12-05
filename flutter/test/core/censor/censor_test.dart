@@ -59,24 +59,54 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('settings', () {
-    test('start off on the face window: the head stays, the eyes are mosaicked', () {
+    test('start off on the face window: the head stays in a circle, the eyes get the black band', () {
       final settings = CensorSettings.load(MemoryPreferences());
       expect(settings.enabled, isFalse);
       expect(settings.selection, CensorPreset.standardID);
       expect([for (final layer in settings.layers) layer.kind], ['eyes', 'keep']);
-      expect([for (final layer in settings.layers) layer.effect], [CensorEffect.mosaic, CensorEffect.mosaic]);
+      expect([for (final layer in settings.layers) layer.effect], [CensorEffect.band, CensorEffect.mosaic]);
       expect([for (final layer in settings.layers) layer.mode], [CensorMode.cover, CensorMode.keep]);
-      expect(settings.layers.first.shape, CensorShape.circle);
+      expect(settings.layers.last.shape, CensorShape.circle);
       expect(settings.custom, CensorPreset.standard, reason: 'Advanced starts as the window a new censor uses');
     });
 
     test('presets keep the ids and values iOS has', () {
-      expect([for (final preset in CensorPreset.all) preset.id], ['face', 'breasts', 'pussy', 'penis', 'ass', 'armpit', 'feet']);
+      expect([for (final preset in CensorPreset.all) preset.id], ['face', 'breasts', 'crotch', 'penis', 'ass', 'armpit', 'feet']);
       expect(CensorPreset.named('face')!.tags, ['ahegao', 'torogao']);
       expect(ChatTags.withPart(['ahegao', 'torogao'], ['sex', 'embarrassed']), ['ahegao', 'sex', 'embarrassed']);
       expect(ChatTags.withPart(['barefoot', 'pantyhose'], ['pantyhose', 'toes']), ['pantyhose', 'toes']);
-      expect(CensorPreset.named('armpit')!.recipe.layers.single.blocks, ['shoulder']);
-      expect(CensorPreset.named('armpit')!.recipe.layers.single.mode, CensorMode.keep);
+      List<List<String>> blocks(String id) => [for (final layer in CensorPreset.named(id)!.recipe.layers) layer.blocks];
+      expect(blocks('armpit'), [
+        ['eyes'],
+        ['nipples'],
+        ['shoulder'],
+      ]);
+      expect(blocks('breasts'), [
+        ['eyes'],
+        ['nipples'],
+        ['bareBreasts', 'bareSideBreast', 'nipples'],
+      ]);
+      expect(blocks('crotch'), [
+        ['eyes'],
+        ['vulva'],
+        ['bareCrotch', 'vulva'],
+      ]);
+      expect(blocks('ass'), [
+        ['eyes'],
+        ['vulva', 'penis'],
+        ['bareButtocks'],
+      ]);
+      expect(CensorPreset.named('crotch')!.tags.take(3), ['pussy', 'cum_in_pussy', 'cumdrip']);
+      expect(CensorPreset.named('face')!.recipe.layers.first.effect, CensorEffect.band, reason: "the face's eyes get the black band");
+      // Round windows: every kept part and every cover on top is a circle; the band draws its own bars.
+      for (final preset in CensorPreset.all) {
+        for (final layer in preset.recipe.layers) {
+          if (layer.effect != CensorEffect.band) expect(layer.shape, CensorShape.circle, reason: layer.id);
+        }
+        expect(preset.recipe.layers.last.mode, CensorMode.keep, reason: preset.id);
+        expect(preset.recipe.layers.first.effect, CensorEffect.band, reason: 'every window bands the eyes on top: ${preset.id}');
+        expect(preset.recipe.layers.last.strength, CensorEffect.mosaic.defaultStrength, reason: preset.id);
+      }
       expect(CensorPreset.named('feet')!.tags.first, 'barefoot');
       final body = CensorPreset.cover.layers[1];
       expect(body.blocks.first, 'bareBreasts', reason: "The body model's blocks in catalog order");
@@ -91,7 +121,8 @@ void main() {
       final settings = CensorSettings(enabled: true, selection: CensorPreset.customID, custom: CensorRecipe([layer]));
       settings.save(defaults);
       final stored = jsonDecode(defaults.string(CensorSettings.recipesKey)!) as Map;
-      expect(stored.keys, unorderedEquals(['selection', 'edits', 'custom']));
+      expect(stored.keys, unorderedEquals(['selection', 'edits', 'custom', 'version']));
+      expect(stored['version'], CensorSettings.presetsVersion);
       expect((stored['custom'] as Map)['layers'], [
         {
           'id': 'a', 'title': 'Mine', 'blocks': ['chest', 'catHead'], 'enabled': true, 'mode': 'cover', 'effect': 'blur', 'shape': 'box', //
@@ -133,14 +164,55 @@ void main() {
     test('a preset changed on its page keeps the change apart and goes back when put back', () {
       final start = CensorSettings();
       final armpit = CensorPreset.named('armpit')!.recipe;
-      final changed = start.withRecipe(CensorRecipe([armpit.layers.single.copyWith(effect: CensorEffect.black)]), 'armpit');
+      final changed = start.withRecipe(CensorRecipe([...armpit.layers.take(2), armpit.layers.last.copyWith(effect: CensorEffect.black)]), 'armpit');
       expect(changed.isEdited('armpit'), isTrue);
-      expect(changed.recipeFor('armpit').layers.single.effect, CensorEffect.black);
+      expect(changed.recipeFor('armpit').layers.last.effect, CensorEffect.black);
       expect(changed.recipe, start.recipe, reason: 'The face window is still the one in use');
       expect(changed.withRecipe(armpit, 'armpit').isEdited('armpit'), isFalse);
-      final layers = changed.copyWith(selection: 'armpit').withLayers([armpit.layers.single.copyWith(margin: 0.1)]);
+      final layers = changed.copyWith(selection: 'armpit').withLayers([armpit.layers.last.copyWith(margin: 0.1)]);
       expect(layers.recipeFor('armpit').layers.single.margin, 0.1, reason: 'The layers in use belong to the chosen preset');
       expect(CensorSettings.fromJson(layers.toJson()), layers);
+    });
+
+    test('renamed windows and changes to old windows are read into the new ones', () {
+      final defaults = MemoryPreferences();
+      // A build before round windows saved the pussy window with a change to the face; no version.
+      final face = {
+        'layers': [
+          {
+            'id': 'face.eyes',
+            'blocks': ['eyes'],
+            'effect': 'mosaic',
+            'shape': 'circle',
+          },
+          {
+            'id': 'face.keep',
+            'blocks': ['head'],
+            'mode': 'keep',
+          },
+        ],
+      };
+      defaults.set(
+        CensorSettings.recipesKey,
+        jsonEncode({
+          'selection': 'pussy',
+          'edits': {'face': face},
+          'custom': face,
+        }),
+      );
+      final read = CensorSettings.load(defaults);
+      expect(read.selection, 'crotch');
+      expect(read.edits, isEmpty, reason: 'the old face change would hide the new eye band');
+      expect(read.recipeFor('face'), CensorPreset.named('face')!.recipe);
+      // What this build saves keeps its changes.
+      final changed = read.copyWith(selection: 'feet');
+      final edited = changed.withLayers([changed.layers.first.copyWith(margin: 0.2), ...changed.layers.skip(1)]);
+      edited.save(defaults);
+      expect(CensorSettings.load(defaults), edited);
+      expect(
+        ChatCensorPreset.parse({'preset': 'pussy', 'effect': 'same', 'strength': 'same', 'margin': 'same', 'words': 'same'})!.applied(read, canEnable: true).selection,
+        'crotch',
+      );
     });
 
     group('old per-model layers', () {
@@ -417,13 +489,13 @@ void main() {
     });
 
     test('a layer the preset lacks comes from the standard one, in its place', () {
-      final armpit = CensorSettings(selection: 'armpit');
-      final made = ChatCensor.parse(censorInput({'layer': 'eyes', 'effect': 'black'}))!.applied(armpit, canEnable: true);
-      expect([for (final layer in made.layers) layer.kind], ['eyes', 'keep']);
-      expect(made.layers.first.effect, CensorEffect.black);
-      final reset = ChatCensor.parse(censorInput({'layer': 'eyes', 'reset': true}))!.applied(made, canEnable: true);
-      expect(reset.layers.first.effect, CensorEffect.band);
-      expect(reset.layers.last, CensorPreset.named('armpit')!.recipe.layers.single);
+      final penis = CensorSettings(selection: 'penis');
+      final made = ChatCensor.parse(censorInput({'layer': 'exposed', 'effect': 'black'}))!.applied(penis, canEnable: true);
+      expect([for (final layer in made.layers) layer.kind], ['eyes', 'exposed', 'keep']);
+      expect(made.layers[1].effect, CensorEffect.black);
+      final reset = ChatCensor.parse(censorInput({'layer': 'exposed', 'reset': true}))!.applied(made, canEnable: true);
+      expect(reset.layers[1].effect, CensorPreset.cover.layers[2].effect);
+      expect(reset.layers.last, CensorPreset.named('penis')!.recipe.layers.last);
       expect(ChatCensor.layerName(const CensorLayer(id: 'x', blocks: ['catHead', 'foxHead', 'wings'])), 'animal_heads+wings');
     });
 
@@ -434,9 +506,9 @@ void main() {
       final start = CensorSettings();
       final feet = ChatCensorPreset.parse({'preset': 'feet', 'effect': 'blur', 'strength': 'lower', 'margin': 'same', 'words': 'NO'})!.applied(start, canEnable: true);
       expect((feet.enabled, feet.selection), (true, 'feet'));
-      expect(feet.layers.single.effect, CensorEffect.blur);
-      expect(feet.layers.single.strength, closeTo(0.06 / 1.5, 1e-9));
-      expect(feet.layers.every((layer) => layer.text == 'NO'), isTrue);
+      expect([for (final layer in feet.layers) layer.effect], [CensorEffect.band, CensorEffect.blur]);
+      expect(feet.layers.last.strength, closeTo(CensorEffect.blur.defaultStrength / 1.5, 1e-9), reason: 'a switch to blur starts at 2%');
+      expect([for (final layer in feet.layers) layer.text], ['NO', ''], reason: 'words go on the eye band');
       expect(start.isEdited('feet'), isFalse);
       final cover = CensorSettings(selection: CensorPreset.customID, custom: CensorPreset.cover);
       final broad = ChatCensorPreset.parse({'preset': 'custom', 'effect': 'mosaic', 'strength': 'same', 'margin': 'same', 'words': 'NO'})!.applied(cover, canEnable: true);
@@ -453,23 +525,47 @@ void main() {
       expect((off.enabled, off.selection), (false, 'feet'));
       expect(
         ChatCensorPreset.state(feet, missingModels: false),
-        'Image censor on, preset feet (changed), part tags barefoot, pantyhose, soles, toes, footjob, effects blur, strength 4%, margin 5%, words "NO".',
+        'Image censor on, preset feet (changed), part tags barefoot, pantyhose, soles, toes, footjob, effects band/blur, strength 1%, margin 5%, words "NO".',
       );
       expect(
         ChatCensorPreset.state(start, missingModels: true),
-        'Image censor off, preset face, part tags ahegao, torogao, effects mosaic, strength 6%, margin 4%. Models not downloaded, so it cannot be on yet; the card offers the download.',
+        'Image censor off, preset face, part tags ahegao, torogao, effects band/mosaic, strength 3%, margin 4%. Models not downloaded, so it cannot be on yet; the card offers the download.',
       );
+    });
+
+    test('the preset tool writes on the band and widens only the kept part', () {
+      Map<String, Object?> input(String preset, {String margin = 'same', String words = 'same'}) => {
+        'preset': preset,
+        'effect': 'mosaic',
+        'strength': 'same',
+        'margin': margin,
+        'words': words,
+      };
+      final face = ChatCensorPreset.parse(input('face', words: '허접'))!.applied(CensorSettings(), canEnable: true);
+      expect([for (final layer in face.layers) layer.effect], [CensorEffect.band, CensorEffect.mosaic]);
+      expect([for (final layer in face.layers) layer.text], ['허접', ''], reason: 'words go on the eye band');
+      final breasts = ChatCensorPreset.parse(input('breasts', margin: 'smaller', words: 'NO'))!.applied(CensorSettings(), canEnable: true);
+      final original = CensorPreset.named('breasts')!.recipe.layers;
+      expect(breasts.layers[1].margin, original[1].margin, reason: 'the nipple cover keeps its size');
+      expect(breasts.layers[2].margin, closeTo(original[2].margin - 0.02, 0.0001));
+      expect([for (final layer in breasts.layers) layer.text], ['NO', '', ''], reason: 'words go on the eye band');
+      final custom = CensorSettings(
+        selection: CensorPreset.customID,
+        custom: CensorRecipe([CensorLayer.make(blocks: const ['feet'])]),
+      );
+      final plain = ChatCensorPreset.parse(input('custom', words: 'NO'))!.applied(custom, canEnable: true);
+      expect([for (final layer in plain.layers) layer.text], ['NO'], reason: 'without a band, words go over what is covered');
     });
 
     test('the shared state changes and Undo puts it back', () {
       final state = CensorState(MemoryPreferences());
       final made = ChatCensorTool.apply('censor', censorInput({'layer': 'eyes', 'effect': 'blur'}), state: state)!;
       expect(kind(state.settings, 'eyes').effect, CensorEffect.blur);
-      expect(made.result, contains('eyes on, cover, blur, circle'));
+      expect(made.result, contains('eyes on, cover, blur, box'));
       final record = ChatCensorRecord.parse(jsonDecode(jsonEncode(made.record.toJson())))!;
       expect(record.before, made.record.before);
       final undone = ChatCensorTool.undo(record, state: state);
-      expect(kind(state.settings, 'eyes').effect, CensorEffect.mosaic);
+      expect(kind(state.settings, 'eyes').effect, CensorEffect.band);
       expect(undone, startsWith('The person undid this change. Image censor off, preset face'));
       final preset = ChatCensorTool.apply('censor_preset', {'preset': 'feet', 'effect': 'same', 'strength': 'same', 'margin': 'same', 'words': 'same'}, state: state)!;
       expect(state.settings.selection, 'feet');

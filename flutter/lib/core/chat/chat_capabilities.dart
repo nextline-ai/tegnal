@@ -512,7 +512,7 @@ class ChatCensorPreset {
   const ChatCensorPreset({required this.preset, required this.effect, required this.strength, required this.margin, required this.words});
   final String preset, effect, strength, margin, words;
 
-  static final presets = [for (final preset in CensorPreset.all) preset.id, CensorPreset.customID, 'off', 'same'];
+  static final presets = [for (final preset in CensorPreset.all) preset.id, ...CensorPreset.renamed.keys, CensorPreset.customID, 'off', 'same'];
   static const effects = ['mosaic', 'blur', 'black', 'same'];
   static const strengths = ['lower', 'higher', 'same'];
   static const margins = ['smaller', 'larger', 'same'];
@@ -536,20 +536,29 @@ class ChatCensorPreset {
       case 'same':
         break;
       default:
-        settings = settings.copyWith(selection: preset, enabled: canEnable);
+        settings = settings.copyWith(selection: CensorPreset.renamed[preset] ?? preset, enabled: canEnable);
     }
     final range = CensorSettings.strengthRange;
     final margins = CensorSettings.marginRange;
+    // Words go on the eye band when the window has one, else over everything it covers.
+    final banded = settings.layers.any((layer) => layer.effect == CensorEffect.band);
+    final switched = CensorEffect.named(effect);
     final layers = [
       for (final start in settings.layers)
         () {
           var one = start;
-          if (effect != 'same' && one.effect != CensorEffect.band) one = one.copyWith(effect: CensorEffect.named(effect));
+          // A switch of effect starts that effect at its own strength; higher or lower then moves from there.
+          if (effect != 'same' && one.effect != CensorEffect.band && switched != null && switched != one.effect) {
+            one = one.copyWith(effect: switched, strength: switched.defaultStrength);
+          }
           if (strength == 'higher') one = one.copyWith(strength: math.min(range.max, one.strength * 1.5));
           if (strength == 'lower') one = one.copyWith(strength: math.max(range.min, one.strength / 1.5));
-          if (margin == 'larger') one = one.copyWith(margin: math.min(margins.max, one.margin + 0.02));
-          if (margin == 'smaller') one = one.copyWith(margin: math.max(margins.min, one.margin - 0.02));
-          if (words != 'same') one = one.copyWith(text: words.split(RegExp(r'[\r\n]+')).join(' ').characters.take(CensorSettings.maximumText).toString());
+          // The margin is the room around the kept part; what a window covers on top keeps its own.
+          if (margin == 'larger' && one.mode == CensorMode.keep) one = one.copyWith(margin: math.min(margins.max, one.margin + 0.02));
+          if (margin == 'smaller' && one.mode == CensorMode.keep) one = one.copyWith(margin: math.max(margins.min, one.margin - 0.02));
+          if (words != 'same' && (!banded || one.effect == CensorEffect.band)) {
+            one = one.copyWith(text: words.split(RegExp(r'[\r\n]+')).join(' ').characters.take(CensorSettings.maximumText).toString());
+          }
           return one;
         }(),
     ];

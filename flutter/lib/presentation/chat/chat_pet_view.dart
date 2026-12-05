@@ -69,7 +69,62 @@ class ChatPetSession extends ChangeNotifier {
   set open(bool value) {
     if (value == _open) return;
     _open = value;
+    if (!value) {
+      _composing = false;
+    } else {
+      _cancelPeek();
+    }
     notifyListeners();
+  }
+
+  /// The field is up over the keyboard, apart from her panel, which stays where it is.
+  bool _composing = false;
+  bool get composing => _composing;
+  set composing(bool value) {
+    if (value == _composing) return;
+    _composing = value;
+    notifyListeners();
+  }
+
+  /// What the person is writing to her; kept while the field is down.
+  String _draft = '';
+  String get draft => _draft;
+  set draft(String value) {
+    if (value == _draft) return;
+    _draft = value;
+    notifyListeners();
+  }
+
+  /// Her newest line beside the portrait, on whichever surface she sits: it follows her from the chat into the viewer.
+  String? _peek;
+  String? get peek => _peek;
+
+  /// The answer whose line has peeked out, so another surface does not show it again.
+  String? _peeked;
+  Timer? _peekTimer;
+
+  /// Shows an answer's line once, for long enough to read it: about 4 s plus a little per character, 5 to 16 s.
+  void showPeek(String text, {required String answer}) {
+    if (answer == _peeked) return;
+    _peeked = answer;
+    if (_open || text.isEmpty) return;
+    final seconds = (4 + text.characters.length * 0.09).clamp(5.0, 16.0);
+    _peekTimer?.cancel();
+    _peekTimer = Timer(Duration(milliseconds: (seconds * 1000).round()), hidePeek);
+    _peek = text;
+    notifyListeners();
+  }
+
+  void hidePeek() {
+    if (_peek == null && _peekTimer == null) return;
+    _cancelPeek();
+    notifyListeners();
+  }
+
+  void _cancelPeek() {
+    _peekTimer?.cancel();
+    _peekTimer = null;
+    _peek = null;
   }
 }
 
@@ -87,12 +142,28 @@ class ChatPet extends StatefulWidget {
   State<ChatPet> createState() => _ChatPetState();
 }
 
-class _ChatPetState extends State<ChatPet> {
+class _ChatPetState extends State<ChatPet> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// The keyboard moved. A surface that does not resize for it (the viewer) would not rebuild her, and the field over the
+  /// keyboard reads the keyboard's height from the window, so it is drawn again here.
+  @override
+  void didChangeMetrics() {
+    if (mounted && _session.composing) setState(() {});
+  }
+
   /// The finger's travel while she is dragged.
   Offset? _drag;
-  String? _peek;
-  int _peekToken = 0;
-  String? _latestSeen;
   String? _finishingSeen;
   bool _goalSeen = false;
 
@@ -139,31 +210,48 @@ class _ChatPetState extends State<ChatPet> {
       builder: (context, constraints) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _measureTop());
         final media = MediaQuery.of(context);
-        final size = Size(constraints.maxWidth, constraints.maxHeight - media.viewInsets.bottom);
+        // The keyboard does not push her or her panel; only the field rides on it. A surface that a scaffold shrank for the
+        // keyboard is measured as it was, and she is laid out over its old height.
+        final window = MediaQueryData.fromView(View.of(context));
+        final keyboard = window.viewInsets.bottom;
+        final shrunk = keyboard > 0 && media.viewInsets.bottom == 0 && (_top + constraints.maxHeight - (window.size.height - keyboard)).abs() < 1;
+        final size = Size(constraints.maxWidth, constraints.maxHeight + (shrunk ? keyboard : 0));
         final center = _center(size, media.padding);
         final open = _session.open;
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            if (open)
-              // A tap outside folds her panel, as a popover does.
-              Positioned.fill(
-                child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _setOpen(false), child: const SizedBox.expand()),
-              ),
-            if (open) _panel(chat, thread, bot, run, tint, face, center, size, media.padding, constraints.maxHeight),
-            if (!open && _peek != null) _peekBubble(_peek!, tint, center, size),
-            AnimatedPositioned(
-              duration: _drag != null || _reduceMotion ? Duration.zero : const Duration(milliseconds: 420),
-              curve: Curves.easeOutBack,
-              left: center.dx - ChatPet.head / 2,
-              top: center.dy - ChatPet.head / 2,
-              width: ChatPet.head,
-              height: ChatPet.head,
-              child: _portrait(chat, thread, bot, run, tint, face, size, media.padding),
-            ),
-          ],
+        final peek = _session.peek;
+        return OverflowBox(
+          alignment: Alignment.topCenter,
+          minHeight: size.height,
+          maxHeight: size.height,
+          child: _layers(chat, thread, bot, run, tint, face, center, size, media.padding, open, peek),
         );
       },
+    );
+  }
+
+  Widget _layers(ChatStore chat, String thread, ChatBot bot, ChatExerciseRun? run, Color tint, ({Uri url, bool closeUp})? face,
+      Offset center, Size size, EdgeInsets padding, bool open, String? peek) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        if (open)
+          // A tap outside folds her panel, as a popover does.
+          Positioned.fill(
+            child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _setOpen(false), child: const SizedBox.expand()),
+          ),
+        if (open) _panel(chat, thread, bot, run, tint, face, center, size, padding, size.height),
+        if (!open && peek != null) _peekBubble(peek, tint, center, size),
+        AnimatedPositioned(
+          duration: _drag != null || _reduceMotion ? Duration.zero : const Duration(milliseconds: 420),
+          curve: Curves.easeOutBack,
+          left: center.dx - ChatPet.head / 2,
+          top: center.dy - ChatPet.head / 2,
+          width: ChatPet.head,
+          height: ChatPet.head,
+          child: _portrait(chat, thread, bot, run, tint, face, size, padding),
+        ),
+        if (open && _session.composing) _composer(chat, thread, tint, size),
+      ],
     );
   }
 
@@ -192,39 +280,57 @@ class _ChatPetState extends State<ChatPet> {
 
   /// A new answer peeks out while the panel is folded; the answers after Done or Skip open it; reaching the goal buzzes.
   void _notice(ChatStore chat, String thread, ChatBot bot, ChatExerciseRun? run) {
-    final latest = chat.messages(thread).where((message) => message.role == ChatRole.assistant).lastOrNull;
     final finishing = chat.finishReplies(thread)?.tool;
     final goal = run?.goalReached == true;
-    final newLine = _latestSeen != null && latest != null && latest.id != _latestSeen;
     final newFinish = finishing != null && finishing != _finishingSeen;
     final newGoal = goal && !_goalSeen;
-    _latestSeen = latest?.id ?? _latestSeen;
     _finishingSeen = finishing;
     _goalSeen = goal;
-    if (!newLine && !newFinish && !newGoal) return;
+    final answer = _recentAnswer(chat, thread);
+    if (!newFinish && !newGoal && answer == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (newGoal) HapticFeedback.mediumImpact();
       if (newFinish) _setOpen(true);
-      if (newLine && !_session.open) _showPeek(chat.display(latest.text, bot));
+      if (answer != null) {
+        _session.showPeek(ChatPetText.plain(ChatPetText.spoken(answer, (text) => chat.display(text, bot))), answer: answer.id);
+      }
     });
+  }
+
+  /// A finished answer that arrived in the last minute peeks out once, here or on the surface she moves to next.
+  ChatMessage? _recentAnswer(ChatStore chat, String thread) {
+    if (chat.isSending(thread)) return null;
+    final answer = chat.messages(thread).where((message) => message.role == ChatRole.assistant).lastOrNull;
+    if (answer == null || DateTime.now().difference(answer.date) > const Duration(seconds: 60)) return null;
+    return answer;
   }
 
   void _setOpen(bool open) {
     if (open == _session.open) return;
     HapticFeedback.lightImpact();
-    if (open) _peek = null;
     _session.open = open;
   }
 
-  void _showPeek(String text) {
-    final plain = ChatPetText.plain(text);
-    if (plain.isEmpty) return;
-    final token = ++_peekToken;
-    setState(() => _peek = plain);
-    Future<void>.delayed(const Duration(seconds: 7), () {
-      if (mounted && token == _peekToken) setState(() => _peek = null);
-    });
+  /// The field over the keyboard, on the keyboard's top wherever this surface is on the screen.
+  Widget _composer(ChatStore chat, String thread, Color tint, Size size) {
+    final window = MediaQueryData.fromView(View.of(context));
+    final keyboard = window.viewInsets.bottom;
+    final above = keyboard > 0 ? math.max(0.0, size.height - (window.size.height - keyboard - _top)) : 0.0;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: above + 8,
+      child: Center(
+        child: SizedBox(
+          width: math.min(size.width - 16, 500),
+          child: Opacity(
+            opacity: keyboard > 0 ? 1 : 0,
+            child: _ChatPetComposer(session: _session, chat: chat, thread: thread, tint: tint),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _portrait(ChatStore chat, String thread, ChatBot bot, ChatExerciseRun? run, Color tint, ({Uri url, bool closeUp})? face,
@@ -243,10 +349,10 @@ class _ChatPetState extends State<ChatPet> {
         onTap: () => _setOpen(!_session.open),
         // Counted from where the finger came down, so she stays under it.
         dragStartBehavior: DragStartBehavior.down,
-        onPanStart: (_) => setState(() {
-          _drag = Offset.zero;
-          _peek = null;
-        }),
+        onPanStart: (_) {
+          setState(() => _drag = Offset.zero);
+          _session.hidePeek();
+        },
         onPanUpdate: (details) => setState(() => _drag = (_drag ?? Offset.zero) + details.delta),
         onPanEnd: (details) {
           final end = _center(size, padding);
@@ -299,7 +405,7 @@ class _ChatPetState extends State<ChatPet> {
 
   /// Her new line, beside the portrait towards the middle of the screen. A tap opens the panel.
   Widget _peekBubble(String text, Color tint, Offset center, Size size) {
-    final width = (size.width - ChatPet.head - ChatPet.margin * 4).clamp(120.0, 250.0);
+    final width = (size.width - ChatPet.head - ChatPet.margin * 4).clamp(120.0, 270.0);
     final label = TegnalColors.label.resolveFrom(context);
     final bubble = GestureDetector(
       key: const Key('chat.pet.peek'),
@@ -315,13 +421,20 @@ class _ChatPetState extends State<ChatPet> {
           ),
           shadows: [BoxShadow(color: const Color(0xFF000000).withValues(alpha: 0.18), blurRadius: 8, offset: const Offset(0, 3))],
         ),
-        child: Text(text, maxLines: 3, overflow: TextOverflow.ellipsis, style: TegnalType.style(15, color: label)),
+        child: Text(
+          ChatPetText.tail(text),
+          maxLines: 5,
+          overflow: TextOverflow.ellipsis,
+          style: TegnalType.style(15, color: label),
+        ),
       ),
     );
     const gap = ChatPet.head / 2 + 8;
+    // Kept on the screen when she sits near the top or the bottom.
+    final y = math.min(math.max(center.dy, 70.0), size.height - 70);
     return Positioned(
-      top: center.dy - 40,
-      height: 80,
+      top: y - 70,
+      height: 140,
       left: _trailing ? null : center.dx + gap,
       right: _trailing ? size.width - center.dx + gap : null,
       child: Semantics(
@@ -388,6 +501,25 @@ abstract final class ChatPetText {
     return L10n.text('chat.pet.status.count', ['${run.count}', '${run.exercise.goalValue}']);
   }
 
+  /// What she says in an answer. An answer of tools alone says its task's command, so her line is never blank.
+  static String spoken(ChatMessage answer, String Function(String) display) {
+    final text = display(answer.text);
+    if (text.trim().isNotEmpty) return text;
+    final tool = answer.tools.where((tool) => tool.name == ChatCapability.exercise.name).lastOrNull;
+    final task = tool == null ? null : ChatExercise.parse(tool.input);
+    if (task == null) return '';
+    return [task.title, task.instruction].where((part) => part.isNotEmpty).join(' ');
+  }
+
+  /// The end of a long line: the bubble shows what she said last, with the start cut.
+  static String tail(String text, {int limit = 110}) {
+    final characters = text.characters;
+    if (characters.length <= limit) return text;
+    final cut = characters.skip(characters.length - limit).toList();
+    final space = cut.indexWhere((character) => character.trim().isEmpty);
+    return '…${cut.skip(space < 0 ? 0 : space + 1).join()}';
+  }
+
   /// One plain line: pictures and Markdown marks dropped.
   static String plain(String text) {
     var out = text.replaceAll(RegExp(r'<img[^>]*>'), '').replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), '');
@@ -433,26 +565,11 @@ class _ChatPetPanel extends StatefulWidget {
 }
 
 class _ChatPetPanelState extends State<_ChatPetPanel> {
-  final _draft = TextEditingController();
-  final _focus = FocusNode();
-
   ChatStore get _chat => widget.chat;
   String get _thread => widget.thread;
   Color get _tint => widget.tint;
   bool get _sending => _chat.isSending(_thread);
-
-  @override
-  void initState() {
-    super.initState();
-    _draft.addListener(() => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _draft.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
+  ChatPetSession get _session => ChatPetSession.shared;
 
   @override
   Widget build(BuildContext context) {
@@ -582,7 +699,7 @@ class _ChatPetPanelState extends State<_ChatPetPanel> {
   String _line() {
     if (_sending) return _chat.display(_chat.streaming?.text ?? '', widget.bot);
     final last = _chat.messages(_thread).where((message) => message.role == ChatRole.assistant).lastOrNull;
-    return last == null ? '' : _chat.display(last.text, widget.bot);
+    return last == null ? '' : ChatPetText.spoken(last, (text) => _chat.display(text, widget.bot));
   }
 
   Widget _failureRow(ChatError failure) {
@@ -710,25 +827,35 @@ class _ChatPetPanelState extends State<_ChatPetPanel> {
     );
   }
 
+  /// Looks like a field; a tap brings the real one up over the keyboard, so a tall panel never hides it.
   Widget _field() {
-    final label = TegnalColors.label.resolveFrom(context), secondary = TegnalColors.secondaryLabel.resolveFrom(context);
-    final canSend = !_chat.closed && !_sending && _draft.text.trim().isNotEmpty;
+    final label = TegnalColors.label.resolveFrom(context), tertiary = TegnalColors.tertiaryLabel.resolveFrom(context);
+    final draft = _session.draft;
+    final canSend = _ChatPetComposer.canSend(_session, _chat, _thread);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Expanded(
-          child: CupertinoTextField(
-            key: const Key('chat.pet.field'),
-            controller: _draft,
-            focusNode: _focus,
-            placeholder: L10n.text('chat.pet.say'),
-            minLines: 1,
-            maxLines: 4,
-            textInputAction: TextInputAction.send,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            style: TegnalType.style(16, color: label),
-            decoration: BoxDecoration(color: label.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(19)),
-            onSubmitted: (_) => _send(),
+          child: Semantics(
+            button: true,
+            enabled: !_chat.closed,
+            label: L10n.text('chat.pet.say'),
+            value: draft,
+            child: GestureDetector(
+              key: const Key('chat.pet.field'),
+              behavior: HitTestBehavior.opaque,
+              onTap: _chat.closed ? null : () => _session.composing = true,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(color: label.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(19)),
+                child: Text(
+                  draft.isEmpty ? L10n.text('chat.pet.say') : draft,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TegnalType.style(16, color: draft.isEmpty ? tertiary : label),
+                ),
+              ),
+            ),
           ),
         ),
         const SizedBox(width: 8),
@@ -738,13 +865,8 @@ class _ChatPetPanelState extends State<_ChatPetPanel> {
           label: L10n.text('chat.pet.send'),
           child: _Pressable(
             key: const Key('chat.pet.send'),
-            onTap: canSend ? _send : null,
-            child: Container(
-              width: 37,
-              height: 37,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: canSend ? _tint : secondary.withValues(alpha: 0.35)),
-              child: const Icon(CupertinoIcons.arrow_up, size: 17, color: Color(0xFFFFFFFF)),
-            ),
+            onTap: canSend ? () => _ChatPetComposer.send(_session, _chat, _thread) : null,
+            child: _ChatPetSendLabel(enabled: canSend, tint: _tint),
           ),
         ),
       ],
@@ -774,17 +896,157 @@ class _ChatPetPanelState extends State<_ChatPetPanel> {
     );
   }
 
-  void _send() {
-    final text = _draft.text;
-    if (_chat.closed || _sending || text.trim().isEmpty) return;
-    _draft.clear();
-    _chat.send(text, thread: _thread);
-  }
-
   /// Done or Skip stays here: the panel offers the answers, the one picked goes with the result, and her answer arrives here.
   void _finish(bool completed) {
-    _focus.unfocus();
+    _session.composing = false;
     _chat.finishRun(completed: completed);
+  }
+}
+
+/// The field over the keyboard: what she is told goes from here, and the keyboard folds once it is sent. It folds with the
+/// keyboard too, and the draft stays in the session for the panel's field.
+class _ChatPetComposer extends StatefulWidget {
+  const _ChatPetComposer({required this.session, required this.chat, required this.thread, required this.tint});
+  final ChatPetSession session;
+  final ChatStore chat;
+  final String thread;
+  final Color tint;
+
+  /// One line is as tall as the send button beside it.
+  static const height = 40.0;
+
+  static bool canSend(ChatPetSession session, ChatStore chat, String thread) => !chat.closed && !chat.isSending(thread) && session.draft.trim().isNotEmpty;
+
+  static void send(ChatPetSession session, ChatStore chat, String thread) {
+    if (!canSend(session, chat, thread)) return;
+    final text = session.draft;
+    session.draft = '';
+    session.composing = false;
+    chat.send(text, thread: thread);
+  }
+
+  @override
+  State<_ChatPetComposer> createState() => _ChatPetComposerState();
+}
+
+class _ChatPetComposerState extends State<_ChatPetComposer> with WidgetsBindingObserver {
+  late final _text = TextEditingController(text: widget.session.draft);
+  final _focus = FocusNode();
+
+  /// The keyboard came up for this field, so its going down folds the field.
+  bool _keyboardSeen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _text.addListener(() => widget.session.draft = _text.text);
+    // The keyboard went down (a tap elsewhere, or the system): the field goes with it.
+    _focus.addListener(() {
+      if (!_focus.hasFocus) widget.session.composing = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final keyboard = View.of(context).viewInsets.bottom;
+    if (keyboard > 0) {
+      _keyboardSeen = true;
+    } else if (_keyboardSeen) {
+      // Android's back closes the keyboard without taking the focus away.
+      widget.session.composing = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _send() => _ChatPetComposer.send(widget.session, widget.chat, widget.thread);
+
+  @override
+  Widget build(BuildContext context) {
+    final label = TegnalColors.label.resolveFrom(context);
+    // Sent from elsewhere (the panel's own button): the field shows what is left.
+    if (_text.text != widget.session.draft) _text.text = widget.session.draft;
+    final canSend = _ChatPetComposer.canSend(widget.session, widget.chat, widget.thread);
+    const height = _ChatPetComposer.height;
+    return Glass.surface(
+      cornerRadius: 26,
+      elevated: true,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: const BorderRadius.all(Radius.circular(26)),
+            side: BorderSide(color: const Color(0xFFFFFFFF).withValues(alpha: 0.16)),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: height),
+                  child: CupertinoTextField(
+                    key: const Key('chat.pet.composer'),
+                    controller: _text,
+                    focusNode: _focus,
+                    placeholder: L10n.text('chat.pet.say'),
+                    minLines: 1,
+                    maxLines: 5,
+                    textInputAction: TextInputAction.send,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    style: TegnalType.style(16, color: label),
+                    decoration: BoxDecoration(color: label.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(height / 2)),
+                    onSubmitted: (_) => _send(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Semantics(
+                button: true,
+                enabled: canSend,
+                label: L10n.text('chat.pet.send'),
+                child: _Pressable(
+                  key: const Key('chat.pet.composer.send'),
+                  onTap: canSend ? _send : null,
+                  child: _ChatPetSendLabel(enabled: canSend, tint: widget.tint, size: height),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatPetSendLabel extends StatelessWidget {
+  const _ChatPetSendLabel({required this.enabled, required this.tint, this.size = 37});
+  final bool enabled;
+  final Color tint;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: enabled ? tint : secondary.withValues(alpha: 0.35)),
+      child: const Icon(CupertinoIcons.arrow_up, size: 17, color: Color(0xFFFFFFFF)),
+    );
   }
 }
 

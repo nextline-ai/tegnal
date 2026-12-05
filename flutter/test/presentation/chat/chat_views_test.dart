@@ -539,6 +539,61 @@ void main() {
     run.dispose();
   });
 
+  testWidgets('her field comes up over the keyboard apart from her panel, folds with it, and keeps what was written', (tester) async {
+    final (chat, thread) = store(folder());
+    ChatStore.shared = chat;
+    chat.playThread = thread;
+    phone(tester);
+    final session = ChatPetSession.shared
+      ..open = false
+      ..draft = '';
+    addTearDown(() {
+      session.open = false;
+      session.draft = '';
+      session.hidePeek();
+      tester.view.resetViewInsets();
+    });
+    await tester.pumpWidget(
+      CupertinoApp(
+        theme: tegnalTheme(Brightness.dark),
+        home: const CupertinoPageScaffold(
+          child: Stack(children: [Positioned.fill(child: ChatPet(place: ChatPetPlace.library))]),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('chat.pet')));
+    await tester.pump();
+    final panel = tester.getRect(find.byKey(const Key('chat.pet.panel')));
+    expect(find.byKey(const Key('chat.pet.composer')), findsNothing, reason: 'The panel only shows a field');
+    await tester.tap(find.byKey(const Key('chat.pet.field')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('chat.pet.composer')), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    await tester.pump();
+    expect(tester.getRect(find.byKey(const Key('chat.pet.panel'))), panel, reason: 'The keyboard does not push her panel');
+    final keyboardTop = tester.view.physicalSize.height / tester.view.devicePixelRatio - 900 / tester.view.devicePixelRatio;
+    expect(tester.getBottomLeft(find.byKey(const Key('chat.pet.composer'))).dy, lessThanOrEqualTo(keyboardTop), reason: 'The field rides on the keyboard');
+    expect(tester.getSize(find.byKey(const Key('chat.pet.composer.send'))).height, 40);
+    await tester.enterText(find.byKey(const Key('chat.pet.composer')), '안녕');
+    await tester.pump();
+    expect(session.draft, '안녕');
+    // The keyboard goes down (Android's back): the field folds, what was written stays in the panel's field.
+    tester.view.resetViewInsets();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('chat.pet.composer')), findsNothing);
+    expect(find.descendant(of: find.byKey(const Key('chat.pet.field')), matching: find.text('안녕')), findsOneWidget);
+    expect(session.open, isTrue, reason: 'Her panel stays open');
+    final before = chat.messages(thread!).length;
+    await tester.tap(find.byKey(const Key('chat.pet.send')));
+    await tester.pump();
+    expect(chat.messages(thread)[before].text, '안녕');
+    expect(session.draft, isEmpty);
+    await tester.runAsync(() => chat.idle());
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('the character is dragged to the other side and stays at that height on every screen', (tester) async {
     final (chat, thread) = store(folder());
     ChatStore.shared = chat;
@@ -609,6 +664,7 @@ void main() {
     expect(switched, 1);
     chat.finishRun(completed: true);
     await tester.pumpWidget(const SizedBox());
+    ChatPetSession.shared.hidePeek();
     run.dispose();
   });
 

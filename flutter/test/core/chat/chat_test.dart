@@ -1944,6 +1944,27 @@ Tail''';
     ], reason: 'The coach\'s video cards and video exercise (§11.2)');
     expect(reopened.messages(reopened.recentThreads.first.id).last.cut, isTrue);
   });
+
+  test('her line is never blank and a long one keeps its end', () {
+    final exercise = ChatToolCall(
+      name: 'exercise',
+      input: {
+        'title': '계속 만져',
+        'instruction': '손 멈추지 마.',
+        'tags': ['ahegao'],
+        'goal': {'kind': 'time', 'value': 120},
+      },
+    );
+    final toolsOnly = ChatMessage(role: ChatRole.assistant, text: '  ', tools: [exercise]);
+    expect(ChatPetText.spoken(toolsOnly, (text) => text), '계속 만져 손 멈추지 마.', reason: 'an answer of tools alone says its task');
+    expect(ChatPetText.spoken(ChatMessage(role: ChatRole.assistant, text: '후후'), (text) => text), '후후');
+    final long = '${'가나다 ' * 60}끝까지 들어.';
+    final tail = ChatPetText.tail(long);
+    expect(tail.startsWith('…'), isTrue);
+    expect(tail.endsWith('끝까지 들어.'), isTrue, reason: 'the start is cut, the end stays');
+    expect(tail.characters.length, lessThanOrEqualTo(111));
+    expect(ChatPetText.tail('짧아'), '짧아');
+  });
 }
 
 /// One chat answer fed by hand, to stop it midway.
