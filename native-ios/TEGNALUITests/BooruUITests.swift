@@ -1181,6 +1181,39 @@ final class BooruUITests: XCTestCase {
         }
     }
 
+    func testLongImageScrollsBeforeTheNextOneAndClosesOnlyFromItsTop() {
+        let app = launch(extra: ["--booru-long-image-test"])
+        element(app, "booru.post.101").tap()
+        XCTAssertTrue(element(app, "booru.media").waitForExistence(timeout: 10))
+        func ready() {
+            expectation(for: NSPredicate(format: "label == 'ready'"), evaluatedWith: element(app, "booru.mediaStatus"))
+            waitForExpectations(timeout: 10)
+        }
+        ready()
+        let state = element(app, "booru.viewerState")
+        XCTAssertEqual(state.label, "101:fit")
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        right.tap()
+        sleep(1)
+        XCTAssertEqual(state.label, "101:fit", "A side tap scrolls down the long image first")
+        // Pulled down away from its top, the image scrolls back up instead of closing.
+        exitViewer(app)
+        sleep(1)
+        XCTAssertTrue(element(app, "booru.media").exists, "A pull down inside a long image scrolls it")
+        for _ in 0..<8 where state.label == "101:fit" { right.tap(); sleep(1) }
+        XCTAssertEqual(state.label, "102:fit", "At its end a side tap goes on to the next image")
+        ready()
+        capture(app, "Long image at its top")
+        // A sideways swipe across a tall image goes on at once.
+        app.swipeLeft()
+        expectation(for: NSPredicate(format: "label != '102:fit'"), evaluatedWith: state)
+        waitForExpectations(timeout: 5)
+        ready()
+        // At its top a pull down closes the viewer.
+        exitViewer(app)
+        XCTAssertTrue(element(app, "booru.media").waitForNonExistence(timeout: 5))
+    }
+
     func testBottomSwipeOpensImageDetails() {
         let app = launch()
         element(app, "booru.post.101").tap()
