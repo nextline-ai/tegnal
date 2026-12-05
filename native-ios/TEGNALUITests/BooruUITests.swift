@@ -2521,7 +2521,8 @@ final class BooruUITests: XCTestCase {
         app.buttons["한국어"].tap()
         XCTAssertTrue(app.tabBars.buttons["저장"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.tabBars.buttons.element(boundBy: 2).label, "태그")
-        app.tabBars.buttons["더보기"].tap()
+        // Image Mode's last tab is Settings (설정), not More, since 6d50549.
+        app.tabBars.buttons["설정"].tap()
         app.settingsRow("settings.translationLanguage").tap()
         XCTAssertTrue(reveal(app, "translation.language.en").isSelected)
         app.navigationBars.buttons.element(boundBy: 0).tap()
