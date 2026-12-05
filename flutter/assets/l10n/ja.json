@@ -3448,5 +3448,8 @@
  "Thanks. This week's AI translation pages are used up, so the page wasn't translated again.": "ありがとうございます。今週のAI翻訳のページを使い切ったため、翻訳し直せませんでした。",
  "The report couldn’t be sent. Try again later.": "報告を送れませんでした。あとでもう一度お試しください。",
  "This work isn’t sent to AI translation, so the standard translation is used.": "この作品はAI翻訳を使えないため、標準の翻訳で翻訳します。",
- "language.recommended": "おすすめ"
+ "language.recommended": "おすすめ",
+ "Skipping pictures the window hides": "窓に映らない画像をスキップ中",
+ "No picture ahead shows what the window keeps": "この先に窓に映る画像がありません",
+ "No picture before this shows what the window keeps": "この前に窓に映る画像がありません"
 }

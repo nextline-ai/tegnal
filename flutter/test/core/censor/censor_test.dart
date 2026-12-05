@@ -318,6 +318,19 @@ void main() {
     });
   });
 
+  group('window skip', () {
+    test('a window tells whether its kept part was found, and keepsParts names the settings that have one', () {
+      CensorDetection find(String name) => CensorDetection(className: name, score: 0.9, box: const Rect.fromLTWH(0, 0, 10, 10));
+      final cover = CensorLayer(id: 'band', blocks: ['eyes']);
+      final keep = CensorLayer(id: 'keep', blocks: ['penis'], mode: CensorMode.keep);
+      expect(CensorEngine.keptFound(CensorEngine.assign([find('eye')], [cover])), isNull, reason: 'No window, nothing to tell');
+      expect(CensorEngine.keptFound(CensorEngine.assign([find('eye')], [cover, keep])), isFalse, reason: 'Only the eyes: nothing shows');
+      expect(CensorEngine.keptFound(CensorEngine.assign([find(keep.classNames.first)], [cover, keep])), isTrue);
+      expect(CensorSettings(selection: 'feet').keepsParts, isFalse, reason: 'Off');
+      expect(CensorSettings(enabled: true, selection: 'feet').keepsParts, isTrue, reason: 'Every window keeps a part');
+    });
+  });
+
   group('decoder', () {
     test('a grid keeps the best allowed class per anchor and maps back through the letterbox', () {
       // Two anchors, two classes: anchor 0 is class 1 at 0.9, anchor 1 is below the threshold.

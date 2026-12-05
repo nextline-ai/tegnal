@@ -621,6 +621,9 @@ class CensorSettings {
 
   /// The layers in use, top first.
   List<CensorLayer> get layers => recipe.layers;
+
+  /// On, with a layer that keeps parts (a window): a picture where none of them is found shows nothing.
+  bool get keepsParts => enabled && layers.any((layer) => layer.enabled && layer.mode == CensorMode.keep && layer.blocks.isNotEmpty);
   CensorSettings withLayers(List<CensorLayer> layers) => withRecipe(CensorRecipe(layers), selection);
 
   /// Changes whenever the covered picture would change, so cached results are not reused across it.

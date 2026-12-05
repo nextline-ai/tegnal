@@ -18,12 +18,16 @@ class CensorEngine {
   static const workingLongSide = 2560;
 
   final _results = <String, Uint8List>{};
+
+  /// Whether a window showed something, kept far longer than the pictures: the viewer's skip asks it for every neighbour.
+  final _kept = <String, bool>{};
   final _flights = <String, Future<Uint8List>>{};
   Future<void> _queue = Future.value();
 
   /// Models were replaced or removed: their sessions and every result made with them go.
   static Future<void> forgetSessions() async {
     shared._results.clear();
+    shared._kept.clear();
     await CensorDetector.forget();
   }
 
@@ -43,16 +47,40 @@ class CensorEngine {
     if (done != null) return Future.value(done);
     final flight = _flights[cacheKey];
     if (flight != null) return flight;
-    final made = _serial(() => _check(original, settings, store, installed)).then((bytes) {
+    final made = _serial(() => _check(original, settings, store, installed)).then((checked) {
+      final (bytes, kept) = checked;
       _results[cacheKey] = bytes;
       while (_results.length > 8) {
         _results.remove(_results.keys.first);
+      }
+      if (kept != null) {
+        _kept[cacheKey] = kept;
+        while (_kept.length > 2000) {
+          _kept.remove(_kept.keys.first);
+        }
       }
       return bytes;
     });
     _flights[cacheKey] = made;
     made.whenComplete(() => _flights.remove(cacheKey)).ignore();
     return made;
+  }
+
+  /// Whether the window showed something of an image already checked with these settings; null when not checked yet or
+  /// when no layer keeps parts.
+  bool? kept({required String imageKey, required CensorSettings settings}) {
+    final installed = CensorModelStore.shared?.installed ?? const <CensorModelListing>[];
+    return _kept[key(imageKey, settings, installed)];
+  }
+
+  /// With layers that keep parts (a window): whether any of them found its part, else the whole picture is covered; null
+  /// without one.
+  static bool? keptFound(List<(CensorLayer, List<CensorDetection>)> layers) {
+    final keeping = [
+      for (final entry in layers)
+        if (entry.$1.mode == CensorMode.keep) entry,
+    ];
+    return keeping.isEmpty ? null : keeping.any((entry) => entry.$2.isNotEmpty);
   }
 
   /// Everything every installed model finds, nothing left out: for the Settings preview, which applies each layer's blocks
@@ -82,7 +110,7 @@ class CensorEngine {
     return next;
   }
 
-  Future<Uint8List> _check(Uint8List original, CensorSettings settings, CensorModelStore? store, List<CensorModelListing> installed) async {
+  Future<(Uint8List, bool?)> _check(Uint8List original, CensorSettings settings, CensorModelStore? store, List<CensorModelListing> installed) async {
     if (store == null || installed.isEmpty) throw CensorError.modelMissing;
     // Each model runs once, looking only for the classes some enabled layer uses; a model none of the blocks needs does not run.
     // A model that fails stops the whole check: a partial check could show a part the failed model would have found.
@@ -98,7 +126,8 @@ class CensorEngine {
       finds.addAll(await CensorDetector.detect(listing, store.files.modelFile(listing).path, original, excluding: classes.difference(needed)));
     }
     final layers = assign(finds, used);
-    if (layers.every((entry) => entry.$2.isEmpty && entry.$1.mode == CensorMode.cover)) return original;
+    final kept = keptFound(layers);
+    if (layers.every((entry) => entry.$2.isEmpty && entry.$1.mode == CensorMode.cover)) return (original, kept);
     final image = await _decode(original);
     try {
       final scale = image.scale;
@@ -117,11 +146,11 @@ class CensorEngine {
           ),
       ];
       final covered = await CensorRenderer.compose(image.image, scaled);
-      if (covered == null) return original;
+      if (covered == null) return (original, kept);
       final data = await covered.toByteData(format: ui.ImageByteFormat.png);
       covered.dispose();
       if (data == null) throw CensorError.modelFailed;
-      return data.buffer.asUint8List();
+      return (data.buffer.asUint8List(), kept);
     } finally {
       image.image.dispose();
     }
