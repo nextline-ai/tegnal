@@ -446,6 +446,7 @@ extension BooruPost {
         post.previewURL = remote(previewURL)
         post.sampleURL = remote(sampleURL)
         post.fileURL = remote(fileURL)
+        post.imageVariants = imageVariants?.compactMapValues(remote)
         return post
     }
 }

@@ -307,6 +307,9 @@ struct BooruThumbnail: View {
     @State private var failed = false
     @State private var retry = 0
     @SwiftUI.AppStorage("booru.fitThumbnails", store: ReaderPreferences.booruDefaults) private var fitThumbnails = false
+    /// Settings → Appearance → Thumbnail Quality picks which of the site's sizes the cell loads.
+    @SwiftUI.AppStorage(BooruImageQuality.thumbnailKey, store: ReaderPreferences.booruDefaults) private var quality = BooruImageQuality.automatic
+    private var url: URL? { post.thumbnailURL(quality) }
     /// With Censor on, every thumbnail shows only a strong blur; nothing is checked in grids.
     @SwiftUI.AppStorage(CensorSettings.enabledKey, store: ReaderPreferences.booruDefaults) private var censored = false
     @State private var veiled: UIImage?
@@ -314,7 +317,7 @@ struct BooruThumbnail: View {
     init(post: BooruPost, server: BooruServer) {
         self.post = post
         self.server = server
-        if let url = post.previewURL ?? post.sampleURL {
+        if let url = post.gridThumbnailURL {
             _image = State(initialValue: BooruThumbnailCache.shared.cachedImage(url: url, server: server))
         }
     }
@@ -337,9 +340,9 @@ struct BooruThumbnail: View {
         }.allowsHitTesting(false).onReceive(NotificationCenter.default.publisher(for: .booruClientValidated)) { if $0.object as? String == server.id { retry += 1 } }
         // A website that paused this picture's download answers again: a failed cell asks once more.
         .onReceive(NotificationCenter.default.publisher(for: SiteCooldown.changed)) { _ in
-            if failed, let host = (post.previewURL ?? post.sampleURL)?.host, SiteCooldown.shared.cooling(host) == nil { retry += 1 }
+            if failed, let host = url?.host, SiteCooldown.shared.cooling(host) == nil { retry += 1 }
         }
-        .task(id: "\(post.id):\(post.previewURL?.absoluteString ?? post.sampleURL?.absoluteString ?? ""):\(retry)") {
+        .task(id: "\(post.id):\(url?.absoluteString ?? ""):\(retry)") {
             if image == nil { failed = false }
             #if DEBUG
             if isFixture, ProcessInfo.processInfo.arguments.contains("--taste-recap-demo") {
@@ -354,7 +357,7 @@ struct BooruThumbnail: View {
                 return
             }
             #endif
-            guard !isFixture, let url = post.previewURL ?? post.sampleURL else { failed = true; return }
+            guard !isFixture, let url else { failed = true; return }
             if image == nil, let cached = BooruThumbnailCache.shared.cachedImage(url: url, server: server) {
                 image = cached
                 return
@@ -481,8 +484,8 @@ struct BooruVideoAudioPreferences {
 struct BooruMediaView: UIViewRepresentable {
     let post: BooruPost
     let server: BooruServer
-    let original: Bool
-    var reducedData = false
+    /// The Image Quality level the picture loads at.
+    let quality: BooruImageQuality
     var active = true
     var failed = false
     let notes: [BooruNote]
@@ -543,7 +546,7 @@ struct BooruMediaView: UIViewRepresentable {
         }
         coordinator.onGoldRequired = onGoldRequired
         coordinator.onRemoved = onRemoved
-        let url = post.viewerURL(original: original, reducedData: reducedData)
+        let url = post.viewerURL(quality)
         let censor = CensorSettings.loadIfEnabled()
         // A still is checked and covered before WebKit sees it; animation and video are blurred whole.
         let coversStill = censor.enabled && !post.isVideo && !post.isAnimated
@@ -579,10 +582,10 @@ struct BooruMediaView: UIViewRepresentable {
             coordinator.document = url == nil ? "" : Self.document(post: post, url: displayURL, identifier: coordinator.documentID, muted: coordinator.audio.muted, doubleTapZoom: doubleTapZoom, veiled: censor.enabled && !coversStill)
             coordinator.baseURL = server.baseURL
             var preview = url.flatMap { BooruViewerImageCache.shared.cachedImage(url: $0, server: server) }
-                ?? (post.previewURL ?? post.sampleURL).flatMap { BooruThumbnailCache.shared.cachedImage(url: $0, server: server) }
+                ?? post.gridThumbnailURL.flatMap { BooruThumbnailCache.shared.cachedImage(url: $0, server: server) }
             if censor.enabled {
                 // The held frame never shows the original: the covered copy when ready, otherwise a strong blur.
-                let thumbnail = (post.previewURL ?? post.sampleURL).flatMap { BooruThumbnailCache.shared.cachedImage(url: $0, server: server) }
+                let thumbnail = post.gridThumbnailURL.flatMap { BooruThumbnailCache.shared.cachedImage(url: $0, server: server) }
                 let covered = coversStill ? url.flatMap { CensorEngine.shared.preview(url: $0, server: server, settings: censor) }.map { UIImage(cgImage: $0) } : nil
                 preview = covered ?? (thumbnail ?? preview).flatMap(CensorVeil.shared.veilNow)
             }

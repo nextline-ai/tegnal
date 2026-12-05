@@ -523,7 +523,7 @@ final class BooruStore: @unchecked Sendable {
     }
 
     private func warmSavedPreview(_ post: BooruPost) {
-        guard let server = servers.first(where: { $0.id == post.serverID }), let url = post.previewURL ?? post.sampleURL else { return }
+        guard let server = servers.first(where: { $0.id == post.serverID }), let url = post.gridThumbnailURL else { return }
         let store = VisualFingerprintStore(database: database), fingerprints = prefetchSavedPreviews
         Task(priority: .utility) {
             // Loading it keeps the saved image's thumbnail for good.

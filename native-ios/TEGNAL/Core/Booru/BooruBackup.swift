@@ -114,7 +114,7 @@ struct BooruBackup: Codable, Sendable {
         else { throw BooruError.invalidResponse }
         for server in servers { _ = try BooruServer.validatedURL(server.baseURL.absoluteString) }
         for post in favorites.map(\.post) + (recentImages ?? []).map(\.post) {
-            for url in [post.previewURL, post.sampleURL, post.fileURL, post.animationVideoURL].compactMap({ $0 }) {
+            for url in [post.previewURL, post.sampleURL, post.fileURL, post.animationVideoURL].compactMap({ $0 }) + (post.imageVariants?.values.map { $0 } ?? []) {
                 guard ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, url.user == nil, url.password == nil else { throw BooruError.invalidResponse }
             }
         }

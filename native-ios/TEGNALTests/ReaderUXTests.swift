@@ -650,7 +650,7 @@ final class ReaderUXTests: XCTestCase {
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite)); defer { preferences.removePersistentDomain(forName: suite) }
         preferences.set("continuous", forKey: "reader.mode"); preferences.set(true, forKey: "reader.continuousWorkSwipe")
         preferences.set(42, forKey: "reader_page_101"); preferences.set("https://example.com", forKey: "manga_site_address")
-        preferences.set(false, forKey: "booru.showNotes")
+        preferences.set(false, forKey: "booru.showNotes"); preferences.set("original", forKey: BooruImageQuality.viewerKey)
         ReaderPreferenceReset.reset(booru: false, defaults: preferences)
         XCTAssertNil(preferences.object(forKey: "reader.mode")); XCTAssertNil(preferences.object(forKey: "reader.continuousWorkSwipe"))
         XCTAssertEqual(preferences.integer(forKey: "reader_page_101"), 42)
@@ -658,6 +658,7 @@ final class ReaderUXTests: XCTestCase {
         XCTAssertEqual(preferences.object(forKey: "booru.showNotes") as? Bool, false)
         ReaderPreferenceReset.reset(booru: true, defaults: preferences)
         XCTAssertNil(preferences.object(forKey: "booru.showNotes"))
+        XCTAssertNil(preferences.object(forKey: BooruImageQuality.viewerKey), "Image Quality returns to Automatic")
     }
 
     @MainActor func testEmptyMetadataReservesAFullLineAndScalesWithTextSize() {

@@ -11,7 +11,7 @@ extension XCUIApplication {
                          "booru.browserToggle", "booru.blacklistLink", "manga.defaultTagsSettings", "settings.mangaLanguageExceptions",
                          "settings.rememberHistory", "settings.historyRetention", "settings.recentWorks", "settings.recentWorksInSaved"],
             "appearance": ["settings.gridColumns", "settings.folderColumns", "settings.noGridPadding", "settings.showMangaTitles",
-                           "settings.showMangaArtists", "settings.showMangaCategories", "settings.previewColumns", "settings.previewRows"],
+                           "settings.showMangaArtists", "settings.showMangaCategories", "settings.previewColumns", "settings.previewRows", "settings.thumbnailQuality"],
             "language": ["settings.appLanguage", "settings.translationLanguage", "settings.preferredLanguage", "settings.artistLanguage", "settings.tagLanguage",
                          // The viewers' translation options moved here from the viewer's settings.
                          "settings.cloudTranslationSwitch", "reader.settings.continuousTranslation", "reader.settings.cloudTranslation", "reader.settings.comicText",

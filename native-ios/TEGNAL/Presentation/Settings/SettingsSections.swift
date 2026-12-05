@@ -162,7 +162,7 @@ enum ReaderPreferenceReset {
     static let keys = ["reader.resumeBehavior", "reader.pagesPerSpread", "reader.autoAdvance", "reader.autoSeconds", "reader.mode", "reader.rtl", "reader.bottomMenu", "reader.pageNumber", "reader.keepAwake", "reader.prefetch", "reader.dimming", "reader.tapNavigation", "reader.doubleTapZoom", "reader.continuousTranslation", "reader.continuousPreviewSwipe", "reader.continuousWorkSwipe", "reader.continuousBackSwipe", "reader.helpHidden", "reader.translationLanguage", "reader.translationBackground", "reader.translationOpacity", "reader.translationKeepsEffects", "reader.versionBanner"]
     static func reset(booru: Bool, defaults: UserDefaults? = nil) {
         let store = defaults ?? (booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults)
-        for key in keys + (booru ? ["booru.original", "booru.reducedData", "booru.showNotes"] : []) { store.removeObject(forKey: key) }
+        for key in keys + (booru ? [BooruImageQuality.viewerKey, BooruImageQuality.legacyOriginalKey, BooruImageQuality.legacyReducedDataKey, "booru.showNotes"] : []) { store.removeObject(forKey: key) }
         ViewerGesture.reset(booru: booru, in: store)
     }
 }

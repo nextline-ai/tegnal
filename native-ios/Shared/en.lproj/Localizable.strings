@@ -1151,7 +1151,6 @@
 
 "In Continuous Scroll, drag down from the top handle to close. Dragging the pages only scrolls." = "In Continuous Scroll, drag down from the top handle to close. Dragging the pages only scrolls.";
 
-"Reduce Image Data Further" = "Reduce Image Data Further";
 
 "Use viewing-size compressed images by default. Enable this option to reduce data further. Original Images takes priority." = "Use viewing-size compressed images by default. Enable this option to reduce data further. Original Images takes priority.";
 
@@ -1233,8 +1232,6 @@
 "Opens the website’s connection check. Complete it here if the server blocks searches or image loading." = "Opens the website’s connection check. Complete it here if the server blocks searches or image loading.";
 "Deletes temporary thumbnails and viewer images from this device. Your saved works stay in the library; images download again when needed." = "Deletes temporary thumbnails and viewer images from this device. Your saved works stay in the library; images download again when needed.";
 "Swipe up from the bottom of a page to open its work information. Off by default in Continuous Scroll so you can scroll without opening a sheet." = "Swipe up from the bottom of a page to open its work information. Off by default in Continuous Scroll so you can scroll without opening a sheet.";
-"Loads the full-size file from the website. This can use more data and take longer to load." = "Loads the full-size file from the website. This can use more data and take longer to load.";
-"Uses smaller compressed images when available. Load Original Images takes priority over this setting." = "Uses smaller compressed images when available. Load Original Images takes priority over this setting.";
 "Keeps the viewer’s quick actions visible along the bottom of the screen." = "Keeps the viewer’s quick actions visible along the bottom of the screen.";
 "Turns pages at your chosen interval. Pauses while a menu, settings, translation or zoom is open, and stops at the last page." = "Turns pages at your chosen interval. Pauses while a menu, settings, translation or zoom is open, and stops at the last page.";
 "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only." = "Loads upcoming pages in advance so they open faster. Uses extra data and keeps the images in memory only.";
@@ -3936,3 +3933,13 @@
 /* Usage page */
 "usage.hours" = "Hours";
 "usage.oneDay" = "1 day";
+
+/* Image quality (image mode) */
+"Image Quality" = "Image Quality";
+"Thumbnail Quality" = "Thumbnail Quality";
+"quality.low" = "Low";
+"quality.high" = "High";
+"quality.highest" = "Highest";
+"quality.original" = "Original";
+"How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original." = "How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original.";
+"How large the pictures in grids load. Automatic uses the website’s thumbnails, in a sharper size where the website offers one. Low uses the smallest. High and Highest load larger pictures, which look sharper but use more data and take longer to load." = "How large the pictures in grids load. Automatic uses the website’s thumbnails, in a sharper size where the website offers one. Low uses the smallest. High and Highest load larger pictures, which look sharper but use more data and take longer to load.";

@@ -4,6 +4,7 @@ import SwiftUI
 struct ModeAppearanceSettings: View {
     @Environment(AppEnvironment.self) private var env
     @SwiftUI.AppStorage("booru.fitThumbnails", store: ReaderPreferences.booruDefaults) private var fitThumbnails = false
+    @SwiftUI.AppStorage(BooruImageQuality.thumbnailKey, store: ReaderPreferences.booruDefaults) private var thumbnailQuality = BooruImageQuality.automatic
     var body: some View {
         @Bindable var env = env
         Section(L10n.text("Appearance")) {
@@ -19,6 +20,13 @@ struct ModeAppearanceSettings: View {
             if env.mode == .booru {
                 Toggle(isOn: $fitThumbnails) {
                     SettingsHelpLabel("Fit Entire Thumbnails", help: "Shows the whole image inside each thumbnail. When off, thumbnails fill the card and may crop the edges.")
+                }
+                HStack {
+                    SettingsHelpLabel("Thumbnail Quality", help: "How large the pictures in grids load. Automatic uses the website’s thumbnails, in a sharper size where the website offers one. Low uses the smallest. High and Highest load larger pictures, which look sharper but use more data and take longer to load.")
+                    Spacer()
+                    Picker(L10n.text("Thumbnail Quality"), selection: $thumbnailQuality) {
+                        ForEach(BooruImageQuality.thumbnailLevels) { Text($0.title).tag($0) }
+                    }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("settings.thumbnailQuality")
                 }
             }
             if env.mode == .manga {
