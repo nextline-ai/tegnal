@@ -61,7 +61,7 @@ enum ComicTextError: LocalizedError, Equatable {
         case .offline: L10n.text("The model server could not be reached. Check your connection and try again.")
         case .unsigned: L10n.text("The list of models could not be confirmed as TEGNAL’s, so it is not shown. Try again later.")
         case .damaged: L10n.text("The downloaded model did not match the official copy, so it was not installed.")
-        case .modelMissing: L10n.text("AI translation of Japanese works needs the comic text models. Download them in Translation settings.")
+        case .modelMissing: L10n.text("AI translation needs the comic text models. Download them in Translation settings.")
         case .unreadableImage: L10n.text("This image could not be read for translation.")
         case .modelFailed: L10n.text("The comic text models could not read this image.")
         }

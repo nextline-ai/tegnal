@@ -3660,11 +3660,11 @@
 
 /* Comic text recognition */
 "Comic Text Recognition" = "Comic Text Recognition";
-"AI translation of Japanese works needs the comic text models. Download them in Translation settings." = "AI translation of Japanese works needs the comic text models. Download them in Translation settings.";
-"comicText.settings.footer" = "These models find each balloon and caption on a page and where its lettering is, so each translation is set where the lettering was. Japanese is read whole by a model made for comics, vertical columns and furigana included: AI translation of Japanese works needs them. English, Korean, Chinese and other languages, and pictures in image mode, are read balloon by balloon with Apple’s text recognition when the models are here, and whole pages at a time as before when they are not.";
-"comicText.delete.message" = "AI translation of Japanese works can’t be used until you download them again. Other languages, image mode and standard translation go back to reading whole pages with Apple’s text recognition.";
+"AI translation needs the comic text models. Download them in Translation settings." = "AI translation needs the comic text models. Download them in Translation settings.";
+"comicText.settings.footer" = "These models find each balloon and caption on a page and where its lettering is, so each translation is set where the lettering was; long webtoon strips and wide pages are looked over in parts. Japanese is read whole by a model made for comics, vertical columns and furigana included. English, Korean, Chinese and other languages, and pictures in image mode, are read balloon by balloon with Apple’s text recognition. AI translation needs these models in every language and in image mode. Standard translation uses them when they are here, and reads whole pages at a time when they are not.";
+"comicText.delete.message" = "AI translation can’t be used until you download them again. Standard translation goes back to reading whole pages with Apple’s text recognition.";
 "Download the Model for AI Translation" = "Download the Model for AI Translation";
-"comicText.prompt.body" = "To translate a Japanese work with AI, TEGNAL first finds each balloon and reads its lettering with models made for comics, vertical columns and furigana included. Download them once to use AI translation. They run on this device: pages stay here, and only the text they read is sent for translation.";
+"comicText.prompt.body" = "To translate with AI, TEGNAL first finds each balloon and reads its lettering with models made for comics, vertical columns and furigana included, in works of every language and in image mode. Download them once to use AI translation. They run on this device: pages stay here, and only the text they read is sent for translation.";
 "Download (%@)" = "Download (%@)";
 "Not Now" = "Not Now";
 "Not Downloaded" = "Not Downloaded";

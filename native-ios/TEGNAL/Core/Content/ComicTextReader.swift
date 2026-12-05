@@ -53,46 +53,49 @@ actor ComicTextReader {
     private var models: Models?
     private var loadedVersion: Int?
 
-    /// A page taller than this many times its width (a webtoon strip) shrinks so much in the detector's
-    /// square that its lettering is lost; other languages read such pages with Vision as before.
-    nonisolated static let longestShape: CGFloat = 2
-
     /// Whether a Japanese work's pages are read with the models: the models are installed.
     nonisolated static func usable(forLanguage code: String?) -> Bool {
-        needed(forLanguage: code) && ComicTextModelFiles.installed() != nil
+        #if DEBUG
+        if visionForTests { return false }
+        #endif
+        return code == "ja" && ComicTextModelFiles.installed() != nil
     }
 
     /// How a page of a work in `code` (nil when unknown) is read with the models, or nil when it is not:
     /// a Japanese work with Manga OCR; a work Vision has recognition `languages` for with Vision on each
-    /// block; anything else by each block's script. A work already in the `target` language is not read,
-    /// and a long strip only when it is Japanese (the models are required for Japanese AI translation).
-    nonisolated static func recognizer(forLanguage code: String?, languages: [String]?, target: String,
-                                       width: Int, height: Int) -> Recognizer? {
+    /// block; anything else by each block's script. A work already in the `target` language is not read.
+    /// Pages of any shape are read: a long strip or a wide page is detected in tiles (`ComicTextDecoding.tiles`).
+    nonisolated static func recognizer(forLanguage code: String?, languages: [String]?, target: String) -> Recognizer? {
         let target = Locale.Language(identifier: target).languageCode?.identifier ?? target
         if code == "ja" { return target == "ja" ? nil : .japanese }
-        guard code != target, width > 0, height > 0,
-              CGFloat(max(width, height)) <= CGFloat(min(width, height)) * longestShape else { return nil }
+        guard code != target else { return nil }
         if code != nil, let languages, !languages.isEmpty { return .vision(languages) }
         return .script
     }
 
     /// `recognizer(...)` when the models are installed and this system's Vision has the request the
     /// per-block reading uses (iOS 18).
-    nonisolated static func installedRecognizer(forLanguage code: String?, languages: [String]?, target: String,
-                                                width: Int, height: Int) -> Recognizer? {
+    nonisolated static func installedRecognizer(forLanguage code: String?, languages: [String]?, target: String) -> Recognizer? {
         #if DEBUG
         if visionForTests { return nil }
         #endif
         guard #available(iOS 18.0, *), ComicTextModelFiles.installed() != nil else { return nil }
-        return recognizer(forLanguage: code, languages: languages, target: target, width: width, height: height)
+        return recognizer(forLanguage: code, languages: languages, target: target)
     }
 
-    /// AI translation of a Japanese work needs the models: it does not start without them.
-    nonisolated static func needed(forLanguage code: String?) -> Bool {
+    /// One rule for every reader: AI translation reads each page with the models (a work in any language, a work of
+    /// no known language, an image in image mode), so it does not start without them; choosing it first offers the
+    /// download (`ComicTextDownloadPrompt`). Standard translation never needs them; it uses them when they are here.
+    nonisolated static func needed(ai: Bool) -> Bool {
         #if DEBUG
         if visionForTests { return false }
         #endif
-        return code == "ja"
+        return ai
+    }
+
+    /// Whether choosing AI (`ai`) or standard translation must first offer the download: the models are needed and missing.
+    nonisolated static func missing(ai: Bool) -> Bool {
+        needed(ai: ai) && ComicTextModelFiles.installed() == nil
     }
 
     #if DEBUG
@@ -119,16 +122,45 @@ actor ComicTextReader {
     }
 
     /// The detector's blocks and text mask for a page. Each page is detected once: its readings in one
-    /// language or another share this.
-    func detection(_ image: CGImage) throws -> Detection {
+    /// language or another share this. A page much longer than wide (a webtoon strip) or much wider than tall
+    /// is detected tile by tile (`ComicTextDecoding.tiles`), at most `ComicTextDecoding.lightTiles` tiles when
+    /// the phone is hot or saving power (`light`); the tiles' blocks come back once each in the page's coordinates
+    /// and their masks make one mask for the page.
+    func detection(_ image: CGImage, light: Bool = false) throws -> Detection {
         let models = try load()
-        let found = try detect(image, with: models.detector)
-        // The text mask sets each translation where its lettering was (ComicTextTypesetting).
-        let page = found.mask == nil ? nil : ComicTextTypesetting.Page(image)
-        let mask = page.flatMap { page in
-            found.mask.map { ComicTextTypesetting.mask($0, side: ComicTextDecoding.detectorSide, drawn: found.drawn, width: page.width, height: page.height) }
+        let tiles = ComicTextDecoding.tiles(width: image.width, height: image.height,
+                                            limit: light ? ComicTextDecoding.lightTiles : ComicTextDecoding.maximumTiles)
+        guard tiles.count > 1 else {
+            let found = try detect(image, with: models.detector)
+            // The text mask sets each translation where its lettering was (ComicTextTypesetting).
+            let page = found.mask == nil ? nil : ComicTextTypesetting.Page(image)
+            let mask = page.flatMap { page in
+                found.mask.map { ComicTextTypesetting.mask($0, side: ComicTextDecoding.detectorSide, drawn: found.drawn, width: page.width, height: page.height) }
+            }
+            return Detection(blocks: found.blocks, page: page, mask: mask)
         }
-        return Detection(blocks: found.blocks, page: page, mask: mask)
+        var blocks: [[Block]] = []
+        var page: ComicTextTypesetting.Page?
+        var mask: [Float]?
+        for tile in tiles {
+            try Task.checkCancellation()
+            guard let piece = image.cropping(to: tile) else { throw ComicTextError.unreadableImage }
+            let found = try detect(piece, with: models.detector)
+            blocks.append(found.blocks)
+            guard let values = found.mask else { continue }
+            if page == nil {
+                let size = ComicTextTypesetting.analysisSize(width: image.width, height: image.height, tiled: true)
+                page = ComicTextTypesetting.Page(image, width: size.width, height: size.height)
+            }
+            guard let page else { continue }
+            if mask == nil { mask = [Float](repeating: 0, count: page.width * page.height) }
+            let area = CGRect(x: tile.minX / CGFloat(image.width), y: tile.minY / CGFloat(image.height),
+                              width: tile.width / CGFloat(image.width), height: tile.height / CGFloat(image.height))
+            ComicTextTypesetting.stamp(values, side: ComicTextDecoding.detectorSide, drawn: found.drawn, area: area,
+                                       into: &mask!, width: page.width, height: page.height)
+        }
+        return Detection(blocks: ComicTextDecoding.merged(blocks, tiles: tiles, width: image.width, height: image.height),
+                         page: mask == nil ? nil : page, mask: mask)
     }
 
     /// The image's lettering as reader regions (Vision's bottom-left coordinates), one per block (or per
@@ -362,6 +394,104 @@ enum ComicTextDecoding {
         return both > 0 ? area(shared) / both : 0
     }
 
+    // MARK: Tiles
+
+    /// A page whose long side is more than this many times its short side is detected in tiles: drawn whole in
+    /// the detector's square, a webtoon strip's lettering would shrink to a few pixels.
+    static let tileFrom: CGFloat = 2
+    /// A tile runs the page's whole short side and this many times as far along the long side: about the shape of
+    /// the comic pages the detector learned from, so it sees a tile at about the size it sees a page.
+    static let tileShape: CGFloat = 1.5
+    /// Neighbouring tiles share at least this share of the short side: a balloon up to that size lies wholly in one
+    /// tile wherever the edges fall.
+    static let tileOverlap: CGFloat = 0.5
+    /// At most this many detector passes a page (a strip up to about 8.5 times as long as wide keeps full-size
+    /// tiles); a longer page gets longer tiles instead of more passes. Light reading (a hot or power-saving phone)
+    /// takes at most `lightTiles`.
+    static let maximumTiles = 8, lightTiles = 4
+    /// A block this close to a tile's inner edge (a share of the tile's length) was cut by it.
+    static let tileEdge: CGFloat = 0.004
+    /// Two finds from different tiles sharing this much of the smaller one are one block.
+    static let tileContained: CGFloat = 0.5
+
+    /// Where the detector looks on a `width` × `height` page, in its pixels (top-left origin): the whole page, or
+    /// for a page more than `tileFrom` times as long as wide (or wide as tall), overlapping tiles across its whole short
+    /// side, `tileShape` long, spread evenly from one end to the other so each overlaps the next by at least
+    /// `tileOverlap`. At most `limit` tiles: a longer page gets tiles long enough to keep that overlap.
+    static func tiles(width: Int, height: Int, limit: Int = maximumTiles) -> [CGRect] {
+        let whole = CGRect(x: 0, y: 0, width: width, height: height)
+        let long = CGFloat(max(width, height)), short = CGFloat(min(width, height))
+        guard short > 0, long > short * tileFrom else { return [whole] }
+        let overlap = short * tileOverlap
+        var length = short * tileShape
+        var count = Int(((long - overlap) / (length - overlap)).rounded(.up))
+        if count > max(2, limit) {
+            count = max(2, limit)
+            length = (long + CGFloat(count - 1) * overlap) / CGFloat(count)
+        }
+        let step = (long - length) / CGFloat(count - 1)
+        return (0..<count).map { index in
+            let start = index == count - 1 ? long - length.rounded() : (CGFloat(index) * step).rounded()
+            let end = index == count - 1 ? long : min(long, start + length.rounded())
+            return width < height ? CGRect(x: 0, y: start, width: short, height: end - start)
+                                  : CGRect(x: start, y: 0, width: end - start, height: short)
+        }
+    }
+
+    /// The blocks the detector found in each tile (`found[i]` normalized to `tiles[i]`) as the page's blocks,
+    /// normalized to the `width` × `height` page, strongest first, each balloon once:
+    /// - a block touching a tile's inner edge was cut by it; the neighbour, which overlaps by more than a balloon,
+    ///   holds it whole, so the piece is dropped when a whole block covers it;
+    /// - a balloon found whole in two tiles is kept from the tile whose own half of the overlaps holds its centre;
+    /// - pieces of a balloon longer than the overlap (cut in both tiles) are joined into one block.
+    static func merged(_ found: [[ComicTextReader.Block]], tiles: [CGRect], width: Int, height: Int) -> [ComicTextReader.Block] {
+        guard tiles.count > 1 else { return found.first ?? [] }
+        let size = CGSize(width: width, height: height)
+        let down = height > width
+        struct Find { var block: ComicTextReader.Block; var tile: Int; let cut: Bool; let owned: Bool }
+        func start(_ r: CGRect) -> CGFloat { down ? r.minY : r.minX }
+        func end(_ r: CGRect) -> CGFloat { down ? r.maxY : r.maxX }
+        var finds: [Find] = []
+        for (index, tile) in tiles.enumerated() where index < found.count {
+            // This tile's own part: from halfway through the overlap before it to halfway through the one after.
+            let from = index == 0 ? -CGFloat.infinity : (start(tile) + end(tiles[index - 1])) / 2
+            let to = index == tiles.count - 1 ? CGFloat.infinity : (end(tile) + start(tiles[index + 1])) / 2
+            for block in found[index] {
+                let b = block.box
+                let cut = (index > 0 && start(b) <= tileEdge) || (index < tiles.count - 1 && end(b) >= 1 - tileEdge)
+                let box = CGRect(x: (tile.minX + b.minX * tile.width) / size.width, y: (tile.minY + b.minY * tile.height) / size.height,
+                                 width: b.width * tile.width / size.width, height: b.height * tile.height / size.height)
+                let centre = down ? box.midY * size.height : box.midX * size.width
+                finds.append(Find(block: .init(score: block.score, box: box), tile: index, cut: cut, owned: centre >= from && centre < to))
+            }
+        }
+        func area(_ r: CGRect) -> CGFloat { r.width * size.width * r.height * size.height }
+        func shared(_ a: CGRect, _ b: CGRect) -> CGFloat {
+            let both = a.intersection(b)
+            return both.isNull ? 0 : area(both)
+        }
+        func duplicate(_ a: Find, _ b: Find) -> Bool {
+            if union(overlapOf: a.block.box, and: b.block.box, in: size) > duplicateOverlap { return true }
+            return a.tile != b.tile && shared(a.block.box, b.block.box) >= tileContained * min(area(a.block.box), area(b.block.box))
+        }
+        var kept: [Find] = []
+        let whole = finds.filter { !$0.cut }.sorted { ($0.owned ? 1 : 0, $0.block.score) > ($1.owned ? 1 : 0, $1.block.score) }
+        for find in whole where !kept.contains(where: { duplicate($0, find) }) { kept.append(find) }
+        // Pieces no whole block covers: a balloon longer than the overlap, cut in both tiles, comes back joined.
+        var pieces: [Find] = []
+        for find in finds.filter(\.cut).sorted(by: { $0.block.score > $1.block.score }) {
+            if let index = pieces.firstIndex(where: { $0.tile != find.tile
+                    && shared($0.block.box, find.block.box) > 0.2 * min(area($0.block.box), area(find.block.box)) }) {
+                pieces[index].block = .init(score: max(pieces[index].block.score, find.block.score), box: pieces[index].block.box.union(find.block.box))
+                pieces[index].tile = -1
+            } else {
+                pieces.append(find)
+            }
+        }
+        for piece in pieces where !kept.contains(where: { duplicate($0, piece) }) { kept.append(piece) }
+        return kept.map(\.block).sorted { $0.score > $1.score }
+    }
+
     /// Greedy decoding from [CLS] to [SEP]. A token that would repeat any run of three tokens already
     /// written is skipped, as the model's own `no_repeat_ngram_size = 3` does.
     static func greedy(_ step: ([Int]) throws -> [Float]) throws -> [Int] {
@@ -537,6 +667,9 @@ enum ComicTextTypesetting {
     static let maskThreshold: Float = 0.3, inkThreshold: Float = 0.7
     /// Pages are measured at most this many pixels a side.
     static let analysisSide = 1600
+    /// A page detected in tiles is measured with its short side at most `analysisSide` and at most this many pixels
+    /// in all, rather than its long side: a webtoon strip would otherwise shrink to a ribbon.
+    static let tiledAnalysisPixels = 4_000_000
     /// Two colors this close in every channel are the same paper.
     static let sameColor = 40
 
@@ -546,18 +679,24 @@ enum ComicTextTypesetting {
         let rgba: [UInt8]
 
         init?(_ image: CGImage, side: Int = analysisSide) {
-            let scale = min(1, Double(side) / Double(max(image.width, image.height, 1)))
-            width = max(1, Int((Double(image.width) * scale).rounded()))
-            height = max(1, Int((Double(image.height) * scale).rounded()))
-            guard let pixels = ComicTextPixels.letterboxed(image, side: max(width, height), size: CGSize(width: width, height: height)) else { return nil }
-            // `letterboxed` draws into a square from its top-left; keep the drawn rows and columns.
-            let square = max(width, height)
-            var rows = [UInt8](repeating: 0, count: width * height * 4)
-            for y in 0..<height {
-                let from = y * square * 4
-                rows.replaceSubrange(y * width * 4..<(y + 1) * width * 4, with: pixels[from..<from + width * 4])
-            }
-            rgba = rows
+            let size = analysisSize(width: image.width, height: image.height, tiled: false, side: side)
+            self.init(image, width: size.width, height: size.height)
+        }
+
+        /// The image drawn at `width` × `height`, on black where it is transparent.
+        init?(_ image: CGImage, width: Int, height: Int) {
+            guard width > 0, height > 0,
+                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let data = context.data else { return nil }
+            self.width = width
+            self.height = height
+            rgba = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: width * height * 4))
         }
 
         init(width: Int, height: Int, rgba: [UInt8]) {
@@ -581,6 +720,39 @@ enum ComicTextTypesetting {
         let enclosed: Bool
         /// The original character height as a share of the page's height.
         let characterHeight: CGFloat
+    }
+
+    /// The size a `width` × `height` page is measured at: its long side at most `side`, or for a page detected in
+    /// tiles its short side at most `side` and at most `tiledAnalysisPixels` in all.
+    static func analysisSize(width: Int, height: Int, tiled: Bool, side: Int = analysisSide) -> (width: Int, height: Int) {
+        let w = Double(max(1, width)), h = Double(max(1, height))
+        let scale = tiled ? min(1, Double(side) / min(w, h), (Double(tiledAnalysisPixels) / (w * h)).squareRoot())
+                          : min(1, Double(side) / max(w, h))
+        return (max(1, Int((w * scale).rounded())), max(1, Int((h * scale).rounded())))
+    }
+
+    /// One tile's mask [side × side] (the tile drawn at `drawn`) laid onto the page's `width` × `height` `mask` where
+    /// the tile lies (`area`, normalized). Where tiles overlap the stronger value stays, so lettering one tile's edge
+    /// cut comes whole from the tile that holds it.
+    static func stamp(_ values: [Float], side: Int, drawn: CGSize, area: CGRect, into mask: inout [Float], width: Int, height: Int) {
+        guard values.count >= side * side, mask.count >= width * height, drawn.width >= 1, drawn.height >= 1 else { return }
+        let left = Double(area.minX) * Double(width), top = Double(area.minY) * Double(height)
+        let across = Double(area.width) * Double(width), down = Double(area.height) * Double(height)
+        guard across > 0, down > 0 else { return }
+        let sx = Double(drawn.width) / across, sy = Double(drawn.height) / down
+        let lastX = min(side, Int(drawn.width)) - 1, lastY = min(side, Int(drawn.height)) - 1
+        for y in max(0, Int(top.rounded(.down)))..<min(height, Int((top + down).rounded(.up))) {
+            let fy = min(Double(lastY), max(0, (Double(y) + 0.5 - top) * sy - 0.5))
+            let y0 = Int(fy), y1 = min(lastY, y0 + 1), wy = Float(fy - Double(y0))
+            for x in max(0, Int(left.rounded(.down)))..<min(width, Int((left + across).rounded(.up))) {
+                let fx = min(Double(lastX), max(0, (Double(x) + 0.5 - left) * sx - 0.5))
+                let x0 = Int(fx), x1 = min(lastX, x0 + 1), wx = Float(fx - Double(x0))
+                let upper = values[y0 * side + x0] * (1 - wx) + values[y0 * side + x1] * wx
+                let lower = values[y1 * side + x0] * (1 - wx) + values[y1 * side + x1] * wx
+                let value = upper * (1 - wy) + lower * wy
+                if value > mask[y * width + x] { mask[y * width + x] = value }
+            }
+        }
     }
 
     /// The detector's mask [side × side] for the page drawn at `drawn`, at the page's size.

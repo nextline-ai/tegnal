@@ -750,13 +750,8 @@ struct NativeReaderView: View {
         }
     }
 
-    /// AI translation reads a Japanese work with the comic text models only, so it waits for them.
-    private var needsComicTextModels: Bool {
-        let target = ReaderTranslationLanguage.resolved(ReaderTranslationLanguage.preference(booru: false))
-        return ComicTextReader.needed(forLanguage: ReaderSourceLanguage.code(for: gallery?.language))
-            && Locale.Language(identifier: target).languageCode?.identifier != "ja"
-            && ComicTextModelFiles.installed() == nil
-    }
+    /// AI translation reads every page with the comic text models, so it waits for them (ComicTextReader.needed(ai:)).
+    private var needsComicTextModels: Bool { ComicTextReader.missing(ai: true) }
     private func translateCurrentPage() {
         translationRequest = ReaderTranslationRequest(index: currentPage, rect: viewports[currentPage] ?? CGRect(x: 0, y: 0, width: 1, height: 1))
     }

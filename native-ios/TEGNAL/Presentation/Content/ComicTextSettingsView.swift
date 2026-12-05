@@ -63,7 +63,7 @@ struct ComicTextSettingsView: View {
     }
 }
 
-/// Shown when AI translation starts on a Japanese work before the comic text models are here:
+/// Shown when AI translation starts (comics in any language, image mode) before the comic text models are here:
 /// it cannot run without them, so this downloads them and then starts it.
 struct ComicTextDownloadPrompt: View {
     @Environment(\.dismiss) private var dismiss

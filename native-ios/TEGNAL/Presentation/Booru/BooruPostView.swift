@@ -200,6 +200,7 @@ struct BooruPostView: View {
     @State private var studiedTag: BooruStudiedTag?
     @State private var confirmingDownloadDelete = false
     @State private var askingCloudConsent = false
+    @State private var askingComicTextModels = false
     @State private var confirmingDownloadCancel = false
     private var showDownloads: Bool {
         get { sheet == .downloads }
@@ -494,6 +495,10 @@ struct BooruPostView: View {
             .sheet(isPresented: $askingCloudConsent) {
                 CloudTranslationConsent { setTranslationMode(.ai) }
             }
+            .typeErased()
+            .sheet(isPresented: $askingComicTextModels) {
+                ComicTextDownloadPrompt { setTranslationMode(.ai) }
+            }
             .alert(L10n.text("Delete Download?"), isPresented: $confirmingDownloadDelete) {
                 Button(L10n.text("Delete"), role: .destructive) { deleteDownload() }
                     .accessibilityIdentifier("booru.download.delete")
@@ -637,6 +642,11 @@ struct BooruPostView: View {
         guard mode != translationMode else { return }
         if mode == .ai, CloudTranslator.needsConsent {
             askingCloudConsent = true
+            return
+        }
+        // AI translation reads images with the comic text models, as in the comics reader: it waits for them.
+        if mode == .ai, ComicTextReader.missing(ai: true) {
+            askingComicTextModels = true
             return
         }
         translation.stop()

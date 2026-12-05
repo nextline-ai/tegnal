@@ -79,15 +79,16 @@ struct TargetedTranslationCanvas: View {
     }
 
     /// Pages are read by the comic text models when they are downloaded: a Japanese work's with Manga OCR, other
-    /// languages' and images of no known language block by block (ComicTextReader.Recognizer). Without them, on a
-    /// long strip, or where the detector finds no lettering, by Vision.
+    /// languages' and images of no known language block by block (ComicTextReader.Recognizer), long strips in tiles.
+    /// Without them, or where the detector finds no lettering, by Vision. Standard translation never asks for them.
     private func regions(in input: UIImage) async throws -> [ReaderTextRegion] {
         let known = ReaderSourceLanguage.code(for: source)
         if let pixels = input.cgImage,
            let recognizer = ComicTextReader.installedRecognizer(forLanguage: known, languages: ReaderSourceLanguage.recognitionLanguages(for: source),
-                                                                target: target, width: pixels.width, height: pixels.height) {
+                                                                target: target) {
             do {
-                let blocks = try await ComicTextReader.shared.read(pixels, recognizer: recognizer)
+                let detection = try await ComicTextReader.shared.detection(pixels, light: ReaderTranslationEffort.isLight)
+                let blocks = try await ComicTextReader.shared.read(pixels, recognizer: recognizer, detection: detection)
                 try Task.checkCancellation()
                 let rightToLeft = recognizer == .japanese || ["ja", "zh"].contains(known ?? ReaderBalloonGrouping.language(of: blocks.map(\.text).joined(separator: " ")) ?? "")
                 if !blocks.isEmpty || recognizer == .japanese { return ComicTextReader.ordered(blocks, rightToLeft: rightToLeft) }
