@@ -47,13 +47,46 @@ extension XCUIApplication {
         }
     }
 
+    /// Whether a row can be tapped where it is: hittable, and clear of what is pinned over the list — the navigation
+    /// bar with the search field, the Import Data reminder under it, and the tab bar. XCUITest calls a row hittable
+    /// while it is under them, and a tap there lands on them instead: on the reminder, it opened the import sheet.
+    func isClear(_ element: XCUIElement) -> Bool {
+        guard element.exists, element.isHittable else { return false }
+        var top: CGFloat = 0
+        let bar = navigationBars.firstMatch
+        if bar.exists { top = bar.frame.maxY }
+        let reminder = any("importReminder.open")
+        if reminder.exists && reminder.isHittable { top = max(top, reminder.frame.maxY) }
+        let tabBar = tabBars.firstMatch
+        let bottom = tabBar.exists && tabBar.frame.minY > top ? tabBar.frame.minY : frame.maxY
+        let row = element.frame
+        return row.minY >= top && row.maxY <= bottom
+    }
+
+    /// Scrolls the list a short way without momentum, so a row cannot jump from under the tab bar to under the
+    /// pinned header in one step, as a swipe can on a shorter phone. `up` moves the content up, as `swipeUp()`.
+    func scrollSettings(up: Bool) {
+        let low = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        let high = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        (up ? low : high).press(forDuration: 0.05, thenDragTo: up ? high : low, withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    /// Scrolls until [element] is clear, first down the list and then back up.
+    /// (A `for … where` loop would check every remaining step after the row is clear, a second or more each.)
+    private func scrollClear(_ element: XCUIElement) {
+        var steps = 0
+        while !isClear(element) && steps < 40 {
+            scrollSettings(up: steps < 15)
+            steps += 1
+        }
+    }
+
     /// Opens a top-level Settings page, such as "viewer" or "help".
     func openSettingsPage(_ page: String) {
         let row = any("settings.category." + page)
         if !row.exists || !row.isHittable { openSettingsTop() }
-        for _ in 0..<6 where !(row.exists && row.isHittable) { swipeUp() }
-        for _ in 0..<8 where !(row.exists && row.isHittable) { swipeDown() }
-        XCTAssertTrue(row.isHittable, "Missing Settings page: " + page)
+        scrollClear(row)
+        XCTAssertTrue(isClear(row), "Missing Settings page: " + page)
         row.tap()
         _ = any("settings.page." + page).waitForExistence(timeout: 3)
     }
@@ -63,16 +96,15 @@ extension XCUIApplication {
         if let page = Self.settingsPageRows[id] {
             openSettingsTop()
             let row = any("settings.category." + page)
-            for _ in 0..<6 where !(row.exists && row.isHittable) { swipeUp() }
-            for _ in 0..<8 where !(row.exists && row.isHittable) { swipeDown() }
+            scrollClear(row)
             return row
         }
         let row = any(id)
-        if row.exists && row.isHittable { return row }
+        if isClear(row) { return row }
         if Self.settingsTopRows.contains(id) { openSettingsTop() }
         if let page = Self.settingsPages[id], !any("settings.page." + page).exists { openSettingsPage(page) }
-        for _ in 0..<6 where !(row.exists && row.isHittable) { swipeUp() }
-        XCTAssertTrue(row.isHittable, "Missing Settings row: " + id)
+        scrollClear(row)
+        XCTAssertTrue(isClear(row), "Missing Settings row: " + id)
         return row
     }
 }

@@ -1678,6 +1678,8 @@ final class BooruUITests: XCTestCase {
         XCTAssertTrue(element(app, "onboarding.tutorial").waitForExistence(timeout: 5))
         element(app, "onboarding.continue").tap()
         XCTAssertTrue(app.tabBars.buttons["Saved"].waitForExistence(timeout: 5))
+        // Replay Onboarding is on the Help page since Settings has pages (7d91e67); the mode switch is on the top level.
+        app.openSettingsTop()
 
         for (mode, button) in [("booru", "booru.createFolder"), ("manga", "manga.createFolder")] {
             selectMode(app, mode)
@@ -2103,6 +2105,8 @@ final class BooruUITests: XCTestCase {
             }
             XCTAssertTrue(app.staticTexts["sample.booru.org"].waitForExistence(timeout: 5))
             app.buttons["Done"].tap()
+            // Replay Onboarding is on the Help page since Settings has pages (7d91e67); the mode switch is on the top level.
+            app.openSettingsTop()
             XCTAssertTrue(element(app, "app.mode").waitForExistence(timeout: 5))
             assertMode(app, mode)
         }
@@ -2531,6 +2535,8 @@ final class BooruUITests: XCTestCase {
         capture(app, "Korean replay onboarding")
         // A settings replay remains dismissible without changing the user's library.
         app.buttons["완료"].tap()
+        // Replay Onboarding is on the Help page since Settings has pages (7d91e67); the mode switch is on the top level.
+        app.openSettingsTop()
         selectMode(app, "manga")
         app.tabBars.buttons["설정"].tap()
         app.settingsRow("settings.translationLanguage").tap()
