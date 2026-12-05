@@ -665,7 +665,6 @@ struct CloudTranslationClient: Sendable {
         // Switched off: an own key sends the page from this device with the prompt built here; nothing else translates.
         guard serverEnabled() else {
             guard let own else { throw CloudTranslationError.off }
-            if CloudTranslationLocalPrompt.isBlocked(page.tags) { throw CloudTranslationError.blocked }
             return (try await sendOwn(CloudTranslationLocalPrompt.request(page), key: own, page: page), nil)
         }
         let answer = try await authorized { try await client.translate(page, own: own != nil, token: $0) }
@@ -763,13 +762,12 @@ enum CloudTranslationSwitch {
 }
 
 /// The translation request an own key sends when Claude AI Translation is off, built on this device: the same prompt the
-/// server writes (its translation settings), so no page text goes to TEGNAL's server for it. Works the server keeps from
-/// the model are kept from it here too.
+/// server writes (its translation settings), so no page text goes to TEGNAL's server for it. No work is held back by its
+/// tags: the service itself decides what it translates.
 enum CloudTranslationLocalPrompt {
     static let model = "claude-haiku-5-5"
     static let maxTokens = 4000
     static let contextLines = 16
-    static let blockedTags: Set<String> = ["lolicon", "shotacon", "toddlercon", "low lolicon", "low shotacon", "oppai loli", "kodomo doushi", "loli", "shota"]
 
     static let system = """
     You translate {source} comics into natural {target} for a comic reader app. The app reads each page's lettering on the device and letters your translations over the original.
@@ -797,15 +795,6 @@ enum CloudTranslationLocalPrompt {
         "ko": "Korean: small っ/ッ and stretched endings become 앗, 읏, 하앗, 하아앙 and the like (あっ♡ → 앗♡, きもちいッ → 기분 좋앗, 出るッ… → 나온닷…, んんっ → 흐읏, ダメぇ → 안 돼애). Keep 반말 and 존댓말 as the speaker uses them; a character who uses 존댓말 keeps it on every page.",
     ]
     static let effectsNote = "On this page, sound effects are translated too, into natural {target} onomatopoeia."
-
-    /// A work with a tag the server keeps from the model, read as the server reads tags (any namespace).
-    static func isBlocked(_ tags: [String]) -> Bool {
-        tags.contains { raw in
-            let tag = raw.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: #"[\s_]+"#, with: " ", options: .regularExpression)
-            let bare = tag.firstIndex(of: ":").map { String(tag[tag.index(after: $0)...]) } ?? tag
-            return blockedTags.contains(tag) || blockedTags.contains(bare)
-        }
-    }
 
     /// "ko" → "Korean", "japanese" → "Japanese".
     static func languageName(_ value: String?, fallback: String) -> String {

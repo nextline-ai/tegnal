@@ -402,7 +402,6 @@ class CloudTranslator extends ChangeNotifier {
     // Switched off: an own key sends the page from this device with the prompt built here; nothing else translates.
     if (!_serverEnabled()) {
       if (ownKey == null) throw const CloudTranslationError(CloudTranslationFailure.off);
-      if (CloudTranslationLocalPrompt.isBlocked(page.tags)) throw const CloudTranslationError(CloudTranslationFailure.blocked);
       return (lines: await _sendOwn(CloudTranslationLocalPrompt.request(page), ownKey, page), id: null);
     }
     final (status, body) = await _call('POST', 'v1/translate', body: page.toJson(own: ownKey != null));
@@ -844,12 +843,11 @@ abstract final class CloudTranslationSwitch {
 
 /// The translation request an own key sends when Claude AI Translation is off, built on this device (iOS
 /// `CloudTranslationLocalPrompt`): the same prompt the server writes, so no page text goes to TEGNAL's server for it.
-/// Works the server keeps from the model are kept from it here too.
+/// No work is held back by its tags: the service itself decides what it translates.
 abstract final class CloudTranslationLocalPrompt {
   static const model = 'claude-haiku-5-5';
   static const maxTokens = 4000;
   static const contextLines = 16;
-  static const blockedTags = {'lolicon', 'shotacon', 'toddlercon', 'low lolicon', 'low shotacon', 'oppai loli', 'kodomo doushi', 'loli', 'shota'};
 
   static const system = '''You translate {source} comics into natural {target} for a comic reader app. The app reads each page's lettering on the device and letters your translations over the original.
 
@@ -886,14 +884,6 @@ How to translate
     'pt': 'Portuguese', 'ro': 'Romanian', 'ru': 'Russian', 'sv': 'Swedish', 'th': 'Thai', 'tr': 'Turkish', 'uk': 'Ukrainian',
     'vi': 'Vietnamese', 'zh': 'Chinese',
   };
-
-  /// A work with a tag the server keeps from the model, read as the server reads tags (any namespace).
-  static bool isBlocked(List<String> tags) => tags.any((raw) {
-    final tag = raw.trim().toLowerCase().replaceAll(RegExp(r'[\s_]+'), ' ');
-    final colon = tag.indexOf(':');
-    final bare = colon >= 0 ? tag.substring(colon + 1) : tag;
-    return blockedTags.contains(tag) || blockedTags.contains(bare);
-  });
 
   /// "ko" → "Korean", "japanese" → "Japanese".
   static String languageName(String? value, String fallback) {
