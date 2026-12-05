@@ -14,6 +14,8 @@ import '../../core/support/l10n.dart';
 import '../../core/support/swift_json.dart';
 import '../../core/taste/taste_models.dart';
 import 'page_image_store.dart';
+import '../../core/usage/usage_ledger.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// Lets a removal made by accident come back to where it was, for as long as the app runs.
 class RemovedBookmark {
@@ -88,6 +90,7 @@ abstract final class ContentBookmarkAction {
         database.addWork(id, folder);
         session.savedFolders[id] = folder;
       }
+      UsageRecorder.shared.add(UsageKind.saves, UsageArea.comics);
       return const WorkSaveResult.added(TasteMode.comics);
     }
     final removed = session.removedBookmarks.remove(id);
@@ -116,6 +119,7 @@ abstract final class ContentBookmarkAction {
     final page = gallery?.pages.firstOrNull;
     if (page != null && images != null) unawaited(_storeCover(id, page, session: session, images: images));
     if (!session.isTesting) session.startCoverQueue?.call();
+    UsageRecorder.shared.add(UsageKind.saves, UsageArea.comics);
     return const WorkSaveResult.added(TasteMode.comics);
   }
 

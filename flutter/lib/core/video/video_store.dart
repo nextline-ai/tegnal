@@ -14,6 +14,8 @@ import 'tube_client.dart';
 import 'tube_parser.dart';
 import 'video_models.dart';
 import 'video_sources.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_recorder.dart';
 
 /// A video kept in the library, in a folder or in none.
 class VideoSaved {
@@ -410,6 +412,8 @@ class VideoStore extends ChangeNotifier {
   void save(VideoItem item, {String folderID = '', double? at, bool readsPage = true}) {
     final date = at ?? _now();
     item = stamped(item);
+    // A video newly kept in the library; Downloads and account imports (`readsPage` off) are not saves of their own.
+    if (readsPage && folderID != VideoFolder.downloadsID && !_savedIDs.contains(item.id)) UsageRecorder.shared.add(UsageKind.saves, UsageArea.video);
     // Saved again from a list, it keeps the tags it already has.
     if (item.tags == null) {
       final kept = allSaved.where((entry) => entry.id == item.id).firstOrNull?.item;

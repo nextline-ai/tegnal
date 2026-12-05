@@ -1,3 +1,4 @@
+import 'core/usage/usage_recorder.dart';
 import 'core/censor/censor_models.dart';
 import 'core/censor/censor_settings.dart';
 import 'core/addons/addon_store.dart';
@@ -267,6 +268,8 @@ Future<AppServices> _launch() async {
   final preferences = await PerfTrace.span('launch preferences', AppPreferences.load);
   ContentPreferences.defaults = preferences.defaults;
   PrivacySettings.load();
+  // The Usage page's record lives in these preferences.
+  UsageRecorder.shared = UsageRecorder(preferences: preferences.defaults);
   ReaderPreferences.install(preferences);
   // Learning mode reads whether it opens the app, and its sounds' switch, from the image-mode preferences.
   StudyMode.shared.attach(preferences.booruDefaults);

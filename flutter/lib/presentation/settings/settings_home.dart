@@ -27,7 +27,10 @@ enum SettingsCategory {
   help('Help & About', SystemColors.gray),
 
   /// Video mode's own page, a row at the top of its Settings.
-  playback('Video Playback', SystemColors.orange);
+  playback('Video Playback', SystemColors.orange),
+
+  /// The record of using TEGNAL, a row at the top of every mode's Settings, as Screen Time is in the system's.
+  usage('usage.title', SystemColors.indigo);
 
   const SettingsCategory(this.titleKey, this.tint);
   final String titleKey;
@@ -50,6 +53,7 @@ enum SettingsCategory {
     SettingsCategory.network => Icon(CupertinoIcons.globe, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.help => Icon(CupertinoIcons.question, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
     SettingsCategory.playback => Icon(CupertinoIcons.play_rectangle_fill, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
+    SettingsCategory.usage => Icon(CupertinoIcons.hourglass, size: size, color: CupertinoColors.white, fontWeight: FontWeight.w600),
   };
 
   /// Top-level groups, in order: what changes every visit first, help last.
@@ -72,8 +76,8 @@ enum SettingsCategory {
 
   static List<List<SettingsCategory>> groupsFor({required bool video}) => video ? videoGroups : groups;
 
-  /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) on top.
-  static List<SettingsCategory> shown({required bool video}) => [...groupsFor(video: video).expand((group) => group), video ? playback : addons];
+  /// Every page a mode's Settings opens: its groups, with Add-ons (comics and images) or Video Playback (video) and Usage on top.
+  static List<SettingsCategory> shown({required bool video}) => [...groupsFor(video: video).expand((group) => group), video ? playback : addons, usage];
 }
 
 /// A row that leads with a tile, as the top level of Settings lists its pages.
@@ -289,6 +293,12 @@ abstract final class SettingsCatalog {
       const SettingsItem('help.privacyPolicy', 'Privacy Policy', h),
       const SettingsItem('help.licenses', 'Open Source Licenses', h),
       const SettingsItem('help.reset', 'Reset Settings to Defaults', h, keywords: 'reset default'),
+      const SettingsItem(
+        'usage',
+        'usage.title',
+        SettingsCategory.usage,
+        keywords: 'usage screen time statistics stats history activity streak days record dashboard',
+      ),
     ];
   }
 
@@ -428,7 +438,10 @@ class _SettingsHomeState extends State<SettingsHome> {
             ],
           )
         else ...[
-          FormSection(rowColor: row, children: [...widget.top, if (!widget.video) _pageRow(SettingsCategory.addons)]),
+          FormSection(
+            rowColor: row,
+            children: [...widget.top, if (!widget.video) _pageRow(SettingsCategory.addons), _pageRow(SettingsCategory.usage)],
+          ),
           for (final group in SettingsCategory.groupsFor(video: widget.video)) ...[
             const SizedBox(height: 28),
             FormSection(

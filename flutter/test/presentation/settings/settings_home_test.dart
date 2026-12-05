@@ -28,9 +28,9 @@ void main() {
       );
     }
     expect(
-      {...SettingsCategory.groups.expand((group) => group), SettingsCategory.addons, SettingsCategory.playback},
+      {...SettingsCategory.groups.expand((group) => group), SettingsCategory.addons, SettingsCategory.playback, SettingsCategory.usage},
       SettingsCategory.values.toSet(),
-      reason: 'Add-ons sits with the website; Video Playback is video mode\'s',
+      reason: 'Add-ons sits with the website; Video Playback is video mode\'s; Usage is on top in every mode',
     );
     expect(SettingsCategory.groups.first.first, SettingsCategory.browsing, reason: 'what changes the most comes first');
     final group = SettingsCategory.groups.firstWhere((group) => group.contains(SettingsCategory.privacy));
@@ -58,6 +58,16 @@ void main() {
     expect(SettingsCatalog.search('picture in picture', images), isEmpty);
     expect(SettingsCategory.shown(video: true), isNot(contains(SettingsCategory.viewer)));
     expect(SettingsCategory.shown(video: false), isNot(contains(SettingsCategory.playback)));
+  });
+
+  test('Usage is a page at the top of every mode\'s Settings, and search finds it', () {
+    useLanguage('en');
+    for (final (booru, video) in [(false, false), (true, false), (true, true)]) {
+      expect(SettingsCategory.shown(video: video), contains(SettingsCategory.usage), reason: 'video: $video');
+      final items = SettingsCatalog.items(booru: booru, video: video);
+      expect(SettingsCatalog.search('screen time', items).first.id, 'usage', reason: 'booru: $booru, video: $video');
+      expect(SettingsCatalog.search('streak', items).map((item) => item.id), contains('usage'));
+    }
   });
 
   test('search matches titles, pages and keywords in the app language', () {
@@ -119,6 +129,11 @@ void main() {
       tester.getTopLeft(find.byKey(const Key('settings.category.addons'))).dy,
       closeTo(tester.getBottomLeft(find.byKey(const Key('top'))).dy, 1),
       reason: 'Add-ons sits right under the website',
+    );
+    expect(
+      tester.getTopLeft(find.byKey(const Key('settings.category.usage'))).dy,
+      closeTo(tester.getBottomLeft(find.byKey(const Key('settings.category.addons'))).dy, 1),
+      reason: 'Usage sits right under Add-ons, at the top',
     );
     await tester.tap(find.byKey(const Key('settings.category.viewer')));
     expect(opened, [SettingsCategory.viewer]);

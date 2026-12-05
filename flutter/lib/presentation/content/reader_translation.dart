@@ -13,6 +13,8 @@ import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import 'image_translation.dart';
 import 'page_image_store.dart';
+import '../../core/usage/usage_ledger.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// One image to translate: where it sits in the reading order, the key its balloons are kept
 /// under, and how its bytes are read (`ReaderTranslationJob`).
@@ -45,10 +47,13 @@ class ReaderTranslationCache {
 /// `ReaderTranslationSession`: translation mode. Once on, every page shows its translation over
 /// the original as it comes into view and the next spread is prepared ahead.
 class ReaderTranslationSession extends ChangeNotifier {
-  ReaderTranslationSession(this.preferences, {ReaderTranslationCache? cache, CloudTranslator? cloud})
+  ReaderTranslationSession(this.preferences, {ReaderTranslationCache? cache, CloudTranslator? cloud, this.usageArea = UsageArea.comics})
     : _cache = cache ?? ReaderTranslationCache.shared,
       _cloud = cloud ?? (AITranslationModel.cloud ? CloudTranslator.shared : null);
   final ReaderTranslationCache _cache;
+
+  /// Where translated pages are counted on the Usage page.
+  final UsageArea usageArea;
 
   /// AI translation goes through the chat server's Claude translation (cloud-translation.md); the on-device model only
   /// stands in when that cannot translate a page.
@@ -405,7 +410,10 @@ class ReaderTranslationSession extends ChangeNotifier {
         _completed.add(job.key);
         if (_idsByIndex[job.index] case final id?) _reportIds[job.key] = id;
         _storeRegions(job.key, regions, area);
-        if (area == null) _cache.store(regions, _cacheKey(job.key));
+        if (area == null) {
+          _cache.store(regions, _cacheKey(job.key));
+          UsageRecorder.shared.add(usesAI ? UsageKind.aiPages : UsageKind.standardPages, usageArea);
+        }
         if (manual && regions.isEmpty) message ??= L10n.text('No text to translate was found in this area.');
       }
     } on TranslationError catch (error) {

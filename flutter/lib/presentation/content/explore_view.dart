@@ -38,6 +38,8 @@ import 'page_image_store.dart';
 import 'reader_models.dart';
 import 'site_notice_banner.dart';
 import '../booru/censor_settings_view.dart';
+import '../../core/usage/usage_ledger.dart';
+import '../../core/usage/usage_recorder.dart';
 
 /// Explore: the connected site's latest works with language, category and sort
 /// filters, and the shared search field above them (`GalleryFeedView`).
@@ -354,6 +356,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     // Names typed in a translation add-on's words are searched as their tags, and the field shows the tags searched.
     final typed = (value ?? _search.text).trim();
     final text = AddonRuntime.shared.effects.searchQuery(typed, AddonMode.comics);
+    if (text.isNotEmpty) UsageRecorder.shared.add(UsageKind.searches, UsageArea.comics);
     if (text != typed) {
       final selection = TextSelection.collapsed(offset: text.length);
       _search.value = TextEditingValue(text: text, selection: selection);
