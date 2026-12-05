@@ -381,7 +381,11 @@ struct ChatCensorPreset: Codable, Equatable, Sendable {
         // Words go on the eye band when the window has one, else over everything it covers.
         let banded = layers.contains { $0.effect == .band }
         for index in layers.indices {
-            if effect != "same", layers[index].effect != .band, let value = CensorEffect(rawValue: effect) { layers[index].effect = value }
+            // A switch of effect starts that effect at its own strength; higher or lower then moves from there.
+            if effect != "same", layers[index].effect != .band, let value = CensorEffect(rawValue: effect), value != layers[index].effect {
+                layers[index].effect = value
+                layers[index].strength = value.defaultStrength
+            }
             if strength == "higher" { layers[index].strength = min(CensorSettings.strengthRange.upperBound, layers[index].strength * 1.5) }
             if strength == "lower" { layers[index].strength = max(CensorSettings.strengthRange.lowerBound, layers[index].strength / 1.5) }
             // The margin is the room around the kept part; what a window covers on top keeps its own.
