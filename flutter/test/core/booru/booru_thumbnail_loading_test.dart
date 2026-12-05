@@ -10,6 +10,7 @@ import 'package:tegnal/core/booru/booru_fixture_source.dart';
 import 'package:tegnal/core/booru/booru_image_cache.dart';
 import 'package:tegnal/core/booru/booru_models.dart';
 import 'package:tegnal/core/support/load_gate.dart';
+import 'package:tegnal/core/support/network_bypass.dart' show SiteCooldown;
 
 import '../../support/fixtures.dart';
 
@@ -59,6 +60,26 @@ void main() {
     expect(loader.finished, 0);
     expect(loader.cancelled, 1, reason: 'A cell scrolled past stops its download');
     expect(cache.inFlightCount, 0);
+  });
+
+  // `testAScreenOfThumbnailsDownloadsTogetherUpToTheGate`: at six at once, thirty thumbnails took
+  // five round trips before the last one showed.
+  test('a screen of thumbnails downloads together, up to the gate', () async {
+    final root = temporaryDirectory(addTearDown);
+    var active = 0, peak = 0;
+    final cache = BooruImageCache(
+      directory: Directory('${root.path}/cache'),
+      cancellableLoad: (url, server, cancel) async {
+        active++;
+        if (active > peak) peak = active;
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        active--;
+        return png;
+      },
+    );
+    await Future.wait([for (var index = 0; index < 30; index++) cache.load('https://example.test/screen-$index.png', server)]);
+    expect(peak, BooruImageCache.concurrentDownloads, reason: "A screen's thumbnails start together, up to the gate");
+    expect(BooruImageCache.concurrentDownloads, SiteCooldown.perSecond.round(), reason: 'The gate holds about one second of the pace');
   });
 
   test('a download another cell still waits for goes on', () async {
