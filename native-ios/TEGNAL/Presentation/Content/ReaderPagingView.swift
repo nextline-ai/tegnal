@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 struct ReaderPageImage {
     let hash: String
@@ -574,6 +575,14 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
             guard ReaderLongPage.pansWithin(axis: axis, movement: movement, offset: offset, range: offsetRange(axis)) else { return false }
         }
         return super.gestureRecognizerShouldBegin(recognizer)
+    }
+
+    /// A tall page with more above ([down], the finger moving down) or below: the vertical swipe scrolls it, instead of
+    /// closing the viewer or opening the work's information.
+    func holdsSwipe(down: Bool) -> Bool {
+        guard zoomScale <= 1.01, longAxis == .vertical else { return false }
+        let range = offsetRange(.vertical)
+        return down ? contentOffset.y > range.lowerBound + 0.5 : contentOffset.y < range.upperBound - 0.5
     }
 
     private func updatePanning() {
@@ -1433,7 +1442,9 @@ final class ExitGestureView: UIView, UIGestureRecognizerDelegate {
         var view = touch.view
         while let current = view {
             if current is UIControl { return false }
-            if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming { return false }
+            if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming || page.holdsSwipe(down: true) { return false }
+            // A long image in image mode's web view, scrolled down into it: the pull down scrolls back up.
+            if let web = current as? WKWebView, web.scrollView.contentOffset.y > 0.5 { return false }
             if let strip = current as? ReaderStripScrollView, strip.isZoomedIn { return false }
             view = current.superview
         }
@@ -1571,7 +1582,7 @@ final class InformationGestureView: UIView, UIGestureRecognizerDelegate {
         var view = touch.view
         while let current = view {
             if current is UIControl { return false }
-            if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming { return false }
+            if let page = current as? PageScrollView, page.zoomScale > 1.01 || page.isZooming || page.holdsSwipe(down: false) { return false }
             if let strip = current as? ReaderStripScrollView, strip.isZoomedIn { return false }
             view = current.superview
         }

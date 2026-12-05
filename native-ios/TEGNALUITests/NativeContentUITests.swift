@@ -806,11 +806,16 @@ final class NativeContentUITests: XCTestCase {
         tap(app, x: 0.9)
         sleep(1)
         XCTAssertLessThan(shown().frame.minY, screen.minY - screen.height * 0.6, "A side tap scrolls down the page first")
+        // Pulled down away from its top, the page scrolls back up instead of closing the reader.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        sleep(1)
+        XCTAssertTrue(shown().exists, "A pull down inside a long page scrolls it")
+        XCTAssertGreaterThan(shown().frame.minY, screen.minY - screen.height * 0.6, "It moved back up")
         menu(app)
         XCTAssertEqual(element(app, "reader.position").label, "페이지 1 / 3")
         element(app, "reader.menu.close").tap()
         // Swipes run along the page to its end, without turning it.
-        for _ in 0..<3 { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))) }
+        for _ in 0..<4 { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))) }
         sleep(1)
         XCTAssertEqual(shown().frame.maxY, screen.maxY, accuracy: 2, "At the end of the page")
         capture(app, "Long page scrolled to its end")
