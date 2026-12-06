@@ -345,9 +345,30 @@ void main() {
     expect(search.contains('excluded'), isFalse, reason: 'The remote search would read a minus as an ordinary word');
     expect(search.contains('artist:sample_artist'), isTrue);
     expect(items.contains(('categories', '2')), isTrue);
-    expect(items.any((item) => item.$1 == 'start-date'), isTrue);
+    expect(items.contains(('start-date', '${1800000000 - 7 * 86400}')), isTrue,
+        reason: "Seconds since 1970, as the site's own date filter sends it; a written date is ignored there");
     final suggestions = await source.suggestions('series:sam');
     expect(suggestions, [const TagSuggestion(namespace: 'series', name: 'sample_series')]);
+  });
+
+  // Explore's opening, recommended + popular today: each recommended language is the site's views ranking of the works
+  // posted in the past day; all time ranks every work.
+  test('the opening ranks each recommended language by views of the past day', () async {
+    final fixture = CatalogFixture(), source = MangaContentSource(transport: fixture.transport());
+    final opening = await source.list(const GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.today), offset: 0, count: 24);
+    expect(opening.ids, isNotEmpty);
+    final searches = fixture.requests.where((url) => url.path == '/ajax/search').map(ContentURL.queryItems).toList();
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    for (final language in GalleryQuery.recommendedLanguages) {
+      final lane = searches.firstWhere((items) => items.contains(('search', 'language:$language')));
+      expect(lane.contains(('sort', 'popular')), isTrue);
+      final start = int.parse(lane.firstWhere((item) => item.$1 == 'start-date').$2!);
+      expect((start - (now - 86400)).abs() < 120, isTrue);
+    }
+    expect(GallerySort.available, [GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year, GallerySort.allTime]);
+    final allTime = ContentURL.queryItems(DocumentCatalogSource.searchURL(const GalleryQuery(language: 'korean', sort: GallerySort.allTime), site: MangaUrls.home));
+    expect(allTime.contains(('sort', 'popular')), isTrue);
+    expect(allTime.any((item) => item.$1 == 'start-date'), isFalse);
   });
 
   test('translations keep their translated title while originals keep their own script', () {
