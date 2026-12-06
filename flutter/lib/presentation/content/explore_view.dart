@@ -100,7 +100,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     return !AuthorRuns.searchesOneArtist(_query.text, artists);
   }
 
-  // The main feed opens on the reader's language and Japanese, popular today (iOS does the same): the list most readers
+  // The main feed opens on the reader's language and Japanese, Popular (iOS does the same): the list most readers
   // share, so AI translations made for one reach the next. With Claude AI Translation off it opens as the reader last
   // left it. A website without the sort shows the latest.
   late final _opening = ExploreOpening.current();

@@ -336,7 +336,7 @@ class ContentEnvironment extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The first feed of the comics tab as Explore opens it: the reader's language and Japanese, popular today, or the
+  /// The first feed of the comics tab as Explore opens it: the reader's language and Japanese, Popular, or the
   /// reader's last choice there when Claude AI Translation is off.
   GalleryQuery get launchMangaQuery {
     final opening = ExploreOpening.current();

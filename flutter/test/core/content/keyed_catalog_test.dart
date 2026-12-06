@@ -331,7 +331,7 @@ void main() {
     expect(MangaUrls.keyedAPI.toString(), 'https://api.keyed.example/api.php');
     expect(MangaUrls.signInURL.toString(), 'https://keyed.example/bounce_login.php?b=d&bt=1');
     expect(MangaUrls.galleryUrl(3000), 'https://keyed.example/g/3000/${key(3000)}/');
-    expect(GallerySort.available, [GallerySort.latest, GallerySort.today, GallerySort.rated]);
+    expect(GallerySort.available, [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.rated]);
     expect(GalleryCategory.available.contains('western'), isTrue);
 
     final second = await source.list(const GalleryQuery(language: 'all'), offset: 3, count: 3);
@@ -748,6 +748,9 @@ void main() {
     final toplists = fixture.requests.where((url) => url.path == '/toplist.php').map((url) => url.query).toList();
     expect(toplists, ['tl=15&p=0', 'tl=15&p=1', 'tl=15&p=2'], reason: 'One request a page, each page asked once');
     expect(fixture.count('/popular'), 0);
+    final popular = await source.list(const GalleryQuery(language: 'all', sort: GallerySort.popular), offset: 0, count: 5);
+    expect(popular.ids, [2999, 3002, 3000, 3001, 2998], reason: 'Popular in every language is the same toplist');
+    expect(fixture.count('/toplist.php'), 3, reason: 'Read from what was already read');
   });
 
   // Its rankings mix every language (a Korean or Japanese work in one or two of fifty), so in one language, and in the
@@ -756,16 +759,18 @@ void main() {
     final fixture = KeyedFixture()..linksToplists = true;
     final source = MangaContentSource(transport: fixture.transport());
     await source.list(const GalleryQuery(language: 'all'), offset: 0, count: 3);
-    expect(GallerySort.availableIn('korean'), [GallerySort.latest, GallerySort.rated]);
-    expect(GallerySort.availableIn(GalleryQuery.recommended), [GallerySort.latest, GallerySort.rated]);
+    expect(GallerySort.availableIn('korean'), [GallerySort.popular, GallerySort.latest, GallerySort.rated]);
+    expect(GallerySort.availableIn(GalleryQuery.recommended), [GallerySort.popular, GallerySort.latest, GallerySort.rated]);
     expect(GallerySort.availableIn('all'),
-        [GallerySort.latest, GallerySort.today, GallerySort.rated, GallerySort.month, GallerySort.year, GallerySort.allTime]);
+        [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.rated, GallerySort.month, GallerySort.year, GallerySort.allTime]);
     expect(GallerySort.today.resolvedFor(GalleryQuery.recommended), GallerySort.rated, reason: 'The sort menu names what is read');
     expect(GallerySort.month.resolvedFor('korean'), GallerySort.rated);
     expect(GallerySort.latest.resolvedFor('korean'), GallerySort.latest);
 
-    final opening = await source.list(const GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.today), offset: 0, count: 24);
+    final opening = await source.list(const GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.popular), offset: 0, count: 24);
     expect(opening.ids, [3002, 3001, 3000, 2999, 2998]);
+    final jump = await source.pageJump(const GalleryQuery(language: 'korean', sort: GallerySort.popular), pageSize: 25);
+    expect(jump, const PageJump.unavailable(), reason: 'Paged by a cursor, as the highly rated search it reads');
     final searches = fixture.requests.where((url) => url.path == '/' && url.query.contains('f_srdd=4')).toList();
     for (final language in GalleryQuery.recommendedLanguages) {
       final term = KeyedCatalogSource.remoteTerm('language:$language');

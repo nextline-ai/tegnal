@@ -396,7 +396,12 @@ enum GallerySort {
 
   /// Keyed catalogs: the newest works readers rated four stars or more (the site's own minimum-rating
   /// search). Their rankings mix every language, so in one language this is the order nearest to popular.
-  rated;
+  rated,
+
+  /// Each website's own best popular list, full and pageable, worked out per website and language
+  /// (`popularOrder`). Explore opens on it while Claude AI Translation is on. An older version reads
+  /// the stored "popular" as an unknown value and opens on its default.
+  popular;
 
   String get rawValue => name;
   static GallerySort? fromRawValue(String value) => values.where((sort) => sort.name == value).firstOrNull;
@@ -419,15 +424,25 @@ enum GallerySort {
   ///   hold a work or two a page, so there the minimum-rating search stands in for them.
   static List<GallerySort> availableFor(MangaBackend backend,
       {required String language, required Set<KeyedFeature> features, required bool signedIn}) {
+    // Popular comes first on every website.
     switch (backend) {
       case MangaBackend.paged:
-        return const [GallerySort.latest];
+        return const [GallerySort.popular, GallerySort.latest];
       case MangaBackend.indexed:
-        return const [GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year];
+        return const [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year];
       case MangaBackend.document:
-        return const [GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year, GallerySort.allTime];
+        return const [
+          GallerySort.popular,
+          GallerySort.latest,
+          GallerySort.today,
+          GallerySort.week,
+          GallerySort.month,
+          GallerySort.year,
+          GallerySort.allTime,
+        ];
       case MangaBackend.keyed:
         return [
+          GallerySort.popular,
           GallerySort.latest,
           if (language == 'all') ...[
             GallerySort.today,
@@ -448,6 +463,27 @@ enum GallerySort {
   GallerySort resolvedIn(List<GallerySort> available) {
     final candidates = [this, if (ranksPopularity) ...[GallerySort.today, GallerySort.rated], GallerySort.latest];
     return candidates.firstWhere(available.contains, orElse: () => GallerySort.latest);
+  }
+
+  /// What Popular reads on a kind of website, in a language (iOS `GallerySort.popularOrder`, cloud-translation.md):
+  /// - indexed catalogs: their popular-today list files;
+  /// - keyed catalogs: in every language the past day's toplist (`today`); in one language, or the
+  ///   recommended pair, the highly rated search, since their rankings mix every language;
+  /// - document catalogs: `popular` itself, which the catalog reads as today's views ranking, then the
+  ///   week's, month's, year's and all time's, each without the works already shown, so a language
+  ///   with few works posted today still fills a whole list;
+  /// - paged catalogs: the latest works, their only order.
+  static GallerySort popularOrder(MangaBackend backend, {required String language}) => switch (backend) {
+    MangaBackend.indexed => GallerySort.today,
+    MangaBackend.keyed => language == 'all' ? GallerySort.today : GallerySort.rated,
+    MangaBackend.document => GallerySort.popular,
+    MangaBackend.paged => GallerySort.latest,
+  };
+
+  /// The order a website is asked for: an order it lacks becomes its nearest one, and Popular what it means there.
+  static GallerySort orderFor(GallerySort sort, MangaBackend backend, {required String language}) {
+    final resolved = sort.resolvedIn(availableFor(backend, language: language, features: MangaUrls.keyedFeatures, signedIn: SiteAccount.isSignedIn));
+    return resolved == GallerySort.popular ? popularOrder(backend, language: language) : resolved;
   }
 
   GallerySort resolvedFor(String language) => resolvedIn(availableIn(language));
@@ -472,6 +508,7 @@ enum GallerySort {
     allTime => L10n.text('Popular of All Time'),
     watched => L10n.text('Watched Tags'),
     rated => L10n.text('Highly Rated, Newest'),
+    popular => L10n.text('Popular'),
   };
 }
 
@@ -726,18 +763,19 @@ abstract final class ArtistBrowsing {
 }
 
 /// How Explore's main feed opens (iOS `ExploreOpening`, cloud-translation.md). While Claude AI Translation is on,
-/// everyone opens on Recommended and Popular Today, so translations made for one reader serve the next; with it off, the
-/// feed opens on the language and sort the reader last chose there. The launch warmup asks for the same.
+/// everyone opens on Recommended and Popular (each website's best popular list), so translations made for one reader
+/// serve the next; with it off, the feed opens on the language and sort the reader last chose there (Popular until they
+/// choose). The launch warmup asks for the same. A stored sort this version does not know opens on Popular.
 abstract final class ExploreOpening {
   static const languageKey = 'explore.mainLanguage';
   static const sortKey = 'explore.mainSort';
 
   static ({String language, GallerySort sort}) current({Preferences? defaults, bool? cloudTranslation}) {
-    if (cloudTranslation ?? CloudTranslationSwitch.isOn) return (language: GalleryQuery.recommended, sort: GallerySort.today);
+    if (cloudTranslation ?? CloudTranslationSwitch.isOn) return (language: GalleryQuery.recommended, sort: GallerySort.popular);
     final store = defaults ?? ContentPreferences.defaults;
     return (
       language: store.string(languageKey) ?? GalleryQuery.recommended,
-      sort: GallerySort.fromRawValue(store.string(sortKey) ?? '') ?? GallerySort.today,
+      sort: GallerySort.fromRawValue(store.string(sortKey) ?? '') ?? GallerySort.popular,
     );
   }
 
