@@ -337,7 +337,26 @@ struct ChatFixtureTransport: ChatTransport {
             let text = "Fixture summary #\(device.compactions): \(body?.messages.count ?? 0) messages" + (body?.summary == nil ? "" : " and the earlier summary")
             return (Data(#"{"summary":{"text":"\#(text)"},"cost":2,"credits":\#(device.credits)}"#.utf8), Self.response(request, 200))
         }
+        if path.hasSuffix("/v1/assist") { return Self.assist(request, device) }
         return (Data(#"{"error":"not_found"}"#.utf8), Self.response(request, 404))
+    }
+
+    /// §15: a canned Settings Assistant (no model), charged 3 credits an answer. "light" switches to the light theme,
+    /// "right to left" turns on right-to-left reading; anything else points at the Viewer page.
+    static func assist(_ request: URLRequest, _ device: Device) -> (Data, HTTPURLResponse) {
+        struct Body: Decodable { struct Message: Decodable { var role: String; var text: String }; var messages: [Message] }
+        guard let body = request.httpBody.flatMap({ try? JSONDecoder().decode(Body.self, from: $0) }), let last = body.messages.last?.text.lowercased() else {
+            return (Data(#"{"error":"request"}"#.utf8), response(request, 400))
+        }
+        guard device.weeklyLeft + device.bonus >= 3 else { return (Data(#"{"error":"credits"}"#.utf8), response(request, 429)) }
+        device.spend(3)
+        let change: (id: String, value: String, text: String)? =
+            ["light", "밝은", "ライト"].contains(where: last.contains) ? ("appearance.theme", "light", "Switched to the light theme.")
+            : ["right to left", "오른쪽", "右"].contains(where: last.contains) ? ("reader.rtl", "on", "Pages now read right to left.") : nil
+        let tool = change.map { #"{"name":"change_settings","input":{"changes":[{"id":"\#($0.id)","value":"\#($0.value)"}]}}"# }
+            ?? #"{"name":"open_page","input":{"page":"viewer"}}"#
+        let text = change?.text ?? "You'll find that on the Viewer page."
+        return (Data(#"{"text":"\#(text)","tools":[\#(tool)],"stop":"tool_use","cost":3,"credits":\#(device.credits)}"#.utf8), response(request, 200))
     }
 
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {

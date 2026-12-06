@@ -230,6 +230,20 @@ class ChatClient {
     return (text: text.characters.take(ChatSummary.maximumText).toString(), credits: ChatCredits.parse((answer as Map)['credits']));
   }
 
+  /// `POST /v1/assist` (§15): the Settings Assistant's answer — its words, the tools it calls and the credits left.
+  Future<ChatAssistAnswer> assist({required String token, required ChatAssistRequest request}) async {
+    final data = await _send(
+      ChatHttpRequest(
+        method: 'POST',
+        url: _url('v1/assist'),
+        headers: {'X-Tegnal-Client': clientTag, 'Authorization': 'Bearer $token', ..._json},
+        body: request.encode(),
+        timeout: const Duration(seconds: 60),
+      ),
+    );
+    return ChatAssistAnswer.parse(_decode(data)) ?? (throw ChatError.server(200));
+  }
+
   /// `POST /v1/chat`: the answer's events as they arrive. HTTP errors and `error` events end it with a [ChatError];
   /// cancelling the subscription stops the request.
   Stream<ChatEvent> chat({required String token, required ChatWireRequest request}) {
@@ -345,6 +359,148 @@ class ChatClient {
     final body = _decode(data.sublist(0, math.min(data.length, 16 * 1024)));
     final code = body is Map ? body['error'] : null;
     return ChatError.from(code: code is String ? code : null, status: status);
+  }
+}
+
+// MARK: - Settings Assistant (§15)
+
+/// One setting the Settings Assistant asks to change, by its id, to a value as text.
+class ChatAssistChange {
+  const ChatAssistChange(this.id, this.value);
+  final String id;
+  final String value;
+
+  Map<String, Object?> toJson() => {'id': id, 'value': value};
+
+  @override
+  bool operator ==(Object other) => other is ChatAssistChange && other.id == id && other.value == value;
+  @override
+  int get hashCode => Object.hash(id, value);
+  @override
+  String toString() => '$id=$value';
+}
+
+/// A tool the Settings Assistant calls: `change_settings` ([changes]) or `open_page` ([page]). On the wire `{name, input}`.
+class ChatAssistTool {
+  const ChatAssistTool(this.name, {this.changes = const [], this.page});
+  const ChatAssistTool.changing(List<ChatAssistChange> changes) : this(change, changes: changes);
+  const ChatAssistTool.opening(String page) : this(open, page: page);
+
+  static const change = 'change_settings', open = 'open_page';
+  final String name;
+  final List<ChatAssistChange> changes;
+  final String? page;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'input': name == change ? {'changes': [for (final one in changes) one.toJson()]} : {'page': ?page},
+  };
+
+  /// A tool as the server sends it; null when it is not an object with a name.
+  static ChatAssistTool? parse(Object? json) {
+    if (json is! Map || json['name'] is! String) return null;
+    final input = json['input'];
+    final changes = <ChatAssistChange>[];
+    String? page;
+    if (input is Map) {
+      if (input['changes'] case final List list) {
+        for (final one in list) {
+          if (one is Map && one['id'] is String && one['value'] is String) changes.add(ChatAssistChange(one['id'] as String, one['value'] as String));
+        }
+      }
+      if (input['page'] case final String value) page = value;
+    }
+    return ChatAssistTool(json['name'] as String, changes: changes, page: page);
+  }
+
+  @override
+  bool operator ==(Object other) => other is ChatAssistTool && other.name == name && other.page == page && _sameList(other.changes, changes);
+  @override
+  int get hashCode => Object.hash(name, page, Object.hashAll(changes));
+  @override
+  String toString() => 'ChatAssistTool($name, $changes, $page)';
+}
+
+bool _sameList<T>(List<T>? a, List<T>? b) {
+  if (a == null || b == null) return a == b;
+  if (a.length != b.length) return false;
+  for (var index = 0; index < a.length; index++) {
+    if (a[index] != b[index]) return false;
+  }
+  return true;
+}
+
+/// One message of the Settings Assistant's history: the user's request (with what the app did with the answer before
+/// it, [results]) or the assistant's answer (with the [tools] it called).
+class ChatAssistMessage {
+  const ChatAssistMessage({required this.role, required this.text, this.tools, this.results});
+  final String role;
+  final String text;
+  final List<ChatAssistTool>? tools;
+  final List<String>? results;
+
+  Map<String, Object?> toJson() => {
+    'role': role,
+    'text': text,
+    if (tools case final tools?) 'tools': [for (final tool in tools) tool.toJson()],
+    'results': ?results,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChatAssistMessage && other.role == role && other.text == text && _sameList(other.tools, tools) && _sameList(other.results, results);
+  @override
+  int get hashCode => Object.hash(role, text, tools == null ? null : Object.hashAll(tools!), results == null ? null : Object.hashAll(results!));
+  @override
+  String toString() => 'ChatAssistMessage($role, $text, $tools, $results)';
+}
+
+/// `POST /v1/assist`: the app's settings list and values now (data only: the prompt stays on the server) and the turns so far.
+class ChatAssistRequest {
+  const ChatAssistRequest({required this.locale, required this.catalog, required this.values, required this.messages});
+  final String locale;
+  final String catalog;
+  final String values;
+  final List<ChatAssistMessage> messages;
+
+  Map<String, Object?> toJson() => {
+    'locale': locale,
+    'catalog': catalog,
+    'values': values,
+    'messages': [for (final message in messages) message.toJson()],
+  };
+
+  List<int> encode() => utf8.encode(jsonEncode(toJson()));
+}
+
+/// The Settings Assistant's answer: its words, the tools it called (ones this build does not know left out), why it
+/// stopped, what it cost and the credits left.
+class ChatAssistAnswer {
+  const ChatAssistAnswer({required this.text, this.tools = const [], this.stop = 'end_turn', this.cost, this.credits});
+  final String text;
+  final List<ChatAssistTool> tools;
+  final String? stop;
+  final int? cost;
+  final ChatCredits? credits;
+
+  /// The model declined: nothing it called is applied.
+  bool get refused => stop == 'refusal';
+
+  static ChatAssistAnswer? parse(Object? json) {
+    if (json is! Map) return null;
+    final text = json['text'], tools = json['tools'], stop = json['stop'], cost = json['cost'];
+    return ChatAssistAnswer(
+      text: text is String ? text : '',
+      // A tool this build does not know is left out, not a failure.
+      tools: [
+        if (tools is List)
+          for (final raw in tools)
+            if (ChatAssistTool.parse(raw) case final tool? when tool.name == ChatAssistTool.change || tool.name == ChatAssistTool.open) tool,
+      ],
+      stop: stop is String ? stop : null,
+      cost: cost is int ? cost : (cost is double && cost == cost.roundToDouble() ? cost.toInt() : null),
+      credits: ChatCredits.parse(json['credits']),
+    );
   }
 }
 

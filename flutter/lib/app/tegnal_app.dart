@@ -806,6 +806,7 @@ class _RootState extends State<_Root> {
       ),
     ),
     recentWorks: services.recentWorks,
+    booru: _booru,
     openWork: (context, id) => _contentRoutes.openThumbnail(context, id),
     resetSettings: () => ModeSettingsReset.reset(booru: false, content: services.content, preferences: services.preferences),
     siteAccount: AppPlatform.hasWebView

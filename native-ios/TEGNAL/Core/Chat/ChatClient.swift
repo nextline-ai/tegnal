@@ -176,6 +176,17 @@ struct ChatClient: Sendable {
         return (String(text.prefix(ChatSummary.maximumText)), answer.credits)
     }
 
+    /// `POST /v1/assist` (§15): the Settings Assistant's answer — its words, the tools it calls and the credits left.
+    func assist(token: String, request body: ChatAssistRequest) async throws -> ChatAssistAnswer {
+        var request = post("v1/assist")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 60
+        request.httpBody = try JSONEncoder().encode(body)
+        let data = try await send(request)
+        guard let answer = try? JSONDecoder().decode(ChatAssistAnswer.self, from: data) else { throw ChatError.server(200) }
+        return answer
+    }
+
     /// `X-Tegnal-Client` on every request (§10.3): the platform and build, for the dashboard.
     static var clientTag: String { "ios/\(AppNotice.build)" }
 
@@ -207,6 +218,79 @@ struct ChatClient: Sendable {
         struct Body: Decodable { var error: String }
         return .from(code: (try? JSONDecoder().decode(Body.self, from: data))?.error, status: status)
     }
+}
+
+// MARK: - Settings Assistant (§15)
+
+/// A tool the Settings Assistant calls: `change_settings` (`changes`) or `open_page` (`page`). On the wire `{name, input}`.
+struct ChatAssistTool: Codable, Equatable, Sendable {
+    struct Change: Codable, Equatable, Sendable { var id: String; var value: String }
+    static let change = "change_settings", open = "open_page"
+    var name: String
+    var changes: [Change] = []
+    var page: String?
+
+    static func changing(_ changes: [Change]) -> Self { .init(name: change, changes: changes) }
+    static func opening(_ page: String) -> Self { .init(name: open, page: page) }
+
+    private enum Keys: String, CodingKey { case name, input }
+    private struct Input: Codable { var changes: [Change]?; var page: String? }
+
+    init(name: String, changes: [Change] = [], page: String? = nil) { self.name = name; self.changes = changes; self.page = page }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        name = try c.decode(String.self, forKey: .name)
+        let input = try? c.decodeIfPresent(Input.self, forKey: .input)
+        changes = input?.changes ?? []
+        page = input?.page
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(name == Self.change ? Input(changes: changes) : Input(page: page), forKey: .input)
+    }
+}
+
+/// `POST /v1/assist`: the app's settings list and values now (data only: the prompt stays on the server) and the turns so far.
+struct ChatAssistRequest: Encodable, Equatable, Sendable {
+    struct Message: Encodable, Equatable, Sendable {
+        var role: String
+        var text: String
+        var tools: [ChatAssistTool]?
+        var results: [String]?
+    }
+    var locale: String
+    var catalog: String
+    var values: String
+    var messages: [Message]
+}
+
+struct ChatAssistAnswer: Decodable, Equatable, Sendable {
+    var text: String
+    var tools: [ChatAssistTool]
+    var stop: String?
+    var cost: Int?
+    var credits: ChatCredits?
+
+    init(text: String, tools: [ChatAssistTool] = [], stop: String? = "end_turn", cost: Int? = nil, credits: ChatCredits? = nil) {
+        self.text = text; self.tools = tools; self.stop = stop; self.cost = cost; self.credits = credits
+    }
+
+    private enum Keys: String, CodingKey { case text, tools, stop, cost, credits }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        // A tool this build does not know is left out, not a failure.
+        let raw = (try? c.decodeIfPresent([ChatJSON].self, forKey: .tools)) ?? []
+        tools = raw.compactMap { $0.decoded(ChatAssistTool.self) }.filter { [ChatAssistTool.change, ChatAssistTool.open].contains($0.name) }
+        stop = (try? c.decodeIfPresent(String.self, forKey: .stop)) ?? nil
+        cost = (try? c.decodeIfPresent(Int.self, forKey: .cost)) ?? nil
+        credits = (try? c.decodeIfPresent(ChatCredits.self, forKey: .credits)) ?? nil
+    }
+
+    var refused: Bool { stop == "refusal" }
 }
 
 // MARK: - Device id and token

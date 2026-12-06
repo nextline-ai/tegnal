@@ -740,6 +740,8 @@ enum ChatError: Error, Equatable, LocalizedError, Sendable {
     case request
     /// 502 `upstream` or an `error` event: the reply could not be made.
     case upstream
+    /// 404 `off` (§12, §15): the feature is not configured on the server now.
+    case off
     case offline
     case server(Int)
 
@@ -757,6 +759,7 @@ enum ChatError: Error, Equatable, LocalizedError, Sendable {
         case "bot": return .bot
         case "request": return .request
         case "upstream": return .upstream
+        case "off": return .off
         default: return status == 401 ? .token : .server(status)
         }
     }
@@ -776,6 +779,7 @@ enum ChatError: Error, Equatable, LocalizedError, Sendable {
         case .bot: return L10n.text("chat.error.bot")
         case .request: return L10n.text("chat.error.request")
         case .upstream: return L10n.text("chat.error.upstream")
+        case .off: return L10n.text("assistant.error.off")
         case .offline: return L10n.text("chat.error.offline")
         case .server(let status): return L10n.text("chat.error.server", String(status))
         }

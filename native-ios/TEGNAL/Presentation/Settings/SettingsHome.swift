@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Settings' top level for either mode, as the system Settings app lays out its own: search, the
-/// mode's own connection rows, then a short list of pages, those that change the most first. Where
-/// Apple Intelligence runs, the Settings Assistant comes first and fills most of the first screen.
+/// mode's own connection rows, then a short list of pages, those that change the most first. The Settings Assistant
+/// (Claude through the chat server, on every device) comes first and fills most of the first screen.
 struct SettingsHome<Top: View>: View {
     let booru: Bool
     /// Video mode's Settings: its own pages, search list and assistant, apart from image mode's.
@@ -20,8 +20,7 @@ struct SettingsHome<Top: View>: View {
 
     var body: some View {
         if assistantAvailable {
-            // The model loads only once a request is being written, and its session ends with each
-            // answer, so Apple Intelligence stays off (and the phone cool) while Settings is just open.
+            // Nothing is sent while Settings is just open: only a request asked in the card goes to the server.
             list
         } else {
             list.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(L10n.text("Search Settings")))
@@ -34,7 +33,8 @@ struct SettingsHome<Top: View>: View {
             if env.discordInvitationVisible, trimmedQuery.isEmpty { Section { DiscordInvitationBanner() } }
             if assistantAvailable {
                 Section {
-                    SettingsAssistantHero(assistant: assistant, suggestions: suggestionKeys.map { L10n.text($0) }, minHeight: height * 0.7, ask: ask) { turn in
+                    SettingsAssistantHero(assistant: assistant, suggestions: suggestionKeys.map { L10n.text($0) }, minHeight: height * 0.7,
+                                          credits: env.chat.credits, ask: ask) { turn in
                         assistant.undo(turn, env: env, booru: booru, video: video)
                     }
                     .listRowInsets(EdgeInsets())
@@ -108,7 +108,7 @@ struct SettingsHome<Top: View>: View {
         if assistantAvailable {
             Section {
                 Button { ask(trimmedQuery); query = "" } label: {
-                    Label(L10n.text("Ask Apple Intelligence: “%@”", trimmedQuery), systemImage: "apple.intelligence")
+                    Label(L10n.text("assistant.askQuery", trimmedQuery), systemImage: "sparkles")
                 }.disabled(assistant.busy).accessibilityIdentifier("settings.assistant.ask")
             }
         }
@@ -130,13 +130,14 @@ struct SettingsHome<Top: View>: View {
     }
 }
 
-/// The Settings Assistant where Apple Intelligence runs: a large card with the Apple Intelligence
-/// glow in system colors, suggestions to start, the latest requests with what changed and Undo, and a
-/// field to ask in.
+/// The Settings Assistant: a large card with a glow in system colors, suggestions to start, the latest requests with
+/// what changed and Undo, a field to ask in, and the AI chatbot credits it uses.
 struct SettingsAssistantHero: View {
     let assistant: SettingsAssistant
     let suggestions: [String]
     let minHeight: CGFloat
+    /// The chat credits the assistant spends, when known (from the chatbots or the last answer).
+    var credits: ChatCredits?
     let ask: (String) -> Void
     let undo: (SettingsAssistant.Turn.ID) -> Void
     @State private var request = ""
@@ -145,7 +146,7 @@ struct SettingsAssistantHero: View {
     @State private var fieldMinHeight: CGFloat = 46
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The system colors of the Apple Intelligence glow.
+    /// The system colors of the glow.
     static let glow: [Color] = [.blue, .purple, .pink, .orange, .cyan, .blue]
     static let symbolStyle = LinearGradient(colors: [.orange, .pink, .purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
     private static let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
@@ -157,9 +158,7 @@ struct SettingsAssistantHero: View {
             if assistant.turns.isEmpty { suggestionList } else { conversation }
             Spacer(minLength: 20)
             composer
-            Text(L10n.text("Changes are made on this device by Apple Intelligence, and each can be undone."))
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .padding(.top, 10)
+            footer.padding(.top, 10)
         }
         .padding(20)
         .frame(maxWidth: .infinity, minHeight: minHeight)
@@ -171,7 +170,7 @@ struct SettingsAssistantHero: View {
 
     private var header: some View {
         VStack(spacing: 10) {
-            Image(systemName: "apple.intelligence")
+            Image(systemName: "sparkles")
                 .font(.system(size: 52, weight: .regular))
                 .foregroundStyle(Self.symbolStyle)
                 .symbolEffect(.pulse, isActive: assistant.busy && !reduceMotion)
@@ -214,14 +213,14 @@ struct SettingsAssistantHero: View {
                     if turn.pending {
                         HStack(spacing: 8) {
                             ProgressView()
-                            Text(L10n.text("Changing settings…")).foregroundStyle(.secondary)
+                            Text(L10n.text("assistant.working")).foregroundStyle(.secondary)
                         }
                     } else {
                         Label {
-                            Text(turn.reply).fixedSize(horizontal: false, vertical: true)
+                            Text(Self.styled(turn.reply)).fixedSize(horizontal: false, vertical: true)
                         } icon: {
                             if turn.failed { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                            else { Image(systemName: "apple.intelligence").foregroundStyle(Self.symbolStyle) }
+                            else { Image(systemName: "sparkles").foregroundStyle(Self.symbolStyle) }
                         }
                         .accessibilityIdentifier("settings.assistant.reply")
                         if !turn.changes.isEmpty {
@@ -256,7 +255,6 @@ struct SettingsAssistantHero: View {
             TextField(L10n.text("Ask for a change"), text: $request, axis: .vertical)
                 .lineLimit(1...4)
                 .focused($focused)
-                .onChange(of: focused) { _, editing in if editing { SettingsAssistant.prewarm() } }
                 .submitLabel(.send)
                 .onSubmit(send)
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -274,9 +272,26 @@ struct SettingsAssistantHero: View {
             }
             .buttonStyle(.borderless)
             .disabled(request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || assistant.busy)
-            .accessibilityLabel(L10n.text("Ask Apple Intelligence"))
+            .accessibilityLabel(L10n.text("assistant.ask"))
             .accessibilityIdentifier("settings.assistant.send")
         }
+    }
+
+    /// Where the answers come from and what they spend; the credits left once they are known.
+    private var footer: some View {
+        VStack(spacing: 4) {
+            Text(L10n.text("assistant.footer"))
+            if let credits {
+                Text(L10n.text("assistant.creditsLeft", credits.left.formatted())).monospacedDigit()
+                    .accessibilityIdentifier("settings.assistant.credits")
+            }
+        }
+        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+    }
+
+    /// An answer's inline Markdown (bold, italics, code) as styled text; anything else as written.
+    static func styled(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 
     private func send() {

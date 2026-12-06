@@ -2761,8 +2761,6 @@
 "Start & Safe Mode" = "起動とセーフモード";
 "Help & About" = "ヘルプとApp情報";
 "Search Settings" = "設定を検索";
-"Ask Apple Intelligence" = "Apple Intelligenceに頼む";
-"Ask Apple Intelligence: “%@”" = "Apple Intelligenceに頼む:「%@」";
 "Settings Assistant" = "設定アシスタント";
 "Show thumbnails in two big columns" = "サムネイルを2列で大きく表示";
 "Always load original images" = "常にオリジナル画像を読み込む";
@@ -2770,12 +2768,9 @@
 "Read right to left like manga" = "マンガのように右から左に読む";
 "Scroll through works like a webtoon" = "Webtoonのように縦スクロール";
 "No Matching Settings" = "一致する設定はありません";
-"Changing settings…" = "設定を変更中…";
 "Undone" = "取り消し済み";
 "Open %@" = "%@を開く";
 "Nothing was changed. Try saying which setting and how." = "変更はありません。どの設定をどう変えるか入力してください。";
-"Apple Intelligence couldn’t handle this request. Try other words, or find the setting below." = "Apple Intelligenceはこのリクエストを処理できませんでした。別の言葉で頼むか、下から設定を探してください。";
-"Apple Intelligence doesn’t support this language yet. Try asking in English." = "Apple Intelligenceはまだこの言語に対応していません。英語で頼んでみてください。";
 "This request is too long. Try a shorter one." = "リクエストが長すぎます。短くしてみてください。";
 "Apple Intelligence isn’t available right now. Try again in a moment." = "現在Apple Intelligenceを利用できません。しばらくしてからもう一度お試しください。";
 "Explore & Search Filters" = "探索・検索フィルタ";
@@ -2786,9 +2781,16 @@
 "settings.value.on" = "オン";
 "settings.value.off" = "オフ";
 "Tell me how you’d like TEGNAL to work, and I’ll change the settings for you." = "TEGNALをどう使いたいか教えてください。設定を代わりに変更します。";
-"Changes are made on this device by Apple Intelligence, and each can be undone." = "Apple Intelligenceがこのデバイス上で変更し、変更はそれぞれ取り消せます。";
 "Ask for a change" = "変えたいことを入力";
 "Changed %@." = "%@を変更しました。";
+"assistant.ask" = "設定アシスタントに聞く";
+"assistant.askQuery" = "設定アシスタントに聞く:「%@」";
+"assistant.working" = "考え中…";
+"assistant.footer" = "回答はTEGNALのサーバー経由でClaude(Anthropic)が作成し、AIチャットボットのクレジットを使います。リクエストとこのモードの設定が送信され、変更はそれぞれ元に戻せます。";
+"assistant.creditsLeft" = "残りクレジット %@";
+"assistant.notChanged" = "変更できなかった設定: %@。";
+"assistant.error.refused" = "このリクエストにはお応えできません。言い方を変えるか、下から設定を探してください。";
+"assistant.error.off" = "現在、設定アシスタントは使えません。下から設定を探してください。";
 
 "%@ works in a row" = "続けて投稿された作品 %@件";
 "Shows all works by this artist" = "この作家の作品をすべて表示します";

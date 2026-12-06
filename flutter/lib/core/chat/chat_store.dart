@@ -551,6 +551,37 @@ class ChatStore extends ChangeNotifier {
 
   ChatBot? bot(String id) => list?.bots.where((bot) => bot.id == id).firstOrNull;
 
+  // MARK: Settings Assistant (§15)
+
+  /// The Settings Assistant's answer to one request, charged to the chat credits. Registers this device first when it
+  /// has no token, and once again when the server no longer knows it. The credits shown follow the answer; when there
+  /// are not enough the list is read again, so the reset time and what is left are current.
+  Future<ChatAssistAnswer> assist(ChatAssistRequest request) async {
+    try {
+      final answer = await _assistOnce(request);
+      if (answer.credits case final fresh?) {
+        credits = fresh;
+        _changed();
+      }
+      return answer;
+    } on ChatError catch (error) {
+      if (error == ChatError.credits) await refreshBots();
+      rethrow;
+    }
+  }
+
+  Future<ChatAssistAnswer> _assistOnce(ChatAssistRequest request) async {
+    if (!await register() || credentials.token == null) throw listError ?? ChatError.offline;
+    try {
+      return await client.assist(token: credentials.token!, request: request);
+    } on ChatError catch (error) {
+      if (error != ChatError.token) rethrow;
+      _forget();
+      if (!await register() || credentials.token == null) throw ChatError.token;
+      return client.assist(token: credentials.token!, request: request);
+    }
+  }
+
   // MARK: Conversations (§8.1)
 
   /// The chat list: conversations with something in them, newest first.
