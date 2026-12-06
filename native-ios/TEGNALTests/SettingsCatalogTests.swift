@@ -407,7 +407,7 @@ import XCTest
             .init(text: "Switched to the light theme.", tools: [.changing([.init(id: "appearance.theme", value: "light")])], stop: "tool_use", cost: 3),
             .init(text: "You'll find that on the Viewer page.", tools: [.opening("viewer")], stop: "tool_use", cost: 3),
         ]
-        let assistant = SettingsAssistant(send: { request in sent.append(request); return answers.removeFirst() })
+        let assistant = SettingsAssistant(send: { request in sent.append(request); return answers.removeFirst() }, onDevice: nil)
 
         await assistant.ask("  use the light theme  ", env: env, booru: false)
         XCTAssertEqual(env.appTheme, .light)
@@ -446,7 +446,7 @@ import XCTest
             .failure(.offline),
             .failure(.off),
         ]
-        let assistant = SettingsAssistant(send: { request in sent.append(request); return try outcomes.removeFirst().get() })
+        let assistant = SettingsAssistant(send: { request in sent.append(request); return try outcomes.removeFirst().get() }, onDevice: nil)
         await assistant.ask("something odd", env: env, booru: false)
         XCTAssertEqual(env.appTheme, .dark, "a refused answer's tools are never applied")
         XCTAssertEqual(assistant.turns.last?.reply, L10n.text("assistant.error.refused"))
@@ -540,5 +540,163 @@ import XCTest
         do { _ = try await offline.assist(request); XCTFail("offline") } catch { XCTAssertEqual(error as? ChatError, .offline) }
         quiet.respond = { _ in (404, #"{"error":"off"}"#) }
         do { _ = try await offline.assist(request); XCTFail("off") } catch { XCTAssertEqual(error as? ChatError, .off) }
+    }
+}
+
+/// The on-device engine beside Claude: the automatic fallback, Use On-Device AI Only, and what the answer says. The engine
+/// is a stub: no model runs here.
+@MainActor final class SettingsAssistantOnDeviceTests: XCTestCase {
+    private var language = ""
+    override func setUp() { super.setUp(); language = L10n.appLanguage; L10n.appLanguage = "en" }
+    override func tearDown() { L10n.appLanguage = language; super.tearDown() }
+
+    private func environment() throws -> AppEnvironment {
+        let name = "settings-assistant-device-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return AppEnvironment(database: try .inMemory(), browserPreferences: defaults)
+    }
+
+    /// An engine that turns right to left on, and counts what it was asked.
+    @MainActor private final class Engine {
+        var available = true
+        var asked: [(request: String, history: Int)] = []
+        var failure: Error?
+        var engine: SettingsAssistant.OnDeviceEngine {
+            .init(name: "Apple Intelligence", isAvailable: { [unowned self] in available }) { [unowned self] request, items, _, history in
+                asked.append((request, history.count))
+                XCTAssertTrue(items.contains { $0.id == "reader.rtl" })
+                if let failure { throw failure }
+                return SettingsAssistant.Plan(changes: [("reader.rtl", "on")], reply: "ignored").answer
+            }
+        }
+    }
+
+    func testEveryKindOfClaudeFailureFallsBackOnDeviceAndSaysWhy() async throws {
+        let failures: [(ChatError, String)] = [
+            (.offline, "assistant.reason.offline"), (.credits, "assistant.reason.credits"), (.budget, "assistant.reason.budget"),
+            (.closed, "assistant.reason.off"), (.off, "assistant.reason.off"), (.upstream, "assistant.reason.server"),
+            (.server(500), "assistant.reason.server"), (.token, "assistant.reason.signIn"), (.rate, "assistant.reason.busy"),
+            (.request, "assistant.reason.server"),
+        ]
+        for (failure, reason) in failures {
+            let env = try environment()
+            ReaderPreferences.defaults.removeObject(forKey: "reader.rtl")
+            defer { ReaderPreferences.defaults.removeObject(forKey: "reader.rtl") }
+            let engine = Engine()
+            var sent = 0
+            let assistant = SettingsAssistant(send: { _ in sent += 1; throw failure }, onDevice: engine.engine)
+            assistant.onDeviceOnly = { false }
+            await assistant.ask("read right to left", env: env, booru: false)
+            let turn = try XCTUnwrap(assistant.turns.last)
+            XCTAssertEqual(sent, 1, "Claude is asked first")
+            XCTAssertEqual(engine.asked.count, 1, "\(failure)")
+            XCTAssertFalse(turn.failed, "\(failure)")
+            XCTAssertEqual(turn.changes.map(\.itemID), ["reader.rtl"], "\(failure)")
+            XCTAssertEqual(ReaderPreferences.defaults.bool(forKey: "reader.rtl"), true)
+            XCTAssertEqual(turn.reply, L10n.text("Changed %@.", L10n.text("Read Right to Left")), "the reply names the change exactly")
+            XCTAssertEqual(turn.onDevice, "Apple Intelligence")
+            XCTAssertEqual(SettingsAssistant.caption(turn), L10n.text("assistant.onDevice.fallback", "Apple Intelligence", L10n.text(reason)), "\(failure)")
+            XCTAssertTrue(turn.answered, "an on-device answer goes back as history like Claude's")
+        }
+    }
+
+    func testARefusalIsNotAFailureAndClaudesAnswerHasNoCaption() async throws {
+        let env = try environment()
+        let engine = Engine()
+        var answers: [ChatAssistAnswer] = [.init(text: "", stop: "refusal", cost: 0), .init(text: "It's on the Viewer page.", tools: [.opening("viewer")])]
+        let assistant = SettingsAssistant(send: { _ in answers.removeFirst() }, onDevice: engine.engine)
+        assistant.onDeviceOnly = { false }
+        await assistant.ask("something odd", env: env, booru: false)
+        XCTAssertEqual(assistant.turns.last?.reply, L10n.text("assistant.error.refused"))
+        await assistant.ask("where is reading direction?", env: env, booru: false)
+        XCTAssertTrue(engine.asked.isEmpty, "Claude answered both: the on-device engine is not asked")
+        XCTAssertNil(SettingsAssistant.caption(try XCTUnwrap(assistant.turns.last)))
+    }
+
+    func testOnDeviceOnlyNeverCallsTheServer() async throws {
+        let env = try environment()
+        defer { ReaderPreferences.defaults.removeObject(forKey: "reader.rtl") }
+        let engine = Engine()
+        var sent = 0
+        let assistant = SettingsAssistant(send: { _ in sent += 1; return .init(text: "no") }, onDevice: engine.engine)
+        assistant.onDeviceOnly = { true }
+        await assistant.ask("read right to left", env: env, booru: false)
+        await assistant.ask("and again", env: env, booru: false)
+        XCTAssertEqual(sent, 0)
+        XCTAssertEqual(engine.asked.map(\.history), [0, 1], "earlier on-device answers go to the next request")
+        XCTAssertEqual(SettingsAssistant.caption(try XCTUnwrap(assistant.turns.first)), L10n.text("assistant.onDevice.answered", "Apple Intelligence"))
+
+        engine.available = false
+        await assistant.ask("one more", env: env, booru: false)
+        XCTAssertEqual(sent, 0, "still never the server, even when the device cannot answer")
+        XCTAssertEqual(assistant.turns.last?.reply, L10n.text("assistant.onDevice.unavailable"))
+        XCTAssertTrue(assistant.turns.last?.failed == true)
+
+        engine.available = true
+        engine.failure = CancellationError()
+        await assistant.ask("fails", env: env, booru: false)
+        XCTAssertEqual(assistant.turns.last?.reply, L10n.text("assistant.onDevice.unavailable"))
+        XCTAssertEqual(sent, 0)
+    }
+
+    func testWithoutAnOnDeviceModelTheErrorStaysAndTheSwitchIsHidden() async throws {
+        let env = try environment()
+        let engine = Engine()
+        engine.available = false
+        let assistant = SettingsAssistant(send: { _ in throw ChatError.offline }, onDevice: engine.engine)
+        assistant.onDeviceOnly = { false }
+        XCTAssertNil(assistant.availableOnDevice, "ⓘ shows Use On-Device AI Only only where the model can answer")
+        await assistant.ask("read right to left", env: env, booru: false)
+        XCTAssertEqual(assistant.turns.last?.reply, L10n.text("chat.error.offline"))
+        XCTAssertTrue(engine.asked.isEmpty)
+        engine.available = true
+        XCTAssertEqual(assistant.availableOnDevice?.name, "Apple Intelligence")
+        XCTAssertNil(SettingsAssistant(onDevice: nil).availableOnDevice)
+
+        // Both fail: Claude's own error, as without the on-device model.
+        engine.failure = CancellationError()
+        let both = SettingsAssistant(send: { _ in throw ChatError.credits }, onDevice: engine.engine)
+        both.onDeviceOnly = { false }
+        await both.ask("read right to left", env: env, booru: false)
+        XCTAssertTrue(both.turns.last?.outOfCredits == true)
+        XCTAssertNil(both.turns.last?.onDevice)
+    }
+
+    func testTheSwitchIsStoredOnThisDeviceOnlyAndOffByDefault() {
+        let saved = UserDefaults.standard.object(forKey: SettingsAssistant.onDeviceOnlyKey)
+        defer { UserDefaults.standard.set(saved, forKey: SettingsAssistant.onDeviceOnlyKey) }
+        UserDefaults.standard.removeObject(forKey: SettingsAssistant.onDeviceOnlyKey)
+        XCTAssertFalse(SettingsAssistant.onDeviceOnlySetting)
+        SettingsAssistant.onDeviceOnlySetting = true
+        XCTAssertTrue(SettingsAssistant(onDevice: nil).onDeviceOnly())
+        XCTAssertFalse(LibrarySyncAdapter.commonPreferences.contains(SettingsAssistant.onDeviceOnlyKey), "never synced or backed up")
+    }
+
+    func testThePlanBecomesClaudesToolsAndKeepsTheRequestsTags() {
+        let changing = SettingsAssistant.Plan(changes: [("reader.rtl", "on")], reply: "words", open: "viewer").answer
+        XCTAssertEqual(changing.tools, [.changing([.init(id: "reader.rtl", value: "on")])], "a page only when nothing changes")
+        XCTAssertEqual(changing.text, "")
+        XCTAssertEqual(changing.cost, 0)
+        let opening = SettingsAssistant.Plan(reply: "It is on the Viewer page.", open: "viewer").answer
+        XCTAssertEqual(opening.tools, [.opening("viewer")])
+        XCTAssertEqual(opening.text, "It is on the Viewer page.")
+
+        let items = SettingsCatalog.items(booru: false)
+        XCTAssertEqual(SettingsAssistant.requestTags("Hide “artist:some_one” and big_breasts, please."), ["artist:some_one", "big_breasts"])
+        let masked = SettingsAssistant.maskingTags("Hide male:males_only and big_breasts, then show male:males_only")
+        XCTAssertEqual(masked.request, "Hide TAG1 and TAG2, then show TAG1")
+        let plan = SettingsAssistant.unmaskingTags(masked.tags, in: .init(changes: [("search.hideTags", "TAG2"), ("reader.rtl", "on")], reply: "Hid TAG2."), items: items)
+        XCTAssertEqual(plan.reply, "Hid big_breasts.")
+        XCTAssertEqual(plan.changes.map(\.value), ["big_breasts", "on"])
+    }
+
+    func testTheSmallModelsListHasOnlyChangeableSettingsWithoutTheTags() throws {
+        let env = try environment()
+        env.defaultExcludedTags = "secret:one secret:two"
+        let text = SettingsAssistant.onDeviceCatalog(SettingsCatalog.items(booru: false), env: env)
+        XCTAssertTrue(text.split(separator: "\n").contains { $0.hasPrefix("search.hideTags |") && $0.hasSuffix("now: 2 tags") })
+        XCTAssertFalse(text.contains("secret:"))
+        XCTAssertFalse(text.contains("browse.recent |"))
     }
 }

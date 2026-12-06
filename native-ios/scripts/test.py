@@ -79,7 +79,7 @@ SCOPES = {
     "generation": ["GenerationTests"],
     "presentation": ["AppPresentationTests"],
     "settings": ["SettingsCatalogTests"],
-    "settings-assistant": ["SettingsAssistantTests"],
+    "settings-assistant": ["SettingsAssistantTests", "SettingsAssistantOnDeviceTests"],
     "video": ["VideoTests", "VideoSiteTests"],
 }
 

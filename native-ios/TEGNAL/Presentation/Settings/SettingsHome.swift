@@ -34,7 +34,7 @@ struct SettingsHome<Top: View>: View {
             if assistantAvailable {
                 Section {
                     SettingsAssistantHero(assistant: assistant, suggestions: suggestionKeys.map { L10n.text($0) }, minHeight: height * 0.7,
-                                          credits: env.chat.credits, ask: ask) { turn in
+                                          credits: env.chat.credits, onDevice: assistant.availableOnDevice?.name, ask: ask) { turn in
                         assistant.undo(turn, env: env, booru: booru, video: video)
                     }
                     .listRowInsets(EdgeInsets())
@@ -138,6 +138,8 @@ struct SettingsAssistantHero: View {
     let minHeight: CGFloat
     /// The chat credits the assistant spends, when known (from the chatbots or the last answer).
     var credits: ChatCredits?
+    /// The on-device engine that can answer now ("Apple Intelligence"): ⓘ offers Use On-Device AI Only only then.
+    var onDevice: String?
     let ask: (String) -> Void
     let undo: (SettingsAssistant.Turn.ID) -> Void
     @State private var request = ""
@@ -158,12 +160,13 @@ struct SettingsAssistantHero: View {
             if assistant.turns.isEmpty { suggestionList } else { conversation }
             Spacer(minLength: 20)
             composer
-            footer.padding(.top, 10)
         }
         .padding(20)
         .frame(maxWidth: .infinity, minHeight: minHeight)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: Self.shape)
         .overlay { border }
+        // Where answers come from, the credits and the on-device switch wait behind ⓘ instead of taking room below.
+        .overlay(alignment: .topTrailing) { SettingsAssistantInfoButton(credits: credits, onDevice: onDevice).padding(10) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings.assistant")
     }
@@ -223,6 +226,11 @@ struct SettingsAssistantHero: View {
                             else { Image(systemName: "sparkles").foregroundStyle(Self.symbolStyle) }
                         }
                         .accessibilityIdentifier("settings.assistant.reply")
+                        if let caption = SettingsAssistant.caption(turn) {
+                            Label(caption, systemImage: "iphone")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.assistant.caption")
+                        }
                         if !turn.changes.isEmpty {
                             VStack(spacing: 0) {
                                 ForEach(turn.changes) { change in
@@ -277,18 +285,6 @@ struct SettingsAssistantHero: View {
         }
     }
 
-    /// Where the answers come from and what they spend; the credits left once they are known.
-    private var footer: some View {
-        VStack(spacing: 4) {
-            Text(L10n.text("assistant.footer"))
-            if let credits {
-                Text(L10n.text("assistant.creditsLeft", credits.left.formatted())).monospacedDigit()
-                    .accessibilityIdentifier("settings.assistant.credits")
-            }
-        }
-        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-    }
-
     /// An answer's inline Markdown (bold, italics, code) as styled text; anything else as written.
     static func styled(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
@@ -314,6 +310,48 @@ struct SettingsAssistantHero: View {
             }
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// ⓘ at the assistant card's corner, as Settings' other ⓘ buttons look: where answers come from, what they spend and the
+/// credits left, and where on-device AI runs, Use On-Device AI Only. A popover on iPad and iPhone alike.
+struct SettingsAssistantInfoButton: View {
+    var credits: ChatCredits?
+    var onDevice: String?
+    @State private var presented = false
+    @SwiftUI.AppStorage(SettingsAssistant.onDeviceOnlyKey) private var onDeviceOnly = false
+
+    var body: some View {
+        Button { presented = true } label: {
+            Image(systemName: "info.circle").font(.body).foregroundStyle(.secondary)
+                .frame(width: 32, height: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(L10n.text("About %@", L10n.text("Settings Assistant")))
+        .accessibilityIdentifier("settings.assistant.info")
+        .popover(isPresented: $presented) {
+            info.presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var info: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.text("Settings Assistant")).font(.headline)
+            Text(L10n.text("assistant.footer")).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            if let credits {
+                Text(L10n.text("assistant.creditsLeft", credits.left.formatted())).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    .accessibilityIdentifier("settings.assistant.credits")
+            }
+            if let onDevice {
+                Divider()
+                Toggle(L10n.text("assistant.onDeviceOnly"), isOn: $onDeviceOnly)
+                    .accessibilityIdentifier("settings.assistant.onDeviceOnly")
+                Text(L10n.text("assistant.onDeviceOnly.footer", onDevice))
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(18)
+        .frame(idealWidth: 340, maxWidth: 380)
     }
 }
 

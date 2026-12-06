@@ -2791,6 +2791,20 @@
 "assistant.notChanged" = "바꾸지 못한 설정: %@.";
 "assistant.error.refused" = "이 요청에는 도와드릴 수 없어요. 다르게 말해 보거나 아래에서 설정을 찾아보세요.";
 "assistant.error.off" = "지금은 설정 도우미를 쓸 수 없어요. 아래에서 설정을 찾아보세요.";
+"assistant.onDeviceOnly" = "온디바이스 AI만 사용";
+"assistant.onDeviceOnly.footer" = "Claude 대신 이 기기의 %1$@(으)로 답해요. 무료이고 기기 밖으로 나가지 않지만 성능은 낮아요. TEGNAL 서버로는 아무것도 보내지 않아요. 이 설정이 꺼져 있을 때 Claude를 쓸 수 없으면 도우미가 알아서 %1$@(으)로 바꿔 답해요.";
+"assistant.onDevice.answered" = "기기의 %@(으)로 답함";
+"assistant.onDevice.fallback" = "기기의 %1$@(으)로 답함 — Claude를 쓸 수 없음: %2$@";
+"assistant.onDevice.unavailable" = "지금은 온디바이스 AI를 쓸 수 없어요. 나중에 다시 해 보거나 ⓘ에서 ‘온디바이스 AI만 사용’을 끄세요.";
+"assistant.onDevice.refused" = "%@이(가) 이 요청을 처리하지 못했어요. 다르게 말해 보거나 아래에서 설정을 찾아보세요.";
+"assistant.onDevice.language" = "%@은(는) 아직 이 언어를 지원하지 않아요. 영어로 물어보세요.";
+"assistant.reason.offline" = "인터넷 연결 없음";
+"assistant.reason.credits" = "크레딧 부족";
+"assistant.reason.budget" = "이번 달 한도 도달";
+"assistant.reason.off" = "잠시 꺼져 있음";
+"assistant.reason.signIn" = "기기 인증 실패";
+"assistant.reason.busy" = "요청이 너무 많음";
+"assistant.reason.server" = "서버 오류";
 
 "%@ works in a row" = "연달아 올라온 작품 %@개";
 "Shows all works by this artist" = "이 작가의 작품을 모두 봅니다";
