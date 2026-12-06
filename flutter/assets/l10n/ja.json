@@ -3205,6 +3205,7 @@
  "folder.sort.recentlyRead": "最近読んだ順",
  "folder.sort.label": "並び順: %@",
  "folder.group.menu": "まとめる",
+ "folder.group.auto": "自動",
  "folder.group.none": "まとめない",
  "folder.group.artist": "作者ごと",
  "folder.group.story": "連作ごと",

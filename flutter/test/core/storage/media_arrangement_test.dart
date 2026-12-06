@@ -2,6 +2,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/booru/booru_models.dart';
+import 'package:tegnal/core/storage/folder_arrangement.dart';
 import 'package:tegnal/core/storage/media_arrangement.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/video/video_models.dart';
@@ -46,8 +47,8 @@ void main() {
     expect(BooruPostGridSliver.displayOrder(posts, 2).map((post) => post.postID), [1, 3, 5, 2, 4, 6]);
   });
 
-  // testImagesGroupByArtistAndSeriesLeavingUnknownArtistsLoose.
-  test('images group by artist and series, leaving unknown artists loose', () {
+  // testImagesGroupByArtistAndSeries.
+  test('images group by artist and series', () {
     final posts = [
       post(5, artists: ['some_artist'], score: 1),
       post(4, artists: [], copyright: ['show'], score: 9),
@@ -55,20 +56,34 @@ void main() {
       post(2, artists: [], score: 5),
       post(1, artists: ['other']),
     ];
-    final byArtist = arrangePosts(const MediaArrangement(), posts);
+    final auto = arrangePosts(const MediaArrangement(), posts);
     expect(
       [
-        for (final line in byArtist.lines) [for (final post in line.items) post.postID],
+        for (final line in auto.lines) [for (final post in line.items) post.postID],
       ],
       [
         [5, 3],
         [4, 2, 1],
       ],
     );
-    expect(byArtist.lines[0].group?.title, 'some artist');
-    // Images by nobody named stay loose, in the order saved, among the others.
-    expect(byArtist.lines[1].group, isNull);
-    expect([for (final post in byArtist.items) post.postID], [5, 3, 4, 2, 1]);
+    expect(auto.lines[0].group?.title, 'some artist');
+    // Automatically, images by nobody named stay loose, in the order saved, among the others.
+    expect(auto.lines[1].group, isNull);
+    expect([for (final post in auto.items) post.postID], [5, 3, 4, 2, 1]);
+
+    // By Artist, they make one Unknown Artist group.
+    final byArtist = arrangePosts(const MediaArrangement(grouping: MediaGrouping.artist), posts);
+    expect(
+      [
+        for (final line in byArtist.lines) [for (final post in line.items) post.postID],
+      ],
+      [
+        [5, 3],
+        [4, 2],
+        [1],
+      ],
+    );
+    expect(byArtist.lines[1].group?.key, FolderArrangement.unknownArtistKey);
 
     final bySeries = arrangePosts(const MediaArrangement(grouping: MediaGrouping.series), posts);
     expect(
@@ -100,15 +115,28 @@ void main() {
       video('b', 'Other', uploader: 'V'),
       video('a', 'Lone'),
     ];
-    final byUploader = arrangeVideos(const MediaArrangement(), videos);
+    final auto = arrangeVideos(const MediaArrangement(), videos);
+    expect(
+      [
+        for (final line in auto.lines) [for (final video in line.items) video.key],
+      ],
+      [
+        ['e', 'c'],
+        // Automatically, videos without an uploader stay loose, where they are.
+        ['d', 'b', 'a'],
+      ],
+    );
+
+    // By Uploader, they make one Unknown Artist group.
+    final byUploader = arrangeVideos(const MediaArrangement(grouping: MediaGrouping.artist), videos);
     expect(
       [
         for (final line in byUploader.lines) [for (final video in line.items) video.key],
       ],
       [
         ['e', 'c'],
-        // Videos without an uploader stay loose, where they are.
-        ['d', 'b', 'a'],
+        ['d', 'a'],
+        ['b'],
       ],
     );
 
@@ -159,6 +187,15 @@ void main() {
     expect(MediaArrangement.stored(defaults, MediaLibrary.videos, 'x'), const MediaArrangement());
     defaults.set('videos.folder_view.y', 'not json');
     expect(MediaArrangement.stored(defaults, MediaLibrary.videos, 'y'), const MediaArrangement());
+    defaults.set('images.folder_view.z', '{"sort":"score","grouping":"someday"}');
+    expect(MediaArrangement.stored(defaults, MediaLibrary.images, 'z'), const MediaArrangement(sort: MediaSort.score, grouping: MediaGrouping.auto));
+    // Auto is the default, listed first; By Artist, chosen, is kept.
+    expect(const MediaArrangement().grouping, MediaGrouping.auto);
+    expect(MediaLibrary.images.groupings.first, MediaGrouping.auto);
+    expect(MediaLibrary.videos.groupings.first, MediaGrouping.auto);
+    MediaArrangement.store(defaults, const MediaArrangement(grouping: MediaGrouping.artist), MediaLibrary.images, 'f2');
+    expect(defaults.string('images.folder_view.f2'), '{"sort":"saved","grouping":"artist"}');
+    expect(MediaArrangement.stored(defaults, MediaLibrary.images, 'f2'), const MediaArrangement(grouping: MediaGrouping.artist));
   });
 
   test("a group's page holds every item of the group in the folder's order", () {

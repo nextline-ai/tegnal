@@ -3621,6 +3621,7 @@
 "folder.sort.recentlyRead" = "최근 읽은 순";
 "folder.sort.label" = "정렬: %@";
 "folder.group.menu" = "묶기";
+"folder.group.auto" = "자동";
 "folder.group.none" = "묶지 않기";
 "folder.group.artist" = "작가별";
 "folder.group.story" = "연작별";
