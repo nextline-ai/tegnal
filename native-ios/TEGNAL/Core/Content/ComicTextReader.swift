@@ -166,12 +166,16 @@ actor ComicTextReader {
     /// The image's lettering as reader regions (Vision's bottom-left coordinates), one per block (or per
     /// balloon of a block that runs over two), each placed where its lettering was (or left to the reader's
     /// balloon layout without a mask). `detection` is the page's, when it was detected already.
-    func read(_ image: CGImage, recognizer: Recognizer = .japanese, detection: Detection? = nil) async throws -> [ReaderTextRegion] {
+    /// `read` hears each block's regions as soon as the block is read, so the reader can show them before the page is done.
+    func read(_ image: CGImage, recognizer: Recognizer = .japanese, detection: Detection? = nil,
+              read: (@Sendable ([ReaderTextRegion]) -> Void)? = nil) async throws -> [ReaderTextRegion] {
         let models = try load()
         let found = try detection ?? self.detection(image)
         var regions: [ReaderTextRegion] = []
         for block in found.blocks {
             try Task.checkCancellation()
+            let before = regions.count
+            defer { if let read, regions.count > before { read(Array(regions[before...])) } }
             switch recognizer {
             case .japanese:
                 if let region = try japanese(block, in: image, models: models, found: found) { regions.append(region) }

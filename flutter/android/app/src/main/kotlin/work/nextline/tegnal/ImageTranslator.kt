@@ -62,10 +62,13 @@ object ImageTranslator {
     private val statusExecutor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var context: Context? = null
+    /** The channel, kept to send a page's reading steps back to Dart as they happen (translation skeleton). */
+    private var channel: MethodChannel? = null
 
     fun register(context: Context, messenger: BinaryMessenger) {
         this.context = context.applicationContext
-        MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
+        val channel = MethodChannel(messenger, CHANNEL).also { this.channel = it }
+        channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 // Each language with its name in the app's language, as `Locale.localizedString` gives it.
                 "languages" -> {
@@ -133,11 +136,17 @@ object ImageTranslator {
                     val comicText = call.argument<String>("comicText")?.let { File(it) to (call.argument<Int>("comicTextVersion") ?: 0) }
                     // AI translation translates the lines elsewhere (the chat server): ML Kit only reads them.
                     val machine = call.argument<Boolean>("machine") != false
+                    // The id Dart hears this page's steps under (the detected blocks, then each block as it is read), so
+                    // the reader shows the page's translation on its way; none when Dart does not listen.
+                    val steps = call.argument<Int>("steps")
+                    val step: ((Map<String, Any?>) -> Unit)? = steps?.let { id ->
+                        { message -> main.post { this.channel?.invokeMethod("translationStep", message + ("id" to id)) } }
+                    }
                     if (path == null || target == null) {
                         result.error("invalid", "An image and a target language are required.", null)
                     } else {
                         executor.execute {
-                            val outcome = runCatching { translate(File(path), target, language, improved, rtl, keepEffects, comicText, machine) }
+                            val outcome = runCatching { translate(File(path), target, language, improved, rtl, keepEffects, comicText, machine, step) }
                             main.post {
                                 outcome.fold(
                                     onSuccess = { result.success(it) },
@@ -296,6 +305,7 @@ object ImageTranslator {
         file: File, target: String, languageTag: String?, improved: Boolean, rtl: Boolean, keepEffects: Boolean = true,
         comicText: Pair<File, Int>? = null,
         machine: Boolean = true,
+        step: ((Map<String, Any?>) -> Unit)? = null,
     ): Map<String, Any?> {
         val targetLanguage = TranslateLanguage.fromLanguageTag(target)
             ?: throw TranslationFailure("unsupportedLanguage", "This translation language is not available.")
@@ -317,6 +327,29 @@ object ImageTranslator {
         val tileLimit = if (light) ComicTextDecoding.LIGHT_TILES else ComicTextDecoding.MAXIMUM_TILES
         var decoded: DecodedPage? = null
         var detection: ComicTextReader.Detection? = null
+        // Each patch is encoded once: for the block's step and again for the page's regions.
+        val patches = java.util.IdentityHashMap<ComicTextTypesetting.Layout, ByteArray?>()
+        /** The page is detected once; its blocks go to Dart at once (top-left fractions of the page). */
+        fun detected(page: DecodedPage, models: ComicTextReader.Models): ComicTextReader.Detection =
+            detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, models, tileLimit).also { found ->
+                detection = found
+                // `light`: a hot or power-saving phone, where the reader's skeleton does not loop.
+                step?.invoke(mapOf("kind" to "blocks", "light" to light, "blocks" to found.blocks.map { listOf(it.left, it.top, it.width, it.height) }))
+            }
+        /** Each block's pieces as soon as it is read, in the shape of the page's regions (their own text, untranslated). */
+        val readStep: ((List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>>) -> Unit)? = step?.let { send ->
+            { read ->
+                send(mapOf("kind" to "read", "regions" to read.map { (piece, layout) ->
+                    if (layout != null) typesetRegion(piece, piece.text, layout, width, height, keepEffects, patches)
+                    else mapOf(
+                        "text" to piece.text, "source" to piece.text,
+                        "left" to piece.box.left / width, "top" to piece.box.top / height,
+                        "width" to piece.box.width / width, "height" to piece.box.height / height,
+                        "vertical" to PageText.columns(piece), "lines" to piece.lines,
+                    )
+                }))
+            }
+        }
         fun keep(read: List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>>): List<PageText.Piece> {
             typeset.clear()
             for ((piece, layout) in read) if (layout != null) typeset[piece] = layout
@@ -327,8 +360,8 @@ object ImageTranslator {
             val read = runCatching {
                 val page = decoded ?: decodeComicPage(file, bounds.outWidth, bounds.outHeight).also { decoded = it }
                 val models = ComicTextReader.models(comicText!!.first, comicText.second)
-                val found = detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, models, tileLimit).also { detection = it }
-                ComicTextReader.readTypeset(page.pixels, page.width, page.height, models, page.scale, detection = found)
+                val found = detected(page, models)
+                ComicTextReader.readTypeset(page.pixels, page.width, page.height, models, page.scale, detection = found, read = readStep)
             }.getOrNull() ?: return null
             val pieces = keep(read)
             // The blocks are whole balloons already: they are only ordered, never joined.
@@ -347,9 +380,9 @@ object ImageTranslator {
             val read = runCatching {
                 val page = decoded ?: decodeComicPage(file, bounds.outWidth, bounds.outHeight).also { decoded = it }
                 val loaded = ComicTextReader.models(models.first, models.second)
-                val found = detection ?: ComicTextReader.detect(page.pixels, page.width, page.height, loaded, tileLimit).also { detection = it }
+                val found = detected(page, loaded)
                 if (found.blocks.isEmpty()) null
-                else ComicTextReader.readTypeset(page.pixels, page.width, page.height, loaded, page.scale, recognizer, found) { area, language ->
+                else ComicTextReader.readTypeset(page.pixels, page.width, page.height, loaded, page.scale, recognizer, found, readStep) { area, language ->
                     readArea(page, area, language)
                 }
             }.getOrNull() ?: return null
@@ -413,7 +446,7 @@ object ImageTranslator {
         }
         return mapOf(
             "regions" to foreign.map { block ->
-                typeset[block]?.let { return@map typesetRegion(block, translated[block], it, width, height, keepEffects) }
+                typeset[block]?.let { return@map typesetRegion(block, translated[block], it, width, height, keepEffects, patches) }
                 val focus = focused[block]
                 val placement = focus?.let { it.label to it.background } ?: layout?.place(block.box, blocks.filter { it !== block }.map { it.box })
                 fun coordinates(box: PageText.Box) = listOf(box.left / width, box.top / height, box.width / width, box.height / height)
@@ -509,16 +542,17 @@ object ImageTranslator {
      */
     private fun typesetRegion(
         block: PageText.Piece, text: String?, layout: ComicTextTypesetting.Layout, width: Double, height: Double, keepEffects: Boolean,
+        patches: MutableMap<ComicTextTypesetting.Layout, ByteArray?>? = null,
     ): Map<String, Any?> {
         fun area(value: ComicTextTypesetting.Area) = listOf(value.left, value.top, value.width, value.height)
-        val patch = layout.patch?.let { pixels ->
+        val patch = if (patches != null && patches.containsKey(layout)) patches[layout] else layout.patch?.let { pixels ->
             val bitmap = Bitmap.createBitmap(pixels, layout.patchWidth, layout.patchHeight, Bitmap.Config.ARGB_8888)
             try {
                 java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
             } finally {
                 bitmap.recycle()
             }
-        }
+        }.also { patches?.put(layout, it) }
         val box = block.box
         return mapOf(
             "text" to text,
