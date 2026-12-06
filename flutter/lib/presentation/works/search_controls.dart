@@ -11,6 +11,7 @@ import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
 import '../design/alert_dialog.dart';
 import 'works_models.dart' show ScrollSearchVisibility;
+import 'saved_fast_scroll.dart';
 
 /// `ScrollSearchBar`: a 44 pt glass capsule shared by the library and Explore.
 class ScrollSearchBar extends StatelessWidget {
@@ -128,6 +129,7 @@ class SearchScrollView extends StatefulWidget {
     this.onRefresh,
     this.physics,
     this.keyboardDismissBehavior = ScrollViewKeyboardDismissBehavior.onDrag,
+    this.fastScroll,
   });
 
   final ScrollController controller;
@@ -139,6 +141,9 @@ class SearchScrollView extends StatefulWidget {
   final String prompt;
   final List<Widget> slivers;
   final bool showsField;
+
+  /// A Saved folder's lines, for the handle a long list can be dragged through; null has none.
+  final FastScrollSource? fastScroll;
 
   /// The choices under the field, which hide and show with it.
   final Widget? controls;
@@ -172,6 +177,20 @@ class _SearchScrollViewState extends State<SearchScrollView> {
   final _height = ValueNotifier(0.0);
   final _visibility = ScrollSearchVisibility();
   double? _lastY;
+
+  /// While the fast scroller's handle is dragged the list moves by jumps, not by a finger on it.
+  bool _jumping = false;
+
+  /// Dragging the handle moves the list as scrolling it down does: the header goes out of the
+  /// way, unless the list is at its top.
+  void _fastScrolling(bool active) {
+    _jumping = active;
+    if (active) {
+      widget.focusNode.unfocus();
+      final y = _scroll.hasClients ? _scroll.offset : 0.0;
+      if (y > (_height.value < 15 ? 15.0 : _height.value)) _shown.value = false;
+    }
+  }
 
   ScrollController get _scroll => widget.controller;
 
@@ -211,6 +230,11 @@ class _SearchScrollViewState extends State<SearchScrollView> {
     // A bounce past the end springs back up on its own; that is not the person scrolling up.
     if (last == null || y > metrics.maxScrollExtent + 1 || last > metrics.maxScrollExtent + 1) return false;
     final top = _height.value < 15 ? 15.0 : _height.value;
+    if (_jumping) {
+      // Back at the very top the header shows again; elsewhere it stays out of the way.
+      if (y <= top) _shown.value = true;
+      return false;
+    }
     final show = _visibility.update(oldY: last, newY: y, focused: widget.focusNode.hasFocus, top: top);
     if (show != null) _shown.value = show;
     return false;
@@ -279,6 +303,13 @@ class _SearchScrollViewState extends State<SearchScrollView> {
             child: header,
           ),
         ),
+        if (widget.fastScroll case final fastScroll?)
+          // Under the header, so the handle never covers the field or the choices under it.
+          ValueListenableBuilder<double>(
+            valueListenable: _height,
+            builder: (context, height, scroller) => Positioned(left: 0, right: 0, top: widget.top + height + 4, bottom: fastScroll.bottom + 8, child: scroller!),
+            child: FastScroller(controller: _scroll, source: fastScroll, began: () => _fastScrolling(true), ended: () => _fastScrolling(false)),
+          ),
         if (widget.showsField && panel != null) Positioned(left: 0, right: 0, top: widget.top + SearchFieldPlacement.height, child: panel),
       ],
     );

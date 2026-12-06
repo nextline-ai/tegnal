@@ -883,6 +883,7 @@ struct BooruPostGrid: View {
         return Group {
             if let lines, !lines.isEmpty {
                 ArtworkGrid(mode: browsingMode, surroundingPadding: surroundingPadding, topMarginScale: topMarginScale, rows: true) { style in
+                    let _ = (columnsMemo?.value = style.columns)
                     let positions = positionsByID
                     ForEach(MediaRow.rows(lines, columns: style.columns)) { row in
                         Group {

@@ -27,6 +27,7 @@ import '../../core/content/content_environment.dart';
 import '../../core/storage/app_database.dart';
 import '../works/search_controls.dart';
 import '../works/saved_date_view.dart';
+import '../works/saved_fast_scroll.dart';
 import '../works/works_models.dart';
 import 'folder_arrangement_views.dart';
 import 'folder_name_prompt.dart';
@@ -66,6 +67,12 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
   final _keys = <int, GlobalKey>{};
+
+  /// Each group strip's key, so Go to Group… lands on the strip itself once it is built.
+  final _groupKeys = <String, GlobalKey>{};
+
+  /// The columns the grid laid out last, which the fast scroller's lines follow.
+  final _columns = GridColumnsMemo();
   StreamSubscription<int>? _changes;
   Timer? _debounce;
   Timer? _settle;
@@ -208,6 +215,36 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
     final rows = WorkRow.rows(_lines, columns);
     _rowCache = (version: _layoutVersion, columns: columns, rows: rows);
     return rows;
+  }
+
+  /// The order the works are shown in: the folder's sort, a story's parts by title, and the
+  /// library's own newest-first order for search results.
+  FolderSort get _labelSort {
+    if (widget.group case final group?) return group.grouping == FolderGrouping.story ? FolderSort.title : _arrangement.sort;
+    return _showsArrangement ? _arrangement.sort : FolderSort.saved;
+  }
+
+  /// The lines the fast scroller moves through: a grouped folder's rows (a group's strip is one),
+  /// or the grid's rows. Labelled by group, else by what the works are sorted by.
+  FastScrollSource _fastScroll(BuildContext context) => FastScrollSource(
+    key: () => Object.hash(_layoutVersion, _columns.value, _labelSort, _works.length, _lines.isEmpty),
+    entries: () => _lines.isEmpty
+        ? FastScrollEntries.works(_works, _labelSort, columns: _columns.value)
+        : FastScrollEntries.workRows(_rows(_columns.value), _labelSort),
+    bottom: tabBarClearance(context),
+  );
+
+  bool get _grouped => _lines.any((line) => line.group != null);
+
+  Future<void> _showGroups() async {
+    final rows = _rows(_columns.value);
+    final chosen = await SavedGroupJumpView.show(
+      context,
+      groups: SavedGroupDestination.workRows(rows),
+      countText: (count) => L10n.text('%@ works', [groupedNumber(count)]),
+    );
+    if (chosen == null || !mounted) return;
+    await jumpToLine(_scroll, line: chosen.line, count: rows.length, key: _groupKeys[chosen.id]);
   }
 
   void _openGroup(WorkGroup group) => Navigator.of(context).push(
@@ -450,23 +487,6 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
     });
   }
 
-  void _jumpMenu(BuildContext buttonContext) {
-    _searchFocus.unfocus();
-    showActionMenu(
-      buttonContext,
-      anchor: anchorOf(buttonContext),
-      actions: [
-        ContextMenuAction(title: L10n.text('Jump to Top'), icon: CupertinoIcons.arrow_up_to_line, onSelected: () => SearchScrollView.scrollToContent(_scroll)),
-        ContextMenuAction(
-          title: L10n.text('Jump to Bottom'),
-          icon: CupertinoIcons.arrow_down_to_line,
-          onSelected: () => _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut),
-        ),
-        ContextMenuAction(title: L10n.text('Browse by Saved Date'), icon: CupertinoIcons.calendar, onSelected: _showMonths),
-      ],
-    );
-  }
-
   Future<void> _showMonths() async {
     final months = WorkMonthDestination.make(_works);
     final batches = WorkSaveBatch.make(_works);
@@ -535,13 +555,27 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
             size: 24,
             onPressed: _works.isEmpty ? null : () => widget.routes.composeSmartFolder(context, tag: _search.text),
           ),
-        Builder(
-          builder: (context) => ToolbarIconButton(
-            label: L10n.text('Quick Jump'),
-            icon: CupertinoIcons.arrow_up_arrow_down,
-            size: 24,
-            onPressed: _works.isEmpty ? null : () => _jumpMenu(context),
-          ),
+        SavedJumpMenu(
+          enabled: _works.isNotEmpty,
+          size: 24,
+          top: () {
+            _searchFocus.unfocus();
+            SearchScrollView.scrollToContent(_scroll);
+          },
+          bottom: () {
+            _searchFocus.unfocus();
+            _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut);
+          },
+          groups: _grouped
+              ? () {
+                  _searchFocus.unfocus();
+                  _showGroups();
+                }
+              : null,
+          savedDate: () {
+            _searchFocus.unfocus();
+            _showMonths();
+          },
         ),
         // The site menu ends the bar here as on every library screen; adding a work by its number
         // is in it, as on Saved.
@@ -618,6 +652,7 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
               prompt: L10n.text('Search works'),
               // Reads the signed-in websites' favorites and the synced library again now.
               onRefresh: widget.routes.refresh,
+              fastScroll: _loaded && _works.isNotEmpty ? _fastScroll(context) : null,
               // Under the field, hiding and showing with it.
               controls: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -660,7 +695,10 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
                 else if (_lines.isNotEmpty)
                   ArtworkGridSliver.lines(
                     preferences: widget.routes.worksGrid.tagList(listsTags, savedTagKeys),
-                    lineCount: (style) => _rows(style.columns).length,
+                    lineCount: (style) {
+                      _columns.value = style.columns;
+                      return _rows(style.columns).length;
+                    },
                     lineBuilder: (context, index, style) {
                       final row = _rows(style.columns)[index];
                       if (row.group case final group?) {
@@ -668,7 +706,10 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
                           key: ValueKey(('group', group.id)),
                           container: true,
                           identifier: 'works.group.${group.id}',
-                          child: WorkGroupStrip(group: group, style: style, open: () => _openGroup(group), card: _card),
+                          child: KeyedSubtree(
+                            key: _groupKeys.putIfAbsent(group.id, GlobalKey.new),
+                            child: WorkGroupStrip(group: group, style: style, open: () => _openGroup(group), card: _card),
+                          ),
                         );
                       }
                       final cards = row.cards!;
@@ -688,7 +729,10 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
                   ArtworkGridSliver(
                     itemCount: _works.length,
                     preferences: widget.routes.worksGrid.tagList(listsTags, savedTagKeys),
-                    itemBuilder: (context, index, style) => _card(_works[index], style),
+                    itemBuilder: (context, index, style) {
+                      _columns.value = style.columns;
+                      return _card(_works[index], style);
+                    },
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: tabBarClearance(context))),
               ],

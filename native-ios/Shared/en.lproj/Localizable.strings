@@ -3996,3 +3996,10 @@
 "chat.code.couponAndPages" = "You got %1$@ credits and %2$@ translation pages";
 "Group Works by Artist" = "Group Works by Artist";
 "When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card." = "When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card.";
+
+"fastScroll.count" = "%@ / %@";
+"fastScroll.label" = "Scroll Position";
+"fastScroll.hint" = "Swipe up or down to move through the list.";
+"Go to Group…" = "Go to Group…";
+"Go to Group" = "Go to Group";
+"Search Groups" = "Search Groups";

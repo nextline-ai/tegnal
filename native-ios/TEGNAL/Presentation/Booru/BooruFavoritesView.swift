@@ -197,6 +197,10 @@ struct BooruFolderContentsView: View {
     @State private var confirmingDelete = false
     @State private var showJump = false
     @State private var pendingJump: String?
+    @State private var showGroups = false
+    @State private var pendingGroupJump: AnyHashable?
+    /// The columns the grid lays out, which a grouped folder's rows are cut by.
+    @State private var gridColumns = GridColumnsMemo()
     @FocusState private var searchFocused: Bool
     @State private var arrangement = MediaArrangement()
     @State private var arrangementLoaded = false
@@ -219,7 +223,8 @@ struct BooruFolderContentsView: View {
     var body: some View {
         ScrollViewReader { proxy in
         let layout = layout
-        SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(recents ? "Search tags" : "Search Favorites"), identifier: "booru.favoritesSearch", topID: "booru.favorites.top") {
+        SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(recents ? "Search tags" : "Search Favorites"), identifier: "booru.favoritesSearch", topID: "booru.favorites.top",
+                         fastScroll: fastScroll(layout)) {
             EmptyView()
         } controls: {
             HStack {
@@ -245,7 +250,7 @@ struct BooruFolderContentsView: View {
                         ContentUnavailableView(L10n.text("No Favorites"), systemImage: "heart", description: Text(L10n.text("Hold an image to save it, or choose Save to Folder from its menu."))).padding(.top, 48)
                     } else {
                         BooruPostGrid(posts: layout.items, selection: selecting ? $selection : nil, feedback: { saveFeedback = $0 },
-                                      lines: layout.lines, openGroup: { openedGroup = $0 }) { viewerPosition = $0; selectedPost = $0 }
+                                      lines: layout.lines, openGroup: { openedGroup = $0 }, columnsMemo: gridColumns) { viewerPosition = $0; selectedPost = $0 }
                     }
                 }
                 Color.clear.frame(height: 1).id("booru.favorites.bottom")
@@ -279,11 +284,14 @@ struct BooruFolderContentsView: View {
                     }
                     Button(role: .destructive) { confirmingDelete = true } label: { Image(systemName: "trash") }.disabled(selection.isEmpty).accessibilityLabel(L10n.text("Delete")).accessibilityIdentifier("booru.deleteSelected")
                 } else {
-                    Menu {
-                        Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { proxy.scrollTo("booru.favorites.top", anchor: .top) }
-                        Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { proxy.scrollTo("booru.favorites.bottom", anchor: .bottom) }
-                        if !recents { Button(L10n.text("Browse by Saved Date"), systemImage: "calendar") { showJump = true } }
-                    } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(posts.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
+                    SavedJumpMenu(identifier: "booru.favorites.jump", top: {
+                        searchFocused = false; proxy.scrollTo("booru.favorites.top", anchor: .top)
+                    }, bottom: {
+                        searchFocused = false; proxy.scrollTo("booru.favorites.bottom", anchor: .bottom)
+                    }, groups: layout.lines.contains(where: { if case .group = $0 { true } else { false } }) ? {
+                        searchFocused = false; showGroups = true
+                    } : nil, savedDate: recents ? nil : { searchFocused = false; showJump = true })
+                    .disabled(posts.isEmpty)
                     BooruServerMenu(compact: true)
                 }
             }
@@ -307,6 +315,13 @@ struct BooruFolderContentsView: View {
             if recents { Text(L10n.text("They leave Recently Opened Images. Favorites stay saved.")) }
             else { Text(deleteMessage) }
         }
+        .appSheet(isPresented: $showGroups, onDismiss: {
+            if let target = pendingGroupJump { proxy.scrollTo(target, anchor: .top); pendingGroupJump = nil }
+        }) {
+            SavedGroupJumpView(groups: SavedGroupDestination.media(layout.lines), identifier: "booru", countText: { L10n.text("%@ images", $0.formatted()) }) { target in
+                pendingGroupJump = target; showGroups = false
+            }
+        }
         .appSheet(isPresented: $showJump, onDismiss: { if let pendingJump { proxy.scrollTo(pendingJump, anchor: .top); self.pendingJump = nil } }) {
             savedDateSheet
         }
@@ -318,6 +333,25 @@ struct BooruFolderContentsView: View {
         }
     }
     private var chosenPosts: [BooruPost] { posts.filter { selection.contains($0.id) } }
+
+    /// The lines the fast scroller moves through: a grouped folder's rows, or each image, labelled
+    /// by group, else by the folder's sort. Recent images and Saved's search are only counted.
+    private func fastScroll(_ layout: (items: [BooruPost], lines: [MediaLine<BooruPost>])) -> FastScrollSource {
+        let memo = gridColumns, store = store
+        let sort: MediaArrangement.Sort? = recents || !initialQuery.isEmpty ? nil
+            : groupPage?.grouping == .story ? .title : arrangement.sort
+        return FastScrollSource(key: {
+            var hasher = Hasher()
+            hasher.combine(layout.items.count); hasher.combine(layout.items.first?.id); hasher.combine(layout.items.last?.id)
+            hasher.combine(layout.lines.count); hasher.combine(memo.value); hasher.combine(sort)
+            return hasher.finalize()
+        }, entries: {
+            let dates = sort == .saved || sort == .savedOldest ? store.favoriteSavedDates() : [:]
+            let heading = FastScrollEntries.mediaHeading(layout.items, sort: sort, facts: \.arrangementFacts) { dates[$0.id] }
+            return layout.lines.isEmpty ? .media(items: layout.items, heading: heading)
+                : .media(rows: MediaRow.rows(layout.lines, columns: memo.value), heading: heading)
+        })
+    }
 
     private var deleteMessage: String {
         // Deleting from Downloads deletes the downloaded files as well.

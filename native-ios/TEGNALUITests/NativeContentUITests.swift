@@ -294,6 +294,56 @@ final class NativeContentUITests: XCTestCase {
         capture(app, "Library narrowed to one category")
     }
 
+    func testDraggingTheFastScrollHandleCrossesALargeFolder() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--native-content-ui-test", "--library-jump-test", "--large-folder-test", "-AppleLanguages", "(en)"]
+        app.launch()
+        let first = element(app, "works.card.950000001")
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        let handle = element(app, "fastScroll")
+        XCTAssertTrue(handle.waitForExistence(timeout: 10), "A folder of 6,000 works gets the handle")
+        // The handle shows while the list moves, as the system's indicator does.
+        app.swipeUp(velocity: .slow)
+        // The handle's element is its thumb; the track runs down to the bottom of the list, and a
+        // finger past its end holds the thumb at the end.
+        let frame = handle.frame
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: app.frame.maxY - 30))
+        start.press(forDuration: 0.3, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        capture(app, "Fast scroll handle dragged to the bottom of a large folder")
+        let value = handle.value as? String ?? ""
+        let pattern = try? NSRegularExpression(pattern: "([0-9,]+) / 6,000")
+        let match = pattern?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value))
+        let place = match.flatMap { Range($0.range(at: 1), in: value) }.flatMap { Int(value[$0].replacingOccurrences(of: ",", with: "")) } ?? 0
+        XCTAssertGreaterThan(place, 5000, value)
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'works.card.'"))
+        let shown = cards.allElementsBoundByIndex.filter(\.isHittable).compactMap { Int64($0.identifier.dropFirst("works.card.".count)) }
+        XCTAssertFalse(shown.isEmpty)
+        XCTAssertGreaterThan(shown.max() ?? 0, 950000001 + 600, "The cards at the bottom of the folder show: \(shown)")
+        XCTAssertFalse(first.exists && first.isHittable)
+        // Held halfway, the label says where the list is; let go, the list stays there. The handle
+        // has faded by now, so a scroll shows it again first.
+        app.swipeDown(velocity: .slow)
+        let thumb = handle.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: thumb.midX, dy: thumb.midY))
+            .press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: thumb.midX, dy: app.frame.midY)),
+                   withVelocity: .slow, thenHoldForDuration: 6)
+        let middle = handle.value as? String ?? ""
+        let halfway = pattern?.firstMatch(in: middle, range: NSRange(middle.startIndex..., in: middle))
+            .flatMap { Range($0.range(at: 1), in: middle) }.flatMap { Int(middle[$0].replacingOccurrences(of: ",", with: "")) } ?? 0
+        XCTAssertTrue((1000...5000).contains(halfway), middle)
+        // Jump to Top comes back.
+        element(app, "works.jump").tap()
+        element(app, "works.jump.top").tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        // A grouped folder offers its groups.
+        element(app, "works.jump").tap()
+        XCTAssertTrue(element(app, "works.jump.group").waitForExistence(timeout: 3))
+        element(app, "works.jump.group").tap()
+        XCTAssertTrue(app.navigationBars["Go to Group"].waitForExistence(timeout: 5))
+        capture(app, "Go to Group list")
+    }
+
     func testLibraryWorkOpensRequestedInformationInBrowserAndCloses() {
         let app = XCUIApplication()
         app.launchArguments = ["--native-content-ui-test", "-manga.showInformationBeforeReading", "YES", "--library-jump-test", "--browser-fallback-test", "-AppleLanguages", "(en)"]
