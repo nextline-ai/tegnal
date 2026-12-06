@@ -252,13 +252,22 @@ struct VideoFolderContentsView: View {
     @State private var selection = Set<String>()
     @State private var confirmingDelete = false
     @FocusState private var searchFocused: Bool
+    @State private var showGroups = false
+    @State private var pendingGroupJump: AnyHashable?
+    /// The columns the grid lays out, which a grouped folder's rows are cut by.
+    @State private var gridColumns = GridColumnsMemo()
     private var store: VideoStore { .shared }
 
     private var isHistory: Bool { kind == .history }
     private var isDownloads: Bool { kind == .downloads }
     private var downloads: VideoDownloads { .shared }
     private var folder: VideoFolder? { if case .folder(let folder) = kind { return folder }; return nil }
-    private struct Entry: Identifiable, Sendable { let item: VideoItem; let caption: String?; var id: String { item.id } }
+    private struct Entry: Identifiable, Sendable {
+        let item: VideoItem; let caption: String?
+        /// When it was saved, for the fast scroller's label; nil outside a folder.
+        var savedAt: Date? = nil
+        var id: String { item.id }
+    }
     /// A folder's videos, Downloads included, can be ordered and grouped; Recent Videos and search cannot.
     private var showsArrangement: Bool {
         guard groupPage == nil else { return false }
@@ -296,7 +305,7 @@ struct VideoFolderContentsView: View {
                     .compactMap { $0 }.joined(separator: " · "))
             }
         }
-        return store.saved(in: folder?.id, matching: query).map { Entry(item: $0.item, caption: nil) }
+        return store.saved(in: folder?.id, matching: query).map { Entry(item: $0.item, caption: nil, savedAt: $0.savedAt) }
     }
     private var title: String {
         switch kind {
@@ -311,7 +320,8 @@ struct VideoFolderContentsView: View {
         let layout = layout
         let entries = layout.items
         ScrollViewReader { proxy in
-            SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch", topID: "video.folder.top") {
+            SearchScrollView(text: $query, focused: $searchFocused, prompt: L10n.text(isHistory ? "Search videos" : "Search saved videos"), identifier: "video.folderSearch", topID: "video.folder.top",
+                             fastScroll: fastScroll(layout)) {
             EmptyView()
         } controls: {
                 HStack {
@@ -339,6 +349,7 @@ struct VideoFolderContentsView: View {
                             ContentUnavailableView(L10n.text("No Videos"), systemImage: "bookmark", description: Text(L10n.text("Hold a video to save it, or choose Save to Folder from its menu."))).padding(.top, 48)
                         } else if !layout.lines.isEmpty {
                             ArtworkGrid(mode: .video, rows: true) { style in
+                                let _ = (gridColumns.value = style.columns)
                                 ForEach(MediaRow.rows(layout.lines, columns: style.columns)) { row in
                                     Group {
                                         switch row {
@@ -389,13 +400,24 @@ struct VideoFolderContentsView: View {
                             Button(role: .destructive) { confirmingDelete = true } label: { Image(systemName: "trash") }
                                 .disabled(selection.isEmpty).accessibilityLabel(L10n.text("Delete")).accessibilityIdentifier("video.deleteSelected")
                         } else {
-                            Menu {
-                                Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { proxy.scrollTo("video.folder.top", anchor: .top) }
-                                Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") { proxy.scrollTo("video.folder.bottom", anchor: .bottom) }
-                            } label: { Image(systemName: "arrow.up.arrow.down") }.disabled(entries.isEmpty).accessibilityLabel(L10n.text("Quick Jump"))
+                            SavedJumpMenu(identifier: "video.folder.jump", top: {
+                                searchFocused = false; proxy.scrollTo("video.folder.top", anchor: .top)
+                            }, bottom: {
+                                searchFocused = false; proxy.scrollTo("video.folder.bottom", anchor: .bottom)
+                            }, groups: layout.lines.contains(where: { if case .group = $0 { true } else { false } }) ? {
+                                searchFocused = false; showGroups = true
+                            } : nil)
+                            .disabled(entries.isEmpty)
                             VideoSiteMenu(compact: true)
                         }
                     }
+                }
+            }
+            .appSheet(isPresented: $showGroups, onDismiss: {
+                if let target = pendingGroupJump { proxy.scrollTo(target, anchor: .top); pendingGroupJump = nil }
+            }) {
+                SavedGroupJumpView(groups: SavedGroupDestination.media(layout.lines), identifier: "video", countText: { L10n.text("%@ videos", $0.formatted()) }) { target in
+                    pendingGroupJump = target; showGroups = false
                 }
             }
             .alert(L10n.text("Delete Selected Items?"), isPresented: $confirmingDelete) {
@@ -417,6 +439,23 @@ struct VideoFolderContentsView: View {
     }
 
     private func chosen(_ entries: [Entry]) -> [VideoItem] { entries.filter { selection.contains($0.id) }.map(\.item) }
+
+    /// The lines the fast scroller moves through: a grouped folder's rows, or each video, labelled
+    /// by group, else by the folder's sort. Recent Videos and Saved's search are only counted.
+    private func fastScroll(_ layout: (items: [Entry], lines: [MediaLine<Entry>])) -> FastScrollSource {
+        let memo = gridColumns
+        let sort: MediaArrangement.Sort? = groupPage?.grouping == .story ? .title : showsArrangement || groupPage != nil ? arrangement.sort : nil
+        return FastScrollSource(key: {
+            var hasher = Hasher()
+            hasher.combine(layout.items.count); hasher.combine(layout.items.first?.id); hasher.combine(layout.items.last?.id)
+            hasher.combine(layout.lines.count); hasher.combine(memo.value); hasher.combine(sort)
+            return hasher.finalize()
+        }, entries: {
+            let heading = FastScrollEntries.mediaHeading(layout.items, sort: sort, facts: { $0.item.arrangementFacts }) { $0.savedAt }
+            return layout.lines.isEmpty ? .media(items: layout.items, heading: heading)
+                : .media(rows: MediaRow.rows(layout.lines, columns: memo.value), heading: heading)
+        })
+    }
 
     private func cell(_ entry: Entry) -> some View {
         VideoLibraryCell(item: entry.item, caption: entry.caption, selection: selecting ? $selection : nil, showsSaved: isHistory) {

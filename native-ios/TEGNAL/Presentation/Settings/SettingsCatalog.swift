@@ -230,6 +230,10 @@ enum SettingsCatalog {
             add(.init(id: "browse.informationFirst", titleKey: "Show Work Information Before Reading", category: .browsing, hint: "tapping a work shows its details first instead of opening the viewer",
                       control: .toggle(comics, MangaThumbnailOpening.preferenceKey, default: false)))
         }
+        add(.init(id: "browse.groupsArtists", titleKey: "Group Works by Artist", category: .browsing,
+                  hint: "one artist's works posted close together show as one swipeable row in Explore; off shows every work as its own card",
+                  keywords: "artist run row strip group together feed",
+                  control: .toggle(reader, booru ? AuthorRuns.booruPreferenceKey : AuthorRuns.preferenceKey, default: true)))
         add(.init(id: "browse.thumbnailGestures", titleKey: "Thumbnail Gestures", category: .browsing))
         for gesture in ThumbnailGesture.allCases {
             let choices = gesture.choices(booru: booru)

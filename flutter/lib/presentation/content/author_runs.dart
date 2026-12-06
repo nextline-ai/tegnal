@@ -76,6 +76,19 @@ abstract final class AuthorRuns {
     for (var index = 0; index < artists.length; index++) keptAsCard(index) ? null : artists[index],
   ];
 
+  /// Settings › Explore & Search › Group Works by Artist, on unless a person turned it off. Comics
+  /// mode keeps it in `ReaderPreferences.defaults` ([ContentEnvironment.groupsArtists]), image mode
+  /// in `ReaderPreferences.booruDefaults` (`BooruContext.groupsArtists`), as iOS does.
+  static const preferenceKey = 'explore.groupsArtists';
+  static const booruPreferenceKey = 'booru.groupsArtists';
+
+  /// Whether a feed folds one artist's works into runs: only with the switch on, and never in a
+  /// feed that is one artist's own (their page, or a search for them), whose works are all theirs.
+  static bool groups({required bool enabled, bool oneArtist = false, required String query, required List<List<String>?> artists}) {
+    if (!enabled || oneArtist) return false;
+    return !searchesOneArtist(query, artists);
+  }
+
   /// A search for one artist lists that artist's works, which are never folded into a run of
   /// theirs: an `artist:` term, or words that are the name of an artist of the first works found
   /// ("Some Artist", "some_artist" and "artist:some_artist" all count).

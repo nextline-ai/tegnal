@@ -7,7 +7,7 @@ extension XCUIApplication {
     static let settingsPages: [String: String] = {
         var pages: [String: String] = [:]
         let rows: [String: [String]] = [
-            "browsing": ["settings.embeddedBrowser", "settings.mangaInfoBeforeReading", "settings.thumbnailGestures", "booru.thumbnailGestures",
+            "browsing": ["settings.embeddedBrowser", "settings.mangaInfoBeforeReading", "settings.groupsArtists", "booru.groupsArtists", "settings.thumbnailGestures", "booru.thumbnailGestures",
                          "booru.browserToggle", "booru.blacklistLink", "manga.defaultTagsSettings", "settings.mangaLanguageExceptions",
                          "settings.rememberHistory", "settings.historyRetention", "settings.recentWorks", "settings.recentWorksInSaved"],
             "appearance": ["settings.gridColumns", "settings.folderColumns", "settings.noGridPadding", "settings.showMangaTitles",

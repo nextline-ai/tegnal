@@ -26,6 +26,7 @@ import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/artwork_grid.dart';
 import '../works/saved_date_view.dart';
+import '../works/saved_fast_scroll.dart';
 import '../works/search_controls.dart';
 import '../works/works_models.dart' show SavedMonth, SavedRun;
 import 'booru_common.dart';
@@ -455,6 +456,12 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
   final _keys = <String, GlobalKey>{};
+
+  /// Each group strip's key, so Go to Group… lands on the strip itself once it is built.
+  final _groupKeys = <String, GlobalKey>{};
+
+  /// The columns the grid laid out last, which the fast scroller's lines follow.
+  final _columns = GridColumnsMemo();
   bool _selecting = false;
   Set<String> _selection = {};
 
@@ -534,21 +541,43 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
     if (viewed != null && mounted) restoreViewerPosition(openedID: post.id, viewedID: viewed!, keys: _keys);
   }
 
-  void _jumpMenu(BuildContext buttonContext) {
-    _searchFocus.unfocus();
-    showActionMenu(
-      buttonContext,
-      anchor: anchorOf(buttonContext),
-      actions: [
-        ContextMenuAction(title: L10n.text('Jump to Top'), icon: CupertinoIcons.arrow_up_to_line, onSelected: () => SearchScrollView.scrollToContent(_scroll)),
-        ContextMenuAction(
-          title: L10n.text('Jump to Bottom'),
-          icon: CupertinoIcons.arrow_down_to_line,
-          onSelected: () => _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut),
-        ),
-        if (!widget.recents) ContextMenuAction(title: L10n.text('Browse by Saved Date'), icon: CupertinoIcons.calendar, onSelected: _showMonths),
-      ],
+  /// What the folder is sorted by, for the fast scroller's label; recent images and Saved's
+  /// search are only counted.
+  MediaSort? get _labelSort {
+    if (widget.recents || widget.initialQuery.isNotEmpty) return null;
+    return widget.groupPage?.grouping == MediaGrouping.story ? MediaSort.title : _arrangement.sort;
+  }
+
+  /// The lines the fast scroller moves through: a grouped folder's rows, or the grid's rows,
+  /// labelled by group, else by the folder's sort.
+  FastScrollSource _fastScroll(BuildContext context, ({List<BooruPost> items, List<MediaLine<BooruPost>> lines}) layout) => FastScrollSource(
+    key: () => Object.hash(layout.items.length, layout.items.firstOrNull?.id, layout.items.lastOrNull?.id, layout.lines.length, _columns.value, _labelSort),
+    entries: () {
+      final sort = _labelSort;
+      final dates = sort == MediaSort.saved || sort == MediaSort.savedOldest ? _booru.store.favoriteSavedDates() : const <String, double>{};
+      final heading = FastScrollEntries.mediaHeading<BooruPost>(
+        layout.items,
+        sort,
+        facts: (post) => post.arrangementFacts,
+        id: (post) => post.id,
+        saved: (post) => dates[post.id] == null ? null : DateTime.fromMillisecondsSinceEpoch((dates[post.id]! * 1000).round()),
+      );
+      return layout.lines.isEmpty
+          ? FastScrollEntries.mediaItems(layout.items, heading, columns: _columns.value)
+          : FastScrollEntries.mediaRows(MediaRow.rows(layout.lines, _columns.value, id: (post) => post.id), heading);
+    },
+    bottom: tabBarClearance(context),
+  );
+
+  Future<void> _showGroups(List<MediaLine<BooruPost>> lines) async {
+    final rows = MediaRow.rows(lines, _columns.value, id: (post) => post.id);
+    final chosen = await SavedGroupJumpView.show(
+      context,
+      groups: SavedGroupDestination.mediaRows(rows),
+      countText: (count) => L10n.text('%@ images', [groupedNumber(count)]),
     );
+    if (chosen == null || !mounted) return;
+    await jumpToLine(_scroll, line: chosen.line, count: rows.length, key: _groupKeys[chosen.id]);
   }
 
   /// Favorites by when they were saved: runs saved together, and months.
@@ -659,7 +688,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
   }
 
   // As comics' folders lay out their bar: Select, Quick Jump, then the site menu last.
-  Widget _toolbar(List<BooruPost> posts) => ToolbarGroup(
+  Widget _toolbar(List<BooruPost> posts, List<MediaLine<BooruPost>> lines) => ToolbarGroup(
     children: [
       ToolbarIconButton(
         label: L10n.text(_selecting ? 'Done' : 'Select'),
@@ -685,12 +714,28 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
           ),
         ToolbarIconButton(label: L10n.text('Delete'), icon: CupertinoIcons.trash, onPressed: _selection.isEmpty ? null : _confirmDelete),
       ] else ...[
-        Builder(
-          builder: (context) => ToolbarIconButton(
-            label: L10n.text('Quick Jump'),
-            icon: CupertinoIcons.arrow_up_arrow_down,
-            onPressed: posts.isEmpty ? null : () => _jumpMenu(context),
-          ),
+        SavedJumpMenu(
+          enabled: posts.isNotEmpty,
+          top: () {
+            _searchFocus.unfocus();
+            SearchScrollView.scrollToContent(_scroll);
+          },
+          bottom: () {
+            _searchFocus.unfocus();
+            _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut);
+          },
+          groups: lines.any((line) => line.group != null)
+              ? () {
+                  _searchFocus.unfocus();
+                  _showGroups(lines);
+                }
+              : null,
+          savedDate: widget.recents
+              ? null
+              : () {
+                  _searchFocus.unfocus();
+                  _showMonths();
+                },
         ),
         BooruServerMenuButton(store: _booru.store, grouped: true),
       ],
@@ -715,6 +760,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
               focusNode: _searchFocus,
               prompt: L10n.text(widget.recents ? 'Search tags' : 'Search Favorites'),
               onRefresh: widget.recents ? null : _booru.refreshSaved,
+              fastScroll: posts.isEmpty ? null : _fastScroll(context, layout),
               controls: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Row(
@@ -763,6 +809,8 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
                     hold: (context, post) => showBooruPostMenu(context, booru: _booru, post: post),
                     lines: layout.lines,
                     openGroup: _openGroup,
+                    columnsMemo: _columns,
+                    groupKey: (id) => _groupKeys.putIfAbsent(id, GlobalKey.new),
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: tabBarClearance(context))),
               ],
@@ -776,7 +824,7 @@ class _BooruFolderContentsViewState extends State<BooruFolderContentsView> {
               title: widget.recents ? L10n.text('Recently Opened Images') : widget.groupPage?.title ?? folder?.displayName ?? L10n.text('All Favorites'),
               state: _booru.state,
               onBack: () => Navigator.of(context).pop(),
-              trailing: _toolbar(posts),
+              trailing: _toolbar(posts, layout.lines),
             ),
           ),
         ],

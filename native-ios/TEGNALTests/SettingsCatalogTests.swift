@@ -66,6 +66,33 @@ import XCTest
         XCTAssertTrue(SettingsCatalog.search("화질", in: SettingsCatalog.items(booru: true)).contains { $0.id == "reader.imageQuality" })
     }
 
+    /// Group Works by Artist is on Explore & Search in comics and image mode, on by default, each
+    /// mode switching only its own Explore; video Explore never groups, so video mode has none.
+    func testGroupWorksByArtistIsFoundAndOnByDefaultInEachMode() throws {
+        L10n.appLanguage = "en"
+        let (env, cleanup) = try environment(); defer { cleanup() }
+        for booru in [false, true] {
+            let items = SettingsCatalog.items(booru: booru)
+            let item = try XCTUnwrap(items.first { $0.id == "browse.groupsArtists" })
+            XCTAssertEqual(item.category, .browsing)
+            XCTAssertTrue(SettingsCatalog.search("group works", in: items).contains { $0.id == item.id })
+            XCTAssertTrue(SettingsCatalog.search("artist", in: items).contains { $0.id == item.id })
+            let store = booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults
+            let key = booru ? AuthorRuns.booruPreferenceKey : AuthorRuns.preferenceKey
+            let earlier = store.object(forKey: key)
+            defer { store.set(earlier, forKey: key) }
+            store.removeObject(forKey: key)
+            let control = try XCTUnwrap(item.control)
+            XCTAssertEqual(control.get(env), "on", "on by default, booru: \(booru)")
+            control.set(env, "off")
+            XCTAssertFalse(AuthorRuns.isOn(booru: booru))
+            XCTAssertTrue(AuthorRuns.isOn(booru: !booru), "the other mode keeps its own")
+        }
+        XCTAssertFalse(SettingsCatalog.items(booru: true, video: true).contains { $0.id == "browse.groupsArtists" })
+        L10n.appLanguage = "ko"
+        XCTAssertTrue(SettingsCatalog.search("작가별", in: SettingsCatalog.items(booru: false)).contains { $0.id == "browse.groupsArtists" })
+    }
+
     func testControlsAcceptOnlyValuesTheyAllow() {
         let items = Dictionary(uniqueKeysWithValues: SettingsCatalog.items(booru: false).map { ($0.id, $0) })
         let rtl = try! XCTUnwrap(items["reader.rtl"]?.control)
