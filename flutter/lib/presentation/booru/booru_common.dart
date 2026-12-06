@@ -1,3 +1,4 @@
+import '../works/saved_fast_scroll.dart' show GridColumnsMemo;
 import 'censor_settings_view.dart';
 import '../../core/support/load_gate.dart';
 import '../../core/support/network_bypass.dart' show SiteCooldown;
@@ -33,6 +34,7 @@ import '../works/library_site_menu.dart';
 import '../library/folder_arrangement_views.dart' show MediaGroupStrip;
 import '../content/reading_queue_views.dart';
 import '../../core/support/app_platform.dart';
+export '../works/saved_fast_scroll.dart' show GridColumnsMemo;
 
 /// What every image-mode screen shares, created once with the root.
 class BooruContext {
@@ -418,10 +420,6 @@ class _Badge extends StatelessWidget {
 
 /// `BooruPostGrid`: posts in the shared artwork grid. Feeds hold a card to favorite it;
 /// a selection marks cards instead of opening them.
-/// The columns a grid last laid out, read where the grid's order is needed outside it.
-class GridColumnsMemo {
-  int value = 2;
-}
 
 class BooruPostGridSliver extends StatelessWidget {
   const BooruPostGridSliver({
@@ -442,6 +440,7 @@ class BooruPostGridSliver extends StatelessWidget {
     this.openGroup,
     this.openArtist,
     this.columnsMemo,
+    this.groupKey,
   });
 
   final BooruContext booru;
@@ -476,6 +475,9 @@ class BooruPostGridSliver extends StatelessWidget {
 
   /// Told the columns the grid lays out, so the viewer can step through the images as shown.
   final GridColumnsMemo? columnsMemo;
+
+  /// Each group strip's key, so Go to Group… lands on the strip itself once it is built.
+  final GlobalKey Function(String id)? groupKey;
 
   /// The images in the order Explore shows them: a run's images together where its strip is.
   static List<BooruPost> displayOrder(List<BooruPost> posts, int columns) {
@@ -519,18 +521,24 @@ class BooruPostGridSliver extends StatelessWidget {
       return ArtworkGridSliver.lines(
         topMarginScale: topMarginScale,
         preferences: booru.gridPreferences,
-        lineCount: (style) => rows(style.columns).length,
+        lineCount: (style) {
+          columnsMemo?.value = style.columns;
+          return rows(style.columns).length;
+        },
         lineBuilder: (context, index, style) {
           final line = rows(style.columns)[index];
           if (line.group case final group?) {
-            return MediaGroupStrip<BooruPost>(
-              key: ValueKey(('group', group.id)),
+            final strip = MediaGroupStrip<BooruPost>(
               group: group,
               library: MediaLibrary.images,
               ratio: 0.78,
               style: style,
               open: () => openGroup?.call(group.page),
               card: (post, strip) => cell(context, positions[post.id] ?? 0, strip),
+            );
+            return KeyedSubtree(
+              key: ValueKey(('group', group.id)),
+              child: groupKey == null ? strip : KeyedSubtree(key: groupKey!(group.id), child: strip),
             );
           }
           return row([for (final post in line.cards!) positions[post.id] ?? 0], style, ValueKey(line.id));
@@ -569,7 +577,15 @@ class BooruPostGridSliver extends StatelessWidget {
         },
       );
     }
-    return ArtworkGridSliver(itemCount: posts.length, topMarginScale: topMarginScale, preferences: booru.gridPreferences, itemBuilder: cell);
+    return ArtworkGridSliver(
+      itemCount: posts.length,
+      topMarginScale: topMarginScale,
+      preferences: booru.gridPreferences,
+      itemBuilder: (context, index, style) {
+        columnsMemo?.value = style.columns;
+        return cell(context, index, style);
+      },
+    );
   }
 
   Widget _cell(BuildContext context, BooruPost post, ArtworkCellStyle style, Set<String> favorites) {

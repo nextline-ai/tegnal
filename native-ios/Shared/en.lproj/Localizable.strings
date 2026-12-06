@@ -3993,3 +3993,10 @@
 "cloudTranslation.extra.value" = "%@ Pages, Used First";
 "chat.code.pages" = "You got %@ translation pages";
 "chat.code.couponAndPages" = "You got %1$@ credits and %2$@ translation pages";
+
+"fastScroll.count" = "%@ / %@";
+"fastScroll.label" = "Scroll Position";
+"fastScroll.hint" = "Swipe up or down to move through the list.";
+"Go to Group…" = "Go to Group…";
+"Go to Group" = "Go to Group";
+"Search Groups" = "Search Groups";

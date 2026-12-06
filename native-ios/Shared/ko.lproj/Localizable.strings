@@ -3993,3 +3993,10 @@
 "cloudTranslation.extra.value" = "%@쪽 · 먼저 씀";
 "chat.code.pages" = "번역 %@쪽을 받았어요";
 "chat.code.couponAndPages" = "%1$@ 크레딧과 번역 %2$@쪽을 받았어요";
+
+"fastScroll.count" = "%@ / %@";
+"fastScroll.label" = "스크롤 위치";
+"fastScroll.hint" = "위나 아래로 쓸어 목록을 이동합니다.";
+"Go to Group…" = "그룹으로 이동…";
+"Go to Group" = "그룹으로 이동";
+"Search Groups" = "그룹 검색";

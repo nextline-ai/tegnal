@@ -3561,5 +3561,11 @@
  "cloudTranslation.extra": "イベントのページ",
  "cloudTranslation.extra.value": "%@ページ・先に使用",
  "chat.code.pages": "翻訳%@ページを受け取りました",
- "chat.code.couponAndPages": "%1$@クレジットと翻訳%2$@ページを受け取りました"
+ "chat.code.couponAndPages": "%1$@クレジットと翻訳%2$@ページを受け取りました",
+ "fastScroll.count": "%@ / %@",
+ "fastScroll.label": "スクロール位置",
+ "fastScroll.hint": "上下にスワイプしてリストを移動します。",
+ "Go to Group…": "グループへ移動…",
+ "Go to Group": "グループへ移動",
+ "Search Groups": "グループを検索"
 }

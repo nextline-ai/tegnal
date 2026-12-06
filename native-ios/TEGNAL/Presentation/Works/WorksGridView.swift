@@ -34,6 +34,8 @@ public struct WorksGridView: View {
     @State private var toastMessage: String?
     @State private var showJumpSheet = false
     @State private var pendingJump: Int64?
+    @State private var showGroupSheet = false
+    @State private var pendingGroupJump: AnyHashable?
     @State private var composingFolder = false
     @State private var arrangement = FolderArrangement()
     /// What a grouped folder shows, in order; empty when it is not grouped.
@@ -75,7 +77,8 @@ public struct WorksGridView: View {
 
     public var body: some View {
         ScrollViewReader { proxy in
-        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "works.search", topID: "works.top") {
+        SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search works"), identifier: "works.search", topID: "works.top",
+                         fastScroll: fastScroll) {
             EmptyView()
         } controls: {
             HStack {
@@ -202,16 +205,15 @@ public struct WorksGridView: View {
                         Button { composingFolder = true } label: { Image(systemName: "folder.badge.plus") }
                             .frame(height: 32).disabled(works.isEmpty).accessibilityLabel(L10n.text("Create Folder from Results")).accessibilityIdentifier("works.createFolder")
                     }
-                    Menu {
-                        Button(L10n.text("Jump to Top"), systemImage: "arrow.up.to.line") { isSearchFocused = false; proxy.scrollTo("works.top", anchor: .top) }
-                        Button(L10n.text("Jump to Bottom"), systemImage: "arrow.down.to.line") {
-                            isSearchFocused = false
-                            if let id = works.last?.galleryId { proxy.scrollTo(line(for: id), anchor: .bottom) }
-                        }
-                        Button(L10n.text("Browse by Saved Date"), systemImage: "calendar") { isSearchFocused = false; showJumpSheet = true }
-                    } label: { Image(systemName: "arrow.up.arrow.down") }
-                    .frame(height: 32)
-                    .disabled(works.isEmpty).accessibilityLabel(L10n.text("Quick Jump")).accessibilityIdentifier("works.jump")
+                    SavedJumpMenu(identifier: "works.jump", top: {
+                        isSearchFocused = false; proxy.scrollTo("works.top", anchor: .top)
+                    }, bottom: {
+                        isSearchFocused = false
+                        if let id = works.last?.galleryId { proxy.scrollTo(line(for: id), anchor: .bottom) }
+                    }, groups: lines.contains(where: { if case .group = $0 { true } else { false } }) ? {
+                        isSearchFocused = false; showGroupSheet = true
+                    } : nil, savedDate: { isSearchFocused = false; showJumpSheet = true })
+                    .disabled(works.isEmpty)
                     // The site menu ends the bar here as on every library screen; adding a work by
                     // its number is in it, as on Saved.
                     ComicSiteMenu(addWork: { showAddSheet = true })
@@ -229,6 +231,13 @@ public struct WorksGridView: View {
             if let id = pendingJump { proxy.scrollTo(line(for: id), anchor: .top); pendingJump = nil }
         }) {
             savedDateSheet
+        }
+        .appSheet(isPresented: $showGroupSheet, onDismiss: {
+            if let target = pendingGroupJump { proxy.scrollTo(target, anchor: .top); pendingGroupJump = nil }
+        }) {
+            SavedGroupJumpView(groups: SavedGroupDestination.works(lines), identifier: "works", countText: { L10n.text("%@ works", $0.formatted()) }) { target in
+                pendingGroupJump = target; showGroupSheet = false
+            }
         }
         .appSheet(isPresented: $showAddSheet, onDismiss: { loadWorks() }) {
             AddWorkSheet()
@@ -310,6 +319,26 @@ public struct WorksGridView: View {
         arrangement = next
         Task { await relayout() }
         do { try env.database.setArrangement(next, folderId: folder?.id) } catch { showToast(error.localizedDescription) }
+    }
+
+    /// The lines the fast scroller moves through: a grouped folder's rows (a group's strip is one),
+    /// or each work. Labelled by group, else by what the works are sorted by.
+    private var fastScroll: FastScrollSource {
+        let lines = lines, works = works, version = layoutVersion, cache = rowCache, sort = labelSort
+        return FastScrollSource(key: {
+            var hasher = Hasher()
+            hasher.combine(version); hasher.combine(cache.lastColumns); hasher.combine(sort); hasher.combine(works.count)
+            return hasher.finalize()
+        }, entries: {
+            lines.isEmpty ? .works(works, sort: sort) : .works(rows: cache.rows(lines, version: version, columns: cache.lastColumns), sort: sort)
+        })
+    }
+
+    /// The order the works are shown in: the folder's sort, a story's parts by title, and the
+    /// library's own newest-first order for an artist's works and search results.
+    private var labelSort: FolderArrangement.Sort {
+        if let groupPage { return groupPage.grouping == .story ? .title : arrangement.sort }
+        return showsArrangement ? arrangement.sort : .saved
     }
 
     /// The row that shows a work, which a grouped grid scrolls to.

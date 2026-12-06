@@ -220,6 +220,8 @@
 		8826DE8461CAEDE1F2881F0A /* WorkCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8549FF66B66E38E3695F64CC /* WorkCardView.swift */; };
 		F01DA77A0000000000000001 /* FolderArrangement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01DA77A0000000000000002 /* FolderArrangement.swift */; };
 		F01DA77B0000000000000001 /* MediaArrangement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01DA77B0000000000000002 /* MediaArrangement.swift */; };
+		F05A57000000000000000001 /* SavedFastScroll.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05A57000000000000000002 /* SavedFastScroll.swift */; };
+		F05A57000000000000000003 /* SavedFastScrollTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05A57000000000000000004 /* SavedFastScrollTests.swift */; };
 		894D1911C4BCC72FE63C1B75 /* CDNRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0062A4C5A44F103420CB63 /* CDNRouting.swift */; };
 		8C1EF4C86FFC853636A02F5B /* InAppMangaBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 719A5D25F1F9894E27DC3085 /* InAppMangaBrowserView.swift */; };
 		90019AE476E229454637E2CC /* BooruStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C17FACAAF2D1F2F2E286128 /* BooruStore.swift */; };
@@ -611,6 +613,8 @@
 		8549FF66B66E38E3695F64CC /* WorkCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkCardView.swift; sourceTree = "<group>"; };
 		F01DA77A0000000000000002 /* FolderArrangement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderArrangement.swift; sourceTree = "<group>"; };
 		F01DA77B0000000000000002 /* MediaArrangement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaArrangement.swift; sourceTree = "<group>"; };
+		F05A57000000000000000002 /* SavedFastScroll.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedFastScroll.swift; sourceTree = "<group>"; };
+		F05A57000000000000000004 /* SavedFastScrollTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedFastScrollTests.swift; sourceTree = "<group>"; };
 		85A3ABEC416D3CA66693D332 /* TEGNAL/Presentation/Folders/FolderRuleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Folders/FolderRuleViews.swift; sourceTree = SOURCE_ROOT; };
 		8BABC863CB3D04A08BBFF869 /* TEGNAL/Presentation/Taste/Recap/RecapStoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TEGNAL/Presentation/Taste/Recap/RecapStoryView.swift; sourceTree = SOURCE_ROOT; };
 		8E173322EA0D6EF2D26453F1 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
@@ -940,6 +944,7 @@
 				811E6E23CC9A56C5E88F1F61 /* BooruAccountTests.swift */,
 				4B2DCD5BCF18F0F15745D09B /* GalleryIDParserTests.swift */,
 				13607A445BF764C6E101E808 /* GridLayoutTests.swift */,
+				F05A57000000000000000004 /* SavedFastScrollTests.swift */,
 				F01DA77A0000000000000004 /* ViewNestingTests.swift */,
 				1050D70864D562994BAF06F5 /* SettingsCatalogTests.swift */,
 				31F4737CDB76989ABF03A465 /* LibrarySyncTests.swift */,
@@ -1170,6 +1175,7 @@
 				8549FF66B66E38E3695F64CC /* WorkCardView.swift */,
 				F01DA77A0000000000000002 /* FolderArrangement.swift */,
 				F01DA77B0000000000000002 /* MediaArrangement.swift */,
+				F05A57000000000000000002 /* SavedFastScroll.swift */,
 				EF460FBC7BD6826A521EEE1D /* WorkDetailView.swift */,
 				561007CAECE6AECF61030D7F /* WorksGridView.swift */,
 			);
@@ -1892,6 +1898,7 @@
 				8826DE8461CAEDE1F2881F0A /* WorkCardView.swift in Sources */,
 				F01DA77A0000000000000001 /* FolderArrangement.swift in Sources */,
 				F01DA77B0000000000000001 /* MediaArrangement.swift in Sources */,
+				F05A57000000000000000001 /* SavedFastScroll.swift in Sources */,
 				4689FFAC40180CE1BDA56211 /* WorkDetailView.swift in Sources */,
 				C2A3F752D9BA1F762F086A08 /* WorksGridView.swift in Sources */,
 			);
@@ -1933,6 +1940,7 @@
 				B7AFA29D20A0CE2A37B34366 /* BooruAccountTests.swift in Sources */,
 				69BEADC98520A8FFD8B0D31C /* GalleryIDParserTests.swift in Sources */,
 				BA64A4EEBAEB6973149849AB /* GridLayoutTests.swift in Sources */,
+				F05A57000000000000000003 /* SavedFastScrollTests.swift in Sources */,
 				F01DA77A0000000000000003 /* ViewNestingTests.swift in Sources */,
 				3AA8FEFB13E89750D266EE4F /* SettingsCatalogTests.swift in Sources */,
 				60C5A88E7F9210005BB401BD /* TEGNALTests/UsageTests.swift in Sources */,

@@ -30,6 +30,7 @@ import '../navigation/app_header.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_rows.dart';
 import '../works/artwork_grid.dart';
+import '../works/saved_fast_scroll.dart';
 import '../works/search_controls.dart';
 import 'video_feed.dart';
 import 'video_kit.dart';
@@ -537,6 +538,12 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
   bool _selecting = false;
   Set<String> _selection = {};
 
+  /// Each group strip's key, so Go to Group… lands on the strip itself once it is built.
+  final _groupKeys = <String, GlobalKey>{};
+
+  /// The columns the grid laid out last, which the fast scroller's lines follow.
+  final _columns = GridColumnsMemo();
+
   VideoStore get _store => VideoStore.shared;
   bool get _isHistory => widget.kind == VideoContentsKind.history;
   bool get _isDownloads => widget.kind == VideoContentsKind.downloads;
@@ -563,6 +570,49 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
   }
 
   static String _entryID(({VideoItem item, String? caption}) entry) => entry.item.id;
+
+  /// What the folder is sorted by, for the fast scroller's label; Recent Videos and Saved's
+  /// search are only counted.
+  MediaSort? get _labelSort {
+    if (widget.groupPage?.grouping == MediaGrouping.story) return MediaSort.title;
+    return _showsArrangement || widget.groupPage != null ? _arrangement.sort : null;
+  }
+
+  /// The lines the fast scroller moves through: a grouped folder's rows, or the grid's rows,
+  /// labelled by group, else by the folder's sort.
+  FastScrollSource _fastScroll(BuildContext context, ({List<({VideoItem item, String? caption})> items, List<MediaLine<({VideoItem item, String? caption})>> lines}) layout) =>
+      FastScrollSource(
+        key: () => Object.hash(layout.items.length, layout.items.firstOrNull?.item.id, layout.items.lastOrNull?.item.id, layout.lines.length, _columns.value, _labelSort),
+        entries: () {
+          final sort = _labelSort;
+          final saved = <String, double>{
+            if (widget.kind == VideoContentsKind.folder && (sort == MediaSort.saved || sort == MediaSort.savedOldest))
+              for (final entry in _store.savedMatching(widget.folder?.id, _search.text)) entry.item.id: entry.savedAt,
+          };
+          final heading = FastScrollEntries.mediaHeading<({VideoItem item, String? caption})>(
+            layout.items,
+            sort,
+            facts: (entry) => entry.item.arrangementFacts,
+            id: _entryID,
+            saved: (entry) => saved[entry.item.id] == null ? null : DateTime.fromMillisecondsSinceEpoch((saved[entry.item.id]! * 1000).round()),
+          );
+          return layout.lines.isEmpty
+              ? FastScrollEntries.mediaItems(layout.items, heading, columns: _columns.value)
+              : FastScrollEntries.mediaRows(MediaRow.rows(layout.lines, _columns.value, id: _entryID), heading);
+        },
+        bottom: VideoClearance.bottom(context),
+      );
+
+  Future<void> _showGroups(List<MediaLine<({VideoItem item, String? caption})>> lines) async {
+    final rows = MediaRow.rows(lines, _columns.value, id: _entryID);
+    final chosen = await SavedGroupJumpView.show(
+      context,
+      groups: SavedGroupDestination.mediaRows(rows),
+      countText: (count) => L10n.text('%@ videos', [groupedNumber(count)]),
+    );
+    if (chosen == null || !mounted) return;
+    await jumpToLine(_scroll, line: chosen.line, count: rows.length, key: _groupKeys[chosen.id]);
+  }
 
   void _arrange(MediaArrangement next) {
     setState(() => _arrangement = next);
@@ -662,7 +712,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
   }
 
   // As comics' folders lay out their bar: Select, Quick Jump, then the site menu last.
-  Widget _toolbar(List<({VideoItem item, String? caption})> entries) => ToolbarGroup(
+  Widget _toolbar(List<({VideoItem item, String? caption})> entries, List<MediaLine<({VideoItem item, String? caption})>> lines) => ToolbarGroup(
     children: [
       ToolbarIconButton(
         label: L10n.text(_selecting ? 'Done' : 'Select'),
@@ -705,30 +755,22 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
           ),
         ToolbarIconButton(label: L10n.text('Delete'), icon: CupertinoIcons.trash, onPressed: _selection.isEmpty ? null : () => _confirmDelete(entries)),
       ] else ...[
-        Builder(
-          builder: (buttonContext) => ToolbarIconButton(
-            label: L10n.text('Quick Jump'),
-            icon: CupertinoIcons.arrow_up_arrow_down,
-            onPressed: entries.isEmpty
-                ? null
-                : () => showActionMenu(
-                    buttonContext,
-                    anchor: anchorOf(buttonContext),
-                    actions: [
-                      ContextMenuAction(
-                        title: L10n.text('Jump to Top'),
-                        icon: CupertinoIcons.arrow_up_to_line,
-                        onSelected: () => SearchScrollView.scrollToContent(_scroll),
-                      ),
-                      ContextMenuAction(
-                        title: L10n.text('Jump to Bottom'),
-                        icon: CupertinoIcons.arrow_down_to_line,
-                        onSelected: () =>
-                            _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut),
-                      ),
-                    ],
-                  ),
-          ),
+        SavedJumpMenu(
+          enabled: entries.isNotEmpty,
+          top: () {
+            _searchFocus.unfocus();
+            SearchScrollView.scrollToContent(_scroll);
+          },
+          bottom: () {
+            _searchFocus.unfocus();
+            _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 350), curve: Curves.easeInOut);
+          },
+          groups: lines.any((line) => line.group != null)
+              ? () {
+                  _searchFocus.unfocus();
+                  _showGroups(lines);
+                }
+              : null,
         ),
         const VideoSiteMenuButton(grouped: true),
       ],
@@ -802,6 +844,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
               text: _search,
               focusNode: _searchFocus,
               prompt: L10n.text(_isHistory || _isDownloads ? 'Search videos' : 'Search saved videos'),
+              fastScroll: entries.isEmpty ? null : _fastScroll(context, layout),
               controls: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Row(
@@ -828,18 +871,26 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
                   ArtworkGridSliver.lines(
                     wide: true,
                     preferences: VideoGrid.preferences,
-                    lineCount: (style) => rows(style.columns).length,
+                    lineCount: (style) {
+                      _columns.value = style.columns;
+                      return rows(style.columns).length;
+                    },
                     lineBuilder: (context, index, style) {
                       final row = rows(style.columns)[index];
                       if (row.group case final group?) {
-                        return MediaGroupStrip<({VideoItem item, String? caption})>(
+                        return KeyedSubtree(
                           key: ValueKey(('group', group.id)),
-                          group: group,
-                          library: MediaLibrary.videos,
-                          ratio: 16 / 9,
-                          style: style,
-                          open: () => _openGroup(group.page),
-                          card: _cell,
+                          child: KeyedSubtree(
+                            key: _groupKeys.putIfAbsent(group.id, GlobalKey.new),
+                            child: MediaGroupStrip<({VideoItem item, String? caption})>(
+                              group: group,
+                              library: MediaLibrary.videos,
+                              ratio: 16 / 9,
+                              style: style,
+                              open: () => _openGroup(group.page),
+                              card: _cell,
+                            ),
+                          ),
                         );
                       }
                       final cards = row.cards!;
@@ -860,7 +911,10 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
                     wide: true,
                     preferences: VideoGrid.preferences,
                     itemCount: entries.length,
-                    itemBuilder: (context, index, style) => _cell(entries[index], style),
+                    itemBuilder: (context, index, style) {
+                      _columns.value = style.columns;
+                      return _cell(entries[index], style);
+                    },
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: VideoClearance.bottom(context))),
               ],
@@ -875,7 +929,7 @@ class _VideoFolderContentsViewState extends State<VideoFolderContentsView> {
               state: VideoRouter.shared.state!,
               onBack: () => Navigator.of(context).pop(),
               backInTitle: true,
-              trailing: _toolbar(entries),
+              trailing: _toolbar(entries, layout.lines),
             ),
           ),
         ],
