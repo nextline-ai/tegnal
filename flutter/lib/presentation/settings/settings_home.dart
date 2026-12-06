@@ -31,6 +31,7 @@ import '../works/comics_tag_row.dart' show GridColumnsButton;
 import 'settings_assistant.dart';
 import 'settings_assistant_card.dart';
 import 'settings_control.dart';
+import 'settings_on_device.dart' show GeminiNanoAssistant;
 import 'settings_rows.dart';
 
 export 'settings_control.dart';
@@ -1135,7 +1136,7 @@ class SettingsHome extends StatefulWidget {
 
 class _SettingsHomeState extends State<SettingsHome> {
   final _query = TextEditingController();
-  final _assistant = SettingsAssistant();
+  final _assistant = SettingsAssistant.device();
 
   @override
   void initState() {
@@ -1172,6 +1173,9 @@ class _SettingsHomeState extends State<SettingsHome> {
         suggestions: [for (final key in _suggestionKeys) L10n.text(key)],
         minHeight: MediaQuery.sizeOf(context).height * 0.7,
         credits: chat.credits,
+        onDevice: _assistant.onDevice?.name,
+        onDeviceStatus: GeminiNanoAssistant.status,
+        onDeviceDownload: GeminiNanoAssistant.download,
         ask: _ask,
         undo: (turn) => _assistant.undo(turn, env: env, booru: widget.booru, video: widget.video),
         open: widget.open,

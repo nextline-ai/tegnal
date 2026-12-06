@@ -3595,5 +3595,22 @@
  "assistant.creditsLeft": "残りクレジット %@",
  "assistant.notChanged": "変更できなかった設定: %@。",
  "assistant.error.refused": "このリクエストにはお応えできません。言い方を変えるか、下から設定を探してください。",
- "assistant.error.off": "現在、設定アシスタントは使えません。下から設定を探してください。"
+ "assistant.error.off": "現在、設定アシスタントは使えません。下から設定を探してください。",
+ "assistant.onDeviceOnly": "オンデバイスAIのみ使用",
+ "assistant.onDeviceOnly.footer": "Claudeの代わりにこのデバイスの%1$@で回答します。無料でデータは外に出ませんが、性能は下がります。TEGNALのサーバーには何も送信しません。オフのときにClaudeが使えない場合は、自動的に%1$@に切り替えます。",
+ "assistant.onDevice.answered": "デバイス上の%@で回答",
+ "assistant.onDevice.fallback": "デバイス上の%1$@で回答 — Claudeを利用できません: %2$@",
+ "assistant.onDevice.unavailable": "現在オンデバイスAIは使えません。後でもう一度試すか、ⓘで「オンデバイスAIのみ使用」をオフにしてください。",
+ "assistant.onDevice.refused": "%@はこのリクエストを処理できませんでした。言い方を変えるか、下から設定を探してください。",
+ "assistant.onDevice.language": "%@はまだこの言語に対応していません。英語で聞いてみてください。",
+ "assistant.reason.offline": "インターネット接続なし",
+ "assistant.reason.credits": "クレジット不足",
+ "assistant.reason.budget": "今月の上限に到達",
+ "assistant.reason.off": "一時的に停止中",
+ "assistant.reason.signIn": "デバイス認証に失敗",
+ "assistant.reason.busy": "リクエストが多すぎます",
+ "assistant.reason.server": "サーバーエラー",
+ "assistant.onDevice.download": "%@をダウンロード",
+ "assistant.onDevice.downloading": "%@をダウンロード中…",
+ "assistant.onDevice.downloadNote": "%@は回答する前にGoogleから一度ダウンロードする必要があります。準備ができるまでアシスタントはClaudeを使います。"
 }

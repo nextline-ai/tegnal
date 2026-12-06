@@ -499,7 +499,15 @@ void main() {
     expect(find.byKey(const Key('settings.assistant.reply')), findsOneWidget);
     expect(find.textContaining('Switched to the light theme.', findRichText: true), findsOneWidget, reason: 'Markdown marks are drawn, not shown');
     expect(find.text('Dark Mode → Light Mode'), findsOneWidget);
+    expect(find.text('46 credits left'), findsNothing, reason: 'the explanation and credits wait behind ⓘ');
+    expect(find.text(L10n.text('assistant.footer')), findsNothing);
+    await tester.tap(find.byKey(const Key('settings.assistant.info')));
+    await tester.pumpAndSettle();
+    expect(find.text(L10n.text('assistant.footer')), findsOneWidget);
     expect(find.text('46 credits left'), findsOneWidget);
+    expect(find.byKey(const Key('settings.assistant.onDeviceOnly')), findsNothing, reason: 'no on-device model in tests');
+    await tester.tap(find.text(L10n.text('Done')));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('settings.assistant.open')));
     expect(opened, [SettingsCategory.appearance]);

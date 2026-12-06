@@ -3595,5 +3595,22 @@
  "assistant.creditsLeft": "%@ credits left",
  "assistant.notChanged": "Couldn’t change: %@.",
  "assistant.error.refused": "The assistant couldn’t help with this request. Try other words, or find the setting below.",
- "assistant.error.off": "The Settings Assistant isn’t available right now. Find the setting below."
+ "assistant.error.off": "The Settings Assistant isn’t available right now. Find the setting below.",
+ "assistant.onDeviceOnly": "Use On-Device AI Only",
+ "assistant.onDeviceOnly.footer": "Answers with %1$@ on this device instead of Claude: free and private, but less capable. Nothing is sent to TEGNAL’s server. When this is off and Claude can’t be used, the assistant switches to %1$@ by itself.",
+ "assistant.onDevice.answered": "Answered on device by %@",
+ "assistant.onDevice.fallback": "Answered on device by %1$@ — Claude unavailable: %2$@",
+ "assistant.onDevice.unavailable": "On-device AI isn’t available right now. Try again later, or turn off Use On-Device AI Only in ⓘ.",
+ "assistant.onDevice.refused": "%@ couldn’t handle this request. Try other words, or find the setting below.",
+ "assistant.onDevice.language": "%@ doesn’t support this language yet. Try asking in English.",
+ "assistant.reason.offline": "no connection",
+ "assistant.reason.credits": "out of credits",
+ "assistant.reason.budget": "monthly limit reached",
+ "assistant.reason.off": "turned off for now",
+ "assistant.reason.signIn": "couldn’t sign in",
+ "assistant.reason.busy": "too many requests",
+ "assistant.reason.server": "server error",
+ "assistant.onDevice.download": "Download %@",
+ "assistant.onDevice.downloading": "%@ is downloading…",
+ "assistant.onDevice.downloadNote": "%@ needs a one-time download from Google before it can answer. Until it is ready, the assistant uses Claude."
 }

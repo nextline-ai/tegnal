@@ -6,16 +6,41 @@ import '../../core/chat/chat_models.dart';
 import '../../core/support/l10n.dart';
 import '../chat/chat_views.dart' show ChatFormat;
 import 'settings_home.dart';
+import 'settings_on_device.dart';
 
 /// `SettingsAssistant`: changes settings from a request in the user's own words, and answers questions about them,
 /// with Claude through the chat server (`POST /v1/assist`, docs/features/settings-assistant.md). Each question is
 /// charged to the AI chatbot credits; the prompt stays on the server, and the app sends only this mode's settings list
 /// and their values now (a tag list's size, never its tags). Each request shows what changed, and Undo puts it back.
+///
+/// Where Gemini Nano is ready, it answers instead when Claude cannot (offline, out of credits, the server off or
+/// failing: the answer says so and costs nothing), or always when Use On-Device AI Only is on (then nothing is sent).
+/// Both engines' answers go through the same [apply], so they change, report and undo alike.
 class SettingsAssistant extends ChangeNotifier {
-  SettingsAssistant({this.send});
+  SettingsAssistant({this.send, this.onDevice, bool Function()? onDeviceOnly}) : onDeviceOnly = onDeviceOnly ?? (() => SettingsOnDeviceOnly.value);
+
+  /// With this device's own on-device engine (Gemini Nano, where AICore has it).
+  SettingsAssistant.device({this.send}) : onDevice = GeminiNanoAssistant.engine, onDeviceOnly = (() => SettingsOnDeviceOnly.value);
 
   /// The network seam: the chat store in the app, a stub in tests.
   SettingsAssistantSend? send;
+
+  /// The on-device engine this device may have.
+  SettingsOnDeviceEngine? onDevice;
+
+  /// Use On-Device AI Only: the stored switch in the app, a stub in tests.
+  bool Function() onDeviceOnly;
+
+  /// The on-device engine when it can answer now: the switch in ⓘ and the automatic fallback use it only then.
+  Future<SettingsOnDeviceEngine?> availableOnDevice() async {
+    final engine = onDevice;
+    if (engine == null) return null;
+    try {
+      return await engine.isAvailable() ? engine : null;
+    } on Object {
+      return null;
+    }
+  }
 
   final List<SettingsAssistantTurn> _turns = [];
   List<SettingsAssistantTurn> get turns => List.unmodifiable(_turns);
@@ -42,13 +67,31 @@ class SettingsAssistant extends ChangeNotifier {
     final pages = SettingsCategory.shown(video: video);
     final wire = ChatAssistRequest(
       locale: L10n.language,
-      catalog: catalog(items, pages: pages, mode: mode(booru: booru, video: video)),
+      catalog: catalog(
+        items,
+        pages: pages,
+        mode: mode(booru: booru, video: video),
+      ),
       values: values(items, env),
       messages: messages(_turns, text),
     );
     final turn = SettingsAssistantTurn._(++_nextID, text);
     _turns.add(turn);
     notifyListeners();
+    final local = await availableOnDevice();
+    if (onDeviceOnly()) {
+      // Nothing goes to the server: on-device, or a message saying it cannot answer now.
+      if (local != null) {
+        await _answerOnDevice(local, text, turn, items: items, pages: pages, env: env, insteadOf: null);
+      } else {
+        turn
+          ..failed = true
+          ..reply = L10n.text('assistant.onDevice.unavailable');
+      }
+      turn.pending = false;
+      notifyListeners();
+      return;
+    }
     final send = this.send ?? env.chatStore.assist;
     try {
       final answer = await send(wire);
@@ -57,25 +100,78 @@ class SettingsAssistant extends ChangeNotifier {
           ..failed = true
           ..reply = L10n.text('assistant.error.refused');
       } else {
-        final applied = apply(answer.tools, items: items, pages: pages, env: env);
-        turn
-          ..answered = true
-          ..answerText = answer.text
-          ..tools = answer.tools
-          ..results = applied.results
-          ..changes = applied.changes
-          ..open = applied.open
-          ..reply = reply(answer.text, applied);
+        _record(answer, turn, items: items, pages: pages, env: env);
       }
     } on Object catch (error) {
       final failure = error is ChatError ? error : ChatError.offline;
-      turn
-        ..failed = true
-        ..outOfCredits = failure == ChatError.credits
-        ..reply = message(failure, credits: failure == ChatError.credits ? env.chatStore.credits : null);
+      if (local != null) {
+        await _answerOnDevice(local, text, turn, items: items, pages: pages, env: env, insteadOf: failure);
+      } else {
+        _fail(turn, failure, env);
+      }
     }
     turn.pending = false;
     notifyListeners();
+  }
+
+  void _fail(SettingsAssistantTurn turn, ChatError failure, SettingsEnvironment env) {
+    turn
+      ..failed = true
+      ..outOfCredits = failure == ChatError.credits
+      ..reply = message(failure, credits: failure == ChatError.credits ? env.chatStore.credits : null);
+  }
+
+  /// Applies an answer from either engine and keeps it for the next request's history.
+  void _record(
+    ChatAssistAnswer answer,
+    SettingsAssistantTurn turn, {
+    required List<SettingsItem> items,
+    required List<SettingsCategory> pages,
+    required SettingsEnvironment env,
+    String? onDevice,
+    ChatError? insteadOf,
+  }) {
+    final applied = apply(answer.tools, items: items, pages: pages, env: env);
+    turn
+      ..answered = true
+      ..answerText = answer.text
+      ..tools = answer.tools
+      ..results = applied.results
+      ..changes = applied.changes
+      ..open = applied.open
+      ..reply = reply(answer.text, applied)
+      ..onDevice = onDevice
+      ..fallbackReason = insteadOf == null ? null : reason(insteadOf);
+  }
+
+  /// The on-device engine's answer, free and on this device. When it was Claude's stand-in and fails too, the reply is
+  /// Claude's own error, as without it.
+  Future<void> _answerOnDevice(
+    SettingsOnDeviceEngine engine,
+    String text,
+    SettingsAssistantTurn turn, {
+    required List<SettingsItem> items,
+    required List<SettingsCategory> pages,
+    required SettingsEnvironment env,
+    required ChatError? insteadOf,
+  }) async {
+    final answered = [
+      for (final other in _turns)
+        if (other.answered && other.id != turn.id) other,
+    ];
+    final history = answered.length > 2 ? answered.sublist(answered.length - 2) : answered;
+    try {
+      final answer = await engine.answer(text, items, env, history);
+      _record(answer, turn, items: items, pages: pages, env: env, onDevice: engine.name, insteadOf: insteadOf);
+    } on Object {
+      if (insteadOf != null) {
+        _fail(turn, insteadOf, env);
+      } else {
+        turn
+          ..failed = true
+          ..reply = L10n.text('assistant.onDevice.unavailable');
+      }
+    }
   }
 
   void undo(int id, {required SettingsEnvironment env, required bool booru, bool video = false}) {
@@ -221,11 +317,7 @@ class SettingsAssistant extends ChangeNotifier {
       messages
         ..add(ChatAssistMessage(role: 'user', text: turn.request, results: results))
         ..add(
-          ChatAssistMessage(
-            role: 'assistant',
-            text: turn.answerText.characters.take(maximumAnswer).toString(),
-            tools: turn.tools.isEmpty ? null : turn.tools,
-          ),
+          ChatAssistMessage(role: 'assistant', text: turn.answerText.characters.take(maximumAnswer).toString(), tools: turn.tools.isEmpty ? null : turn.tools),
         );
       results = turn.tools.isEmpty
           ? null
@@ -274,6 +366,30 @@ class SettingsAssistant extends ChangeNotifier {
     if (control.kind == SettingsControlKind.tags) return value.isEmpty ? L10n.text('None') : value;
     return control.display(value);
   }
+
+  /// The line under an on-device answer: which engine, and why Claude was not used when it stood in.
+  static String? caption(SettingsAssistantTurn turn) {
+    final name = turn.onDevice;
+    if (name == null) return null;
+    final why = turn.fallbackReason;
+    return why == null ? L10n.text('assistant.onDevice.answered', [name]) : L10n.text('assistant.onDevice.fallback', [name, why]);
+  }
+
+  /// Why Claude could not answer, in a few words.
+  static String reason(ChatError failure) => L10n.text(switch (failure.kind) {
+    ChatErrorKind.offline => 'assistant.reason.offline',
+    ChatErrorKind.credits => 'assistant.reason.credits',
+    ChatErrorKind.budget => 'assistant.reason.budget',
+    ChatErrorKind.off || ChatErrorKind.closed => 'assistant.reason.off',
+    ChatErrorKind.token ||
+    ChatErrorKind.badCode ||
+    ChatErrorKind.expired ||
+    ChatErrorKind.used ||
+    ChatErrorKind.full ||
+    ChatErrorKind.needsCode => 'assistant.reason.signIn',
+    ChatErrorKind.rate => 'assistant.reason.busy',
+    _ => 'assistant.reason.server',
+  });
 
   /// What a failed request says: offline, out of credits (what is left and when the week's credits come back, as the
   /// chat says it), the month's budget, off, or try again.
@@ -336,6 +452,12 @@ class SettingsAssistantTurn {
 
   /// Not enough credits: the reply says what is left and when the week's credits come back.
   bool outOfCredits = false;
+
+  /// The on-device engine that answered ("Gemini Nano"), null for Claude.
+  String? onDevice;
+
+  /// Why Claude was not used, when the on-device engine answered in its place (shown on the answer).
+  String? fallbackReason;
 }
 
 /// What applying an answer's tools did.
