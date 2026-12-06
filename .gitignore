@@ -72,3 +72,11 @@ __pycache__/
 /CLAUDE.md
 /AGENTS.md
 /archive/
+
+# Local-only: the AI Lab editor and dashboard (a separate tool, not part of the apps) and the cheat sheet it publishes.
+# The apps read the live cheat sheet from the add-on server; the bundled copy stays on this machine.
+/native-ios/scripts/lab-editor/
+/native-ios/TEGNAL/AILab/cheatsheet.json
+/flutter/assets/lab/cheatsheet.json
+# Wrangler's local cache
+/.wrangler/
