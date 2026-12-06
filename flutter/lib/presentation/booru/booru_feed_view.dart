@@ -170,6 +170,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     _booru.store.addListener(_storeChanged);
     booruClientValidated.addListener(_validated);
     _booru.embeddedBrowserChanges.addListener(_browserChanged);
+    _booru.groupsArtistsChanges.addListener(_changed);
     // Resetting the mode's settings turns the website off and announces it on the app state.
     _booru.state.addListener(_browserChanged);
     GridColumnsButton.changes.addListener(_changed);
@@ -251,6 +252,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     _booru.store.removeListener(_storeChanged);
     booruClientValidated.removeListener(_validated);
     _booru.embeddedBrowserChanges.removeListener(_browserChanged);
+    _booru.groupsArtistsChanges.removeListener(_changed);
     _booru.state.removeListener(_browserChanged);
     GridColumnsButton.changes.removeListener(_changed);
     _loader.removeListener(_changed);
@@ -659,11 +661,14 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   }
 
   /// As the comics feed does, one artist's images close together become one strip, except in a
-  /// pool, a challenge, or a search for one artist, whose images are all theirs.
-  bool _groupsArtists(List<BooruPost> posts, BooruPool? pool) {
-    if (pool != null || widget.challenge != null) return false;
-    return !AuthorRuns.searchesOneArtist(_query, [for (final post in posts.take(24)) post.artists]);
-  }
+  /// pool, a challenge, or a search for one artist, whose images are all theirs, and with Group
+  /// Works by Artist off.
+  bool _groupsArtists(List<BooruPost> posts, BooruPool? pool) => AuthorRuns.groups(
+    enabled: _booru.groupsArtists,
+    oneArtist: pool != null || widget.challenge != null,
+    query: _query,
+    artists: [for (final post in posts.take(24)) post.artists],
+  );
 
   /// The grid and its footer, under the filters.
   List<Widget> _feedSlivers(BuildContext context, List<BooruPost> posts, BooruPool? pool) => [

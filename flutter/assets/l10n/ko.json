@@ -3560,5 +3560,7 @@
  "cloudTranslation.extra": "이벤트 쪽",
  "cloudTranslation.extra.value": "%@쪽 · 먼저 씀",
  "chat.code.pages": "번역 %@쪽을 받았어요",
- "chat.code.couponAndPages": "%1$@ 크레딧과 번역 %2$@쪽을 받았어요"
+ "chat.code.couponAndPages": "%1$@ 크레딧과 번역 %2$@쪽을 받았어요",
+ "Group Works by Artist": "작가별로 묶어 보기",
+ "When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card.": "한 작가가 가까이 연달아 올린 작품을 탐색에서 옆으로 넘겨 보는 한 줄로 묶어 보여줍니다. 끄면 작품마다 카드가 하나씩 나옵니다."
 }

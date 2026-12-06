@@ -167,6 +167,7 @@ abstract final class SettingsCatalog {
       // Explore & Search
       if (AppPlatform.hasWebView) const SettingsItem('browse.embeddedBrowser', 'Use Embedded Browser', b),
       if (!booru) const SettingsItem('browse.informationFirst', 'Show Work Information Before Reading', b),
+      const SettingsItem('browse.groupsArtists', 'Group Works by Artist', b, keywords: 'artist run row strip group together feed'),
       const SettingsItem('browse.thumbnailGestures', 'Thumbnail Gestures', b),
       if (booru) const SettingsItem('browse.blacklist', 'Tag Blacklist', b, keywords: 'block hide tag filter'),
       if (!booru) ...const [

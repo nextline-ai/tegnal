@@ -180,6 +180,48 @@ final class NativeContentUITests: XCTestCase {
         capture(app, "One artist's works in one row")
     }
 
+    /// Settings › Explore & Search › Group Works by Artist off: Explore lays out without the run, while
+    /// it stays open, and the work at the top of the screen stays where it was.
+    func testGroupWorksByArtistOffShowsCardsWithoutMovingTheScreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--native-content-ui-test", "--native-content-tab-test", "--native-content-long-feed", "--author-run-test", "-AppleLanguages", "(en)"]
+        app.launch()
+        func tab(_ name: String) -> XCUIElement {
+            let tab = app.tabBars.buttons[name]
+            return tab.waitForExistence(timeout: 5) ? tab : app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
+        }
+        tab("Explore").tap()
+        let run = element(app, "content.authorRun.900000003")
+        XCTAssertTrue(run.waitForExistence(timeout: 15))
+        // A work at the top of the screen, below the run: the run going away adds rows above it. From
+        // the 11th work on, rows hold the same works with the run or without it.
+        let anchor = element(app, "content.gallery.900000013")
+        let window = app.windows.firstMatch
+        for _ in 0..<30 where !(anchor.exists && anchor.frame.minY < 260) {
+            // Short, slow drags that stop where they end, so the work is caught near the top.
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(anchor.exists && anchor.frame.minY < 260, "\(anchor.frame)")
+        let before = anchor.frame.minY
+        tab("Settings").tap()
+        let setting = app.settingsRow("settings.groupsArtists")
+        XCTAssertEqual(setting.value as? String, "1", "on by default")
+        setting.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        XCTAssertEqual(setting.value as? String, "0")
+        tab("Explore").tap()
+        XCTAssertTrue(anchor.waitForExistence(timeout: 5))
+        var after = CGFloat.nan
+        for _ in 0..<10 {
+            after = anchor.exists ? anchor.frame.minY : .nan
+            if !run.exists && abs(after - before) < 40 { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertFalse(run.exists, "the run is gone")
+        XCTAssertLessThan(abs(after - before), 40, "the work at the top stays: \(before) → \(after)")
+        capture(app, "Group Works by Artist off")
+    }
+
     /// A list scrolled through thousands of works stalled every scroll. It now lets go of the works
     /// far above, without moving what is on screen, and starts on a later page.
     func testALongListLetsGoOfItsFirstWorksWithoutMovingTheScreen() {

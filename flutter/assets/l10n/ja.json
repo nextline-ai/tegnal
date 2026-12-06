@@ -3560,5 +3560,7 @@
  "cloudTranslation.extra": "イベントのページ",
  "cloudTranslation.extra.value": "%@ページ・先に使用",
  "chat.code.pages": "翻訳%@ページを受け取りました",
- "chat.code.couponAndPages": "%1$@クレジットと翻訳%2$@ページを受け取りました"
+ "chat.code.couponAndPages": "%1$@クレジットと翻訳%2$@ページを受け取りました",
+ "Group Works by Artist": "作者ごとにまとめる",
+ "When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card.": "同じ作者の作品が近くに続けて並ぶとき、探索では横にスワイプして見る1行にまとめて表示します。オフの場合は作品ごとにカードを表示します。"
 }

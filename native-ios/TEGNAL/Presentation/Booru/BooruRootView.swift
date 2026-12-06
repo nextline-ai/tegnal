@@ -406,6 +406,8 @@ struct BooruFeedView: View {
     @FocusState private var searchFocused: Bool
     @State private var confirmingHistoryClear = false
     @SwiftUI.AppStorage("booru.rememberHistory", store: ReaderPreferences.booruDefaults) private var rememberHistory = true
+    /// Settings › Explore & Search › Group Works by Artist: off, Explore is rows of images only.
+    @SwiftUI.AppStorage(AuthorRuns.booruPreferenceKey, store: ReaderPreferences.booruDefaults) private var groupsArtistRuns = true
 
     init(server: BooruServer, source: any BooruProviding, initialQuery: String = "", pool: BooruPool? = nil) {
         self.init(servers: [server], source: source, initialQuery: initialQuery, pool: pool)
@@ -427,10 +429,10 @@ struct BooruFeedView: View {
         groupsArtists ? BooruPostGrid.displayOrder(visiblePosts, columns: gridColumns.value) : visiblePosts
     }
     /// As the comics feed does, one artist's images close together become one strip, except in a
-    /// pool, a challenge, or a search for one artist, whose images are all theirs.
+    /// pool, a challenge, or a search for one artist, whose images are all theirs, and with Group
+    /// Works by Artist off.
     private var groupsArtists: Bool {
-        guard pool == nil, challenge == nil else { return false }
-        return !AuthorRuns.searchesOneArtist(query, artists: visiblePosts.prefix(24).map(\.artists))
+        AuthorRuns.groups(enabled: groupsArtistRuns, oneArtist: pool != nil || challenge != nil, query: query, artists: visiblePosts.prefix(24).map(\.artists))
     }
     private var hasAccessiblePosts: Bool { loader.posts.contains(where: store.isVisible) }
     private var isActive: Bool { (challenge != nil || env.mode == browsingMode) && scenePhase == .active }
