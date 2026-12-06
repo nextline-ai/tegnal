@@ -392,27 +392,68 @@ enum GallerySort {
   allTime,
 
   /// What a signed-in account follows by its watched tags, newest first.
-  watched;
+  watched,
+
+  /// Keyed catalogs: the newest works readers rated four stars or more (the site's own minimum-rating
+  /// search). Their rankings mix every language, so in one language this is the order nearest to popular.
+  rated;
 
   String get rawValue => name;
   static GallerySort? fromRawValue(String value) => values.where((sort) => sort.name == value).firstOrNull;
 
-  /// Keyed catalogs rank what is popular right now, plus the toplists and watched tags the
-  /// website itself links to.
-  static List<GallerySort> get available {
-    // Paged catalogs list newest first only.
-    if (MangaUrls.hasResolvedBackend && MangaUrls.backend == MangaBackend.paged) return const [GallerySort.latest];
-    if (!MangaUrls.hasResolvedBackend || MangaUrls.backend != MangaBackend.keyed) {
-      return const [GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year];
-    }
-    final features = MangaUrls.keyedFeatures;
-    return [
-      GallerySort.latest,
-      GallerySort.today,
-      if (features.contains(KeyedFeature.toplist)) ...[GallerySort.month, GallerySort.year, GallerySort.allTime],
-      if (features.contains(KeyedFeature.watched) && SiteAccount.isSignedIn) GallerySort.watched,
-    ];
+  /// The orders the connected website lists in `language` (Explore's sort menu).
+  static List<GallerySort> availableIn(String language) {
+    if (!MangaUrls.hasResolvedBackend) return availableFor(MangaBackend.indexed, language: language, features: const {}, signedIn: false);
+    return availableFor(MangaUrls.backend, language: language, features: MangaUrls.keyedFeatures, signedIn: SiteAccount.isSignedIn);
   }
+
+  /// The orders in every language.
+  static List<GallerySort> get available => availableIn('all');
+
+  /// What each kind of website ranks itself (iOS `GallerySort.available(for:)`, cloud-translation.md):
+  /// - indexed catalogs keep a list file per ranking and language;
+  /// - document catalogs rank by views among the works posted since a date, or of all time;
+  /// - paged catalogs list newest first only;
+  /// - keyed catalogs rank only across every language: today is the past day's toplist (the popular
+  ///   page while the site links no toplists), plus the toplists it links to. In one language those
+  ///   hold a work or two a page, so there the minimum-rating search stands in for them.
+  static List<GallerySort> availableFor(MangaBackend backend,
+      {required String language, required Set<KeyedFeature> features, required bool signedIn}) {
+    switch (backend) {
+      case MangaBackend.paged:
+        return const [GallerySort.latest];
+      case MangaBackend.indexed:
+        return const [GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year];
+      case MangaBackend.document:
+        return const [GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year, GallerySort.allTime];
+      case MangaBackend.keyed:
+        return [
+          GallerySort.latest,
+          if (language == 'all') ...[
+            GallerySort.today,
+            GallerySort.rated,
+            if (features.contains(KeyedFeature.toplist)) ...[GallerySort.month, GallerySort.year, GallerySort.allTime],
+          ] else
+            GallerySort.rated,
+          if (features.contains(KeyedFeature.watched) && signedIn) GallerySort.watched,
+        ];
+    }
+  }
+
+  /// A ranking by how much works are read or liked, rather than by when they came.
+  bool get ranksPopularity => this != GallerySort.latest && this != GallerySort.watched;
+
+  /// This order where the website has it; else, for a ranking, the website's nearest one (popular today, then the
+  /// highly rated works), else the latest works. The sort menu shows what this gives, so it never names another order.
+  GallerySort resolvedIn(List<GallerySort> available) {
+    final candidates = [this, if (ranksPopularity) ...[GallerySort.today, GallerySort.rated], GallerySort.latest];
+    return candidates.firstWhere(available.contains, orElse: () => GallerySort.latest);
+  }
+
+  GallerySort resolvedFor(String language) => resolvedIn(availableIn(language));
+
+  /// A keyed catalog's toplist of the past day, which pages on where its popular page stops.
+  static const yesterdayToplist = 15;
 
   /// The toplist a keyed catalog keeps for this ranking.
   int? get toplist => switch (this) {
@@ -430,6 +471,7 @@ enum GallerySort {
     year => L10n.text('Popular This Year'),
     allTime => L10n.text('Popular of All Time'),
     watched => L10n.text('Watched Tags'),
+    rated => L10n.text('Highly Rated, Newest'),
   };
 }
 

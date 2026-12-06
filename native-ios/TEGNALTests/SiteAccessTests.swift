@@ -574,17 +574,37 @@ final class SiteAccessTests: XCTestCase {
 
     func testRankingsTheWebsiteLinksToBecomeSorts() {
         resolveKeyed("keyed.example")
-        XCTAssertEqual(GallerySort.available, [.latest, .today])
+        XCTAssertEqual(GallerySort.available, [.latest, .today, .rated])
         MangaUrls.noteKeyedNavigation(#"<a href="https://other.example/toplist.php">Toplists</a><a href="https://keyed.example/watched">Watched</a>"#, site: "https://keyed.example/")
         XCTAssertEqual(MangaUrls.keyedFeatures, [.watched], "A toplist on another host is not this website's")
-        XCTAssertEqual(GallerySort.available, [.latest, .today], "Watched tags need a signed-in account")
+        XCTAssertEqual(GallerySort.available, [.latest, .today, .rated], "Watched tags need a signed-in account")
         XCTAssertTrue(SiteAccount.signIn(pasted: SiteAccount.parseCookies("ipb_member_id=7; ipb_pass_hash=0123456789abcdef0123456789abcdef"), host: "keyed.example"))
         MangaUrls.noteKeyedNavigation(#"<a href="https://keyed.example/toplist.php">Toplists</a>"#, site: "https://keyed.example/")
-        XCTAssertEqual(GallerySort.available, [.latest, .today, .month, .year, .allTime, .watched])
+        XCTAssertEqual(GallerySort.available, [.latest, .today, .rated, .month, .year, .allTime, .watched])
+        XCTAssertEqual(GallerySort.available(language: "japanese"), [.latest, .rated, .watched], "Rankings mixing every language are not offered in one")
         XCTAssertEqual(GallerySort.allTime.toplist, 11)
         XCTAssertNil(GallerySort.watched.toplist)
         connect("indexed.example")
         XCTAssertEqual(GallerySort.available, [.latest, .today, .week, .month, .year])
+        XCTAssertEqual(GallerySort.available(language: GalleryQuery.recommended), [.latest, .today, .week, .month, .year])
+    }
+
+    /// An order a website lacks becomes its nearest ranking, never quietly the latest works while the menu says
+    /// otherwise (Explore opens on popular today with Claude AI Translation on).
+    func testAnOrderAWebsiteLacksBecomesItsNearestRanking() {
+        let indexed = GallerySort.available(for: .indexed, language: "korean", features: [], signedIn: false)
+        XCTAssertEqual(GallerySort.rated.resolved(in: indexed), .today)
+        XCTAssertEqual(GallerySort.allTime.resolved(in: indexed), .today)
+        XCTAssertEqual(GallerySort.watched.resolved(in: indexed), .latest)
+        let document = GallerySort.available(for: .document, language: GalleryQuery.recommended, features: [], signedIn: false)
+        XCTAssertEqual(document, [.latest, .today, .week, .month, .year, .allTime])
+        XCTAssertEqual(GallerySort.today.resolved(in: document), .today)
+        let paged = GallerySort.available(for: .paged, language: GalleryQuery.recommended, features: [], signedIn: false)
+        XCTAssertEqual(GallerySort.today.resolved(in: paged), .latest, "A list in one order only shows as Latest")
+        let keyed = GallerySort.available(for: .keyed, language: "all", features: [], signedIn: false)
+        XCTAssertEqual(GallerySort.month.resolved(in: keyed), .today, "Without toplists, popular today is the popular page")
+        let keyedKorean = GallerySort.available(for: .keyed, language: "korean", features: [.toplist], signedIn: false)
+        XCTAssertEqual(GallerySort.today.resolved(in: keyedKorean), .rated)
     }
 
     // MARK: Cache

@@ -353,13 +353,18 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
     func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch {
         guard query.language.range(of: #"^[a-z]{2,24}$"#, options: .regularExpression) != nil,
               offset >= 0, offset < 10_000_000, (1...100).contains(count) else { throw ContentError.invalidQuery }
-        if query.language == GalleryQuery.recommended {
-            return try await GalleryQuery.recommendedPage(query, offset: offset, count: count) { try await self.list($0, offset: $1, count: $2) }
-        }
         let site = try prepareSite()
         let backend = try await resolve(site)
-        // Default and excluded tags are kept for every website; this one gets them in its own words.
-        let query = query.adapted(to: backend)
+        // A paged catalog carries one language, so recommended is its one list (`PagedCatalogSource.request`); elsewhere
+        // each recommended language is a list of its own, read in turn.
+        if query.language == GalleryQuery.recommended, backend != .paged {
+            return try await GalleryQuery.recommendedPage(query, offset: offset, count: count) { try await self.list($0, offset: $1, count: $2) }
+        }
+        // Default and excluded tags are kept for every website; this one gets them in its own words, and an order it
+        // lacks in this language (a combined list, a taste row) becomes its nearest one, as the sort menu shows.
+        var query = query.adapted(to: backend)
+        query.sort = query.sort.resolved(in: GallerySort.available(for: backend, language: query.language,
+                                                                   features: MangaUrls.keyedFeatures, signedIn: SiteAccount.isSignedIn))
         switch backend {
         case .document: return try await documents.list(query, offset: offset, count: count, site: site)
         case .keyed: return try await keyed.list(query, offset: offset, count: count, site: site)
@@ -412,7 +417,8 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
     func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump {
         guard let site = try? prepareSite(), let backend = try? await resolve(site) else { return .unavailable }
         // Two languages read side by side have no shared page count to jump by.
-        guard query.language != GalleryQuery.recommended else { return .unavailable }
+        // A paged catalog reads one list for them, so its pages still go by number.
+        guard query.language != GalleryQuery.recommended || backend == .paged else { return .unavailable }
         return PageJump.comics(backend: backend, query: query, pageSize: pageSize)
     }
 

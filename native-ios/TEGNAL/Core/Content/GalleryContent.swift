@@ -469,18 +469,57 @@ enum GallerySort: String, CaseIterable, Identifiable, Sendable {
     case allTime
     /// What a signed-in account follows by its watched tags, newest first.
     case watched
+    /// Keyed catalogs: the newest works readers rated four stars or more (the site's own minimum-rating
+    /// search). Their rankings mix every language, so in one language this is the order nearest to popular.
+    case rated
     var id: String { rawValue }
-    /// Keyed catalogs rank what is popular right now, plus the toplists and watched tags the
-    /// website itself links to.
-    static var available: [GallerySort] {
-        // Paged catalogs list newest first only.
-        if MangaUrls.hasResolvedBackend, MangaUrls.backend == .paged { return [.latest] }
-        guard MangaUrls.hasResolvedBackend, MangaUrls.backend == .keyed else { return [.latest, .today, .week, .month, .year] }
-        var sorts: [GallerySort] = [.latest, .today]
-        if MangaUrls.keyedFeatures.contains(.toplist) { sorts += [.month, .year, .allTime] }
-        if MangaUrls.keyedFeatures.contains(.watched), SiteAccount.isSignedIn { sorts.append(.watched) }
-        return sorts
+
+    /// The orders the connected website lists in `language` (Explore's sort menu).
+    static func available(language: String) -> [GallerySort] {
+        guard MangaUrls.hasResolvedBackend else { return available(for: .indexed, language: language, features: [], signedIn: false) }
+        return available(for: MangaUrls.backend, language: language, features: MangaUrls.keyedFeatures, signedIn: SiteAccount.isSignedIn)
     }
+    /// The orders in every language.
+    static var available: [GallerySort] { available(language: "all") }
+
+    /// What each kind of website ranks itself (cloud-translation.md, Explore opening):
+    /// - indexed catalogs keep a list file per ranking and language;
+    /// - document catalogs rank by views among the works posted since a date, or of all time;
+    /// - paged catalogs list newest first only;
+    /// - keyed catalogs rank only across every language: today is the past day's toplist (the popular
+    ///   page while the site links no toplists), plus the toplists it links to. In one language those
+    ///   hold a work or two a page, so there the minimum-rating search stands in for them.
+    static func available(for backend: MangaUrls.Backend, language: String, features: Set<MangaUrls.KeyedFeature>, signedIn: Bool) -> [GallerySort] {
+        switch backend {
+        case .paged: return [.latest]
+        case .indexed: return [.latest, .today, .week, .month, .year]
+        case .document: return [.latest, .today, .week, .month, .year, .allTime]
+        case .keyed:
+            var sorts: [GallerySort] = [.latest]
+            if language == "all" {
+                sorts += [.today, .rated]
+                if features.contains(.toplist) { sorts += [.month, .year, .allTime] }
+            } else {
+                sorts.append(.rated)
+            }
+            if features.contains(.watched), signedIn { sorts.append(.watched) }
+            return sorts
+        }
+    }
+
+    /// A ranking by how much works are read or liked, rather than by when they came.
+    var ranksPopularity: Bool { self != .latest && self != .watched }
+
+    /// This order where the website has it; else, for a ranking, the website's nearest one (popular today, then the
+    /// highly rated works), else the latest works. The sort menu shows what this gives, so it never names another order.
+    func resolved(in available: [GallerySort]) -> GallerySort {
+        let candidates: [GallerySort] = [self] + (ranksPopularity ? [.today, .rated] : []) + [.latest]
+        return candidates.first(where: available.contains) ?? .latest
+    }
+    func resolved(language: String) -> GallerySort { resolved(in: Self.available(language: language)) }
+
+    /// A keyed catalog's toplist of the past day, which pages on where its popular page stops.
+    static let yesterdayToplist = 15
     /// The toplist a keyed catalog keeps for this ranking.
     var toplist: Int? {
         switch self {
@@ -499,6 +538,7 @@ enum GallerySort: String, CaseIterable, Identifiable, Sendable {
         case .year: return L10n.text("Popular This Year")
         case .allTime: return L10n.text("Popular of All Time")
         case .watched: return L10n.text("Watched Tags")
+        case .rated: return L10n.text("Highly Rated, Newest")
         }
     }
 }

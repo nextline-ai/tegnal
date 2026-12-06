@@ -454,7 +454,7 @@ private struct GalleryFeedView: View {
         isMainFeed = artist == nil && initialQuery.isEmpty
         // The main feed opens on the reader's language and Japanese, popular today: the list most readers share, so AI
         // translations made for one reach the next. With Claude AI Translation off it opens as the reader last left it.
-        // A website without the sort falls back to the latest works.
+        // A website without the sort in that language opens on its nearest ranking, else the latest works.
         let opening = ExploreOpening.current()
         let language = browsesArtist ? ArtistBrowsing.language : browsesTag ? TagBrowsing.language : initialQuery.isEmpty ? opening.language : "all"
         _query = State(initialValue: GalleryQuery(language: language, artist: artist, text: initialQuery,
@@ -467,8 +467,9 @@ private struct GalleryFeedView: View {
     private func effectiveQuery(category: String) -> GalleryQuery {
         var result = query.filtered(to: category).applyingDefaults(tags: env.searchDefaultTags, excluded: env.searchExcludedTags)
         result.allowsLanguageExceptions = env.allowsMangaLanguageExceptions
-        // A ranking chosen on another website, or before signing out, falls back to the latest works.
-        if !GallerySort.available.contains(result.sort) { result.sort = .latest }
+        // An order this website lacks in this language (chosen on another website, or before signing out) becomes its
+        // nearest one, as the sort menu shows.
+        result.sort = result.sort.resolved(language: result.language)
         return result
     }
 
@@ -500,8 +501,8 @@ private struct GalleryFeedView: View {
     }
 
     private var sortMenu: some View {
-        let sorts = GallerySort.available
-        let selected = sorts.contains(query.sort) ? query.sort : .latest
+        let sorts = GallerySort.available(language: query.language)
+        let selected = query.sort.resolved(in: sorts)
         return BrowseFilterMenu(title: selected.title, icon: "arrow.up.arrow.down") {
             Picker(L10n.text("Sort"), selection: Binding(get: { selected }, set: { query.sort = $0 })) {
                 ForEach(sorts) { Text($0.title).tag($0) }

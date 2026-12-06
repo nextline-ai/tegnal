@@ -186,9 +186,30 @@ final class DocumentCatalogTests: XCTestCase {
         XCTAssertFalse(search.contains("excluded"), "The remote search would read a minus as an ordinary word")
         XCTAssertTrue(search.contains("artist:sample_artist"))
         XCTAssertTrue(items.contains(.init(name: "categories", value: "2")))
-        XCTAssertTrue(items.contains { $0.name == "start-date" })
+        XCTAssertTrue(items.contains(.init(name: "start-date", value: String(1_800_000_000 - 7 * 86400))),
+                      "Seconds since 1970, as the site's own date filter sends it; a written date is ignored there")
         let suggestions = try await source.suggestions(for: "series:sam")
         XCTAssertEqual(suggestions, [.init(namespace: "series", name: "sample_series", count: nil)])
+    }
+
+    /// Explore's opening, recommended + popular today: each recommended language is the site's views ranking of the
+    /// works posted in the past day; all time ranks every work.
+    func testTheOpeningRanksEachRecommendedLanguageByViewsOfThePastDay() async throws {
+        let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
+        let opening = try await source.list(GalleryQuery(language: GalleryQuery.recommended, sort: .today), offset: 0, count: 24)
+        XCTAssertFalse(opening.ids.isEmpty)
+        let searches = fixture.requests.filter { $0.path == "/ajax/search" }.compactMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }
+        for language in GalleryQuery.recommendedLanguages {
+            let lane = try XCTUnwrap(searches.first { $0.contains(.init(name: "search", value: "language:" + language)) }, language)
+            XCTAssertTrue(lane.contains(.init(name: "sort", value: "popular")))
+            let start = try XCTUnwrap(lane.first { $0.name == "start-date" }?.value.flatMap(Int.init))
+            XCTAssertEqual(Double(start), Date().timeIntervalSince1970 - 86400, accuracy: 120)
+        }
+        XCTAssertEqual(GallerySort.available, [.latest, .today, .week, .month, .year, .allTime])
+        let allTime = try DocumentCatalogSource.searchURL(GalleryQuery(language: "korean", sort: .allTime), site: MangaUrls.home)
+        let items = URLComponents(url: allTime, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(items.contains(.init(name: "sort", value: "popular")))
+        XCTAssertFalse(items.contains { $0.name == "start-date" })
     }
 
     func testTranslationsKeepTheirTranslatedTitleWhileOriginalsKeepTheirOwnScript() throws {
