@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/content/content_environment.dart';
 import 'package:tegnal/core/content/fixture_content_source.dart';
 import 'package:tegnal/core/content/gallery_content.dart';
 import 'package:tegnal/core/storage/folder_arrangement.dart';
+import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/domain/models.dart';
 import 'package:tegnal/presentation/content/author_runs.dart';
 import 'package:tegnal/presentation/content/gallery_feed_loader.dart';
@@ -70,6 +72,30 @@ void main() {
     expect(AuthorRuns.searchesOneArtist('female:glasses', artists), isFalse);
     expect(AuthorRuns.searchesOneArtist('artist:a artist:b', artists), isFalse);
     expect(AuthorRuns.searchesOneArtist('summer', artists), isFalse);
+  });
+
+  // NativeContentTests.testGroupWorksByArtistOffLaysOutCardsOnly
+  test('Group Works by Artist is on by default; off, a feed never forms a run', () {
+    final content = ContentEnvironment(browserPreferences: MemoryPreferences());
+    expect(content.groupsArtists, isTrue);
+    expect(ContentEnvironment.groupsArtistsKey, AuthorRuns.preferenceKey);
+    content.groupsArtists = false;
+    expect(content.browserPreferences.boolean(AuthorRuns.preferenceKey), isFalse);
+    expect(ContentEnvironment(browserPreferences: content.browserPreferences).groupsArtists, isFalse, reason: 'kept across launches');
+    expect(AuthorRuns.booruPreferenceKey, isNot(AuthorRuns.preferenceKey), reason: 'image mode keeps its own switch');
+
+    final artists = <List<String>?>[['A'], ['A'], ['A'], ['A'], ['B']];
+    expect(AuthorRuns.groups(enabled: true, query: '', artists: artists), isTrue);
+    expect(AuthorRuns.groups(enabled: false, query: '', artists: artists), isFalse);
+    expect(AuthorRuns.groups(enabled: true, oneArtist: true, query: '', artists: artists), isFalse, reason: "an artist's own feed never runs");
+    expect(AuthorRuns.groups(enabled: true, query: 'artist:a', artists: artists), isFalse);
+    List<AuthorRunLine> lines(bool groups) => AuthorRuns.lines(artists.length, groups ? AuthorRuns.runs(artists, columns: 2) : const [], 2);
+    expect(lines(AuthorRuns.groups(enabled: true, query: '', artists: artists)).where((line) => line.run != null), hasLength(1));
+    expect(lines(AuthorRuns.groups(enabled: false, query: '', artists: artists)), [
+      const AuthorRunLine.works([0, 1]),
+      const AuthorRunLine.works([2, 3]),
+      const AuthorRunLine.works([4]),
+    ]);
   });
 
   test('works without an artist run together; works not loaded yet never do', () {

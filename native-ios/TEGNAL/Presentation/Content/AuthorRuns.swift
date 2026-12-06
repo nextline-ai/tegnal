@@ -10,6 +10,23 @@ enum AuthorRuns {
     /// Other works allowed between two of the artist's works in one run.
     static let allowedGap = 5
 
+    /// Settings › Explore & Search › Group Works by Artist, on unless a person turned it off. Comics
+    /// mode keeps it in its preferences (`ReaderPreferences.defaults`), image mode in its own
+    /// (`ReaderPreferences.booruDefaults`), as their other Explore switches are kept.
+    static let preferenceKey = "explore.groupsArtists"
+    static let booruPreferenceKey = "booru.groupsArtists"
+    static func isOn(booru: Bool) -> Bool {
+        let store = booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults
+        return store.object(forKey: booru ? booruPreferenceKey : preferenceKey) as? Bool ?? true
+    }
+
+    /// Whether a feed folds one artist's works into runs: only with the switch on, and never in a
+    /// feed that is one artist's own (their page, or a search for them), whose works are all theirs.
+    static func groups(enabled: Bool, oneArtist: Bool = false, query: String, artists: [[String]?]) -> Bool {
+        guard enabled, !oneArtist else { return false }
+        return !searchesOneArtist(query, artists: artists)
+    }
+
     /// One artist's works close together, as positions in the list.
     struct Run: Equatable {
         let artist: String

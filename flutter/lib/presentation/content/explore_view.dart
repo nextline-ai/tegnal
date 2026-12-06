@@ -94,11 +94,17 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   late final GalleryFeedLoader _loader = GalleryFeedLoader(source: widget.source, images: widget.images);
   late final bool _browsesArtist = ArtistBrowsing.matches(widget.initialQuery);
   late final bool _browsesTag = !_browsesArtist && TagBrowsing.matches(widget.initialQuery);
-  /// An artist's feed, or a search for one artist, lists their works as cards, not as one run.
-  bool _groupsRuns(List<List<String>?> artists) {
-    if (_browsesArtist || _query.artist != null) return false;
-    return !AuthorRuns.searchesOneArtist(_query.text, artists);
-  }
+  /// An artist's feed, or a search for one artist, lists their works as cards, not as one run;
+  /// so does every feed with Group Works by Artist off.
+  bool _groupsRuns(List<List<String>?> artists) => AuthorRuns.groups(
+    enabled: widget.content.groupsArtists,
+    oneArtist: _browsesArtist || _query.artist != null,
+    query: _query.text,
+    artists: artists,
+  );
+
+  /// Group Works by Artist as the feed was last built with.
+  late bool _groupsArtists = widget.content.groupsArtists;
 
   // The main feed opens on the reader's language and Japanese, popular today (iOS does the same): the list most readers
   // share, so AI translations made for one reach the next. With Claude AI Translation off it opens as the reader last
@@ -237,7 +243,8 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   /// `relayOutForArtists`).
   void _relayOutForArtists() {
     final laidOut = _laidOut;
-    if (!mounted) return;
+    // Without runs, artists never change the lines.
+    if (!mounted || !widget.content.groupsArtists) return;
     if (laidOut == null) return setState(() {});
     final hidden = _hidden;
     final entries = [
@@ -327,6 +334,13 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   /// combined list checks that website and leaves the list as it is.
   void _contentChanged() {
     if (!mounted) return;
+    if (_groupsArtists != widget.content.groupsArtists) {
+      // Group Works by Artist was switched: the lines are laid out again with or without runs,
+      // the lines on screen that stay kept where they are (iOS: `keepTopWork`).
+      _groupsArtists = widget.content.groupsArtists;
+      _linesInPlace.hold();
+      setState(() {});
+    }
     _checkNotice();
     if (!widget.isActive || _loadedSite == null || _loadedSite == _feedSite) return;
     _reload();

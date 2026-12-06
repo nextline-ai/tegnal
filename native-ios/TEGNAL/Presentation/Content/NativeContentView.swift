@@ -437,6 +437,8 @@ private struct GalleryFeedView: View {
     /// Bumped when arriving artists change the lines (`relayOutForArtists`); the lines read artists
     /// without observing each work's details.
     @State private var linesRevision = 0
+    /// Settings › Explore & Search › Group Works by Artist: off, the feed is rows of cards only.
+    @SwiftUI.AppStorage(AuthorRuns.preferenceKey, store: ReaderPreferences.defaults) private var groupsArtists = true
     /// Whether the list is at rest, and its scroll view, for the trim.
     @State private var feedScroll = FeedScrollState()
 
@@ -655,6 +657,7 @@ private struct GalleryFeedView: View {
             else if isMainFeed { ExploreOpening.language = language }
         }
         .onChange(of: query.sort) { _, sort in if isMainFeed { ExploreOpening.sort = sort } }
+        .onChange(of: groupsArtists) { keepTopWork(using: scrollProxy) }
         .task(id: "\(isSearchFocused):\(searchText)") {
             suggestions = []; suggesting = false
             guard isSearchFocused else { return }
@@ -724,6 +727,7 @@ private struct GalleryFeedView: View {
         .onAppear {
             isVisible = true
             loader.artistsArrived = { relayOutForArtists() }
+            if lineAnchors.keptTop != nil { keepTopWork(using: scrollProxy) }
             if isActive { resumeFeed() } else { loader.suspend() }
         }
         .onDisappear { isVisible = false; loader.suspend() }
@@ -860,6 +864,10 @@ private struct GalleryFeedView: View {
         lineAnchors.frames[id] = new.screen
         lineAnchors.contents[id] = new.content
         lineAnchors.heights[id] = new.screen.height
+        // The line at the top of the screen, for Group Works by Artist to keep in place (`keepTopWork`).
+        if new.screen.maxY > 0 && (new.screen.minY <= 0 || lineAnchors.top?.work == id) {
+            lineAnchors.top = (id, new.screen.minY, new.screen.height)
+        }
         // The line a trim put back, laid out in the shortened list: what is left to move is the page
         // header above it and any line that changed height since it was last on screen.
         if let restoring = lineAnchors.restoring, restoring.id == id, let content = restoring.content,
@@ -880,16 +888,34 @@ private struct GalleryFeedView: View {
     /// A work's artists arrived: the lines are laid out again only if they change, as when a run
     /// forms. Every work's details arriving used to lay out the whole list again.
     private func relayOutForArtists() {
-        guard lineAnchors.columns > 0 else { return }
+        // Without runs, artists never change the lines.
+        guard groupsArtists, lineAnchors.columns > 0 else { return }
         let rows = lineAnchors.rows
         let entries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
         if feedLines(entries, previews: loader.previews, columns: lineAnchors.columns).map(\.row) != rows { linesRevision &+= 1 }
     }
 
-    /// An artist's feed, or a search for one artist, lists their works as cards, not as one run.
+    /// An artist's feed, or a search for one artist, lists their works as cards, not as one run;
+    /// so does every feed with Group Works by Artist off.
     private func groupsRuns(artists: [[String]?]) -> Bool {
-        guard !browsesArtist, query.artist == nil else { return false }
-        return !AuthorRuns.searchesOneArtist(query.text, artists: artists)
+        AuthorRuns.groups(enabled: groupsArtists, oneArtist: browsesArtist || query.artist != nil, query: query.text, artists: artists)
+    }
+
+    /// Group Works by Artist was switched: the lines are laid out again with or without runs, and
+    /// the work at the top of the screen goes back where it was. With Explore behind Settings, that
+    /// waits until it shows again.
+    private func keepTopWork(using scrollProxy: ScrollViewProxy) {
+        // Taken as the switch changes, before the new lines move it.
+        if lineAnchors.keptTop == nil { lineAnchors.keptTop = lineAnchors.top }
+        guard isVisible, let top = lineAnchors.keptTop else { return }
+        lineAnchors.keptTop = nil
+        // After the lines are laid out again, which names the line the work is in now.
+        DispatchQueue.main.async { [lineAnchors] in
+            let line = lineAnchors.ids[top.work] ?? top.work
+            let room = paginationViewport.height - (lineAnchors.heights[line] ?? top.height)
+            var transaction = Transaction(); transaction.disablesAnimations = true
+            withTransaction(transaction) { scrollProxy.scrollTo(line, anchor: UnitPoint(x: 0.5, y: room > 1 ? top.minY / room : 0)) }
+        }
     }
 
     private struct FeedLine: Identifiable {
@@ -1240,6 +1266,10 @@ private final class FeedLineAnchors {
     var order: [FeedItem] = []
     /// The lines as last laid out.
     var rows: [AuthorRuns.Row] = []
+    /// The line at the top of the screen, by the work that names it, where it is and how tall.
+    var top: (work: Int64, minY: CGFloat, height: CGFloat)?
+    /// The top line as it was when Group Works by Artist was switched, until it is put back.
+    var keptTop: (work: Int64, minY: CGFloat, height: CGFloat)?
     /// The line a trim put back, and where on screen it has to be, until it shows there.
     var restoring: (id: Int64, minY: CGFloat, content: CGFloat?, token: Int)?
 }

@@ -290,6 +290,13 @@ class _SettingsViewState extends State<SettingsView> {
               value: _defaults.boolean(MangaThumbnailOpening.preferenceKey) ?? false,
               onChanged: (value) => _set(MangaThumbnailOpening.preferenceKey, value),
             ),
+            SettingsToggleRow(
+              title: L10n.text('Group Works by Artist'),
+              help: L10n.text('When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card.'),
+              icon: CupertinoIcons.rectangle_stack_person_crop,
+              value: _content.groupsArtists,
+              onChanged: (value) => setState(() => _content.groupsArtists = value),
+            ),
             SettingsLinkRow(
               title: L10n.text('Thumbnail Gestures'),
               symbol: (color) => HandTapSymbol(size: 22, color: color),

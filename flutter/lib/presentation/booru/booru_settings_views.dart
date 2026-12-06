@@ -335,6 +335,13 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                 value: _booru.useEmbeddedBrowser,
                 onChanged: (value) => setState(() => _booru.useEmbeddedBrowser = value),
               ),
+            SettingsToggleRow(
+              title: L10n.text('Group Works by Artist'),
+              help: L10n.text('When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card.'),
+              icon: CupertinoIcons.rectangle_stack_person_crop,
+              value: _booru.groupsArtists,
+              onChanged: (value) => setState(() => _booru.groupsArtists = value),
+            ),
           ],
         ),
         settingsSectionGap,

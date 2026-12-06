@@ -111,6 +111,34 @@ final class NativeContentTests: XCTestCase {
         XCTAssertFalse(AuthorRuns.searchesOneArtist("summer", artists: artists))
     }
 
+    /// Settings › Group Works by Artist: on by default in comics and image mode, each mode keeping its
+    /// own; off, a feed never forms a run, however many works of one artist it lists together.
+    func testGroupWorksByArtistOffLaysOutCardsOnly() {
+        let comics = ReaderPreferences.defaults, images = ReaderPreferences.booruDefaults
+        let saved = (comics.object(forKey: AuthorRuns.preferenceKey), images.object(forKey: AuthorRuns.booruPreferenceKey))
+        defer {
+            comics.set(saved.0, forKey: AuthorRuns.preferenceKey)
+            images.set(saved.1, forKey: AuthorRuns.booruPreferenceKey)
+        }
+        comics.removeObject(forKey: AuthorRuns.preferenceKey); images.removeObject(forKey: AuthorRuns.booruPreferenceKey)
+        XCTAssertTrue(AuthorRuns.isOn(booru: false))
+        XCTAssertTrue(AuthorRuns.isOn(booru: true))
+        comics.set(false, forKey: AuthorRuns.preferenceKey)
+        XCTAssertFalse(AuthorRuns.isOn(booru: false))
+        XCTAssertTrue(AuthorRuns.isOn(booru: true), "image mode keeps its own switch")
+
+        let artists: [[String]?] = [["A"], ["A"], ["A"], ["A"], ["B"]]
+        XCTAssertTrue(AuthorRuns.groups(enabled: true, query: "", artists: artists))
+        XCTAssertFalse(AuthorRuns.groups(enabled: false, query: "", artists: artists))
+        XCTAssertFalse(AuthorRuns.groups(enabled: true, oneArtist: true, query: "", artists: artists), "an artist's own feed never runs")
+        XCTAssertFalse(AuthorRuns.groups(enabled: true, query: "artist:a", artists: artists))
+        func lines(_ groups: Bool) -> [AuthorRuns.Row] {
+            AuthorRuns.rows(count: artists.count, runs: groups ? AuthorRuns.runs(artists: artists, columns: 2) : [], columns: 2)
+        }
+        XCTAssertEqual(lines(AuthorRuns.groups(enabled: true, query: "", artists: artists)).compactMap(\.run).count, 1)
+        XCTAssertEqual(lines(AuthorRuns.groups(enabled: false, query: "", artists: artists)), [.works([0, 1]), .works([2, 3]), .works([4])])
+    }
+
     func testARunHoldsMoreWorksThanARowFourInThreeColumns() {
         let artists: [[String]?] = [["A"], ["B"], ["A"], ["A"], ["C"], ["D"], ["A"]]
         XCTAssertEqual([1, 2, 3].map { AuthorRuns.minimum(columns: $0) }, [3, 3, 4])

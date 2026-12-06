@@ -101,6 +101,16 @@ class BooruContext {
   /// Counts changes to [useEmbeddedBrowser], so open feeds switch between the grid and the website.
   final embeddedBrowserChanges = ValueNotifier<int>(0);
 
+  /// Settings › Explore & Search › Group Works by Artist: off, Explore is rows of images only.
+  bool get groupsArtists => booruDefaults.boolean(AuthorRuns.booruPreferenceKey) ?? true;
+  set groupsArtists(bool value) {
+    booruDefaults.set(AuthorRuns.booruPreferenceKey, value);
+    groupsArtistsChanges.value++;
+  }
+
+  /// Counts changes to [groupsArtists], so an open Explore lays out its lines again.
+  final groupsArtistsChanges = ValueNotifier<int>(0);
+
   bool get safeMode => preferences.boolean('booru.safeMode') ?? false;
 
   /// Censor is on (`CensorState`): every mode stays open and covers its pictures instead.
