@@ -25,18 +25,24 @@ extension FolderSortWords on FolderSort {
 
 extension FolderGroupingWords on FolderGrouping {
   String get title => switch (this) {
+    FolderGrouping.auto => L10n.text('folder.group.auto'),
     FolderGrouping.none => L10n.text('folder.group.none'),
     FolderGrouping.artist => L10n.text('folder.group.artist'),
     FolderGrouping.story => L10n.text('folder.group.story'),
     FolderGrouping.series => L10n.text('folder.group.series'),
   };
 
+  /// The choice's icon in the menu.
   IconData get icon => switch (this) {
+    FolderGrouping.auto => CupertinoIcons.wand_stars,
     FolderGrouping.none => CupertinoIcons.square_grid_2x2,
     FolderGrouping.artist => CupertinoIcons.rectangle_stack_person_crop,
     FolderGrouping.story => CupertinoIcons.book,
     FolderGrouping.series => CupertinoIcons.rectangle_stack,
   };
+
+  /// A group's icon over its strip: an automatic group is one artist's or one circle's works.
+  IconData get groupIcon => this == FolderGrouping.auto ? FolderGrouping.artist.icon : icon;
 }
 
 /// `FolderArrangementMenus`: the sort and group menus over a folder's works, beside its category.
@@ -94,7 +100,7 @@ class WorkGroupStrip extends StatelessWidget {
       cardCount: shown,
       style: style,
       openArtist: open,
-      icon: group.grouping.icon,
+      icon: group.grouping.groupIcon,
       caption: caption(group),
       hint: L10n.text('folder.group.openHint'),
       showsArtists: group.grouping == FolderGrouping.series,
@@ -177,18 +183,24 @@ extension MediaSortWords on MediaSort {
 
 extension MediaGroupingWords on MediaGrouping {
   String title(MediaLibrary library) => switch (this) {
+    MediaGrouping.auto => L10n.text('folder.group.auto'),
     MediaGrouping.none => L10n.text('folder.group.none'),
     MediaGrouping.artist => L10n.text(library == MediaLibrary.videos ? 'folder.group.uploader' : 'folder.group.artist'),
     MediaGrouping.series => L10n.text('folder.group.series'),
     MediaGrouping.story => L10n.text('folder.group.story'),
   };
 
+  /// The choice's icon in the menu.
   IconData get icon => switch (this) {
+    MediaGrouping.auto => CupertinoIcons.wand_stars,
     MediaGrouping.none => CupertinoIcons.square_grid_2x2,
     MediaGrouping.artist => CupertinoIcons.rectangle_stack_person_crop,
     MediaGrouping.series => CupertinoIcons.rectangle_stack,
     MediaGrouping.story => CupertinoIcons.book,
   };
+
+  /// A group's icon over its strip: an automatic group is one artist's or uploader's items.
+  IconData get groupIcon => this == MediaGrouping.auto ? MediaGrouping.artist.icon : icon;
 }
 
 /// `MediaArrangementMenus`: the sort and group menus over an image or video folder, as comics
@@ -261,7 +273,7 @@ class MediaGroupStrip<T> extends StatelessWidget {
         cardCount: shown,
         style: style,
         openArtist: open,
-        icon: group.grouping.icon,
+        icon: group.grouping.groupIcon,
         caption: L10n.text(library == MediaLibrary.videos ? '%@ videos' : '%@ images', [WorkGroupStrip.grouped(group.items.length)]),
         hint: L10n.text('folder.group.openHint'),
         // A single column of wide video cards leaves the next card peeking in, so the strip reads as one.

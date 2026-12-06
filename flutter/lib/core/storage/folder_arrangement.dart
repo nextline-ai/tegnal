@@ -24,11 +24,11 @@ import 'folder_rules.dart';
 /// for the rest rather than every card at once.
 @immutable
 class FolderArrangement {
-  const FolderArrangement({this.sort = FolderSort.saved, this.grouping = FolderGrouping.artist});
+  const FolderArrangement({this.sort = FolderSort.saved, this.grouping = FolderGrouping.auto});
 
   final FolderSort sort;
 
-  /// One artist's works together unless the folder chose otherwise.
+  /// Grouped automatically, by artist or else circle, unless the folder chose otherwise.
   final FolderGrouping grouping;
 
   static const keyPrefix = 'folder_view.';
@@ -39,8 +39,9 @@ class FolderArrangement {
   /// The order the library reads, with nothing grouped: nothing to work out.
   bool get isPlain => sort == FolderSort.saved && grouping == FolderGrouping.none;
 
-  /// The comics feed's run of works whose artist nobody named (`AuthorRuns`). Not a name a work
-  /// can have. A folder makes no such group: a work by nobody named stays loose there.
+  /// The group of works whose artist nobody named: the comics feed's run of them (`AuthorRuns`),
+  /// and a folder's when it groups by artist. Not a name a work can have. Grouped automatically,
+  /// a work by nobody named stays loose instead.
   static const unknownArtistKey = '\u0000unknown';
   static String get unknownArtistName => L10n.text('folder.group.unknownArtist');
 
@@ -177,10 +178,15 @@ class FolderArrangement {
     switch (grouping) {
       case FolderGrouping.none:
         return List.filled(works.length, null);
-      case FolderGrouping.artist:
+      case FolderGrouping.auto:
         // A work without an artist groups under its circle (`folderArtistNames`); one with neither
         // stays loose, where it is, rather than in a group of works by nobody named.
         return primaryNames(works, (work) => work.folderArtistNames);
+      case FolderGrouping.artist:
+        // By the artist alone, never the circle; works nobody named an artist for make one group
+        // of their own.
+        final unknown = unknownArtistName;
+        return [for (final name in primaryNames(works, (work) => work.artistOnlyNames)) name ?? (key: unknownArtistKey, name: unknown)];
       case FolderGrouping.series:
         return primaryNames(works, (work) => work.seriesNames);
       case FolderGrouping.story:
@@ -420,7 +426,13 @@ enum FolderSort {
 
 /// `FolderArrangement.Grouping`; the raw values are the synced JSON's, as on iOS.
 enum FolderGrouping {
+  /// The default: one artist's works together, or one circle's when a work names no artist
+  /// (`folderArtistNames`); a work with neither stays loose.
+  auto('auto'),
   none('none'),
+
+  /// The artist alone, never the circle (`artistOnlyNames`); works by nobody named make one
+  /// Unknown Artist group.
   artist('artist'),
 
   /// Works whose titles differ only by a number or a part word, by one artist.
@@ -432,7 +444,7 @@ enum FolderGrouping {
   const FolderGrouping(this.raw);
   final String raw;
 
-  static FolderGrouping parse(Object? raw) => values.where((grouping) => grouping.raw == raw).firstOrNull ?? artist;
+  static FolderGrouping parse(Object? raw) => values.where((grouping) => grouping.raw == raw).firstOrNull ?? auto;
 }
 
 /// A run of loose works, or one group's works.
@@ -479,14 +491,20 @@ class GroupPage {
 }
 
 extension WorkArrangementNames on Work {
+  /// The names the comics feed's runs read: the work's artists, or its groups (circles) when its
+  /// artist field is empty.
   List<String> get artistNames {
     final found = _names(artists);
     return found.isEmpty ? _names(groups) : found;
   }
 
-  /// The names a Saved folder groups and sorts by artist: the work's artists, or its groups
-  /// (circles) when it names no artist, or only names that say nobody in particular. A circle
-  /// and an artist whose names fold alike are one name, so they share a group.
+  /// The names a Saved folder groups By Artist: the work's artists alone, never its circle.
+  List<String> get artistOnlyNames => _names(artists);
+
+  /// The names a Saved folder groups automatically and sorts by artist with: the work's
+  /// artists, or its groups (circles) when it names no artist, or only names that say nobody
+  /// in particular. A circle and an artist whose names fold alike are one name, so they share
+  /// a group.
   List<String> get folderArtistNames {
     final found = _names(artists);
     final named = found.any((name) {
@@ -594,7 +612,8 @@ class _IndexedLayout {
                 id: line.id,
                 grouping: grouping,
                 key: line.key,
-                title: line.title,
+                // Another isolate has no wording loaded, so the unknown artist is named here.
+                title: grouping == FolderGrouping.artist && line.key == FolderArrangement.unknownArtistKey ? FolderArrangement.unknownArtistName : line.title,
                 works: picked(line.works),
               ),
             )
