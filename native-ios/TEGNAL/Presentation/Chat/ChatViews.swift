@@ -44,6 +44,8 @@ struct ChatBetaBadge: View {
 struct ChatCodeField: View {
     let chat: ChatStore
     var focusOnAppear = false
+    /// The footer before a code is tried; the chat's own when nil.
+    var hint: String?
     var done: (() -> Void)?
     @State private var code = ""
     @FocusState private var focused: Bool
@@ -73,7 +75,7 @@ struct ChatCodeField: View {
                 Label(Self.result(done), systemImage: done.kind == .coupon ? "gift.fill" : "checkmark.seal.fill").foregroundStyle(.green)
                     .accessibilityIdentifier("chat.codeResult")
             } else {
-                Text(L10n.text("chat.code.hint"))
+                Text(hint ?? L10n.text("chat.code.hint"))
             }
         }
         .onAppear {
@@ -88,7 +90,11 @@ struct ChatCodeField: View {
     static func result(_ answer: ChatClient.Registration) -> String {
         switch answer.kind {
         case .coupon:
-            let granted = L10n.text("chat.code.coupon", (answer.granted ?? 0).formatted())
+            let credits = answer.granted ?? 0, pages = answer.pages ?? 0
+            if pages > 0 {
+                return credits > 0 ? L10n.text("chat.code.couponAndPages", credits.formatted(), pages.formatted()) : L10n.text("chat.code.pages", pages.formatted())
+            }
+            let granted = L10n.text("chat.code.coupon", credits.formatted())
             return answer.expiresAt.map { granted + " " + L10n.text("chat.code.couponUntil", $0.formatted(date: .long, time: .omitted)) } ?? granted
         case .tier: return answer.tier.isEmpty ? L10n.text("chat.code.tierPlain") : L10n.text("chat.code.tier", answer.tier)
         case nil: return ""

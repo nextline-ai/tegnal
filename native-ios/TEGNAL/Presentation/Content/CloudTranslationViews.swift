@@ -17,15 +17,6 @@ struct CloudTranslationSettingsView: View {
 
     var body: some View {
         Form {
-            // A tier code's limited-time pages: a card that says so, and when they end (2026-12-06 (d)).
-            if !hasKey, translator.usesServer, let status = translator.status, let pages = status.pages,
-               let rung = status.ranks.first(where: { $0.rank == status.rank && $0.kind != .base && $0.kind != .review }) {
-                Section {
-                    CloudTranslationBenefitCard(rung: rung, pages: pages, base: status.ranks.first { $0.kind == .base })
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
             Section {
                 if hasKey {
                     LabeledContent(L10n.text("This Week"), value: L10n.text("Own API Key"))
@@ -38,7 +29,14 @@ struct CloudTranslationSettingsView: View {
                         LabeledContent(L10n.text("Unlimited Until"), value: until.formatted(.dateTime.month().day().weekday().hour().minute()))
                     } else if let daily = pages.daily {
                         // Pages refill each day (00:00 KST) up to the most a device holds.
-                        LabeledContent(L10n.text("cloudTranslation.left"), value: L10n.text("%1$@ of %2$@ Pages Left", pages.weeklyLeft.formatted(), pages.weekly.formatted()))
+                        LabeledContent {
+                            Text(L10n.text("%1$@ of %2$@ Pages Left", pages.weeklyLeft.formatted(), pages.weekly.formatted()))
+                        } label: {
+                            SettingsHelpLabel("cloudTranslation.left", help: "cloudTranslation.pages.footer")
+                        }
+                        if pages.extra > 0 {
+                            LabeledContent(L10n.text("cloudTranslation.extra"), value: L10n.text("cloudTranslation.extra.value", pages.extra.formatted()))
+                        }
                         if pages.weeklyLeft >= pages.weekly {
                             LabeledContent(L10n.text("Refills"), value: L10n.text("cloudTranslation.full"))
                         } else if daily > 0, let resets = pages.resetsAt {
@@ -64,20 +62,17 @@ struct CloudTranslationSettingsView: View {
                     ProgressView()
                 }
             } header: { Text(L10n.text("Pages")) } footer: {
-                Text(L10n.text("cloudTranslation.pages.footer"))
-            }
-            if !hasKey, translator.usesServer, let status = translator.status, status.ranks.count > 1 {
-                Section {
-                    NavigationLink { CloudTranslationRanksView(status: status) } label: {
-                        Label(L10n.text("cloudTranslation.ranks"), systemImage: "sparkles")
-                    }.accessibilityIdentifier("cloudTranslation.ranks")
-                }
+                if !hasKey, translator.usesServer { Text(L10n.text("cloudTranslation.notForSale")) }
             }
             Section {
                 NavigationLink { CloudTranslationKeyView { hasKey = CloudTranslationKey.isSet } } label: {
-                    LabeledContent(L10n.text("Your API Key"), value: hasKey ? CloudTranslationKey.provider.title : L10n.text("Off"))
+                    LabeledContent {
+                        Text(hasKey ? CloudTranslationKey.provider.title : L10n.text("Off"))
+                    } label: {
+                        SettingsHelpLabel("Your API Key", help: "cloudTranslation.key.footer")
+                    }
                 }.accessibilityIdentifier("cloudTranslation.key")
-            } footer: { Text(L10n.text("cloudTranslation.key.footer")) }
+            }
             Section {
                 Text(L10n.text("cloudTranslation.privacy")).font(.footnote).foregroundStyle(.secondary)
             }

@@ -28,6 +28,9 @@ struct CloudTranslationPages: Equatable, Sendable, Decodable {
     /// there is no code).
     var benefitUntil: Date?
 
+    /// Event-code pages held: part of `weeklyLeft`, on top of the most, spent first (2026-12-06 (e)).
+    var extra = 0
+
     struct Base: Equatable, Sendable, Decodable { var weekly: Int; var daily: Int }
 
     /// Not limited right now.
@@ -35,7 +38,7 @@ struct CloudTranslationPages: Equatable, Sendable, Decodable {
     /// A tier code's limited-time pages apply right now.
     func hasBenefit(at now: Date = Date()) -> Bool { benefitUntil.map { $0 > now } ?? false }
 
-    enum CodingKeys: String, CodingKey { case weekly, weeklyLeft, resetsAt, unlimitedUntil, daily, shared, sharedMax, base, benefitUntil }
+    enum CodingKeys: String, CodingKey { case weekly, weeklyLeft, resetsAt, unlimitedUntil, daily, shared, sharedMax, base, benefitUntil, extra }
     init(weekly: Int, weeklyLeft: Int, resetsAt: Date? = nil, unlimitedUntil: Date? = nil, daily: Int? = nil, shared: Int? = nil, sharedMax: Int? = nil,
          base: Base? = nil, benefitUntil: Date? = nil) {
         self.weekly = weekly; self.weeklyLeft = weeklyLeft; self.resetsAt = resetsAt; self.unlimitedUntil = unlimitedUntil
@@ -52,6 +55,7 @@ struct CloudTranslationPages: Equatable, Sendable, Decodable {
         sharedMax = try? c.decodeIfPresent(Int.self, forKey: .sharedMax)
         base = try? c.decodeIfPresent(Base.self, forKey: .base)
         benefitUntil = (try? c.decodeIfPresent(String.self, forKey: .benefitUntil)).flatMap { $0 }.flatMap(ChatDate.parse)
+        extra = max(0, (try? c.decodeIfPresent(Int.self, forKey: .extra)).flatMap { $0 } ?? 0)
     }
 }
 

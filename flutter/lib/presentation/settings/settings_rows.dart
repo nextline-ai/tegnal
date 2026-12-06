@@ -293,19 +293,24 @@ class SettingsPickerRow<T> extends StatelessWidget {
 
 /// `LabeledContent`: a title and its value in the secondary color.
 class SettingsValueRow extends StatelessWidget {
-  const SettingsValueRow({super.key, required this.title, required this.value, this.small = false});
+  const SettingsValueRow({super.key, required this.title, required this.value, this.small = false, this.help});
   final String title;
   final String value;
   final bool small;
 
+  /// A help button after the title (`SettingsHelpLabel`).
+  final String? help;
+
   @override
   Widget build(BuildContext context) {
     final size = small ? 13.0 : 17.0;
+    final style = TegnalType.style(size, color: TegnalColors.label.resolveFrom(context));
     return FormRow(
+      minHeight: help == null ? 52 : settingsHelpRowHeight,
       child: Row(
         children: [
           Expanded(
-            child: Text(title, style: TegnalType.style(size, color: TegnalColors.label.resolveFrom(context))),
+            child: help == null ? Text(title, style: style) : SettingsTitle(title, help: help, style: style),
           ),
           Text(value, style: TegnalType.style(size, color: TegnalColors.secondaryLabel.resolveFrom(context))),
         ],

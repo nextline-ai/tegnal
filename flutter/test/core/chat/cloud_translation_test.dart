@@ -481,4 +481,11 @@ void main() {
     expect(CloudTranslator.translations('{"translations":["いくッ"]}', 'ja'), ['いくッ']);
     expect(CloudTranslator.translations('not json', 'ko'), isNull);
   });
+
+  test('event pages are read and counted in what is left (2026-12-06 (e))', () {
+    final pages = CloudTranslationPages.parse({'weekly': 200, 'weeklyLeft': 250, 'daily': 30, 'extra': 50})!;
+    expect(pages.extra, 50);
+    expect(pages.weeklyLeft, 250);
+    expect(CloudTranslationPages.parse({'weekly': 200, 'weeklyLeft': 200})!.extra, 0, reason: 'An older server sends none');
+  });
 }

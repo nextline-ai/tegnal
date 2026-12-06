@@ -59,14 +59,21 @@ class ChatSettingsRow extends StatelessWidget implements FormSeparatorInset {
 /// One field for every code (§9.2): a tier code switches this device's tier (opening tester bots), a coupon adds bonus
 /// credits once. Says what the code did, or why it did nothing.
 class ChatCodeField extends StatefulWidget {
-  const ChatCodeField({super.key, required this.chat, this.autofocus = false, this.done, this.rowColor});
+  const ChatCodeField({super.key, required this.chat, this.autofocus = false, this.done, this.rowColor, this.hint});
   final ChatStore chat;
+
+  /// The footer before a code is tried; the chat's own hint when null (Language & Translation says event codes work too).
+  final String? hint;
   final bool autofocus;
   final VoidCallback? done;
   final Color? rowColor;
 
   /// What a code did, in words.
   static String result(ChatRegistration answer) => switch (answer.kind) {
+    ChatCodeKind.coupon when (answer.pages ?? 0) > 0 =>
+      (answer.granted ?? 0) > 0
+          ? L10n.text('chat.code.couponAndPages', [ChatFormat.count(answer.granted!), ChatFormat.count(answer.pages!)])
+          : L10n.text('chat.code.pages', [ChatFormat.count(answer.pages!)]),
     ChatCodeKind.coupon => [
       L10n.text('chat.code.coupon', [ChatFormat.count(answer.granted ?? 0)]),
       if (answer.expiresAt case final expiry?) L10n.text('chat.code.couponUntil', [ChatFormat.longDate(expiry)]),
@@ -140,7 +147,7 @@ class _ChatCodeFieldState extends State<ChatCodeField> {
                 green,
                 const Key('chat.codeResult'),
               )
-            : Text(L10n.text('chat.code.hint')),
+            : Text(widget.hint ?? L10n.text('chat.code.hint')),
         children: [
           FormRow(
             child: Row(

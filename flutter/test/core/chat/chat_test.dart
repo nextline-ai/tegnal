@@ -29,6 +29,7 @@ import 'package:tegnal/core/lab/lab_store.dart';
 import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/presentation/chat/chat_rich_text.dart' show ChatInlineText;
+import 'package:tegnal/presentation/chat/chat_views.dart' show ChatCodeField;
 import 'package:tegnal/presentation/chat/chat_pet_view.dart';
 
 /// Canned HTTP for the client: `respond` for JSON calls, `sse` for the SSE call (status and body pieces).
@@ -401,6 +402,18 @@ void main() {
       expect(coupon.granted, 10000);
       expect(coupon.credits?.left, 10090);
       expect(coupon.expiresAt, DateTime.fromMillisecondsSinceEpoch(1811689199 * 1000, isUtc: true));
+      // An event code (2026-12-06 (e)): translation pages, with or without credits, and the line that says so.
+      transport.respond = (_) => (200, '{"token":"t","unlocked":false,"tier":"","kind":"coupon","granted":0,"pages":50}');
+      final event = await client.redeem(device: 'd', code: 'event');
+      expect(event.pages, 50);
+      String plain(String text) => text.replaceAll('\u2060', '');
+      expect(plain(ChatCodeField.result(event)), '번역 50쪽을 받았어요');
+      expect(
+        plain(ChatCodeField.result(const ChatRegistration(token: 't', unlocked: false, kind: ChatCodeKind.coupon, granted: 300, pages: 20))),
+        '300 크레딧과 번역 20쪽을 받았어요',
+      );
+      expect(coupon.pages, isNull, reason: 'A code without pages says nothing of them');
+      expect(plain(ChatCodeField.result(coupon)), startsWith('10,000'));
       transport.respond = (_) => (403, '{"error":"used"}');
       await expectChatError(ChatError.used, () => client.redeem(device: 'd', code: 'gift'));
       transport.respond = (_) => (200, '{"token":"t"}');

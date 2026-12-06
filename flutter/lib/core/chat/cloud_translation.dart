@@ -33,6 +33,7 @@ class CloudTranslationPages {
     this.sharedMax,
     this.base,
     this.benefitUntil,
+    this.extra = 0,
   });
   final int weekly;
   final int weeklyLeft;
@@ -55,6 +56,9 @@ class CloudTranslationPages {
   /// When the tier code's limited-time pages end and the base applies again; null when they don't end (or no code).
   final DateTime? benefitUntil;
 
+  /// Event-code pages (2026-12-06 (e)): counted in [weeklyLeft], spent before the daily ones, never refilled.
+  final int extra;
+
   bool isUnlimited([DateTime? now]) => unlimitedUntil?.isAfter(now ?? DateTime.now()) ?? false;
 
   /// A tier code's limited-time pages apply right now.
@@ -75,6 +79,7 @@ class CloudTranslationPages {
         _ => null,
       },
       benefitUntil: ChatDate.parse(raw['benefitUntil']),
+      extra: raw['extra'] is num ? (raw['extra'] as num).toInt() : 0,
     );
   }
 }

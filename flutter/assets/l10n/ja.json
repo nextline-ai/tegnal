@@ -3552,5 +3552,13 @@
  "cloudTranslation.verified": "端末の確認",
  "cloudTranslation.verified.yes": "確認済み",
  "cloudTranslation.verified.no": "まだ",
- "cloudTranslation.unverified": "この端末を確認できなかったため、まだAI翻訳のページがありません。ほかの人が翻訳したページはそのまま表示され、残りはこの端末で翻訳します。App Storeから入手したアプリを開くと確認されます。"
+ "cloudTranslation.unverified": "この端末を確認できなかったため、まだAI翻訳のページがありません。ほかの人が翻訳したページはそのまま表示され、残りはこの端末で翻訳します。App Storeから入手したアプリを開くと確認されます。",
+ "cloudTranslation.notForSale": "AI翻訳のページは販売していません。コミュニティに参加すると、追加のページを無料で受け取れます。",
+ "cloudTranslation.community": "コミュニティに参加して無料で増やす",
+ "cloudTranslation.pagesRow": "AI翻訳のページ",
+ "cloudTranslation.code.hint": "イベントコードも資格コードもここに入力します。イベントコードは翻訳のページかチャットボットのクレジットを一度受け取れ、資格コードはこの端末の資格を変えます。",
+ "cloudTranslation.extra": "イベントのページ",
+ "cloudTranslation.extra.value": "%@ページ・先に使用",
+ "chat.code.pages": "翻訳%@ページを受け取りました",
+ "chat.code.couponAndPages": "%1$@クレジットと翻訳%2$@ページを受け取りました"
 }

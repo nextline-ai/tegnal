@@ -81,6 +81,8 @@ struct ChatClient: Sendable {
         var credits: ChatCredits?
         /// A coupon's bonus: when this grant runs out (§10.2).
         var expiresAt: Date?
+        /// Event translation pages the code added (2026-12-06 (e)); nil or 0 when none.
+        var pages: Int?
     }
 
     /// `POST /v1/redeem`. Without a code it registers this device (safe bots); with one it is a tier code (switches the
@@ -90,6 +92,7 @@ struct ChatClient: Sendable {
         struct Body: Encodable { var device: String; var code: String? }
         struct Answer: Decodable {
             var token: String; var unlocked: Bool?; var tier: String?; var kind: String?; var granted: Int?; var credits: ChatCredits?; var expiresAt: String?
+            var pages: Int?
         }
         var request = post("v1/redeem")
         request.httpBody = try JSONEncoder().encode(Body(device: device, code: code))
@@ -97,7 +100,7 @@ struct ChatClient: Sendable {
         guard let answer = try? JSONDecoder().decode(Answer.self, from: data), !answer.token.isEmpty else { throw ChatError.server(200) }
         return Registration(token: answer.token, unlocked: answer.unlocked ?? false, tier: answer.tier ?? "",
                             kind: answer.kind.flatMap(Registration.Kind.init(rawValue:)), granted: answer.granted, credits: answer.credits,
-                            expiresAt: answer.expiresAt.flatMap(ChatDate.parse))
+                            expiresAt: answer.expiresAt.flatMap(ChatDate.parse), pages: answer.pages)
     }
 
     /// `GET /v1/bots`.

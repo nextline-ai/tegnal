@@ -951,6 +951,23 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(ChatModelName.effort("turbo"), "turbo")
     }
 
+    /// 2026-12-06 (e): one field for event and tier codes; an event code may give translation pages, credits or both.
+    func testAnEventCodeSaysWhatItGave() async throws {
+        let transport = StubChatTransport()
+        transport.respond = { _ in (200, #"{"token":"dev.t","unlocked":false,"tier":"","kind":"coupon","granted":0,"pages":50,"expiresAt":null}"#) }
+        let answer = try await ChatClient(base: URL(string: "https://chat.test")!, transport: transport).redeem(device: "d", code: "EVENT")
+        XCTAssertEqual(answer.pages, 50)
+        XCTAssertEqual(ChatCodeField.result(answer), L10n.text("chat.code.pages", 50.formatted()))
+        var both = answer
+        both.granted = 100
+        XCTAssertEqual(ChatCodeField.result(both), L10n.text("chat.code.couponAndPages", 100.formatted(), 50.formatted()))
+        var credits = answer
+        credits.pages = nil; credits.granted = 100
+        XCTAssertEqual(ChatCodeField.result(credits), L10n.text("chat.code.coupon", 100.formatted()))
+        let pages = try JSONDecoder().decode(CloudTranslationPages.self, from: Data(#"{"weekly":200,"weeklyLeft":250,"extra":50}"#.utf8))
+        XCTAssertEqual(pages.extra, 50)
+    }
+
     func testTierAndCreditsReadWithFieldsMissing() throws {
         let partial = try JSONDecoder().decode(ChatCredits.self, from: Data(#"{"weekly": 600, "weeklyLeft": -4, "resetsAt": "soon", "bonusExpiresAt": null}"#.utf8))
         XCTAssertEqual(partial, ChatCredits(weekly: 600, weeklyLeft: 0, bonus: 0), "Negative counts read as 0, an unreadable time as unknown")

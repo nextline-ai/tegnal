@@ -3984,3 +3984,11 @@
 "cloudTranslation.verified.yes" = "확인됨";
 "cloudTranslation.verified.no" = "아직 안 됨";
 "cloudTranslation.unverified" = "이 기기를 확인하지 못해 아직 AI 번역 쪽이 없습니다. 다른 사람이 번역한 쪽은 그대로 보이고, 나머지는 이 기기에서 번역합니다. App Store에서 받은 앱을 열면 확인됩니다.";
+"cloudTranslation.notForSale" = "AI 번역 쪽은 판매하지 않습니다. 커뮤니티에 참여하면 추가 쪽을 무료로 받을 수 있습니다.";
+"cloudTranslation.community" = "커뮤니티 참여하고 무료로 더 받기";
+"cloudTranslation.pagesRow" = "AI 번역 쪽";
+"cloudTranslation.code.hint" = "이벤트 코드와 자격 코드를 모두 여기에 넣습니다. 이벤트 코드는 번역 쪽이나 챗봇 크레딧을 한 번 주고, 자격 코드는 이 기기의 자격을 바꿉니다.";
+"cloudTranslation.extra" = "이벤트 쪽";
+"cloudTranslation.extra.value" = "%@쪽 · 먼저 씀";
+"chat.code.pages" = "번역 %@쪽을 받았어요";
+"chat.code.couponAndPages" = "%1$@ 크레딧과 번역 %2$@쪽을 받았어요";

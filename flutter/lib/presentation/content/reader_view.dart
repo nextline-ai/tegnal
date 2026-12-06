@@ -6,7 +6,10 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/booru/booru_models.dart';
+import '../../core/chat/chat_client.dart' show ChatRegistration;
+import '../../core/chat/chat_store.dart';
 import '../../core/chat/cloud_translation.dart';
+import '../chat/chat_views.dart' show ChatCodeField;
 import 'cloud_translation_view.dart';
 import '../../core/content/comic_text_models.dart';
 import '../../core/content/content_environment.dart';
@@ -52,6 +55,7 @@ import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
 import '../browser/in_app_manga_browser_view.dart' show shareBrowserAddress;
 import '../settings/settings_rows.dart' show SettingsLinkRow, SettingsToggleRow;
+import '../booru/booru_post_view.dart' show openExternalLink;
 import '../settings/settings_view.dart' show ViewerGestureSettings;
 import '../design/announce.dart';
 import '../../core/usage/usage_recorder.dart';
@@ -1861,9 +1865,11 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
   }
 }
 
-/// Claude AI Translation (iOS `CloudTranslationSwitchSection`): on (the default), AI translation goes through TEGNAL's
-/// translation server and Claude; off, nothing goes there and the device translates (an own API key still works, from
-/// this device). One switch for the whole app.
+/// AI translation at the top of Language & Translation (iOS `CloudTranslationSwitchSection`, 2026-12-06 (e)): the tier's
+/// limited-time benefit card, Claude AI Translation (on by default: pages go through TEGNAL's translation server and
+/// Claude; off, nothing goes there and the device translates, an own API key still working from this device), the pages
+/// left, tiers, the community, and one field for event and tier codes. Pages are never sold; longer explanations sit
+/// behind (i).
 class CloudTranslationSwitchSection extends StatefulWidget {
   const CloudTranslationSwitchSection({super.key, this.booru = false, this.rowColor, this.onChanged});
   final bool booru;
@@ -1875,26 +1881,128 @@ class CloudTranslationSwitchSection extends StatefulWidget {
 }
 
 class _CloudTranslationSwitchSectionState extends State<CloudTranslationSwitchSection> {
+  ChatStore? _chat;
+  ChatRegistration? _redeemed;
+
   @override
-  Widget build(BuildContext context) => FormSection(
-    prominentHeader: true,
-    rowColor: widget.rowColor,
-    footer: Text(L10n.text('cloudTranslation.switch.footer') + (widget.booru ? '' : ' ${L10n.text('cloudTranslation.switch.footer.explore')}')),
-    children: [
-      SettingsToggleRow(
-        key: const ValueKey('settings.cloudTranslationSwitch'),
-        title: L10n.text('Claude AI Translation'),
-        icon: CupertinoIcons.sparkles,
-        value: CloudTranslationSwitch.isOn,
-        onChanged: (value) {
-          setState(() => CloudTranslationSwitch.isOn = value);
-          // The week's pages are asked for only while the switch is on.
-          if (value && AITranslationModel.server) unawaited(CloudTranslator.shared.refresh());
-          widget.onChanged?.call();
-        },
-      ),
-    ],
-  );
+  void initState() {
+    super.initState();
+    // The pages come from the server, asked only while Claude AI Translation is on.
+    if (CloudTranslationSwitch.isOn && AITranslationModel.server) unawaited(CloudTranslator.shared.refresh());
+    if (AITranslationModel.server) {
+      _chat = ChatStore.shared..addListener(_chatChanged);
+      _redeemed = _chat!.redeemed;
+    }
+  }
+
+  @override
+  void dispose() {
+    _chat?.removeListener(_chatChanged);
+    super.dispose();
+  }
+
+  /// A code that worked may have changed the tier or added event pages: ask for the pages again.
+  void _chatChanged() {
+    final done = _chat?.redeemed;
+    if (done == _redeemed) return;
+    _redeemed = done;
+    if (done != null) unawaited(CloudTranslator.shared.refresh());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = CloudTranslationSwitch.isOn;
+    final translator = CloudTranslator.shared;
+    return ListenableBuilder(
+      listenable: translator,
+      builder: (context, _) {
+        final server = AITranslationModel.server;
+        final serverPages = server && enabled && !translator.usesOwnKey;
+        final status = serverPages ? translator.status : null;
+        final pages = status == null ? null : translator.pages;
+        final rung = status != null && pages != null
+            ? status.ranks
+                  .where((r) => r.rank == status.rank && r.kind != CloudTranslationRankKind.base && r.kind != CloudTranslationRankKind.review)
+                  .firstOrNull
+            : null;
+        void openRanks() => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationRanksView(status: status!)));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (rung != null) ...[
+              // Tapping the card opens the tiers.
+              GestureDetector(
+                key: const ValueKey('settings.cloudTranslation.benefit'),
+                behavior: HitTestBehavior.opaque,
+                onTap: openRanks,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: CloudTranslationBenefitCard(
+                    rung: rung,
+                    base: status!.ranks.where((r) => r.kind == CloudTranslationRankKind.base).firstOrNull,
+                    baseWeekly: pages?.base?.weekly,
+                  ),
+                ),
+              ),
+              settingsSectionGap,
+            ],
+            FormSection(
+              prominentHeader: true,
+              rowColor: widget.rowColor,
+              header: Text(L10n.text('AI Translation')),
+              footer: enabled ? Text(L10n.text('cloudTranslation.notForSale')) : null,
+              children: [
+                SettingsToggleRow(
+                  key: const ValueKey('settings.cloudTranslationSwitch'),
+                  title: L10n.text('Claude AI Translation'),
+                  help: L10n.text('cloudTranslation.switch.footer') + (widget.booru ? '' : ' ${L10n.text('cloudTranslation.switch.footer.explore')}'),
+                  icon: CupertinoIcons.sparkles,
+                  value: enabled,
+                  onChanged: (value) {
+                    setState(() => CloudTranslationSwitch.isOn = value);
+                    if (value && server) unawaited(translator.refresh());
+                    widget.onChanged?.call();
+                  },
+                ),
+                // This device's pages and the reader's own key (which works with Claude AI Translation off too).
+                if (server)
+                  SettingsLinkRow(
+                    key: const ValueKey('reader.settings.cloudTranslation'),
+                    title: L10n.text('cloudTranslation.pagesRow'),
+                    icon: CupertinoIcons.doc_text_search,
+                    value: CloudTranslationSettingsView.summary(translator),
+                    onTap: () async {
+                      await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationSettingsView(translator: translator)));
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                if (status != null && status.ranks.length > 1)
+                  SettingsLinkRow(
+                    key: const ValueKey('settings.cloudTranslation.ranks'),
+                    title: L10n.text('cloudTranslation.ranks'),
+                    icon: CupertinoIcons.rosette,
+                    onTap: openRanks,
+                  ),
+                if (enabled)
+                  SettingsLinkRow(
+                    key: const ValueKey('settings.cloudTranslation.community'),
+                    title: L10n.text('cloudTranslation.community'),
+                    icon: CupertinoIcons.person_2,
+                    tinted: true,
+                    chevron: false,
+                    onTap: () => openExternalLink(CloudTranslationRanksView.discord),
+                  ),
+              ],
+            ),
+            if (enabled && _chat != null) ...[
+              settingsSectionGap,
+              ChatCodeField(chat: _chat!, rowColor: widget.rowColor, hint: L10n.text('cloudTranslation.code.hint')),
+            ],
+          ],
+        );
+      },
+    );
+  }
 }
 
 /// The viewers' translation options (iOS `ReaderTranslationSettingsSection`), kept per mode in [preferences]: on the
@@ -1979,21 +2087,6 @@ class _ReaderTranslationSettingsSectionState extends State<ReaderTranslationSett
             widget.onChanged?.call();
           },
         ),
-        // Claude translation through the chat server: this week's pages and the reader's own key (which works with
-        // Claude AI Translation off too, so the row stays).
-        if (AITranslationModel.server)
-          ListenableBuilder(
-            listenable: CloudTranslator.shared,
-            builder: (context, _) => SettingsLinkRow(
-              key: const ValueKey('reader.settings.cloudTranslation'),
-              title: L10n.text('AI Translation'),
-              value: CloudTranslationSettingsView.summary(CloudTranslator.shared),
-              onTap: () async {
-                await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationSettingsView(translator: CloudTranslator.shared)));
-                if (mounted) setState(() {});
-              },
-            ),
-          ),
         // The downloadable models that read Japanese comic lettering in place of ML Kit.
         if (ComicTextModelStore.shared case final comicText?)
           ListenableBuilder(

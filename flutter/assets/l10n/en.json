@@ -3552,5 +3552,13 @@
  "cloudTranslation.verified": "Device Check",
  "cloudTranslation.verified.yes": "Verified",
  "cloudTranslation.verified.no": "Not Yet",
- "cloudTranslation.unverified": "This device couldn’t be verified, so it has no AI translation pages yet. Pages others have translated still show, and the rest is translated on this device. Opening the App Store version of the app verifies it."
+ "cloudTranslation.unverified": "This device couldn’t be verified, so it has no AI translation pages yet. Pages others have translated still show, and the rest is translated on this device. Opening the App Store version of the app verifies it.",
+ "cloudTranslation.notForSale": "AI translation pages are never sold. Join the community to get more pages for free.",
+ "cloudTranslation.community": "Join the Community for Free Pages",
+ "cloudTranslation.pagesRow": "AI Translation Pages",
+ "cloudTranslation.code.hint": "Event codes and tier codes both go here. An event code gives translation pages or chatbot credits once; a tier code changes this device’s tier.",
+ "cloudTranslation.extra": "Event Pages",
+ "cloudTranslation.extra.value": "%@ Pages, Used First",
+ "chat.code.pages": "You got %@ translation pages",
+ "chat.code.couponAndPages": "You got %1$@ credits and %2$@ translation pages"
 }

@@ -53,27 +53,13 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
         final status = translator.status;
         final tier = status?.tier ?? '';
         final serverPages = !translator.usesOwnKey && translator.usesServer;
-        // A tier code's limited-time pages: a card that says so, and when they end (2026-12-06 (d)).
-        final rung = serverPages && status != null && pages != null
-            ? status.ranks
-                  .where((r) => r.rank == status.rank && r.kind != CloudTranslationRankKind.base && r.kind != CloudTranslationRankKind.review)
-                  .firstOrNull
-            : null;
-        final base = status?.ranks.where((r) => r.kind == CloudTranslationRankKind.base).firstOrNull;
         return SettingsPage(
           title: L10n.text('AI Translation'),
           children: [
-            if (rung != null) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: CloudTranslationBenefitCard(rung: rung, base: base, baseWeekly: pages?.base?.weekly),
-              ),
-              const SizedBox(height: 26),
-            ],
             FormSection(
               rowColor: row,
               header: Text(L10n.text('Pages')),
-              footer: Text(L10n.text('cloudTranslation.pages.footer')),
+              footer: serverPages ? Text(L10n.text('cloudTranslation.notForSale')) : null,
               children: [
                 if (translator.usesOwnKey)
                   SettingsValueRow(title: L10n.text('This Week'), value: L10n.text('Own API Key'))
@@ -92,7 +78,13 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
                   SettingsValueRow(title: L10n.text('Unlimited Until'), value: _when(pages.unlimitedUntil!)),
                 ] else if (pages.daily case final daily?) ...[
                   // Pages refill each day (00:00 KST) up to the most a device holds.
-                  SettingsValueRow(title: L10n.text('cloudTranslation.left'), value: L10n.text('%1\$@ of %2\$@ Pages Left', ['${pages.weeklyLeft}', '${pages.weekly}'])),
+                  SettingsValueRow(
+                    title: L10n.text('cloudTranslation.left'),
+                    help: L10n.text('cloudTranslation.pages.footer'),
+                    value: L10n.text('%1\$@ of %2\$@ Pages Left', ['${pages.weeklyLeft}', '${pages.weekly}']),
+                  ),
+                  if (pages.extra > 0)
+                    SettingsValueRow(title: L10n.text('cloudTranslation.extra'), value: L10n.text('cloudTranslation.extra.value', ['${pages.extra}'])),
                   if (pages.weeklyLeft >= pages.weekly)
                     SettingsValueRow(title: L10n.text('Refills'), value: L10n.text('cloudTranslation.full'))
                   else if (daily > 0 && pages.resetsAt != null)
@@ -119,28 +111,14 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
                   ),
               ],
             ),
-            if (serverPages && status != null && status.ranks.length > 1) ...[
-              const SizedBox(height: 26),
-              FormSection(
-                rowColor: row,
-                children: [
-                  SettingsLinkRow(
-                    key: const ValueKey('cloudTranslation.ranks'),
-                    title: L10n.text('cloudTranslation.ranks'),
-                    icon: CupertinoIcons.sparkles,
-                    onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationRanksView(status: status))),
-                  ),
-                ],
-              ),
-            ],
             const SizedBox(height: 26),
             FormSection(
               rowColor: row,
-              footer: Text(L10n.text('cloudTranslation.key.footer')),
               children: [
                 SettingsLinkRow(
                   key: const ValueKey('cloudTranslation.key'),
                   title: L10n.text('Your API Key'),
+                  help: L10n.text('cloudTranslation.key.footer'),
                   value: translator.usesOwnKey ? translator.key.provider.title : L10n.text('Off'),
                   onTap: () async {
                     await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationKeyView(keys: translator.key, translator: translator)));
