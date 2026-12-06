@@ -1263,6 +1263,9 @@ enum ChatErrorKind {
 
   /// 502 `upstream` or an `error` event: the reply could not be made.
   upstream,
+
+  /// 404 `off` (§12, §15): the feature is not configured on the server now.
+  off,
   offline,
   server,
 }
@@ -1287,6 +1290,7 @@ class ChatError implements Exception {
   static const bot = ChatError(ChatErrorKind.bot);
   static const request = ChatError(ChatErrorKind.request);
   static const upstream = ChatError(ChatErrorKind.upstream);
+  static const off = ChatError(ChatErrorKind.off);
   static const offline = ChatError(ChatErrorKind.offline);
   static ChatError server(int status) => ChatError(ChatErrorKind.server, status);
 
@@ -1303,12 +1307,14 @@ class ChatError implements Exception {
     'bot' => bot,
     'request' => request,
     'upstream' => upstream,
+    'off' => off,
     _ => status == 401 ? token : server(status),
   };
 
   String get message => switch (kind) {
     ChatErrorKind.badCode => L10n.text('chat.error.code'),
     ChatErrorKind.server => L10n.text('chat.error.server', ['$status']),
+    ChatErrorKind.off => L10n.text('assistant.error.off'),
     _ => L10n.text('chat.error.${kind.name}'),
   };
 

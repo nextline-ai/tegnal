@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../booru/booru_common.dart' show BooruContext;
 import '../booru/censor_settings_view.dart' show CensorSettingsLink;
 import '../../app/localization.dart';
 import '../../core/content/content_environment.dart';
@@ -65,7 +66,11 @@ class SettingsDependencies {
     this.openUsage,
     this.recentWorks,
     this.openWork,
+    this.booru,
   });
+
+  /// Image mode's context, for the Settings Assistant's Safe Mode switch (the one Start & Safe Mode shows).
+  final BooruContext? booru;
 
   /// Comics opened in the viewer lately, listed under Search History.
   final RecentWorks? recentWorks;
@@ -138,6 +143,18 @@ class _SettingsViewState extends State<SettingsView> {
   Preferences get _defaults => _deps.preferences;
 
   void _set(String key, Object? value) => setState(() => _defaults.set(key, value));
+
+  /// What the Settings Assistant changes: these screens' stores, restyling and reloading strings as they do.
+  late final _assistant = SettingsEnvironment(
+    content: _content,
+    booru: _deps.booru,
+    appearanceChanged: _deps.state.appearanceChanged,
+    languageChanged: () async {
+      await loadLocalization(_defaults);
+      _deps.state.appearanceChanged();
+      if (mounted) setState(() {});
+    },
+  );
 
   // The comics lists' layout menu changes what Appearance & Layout shows.
   @override
@@ -221,6 +238,7 @@ class _SettingsViewState extends State<SettingsView> {
                     builder: (context, _) => SettingsHome(
                       booru: false,
                       open: _open,
+                      assistant: _assistant,
                       addonsCount: AddonRuntime.shared.effects.enabledCount(AddonMode.comics),
                       leading: [if (_deps.invitation != null) _deps.invitation!(context)],
                       bottom: const [MemberBadgeSection(), DeveloperSection()],

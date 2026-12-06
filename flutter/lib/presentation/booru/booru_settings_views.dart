@@ -152,6 +152,18 @@ class _BooruMoreViewState extends State<BooruMoreView> {
 
   void _setViewer(String key, Object? value) => setState(() => _booru.booruDefaults.set(key, value));
 
+  /// What the Settings Assistant changes: these screens' stores, restyling and reloading strings as they do.
+  late final _assistant = SettingsEnvironment(
+    content: _deps.content,
+    booru: _booru,
+    appearanceChanged: _booru.state.appearanceChanged,
+    languageChanged: () async {
+      await loadLocalization(_booru.preferences);
+      _booru.state.appearanceChanged();
+      if (mounted) setState(() {});
+    },
+  );
+
   void _push(Widget Function(BuildContext context) builder) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: builder));
 
   Future<void> _setLanguage(String value) async {
@@ -261,6 +273,7 @@ class _BooruMoreViewState extends State<BooruMoreView> {
                       booru: true,
                       video: _video,
                       open: _open,
+                      assistant: _assistant,
                       addonsCount: _video ? null : AddonRuntime.shared.effects.enabledCount(AddonMode.images),
                       leading: [if (_deps.invitation != null) _deps.invitation!(context)],
                       bottom: const [MemberBadgeSection(), DeveloperSection()],
