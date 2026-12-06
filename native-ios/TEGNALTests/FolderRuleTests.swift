@@ -809,6 +809,10 @@ final class FolderPaletteTests: XCTestCase {
         let before = try count()
         try database.setArrangement(FolderArrangement(), folderId: folder.id)
         XCTAssertEqual(try count(), before - 1, "the default keeps no row")
+        // By Artist, chosen, is kept: it is no longer the default.
+        try database.setArrangement(FolderArrangement(grouping: .artist), folderId: folder.id)
+        XCTAssertEqual(try count(), before)
+        XCTAssertEqual(try database.arrangement(folderId: folder.id), FolderArrangement(grouping: .artist))
         try database.setArrangement(chosen, folderId: folder.id)
         try database.deleteFolder(id: folder.id!)
         XCTAssertEqual(try count(), before - 1)
@@ -848,18 +852,26 @@ final class FolderPaletteTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 10)
     }
 
-    func testFoldersGroupByArtistUnlessTheyChoseOtherwise() {
-        XCTAssertEqual(FolderArrangement().grouping, .artist)
+    func testFoldersGroupAutomaticallyUnlessTheyChoseOtherwise() {
+        XCTAssertEqual(FolderArrangement().grouping, .auto)
+        XCTAssertEqual(FolderArrangement.Grouping.allCases.first, .auto, "Auto is listed first")
+        XCTAssertEqual(MediaArrangement().grouping, .auto)
+        XCTAssertEqual(MediaArrangement.Library.images.groupings.first, .auto)
+        XCTAssertEqual(MediaArrangement.Library.videos.groupings.first, .auto)
         // A folder whose choice is the default reads, unsorted and ungrouped, only when it says so.
         XCTAssertFalse(FolderArrangement().isPlain)
         XCTAssertTrue(FolderArrangement(sort: .saved, grouping: .none).isPlain)
+        // By Artist, chosen, is no longer the default, so it keeps a row of its own.
+        XCTAssertFalse(FolderArrangement(grouping: .artist).isDefault)
         let works = [work(3, "X", artists: "A"), work(2, "Y", artists: "A"), work(1, "Z", artists: "B")]
         XCTAssertFalse(WorksLayout.make(scope: works, category: "", arrangement: FolderArrangement(), page: nil).lines.isEmpty)
+        // An automatic group shows the artist icon over its strip.
+        XCTAssertEqual(FolderArrangement.Grouping.auto.groupIcon, FolderArrangement.Grouping.artist.icon)
     }
 
-    func testWorksWithoutArtistOrCircleStayLoose() {
+    func testAutoLeavesWorksWithoutArtistOrCircleLoose() {
         let works = [work(4, "A1", artists: "A"), work(3, "Nobody 1"), work(2, "Nobody 2", artists: "anonymous"), work(1, "A2", artists: "A")]
-        let lines = FolderArrangement(grouping: .artist).lines(works)
+        let lines = FolderArrangement(grouping: .auto).lines(works)
         XCTAssertEqual(lines.count, 2)
         guard case .group(let group) = lines[0], case .loose(_, let loose) = lines[1] else { return XCTFail("\(lines)") }
         XCTAssertEqual(group.works.map(\.galleryId), [4, 1])
@@ -868,10 +880,21 @@ final class FolderPaletteTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.id.contains(FolderArrangement.unknownArtistKey) })
     }
 
-    func testWorksWithoutAnArtistGroupUnderTheirCircle() {
+    func testByArtistGroupsWorksWithoutAnArtistTogether() {
+        let works = [work(4, "A1", artists: "A"), work(3, "Nobody 1"), work(2, "Nobody 2", artists: "anonymous"), work(1, "A2", artists: "A")]
+        let lines = FolderArrangement(grouping: .artist).lines(works)
+        let groups = lines.compactMap { line -> FolderArrangement.Group? in if case .group(let group) = line { group } else { nil } }
+        XCTAssertEqual(groups.map(\.works).map { $0.map(\.galleryId) }, [[4, 1], [3, 2]])
+        XCTAssertEqual(groups[1].key, FolderArrangement.unknownArtistKey)
+        XCTAssertEqual(groups[1].title, FolderArrangement.unknownArtistName)
+        // Its page holds them too.
+        XCTAssertEqual(FolderArrangement.members(of: groups[1].page, in: works, sort: .saved).map(\.galleryId), [3, 2])
+    }
+
+    func testAutoGroupsWorksWithoutAnArtistUnderTheirCircle() {
         let works = [work(5, "C1", groups: "Circle"), work(4, "Other", artists: "B"), work(3, "C2", artists: "unknown", groups: "circle"),
                      work(2, "Lone", groups: "Solo Circle"), work(1, "C3", groups: "Circle, Second")]
-        let lines = FolderArrangement(grouping: .artist).lines(works)
+        let lines = FolderArrangement(grouping: .auto).lines(works)
         guard case .group(let group) = lines.first else { return XCTFail("\(lines)") }
         XCTAssertEqual(group.title, "Circle")
         XCTAssertEqual(group.works.map(\.galleryId), [5, 3, 1])
@@ -882,10 +905,36 @@ final class FolderPaletteTests: XCTestCase {
         XCTAssertEqual(work(9, "X", artists: "A", groups: "Circle").folderArtistNames, ["A"])
     }
 
+    func testByArtistIgnoresCircles() {
+        let works = [work(5, "C1", groups: "Circle"), work(4, "Other", artists: "B"), work(3, "C2", artists: "unknown", groups: "circle"),
+                     work(2, "Lone", groups: "Solo Circle"), work(1, "C3", groups: "Circle, Second")]
+        let lines = FolderArrangement(grouping: .artist).lines(works)
+        // No circle group: every work without a named artist is in Unknown Artist.
+        guard case .group(let group) = lines.first else { return XCTFail("\(lines)") }
+        XCTAssertEqual(group.key, FolderArrangement.unknownArtistKey)
+        XCTAssertEqual(group.works.map(\.galleryId), [5, 3, 2, 1])
+        XCTAssertEqual(lines.dropFirst().flatMap(\.works).map(\.galleryId), [4])
+        XCTAssertEqual(work(9, "X", groups: "Circle").artistOnlyNames, [])
+        // Explore's runs still read the circle when the artist field is empty.
+        XCTAssertEqual(work(9, "X", groups: "Circle").artistNames, ["Circle"])
+    }
+
+    func testAutoGroupTakesItsNewestWorksPlaceForACircleToo() {
+        // A new work of a circle brings the circle's older works up, as a new work by an artist does.
+        let works = [work(5, "New", groups: "Circle"), work(4, "Loose", artists: "B"), work(3, "Old 1", groups: "Circle"),
+                     work(2, "Other", artists: "C"), work(1, "Old 2", artists: "anonymous", groups: "Circle")]
+        let lines = FolderArrangement(grouping: .auto).lines(works)
+        XCTAssertEqual(lines.count, 2)
+        guard case .group(let group) = lines[0], case .loose(_, let loose) = lines[1] else { return XCTFail("\(lines)") }
+        XCTAssertEqual(group.title, "Circle")
+        XCTAssertEqual(group.works.map(\.galleryId), [5, 3, 1])
+        XCTAssertEqual(loose.map(\.galleryId), [4, 2])
+    }
+
     func testCircleAndArtistOfTheSameNameShareAGroup() {
         let works = [work(4, "By name", artists: "Same Name"), work(3, "By circle", groups: "same  name"), work(2, "Else", groups: "Different"),
                      work(1, "Else 2", artists: "Another")]
-        let lines = FolderArrangement(grouping: .artist).lines(works)
+        let lines = FolderArrangement(grouping: .auto).lines(works)
         guard case .group(let group) = lines.first else { return XCTFail("\(lines)") }
         XCTAssertEqual(group.works.map(\.galleryId), [4, 3])
         XCTAssertEqual(group.title, "Same Name")
@@ -898,7 +947,7 @@ final class FolderPaletteTests: XCTestCase {
         XCTAssertEqual(FolderArrangement.sorted(works, by: .artist).map(\.galleryId), [1, 2, 3, 4])
     }
 
-    func testImagesGroupByArtistAndSeriesLeavingUnknownArtistsLoose() {
+    func testImagesGroupByArtistAndSeries() {
         func post(_ id: Int64, artists: [String], copyright: [String] = [], score: Int = 0) -> BooruPost {
             var categories: [String: Int] = [:]
             for tag in artists { categories[tag] = 1 }
@@ -908,12 +957,16 @@ final class FolderPaletteTests: XCTestCase {
         }
         let posts = [post(5, artists: ["some_artist"], score: 1), post(4, artists: [], copyright: ["show"], score: 9),
                      post(3, artists: ["some_artist"], copyright: ["show"]), post(2, artists: [], score: 5), post(1, artists: ["other"])]
-        let byArtist = MediaArrangement().arrange(posts) { $0.arrangementFacts }
-        XCTAssertEqual(byArtist.lines.map { $0.items.map(\.postID) }, [[5, 3], [4, 2, 1]])
-        if case .group(let group) = byArtist.lines[0] { XCTAssertEqual(group.title, "some artist") } else { XCTFail() }
-        // Images by nobody named stay loose, in the order saved, among the others.
-        if case .loose = byArtist.lines[1] {} else { XCTFail("\(byArtist.lines)") }
-        XCTAssertEqual(byArtist.items.map(\.postID), [5, 3, 4, 2, 1])
+        let auto = MediaArrangement().arrange(posts) { $0.arrangementFacts }
+        XCTAssertEqual(auto.lines.map { $0.items.map(\.postID) }, [[5, 3], [4, 2, 1]])
+        if case .group(let group) = auto.lines[0] { XCTAssertEqual(group.title, "some artist") } else { XCTFail() }
+        // Automatically, images by nobody named stay loose, in the order saved, among the others.
+        if case .loose = auto.lines[1] {} else { XCTFail("\(auto.lines)") }
+        XCTAssertEqual(auto.items.map(\.postID), [5, 3, 4, 2, 1])
+        // By Artist, they make one Unknown Artist group.
+        let byArtist = MediaArrangement(grouping: .artist).arrange(posts) { $0.arrangementFacts }
+        XCTAssertEqual(byArtist.lines.map { $0.items.map(\.postID) }, [[5, 3], [4, 2], [1]])
+        if case .group(let group) = byArtist.lines[1] { XCTAssertEqual(group.key, FolderArrangement.unknownArtistKey) } else { XCTFail() }
         let bySeries = MediaArrangement(grouping: .series).arrange(posts) { $0.arrangementFacts }
         XCTAssertEqual(bySeries.lines.map { $0.items.map(\.postID) }, [[5], [4, 3], [2, 1]])
         let byScore = MediaArrangement(sort: .score, grouping: .none).arrange(posts) { $0.arrangementFacts }
@@ -938,9 +991,12 @@ final class FolderPaletteTests: XCTestCase {
         }
         let videos = [video("e", "Trip 2", uploader: "U", duration: 30), video("d", "Solo", uploader: nil, duration: 90),
                       video("c", "Trip 1", uploader: "U", duration: 10), video("b", "Other", uploader: "V"), video("a", "Lone", uploader: nil)]
-        let byUploader = MediaArrangement().arrange(videos) { $0.arrangementFacts }
-        // Videos without an uploader stay loose, where they are.
-        XCTAssertEqual(byUploader.lines.map { $0.items.map(\.key) }, [["e", "c"], ["d", "b", "a"]])
+        let auto = MediaArrangement().arrange(videos) { $0.arrangementFacts }
+        // Automatically, videos without an uploader stay loose, where they are.
+        XCTAssertEqual(auto.lines.map { $0.items.map(\.key) }, [["e", "c"], ["d", "b", "a"]])
+        // By Uploader, they make one Unknown Artist group.
+        let byUploader = MediaArrangement(grouping: .artist).arrange(videos) { $0.arrangementFacts }
+        XCTAssertEqual(byUploader.lines.map { $0.items.map(\.key) }, [["e", "c"], ["d", "a"], ["b"]])
         let byStory = MediaArrangement(grouping: .story).arrange(videos) { $0.arrangementFacts }
         guard case .group(let story) = byStory.lines.first else { return XCTFail("\(byStory.lines)") }
         XCTAssertEqual(story.items.map(\.key), ["c", "e"], "a story plays from its first part")
@@ -953,5 +1009,12 @@ final class FolderPaletteTests: XCTestCase {
     func testUnknownChoiceFromANewerVersionReadsAsDefault() throws {
         let data = Data(#"{"sort":"someday","grouping":"artist"}"#.utf8)
         XCTAssertEqual(try JSONDecoder().decode(FolderArrangement.self, from: data), FolderArrangement(sort: .saved, grouping: .artist))
+        let later = Data(#"{"sort":"title","grouping":"someday"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(FolderArrangement.self, from: later), FolderArrangement(sort: .title, grouping: .auto))
+        XCTAssertEqual(try JSONDecoder().decode(MediaArrangement.self, from: later), MediaArrangement(sort: .title, grouping: .auto))
+        // Auto is written as "auto"; a version before it reads that as its own default.
+        let written = try JSONEncoder().encode(FolderArrangement(sort: .title, grouping: .auto))
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: written) as? [String: String], ["sort": "title", "grouping": "auto"])
+        XCTAssertEqual(try JSONDecoder().decode(FolderArrangement.self, from: written), FolderArrangement(sort: .title, grouping: .auto))
     }
 }

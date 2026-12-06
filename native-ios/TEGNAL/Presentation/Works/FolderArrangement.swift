@@ -42,7 +42,12 @@ struct FolderArrangement: Codable, Hashable, Sendable {
     }
 
     enum Grouping: String, Codable, CaseIterable, Identifiable, Sendable {
+        /// The default: one artist's works together, or one circle's when a work names no artist
+        /// (`folderArtistNames`); a work with neither stays loose.
+        case auto
         case none
+        /// The artist alone, never the circle (`artistOnlyNames`); works by nobody named make one
+        /// Unknown Artist group.
         case artist
         /// Works whose titles differ only by a number or a part word, by one artist.
         case story
@@ -51,30 +56,35 @@ struct FolderArrangement: Codable, Hashable, Sendable {
         var id: String { rawValue }
         var title: String {
             switch self {
+            case .auto: L10n.text("folder.group.auto")
             case .none: L10n.text("folder.group.none")
             case .artist: L10n.text("folder.group.artist")
             case .story: L10n.text("folder.group.story")
             case .series: L10n.text("folder.group.series")
             }
         }
+        /// The choice's icon in the menu.
         var icon: String {
             switch self {
+            case .auto: "wand.and.stars"
             case .none: "square.grid.2x2"
             case .artist: "person.crop.rectangle.stack"
             case .story: "books.vertical"
             case .series: "rectangle.stack"
             }
         }
+        /// A group's icon over its strip: an automatic group is one artist's or one circle's works.
+        var groupIcon: String { self == .auto ? Self.artist.icon : icon }
     }
 
     var sort: Sort = .saved
-    /// One artist's works together unless the folder chose otherwise.
-    var grouping: Grouping = .artist
+    /// Grouped automatically, by artist or else circle, unless the folder chose otherwise.
+    var grouping: Grouping = .auto
 
     static let keyPrefix = "folder_view."
     static let allKey = "all"
 
-    init(sort: Sort = .saved, grouping: Grouping = .artist) {
+    init(sort: Sort = .saved, grouping: Grouping = .auto) {
         self.sort = sort
         self.grouping = grouping
     }
@@ -83,15 +93,16 @@ struct FolderArrangement: Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sort = (try? container.decodeIfPresent(String.self, forKey: .sort)).flatMap { $0.flatMap(Sort.init(rawValue:)) } ?? .saved
-        grouping = (try? container.decodeIfPresent(String.self, forKey: .grouping)).flatMap { $0.flatMap(Grouping.init(rawValue:)) } ?? .artist
+        grouping = (try? container.decodeIfPresent(String.self, forKey: .grouping)).flatMap { $0.flatMap(Grouping.init(rawValue:)) } ?? .auto
     }
 
     var isDefault: Bool { self == FolderArrangement() }
     /// The order the library reads, with nothing grouped: nothing to work out.
     var isPlain: Bool { sort == .saved && grouping == .none }
 
-    /// The comics feed's run of works whose artist nobody named (`AuthorRuns`). Not a name a work
-    /// can have. A folder makes no such group: a work by nobody named stays loose there.
+    /// The group of works whose artist nobody named: the comics feed's run of them (`AuthorRuns`),
+    /// and a folder's when it groups by artist. Not a name a work can have. Grouped automatically,
+    /// a work by nobody named stays loose instead.
     static let unknownArtistKey = "\u{0}unknown"
     static var unknownArtistName: String { L10n.text("folder.group.unknownArtist") }
 }
@@ -235,10 +246,15 @@ extension FolderArrangement {
         switch grouping {
         case .none:
             return works.map { _ in nil }
-        case .artist:
+        case .auto:
             // A work without an artist groups under its circle (`folderArtistNames`); one with neither
             // stays loose, where it is, rather than in a group of works by nobody named.
             return primaryNames(works, of: \.folderArtistNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
+        case .artist:
+            // By the artist alone, never the circle; works nobody named an artist for make one
+            // group of their own.
+            let unknown = unknownArtistName
+            return primaryNames(works, of: \.artistOnlyNames).map { Key(key: $0?.key ?? unknownArtistKey, name: $0?.name ?? unknown) }
         case .series:
             return primaryNames(works, of: \.seriesNames).map { $0.map { Key(key: $0.key, name: $0.name) } }
         case .story:
@@ -391,13 +407,18 @@ extension FolderArrangement {
 }
 
 extension Work {
+    /// The names the comics feed's runs read: the work's artists, or its groups (circles) when its
+    /// artist field is empty.
     var artistNames: [String] {
         let artists = Self.names(artists)
         return artists.isEmpty ? Self.names(groups) : artists
     }
-    /// The names a Saved folder groups and sorts by artist: the work's artists, or its groups
-    /// (circles) when it names no artist, or only names that say nobody in particular. A circle
-    /// and an artist whose names fold alike are one name, so they share a group.
+    /// The names a Saved folder groups By Artist: the work's artists alone, never its circle.
+    var artistOnlyNames: [String] { Self.names(artists) }
+    /// The names a Saved folder groups automatically and sorts by artist with: the work's
+    /// artists, or its groups (circles) when it names no artist, or only names that say nobody
+    /// in particular. A circle and an artist whose names fold alike are one name, so they share
+    /// a group.
     var folderArtistNames: [String] {
         let artists = Self.names(artists)
         let named = artists.contains { name in
@@ -535,7 +556,7 @@ struct WorkGroupStrip<Card: View>: View {
 
     var body: some View {
         let shown = group.works.prefix(Self.shownLimit)
-        AuthorRunCard(artist: group.title, count: group.works.count, openArtist: open, icon: group.grouping.icon, caption: caption,
+        AuthorRunCard(artist: group.title, count: group.works.count, openArtist: open, icon: group.grouping.groupIcon, caption: caption,
                       hint: L10n.text("folder.group.openHint"), showsArtists: group.grouping == .series) {
             ForEach(shown) { work in card(work).frame(width: style.stripWidth) }
             if group.works.count > shown.count {
