@@ -50,7 +50,10 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
   (CDNRouting, DateTime)? _routing;
   Future<CDNRouting>? _routingTask;
   final _suggestionCache = <String, (List<TagSuggestion>, DateTime)>{};
-  (GalleryQuery, List<int>, DateTime)? _searchCache;
+  /// The works of the last few searches, in their order: a recommended list reads one search for each language, and
+  /// every page of it would run both again if only the last were kept.
+  final _searchCache = <GalleryQuery, (List<int>, DateTime)>{};
+  static const _keptSearches = 4;
   final _indexPrefixes = <String, _IndexPrefix>{};
   static const _visualTypes = ['artistcg', 'gamecg', 'imageset'];
   final _galleryFlights = <int, _GalleryFlight>{};
@@ -82,7 +85,7 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       _routingTask = null;
       _routing = null;
       _suggestionCache.clear();
-      _searchCache = null;
+      _searchCache.clear();
       _indexPrefixes.clear();
     }
     return site;
@@ -388,9 +391,16 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
     final site = _prepareSite();
     final backend = await _resolve(site);
     // A paged catalog carries one language, so recommended is its one list (`PagedCatalogSource.request`); elsewhere
-    // each recommended language is a list of its own, read in turn.
+    // each recommended language is a list of its own. They are read side by side, except from a website that blocks
+    // a device asking it for much at once.
     if (query.language == GalleryQuery.recommended && backend != MangaBackend.paged) {
-      return GalleryQuery.recommendedPage(query, offset: offset, count: count, list: (query, offset, count) => _list(query, offset: offset, count: count));
+      return GalleryQuery.recommendedPage(
+        query,
+        offset: offset,
+        count: count,
+        together: backend != MangaBackend.keyed,
+        list: (query, offset, count) => _list(query, offset: offset, count: count),
+      );
     }
     // Default and excluded tags are kept for every website; this one gets them in its own words, and an order it
     // lacks in this language (a combined list, a taste row) becomes its nearest one, as the sort menu shows, and
@@ -423,29 +433,41 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       final sorted = ids.toList()..sort((a, b) => b.compareTo(a));
       return GalleryBatch(ids: sorted.skip(offset).take(count).toList(), hasMore: sorted.length > offset + count || more);
     }
-    if (!emptyText || query.artist != null || (query.language != 'all' && query.sort != GallerySort.latest)) {
-      final List<int> ids;
-      final cached = _searchCache;
-      if (cached != null && cached.$1 == query && DateTime.now().difference(cached.$3) < const Duration(seconds: 300)) {
-        ids = cached.$2;
-      } else {
-        var ranked = await _search(query);
-        if (query.sort != GallerySort.latest) {
-          final matches = ranked.toSet();
-          ranked = (await _fullList('popular/${query.sort.rawValue}-all.nozomi')).where(matches.contains).toList();
-        }
-        ids = ranked;
-        if (MangaUrls.home != site) throw const CancellationError();
-        _searchCache = (query, ids, DateTime.now());
+    // A language's ranking is a list file of its own, so a page of it is one small read. Only a search, an artist or
+    // the other categories shown beside the language need the whole lists put together.
+    final ranksLanguage = query.language != 'all' && query.sort != GallerySort.latest;
+    if (emptyText && query.artist == null && !(ranksLanguage && query.allowsLanguageExceptions)) {
+      try {
+        return await _listPage(query, offset: offset, count: count, site: site);
+      } on ContentError catch (error) {
+        // A language without a ranking of its own is ranked from the whole lists below.
+        if (!ranksLanguage || !error.isUnavailable(404)) rethrow;
       }
-      return GalleryBatch(ids: ids.skip(offset).take(count).toList(), hasMore: ids.length > offset + count, total: ids.length);
     }
-    final artist = query.artist;
-    final path = query.sort != GallerySort.latest
-        ? 'popular/${query.sort.rawValue}-${query.language}.nozomi'
-        : artist != null
-        ? 'artist/${_segment(artist)}-${query.language}.nozomi'
-        : 'index-${query.language}.nozomi';
+    final List<int> ids;
+    final cached = _searchCache.remove(query);
+    if (cached != null && DateTime.now().difference(cached.$2) < const Duration(seconds: 300)) {
+      ids = cached.$1;
+      _searchCache[query] = cached;
+    } else {
+      var ranked = await _search(query);
+      if (query.sort != GallerySort.latest) {
+        final matches = ranked.toSet();
+        ranked = (await _fullList('popular/${query.sort.rawValue}-all.nozomi')).where(matches.contains).toList();
+      }
+      ids = ranked;
+      if (MangaUrls.home != site) throw const CancellationError();
+      _searchCache[query] = (ids, DateTime.now());
+      while (_searchCache.length > _keptSearches) {
+        _searchCache.remove(_searchCache.keys.first);
+      }
+    }
+    return GalleryBatch(ids: ids.skip(offset).take(count).toList(), hasMore: ids.length > offset + count, total: ids.length);
+  }
+
+  /// One page of a list file, read by its own range.
+  Future<GalleryBatch> _listPage(GalleryQuery query, {required int offset, required int count, required String site}) async {
+    final path = query.sort != GallerySort.latest ? 'popular/${query.sort.rawValue}-${query.language}.nozomi' : 'index-${query.language}.nozomi';
     final range = indexRange(offset: offset, count: count);
     final result = await transport.getData(path, limit: count * 4, range: range);
     if (MangaUrls.home != site) throw const CancellationError();

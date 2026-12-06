@@ -23,7 +23,10 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
     private var routing: (CDNRouting, Date)?
     private var routingTask: Task<CDNRouting, Error>?
     private var suggestionCache: [String: ([TagSuggestion], Date)] = [:]
-    private var searchCache: (GalleryQuery, [Int64], Date)?
+    /// The works of the last few searches, in their order: a recommended list reads one search for each language, and
+    /// every page of it would run both again if only the last were kept.
+    private var searchCache: [(query: GalleryQuery, ids: [Int64], date: Date)] = []
+    private static let keptSearches = 4
     private struct IndexPrefix { var ids: [Int64] = []; var more = true; let created = Date() }
     private var indexPrefixes: [String: IndexPrefix] = [:]
     private static let visualTypes = ["artistcg", "gamecg", "imageset"]
@@ -79,7 +82,7 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
             }
             galleryFlights.removeAll(); galleryCache.removeAllObjects()
             routingTask?.cancel(); routingTask = nil; routing = nil
-            suggestionCache.removeAll(); searchCache = nil; indexPrefixes.removeAll()
+            suggestionCache.removeAll(); searchCache.removeAll(); indexPrefixes.removeAll()
         }
         return site
     }
@@ -356,9 +359,12 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         let site = try prepareSite()
         let backend = try await resolve(site)
         // A paged catalog carries one language, so recommended is its one list (`PagedCatalogSource.request`); elsewhere
-        // each recommended language is a list of its own, read in turn.
+        // each recommended language is a list of its own. They are read side by side, except from a website that blocks
+        // a device asking it for much at once.
         if query.language == GalleryQuery.recommended, backend != .paged {
-            return try await GalleryQuery.recommendedPage(query, offset: offset, count: count) { try await self.list($0, offset: $1, count: $2) }
+            return try await GalleryQuery.recommendedPage(query, offset: offset, count: count, together: backend != .keyed) {
+                try await self.list($0, offset: $1, count: $2)
+            }
         }
         // Default and excluded tags are kept for every website; this one gets them in its own words, and an order it
         // lacks in this language (a combined list, a taste row) becomes its nearest one, as the sort menu shows, and
@@ -384,24 +390,40 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
             let sorted = ids.sorted(by: >)
             return .init(ids: Array(sorted.dropFirst(offset).prefix(count)), hasMore: sorted.count > offset + count || more)
         }
-        if !query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || query.artist != nil || query.language != "all" && query.sort != .latest {
-            let ids: [Int64]
-            if let cached = searchCache, cached.0 == query, Date().timeIntervalSince(cached.2) < 300 {
-                ids = cached.1
-            } else {
-                var ranked = try await search(query)
-                if query.sort != .latest {
-                    let matches = Set(ranked)
-                    ranked = try await fullList("popular/\(query.sort.rawValue)-all.nozomi").filter { matches.contains($0) }
-                }
-                ids = ranked
-                try Task.checkCancellation()
-                guard MangaUrls.home == site else { throw CancellationError() }
-                searchCache = (query, ids, Date())
+        // A language's ranking is a list file of its own, so a page of it is one small read. Only a search, an artist or
+        // the other categories shown beside the language need the whole lists put together.
+        let ranksLanguage = query.language != "all" && query.sort != .latest
+        if query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, query.artist == nil, !(ranksLanguage && query.allowsLanguageExceptions) {
+            do {
+                return try await listPage(query, offset: offset, count: count, site: site)
+            } catch ContentError.unavailable(404) where ranksLanguage {
+                // A language without a ranking of its own is ranked from the whole lists below.
             }
-            return GalleryBatch(ids: Array(ids.dropFirst(offset).prefix(count)), hasMore: ids.count > offset + count, total: ids.count)
         }
-        let path = query.sort != .latest ? "popular/\(query.sort.rawValue)-\(query.language).nozomi" : query.artist.map { "artist/\(segment($0))-\(query.language).nozomi" } ?? "index-\(query.language).nozomi"
+        let ids: [Int64]
+        if let index = searchCache.firstIndex(where: { $0.query == query }), Date().timeIntervalSince(searchCache[index].date) < 300 {
+            let cached = searchCache.remove(at: index)
+            ids = cached.ids
+            searchCache.append(cached)
+        } else {
+            var ranked = try await search(query)
+            if query.sort != .latest {
+                let matches = Set(ranked)
+                ranked = try await fullList("popular/\(query.sort.rawValue)-all.nozomi").filter { matches.contains($0) }
+            }
+            ids = ranked
+            try Task.checkCancellation()
+            guard MangaUrls.home == site else { throw CancellationError() }
+            searchCache.removeAll { $0.query == query }
+            searchCache.append((query, ids, Date()))
+            if searchCache.count > Self.keptSearches { searchCache.removeFirst(searchCache.count - Self.keptSearches) }
+        }
+        return GalleryBatch(ids: Array(ids.dropFirst(offset).prefix(count)), hasMore: ids.count > offset + count, total: ids.count)
+    }
+
+    /// One page of a list file, read by its own range.
+    private func listPage(_ query: GalleryQuery, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
+        let path = query.sort != .latest ? "popular/\(query.sort.rawValue)-\(query.language).nozomi" : "index-\(query.language).nozomi"
         let range = Self.indexRange(offset: offset, count: count)
         let (data, response) = try await transport.getData(path, limit: count * 4, range: range)
         guard MangaUrls.home == site else { throw CancellationError() }

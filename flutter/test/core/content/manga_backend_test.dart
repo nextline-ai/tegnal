@@ -252,6 +252,38 @@ void main() {
     expect(jump.isAvailable, isTrue, reason: 'Jumps as popular today does');
   });
 
+  // A language's ranking has a list file of its own: a page of it is one small read, not the whole lists put together.
+  test('a ranking in one language reads its own list page by page', () async {
+    final fixture = BackendFixture();
+    fixture.indexes = {
+      '/popular/today-korean.nozomi': [1999, 2003, 2000, 1998],
+      '/popular/today-all.nozomi': [1999, 2005, 2003, 2000, 1998],
+      '/index-korean.nozomi': [2003, 2000, 1999, 1998],
+    };
+    final source = MangaContentSource(transport: fixture.transport());
+    const query = GalleryQuery(language: 'korean', sort: GallerySort.popular);
+    final first = await source.list(query, offset: 0, count: 2);
+    expect(first.ids, [1999, 2003]);
+    expect(first.hasMore, isTrue);
+    expect(first.total, 4);
+    final second = await source.list(query, offset: 2, count: 2);
+    expect(second.ids, [2000, 1998]);
+    expect(second.hasMore, isFalse);
+    expect(fixture.count(path: '/popular/today-korean.nozomi'), 2);
+    expect(fixture.count(path: '/popular/today-all.nozomi'), 0, reason: 'The whole ranking is not read');
+    expect(fixture.count(path: '/index-korean.nozomi'), 0, reason: 'Nor the whole language');
+    expect(fixture.count(path: '/galleriesindex/version'), 0);
+    // A search in the ranking still puts the whole lists together, and keeps the answer for the next page.
+    fixture.indexes['/tag/sample-all.nozomi'] = [2003, 1998];
+    const search = GalleryQuery(language: 'korean', sort: GallerySort.popular, text: 'tag:sample');
+    expect((await source.list(search, offset: 0, count: 1)).ids, [2003]);
+    const other = GalleryQuery(language: 'korean', sort: GallerySort.popular, text: 'tag:sample -tag:none');
+    expect((await source.list(other, offset: 0, count: 1)).ids, [2003]);
+    final versions = fixture.count(path: '/galleriesindex/version');
+    expect((await source.list(search, offset: 1, count: 1)).ids, [1998]);
+    expect(fixture.count(path: '/galleriesindex/version'), versions, reason: 'Another search in between does not make the first run again');
+  });
+
   test('saved endpoints survive new sources without rediscovery', () async {
     final fixture = BackendFixture();
     await MangaContentSource(transport: fixture.transport()).list(const GalleryQuery(), offset: 0, count: 2);

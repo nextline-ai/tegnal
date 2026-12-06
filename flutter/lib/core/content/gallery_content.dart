@@ -526,12 +526,16 @@ class GalleryQuery {
     required int offset,
     required int count,
     required Future<GalleryBatch> Function(GalleryQuery query, int offset, int count) list,
+    bool together = false,
   }) async {
     final languages = recommendedLanguages;
     if (languages.length == 1) return list(query.copyWith(language: languages.single), offset, count);
     final share = (count + languages.length - 1) ~/ languages.length;
     final laneOffset = offset % count == 0 ? offset ~/ count * share : offset ~/ languages.length;
-    final batches = [for (final language in languages) await list(query.copyWith(language: language), laneOffset, share)];
+    // [together] reads the languages side by side: the page takes as long as its slowest language, not all of them.
+    final batches = together
+        ? await Future.wait([for (final language in languages) list(query.copyWith(language: language), laneOffset, share)])
+        : [for (final language in languages) await list(query.copyWith(language: language), laneOffset, share)];
     final seen = <int>{};
     final ids = <int>[];
     final longest = batches.map((batch) => batch.ids.length).fold(0, (a, b) => a > b ? a : b);
