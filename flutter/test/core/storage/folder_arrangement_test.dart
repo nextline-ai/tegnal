@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/storage/app_database.dart';
 import 'package:tegnal/core/storage/folder_arrangement.dart';
 import 'package:tegnal/core/storage/folder_rules.dart';
+import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/domain/models.dart';
 
@@ -112,6 +113,10 @@ void main() {
     final before = count();
     database.setArrangement(const FolderArrangement(), folder.id);
     expect(count(), before - 1, reason: 'the default keeps no row');
+    // By Artist, chosen, is kept: it is no longer the default.
+    database.setArrangement(const FolderArrangement(grouping: FolderGrouping.artist), folder.id);
+    expect(count(), before);
+    expect(database.arrangement(folder.id), const FolderArrangement(grouping: FolderGrouping.artist));
     database.setArrangement(chosen, folder.id);
     database.deleteFolder(folder.id!);
     expect(count(), before - 1);
@@ -131,7 +136,7 @@ void main() {
     );
     expect(rows, {
       'folder_view.$identity': {'sort': 'recentlyRead', 'grouping': 'series'},
-      'folder_view.all': {'sort': 'savedOldest', 'grouping': 'artist'},
+      'folder_view.all': {'sort': 'savedOldest', 'grouping': 'auto'},
     });
   });
 
@@ -184,22 +189,25 @@ void main() {
     expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
   });
 
-  // testFoldersGroupByArtistUnlessTheyChoseOtherwise.
-  test('folders group by artist unless they chose otherwise', () {
-    expect(const FolderArrangement().grouping, FolderGrouping.artist);
+  // testFoldersGroupAutomaticallyUnlessTheyChoseOtherwise.
+  test('folders group automatically unless they chose otherwise', () {
+    expect(const FolderArrangement().grouping, FolderGrouping.auto);
+    expect(FolderGrouping.values.first, FolderGrouping.auto, reason: 'Auto is listed first');
     // A folder whose choice is the default reads, unsorted and ungrouped, only when it says so.
     expect(const FolderArrangement().isPlain, isFalse);
     expect(const FolderArrangement(sort: FolderSort.saved, grouping: FolderGrouping.none).isPlain, isTrue);
+    // By Artist, chosen, is no longer the default, so it keeps a row of its own.
+    expect(const FolderArrangement(grouping: FolderGrouping.artist).isDefault, isFalse);
     final works = [work(3, 'X', artists: 'A'), work(2, 'Y', artists: 'A'), work(1, 'Z', artists: 'B')];
     expect(WorksLayout.make(scope: works, arrangement: const FolderArrangement()).lines, isNotEmpty);
     // A row with no grouping in it reads as the default, as iOS decodes it.
     expect(FolderArrangement.fromJson({'sort': 'title'}), const FolderArrangement(sort: FolderSort.title));
   });
 
-  // testWorksWithoutArtistOrCircleStayLoose.
-  test('works without artist or circle stay loose', () {
+  // testAutoLeavesWorksWithoutArtistOrCircleLoose.
+  test('auto leaves works without artist or circle loose', () {
     final works = [work(4, 'A1', artists: 'A'), work(3, 'Nobody 1'), work(2, 'Nobody 2', artists: 'anonymous'), work(1, 'A2', artists: 'A')];
-    final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
+    final lines = const FolderArrangement(grouping: FolderGrouping.auto).lines(works);
     expect(lines, hasLength(2));
     expect(ids(lines[0].group!.works), [4, 1]);
     // No group of works by nobody named: they stay where they are, in the order saved.
@@ -208,8 +216,23 @@ void main() {
     expect(lines.any((line) => line.id.contains(FolderArrangement.unknownArtistKey)), isFalse);
   });
 
-  // testWorksWithoutAnArtistGroupUnderTheirCircle.
-  test('works without an artist group under their circle', () {
+  // testByArtistGroupsWorksWithoutAnArtistTogether.
+  test('by artist groups works without an artist together', () {
+    final works = [work(4, 'A1', artists: 'A'), work(3, 'Nobody 1'), work(2, 'Nobody 2', artists: 'anonymous'), work(1, 'A2', artists: 'A')];
+    final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
+    final groups = [for (final line in lines) ?line.group];
+    expect([for (final group in groups) ids(group.works)], [
+      [4, 1],
+      [3, 2],
+    ]);
+    expect(groups[1].key, FolderArrangement.unknownArtistKey);
+    expect(groups[1].title, FolderArrangement.unknownArtistName);
+    // Its page holds them too.
+    expect(ids(FolderArrangement.members(groups[1].page, works, FolderSort.saved)), [3, 2]);
+  });
+
+  // testAutoGroupsWorksWithoutAnArtistUnderTheirCircle.
+  test('auto groups works without an artist under their circle', () {
     final works = [
       work(5, 'C1', groups: 'Circle'),
       work(4, 'Other', artists: 'B'),
@@ -217,7 +240,7 @@ void main() {
       work(2, 'Lone', groups: 'Solo Circle'),
       work(1, 'C3', groups: 'Circle, Second'),
     ];
-    final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
+    final lines = const FolderArrangement(grouping: FolderGrouping.auto).lines(works);
     final group = lines.first.group!;
     expect(group.title, 'Circle');
     expect(ids(group.works), [5, 3, 1]);
@@ -228,6 +251,43 @@ void main() {
     expect(work(9, 'X', artists: 'A', groups: 'Circle').folderArtistNames, ['A']);
   });
 
+  // testByArtistIgnoresCircles.
+  test('by artist ignores circles', () {
+    final works = [
+      work(5, 'C1', groups: 'Circle'),
+      work(4, 'Other', artists: 'B'),
+      work(3, 'C2', artists: 'unknown', groups: 'circle'),
+      work(2, 'Lone', groups: 'Solo Circle'),
+      work(1, 'C3', groups: 'Circle, Second'),
+    ];
+    final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
+    // No circle group: every work without a named artist is in Unknown Artist.
+    final group = lines.first.group!;
+    expect(group.key, FolderArrangement.unknownArtistKey);
+    expect(ids(group.works), [5, 3, 2, 1]);
+    expect(ids(lines.skip(1).expand((line) => line.works)), [4]);
+    expect(work(9, 'X', groups: 'Circle').artistOnlyNames, isEmpty);
+    // Explore's runs still read the circle when the artist field is empty.
+    expect(work(9, 'X', groups: 'Circle').artistNames, ['Circle']);
+  });
+
+  // testAutoGroupTakesItsNewestWorksPlaceForACircleToo.
+  test("auto group takes its newest work's place for a circle too", () {
+    // A new work of a circle brings the circle's older works up, as a new work by an artist does.
+    final works = [
+      work(5, 'New', groups: 'Circle'),
+      work(4, 'Loose', artists: 'B'),
+      work(3, 'Old 1', groups: 'Circle'),
+      work(2, 'Other', artists: 'C'),
+      work(1, 'Old 2', artists: 'anonymous', groups: 'Circle'),
+    ];
+    final lines = const FolderArrangement(grouping: FolderGrouping.auto).lines(works);
+    expect(lines, hasLength(2));
+    expect(lines[0].group!.title, 'Circle');
+    expect(ids(lines[0].group!.works), [5, 3, 1]);
+    expect(ids(lines[1].works), [4, 2]);
+  });
+
   // testCircleAndArtistOfTheSameNameShareAGroup.
   test('a circle and an artist of the same name share a group', () {
     final works = [
@@ -236,7 +296,7 @@ void main() {
       work(2, 'Else', groups: 'Different'),
       work(1, 'Else 2', artists: 'Another'),
     ];
-    final lines = const FolderArrangement(grouping: FolderGrouping.artist).lines(works);
+    final lines = const FolderArrangement(grouping: FolderGrouping.auto).lines(works);
     final group = lines.first.group!;
     expect(ids(group.works), [4, 3]);
     expect(group.title, 'Same Name');
@@ -258,8 +318,22 @@ void main() {
     expect(ids(there.lines[2].works), [97, 95]);
   });
 
+  test("a layout made on another isolate names the unknown artist's group", () async {
+    L10n.table = {'folder.group.unknownArtist': 'Unknown Artist'};
+    addTearDown(() => L10n.table = const {});
+    final works = [for (var n = 1; n <= 6; n++) work(100 - n, 'W$n', artists: n.isEven ? 'A' : null)];
+    final there = await WorksLayout.compute(scope: works, arrangement: const FolderArrangement(grouping: FolderGrouping.artist));
+    final unknown = there.lines.map((line) => line.group).nonNulls.firstWhere((group) => group.key == FolderArrangement.unknownArtistKey);
+    expect(unknown.title, 'Unknown Artist');
+  });
+
   test('unknown choice from a newer version reads as default', () {
     final data = utf8.encode('{"sort":"someday","grouping":"artist"}');
     expect(FolderArrangement.decode(data), const FolderArrangement(sort: FolderSort.saved, grouping: FolderGrouping.artist));
+    final later = utf8.encode('{"sort":"title","grouping":"someday"}');
+    expect(FolderArrangement.decode(later), const FolderArrangement(sort: FolderSort.title, grouping: FolderGrouping.auto));
+    // Auto is written as "auto"; a version before it reads that as its own default.
+    expect(const FolderArrangement(sort: FolderSort.title).toJson(), {'sort': 'title', 'grouping': 'auto'});
+    expect(FolderArrangement.decode(utf8.encode('{"sort":"title","grouping":"auto"}')), const FolderArrangement(sort: FolderSort.title));
   });
 }

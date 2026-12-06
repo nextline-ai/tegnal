@@ -3204,6 +3204,7 @@
  "folder.sort.recentlyRead": "Recently Read",
  "folder.sort.label": "Sort: %@",
  "folder.group.menu": "Group",
+ "folder.group.auto": "Auto",
  "folder.group.none": "Don't Group",
  "folder.group.artist": "By Artist",
  "folder.group.story": "By Story",
