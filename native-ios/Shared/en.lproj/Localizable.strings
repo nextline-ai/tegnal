@@ -2760,8 +2760,6 @@
 "Start & Safe Mode" = "Start & Safe Mode";
 "Help & About" = "Help & About";
 "Search Settings" = "Search Settings";
-"Ask Apple Intelligence" = "Ask Apple Intelligence";
-"Ask Apple Intelligence: “%@”" = "Ask Apple Intelligence: “%@”";
 "Settings Assistant" = "Settings Assistant";
 "Show thumbnails in two big columns" = "Show thumbnails in two big columns";
 "Always load original images" = "Always load original images";
@@ -2769,12 +2767,9 @@
 "Read right to left like manga" = "Read right to left like manga";
 "Scroll through works like a webtoon" = "Scroll through works like a webtoon";
 "No Matching Settings" = "No Matching Settings";
-"Changing settings…" = "Changing settings…";
 "Undone" = "Undone";
 "Open %@" = "Open %@";
 "Nothing was changed. Try saying which setting and how." = "Nothing was changed. Try saying which setting and how.";
-"Apple Intelligence couldn’t handle this request. Try other words, or find the setting below." = "Apple Intelligence couldn’t handle this request. Try other words, or find the setting below.";
-"Apple Intelligence doesn’t support this language yet. Try asking in English." = "Apple Intelligence doesn’t support this language yet. Try asking in English.";
 "This request is too long. Try a shorter one." = "This request is too long. Try a shorter one.";
 "Apple Intelligence isn’t available right now. Try again in a moment." = "Apple Intelligence isn’t available right now. Try again in a moment.";
 "Explore & Search Filters" = "Explore & Search Filters";
@@ -2785,9 +2780,16 @@
 "settings.value.on" = "On";
 "settings.value.off" = "Off";
 "Tell me how you’d like TEGNAL to work, and I’ll change the settings for you." = "Tell me how you’d like TEGNAL to work, and I’ll change the settings for you.";
-"Changes are made on this device by Apple Intelligence, and each can be undone." = "Changes are made on this device by Apple Intelligence, and each can be undone.";
 "Ask for a change" = "Ask for a change";
 "Changed %@." = "Changed %@.";
+"assistant.ask" = "Ask the Settings Assistant";
+"assistant.askQuery" = "Ask the Settings Assistant: “%@”";
+"assistant.working" = "Thinking…";
+"assistant.footer" = "Claude (Anthropic) answers through TEGNAL’s server, using your AI chatbot credits. Your request and this mode’s settings are sent, and each change can be undone.";
+"assistant.creditsLeft" = "%@ credits left";
+"assistant.notChanged" = "Couldn’t change: %@.";
+"assistant.error.refused" = "The assistant couldn’t help with this request. Try other words, or find the setting below.";
+"assistant.error.off" = "The Settings Assistant isn’t available right now. Find the setting below.";
 
 "%@ works in a row" = "%@ works in a row";
 "Shows all works by this artist" = "Shows all works by this artist";

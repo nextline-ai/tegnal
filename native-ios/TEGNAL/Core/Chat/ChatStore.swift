@@ -327,6 +327,33 @@ final class ChatStore {
 
     func bot(_ id: String) -> ChatBot? { list?.bots.first { $0.id == id } }
 
+    // MARK: Settings Assistant (§15)
+
+    /// One question to the Settings Assistant, charged to this device's chat credits. Registers the device first when it
+    /// has no token, and once again when the server no longer knows it. The credits shown follow the answer; when there
+    /// are not enough the list is read again, so the reset time and what is left are current.
+    func assist(_ request: ChatAssistRequest) async throws -> ChatAssistAnswer {
+        do {
+            let answer = try await assistOnce(request)
+            if let fresh = answer.credits { credits = fresh }
+            return answer
+        } catch ChatError.credits {
+            await refreshBots()
+            throw ChatError.credits
+        }
+    }
+
+    private func assistOnce(_ request: ChatAssistRequest) async throws -> ChatAssistAnswer {
+        guard await register(), let token = credentials.token else { throw listError ?? .offline }
+        do {
+            return try await client.assist(token: token, request: request)
+        } catch ChatError.token {
+            forget()
+            guard await register(), let token = credentials.token else { throw ChatError.token }
+            return try await client.assist(token: token, request: request)
+        }
+    }
+
     // MARK: Conversations (§8.1)
 
     /// The chat list: conversations with something in them, newest first.

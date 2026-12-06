@@ -1,7 +1,7 @@
 import XCTest
 @testable import TEGNAL
 
-/// Settings' pages, search and the Apple Intelligence assistant's checks on what the model asks for.
+/// Settings' pages and search.
 @MainActor final class SettingsCatalogTests: XCTestCase {
     private var language = ""
     override func setUp() { super.setUp(); language = L10n.appLanguage }
@@ -107,69 +107,6 @@ import XCTest
         XCTAssertEqual(image.get(env), "off")
         image.set(env, "on")
         XCTAssertTrue(NetworkBypass.isOn(.image))
-    }
-
-    func testAssistantAppliesOnlyListedAllowedChangesAndUndoRestoresThem() throws {
-        let (env, cleanUp) = try environment()
-        defer { cleanUp() }
-        env.gridColumns = 0
-        env.defaultExcludedTags = "tag:a"
-        let items = SettingsCatalog.items(booru: false).filter { $0.control != nil }
-        let plan = SettingsAssistant.Plan(changes: [
-            ("appearance.thumbnailSize", "5"),
-            ("appearance.thumbnailSize", "2"),
-            ("search.hideTags", "male:males_only tag:a"),
-            ("unknown.setting", "on"),
-            ("reader.mode", "sideways"),
-            ("appearance.noSpacing", env.removesGridPadding ? "on" : "off"),
-        ], reply: "Done", open: "viewer")
-        let result = SettingsAssistant.apply(plan, items: items, env: env)
-        XCTAssertEqual(env.gridColumns, 2, "a setting named twice keeps the last value")
-        XCTAssertEqual(env.defaultExcludedTags, "tag:a male:males_only", "tags join the list once")
-        XCTAssertEqual(result.changes.map(\.itemID), ["appearance.thumbnailSize", "search.hideTags"], "unknown ids, disallowed values and unchanged settings are skipped")
-        XCTAssertEqual(result.changes.first?.previous, "0")
-        XCTAssertNil(result.open, "a page is offered only when nothing could change")
-
-        let remove = SettingsAssistant.apply(.init(changes: [("search.showHiddenTags", "tag:a")]), items: items, env: env)
-        XCTAssertEqual(env.defaultExcludedTags, "male:males_only")
-        XCTAssertEqual(remove.changes.count, 1)
-
-        for change in (result.changes + remove.changes).reversed() { items.first { $0.id == change.itemID }?.control?.set(env, change.previous) }
-        XCTAssertEqual(env.gridColumns, 0)
-        XCTAssertEqual(env.defaultExcludedTags, "tag:a")
-
-        let nothing = SettingsAssistant.apply(.init(changes: [], open: "privacy"), items: items, env: env)
-        XCTAssertEqual(nothing.open, .privacy)
-        XCTAssertNil(SettingsAssistant.apply(.init(open: "elsewhere"), items: items, env: env).open)
-    }
-
-    func testTagsKeepTheSpellingTheRequestWroteThemIn() {
-        let items = SettingsCatalog.items(booru: false)
-        XCTAssertEqual(SettingsAssistant.requestTags("male:males_only 태그가 붙은 작품은 숨겨 줘"), ["male:males_only"])
-        XCTAssertEqual(SettingsAssistant.requestTags("Hide “artist:some_one” and big_breasts, please."), ["artist:some_one", "big_breasts"])
-        XCTAssertEqual(SettingsAssistant.requestTags("Set it to 10:30 or : nothing"), ["10:30"])
-        let masked = SettingsAssistant.maskingTags("Hide male:males_only and big_breasts, then show male:males_only")
-        XCTAssertEqual(masked.request, "Hide TAG1 and TAG2, then show TAG1")
-        XCTAssertEqual(masked.tags, ["male:males_only", "big_breasts"])
-        let plan = SettingsAssistant.unmaskingTags(masked.tags, in: .init(changes: [("search.hideTags", "TAG2"), ("search.showHiddenTags", "male"), ("reader.rtl", "on")], reply: "Hid TAG2."), items: items)
-        XCTAssertEqual(plan.reply, "Hid big_breasts.")
-        XCTAssertEqual(plan.changes.map(\.value), ["big_breasts", "male:males_only big_breasts", "on"], "named tags come back; a value without one takes the request's tags; other settings pass through")
-        let plain = SettingsAssistant.unmaskingTags([], in: .init(changes: [("search.hideTags", "spoilers")]), items: items)
-        XCTAssertEqual(plain.changes.first?.value, "spoilers", "a request without written tags keeps the model's")
-    }
-
-    func testCatalogTellsTheModelEachSettingsValuesAndCurrentValue() throws {
-        let (env, cleanUp) = try environment()
-        defer { cleanUp() }
-        env.appTheme = .light
-        let text = SettingsAssistant.catalog(SettingsCatalog.items(booru: false), env: env)
-        let theme = try XCTUnwrap(text.split(separator: "\n").first { $0.hasPrefix("appearance.theme |") })
-        XCTAssertTrue(theme.contains("dark/light/system"))
-        XCTAssertTrue(theme.hasSuffix("now: light"))
-        env.defaultExcludedTags = "secret:one secret:two"
-        let excluded = try XCTUnwrap(SettingsAssistant.catalog(SettingsCatalog.items(booru: false), env: env).split(separator: "\n").first { $0.hasPrefix("search.hideTags |") })
-        XCTAssertTrue(excluded.hasSuffix("now: 2 tags"), "the user's own tags never reach the model")
-        XCTAssertFalse(text.contains("browse.recent |"), "pages without a control are not offered to the model")
     }
 
     /// The viewers' translation options live on Language & Translation (they left the viewer's settings), with the Claude
@@ -313,41 +250,247 @@ import XCTest
     }
 }
 
-/// The real on-device model, where this Mac or device runs Apple Intelligence; skipped elsewhere.
-@MainActor final class SettingsAssistantModelTests: XCTestCase {
-    func testOnDeviceModelTurnsRequestsIntoAllowedChanges() async throws {
-        #if canImport(FoundationModels)
-        guard #available(iOS 26.0, *), SettingsAssistant.isAvailable else { throw XCTSkip("Apple Intelligence is not available here") }
-        let language = L10n.appLanguage
-        defer { L10n.appLanguage = language }
-        let name = "settings-model-" + UUID().uuidString
+/// The Settings Assistant (settings-assistant.md): what the app sends Claude through the chat server, how it applies the
+/// tools that come back, and what each failure says. The server is a stub: no model runs here.
+@MainActor final class SettingsAssistantTests: XCTestCase {
+    private var language = ""
+    override func setUp() { super.setUp(); language = L10n.appLanguage; L10n.appLanguage = "en" }
+    override func tearDown() { L10n.appLanguage = language; super.tearDown() }
+
+    private func environment() throws -> AppEnvironment {
+        let name = "settings-assistant-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let env = AppEnvironment(database: try .inMemory(), browserPreferences: defaults)
-        let items = SettingsCatalog.items(booru: false).filter { $0.control != nil }
-        let cases: [(language: String, request: String, expected: [String: String])] = [
-            ("en", "Make the grid 2 columns and use the light theme", ["appearance.thumbnailSize": "2", "appearance.theme": "light"]),
-            ("ko", "웹툰처럼 세로로 쭉 스크롤해서 보고 싶어", ["reader.mode": "continuous"]),
-            ("ko", "화면 꺼지지 않게 해 줘", ["reader.keepAwake": "on"]),
-            ("ja", "右から左に読みたい", ["reader.rtl": "on"]),
-            ("ko", "male:males_only 태그가 붙은 작품은 탐색에서 안 보이게 해 줘", ["search.hideTags": "male:males_only"]),
-            ("en", "Dim the screen by 30 percent while reading", ["reader.dimming": "30"]),
-            ("en", "What's the weather like today?", [:]),
-            ("ko", "썸네일을 2열로 크게 보여 줘", ["appearance.thumbnailSize": "2"]),
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        return AppEnvironment(database: try .inMemory(), browserPreferences: defaults)
+    }
+
+    private func store(token: String? = "tok") -> (ChatStore, StubChatTransport) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SettingsAssistantTests-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let transport = StubChatTransport()
+        let store = ChatStore(client: ChatClient(base: URL(string: "https://chat.test")!, transport: transport),
+                              credentials: ChatMemoryCredentials(token: token), disk: ChatDisk(directory: folder), locale: { "en" })
+        return (store, transport)
+    }
+
+    private static let comicsPages = SettingsCategory.shown(video: false)
+
+    func testApplyChangesOnlyListedAllowedValuesAndTellsTheModelWhatHappened() throws {
+        let env = try environment()
+        env.gridColumns = 0
+        env.defaultExcludedTags = "tag:a"
+        let items = SettingsCatalog.items(booru: false)
+        let tools: [ChatAssistTool] = [
+            .changing([.init(id: "appearance.thumbnailSize", value: "5"), .init(id: "appearance.thumbnailSize", value: "2"),
+                       .init(id: "search.hideTags", value: "male:males_only tag:a"), .init(id: "unknown.setting", value: "on"),
+                       .init(id: "reader.mode", value: "sideways"), .init(id: "appearance.noSpacing", value: env.removesGridPadding ? "on" : "off"),
+                       .init(id: "browse.recent", value: "on")]),
+            .opening("viewer"),
         ]
-        for test in cases {
-            L10n.appLanguage = test.language
-            let masked = SettingsAssistant.maskingTags(test.request)
-            let plan = SettingsAssistant.unmaskingTags(masked.tags, in: try await SettingsModel.plan(request: masked.request, items: items, env: env, history: ""), items: items)
-            print("[settings model]", test.request, "→", plan.changes, plan.reply, plan.open ?? "-")
-            for (id, value) in test.expected {
-                let item = try XCTUnwrap(items.first { $0.id == id })
-                XCTAssertTrue(plan.changes.contains { $0.id == id && item.control?.normalized($0.value) == value }, "\(test.request) sets \(id) to \(value)")
+        let result = SettingsAssistant.apply(tools, items: items, pages: Self.comicsPages, env: env)
+        XCTAssertEqual(env.gridColumns, 2, "a setting named twice keeps the last value")
+        XCTAssertEqual(env.defaultExcludedTags, "tag:a male:males_only", "tags join the list once")
+        XCTAssertEqual(result.changes.map(\.itemID), ["appearance.thumbnailSize", "search.hideTags"], "unknown ids, disallowed values and unchanged settings are skipped")
+        XCTAssertEqual(result.changes.first?.previous, "0")
+        XCTAssertEqual(result.open, .viewer, "the page is offered alongside the changes")
+        XCTAssertEqual(result.results.count, 2, "one result per tool, in order")
+        let lines = result.results[0]
+        XCTAssertTrue(lines.contains("appearance.thumbnailSize: changed from automatic to 5"))
+        XCTAssertTrue(lines.contains("search.hideTags: changed from 1 tags to 2 tags"), "the model sees a tag list's size, never its tags")
+        XCTAssertFalse(lines.contains("tag:a"))
+        XCTAssertTrue(lines.contains("unknown.setting: no such setting"))
+        XCTAssertTrue(lines.contains("reader.mode: \"sideways\" is not an allowed value"))
+        XCTAssertTrue(lines.contains("appearance.noSpacing: already"))
+        XCTAssertEqual(result.results[1], "a button that opens viewer is shown")
+        XCTAssertEqual(result.notChanged.count, 3, "the unknown id, the disallowed value and the page-only setting")
+
+        let remove = SettingsAssistant.apply([.changing([.init(id: "search.showHiddenTags", value: "tag:a")])], items: items, pages: Self.comicsPages, env: env)
+        XCTAssertEqual(env.defaultExcludedTags, "male:males_only")
+        XCTAssertEqual(remove.changes.count, 1)
+        for change in (result.changes + remove.changes).reversed() { items.first { $0.id == change.itemID }?.control?.set(env, change.previous) }
+        XCTAssertEqual(env.gridColumns, 0)
+        XCTAssertEqual(env.defaultExcludedTags, "tag:a")
+
+        let elsewhere = SettingsAssistant.apply([.opening("playback")], items: items, pages: Self.comicsPages, env: env)
+        XCTAssertNil(elsewhere.open, "video mode's page is not in comics mode")
+        XCTAssertEqual(elsewhere.results, ["no page playback in this mode"])
+    }
+
+    func testReplyNeverClaimsAChangeThatDidNotHappen() {
+        var applied = SettingsAssistant.Applied()
+        XCTAssertEqual(SettingsAssistant.reply(" Done. ", applied: applied), "Done.")
+        XCTAssertEqual(SettingsAssistant.reply("", applied: applied), L10n.text("Nothing was changed. Try saying which setting and how."))
+        applied.notChanged = ["Viewer Mode", "Viewer Mode", "x.y"]
+        XCTAssertEqual(SettingsAssistant.reply("Switched it.", applied: applied), "Switched it.\n" + L10n.text("assistant.notChanged", "Viewer Mode, x.y"))
+    }
+
+    func testCatalogListsPagesAndAllowedValuesInTheAppLanguageAndValuesGoSeparately() throws {
+        let env = try environment()
+        env.appTheme = .light
+        env.defaultExcludedTags = "secret:one secret:two"
+        let items = SettingsCatalog.items(booru: false)
+        L10n.appLanguage = "ko"
+        let catalog = SettingsAssistant.catalog(SettingsCatalog.items(booru: false), pages: Self.comicsPages, mode: SettingsAssistant.mode(booru: false, video: false))
+        let lines = catalog.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.first, "mode: comics")
+        XCTAssertTrue(lines.contains("viewer = " + SettingsCategory.viewer.title), "pages by id and their names on screen")
+        let theme = try XCTUnwrap(lines.first { $0.hasPrefix("appearance.theme |") })
+        XCTAssertTrue(theme.contains("| " + L10n.text("Appearance") + " | Appearance"), "the name on screen, then the English name")
+        XCTAssertTrue(theme.contains("light = "), "choices list the word the model sends and the name on screen")
+        XCTAssertFalse(catalog.contains("now:"), "the values now are not in the cached list")
+        XCTAssertTrue(lines.contains { $0.hasPrefix("browse.recent |") && $0.hasSuffix("| -") }, "a page-only item is listed without values")
+        XCTAssertFalse(catalog.contains("secret:"))
+
+        let values = SettingsAssistant.values(items, env: env).split(separator: "\n").map(String.init)
+        XCTAssertTrue(values.contains("appearance.theme=light"))
+        XCTAssertTrue(values.contains("search.hideTags=2 tags"), "the user's own tags never reach the model")
+        XCTAssertFalse(values.contains { $0.hasPrefix("browse.recent=") })
+        XCTAssertEqual(SettingsAssistant.mode(booru: true, video: true), "video")
+        XCTAssertEqual(SettingsAssistant.mode(booru: true, video: false), "images")
+    }
+
+    /// One question, then the next: the answered turn goes back with its tools, and the new request carries what the app
+    /// did with them (and that the user undid them).
+    func testEachRequestCarriesTheAnsweredTurnsAndWhatTheAppDid() async throws {
+        let env = try environment()
+        env.appTheme = .dark
+        var sent: [ChatAssistRequest] = []
+        var answers: [ChatAssistAnswer] = [
+            .init(text: "Switched to the light theme.", tools: [.changing([.init(id: "appearance.theme", value: "light")])], stop: "tool_use", cost: 3),
+            .init(text: "You'll find that on the Viewer page.", tools: [.opening("viewer")], stop: "tool_use", cost: 3),
+        ]
+        let assistant = SettingsAssistant(send: { request in sent.append(request); return answers.removeFirst() })
+
+        await assistant.ask("  use the light theme  ", env: env, booru: false)
+        XCTAssertEqual(env.appTheme, .light)
+        let first = try XCTUnwrap(assistant.turns.first)
+        XCTAssertFalse(first.pending)
+        XCTAssertFalse(first.failed)
+        XCTAssertEqual(first.reply, "Switched to the light theme.")
+        XCTAssertEqual(first.changes.map(\.itemID), ["appearance.theme"])
+        XCTAssertEqual(sent.first?.locale, L10n.language)
+        XCTAssertEqual(sent.first?.messages, [.init(role: "user", text: "use the light theme")], "trimmed, and nothing before it")
+        XCTAssertTrue(sent.first?.values.contains("appearance.theme=dark") == true, "the values before the change")
+
+        assistant.undo(first.id, env: env, booru: false)
+        XCTAssertEqual(env.appTheme, .dark)
+
+        await assistant.ask("where is right to left?", env: env, booru: false)
+        let second = try XCTUnwrap(sent.last)
+        XCTAssertEqual(second.messages.map(\.role), ["user", "assistant", "user"])
+        XCTAssertEqual(second.messages[1].text, "Switched to the light theme.")
+        XCTAssertEqual(second.messages[1].tools, [.changing([.init(id: "appearance.theme", value: "light")])])
+        XCTAssertEqual(second.messages[2].text, "where is right to left?")
+        let results = try XCTUnwrap(second.messages[2].results)
+        XCTAssertEqual(results.count, 1)
+        XCTAssertTrue(results[0].hasPrefix("appearance.theme: changed from dark to light"))
+        XCTAssertTrue(results[0].hasSuffix("then the user undid these changes"))
+        XCTAssertEqual(assistant.turns.last?.open, .viewer)
+        XCTAssertTrue(assistant.turns.last?.changes.isEmpty == true)
+    }
+
+    func testARefusalOrAFailureChangesNothingAndIsNotSentBack() async throws {
+        let env = try environment()
+        env.appTheme = .dark
+        var sent: [ChatAssistRequest] = []
+        var outcomes: [Result<ChatAssistAnswer, ChatError>] = [
+            .success(.init(text: "", tools: [.changing([.init(id: "appearance.theme", value: "light")])], stop: "refusal", cost: 0)),
+            .failure(.offline),
+            .failure(.off),
+        ]
+        let assistant = SettingsAssistant(send: { request in sent.append(request); return try outcomes.removeFirst().get() })
+        await assistant.ask("something odd", env: env, booru: false)
+        XCTAssertEqual(env.appTheme, .dark, "a refused answer's tools are never applied")
+        XCTAssertEqual(assistant.turns.last?.reply, L10n.text("assistant.error.refused"))
+        XCTAssertTrue(assistant.turns.last?.failed == true)
+        await assistant.ask("again", env: env, booru: false)
+        XCTAssertEqual(assistant.turns.last?.reply, L10n.text("chat.error.offline"))
+        await assistant.ask("and again", env: env, booru: false)
+        XCTAssertEqual(assistant.turns.last?.reply, L10n.text("assistant.error.off"))
+        XCTAssertEqual(sent.last?.messages.count, 1, "failed and refused turns are not history")
+        XCTAssertFalse(assistant.busy)
+    }
+
+    func testFailuresSayWhatHappenedAsTheChatDoes() {
+        let reset = Date().addingTimeInterval(2 * 24 * 3600)
+        let credits = ChatCredits(weekly: 50, weeklyLeft: 2, resetsAt: reset)
+        XCTAssertEqual(SettingsAssistant.message(for: .credits, credits: credits),
+                       L10n.text("chat.error.creditsLeft", 2.formatted()) + " " + L10n.text("chat.error.creditsReset", ChatCreditText.reset(reset)))
+        XCTAssertEqual(SettingsAssistant.message(for: .credits, credits: nil), L10n.text("chat.error.credits"))
+        XCTAssertEqual(SettingsAssistant.message(for: .offline, credits: nil), L10n.text("chat.error.offline"))
+        XCTAssertEqual(SettingsAssistant.message(for: .budget, credits: nil), L10n.text("chat.error.budget"))
+        XCTAssertEqual(SettingsAssistant.message(for: .closed, credits: nil), L10n.text("assistant.error.off"))
+        XCTAssertEqual(SettingsAssistant.message(for: .upstream, credits: nil), L10n.text("chat.error.upstream"))
+        XCTAssertEqual(ChatError.from(code: "off", status: 404), .off)
+        for key in ["assistant.ask", "assistant.askQuery", "assistant.working", "assistant.footer", "assistant.creditsLeft", "assistant.notChanged", "assistant.error.refused", "assistant.error.off"] {
+            for language in ["en", "ko", "ja"] {
+                L10n.appLanguage = language
+                XCTAssertNotEqual(L10n.text(key), key, "\(key) in \(language)")
             }
-            if test.expected.isEmpty { XCTAssertTrue(plan.changes.isEmpty, "\(test.request) changes nothing") }
         }
-        #else
-        throw XCTSkip("FoundationModels is not in this SDK")
-        #endif
+    }
+
+    /// The wire: `POST /v1/assist` with the device's token, the request as JSON, and the answer's credits shown at once.
+    func testTheClientSendsTheRequestAndTheStoreShowsTheCreditsLeft() async throws {
+        let (store, transport) = store()
+        var seen: URLRequest?
+        transport.respond = { request in
+            seen = request
+            return (200, #"{"text":"Done.","tools":[{"name":"change_settings","input":{"changes":[{"id":"reader.rtl","value":"on"}]}},{"name":"web_search","input":{}},{"name":"open_page","input":{"page":"viewer"}}],"stop":"tool_use","cost":4,"credits":{"weekly":50,"weeklyLeft":46,"bonus":0,"resetsAt":"2026-12-07T15:00:00Z","bonusExpiresAt":null}}"#)
+        }
+        let request = ChatAssistRequest(locale: "ko", catalog: "mode: comics", values: "reader.rtl=off", messages: [
+            .init(role: "user", text: "a"),
+            .init(role: "assistant", text: "b", tools: [.changing([.init(id: "reader.rtl", value: "on")]), .opening("viewer")]),
+            .init(role: "user", text: "c", results: ["reader.rtl: changed from off to on", "a button that opens viewer is shown"]),
+        ])
+        let answer = try await store.assist(request)
+        let http = try XCTUnwrap(seen)
+        XCTAssertEqual(http.url?.path, "/v1/assist")
+        XCTAssertEqual(http.httpMethod, "POST")
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(http.httpBody)) as? [String: Any])
+        XCTAssertEqual(Set(body.keys), ["locale", "catalog", "values", "messages"], "data only: no prompt, model or tool definitions")
+        let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        let tools = try XCTUnwrap(messages[1]["tools"] as? [[String: Any]])
+        XCTAssertEqual(tools[0]["name"] as? String, "change_settings")
+        XCTAssertEqual(((tools[0]["input"] as? [String: Any])?["changes"] as? [[String: String]])?.first, ["id": "reader.rtl", "value": "on"])
+        XCTAssertEqual((tools[1]["input"] as? [String: String]), ["page": "viewer"])
+        XCTAssertEqual(messages[2]["results"] as? [String], ["reader.rtl: changed from off to on", "a button that opens viewer is shown"])
+
+        XCTAssertEqual(answer.text, "Done.")
+        XCTAssertEqual(answer.tools, [.changing([.init(id: "reader.rtl", value: "on")]), .opening("viewer")], "a tool this build does not know is left out")
+        XCTAssertEqual(answer.cost, 4)
+        XCTAssertFalse(answer.refused)
+        XCTAssertEqual(store.credits?.left, 46, "the credits left follow the answer")
+    }
+
+    func testTheStoreRegistersAgainForAStaleTokenAndReadsTheListWhenCreditsRunOut() async throws {
+        let (store, transport) = store()
+        var paths: [String] = []
+        var assists = 0
+        transport.respond = { request in
+            let path = request.url?.path ?? ""
+            paths.append(path)
+            switch path {
+            case "/v1/redeem": return (200, #"{"token":"fresh","unlocked":false,"credits":{"weekly":50,"weeklyLeft":1,"bonus":0}}"#)
+            case "/v1/assist":
+                assists += 1
+                if assists == 1 { return (401, #"{"error":"token"}"#) }
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fresh")
+                return (429, #"{"error":"credits"}"#)
+            default: return (404, #"{"error":"not_found"}"#)
+            }
+        }
+        let request = ChatAssistRequest(locale: "en", catalog: "mode: comics", values: "", messages: [.init(role: "user", text: "hi")])
+        do { _ = try await store.assist(request); XCTFail("no credits left") } catch { XCTAssertEqual(error as? ChatError, .credits) }
+        XCTAssertEqual(Array(paths.prefix(3)), ["/v1/assist", "/v1/redeem", "/v1/assist"], "a stale token registers once and asks again")
+        XCTAssertTrue(paths.dropFirst(3).contains("/v1/bots"), "out of credits reads the list again, for the reset time: \(paths)")
+        XCTAssertEqual(store.credits?.left, 1)
+
+        let (offline, quiet) = self.store()
+        quiet.respond = { _ in throw URLError(.notConnectedToInternet) }
+        do { _ = try await offline.assist(request); XCTFail("offline") } catch { XCTAssertEqual(error as? ChatError, .offline) }
+        quiet.respond = { _ in (404, #"{"error":"off"}"#) }
+        do { _ = try await offline.assist(request); XCTFail("off") } catch { XCTAssertEqual(error as? ChatError, .off) }
     }
 }
