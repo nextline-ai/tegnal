@@ -7,16 +7,19 @@ import '../../core/chat/chat_models.dart' show ChatCredits;
 import '../../core/support/l10n.dart';
 import '../chat/chat_rich_text.dart' show ChatInlineText;
 import '../chat/chat_views.dart' show ChatFormat;
+import '../content/image_translation.dart' show AITranslationModel;
+import '../design/alert_dialog.dart' show TegnalAlertDialog;
 import '../design/grouped_form.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import 'settings_assistant.dart';
 import 'settings_home.dart';
+import 'settings_on_device.dart' show SettingsOnDeviceOnly;
 import 'settings_rows.dart';
 
 /// `SettingsAssistantHero`: the Settings Assistant at the top of Settings. A large card with a glow in system colors,
-/// suggestions to start, the latest requests with what changed and Undo, a field to ask in, and the AI chatbot credits
-/// it uses.
+/// suggestions to start, the latest requests with what changed and Undo, and a field to ask in. ⓘ at its corner tells
+/// where answers come from and the credits left, and holds Use On-Device AI Only where Gemini Nano runs.
 class SettingsAssistantCard extends StatefulWidget {
   const SettingsAssistantCard({
     super.key,
@@ -27,8 +30,19 @@ class SettingsAssistantCard extends StatefulWidget {
     required this.undo,
     required this.open,
     this.credits,
+    this.onDevice,
+    this.onDeviceStatus,
+    this.onDeviceDownload,
   });
   final SettingsAssistant assistant;
+
+  /// The on-device engine's name when this device may have one ("Gemini Nano"); ⓘ asks [onDeviceStatus] whether it is
+  /// ready before it shows Use On-Device AI Only.
+  final String? onDevice;
+  final Future<String> Function()? onDeviceStatus;
+
+  /// Starts the model's download, only when the person taps it in ⓘ.
+  final Future<String> Function()? onDeviceDownload;
   final List<String> suggestions;
   final double minHeight;
 
@@ -106,42 +120,56 @@ class _SettingsAssistantCardState extends State<SettingsAssistantCard> with Sing
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      child: CustomPaint(
-        key: const Key('settings.assistant'),
-        foregroundPainter: _GlowPainter(
-          repaint: _motion,
-          colors: [
-            for (final color in [SystemColors.blue, SystemColors.purple, SystemColors.pink, SystemColors.orange, SystemColors.cyan, SystemColors.blue])
-              color.resolveFrom(context),
-          ],
-          radius: _radius,
-        ),
-        child: Container(
-          constraints: BoxConstraints(minHeight: widget.minHeight),
-          decoration: BoxDecoration(
-            color: FormColors.listRow.resolveFrom(context),
-            borderRadius: const BorderRadius.all(Radius.circular(_radius)),
+      child: _withInfo(
+        CustomPaint(
+          key: const Key('settings.assistant'),
+          foregroundPainter: _GlowPainter(
+            repaint: _motion,
+            colors: [
+              for (final color in [SystemColors.blue, SystemColors.purple, SystemColors.pink, SystemColors.orange, SystemColors.cyan, SystemColors.blue])
+                color.resolveFrom(context),
+            ],
+            radius: _radius,
           ),
-          padding: const EdgeInsets.all(20),
-          child: IntrinsicHeight(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 28),
-                _header(context),
-                const _FlexibleGap(),
-                if (turns.isEmpty) _suggestionList(context) else _conversation(context, turns.length > 2 ? turns.sublist(turns.length - 2) : turns),
-                const _FlexibleGap(),
-                _composer(context),
-                const SizedBox(height: 10),
-                _footer(context),
-              ],
+          child: Container(
+            constraints: BoxConstraints(minHeight: widget.minHeight),
+            decoration: BoxDecoration(color: FormColors.listRow.resolveFrom(context), borderRadius: const BorderRadius.all(Radius.circular(_radius))),
+            padding: const EdgeInsets.all(20),
+            child: IntrinsicHeight(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 28),
+                  _header(context),
+                  const _FlexibleGap(),
+                  if (turns.isEmpty) _suggestionList(context) else _conversation(context, turns.length > 2 ? turns.sublist(turns.length - 2) : turns),
+                  const _FlexibleGap(),
+                  _composer(context),
+                ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
+
+  /// The card with ⓘ at its top-right corner, where the explanation and credits wait instead of taking room below.
+  Widget _withInfo(Widget card) => Stack(
+    children: [
+      card,
+      Positioned(
+        top: 10,
+        right: 10,
+        child: SettingsAssistantInfoButton(
+          credits: widget.credits,
+          onDevice: widget.onDevice,
+          status: widget.onDeviceStatus,
+          download: widget.onDeviceDownload,
+        ),
+      ),
+    ],
+  );
 
   static Widget _symbol(double size) => ShaderMask(
     blendMode: BlendMode.srcIn,
@@ -158,7 +186,8 @@ class _SettingsAssistantCardState extends State<SettingsAssistantCard> with Sing
       ExcludeSemantics(
         child: AnimatedBuilder(
           animation: _motion,
-          builder: (context, child) => Opacity(opacity: widget.assistant.busy ? 0.55 + 0.45 * (0.5 + 0.5 * math.cos(_motion.value * 4 * math.pi)) : 1, child: child),
+          builder: (context, child) =>
+              Opacity(opacity: widget.assistant.busy ? 0.55 + 0.45 * (0.5 + 0.5 * math.cos(_motion.value * 4 * math.pi)) : 1, child: child),
           child: _symbol(52),
         ),
       ),
@@ -194,7 +223,9 @@ class _SettingsAssistantCardState extends State<SettingsAssistantCard> with Sing
                 children: [
                   Icon(CupertinoIcons.sparkles, size: 17, color: tint),
                   const SizedBox(width: 8),
-                  Expanded(child: Text(text, style: TegnalType.style(17, color: tint))),
+                  Expanded(
+                    child: Text(text, style: TegnalType.style(17, color: tint)),
+                  ),
                 ],
               ),
             ),
@@ -259,10 +290,28 @@ class _SettingsAssistantCardState extends State<SettingsAssistantCard> with Sing
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: ChatInlineText(text: turn.reply, style: TegnalType.style(17, color: label), tint: tint),
+                child: ChatInlineText(
+                  text: turn.reply,
+                  style: TegnalType.style(17, color: label),
+                  tint: tint,
+                ),
               ),
             ],
           ),
+          if (SettingsAssistant.caption(turn) case final caption?) ...[
+            const SizedBox(height: 6),
+            Row(
+              key: const Key('settings.assistant.caption'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(CupertinoIcons.device_phone_portrait, size: 13, color: secondary),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(caption, style: TegnalType.style(12, color: secondary)),
+                ),
+              ],
+            ),
+          ],
           if (turn.changes.isNotEmpty) ...[
             const SizedBox(height: 10),
             DecoratedBox(
@@ -275,7 +324,9 @@ class _SettingsAssistantCardState extends State<SettingsAssistantCard> with Sing
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       child: Row(
                         children: [
-                          Expanded(child: Text(change.title, style: _struck(TegnalType.style(15, color: label), turn.undone))),
+                          Expanded(
+                            child: Text(change.title, style: _struck(TegnalType.style(15, color: label), turn.undone)),
+                          ),
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
@@ -363,10 +414,7 @@ class _SettingsAssistantCardState extends State<SettingsAssistantCard> with Sing
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             style: TegnalType.style(17, color: label),
             placeholderStyle: TegnalType.style(17, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
-            decoration: BoxDecoration(
-              color: SettingsAssistantCard.fill.resolveFrom(context),
-              borderRadius: const BorderRadius.all(Radius.circular(22)),
-            ),
+            decoration: BoxDecoration(color: SettingsAssistantCard.fill.resolveFrom(context), borderRadius: const BorderRadius.all(Radius.circular(22))),
           ),
         ),
         const SizedBox(width: 10),
@@ -391,23 +439,141 @@ class _SettingsAssistantCardState extends State<SettingsAssistantCard> with Sing
       ],
     );
   }
+}
 
-  /// Where the answers come from and what they spend; the credits left once they are known.
-  Widget _footer(BuildContext context) {
-    final style = TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context));
-    return Column(
-      children: [
-        Text(L10n.text('assistant.footer'), textAlign: TextAlign.center, style: style),
-        if (widget.credits case final credits?) ...[
-          const SizedBox(height: 4),
-          Text(
-            L10n.text('assistant.creditsLeft', [ChatFormat.count(credits.left)]),
-            key: const Key('settings.assistant.credits'),
-            textAlign: TextAlign.center,
-            style: style.copyWith(fontFeatures: const [ui.FontFeature.tabularFigures()]),
-          ),
+/// ⓘ at the assistant card's corner, as Settings' other ⓘ buttons look (`FormHelpButton`): where answers come from, what
+/// they spend and the credits left, and where Gemini Nano runs, Use On-Device AI Only. A model that still needs its
+/// download offers it here, and only here.
+class SettingsAssistantInfoButton extends StatelessWidget {
+  const SettingsAssistantInfoButton({super.key, this.credits, this.onDevice, this.status, this.download});
+  final ChatCredits? credits;
+  final String? onDevice;
+  final Future<String> Function()? status;
+  final Future<String> Function()? download;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: L10n.text('About %@', [L10n.text('Settings Assistant')]),
+    excludeSemantics: true,
+    child: GestureDetector(
+      key: const Key('settings.assistant.info'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => showCupertinoDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        builder: (context) => _SettingsAssistantInfo(credits: credits, onDevice: onDevice, status: status, download: download),
+      ),
+      child: SizedBox.square(
+        dimension: 32,
+        child: Icon(CupertinoIcons.info_circle, size: 20, color: TegnalColors.tint.resolveFrom(context).withValues(alpha: 0.6)),
+      ),
+    ),
+  );
+}
+
+class _SettingsAssistantInfo extends StatefulWidget {
+  const _SettingsAssistantInfo({this.credits, this.onDevice, this.status, this.download});
+  final ChatCredits? credits;
+  final String? onDevice;
+  final Future<String> Function()? status;
+  final Future<String> Function()? download;
+
+  @override
+  State<_SettingsAssistantInfo> createState() => _SettingsAssistantInfoState();
+}
+
+class _SettingsAssistantInfoState extends State<_SettingsAssistantInfo> {
+  /// The model's status (`AITranslationModel`), null while asking; asking never downloads.
+  String? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.onDevice != null && widget.status != null) {
+      widget.status!().then((status) {
+        if (mounted) setState(() => _status = status);
+      });
+    }
+  }
+
+  Future<void> _download() async {
+    final download = widget.download;
+    if (download == null) return;
+    setState(() => _status = AITranslationModel.downloading);
+    final status = await download();
+    if (mounted) setState(() => _status = status);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context), label = TegnalColors.label.resolveFrom(context);
+    final name = widget.onDevice;
+    final status = _status;
+    final shown = name != null && status != null && status != AITranslationModel.unavailable;
+    final available = status == AITranslationModel.available;
+    return TegnalAlertDialog(
+      title: Text(L10n.text('Settings Assistant')),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(L10n.text('assistant.footer')),
+          if (widget.credits case final credits?) ...[
+            const SizedBox(height: 6),
+            Text(
+              L10n.text('assistant.creditsLeft', [ChatFormat.count(credits.left)]),
+              key: const Key('settings.assistant.credits'),
+              style: TextStyle(color: secondary, fontFeatures: const [ui.FontFeature.tabularFigures()]),
+            ),
+          ],
+          if (shown) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    L10n.text('assistant.onDeviceOnly'),
+                    textAlign: TextAlign.start,
+                    style: TegnalType.style(15, color: label),
+                  ),
+                ),
+                CupertinoSwitch(
+                  key: const Key('settings.assistant.onDeviceOnly'),
+                  value: available && SettingsOnDeviceOnly.value,
+                  onChanged: available ? (on) => setState(() => SettingsOnDeviceOnly.value = on) : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              L10n.text(available ? 'assistant.onDeviceOnly.footer' : 'assistant.onDevice.downloadNote', [name]),
+              textAlign: TextAlign.start,
+              style: TegnalType.style(13, color: secondary),
+            ),
+            if (status == AITranslationModel.downloadable)
+              CupertinoButton(
+                key: const Key('settings.assistant.onDeviceDownload'),
+                padding: const EdgeInsets.only(top: 8),
+                minimumSize: const Size(0, 32),
+                onPressed: _download,
+                child: Text(L10n.text('assistant.onDevice.download', [name]), style: TegnalType.style(15, color: TegnalColors.tint.resolveFrom(context))),
+              ),
+            if (status == AITranslationModel.downloading) ...[
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const CupertinoActivityIndicator(radius: 8),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text(L10n.text('assistant.onDevice.downloading', [name]), style: TegnalType.style(13, color: secondary))),
+                ],
+              ),
+            ],
+          ],
         ],
-      ],
+      ),
+      actions: [CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('Done')))],
     );
   }
 }

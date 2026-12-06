@@ -103,6 +103,23 @@ object ImageTranslator {
                         }
                     }
                 }
+                // The Settings Assistant's on-device answer (settings_on_device.dart): Gemini Nano's text for one
+                // prompt, only when the model is installed. Never downloads; an error tells Dart to fall back.
+                "assistGenerate" -> {
+                    val prompt = call.argument<String>("prompt")
+                    if (prompt.isNullOrBlank()) {
+                        result.error("invalid", "A prompt is required.", null)
+                    } else {
+                        modelExecutor.execute {
+                            val outcome = runCatching { PageModel.generate(prompt) }
+                            main.post {
+                                val text = outcome.getOrNull()
+                                if (text != null) result.success(text)
+                                else result.error("unavailable", outcome.exceptionOrNull()?.message ?: "Gemini Nano gave no answer.", null)
+                            }
+                        }
+                    }
+                }
                 "translate" -> {
                     val path = call.argument<String>("path")
                     val target = call.argument<String>("target")
@@ -203,6 +220,21 @@ object ImageTranslator {
                 }
             } catch (error: Throwable) {
                 "unavailable"
+            }
+        }
+
+        /**
+         * One prompt's answer for the Settings Assistant, or null when the model is not installed or does not answer in
+         * time. Never starts a download: `checkStatus` only reads AICore's state.
+         */
+        fun generate(prompt: String): String? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+            return runBlocking {
+                withTimeoutOrNull(LIMIT) {
+                    val model = model()
+                    if (model.checkStatus() != FeatureStatus.AVAILABLE) return@withTimeoutOrNull null
+                    model.generateContent(prompt).candidates.firstOrNull()?.text?.takeIf { it.isNotBlank() }
+                }
             }
         }
 

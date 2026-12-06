@@ -670,7 +670,7 @@ import XCTest
         XCTAssertFalse(SettingsAssistant.onDeviceOnlySetting)
         SettingsAssistant.onDeviceOnlySetting = true
         XCTAssertTrue(SettingsAssistant(onDevice: nil).onDeviceOnly())
-        XCTAssertFalse(LibrarySyncAdapter.commonPreferences.contains(SettingsAssistant.onDeviceOnlyKey), "never synced or backed up")
+        XCTAssertFalse(LibrarySyncAdapter.commonPreferences.contains(SettingsAssistant.onDeviceOnlyKey), "never synced (automatic backups keep it, as every device setting)")
     }
 
     func testThePlanBecomesClaudesToolsAndKeepsTheRequestsTags() {

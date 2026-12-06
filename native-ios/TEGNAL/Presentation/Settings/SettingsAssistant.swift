@@ -96,7 +96,7 @@ import FoundationModels
         self.onDevice = onDevice
     }
 
-    /// Use On-Device AI Only, kept on this device (never synced or backed up), off until turned on.
+    /// Use On-Device AI Only, kept on this device (never synced; in automatic backups like other device settings), off until turned on.
     static let onDeviceOnlyKey = "settings.assistant.onDeviceOnly"
     static var onDeviceOnlySetting: Bool {
         get { UserDefaults.standard.bool(forKey: onDeviceOnlyKey) }
