@@ -24,6 +24,7 @@ import '../../core/content/content_environment.dart';
 import '../design/context_menu.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
+import '../design/on_screen_spinner.dart';
 import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
@@ -778,7 +779,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Column(
           children: [
-            const CupertinoActivityIndicator(),
+            const OnScreenSpinner(),
             const SizedBox(height: 8),
             Text(L10n.text('Loading'), style: TegnalType.style(15, color: secondary)),
           ],

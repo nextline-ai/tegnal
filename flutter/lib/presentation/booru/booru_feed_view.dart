@@ -23,6 +23,7 @@ import '../design/grouped_form.dart' show GlassTextButton, SheetNavigationBar;
 import '../design/symbols.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
+import '../design/on_screen_spinner.dart';
 import '../library/library_routes.dart' show showTransientMessage;
 import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
@@ -821,7 +822,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
             padding: const EdgeInsets.all(24),
             child: Column(
               children: [
-                const CupertinoActivityIndicator(),
+                const OnScreenSpinner(),
                 const SizedBox(height: 8),
                 Text(L10n.text('Loading'), style: TegnalType.style(15, color: secondary)),
               ],

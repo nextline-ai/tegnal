@@ -1102,7 +1102,7 @@ class _CensorBlockPickerState extends State<_CensorBlockPicker> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: CupertinoSearchTextField(controller: _query, placeholder: L10n.text('Search')),
+                child: QuietSearchField(child: CupertinoSearchTextField(controller: _query, placeholder: L10n.text('Search'))),
               ),
               for (final category in CensorPartCategory.values)
                 if (blocks.where((part) => part.category == category).toList() case final group when group.isNotEmpty) ...[
