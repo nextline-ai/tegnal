@@ -293,6 +293,15 @@ class DocumentCatalogSource {
   /// The furthest a list request may start; a page jump goes no further.
   static const maximumOffset = 5000;
 
+  /// How far back a ranking counts posted works; null for all time.
+  static int? postedWithinDays(GallerySort sort) => switch (sort) {
+    GallerySort.today => 1,
+    GallerySort.week => 7,
+    GallerySort.month => 30,
+    GallerySort.year => 365,
+    GallerySort.latest || GallerySort.allTime || GallerySort.watched || GallerySort.rated => null,
+  };
+
   static Uri searchURL(GalleryQuery query, {required String site, int? offset, int? nextID, int? nextViews, DateTime? now, Set<int>? restrictCategories}) {
     final terms = splitWhitespace(query.text).where((term) => !term.startsWith('-')).map(_remoteTerm).toList();
     if (query.language != 'all') terms.add('language:${query.language}');
@@ -303,16 +312,12 @@ class DocumentCatalogSource {
     terms.removeWhere((term) => term.startsWith('type:'));
     final items = <(String, String?)>[('search', terms.join(' ')), ('sort', query.sort == GallerySort.latest ? 'id_desc' : 'popular')];
     if (categories.length != 11) items.add(('categories', (categories.toList()..sort()).join(',')));
-    if (query.sort != GallerySort.latest) {
-      final days = switch (query.sort) {
-        GallerySort.today => 1,
-        GallerySort.week => 7,
-        GallerySort.month => 30,
-        _ => 365,
-      };
-      final start = (now ?? DateTime.now()).toUtc().subtract(Duration(days: days));
-      String two(int value) => value.toString().padLeft(2, '0');
-      items.add(('start-date', '${start.year.toString().padLeft(4, '0')}-${two(start.month)}-${two(start.day)}'));
+    // A ranking counts the works posted since a time, in whole seconds since 1970 as the site's own date filter sends
+    // it (a written date is ignored, which ranked every time period as all time); all time sends none.
+    final days = postedWithinDays(query.sort);
+    if (query.sort != GallerySort.latest && days != null) {
+      final seconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+      items.add(('start-date', '${seconds - days * 86400}'));
     }
     if (nextID != null) {
       items.add((nextViews == null ? 'next-id' : 'next-views-id', '$nextID'));

@@ -183,6 +183,17 @@ class KeyedCatalogSource {
   };
   static const _searchLimit = 200;
 
+  /// The fewest stars a highly rated work has (`GallerySort.rated`).
+  static const minimumRating = 4;
+
+  /// The toplist read for a ranking. Popular today is the past day's toplist, which pages on for
+  /// thousands of works, where the popular page stops at one page of about 70; the popular page is
+  /// kept for a site that links no toplists of its own.
+  static int? toplistFor(GallerySort sort, {required Set<KeyedFeature> features}) {
+    if (sort == GallerySort.today) return features.contains(KeyedFeature.toplist) ? GallerySort.yesterdayToplist : null;
+    return sort.toplist;
+  }
+
   NativeGallery? cachedPreview(int id) => _previews['${MangaUrls.home}#$id'];
 
   void _prepare(String requestedSite) {
@@ -203,9 +214,9 @@ class KeyedCatalogSource {
   Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count, required String site}) async {
     _prepare(site);
     final selected = selectedCategories(query);
-    final toplist = query.sort.toplist;
+    final toplist = toplistFor(query.sort, features: MangaUrls.keyedFeatures);
     if (toplist != null) return _toplistList(query, selected: selected, toplist: toplist, offset: offset, count: count, site: site);
-    if (query.sort != GallerySort.latest && query.sort != GallerySort.watched) {
+    if (query.sort.ranksPopularity && query.sort != GallerySort.rated) {
       return _popularList(query, selected: selected, offset: offset, count: count, site: site);
     }
     var feed = _feeds[query] ?? _Feed(_lanes(query, selected));
@@ -287,7 +298,9 @@ class KeyedCatalogSource {
     } else {
       final url = ContentURL.parse('${site}popular');
       if (url == null) throw ContentError.invalidQuery;
-      final found = links(await _page(url, site));
+      final text = await _page(url, site);
+      MangaUrls.noteKeyedNavigation(text, site: site);
+      final found = links(text);
       keys.rememberAll([for (final link in found) (link.id, link.key)]);
       await _previewsFor(found, site);
       ids = [for (final link in found) link.id];
@@ -327,7 +340,9 @@ class KeyedCatalogSource {
     List<int> found() => list.ids.where((id) => _matches(id, query, selected)).toList();
     while (list.more && requests < 4 && found().length < offset + count) {
       final url = ContentURL.withQueryItems('${site}toplist.php', [('tl', '$toplist'), ('p', '${list.page}')]);
-      final linked = links(await _page(url, site));
+      final text = await _page(url, site);
+      MangaUrls.noteKeyedNavigation(text, site: site);
+      final linked = links(text);
       keys.rememberAll([for (final link in linked) (link.id, link.key)]);
       await _previewsFor(linked, site);
       final known = list.ids.toSet();
@@ -1358,6 +1373,8 @@ class KeyedCatalogSource {
     // Always sent, so the categories picked here win over those an account leaves out by default.
     final shown = categories.fold(0, (value, category) => value | (_categoryBits[category] ?? 0));
     items.add(('f_cats', '${1023 & ~shown}'));
+    // Highly rated: the site's advanced search with its minimum rating, four stars, kept on every page.
+    if (query.sort == GallerySort.rated) items.addAll([('advsearch', '1'), ('f_srdd', '$minimumRating')]);
     if (next != null) items.add(('next', next));
     return ContentURL.withQueryItems(site, items.isEmpty ? null : items);
   }

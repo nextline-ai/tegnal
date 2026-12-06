@@ -215,6 +215,17 @@ actor DocumentCatalogSource {
         }
     }
 
+    /// How far back a ranking counts posted works; nil for all time.
+    nonisolated static func postedWithinDays(_ sort: GallerySort) -> Int? {
+        switch sort {
+        case .today: return 1
+        case .week: return 7
+        case .month: return 30
+        case .year: return 365
+        case .latest, .allTime, .watched, .rated: return nil
+        }
+    }
+
     /// The furthest a list request may start; a page jump goes no further.
     nonisolated static let maximumOffset = 5000
 
@@ -230,11 +241,10 @@ actor DocumentCatalogSource {
         var items = [URLQueryItem(name: "search", value: terms.joined(separator: " ")),
                      URLQueryItem(name: "sort", value: query.sort == .latest ? "id_desc" : "popular")]
         if categories.count != 11 { items.append(.init(name: "categories", value: categories.sorted().map(String.init).joined(separator: ","))) }
-        if query.sort != .latest {
-            let days = query.sort == .today ? 1 : query.sort == .week ? 7 : query.sort == .month ? 30 : 365
-            let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyy-MM-dd"
-            items.append(.init(name: "start-date", value: formatter.string(from: now.addingTimeInterval(-Double(days) * 86400))))
+        // A ranking counts the works posted since a time, in whole seconds since 1970 as the site's own date filter sends
+        // it (a written date is ignored, which ranked every time period as all time); all time sends none.
+        if query.sort != .latest, let days = postedWithinDays(query.sort) {
+            items.append(.init(name: "start-date", value: String(Int(now.timeIntervalSince1970) - days * 86400)))
         }
         if let nextID {
             items.append(.init(name: nextViews == nil ? "next-id" : "next-views-id", value: String(nextID)))

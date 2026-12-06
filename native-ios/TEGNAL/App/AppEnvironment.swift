@@ -652,7 +652,7 @@ public final class AppEnvironment: @unchecked Sendable {
         var query = GalleryQuery(language: opening.language, sort: opening.sort).filtered(to: mangaBrowseCategory)
             .applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
         query.allowsLanguageExceptions = allowsMangaLanguageExceptions
-        if !GallerySort.available.contains(query.sort) { query.sort = .latest }
+        query.sort = query.sort.resolved(language: query.language)
         return query
     }
 
