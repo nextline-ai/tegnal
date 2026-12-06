@@ -307,13 +307,14 @@ Future<AppServices> _launch() async {
   // A site whose name a network filters is reached with Encrypted Client Hello after its first
   // cut connection, and the hidden browser page of the site is the last resort.
   // The split route comes first because it works on every Android version; ECH follows on Android 14 and later.
+  // It runs on a thread of its own (SplitRoute), with HTTP/2 where the website offers it.
   // The plain route runs on Chromium's own network stack (Cronet) where the device has it, so a
   // request's TLS and HTTP/2 match the Chrome it claims to be; WebClient fills in that claim.
   unawaited(WebClient.start());
   // Each viewing mode's split route follows its own Strong Network Security switch; the websites
   // remembered as filtered are shared.
   final ech = EncryptedHelloFetcher();
-  FilteredNetworkFetcher filteredFor(BypassMode? mode) => FilteredNetworkFetcher(primary: SplitHelloFetcher(mode: mode), fallback: ech);
+  FilteredNetworkFetcher filteredFor(BypassMode? mode) => FilteredNetworkFetcher(primary: ThreadedSplitFetcher(mode: mode), fallback: ech);
   final routed = FilteredNetworkFetcher.routed = FilteredNetworkFetcher(primary: WebClient.plain, fallback: filteredFor(null), preferences: preferences.defaults);
   final network = WebClient.website(routed);
   final networks = {

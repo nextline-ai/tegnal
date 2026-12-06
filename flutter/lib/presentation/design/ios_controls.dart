@@ -10,6 +10,20 @@ abstract final class ControlColors {
   static const sliderTrack = CupertinoDynamicColor.withBrightness(color: Color(0x33787880), darkColor: Color(0x47787880));
 }
 
+/// A search field that keeps still while lists scroll.
+///
+/// `CupertinoSearchTextField` asks the nearest scroll observer for every scroll update in the app and rebuilds
+/// itself whole on each one, text field and all, to fade inside a bar that squeezes it. No bar here does that,
+/// and Settings' field stays alive behind the other tabs: it was rebuilt on every frame of every list's scroll.
+/// An observer of its own hears only what scrolls inside the field.
+class QuietSearchField extends StatelessWidget {
+  const QuietSearchField({super.key, required this.child});
+  final CupertinoSearchTextField child;
+
+  @override
+  Widget build(BuildContext context) => ScrollNotificationObserver(child: child);
+}
+
 /// The iOS 26 `Toggle`: a 63 × 28 pt track with a 37 pt capsule knob, green when on.
 /// The Cupertino switch still draws the older round knob, so it is drawn here.
 class TegnalSwitch extends StatelessWidget {

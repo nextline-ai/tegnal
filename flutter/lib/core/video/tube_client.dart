@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:isolate';
 
 import '../content/content_transport.dart';
+import '../support/perf_trace.dart';
 import 'tube_parser.dart';
 import 'video_account.dart';
 import 'video_models.dart';
@@ -99,11 +102,10 @@ class TubeClient extends VideoSiteClient {
 
   @override
   Future<VideoPage> feed(VideoFeedRequest request, int page) async {
-    final html = await _html(TubeParser.feedURL(request, page));
     // The main feed starts on the front page, whose list has its own name, and goes on as the featured list.
     final front = TubeParser.isFrontPage(request);
     final scope = front ? (page == 1 ? const VideoHomeScope() : const VideoBrowseScope()) : request.scope;
-    return TubeParser.page(html, scope);
+    return _page(TubeParser.feedURL(request, page), _listOf(scope));
   }
 
   @override
@@ -117,7 +119,7 @@ class TubeClient extends VideoSiteClient {
 
   @override
   Future<VideoPerson> profile(VideoPerson person) async =>
-      TubeParser.profile(await _html(TubeParser.feedURL(VideoFeedRequest(scope: VideoPersonScope(person)), 1)), person);
+      _page(TubeParser.feedURL(VideoFeedRequest(scope: VideoPersonScope(person)), 1), _profileOf(person));
 
   // MARK: One video
 
@@ -127,8 +129,7 @@ class TubeClient extends VideoSiteClient {
     if (cached != null && _now().difference(cached.at) < detailLife) return cached.value;
     final pending = _pendingDetails[key];
     if (pending != null) return pending;
-    Future<VideoDetail> read() async => TubeParser.detail(await _html(TubeParser.videoURL(key)), key);
-    final future = read();
+    final future = _page(TubeParser.videoURL(key), _detailOf(key));
     _pendingDetails[key] = future;
     try {
       final value = await future;
@@ -217,7 +218,7 @@ class TubeClient extends VideoSiteClient {
   /// One page of the videos the account marked as favorites on the website.
   Future<VideoPage> accountFavorites(int page) async {
     final name = await signedInName();
-    return TubeParser.page(await _html(TubeParser.favoritesURL(name, page)), VideoPersonScope(VideoPerson(kind: VideoPersonKind.user, slug: name, name: name)));
+    return _page(TubeParser.favoritesURL(name, page), _listOf(VideoPersonScope(VideoPerson(kind: VideoPersonKind.user, slug: name, name: name))));
   }
 
   /// Everyone the account subscribes to.
@@ -228,27 +229,72 @@ class TubeClient extends VideoSiteClient {
 
   // MARK: Transport
 
-  /// A page of the website, past its browser check when it asks for one.
-  Future<String> _html(String url) async {
+  /// A page of the website as text, past its browser check when it asks for one.
+  Future<String> _html(String url) => _page(url, _text);
+
+  // What a page is read into. Made here, outside any method, so each holds only what it names and can be
+  // handed to another thread.
+  static String _text(String html) => html;
+  static VideoPage Function(String html) _listOf(VideoScope scope) => (html) => TubeParser.page(html, scope);
+  static VideoPerson Function(String html) _profileOf(VideoPerson person) => (html) => TubeParser.profile(html, person);
+  static VideoDetail Function(String html) _detailOf(String key) => (html) => TubeParser.detail(html, key);
+
+  /// Pages smaller than this are read where they are: a thread takes longer to start.
+  static const _inlinePage = 256 * 1024;
+
+  /// A page of the website, past its browser check when it asks for one, and what [read] makes of it.
+  ///
+  /// A page of this website is over a megabyte of text. Turning its bytes into text, looking for the check, the
+  /// search token and the trending searches, and reading its list took about a tenth of a second on the thread
+  /// that draws the screen, each time a list grew by a page: a visible stop while scrolling. All of it is done
+  /// on another thread, and only the answer comes back.
+  Future<T> _page<T>(String url, T Function(String html) read) async {
     for (var attempt = 0; attempt < 4; attempt++) {
-      final html = await _transport.text(url);
-      final cookie = TubeParser.challengeCookie(html);
+      final bytes = (await _transport.data(url)).body;
+      final page = await PerfTrace.span('video page read', () => _readPage(bytes, TubeParser.base, read), detail: '${bytes.length ~/ 1024}KB');
+      final cookie = page.cookie;
       if (cookie != null) {
         // The website sends a small sum for a browser to work out; its answer is a cookie.
         _transport.setCookie(cookie.name, cookie.value);
         await Future<void>.delayed(challengeDelay);
         continue;
       }
-      if (TubeParser.isChallenge(html)) throw VideoError.blocked;
-      final token = TubeParser.searchToken(html);
-      if (token != null) _searchToken = token;
-      final trending = TubeParser.trending(html);
-      if (trending.isNotEmpty) _trendingSearches = trending;
-      return html;
+      if (page.blocked) throw VideoError.blocked;
+      if (page.token != null) _searchToken = page.token;
+      if (page.trending.isNotEmpty) _trendingSearches = page.trending;
+      final error = page.error;
+      if (error != null) throw error;
+      return page.value as T;
     }
     throw VideoError.blocked;
+  }
+
+  static Future<_PageRead<T>> _readPage<T>(List<int> bytes, String base, T Function(String html) read) {
+    if (bytes.length < _inlinePage) return Future.value(_readNow(bytes, base, read));
+    return Isolate.run(() => _readNow(bytes, base, read), debugName: 'video page');
+  }
+
+  static _PageRead<T> _readNow<T>(List<int> bytes, String base, T Function(String html) read) {
+    // Another thread starts with the parser's own defaults: it is told which website this is.
+    TubeParser.base = base;
+    final html = utf8.decode(bytes, allowMalformed: true);
+    final cookie = TubeParser.challengeCookie(html);
+    if (cookie != null) return (cookie: cookie, blocked: false, token: null, trending: const [], value: null, error: null);
+    if (TubeParser.isChallenge(html)) return (cookie: null, blocked: true, token: null, trending: const [], value: null, error: null);
+    final token = TubeParser.searchToken(html);
+    final trending = TubeParser.trending(html);
+    try {
+      return (cookie: null, blocked: false, token: token, trending: trending, value: read(html), error: null);
+    } on VideoError catch (error) {
+      // What the page could not be read as is told after its token and searches are kept, as before.
+      return (cookie: null, blocked: false, token: token, trending: trending, value: null, error: error);
+    }
   }
 
   Future<List<int>> _data(String url, {required String accept}) async =>
       (await _transport.data(url, kind: VideoRequestKind.xhr(requestedWith: false), headers: {'Accept': accept})).body;
 }
+
+/// What one page gave: the check's cookie or a block, the page's search token and trending searches, and what
+/// it was read into, or why it could not be.
+typedef _PageRead<T> = ({({String name, String value})? cookie, bool blocked, String? token, List<String> trending, T? value, VideoError? error});

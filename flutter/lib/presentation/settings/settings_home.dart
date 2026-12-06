@@ -33,6 +33,7 @@ import 'settings_assistant_card.dart';
 import 'settings_control.dart';
 import 'settings_on_device.dart' show GeminiNanoAssistant;
 import 'settings_rows.dart';
+import '../design/ios_controls.dart';
 
 export 'settings_control.dart';
 
@@ -1249,7 +1250,7 @@ class _SettingsHomeState extends State<SettingsHome> {
         // Search waits below the assistant.
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-          child: CupertinoSearchTextField(key: const Key('settings.search'), controller: _query, placeholder: L10n.text('Search Settings')),
+          child: QuietSearchField(child: CupertinoSearchTextField(key: const Key('settings.search'), controller: _query, placeholder: L10n.text('Search Settings'))),
         ),
         if (query.isNotEmpty && widget.assistant != null) ...[
           FormSection(rowColor: row, children: [_askRow(context, query)]),

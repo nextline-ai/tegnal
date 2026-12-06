@@ -50,7 +50,14 @@ sealed class ServerType {
   static Future<ServerType?> detect(Uri url, {Duration wait = const Duration(seconds: 3)}) async => (await detectKind(url, wait: wait))?.type;
 
   /// The website's mode and, for a comics website, its kind when the page shows it.
-  static Future<({ServerType type, MangaBackend? kind})?> detectKind(Uri url, {Duration wait = const Duration(seconds: 3)}) =>
+  static Future<({ServerType type, MangaBackend? kind})?> detectKind(Uri url, {Duration wait = const Duration(seconds: 3)}) async =>
+      switch (BooruEngine.suggested(url)) {
+        // Known beforehand by its address, as on iOS: such a site may answer the app with a browser check.
+        final engine? => (type: BooruServerType(engine), kind: null),
+        null => await _inspected(url, wait),
+      };
+
+  static Future<({ServerType type, MangaBackend? kind})?> _inspected(Uri url, Duration wait) =>
       WebsiteDetection.detect<({ServerType type, MangaBackend? kind})>(
         url,
         load: ContentPreferences.isIsolated ? FixtureWebsites.html : (url) => PerfTrace.span('website inspect', () => inspectWebsite(url), detail: url.host),

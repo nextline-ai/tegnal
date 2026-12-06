@@ -29,6 +29,20 @@ enum BooruEngine {
 
   /// The engine a home page was made with: its signature, or the page links each engine
   /// keeps even when an install renames itself.
+  /// The engine of an image website known beforehand by its address, as on iOS (`BooruEngine.suggested`):
+  /// these may greet the app with a browser check, which says nothing about what is behind it.
+  /// Recognition only: never registers or contacts a site on the user's behalf.
+  static BooruEngine? suggested(Uri url) {
+    final host = url.host.toLowerCase();
+    if (host.endsWith('.booru.org')) return oldGelbooru;
+    return switch (BooruServer.bareHost(host)) {
+      'safebooru.org' || 'gelbooru.com' => gelbooru,
+      'danbooru.donmai.us' => danbooru,
+      'yande.re' || 'konachan.com' || 'konachan.net' => moebooru,
+      _ => null,
+    };
+  }
+
   static BooruEngine? recognizing(String html) {
     final lowered = html.toLowerCase();
     if (RegExp(r'''Danbooru\.|content=["']Danbooru''').hasMatch(html)) return danbooru;

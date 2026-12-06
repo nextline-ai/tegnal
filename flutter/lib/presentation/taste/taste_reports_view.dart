@@ -22,6 +22,7 @@ import '../settings/settings_rows.dart';
 import 'taste_context.dart';
 import 'taste_dashboard.dart' show TasteProminentButton;
 import 'taste_presentation.dart';
+import '../design/ios_controls.dart';
 import 'taste_settings_view.dart' show TasteListPage;
 
 /// The month a period starts in, as its title.
@@ -796,7 +797,7 @@ class _TasteTagListPageState extends State<TasteTagListPage> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: CupertinoSearchTextField(controller: _query, placeholder: L10n.text('Search tags')),
+          child: QuietSearchField(child: CupertinoSearchTextField(controller: _query, placeholder: L10n.text('Search tags'))),
         ),
         FormSection(
           rowColor: FormColors.listRow.resolveFrom(context),

@@ -57,6 +57,7 @@ import '../settings/privacy_security_view.dart';
 import '../lab/member_badge_view.dart' show MemberBadgeSection;
 import '../study/study_home_view.dart';
 import '../home/home_settings.dart';
+import '../design/ios_controls.dart';
 
 /// What the More tab shares with comics Settings.
 class BooruSettingsDependencies {
@@ -1299,13 +1300,15 @@ class _BooruPoolsViewState extends State<BooruPoolsView> {
     final children = [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        child: CupertinoSearchTextField(
-          controller: _search,
-          placeholder: L10n.text(_server.engine.usesGelbooruPages ? 'Pool ID' : 'Search Pools'),
-          onSubmitted: (text) {
-            _query = text;
-            _load(reset: true);
-          },
+        child: QuietSearchField(
+          child: CupertinoSearchTextField(
+            controller: _search,
+            placeholder: L10n.text(_server.engine.usesGelbooruPages ? 'Pool ID' : 'Search Pools'),
+            onSubmitted: (text) {
+              _query = text;
+              _load(reset: true);
+            },
+          ),
         ),
       ),
       FormSection(

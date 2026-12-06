@@ -16,6 +16,7 @@ import '../design/glass.dart';
 import '../design/grouped_form.dart';
 import '../design/pull_down_menu.dart';
 import '../design/tegnal_theme.dart';
+import '../design/ios_controls.dart';
 import '../navigation/app_header.dart' show ToolbarIconButton;
 import 'search_controls.dart' show groupedNumber;
 
@@ -694,7 +695,7 @@ class _SavedGroupJumpViewState extends State<SavedGroupJumpView> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: CupertinoSearchTextField(controller: _query, placeholder: L10n.text('Search Groups')),
+              child: QuietSearchField(child: CupertinoSearchTextField(controller: _query, placeholder: L10n.text('Search Groups'))),
             ),
           ),
           if (shown.isEmpty)
