@@ -55,6 +55,26 @@ class GalleryFeedPreview extends ChangeNotifier {
   Future<void>? _request;
   bool _cancelled = false;
 
+  /// The feed this card belongs to, which decides the order cards on screen load in.
+  GalleryFeedLoader? _feed;
+  FeedItem? _item;
+
+  /// A card showing this work came on screen: its details and cover load, the latest card to appear first.
+  void appear() {
+    final feed = _feed, item = _item;
+    if (feed == null || item == null) {
+      load();
+    } else {
+      feed._appeared(item);
+    }
+  }
+
+  /// The card left the screen: a load that has not started waits for the work to be shown again.
+  void disappear() {
+    final feed = _feed, item = _item;
+    if (feed != null && item != null) feed._disappeared(item);
+  }
+
   ui.Image? get displayImage {
     if (_cancelled) return null;
     return image ?? (_coverHash == null ? null : images.cachedImage(_coverHash!, thumbnail: true));
@@ -274,7 +294,11 @@ class GalleryFeedLoader extends ChangeNotifier {
           _stopPrefetch();
         }
         for (final item in incoming) {
-          previews[item] = _watchArtists(GalleryFeedPreview(id: item.id, source: sourceFor(item), images: imagesFor(item)));
+          previews[item] = _watchArtists(
+            GalleryFeedPreview(id: item.id, source: sourceFor(item), images: imagesFor(item))
+              .._feed = this
+              .._item = item,
+          );
         }
         if (resetting) {
           _pageStarts = [(0, offset)];
@@ -367,6 +391,7 @@ class GalleryFeedLoader extends ChangeNotifier {
     _pageStarts = [(0, offset), for (final (start, at) in _pageStarts.skip(page + 1)) (start - count, at)];
     _retained = _retained.difference(removed);
     _keptAsCards.removeAll(removed);
+    _shown.removeWhere(removed.contains);
     _prefetchWindow = [
       for (final item in _prefetchWindow)
         if (!removed.contains(item)) item,
@@ -397,6 +422,39 @@ class GalleryFeedLoader extends ChangeNotifier {
     _retained = retained;
   }
 
+  /// The works whose cards are on screen and still wait to load, the latest to appear last.
+  final _shown = <FeedItem>[];
+  final _showing = <FeedItem>{};
+
+  /// How many cards on screen load at once. A list flung through used to start every card it passed, none of them
+  /// ever given up, so the cards it stopped on waited behind all of those.
+  static const shownLoads = 6;
+
+  void _appeared(FeedItem item) {
+    _shown
+      ..remove(item)
+      ..add(item);
+    // What is decoded already shows at once, whatever else is loading.
+    previews[item]?.restoreCachedContent();
+    _loadShown();
+  }
+
+  void _disappeared(FeedItem item) => _shown.remove(item);
+
+  void _loadShown() {
+    if (_suspended || _disposed) return;
+    while (_showing.length < shownLoads && _shown.isNotEmpty) {
+      final item = _shown.removeLast();
+      final preview = previews[item];
+      if (preview == null || _showing.contains(item) || (preview.image != null && preview.display != null)) continue;
+      _showing.add(item);
+      preview.load().whenComplete(() {
+        _showing.remove(item);
+        _loadShown();
+      });
+    }
+  }
+
   /// Hidden tabs keep their results but stop starting new requests.
   void suspend() {
     _suspended = true;
@@ -413,6 +471,7 @@ class GalleryFeedLoader extends ChangeNotifier {
     _suspended = false;
     // Restore the small viewport window, never all retained pages.
     _prefetchQueue = _waiting(_prefetchWindow);
+    _loadShown();
     _startPrefetch();
   }
 
@@ -456,6 +515,7 @@ class GalleryFeedLoader extends ChangeNotifier {
   }
 
   void _stopPrefetch() {
+    _shown.clear();
     _prefetchQueue = [];
     _prefetchWindow = [];
     _previousCoverIndex = null;

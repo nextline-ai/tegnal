@@ -103,51 +103,54 @@ class RootTabView extends StatelessWidget {
         // Settings has no works to queue, and the bar would cover its lower rows, so it steps aside there.
         final showsBar = next != null && queue?.carried == null && state.tab != AppTab.settings;
         final inset = pageInset?.call() ?? (queue == null || queue.isEmpty ? 0.0 : readingQueueBarHeight + 8);
-        return Stack(
-          children: [
-            Positioned.fill(
-              // Lists end above the bar and notices rise above it. The room follows the list, not
-              // a carried work, so the screen never shifts under the finger.
-              child: IndexedStack(
-                index: tabs.indexOf(state.tab),
-                children: [for (final tab in tabs) ReadingQueueInset(height: tab == AppTab.settings ? 0 : inset, child: pages[tab] ?? const SizedBox.shrink())],
+        // The screens' glass and the bars over them blur one shared copy of what is behind them.
+        return GlassBackdropScope(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                // Lists end above the bar and notices rise above it. The room follows the list, not
+                // a carried work, so the screen never shifts under the finger.
+                child: IndexedStack(
+                  index: tabs.indexOf(state.tab),
+                  children: [for (final tab in tabs) ReadingQueueInset(height: tab == AppTab.settings ? 0 : inset, child: pages[tab] ?? const SizedBox.shrink())],
+                ),
               ),
-            ),
-            if (queue != null)
-              Positioned(
-                left: _queueBarInset(context),
-                right: _queueBarInset(context),
-                bottom: rootAccessoryBottom(context),
-                child: IgnorePointer(
-                  ignoring: !showsBar,
-                  child: AnimatedSlide(
-                    offset: showsBar ? Offset.zero : const Offset(0, 0.4),
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic,
-                    child: AnimatedOpacity(
-                      opacity: showsBar ? 1 : 0,
-                      duration: const Duration(milliseconds: 200),
-                      child: next == null
-                          ? const SizedBox(height: readingQueueBarHeight)
-                          : ReadingQueueBar(queue: queue, next: next, read: (id) => readQueued?.call(context, id), showList: () => showQueue?.call(context)),
+              if (queue != null)
+                Positioned(
+                  left: _queueBarInset(context),
+                  right: _queueBarInset(context),
+                  bottom: rootAccessoryBottom(context),
+                  child: IgnorePointer(
+                    ignoring: !showsBar,
+                    child: AnimatedSlide(
+                      offset: showsBar ? Offset.zero : const Offset(0, 0.4),
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                      child: AnimatedOpacity(
+                        opacity: showsBar ? 1 : 0,
+                        duration: const Duration(milliseconds: 200),
+                        child: next == null
+                            ? const SizedBox(height: readingQueueBarHeight)
+                            : ReadingQueueBar(queue: queue, next: next, read: (id) => readQueued?.call(context, id), showList: () => showQueue?.call(context)),
+                      ),
                     ),
                   ),
                 ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: _bottomGap(context),
+                child: FloatingTabBar(state: state),
               ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: _bottomGap(context),
-              child: FloatingTabBar(state: state),
-            ),
-            if (queue != null)
-              Positioned.fill(
-                child: ReadingQueueCarryOverlay(queue: queue, bottom: _bottomGap(context) + _barHeight(context) + 4),
-              ),
-            if (showsSiteCooldown)
-              Positioned(left: 0, right: 0, bottom: rootAccessoryBottom(context) + (pageInset == null ? 0 : inset), child: const SiteCooldownNotice()),
-            if (accessory case final accessory?) Positioned.fill(child: accessory(context)),
-          ],
+              if (queue != null)
+                Positioned.fill(
+                  child: ReadingQueueCarryOverlay(queue: queue, bottom: _bottomGap(context) + _barHeight(context) + 4),
+                ),
+              if (showsSiteCooldown)
+                Positioned(left: 0, right: 0, bottom: rootAccessoryBottom(context) + (pageInset == null ? 0 : inset), child: const SiteCooldownNotice()),
+              if (accessory case final accessory?) Positioned.fill(child: accessory(context)),
+            ],
+          ),
         );
       },
     );
@@ -217,22 +220,19 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: _tabBarGap),
-      // The tab capsule and the Smart circle sit apart, so they share one backdrop.
-      child: BackdropGroup(
-        child: Row(
-          children: [
-            Expanded(
-              child: Glass.capsule(
-                child: SizedBox(
-                  height: tabBarHeight,
-                  child: Padding(padding: const EdgeInsets.all(4), child: _track(context, items, active, tint, label, compact: false)),
-                ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Glass.capsule(
+              child: SizedBox(
+                height: tabBarHeight,
+                child: Padding(padding: const EdgeInsets.all(4), child: _track(context, items, active, tint, label, compact: false)),
               ),
             ),
-            const SizedBox(width: 8),
-            _smart(tint, label, dimension: tabBarHeight, iconSize: 27),
-          ],
-        ),
+          ),
+          const SizedBox(width: 8),
+          _smart(tint, label, dimension: tabBarHeight, iconSize: 27),
+        ],
       ),
     );
   }
@@ -258,33 +258,31 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
     final slot = _TabButton.compactLeading + _TabButton.compactIconSize + _TabButton.compactIconGap + widest.ceilToDouble() + _TabButton.compactTrailing;
     return Padding(
       padding: EdgeInsets.only(left: _compactSide(context, padding.left), right: _compactSide(context, padding.right)),
-      child: BackdropGroup(
-        child: SizedBox(
-          height: compactTabBarHeight,
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
+      child: SizedBox(
+        height: compactTabBarHeight,
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                // Titles too long for a narrow screen shrink the capsule rather than run past Smart.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerStart,
-                  // Titles too long for a narrow screen shrink the capsule rather than run past Smart.
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Glass.capsule(
-                      key: const ValueKey('tabBar.compactCapsule'),
-                      child: SizedBox(
-                        width: slot * items.length + 8,
-                        height: compactTabBarHeight,
-                        child: Padding(padding: const EdgeInsets.all(4), child: _track(context, items, active, tint, label, compact: true)),
-                      ),
+                  child: Glass.capsule(
+                    key: const ValueKey('tabBar.compactCapsule'),
+                    child: SizedBox(
+                      width: slot * items.length + 8,
+                      height: compactTabBarHeight,
+                      child: Padding(padding: const EdgeInsets.all(4), child: _track(context, items, active, tint, label, compact: true)),
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              _smart(tint, label, dimension: compactTabBarHeight, iconSize: _TabButton.compactIconSize),
-            ],
-          ),
+            ),
+            const SizedBox(width: 8),
+            _smart(tint, label, dimension: compactTabBarHeight, iconSize: _TabButton.compactIconSize),
+          ],
         ),
       ),
     );

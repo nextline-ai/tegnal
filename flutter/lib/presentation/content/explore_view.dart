@@ -384,7 +384,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
       _loader.keepAsCards(line.widget.works);
     }
     final position = _scroll.position;
-    if (position.extentAfter < 600 && !_picksNoSite && _loader.hasMore && !_loader.loading && _loader.error == null) {
+    // The next page is asked for three screens before the end, so a fling does not run into the end of the list
+    // and stop there until it arrives.
+    if (position.extentAfter < math.max(1800, position.viewportDimension * 3) && !_picksNoSite && _loader.hasMore && !_loader.loading && _loader.error == null) {
       _loader.load(_effectiveQuery, reset: false);
     }
   }
@@ -1034,7 +1036,7 @@ class _GalleryGridCardState extends State<_GalleryGridCard> {
   void initState() {
     super.initState();
     widget.preview?.addListener(_changed);
-    widget.preview?.load();
+    widget.preview?.appear();
   }
 
   @override
@@ -1042,14 +1044,16 @@ class _GalleryGridCardState extends State<_GalleryGridCard> {
     super.didUpdateWidget(old);
     if (old.preview != widget.preview) {
       old.preview?.removeListener(_changed);
+      old.preview?.disappear();
       widget.preview?.addListener(_changed);
-      widget.preview?.load();
+      widget.preview?.appear();
     }
   }
 
   @override
   void dispose() {
     widget.preview?.removeListener(_changed);
+    widget.preview?.disappear();
     super.dispose();
   }
 

@@ -73,8 +73,7 @@ class RootHeader extends StatelessWidget {
       padding: EdgeInsets.only(top: top),
       child: SizedBox(
         height: rootBarHeight,
-        // The bar's capsules never overlap, so they share one backdrop.
-        child: BackdropGroup(child: _barStack(context)),
+        child: _barStack(context),
       ),
     );
     return _withBanner(context, bar, banner);
@@ -725,8 +724,7 @@ class _AppModeSwitchState extends State<AppModeSwitch> with TickerProviderStateM
                     // is the lens in front.
                     ClipPath(
                       clipper: const ShapeBorderClipper(shape: StadiumBorder()),
-                      child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                      child: GlassBackdrop(
                         child: DecoratedBox(
                           decoration: BoxDecoration(color: dark ? const Color(0x801F1F1F) : const Color(0x66E0E0E0)),
                           child: SizedBox(width: capsule, height: 44),
