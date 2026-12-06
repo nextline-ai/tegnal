@@ -11,6 +11,7 @@ import 'content_transport.dart';
 import 'content_url.dart';
 import 'document_catalog_source.dart';
 import 'gallery_content.dart';
+import 'gallery_list_math.dart';
 import 'keyed_catalog_source.dart';
 import 'keyed_work_extras.dart';
 import 'manga_urls.dart';
@@ -19,9 +20,8 @@ import 'site_account.dart';
 import '../support/perf_trace.dart';
 
 class _IndexPrefix {
-  _IndexPrefix({List<int>? ids, this.more = true}) : ids = ids ?? [];
-  final List<int> ids;
-  bool more;
+  final List<int> ids = [];
+  bool more = true;
   final created = DateTime.now();
 }
 
@@ -53,6 +53,7 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
   /// The works of the last few searches, in their order: a recommended list reads one search for each language, and
   /// every page of it would run both again if only the last were kept.
   final _searchCache = <GalleryQuery, (List<int>, DateTime)>{};
+  final _wholeLists = <String, (Uint8List, DateTime)>{};
   static const _keptSearches = 4;
   final _indexPrefixes = <String, _IndexPrefix>{};
   static const _visualTypes = ['artistcg', 'gamecg', 'imageset'];
@@ -86,6 +87,7 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       _routing = null;
       _suggestionCache.clear();
       _searchCache.clear();
+      _wholeLists.clear();
       _indexPrefixes.clear();
     }
     return site;
@@ -450,12 +452,8 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       ids = cached.$1;
       _searchCache[query] = cached;
     } else {
-      var ranked = await _search(query);
-      if (query.sort != GallerySort.latest) {
-        final matches = ranked.toSet();
-        ranked = (await _fullList('popular/${query.sort.rawValue}-all.nozomi')).where(matches.contains).toList();
-      }
-      ids = ranked;
+      // In a ranking's order when one is asked for; the lists are put together off the screen's thread.
+      ids = await _search(query, ranking: query.sort != GallerySort.latest ? 'popular/${query.sort.rawValue}-all.nozomi' : null);
       if (MangaUrls.home != site) throw const CancellationError();
       _searchCache[query] = (ids, DateTime.now());
       while (_searchCache.length > _keptSearches) {
@@ -565,7 +563,7 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
     }
   }
 
-  Future<List<int>> _search(GalleryQuery query) async {
+  Future<List<int>> _search(GalleryQuery query, {String? ranking}) async {
     final tokens = splitWhitespace(query.text.toLowerCase());
     if (tokens.length > GalleryQuery.maximumSearchTerms) throw const ContentError.tooManySearchTerms(GalleryQuery.maximumSearchTerms);
     if (!(tokens.isNotEmpty || query.artist != null || query.language != 'all') || !tokens.every((token) => token.length <= 120 && !token.contains('"'))) {
@@ -574,13 +572,14 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
     final versionData = await transport.getData('galleriesindex/version', limit: 64);
     final version = utf8.decode(versionData.data, allowMalformed: true).trim();
     if (!RegExp(r'^[0-9]{1,20}$').hasMatch(version)) throw ContentError.unsupportedFormat;
-    Set<int>? included;
-    final excluded = <int>{};
+    // Each term is the lists that hold it, as the bytes that came; [GalleryListMath] puts them together.
+    final included = <List<Uint8List>>[];
+    final excluded = <Uint8List>[];
     for (final token in tokens) {
       final isExcluded = token.startsWith('-');
       final term = (isExcluded ? token.substring(1) : token).replaceAll('_', ' ');
       if (term.isEmpty) throw ContentError.invalidQuery;
-      final List<int> ids;
+      final Uint8List ids;
       final colon = term.indexOf(':');
       if (colon >= 0) {
         final value = term.substring(colon + 1);
@@ -600,28 +599,27 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       } else {
         ids = await _keyword(term, version);
       }
-      final matches = ids.toSet();
       if (isExcluded) {
-        excluded.addAll(matches);
+        excluded.add(ids);
       } else {
-        included = included?.intersection(matches) ?? matches;
+        included.add([ids]);
       }
     }
     final artist = query.artist;
-    if (artist != null) {
-      final matches = (await _fullList('artist/${_segment(artist)}-all.nozomi')).toSet();
-      included = included?.intersection(matches) ?? matches;
+    if (artist != null) included.add([await _fullList('artist/${_segment(artist)}-all.nozomi')]);
+    if (query.language != 'all' || included.isEmpty) {
+      included.add([
+        await _fullList('index-${query.language}.nozomi'),
+        if (query.language != 'all' && query.allowsLanguageExceptions)
+          for (final type in _visualTypes) await _fullList('type/$type-all.nozomi'),
+      ]);
     }
-    if (query.language != 'all' || included == null) {
-      final matches = (await _fullList('index-${query.language}.nozomi')).toSet();
-      if (query.language != 'all' && query.allowsLanguageExceptions) {
-        for (final type in _visualTypes) {
-          matches.addAll(await _fullList('type/$type-all.nozomi'));
-        }
-      }
-      included = included?.intersection(matches) ?? matches;
-    }
-    return (included.difference(excluded).toList()..sort((a, b) => b.compareTo(a)));
+    final order = ranking == null ? null : await _fullList(ranking);
+    final site = MangaUrls.home;
+    final result = await PerfTrace.span('list search', () => GalleryListMath.combine(included: included, excluded: excluded, ranking: order));
+    if (MangaUrls.home != site) throw const CancellationError();
+    if (result == null) throw ContentError.invalidResponse;
+    return result;
   }
 
   Future<List<int>> _indexPrefix(String path, int count, {bool optional = false}) async {
@@ -657,31 +655,38 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
     }
   }
 
-  Future<List<int>> _fullList(String path) async {
+  /// A whole list file, as the bytes that came: four for each work. Kept for five minutes, a few files at a time.
+  Future<Uint8List> _fullList(String path) async {
     final site = MangaUrls.home;
-    final prefix = _indexPrefixes[path];
-    if (prefix != null && !prefix.more && DateTime.now().difference(prefix.created) < const Duration(seconds: 300)) return prefix.ids;
+    final kept = _wholeLists.remove(path);
+    if (kept != null && DateTime.now().difference(kept.$2) < const Duration(seconds: 300)) {
+      _wholeLists[path] = kept;
+      return kept.$1;
+    }
     try {
       final result = await transport.getData(path, limit: 8000000);
       if (MangaUrls.home != site) throw const CancellationError();
-      if (result.response.statusCode != 200) throw ContentError.invalidResponse;
-      final ids = BinaryCursor.ids(result.data);
-      _storeIndex(_IndexPrefix(ids: ids, more: false), path);
-      return ids;
+      if (result.response.statusCode != 200 || result.data.length % 4 != 0) throw ContentError.invalidResponse;
+      _wholeLists[path] = (result.data, DateTime.now());
+      while (_wholeLists.length > 12 || _wholeLists.values.fold(0, (sum, value) => sum + value.$1.length) > 24000000) {
+        if (_wholeLists.length == 1) break;
+        _wholeLists.remove(_wholeLists.keys.first);
+      }
+      return result.data;
     } on ContentError catch (error) {
-      if (error.isUnavailable(404)) return [];
+      if (error.isUnavailable(404)) return Uint8List(0);
       rethrow;
     }
   }
 
-  Future<List<int>> _keyword(String term, String version) async {
+  Future<Uint8List> _keyword(String term, String version) async {
     final key = sha256.convert(utf8.encode(term)).bytes.sublist(0, 4);
     var address = 0;
     final visited = <int>{};
     for (var step = 0; step < 32; step++) {
       if (!visited.add(address) || address > (1 << 62) - 464) throw ContentError.invalidResponse;
       final node = SearchIndexNode(await _readRange('galleriesindex/galleries.$version.index', (address, address + 464)));
-      if (node.keys.isEmpty) return [];
+      if (node.keys.isEmpty) return Uint8List(0);
       var position = 0;
       while (position < node.keys.length && _precedes(node.keys[position], key)) {
         position += 1;
@@ -693,11 +698,11 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
         final reader = BinaryCursor(data);
         final count = reader.u32();
         if (count > 2000000 || data.length != 4 + count * 4) throw ContentError.invalidResponse;
-        return BinaryCursor.ids(Uint8List.sublistView(data, 4));
+        return Uint8List.sublistView(data, 4);
       }
       if (position >= node.children.length) throw ContentError.invalidResponse;
       address = node.children[position];
-      if (address == 0) return [];
+      if (address == 0) return Uint8List(0);
     }
     throw ContentError.invalidResponse;
   }
