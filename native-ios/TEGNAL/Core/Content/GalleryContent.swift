@@ -311,14 +311,26 @@ extension GalleryQuery {
 
     /// One list page of `recommended`: an equal share of a page from each language at the same page number, taken in
     /// turn. Explore asks page by page, so each language is read in order.
-    static func recommendedPage(_ query: GalleryQuery, offset: Int, count: Int,
-                                list: @Sendable (GalleryQuery, Int, Int) async throws -> GalleryBatch) async throws -> GalleryBatch {
+    static func recommendedPage(_ query: GalleryQuery, offset: Int, count: Int, together: Bool = false,
+                                list: @escaping @Sendable (GalleryQuery, Int, Int) async throws -> GalleryBatch) async throws -> GalleryBatch {
         let languages = recommendedLanguages
         guard languages.count > 1 else { return try await list(query.inLanguage(languages[0]), offset, count) }
         let share = (count + languages.count - 1) / languages.count
         let laneOffset = offset % count == 0 ? offset / count * share : offset / languages.count
         var batches: [GalleryBatch] = []
-        for language in languages { batches.append(try await list(query.inLanguage(language), laneOffset, share)) }
+        if together {
+            // Read side by side: the page takes as long as its slowest language, not all of them.
+            batches = try await withThrowingTaskGroup(of: (Int, GalleryBatch).self) { group in
+                for (index, language) in languages.enumerated() {
+                    group.addTask { (index, try await list(query.inLanguage(language), laneOffset, share)) }
+                }
+                var read: [(Int, GalleryBatch)] = []
+                for try await batch in group { read.append(batch) }
+                return read.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+        } else {
+            for language in languages { batches.append(try await list(query.inLanguage(language), laneOffset, share)) }
+        }
         var seen = Set<Int64>(), ids: [Int64] = []
         for index in 0..<(batches.map(\.ids.count).max() ?? 0) {
             for batch in batches where index < batch.ids.count && seen.insert(batch.ids[index]).inserted { ids.append(batch.ids[index]) }
