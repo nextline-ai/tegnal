@@ -451,6 +451,15 @@ sealed class ServerType {
     Uri url, {
     required Future<String> Function(Uri url) loadHTML,
     Duration wait = const Duration(seconds: 3),
+  }) async => switch (BooruEngine.suggested(url)) {
+    final engine? => (type: booru(engine), kind: null),
+    null => await _inspected(url, loadHTML: loadHTML, wait: wait),
+  };
+
+  static Future<({ServerType type, MangaBackend? kind})?> _inspected(
+    Uri url, {
+    required Future<String> Function(Uri url) loadHTML,
+    required Duration wait,
   }) => WebsiteDetection.detect<({ServerType type, MangaBackend? kind})>(
     url,
     load: loadHTML,

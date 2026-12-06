@@ -288,6 +288,18 @@ void main() {
     }
   });
 
+  test('an image website known by its address needs no page: a browser check in front of it does not hide its kind', () async {
+    for (final (address, engine) in [
+      ('https://danbooru.donmai.us', BooruEngine.danbooru),
+      ('https://yande.re', BooruEngine.moebooru),
+      ('https://www.gelbooru.com', BooruEngine.gelbooru),
+      ('https://example.booru.org', BooruEngine.oldGelbooru),
+    ]) {
+      final found = await ServerType.detect(Uri.parse(address), wait: Duration.zero, loadHTML: (_) async => '<title>Just a moment...</title>');
+      expect(found, ServerType.booru(engine), reason: address);
+    }
+  });
+
   test('websites of no known kind are not assumed to be comics', () async {
     for (final address in ['https://comics.la', 'https://test.la', 'https://custom.example']) {
       expect(await ServerType.detect(Uri.parse(address), wait: Duration.zero, loadHTML: (_) async => '<html>Unrecognized</html>'), isNull, reason: 'A page of no known kind is reported as such');
