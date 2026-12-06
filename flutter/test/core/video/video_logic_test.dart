@@ -101,6 +101,19 @@ void main() {
     expect(client.playbackHeaders['Origin'], 'https://www.tube.example');
   });
 
+  test('a page of over a megabyte is read on another thread and gives the same list', () async {
+    TubeParser.base = 'https://www.tube.example';
+    const list = '<ul id="videoCategory"><li class="pcVideoListItem" data-video-vkey="k1"><a href="/view_video.php?viewkey=k1" title="One"></a></li></ul>';
+    Future<VideoPage> read(String html) => TubeClient(
+      transport: (url, headers) async => (status: 200, cookies: const <String>[], body: utf8.encode(html)),
+      challengeDelay: Duration.zero,
+    ).feed(const VideoFeedRequest(sort: VideoSort.hot), 1);
+    final small = await read('<html><body>$list</body></html>');
+    final large = await read('<html><body>$list<!-- ${'x' * 1200000} --></body></html>');
+    expect(large.items.map((item) => item.key), small.items.map((item) => item.key));
+    expect(large.items, isNotEmpty);
+  });
+
   test('a website typed without www follows its redirect to the front page', () async {
     TubeParser.base = 'https://tube.example';
     final fetcher = _RedirectingFetcher();
