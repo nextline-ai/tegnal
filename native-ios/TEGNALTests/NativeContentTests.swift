@@ -77,12 +77,24 @@ final class NativeContentTests: XCTestCase {
                                                           AuthorRuns.Run(artist: "B", members: [3, 4, 6])])
     }
 
-    func testWorksWithoutAnArtistRunTogether() {
-        // Loaded with no artist named: they run together; not loaded yet: never.
-        let artists: [[String]?] = [[], ["A"], [" "], nil, [], nil, []]
-        let runs = AuthorRuns.runs(artists: artists)
+    /// Works that name no artist are mostly by different people: they stay cards unless Group
+    /// Unknown Artists Together is on, and then they run together; not loaded yet: never.
+    func testWorksWithoutAnArtistRunTogetherOnlyWhenAskedTo() {
+        let artists: [[String]?] = [[], ["A"], [" "], nil, ["Anonymous"], nil, ["n/a", ""]]
+        XCTAssertEqual(AuthorRuns.runs(artists: artists), [], "off by default")
+        XCTAssertEqual(AuthorRuns.rows(count: 7, runs: AuthorRuns.runs(artists: artists), columns: 2).compactMap(\.run), [])
+        let runs = AuthorRuns.runs(artists: artists, unknown: true)
         XCTAssertEqual(runs, [AuthorRuns.Run(artist: FolderArrangement.unknownArtistName, members: [0, 2, 4, 6], unknown: true)])
         XCTAssertEqual(AuthorRuns.rows(count: 7, runs: runs, columns: 2).first, .run(runs[0]))
+        // Named artists run as before, with or without the switch.
+        let named: [[String]?] = [["A"], [], ["A"], [], ["A"]]
+        XCTAssertEqual(AuthorRuns.runs(artists: named), [AuthorRuns.Run(artist: "A", members: [0, 2, 4])])
+        XCTAssertEqual(AuthorRuns.runs(artists: named, unknown: true), [AuthorRuns.Run(artist: "A", members: [0, 2, 4])])
+        // A placeholder beside a real name: the work is that artist's.
+        XCTAssertEqual(AuthorRuns.runs(artists: [["original", "B"], ["B"], ["B"]]), [AuthorRuns.Run(artist: "B", members: [0, 1, 2])])
+        // The trim cuts where the lines after stay as they are, reading the same switch.
+        let rows = AuthorRuns.rows(count: 7, runs: runs, columns: 2)
+        XCTAssertNotNil(AuthorRuns.cut(rows: rows, artists: artists, columns: 2, groups: true, unknown: true, atLeast: 0))
     }
 
     func testExploreRunsKeepAPlaceholderArtistOfAWorkWithACircle() {
@@ -91,7 +103,9 @@ final class NativeContentTests: XCTestCase {
             GalleryFeedPreview.Display(NativeGallery(id: Int64(id), title: "W\(id)", artists: ["original"], language: "", type: "", tags: [], pages: [])).artistNames
         }
         XCTAssertEqual(artists, [["original"], ["original"], ["original"]])
-        XCTAssertEqual(AuthorRuns.runs(artists: artists), [AuthorRuns.Run(artist: "original", members: [0, 1, 2])])
+        // "original" says nobody in particular: such works run only as Unknown Artist, when asked to.
+        XCTAssertEqual(AuthorRuns.runs(artists: artists), [])
+        XCTAssertEqual(AuthorRuns.runs(artists: artists, unknown: true), [AuthorRuns.Run(artist: FolderArrangement.unknownArtistName, members: [0, 1, 2], unknown: true)])
         // The saved work's own names are as before; only Saved's grouping reads its circle.
         let saved = Work(galleryId: 1, title: "W", artists: "original", groups: "Circle")
         XCTAssertEqual(saved.artistNames, ["original"])
@@ -121,6 +135,17 @@ final class NativeContentTests: XCTestCase {
             images.set(saved.1, forKey: AuthorRuns.booruPreferenceKey)
         }
         comics.removeObject(forKey: AuthorRuns.preferenceKey); images.removeObject(forKey: AuthorRuns.booruPreferenceKey)
+        let savedUnknown = (comics.object(forKey: AuthorRuns.unknownPreferenceKey), images.object(forKey: AuthorRuns.booruUnknownPreferenceKey))
+        defer {
+            comics.set(savedUnknown.0, forKey: AuthorRuns.unknownPreferenceKey)
+            images.set(savedUnknown.1, forKey: AuthorRuns.booruUnknownPreferenceKey)
+        }
+        comics.removeObject(forKey: AuthorRuns.unknownPreferenceKey); images.removeObject(forKey: AuthorRuns.booruUnknownPreferenceKey)
+        XCTAssertFalse(AuthorRuns.groupsUnknown(booru: false), "Group Unknown Artists Together is off by default")
+        XCTAssertFalse(AuthorRuns.groupsUnknown(booru: true))
+        comics.set(true, forKey: AuthorRuns.unknownPreferenceKey)
+        XCTAssertTrue(AuthorRuns.groupsUnknown(booru: false))
+        XCTAssertFalse(AuthorRuns.groupsUnknown(booru: true), "image mode keeps its own switch")
         XCTAssertTrue(AuthorRuns.isOn(booru: false))
         XCTAssertTrue(AuthorRuns.isOn(booru: true))
         comics.set(false, forKey: AuthorRuns.preferenceKey)
@@ -137,6 +162,14 @@ final class NativeContentTests: XCTestCase {
         }
         XCTAssertEqual(lines(AuthorRuns.groups(enabled: true, query: "", artists: artists)).compactMap(\.run).count, 1)
         XCTAssertEqual(lines(AuthorRuns.groups(enabled: false, query: "", artists: artists)), [.works([0, 1]), .works([2, 3]), .works([4])])
+        // Group Unknown Artists Together counts only while Group Works by Artist is on.
+        let unknown: [[String]?] = [[], [], [], [], ["B"]]
+        func unknownLines(_ enabled: Bool) -> [AuthorRuns.Row] {
+            let groups = AuthorRuns.groups(enabled: enabled, query: "", artists: unknown)
+            return AuthorRuns.rows(count: unknown.count, runs: groups ? AuthorRuns.runs(artists: unknown, columns: 2, unknown: true) : [], columns: 2)
+        }
+        XCTAssertEqual(unknownLines(true).compactMap(\.run).map(\.unknown), [true])
+        XCTAssertEqual(unknownLines(false), [.works([0, 1]), .works([2, 3]), .works([4])])
     }
 
     func testARunHoldsMoreWorksThanARowFourInThreeColumns() {

@@ -207,8 +207,12 @@ final class NativeContentUITests: XCTestCase {
         tab("Settings").tap()
         let setting = app.settingsRow("settings.groupsArtists")
         XCTAssertEqual(setting.value as? String, "1", "on by default")
+        let unknown = app.settingsRow("settings.groupsUnknownArtists")
+        XCTAssertEqual(unknown.value as? String, "0", "Group Unknown Artists Together is off by default")
+        XCTAssertTrue(unknown.isEnabled)
         setting.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
         XCTAssertEqual(setting.value as? String, "0")
+        XCTAssertFalse(unknown.isEnabled, "it counts only while works are grouped by artist")
         tab("Explore").tap()
         XCTAssertTrue(anchor.waitForExistence(timeout: 5))
         var after = CGFloat.nan

@@ -49,6 +49,7 @@ void main() {
     content.defaultExcludedTags = 'tag:b';
     content.useEmbeddedBrowser = true;
     content.groupsArtists = false;
+    content.groupsUnknownArtists = true;
     AppTheme.light.store(preferences.defaults, booru: false);
     AppTheme.light.store(preferences.defaults, booru: true);
     final defaults = preferences.defaults;
@@ -74,6 +75,7 @@ void main() {
     expect(content.defaultExcludedTags, '');
     expect(content.useEmbeddedBrowser, isFalse);
     expect(content.groupsArtists, isTrue, reason: 'Group Works by Artist is on again');
+    expect(content.groupsUnknownArtists, isFalse, reason: 'Group Unknown Artists Together is off again');
     expect(AppTheme.stored(defaults, booru: false), AppTheme.dark);
     expect(AppTheme.stored(defaults, booru: true), AppTheme.light, reason: 'Image mode keeps its own theme');
     for (final key in [
@@ -104,9 +106,11 @@ void main() {
     preferences.booruDefaults.set('booru.fitThumbnails', true);
     preferences.booruDefaults.set('booru.rememberHistory', false);
     preferences.booruDefaults.set('booru.groupsArtists', false);
+    preferences.booruDefaults.set('booru.groupsUnknownArtists', true);
     content.groupsArtists = false;
     ModeSettingsReset.reset(booru: true, content: content, preferences: preferences);
     expect(preferences.booruDefaults.object('booru.groupsArtists'), isNull, reason: "image mode's switch is on again");
+    expect(preferences.booruDefaults.object('booru.groupsUnknownArtists'), isNull, reason: "image mode's unknown-artist switch is off again");
     expect(content.groupsArtists, isFalse, reason: "comics mode's switch is its own");
     expect(content.mangaColumns, 3);
     expect(preferences.defaults.object('booru.grid_columns'), isNull);

@@ -103,8 +103,8 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     artists: artists,
   );
 
-  /// Group Works by Artist as the feed was last built with.
-  late bool _groupsArtists = widget.content.groupsArtists;
+  /// Group Works by Artist and Group Unknown Artists Together as the feed was last built with.
+  late (bool, bool) _groupsArtists = (widget.content.groupsArtists, widget.content.groupsUnknownArtists);
 
   // The main feed opens on the reader's language and Japanese, Popular (iOS does the same): the list most readers
   // share, so AI translations made for one reach the next. With Claude AI Translation off it opens as the reader last
@@ -256,7 +256,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final cards = _loader.keptAsCards;
     final artists = AuthorRuns.keepingCards(named, (position) => cards.contains(entries[position]));
     final columns = laidOut.$1;
-    final lines = AuthorRuns.lines(entries.length, _groupsRuns(named) ? AuthorRuns.runs(artists, columns: columns) : const [], columns);
+    final lines = AuthorRuns.lines(entries.length, _groupsRuns(named) ? AuthorRuns.runs(artists, columns: columns, unknown: widget.content.groupsUnknownArtists) : const [], columns);
     if (!listEquals(lines, laidOut.$2)) setState(() {});
   }
   final _linesInPlace = LinesInPlace();
@@ -282,8 +282,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final cards = _loader.keptAsCards;
     final artists = AuthorRuns.keepingCards(named, (position) => cards.contains(_loader.items[entries[position]]));
     final groups = _groupsRuns(named);
-    final lines = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: _columns) : const [], _columns);
-    final cut = AuthorRuns.cut(lines, artists, columns: _columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove);
+    final unknown = widget.content.groupsUnknownArtists;
+    final lines = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: _columns, unknown: unknown) : const [], _columns);
+    final cut = AuthorRuns.cut(lines, artists, columns: _columns, groups: groups, unknown: unknown, atLeast: kept - GalleryFeedLoader.keptAbove);
     if (cut == null || cut > kept) return;
     _linesInPlace.hold();
     _loader.trimLeading(entries[cut]);
@@ -334,10 +335,12 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   /// combined list checks that website and leaves the list as it is.
   void _contentChanged() {
     if (!mounted) return;
-    if (_groupsArtists != widget.content.groupsArtists) {
-      // Group Works by Artist was switched: the lines are laid out again with or without runs,
-      // the lines on screen that stay kept where they are (iOS: `keepTopWork`).
-      _groupsArtists = widget.content.groupsArtists;
+    final groups = (widget.content.groupsArtists, widget.content.groupsUnknownArtists);
+    if (_groupsArtists != groups) {
+      // Group Works by Artist or Group Unknown Artists Together was switched: the lines are laid
+      // out again with or without runs, the lines on screen that stay kept where they are (iOS:
+      // `keepTopWork`).
+      _groupsArtists = groups;
       _linesInPlace.hold();
       setState(() {});
     }
@@ -505,7 +508,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final groups = _groupsRuns(named);
     final linesByColumns = <int, List<AuthorRunLine>>{};
     List<AuthorRunLine> lines(int columns) => linesByColumns.putIfAbsent(columns, () {
-      final laid = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: columns) : const [], columns);
+      final laid = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: columns, unknown: widget.content.groupsUnknownArtists) : const [], columns);
       _laidOut = (columns, laid);
       return laid;
     });

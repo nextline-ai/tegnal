@@ -4003,3 +4003,5 @@
 "Go to Group…" = "Go to Group…";
 "Go to Group" = "Go to Group";
 "Search Groups" = "Search Groups";
+"Group Unknown Artists Together" = "Group Unknown Artists Together";
+"Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on." = "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on.";

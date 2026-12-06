@@ -20,6 +20,16 @@ enum AuthorRuns {
         return store.object(forKey: booru ? booruPreferenceKey : preferenceKey) as? Bool ?? true
     }
 
+    /// Settings › Explore & Search › Group Unknown Artists Together, off unless a person turned it
+    /// on: works that name no artist are mostly by different people, so they stay cards. Kept per
+    /// mode beside Group Works by Artist, and only read while that is on.
+    static let unknownPreferenceKey = "explore.groupsUnknownArtists"
+    static let booruUnknownPreferenceKey = "booru.groupsUnknownArtists"
+    static func groupsUnknown(booru: Bool) -> Bool {
+        let store = booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults
+        return store.object(forKey: booru ? booruUnknownPreferenceKey : unknownPreferenceKey) as? Bool ?? false
+    }
+
     /// Whether a feed folds one artist's works into runs: only with the switch on, and never in a
     /// feed that is one artist's own (their page, or a search for them), whose works are all theirs.
     static func groups(enabled: Bool, oneArtist: Bool = false, query: String, artists: [[String]?]) -> Bool {
@@ -71,27 +81,31 @@ enum AuthorRuns {
     }
 
     /// Runs among works whose artists are known; nil is a work not loaded yet, which never
-    /// joins a run but counts as a work between two of one. A loaded work that names no artist
-    /// runs with the others that name none. A work by several artists can join a run for any of
-    /// them, and joins one run at most: the longer one wins, then the earlier.
-    static func runs(artists: [[String]?], columns: Int = 2) -> [Run] {
+    /// joins a run but counts as a work between two of one. A loaded work that names no artist, or
+    /// only a name that says nobody in particular ("anonymous", "original", "n/a":
+    /// `FolderArrangement.anonymous`), stays a card, counting as a work between, unless `unknown`
+    /// lets it run with the others like it (Group Unknown Artists Together): such works are mostly
+    /// by different people. A work by several artists can join a run for any of them, and joins
+    /// one run at most: the longer one wins, then the earlier.
+    static func runs(artists: [[String]?], columns: Int = 2, unknown: Bool = false) -> [Run] {
         let least = minimum(columns: columns)
         var positions: [String: [Int]] = [:]
         var names: [String: String] = [:]
         let unknownKey = FolderArrangement.unknownArtistKey
         for (index, artists) in artists.enumerated() {
+            guard let artists else { continue }
             var seen = Set<String>()
-            if let artists, !artists.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-                positions[unknownKey, default: []].append(index)
-                continue
-            }
-            for name in artists ?? [] {
+            var named = false
+            for name in artists {
                 let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 let key = trimmed.lowercased()
-                guard !key.isEmpty, seen.insert(key).inserted else { continue }
+                guard !key.isEmpty, !FolderArrangement.anonymous.contains(key) else { continue }
+                named = true
+                guard seen.insert(key).inserted else { continue }
                 positions[key, default: []].append(index)
                 if names[key] == nil { names[key] = trimmed }
             }
+            if !named && unknown { positions[unknownKey, default: []].append(index) }
         }
         var candidates: [(key: String, members: [Int])] = []
         for (key, list) in positions {
@@ -189,12 +203,12 @@ enum AuthorRuns {
     /// Where a long list can drop the works before it without moving a single line after it:
     /// the first position of a line at or after `target` from which the rest lays out exactly as
     /// it does now. Nil when no such line is found among the next few.
-    static func cut(rows: [Row], artists: [[String]?], columns: Int, groups: Bool, atLeast target: Int) -> Int? {
+    static func cut(rows: [Row], artists: [[String]?], columns: Int, groups: Bool, unknown: Bool = false, atLeast target: Int) -> Int? {
         var tries = 0
         for (index, row) in rows.enumerated() where row.first >= target {
             let start = row.first
             let rest = Array(artists[start...])
-            let laid = Self.rows(count: rest.count, runs: groups ? runs(artists: rest, columns: columns) : [], columns: columns)
+            let laid = Self.rows(count: rest.count, runs: groups ? runs(artists: rest, columns: columns, unknown: unknown) : [], columns: columns)
             if laid == rows[index...].map({ $0.shifted(by: -start) }) { return start }
             tries += 1
             if tries == 8 { return nil }

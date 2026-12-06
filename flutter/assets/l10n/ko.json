@@ -3570,5 +3570,7 @@
  "fastScroll.hint": "위나 아래로 쓸어 목록을 이동합니다.",
  "Go to Group…": "그룹으로 이동…",
  "Go to Group": "그룹으로 이동",
- "Search Groups": "그룹 검색"
+ "Search Groups": "그룹 검색",
+ "Group Unknown Artists Together": "작가 미상끼리 묶기",
+ "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on.": "작가가 적혀 있지 않은 작품도 한 줄로 묶어 보여줍니다. 이런 작품은 실제 작가가 서로 다른 경우가 많아 기본으로 꺼져 있습니다."
 }

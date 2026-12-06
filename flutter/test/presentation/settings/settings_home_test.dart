@@ -116,9 +116,16 @@ void main() {
       expect(SettingsCatalog.search('group works', items).map((item) => item.id), contains(item.id));
       expect(SettingsCatalog.search('artist', items).map((item) => item.id), contains(item.id));
     }
+    for (final booru in [false, true]) {
+      final items = SettingsCatalog.items(booru: booru);
+      expect(items.firstWhere((item) => item.id == 'browse.groupsUnknownArtists').category, SettingsCategory.browsing);
+      expect(SettingsCatalog.search('unknown artist', items).map((item) => item.id), contains('browse.groupsUnknownArtists'));
+    }
     expect(SettingsCatalog.items(booru: true, video: true).map((item) => item.id), isNot(contains('browse.groupsArtists')));
+    expect(SettingsCatalog.items(booru: true, video: true).map((item) => item.id), isNot(contains('browse.groupsUnknownArtists')));
     useLanguage('ko');
     expect(SettingsCatalog.search('작가별', SettingsCatalog.items(booru: false)).map((item) => item.id), contains('browse.groupsArtists'));
+    expect(SettingsCatalog.search('작가 미상', SettingsCatalog.items(booru: false)).map((item) => item.id), contains('browse.groupsUnknownArtists'));
   });
 
   test('search matches titles, pages and keywords in the app language', () {

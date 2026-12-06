@@ -530,7 +530,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   /// The viewer steps through the images in the order the list shows them, a strip's images together.
   List<BooruPost> get _viewerPosts {
     final posts = _loader.visiblePosts;
-    return _groupsArtists(posts, widget.pool) ? BooruPostGridSliver.displayOrder(posts, _gridColumns.value) : posts;
+    return _groupsArtists(posts, widget.pool) ? BooruPostGridSliver.displayOrder(posts, _gridColumns.value, unknown: _booru.groupsUnknownArtists) : posts;
   }
 
   Future<void> _open(BooruPost post) async {

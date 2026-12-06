@@ -641,7 +641,8 @@ public final class AppEnvironment: @unchecked Sendable {
         for key in booru ? ["booru.grid_columns", "booru.folder_columns", "booru.grid.noPadding"] : ["grid_columns", "folder_columns", "manga.grid.noPadding", "manga.grid.showCategories", "manga.list.showCategories", MangaThumbnailOpening.preferenceKey] { browserPreferences.removeObject(forKey: key) }
         let preferences = booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults
         for key in ["search.retentionDays", booru ? "booru.rememberHistory" : "search.rememberHistory", "booru.fitThumbnails", BooruImageQuality.thumbnailKey, "booru.useEmbeddedBrowser",
-                    booru ? AuthorRuns.booruPreferenceKey : AuthorRuns.preferenceKey] { preferences.removeObject(forKey: key) }
+                    booru ? AuthorRuns.booruPreferenceKey : AuthorRuns.preferenceKey,
+                    booru ? AuthorRuns.booruUnknownPreferenceKey : AuthorRuns.unknownPreferenceKey] { preferences.removeObject(forKey: key) }
         browserPreferences.removeObject(forKey: "app.resumeAnimation")
         ReaderPreferenceReset.reset(booru: booru)
     }

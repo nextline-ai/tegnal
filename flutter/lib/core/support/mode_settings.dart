@@ -143,6 +143,7 @@ abstract final class ModeSettingsReset {
       content.defaultExcludedTags = '';
       content.useEmbeddedBrowser = false;
       content.groupsArtists = true;
+      content.groupsUnknownArtists = false;
     }
     AppTheme.dark.store(browser, booru: booru);
     for (final key
@@ -159,6 +160,7 @@ abstract final class ModeSettingsReset {
       BooruImageQuality.thumbnailKey,
       'booru.useEmbeddedBrowser',
       if (booru) 'booru.groupsArtists',
+      if (booru) 'booru.groupsUnknownArtists',
     ]) {
       reader.remove(key);
     }
