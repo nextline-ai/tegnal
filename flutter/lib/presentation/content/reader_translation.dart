@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 
 import '../../core/content/comic_text_models.dart';
 import '../../core/content/content_errors.dart';
@@ -13,6 +14,7 @@ import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import 'image_translation.dart';
 import 'page_image_store.dart';
+import 'reader_translation_skeleton.dart';
 import '../../core/usage/usage_ledger.dart';
 import '../../core/usage/usage_recorder.dart';
 
@@ -87,6 +89,7 @@ class ReaderTranslationSession extends ChangeNotifier {
   final _idsByIndex = <int, String>{};
   final _reportIds = <String, String>{};
   final _reported = <String>{};
+
   /// A page's shared translation id, while pages still go to the server (only they can be reported).
   String? reportId(String hash) => _cloud?.usesServer == true ? _reportIds[hash] : null;
   bool isReported(String hash) => _reported.contains(hash);
@@ -162,6 +165,62 @@ class ReaderTranslationSession extends ChangeNotifier {
   bool _ai = true;
 
   List<TranslatedRegion>? balloons(String hash) => _on ? _pages[hash] : null;
+
+  /// A page's translation on its way, step by step (reader_translation_skeleton.dart); null once it came or failed.
+  ReaderTranslationProgress? progress(String hash) => _on ? _progress[hash] : null;
+
+  /// Each page's steps so far, on screen or not; [_progress] holds only the pages on screen, so pages read ahead cost no
+  /// redrawing while the reader looks at another page, and show where they are the moment they turn up.
+  final _allProgress = <String, ReaderTranslationProgress>{};
+  var _progress = const <String, ReaderTranslationProgress>{};
+
+  /// The pages on screen, as the last [followJobs] said.
+  var _visibleKeys = const <String>{};
+
+  /// Sets a page's steps; the pages on screen are told unless [notify] is false (a caller that tells them itself).
+  void _setProgress(String key, ReaderTranslationProgress? value, {bool notify = true}) {
+    if (_allProgress[key] == value) return;
+    if (value == null) {
+      _allProgress.remove(key);
+    } else {
+      _allProgress[key] = value;
+    }
+    _publishProgress(notify: notify);
+  }
+
+  void _publishProgress({bool notify = true}) {
+    final shown = {
+      for (final MapEntry(:key, :value) in _allProgress.entries)
+        if (_visibleKeys.contains(key)) key: value,
+    };
+    if (mapEquals(shown, _progress)) return;
+    _progress = shown;
+    if (notify) notifyListeners();
+  }
+
+  void _clearProgress() {
+    _allProgress.clear();
+    _publishProgress();
+  }
+
+  /// One step of a page's reading (sent from the reading as it goes): shown unless the page is done or given up. [area]
+  /// is the part of the page read, for a retried area.
+  void _advance(String key, TranslationStep step, Rect? area, int generation) {
+    if (!_on || generation != _generation || !_working.contains(key)) return;
+    final value = _allProgress[key] ?? ReaderTranslationProgress(rightToLeft: _rtl);
+    if (value.translating) return;
+    Rect project(Rect box) => area == null
+        ? box
+        : Rect.fromLTWH(area.left + box.left * area.width, area.top + box.top * area.height, box.width * area.width, box.height * area.height);
+    _setProgress(key, switch (step) {
+      TranslationBlocksFound(:final blocks, :final light) => value.copyWith(
+        blocks: ReaderTranslationProgress.ordered([for (final block in blocks) project(block)], rightToLeft: _rtl),
+        light: light,
+      ),
+      TranslationBlockRead(:final regions) => value.copyWith(read: [...value.read, for (final region in regions) area == null ? region : region.inArea(area)]),
+    });
+  }
+
   bool isWorking(String hash) => _on && _working.contains(hash);
 
   /// Whether pages are still being translated.
@@ -194,6 +253,8 @@ class ReaderTranslationSession extends ChangeNotifier {
     _working.clear();
     _inFlight = null;
     _generation++;
+    _allProgress.clear();
+    _progress = const {};
     notifyListeners();
   }
 
@@ -236,6 +297,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       _inFlight = null;
       _requestedRetry = null;
       _clearResults();
+      _clearProgress();
     }
     _workId = gallery.id;
     final total = gallery.pages.length;
@@ -306,12 +368,16 @@ class ReaderTranslationSession extends ChangeNotifier {
     _language = language;
     _tags = tags;
     _rtl = rtl;
+    // Only the pages on screen show their steps; one coming into view shows where it is at once.
+    _visibleKeys = {for (final job in jobs.take(visibleCount)) job.key};
+    _publishProgress();
     if (retryCurrent && jobs.isNotEmpty) {
       final page = jobs.first;
       _requestedRetry = page.key;
       _retryArea = retryArea;
       _generation++;
       _working.clear();
+      _clearProgress();
       _inFlight = null;
       _completed.remove(page.key);
       if (retryArea == null) {
@@ -327,6 +393,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       if (!near) {
         _generation++;
         _working.clear();
+        _clearProgress();
         _inFlight = null;
       }
     }
@@ -360,8 +427,11 @@ class ReaderTranslationSession extends ChangeNotifier {
       // to the server's batch size, are read at once and their lines sent in one call.
       final group = [job];
       if (_canBatch(job)) {
-        while (group.length < _batchPages && _queue.isNotEmpty && _canBatch(_queue.first) && (_queue.first.index - group.last.index).abs() == 1
-            && (group.length < 2 || _queue.first.index - group.last.index == group[1].index - group[0].index)) {
+        while (group.length < _batchPages &&
+            _queue.isNotEmpty &&
+            _canBatch(_queue.first) &&
+            (_queue.first.index - group.last.index).abs() == 1 &&
+            (group.length < 2 || _queue.first.index - group.last.index == group[1].index - group[0].index)) {
           group.add(_queue.removeAt(0));
         }
       }
@@ -443,6 +513,8 @@ class ReaderTranslationSession extends ChangeNotifier {
     }
     if (generation == _generation) {
       _working.remove(job.key);
+      // The translation takes the steps' place; a failure lets the original page show again.
+      _setProgress(job.key, null, notify: false);
       notifyListeners();
     }
   }
@@ -456,17 +528,25 @@ class ReaderTranslationSession extends ChangeNotifier {
     // AI translation reads every page with the comic text models, in any language and in image mode (the reader asks to
     // download them first).
     if (ComicTextPreferences.waits(ai: _ai, store: ComicTextModelStore.shared)) {
-      throw TranslationError(
-        L10n.text('AI translation needs the comic text models. Download them in Translation settings.'),
-        code: 'comicTextMissing',
-      );
+      throw TranslationError(L10n.text('AI translation needs the comic text models. Download them in Translation settings.'), code: 'comicTextMissing');
     }
     final input = area == null ? bytes : await ImageTranslation.crop(bytes, area);
     if (!current()) return [];
     final down = _cloudDown;
     final cloud = _ai && down != CloudTranslationFailure.blocked && down != CloudTranslationFailure.off ? _cloud : null;
+    // AI translation shows the page's reading as it goes (the skeleton): the blocks found, then each block read.
+    final steps = _ai ? (TranslationStep step) => _advance(job.key, step, area, generation) : null;
     Future<List<TranslatedRegion>> read({required bool machine}) async {
-      final quick = await ImageTranslation.translate(input, target, language: language, improved: true, rtl: rtl, keepEffects: _keepsEffects, machine: machine);
+      final quick = await ImageTranslation.translate(
+        input,
+        target,
+        language: language,
+        improved: true,
+        rtl: rtl,
+        keepEffects: _keepsEffects,
+        machine: machine,
+        onStep: steps,
+      );
       // Sound effects are left as drawn and kept from the model, which mistakes their misread
       // letters for words.
       // Readings close enough to touch are one balloon, so their labels never overlap.
@@ -477,6 +557,11 @@ class ReaderTranslationSession extends ChangeNotifier {
     }
 
     var regions = await read(machine: cloud == null || down != null);
+    if (regions.isNotEmpty && current() && _working.contains(job.key) && steps != null) {
+      // The balloons that go to the translator wait for it in place of everything read so far.
+      final waiting = _allProgress[job.key] ?? ReaderTranslationProgress(rightToLeft: rtl);
+      _setProgress(job.key, waiting.copyWith(read: [for (final region in regions) area == null ? region : region.inArea(area)], translating: true));
+    }
     if (cloud != null && down != null && regions.isNotEmpty && current()) {
       // Pages used up or the month's limit: a page someone already translated still comes, free; otherwise the
       // on-device translation just read stays.
@@ -553,7 +638,10 @@ class ReaderTranslationSession extends ChangeNotifier {
     if (lines.length != sources.length) throw const CloudTranslationError(CloudTranslationFailure.server);
     // An answer whose every written line came back as it was is treated like a refusal, so the device translates the
     // page instead (iOS does the same).
-    final written = [for (final (position, line) in lines.indexed) if (line.trim().isNotEmpty) (sources[position], line.trim())];
+    final written = [
+      for (final (position, line) in lines.indexed)
+        if (line.trim().isNotEmpty) (sources[position], line.trim()),
+    ];
     if (written.isNotEmpty && written.every((pair) => pair.$1.trim() == pair.$2)) {
       throw const CloudTranslationError(CloudTranslationFailure.refused);
     }
@@ -628,7 +716,6 @@ class ReaderTranslationModeBar extends StatelessWidget {
 /// while this week's pages are used up, or not sent.
 enum ReaderTranslationReportOutcome { sent, translatedAgain, pagesUsedUp, failed }
 
-
 /// Pages read ahead that share one server call (cloud-translation.md, batches; iOS `ReaderCloudBatch`). Each page is read
 /// on its own and hands its request in; when every page has handed one in or left (no text, an error), the requests go in
 /// one call and each page gets its own item back. One request alone, or a failed call, answers null: the page asks alone.
@@ -659,7 +746,10 @@ class ReaderCloudBatch {
   void _sendIfReady() {
     if (_sent || _requests.length + _left.length != indices.length) return;
     _sent = true;
-    final order = [for (final index in indices) if (_requests.containsKey(index)) index];
+    final order = [
+      for (final index in indices)
+        if (_requests.containsKey(index)) index,
+    ];
     if (order.length < 2) return _finish(order, null);
     // The first page's context reaches back before the batch; the later pages' context is the batch itself.
     unawaited(() async {

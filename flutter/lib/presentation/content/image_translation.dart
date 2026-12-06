@@ -15,6 +15,7 @@ import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
 import 'feed_title_translation.dart';
+import 'reader_translation_skeleton.dart';
 
 /// The page with the original lettering painted out (`ReaderTranslationPatch`): a PNG over
 /// [area], a fraction of the image, transparent outside the lettering.
@@ -282,6 +283,30 @@ abstract final class ImageTranslation {
   static const _channel = MethodChannel('work.nextline.tegnal/translation');
   static var _files = 0;
 
+  /// Who hears each page's reading steps, by the id sent with its `translate` call (translation skeleton): the Kotlin
+  /// side sends the detected blocks once, then each block's regions as soon as the block is read.
+  static final _steps = <int, ValueChanged<TranslationStep>>{};
+  static var _stepIds = 0;
+  static var _listening = false;
+
+  static void _listen() {
+    if (_listening) return;
+    _listening = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'translationStep' || call.arguments is! Map) return null;
+      final message = call.arguments as Map<Object?, Object?>;
+      final hears = _steps[message['id']];
+      if (hears == null) return null;
+      switch (message['kind']) {
+        case 'blocks':
+          hears(TranslationStep.blocks([for (final value in (message['blocks'] as List?) ?? const []) ?_placement(value)], light: message['light'] == true));
+        case 'read':
+          hears(TranslationStep.read([for (final item in (message['regions'] as List?) ?? const []) ?_region(item)]));
+      }
+      return null;
+    });
+  }
+
   /// Longest one page waits for the device, model downloads included.
   static const translateLimit = Duration(minutes: 3);
 
@@ -342,6 +367,7 @@ abstract final class ImageTranslation {
     bool rtl = false,
     bool keepEffects = true,
     bool machine = true,
+    ValueChanged<TranslationStep>? onStep,
   }) async {
     final folder = Directory('${(await getApplicationCacheDirectory()).path}/translation');
     await folder.create(recursive: true);
@@ -352,6 +378,11 @@ abstract final class ImageTranslation {
     // (`ComicTextReader.recognizer` and `ComicTextDecoding.tiles` decide).
     final comicText = ComicTextModelStore.shared?.usable;
     await file.writeAsBytes(image, flush: true);
+    final steps = onStep == null ? null : ++_stepIds;
+    if (steps != null) {
+      _listen();
+      _steps[steps] = onStep!;
+    }
     try {
       final result = await _channel
           .invokeMapMethod<Object?, Object?>('translate', {
@@ -364,34 +395,11 @@ abstract final class ImageTranslation {
             // AI translation translates the lines through the chat server: ML Kit only reads them.
             if (!machine) 'machine': false,
             if (comicText != null) ...{'comicText': comicText.folder, 'comicTextVersion': comicText.version},
+            'steps': ?steps,
           })
           // A model download or recognizer that never answers shows an error, not endless loading.
           .timeout(translateLimit, onTimeout: () => throw PlatformException(code: 'timeout'));
-      return [
-        for (final item in (result?['regions'] as List?) ?? const [])
-          if (item is Map && item['text'] is String)
-            TranslatedRegion(
-              text: item['text'] as String,
-              left: (item['left'] as num).toDouble(),
-              top: (item['top'] as num).toDouble(),
-              width: (item['width'] as num).toDouble(),
-              height: (item['height'] as num).toDouble(),
-              vertical: item['vertical'] == true,
-              lines: math.max(1, (item['lines'] as num?)?.toInt() ?? 1),
-              source: item['source'] as String?,
-              placement: _placement(item['placement']),
-              erase: _placement(item['erase']),
-              leaveEffectOriginal: item['leaveEffectOriginal'] == true,
-              background: item['background'] is int ? Color((item['background'] as int) & 0xffffffff) : null,
-              ink: item['ink'] is int ? Color((item['ink'] as int) & 0xffffffff) : null,
-              patches: [
-                if (item['patch'] is Uint8List && _placement(item['patchArea']) != null)
-                  TranslationPatch(area: _placement(item['patchArea'])!, png: item['patch'] as Uint8List),
-              ],
-              outlined: item['outlined'] == true,
-              characterHeight: (item['characterHeight'] as num?)?.toDouble(),
-            ),
-      ];
+      return [for (final item in (result?['regions'] as List?) ?? const []) ?_region(item)];
     } on PlatformException catch (error) {
       throw TranslationError(code: error.code, switch (error.code) {
         'noText' => L10n.text('No text was found in this image.'),
@@ -405,8 +413,35 @@ abstract final class ImageTranslation {
     } on MissingPluginException {
       throw TranslationError(L10n.text('This device does not support on-device text recognition.'));
     } finally {
+      if (steps != null) _steps.remove(steps);
       if (await file.exists()) await file.delete();
     }
+  }
+
+  /// One region as the Kotlin side sends it, in the page's result or in a block's reading step.
+  static TranslatedRegion? _region(Object? item) {
+    if (item is! Map || item['text'] is! String) return null;
+    return TranslatedRegion(
+      text: item['text'] as String,
+      left: (item['left'] as num).toDouble(),
+      top: (item['top'] as num).toDouble(),
+      width: (item['width'] as num).toDouble(),
+      height: (item['height'] as num).toDouble(),
+      vertical: item['vertical'] == true,
+      lines: math.max(1, (item['lines'] as num?)?.toInt() ?? 1),
+      source: item['source'] as String?,
+      placement: _placement(item['placement']),
+      erase: _placement(item['erase']),
+      leaveEffectOriginal: item['leaveEffectOriginal'] == true,
+      background: item['background'] is int ? Color((item['background'] as int) & 0xffffffff) : null,
+      ink: item['ink'] is int ? Color((item['ink'] as int) & 0xffffffff) : null,
+      patches: [
+        if (item['patch'] is Uint8List && _placement(item['patchArea']) != null)
+          TranslationPatch(area: _placement(item['patchArea'])!, png: item['patch'] as Uint8List),
+      ],
+      outlined: item['outlined'] == true,
+      characterHeight: (item['characterHeight'] as num?)?.toDouble(),
+    );
   }
 
   static Rect? _placement(Object? value) {
@@ -728,9 +763,12 @@ enum TranslationBackground {
 }
 
 class TranslatedRegionsLayer extends StatelessWidget {
-  const TranslatedRegionsLayer({super.key, required this.regions, this.style = const TranslationStyle()});
+  const TranslatedRegionsLayer({super.key, required this.regions, this.style = const TranslationStyle(), this.reveal});
   final List<TranslatedRegion> regions;
   final TranslationStyle style;
+
+  /// The translation fading in over its skeleton, balloon by balloon (reader_translation_skeleton.dart); null shows it at once.
+  final TranslationReveal? reveal;
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
@@ -742,7 +780,7 @@ class TranslatedRegionsLayer extends StatelessWidget {
             // The painted-out lettering first, so no label sits under another balloon's patch.
             for (final region in regions)
               for (final patch in region.patches) _patch(patch, size),
-            for (final region in regions) _label(region, size),
+            for (final (index, region) in regions.indexed) _label(region, size, index),
           ],
         );
       },
@@ -762,7 +800,10 @@ class TranslatedRegionsLayer extends StatelessWidget {
 
   /// A translation set where the comic text models found the lettering: no backing box, the
   /// page's own colours, no larger than the original characters, outlined on the art.
-  Widget _typeset(TranslatedRegion region, Rect bounded, Size box) {
+  /// A label as it comes in: faded in with [reveal], as it is otherwise.
+  Widget _revealed(int index, double height, Widget child) => reveal?.wrap(index, height, child) ?? child;
+
+  Widget _typeset(TranslatedRegion region, Rect bounded, Size box, int index) {
     final colors = region.colors(style);
     final base = TegnalType.style(14, weight: FontWeight.w600, color: colors.text).copyWith(height: 1.1);
     final largest = region.characterHeight == null ? null : math.max(9.0, region.characterHeight! * box.height * 1.1);
@@ -784,35 +825,39 @@ class TranslatedRegionsLayer extends StatelessWidget {
       top: center.dy - height / 2,
       width: width,
       height: height,
-      child: Semantics(
-        label: region.text,
-        excludeSemantics: true,
-        child: Stack(
-          alignment: Alignment.center,
-          clipBehavior: Clip.none,
-          children: [
-            // A balloon drawn around the wrapped lines in the paper's colour, so the translation stands apart from
-            // what the label crosses (a balloon's outline, a second balloon, the art), as on iOS.
-            Positioned.fill(child: CustomPaint(painter: _TranslationBubblePainter(label.text, sized, colors.fill))),
-            if (region.outlined)
-              text(
-                sized.copyWith(
-                  color: null,
-                  foreground: Paint()
-                    ..style = PaintingStyle.stroke
-                    ..strokeWidth = math.max(2.0, fontSize * 0.2)
-                    ..strokeJoin = StrokeJoin.round
-                    ..color = colors.fill.withValues(alpha: 1),
+      child: _revealed(
+        index,
+        height,
+        Semantics(
+          label: region.text,
+          excludeSemantics: true,
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [
+              // A balloon drawn around the wrapped lines in the paper's colour, so the translation stands apart from
+              // what the label crosses (a balloon's outline, a second balloon, the art), as on iOS.
+              Positioned.fill(child: CustomPaint(painter: _TranslationBubblePainter(label.text, sized, colors.fill))),
+              if (region.outlined)
+                text(
+                  sized.copyWith(
+                    color: null,
+                    foreground: Paint()
+                      ..style = PaintingStyle.stroke
+                      ..strokeWidth = math.max(2.0, fontSize * 0.2)
+                      ..strokeJoin = StrokeJoin.round
+                      ..color = colors.fill.withValues(alpha: 1),
+                  ),
                 ),
-              ),
-            text(sized),
-          ],
+              text(sized),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _label(TranslatedRegion region, Size box) {
+  Widget _label(TranslatedRegion region, Size box, int index) {
     final original = Rect.fromLTWH(region.left * box.width, region.top * box.height, region.width * box.width, region.height * box.height);
     final placement = region.placement;
     final frame = placement == null
@@ -820,7 +865,7 @@ class TranslatedRegionsLayer extends StatelessWidget {
         : Rect.fromLTWH(placement.left * box.width, placement.top * box.height, placement.width * box.width, placement.height * box.height);
     final bounded = frame.intersect(Offset.zero & box);
     if (bounded.width <= 0 || bounded.height <= 0) return const SizedBox.shrink();
-    if (region.typeset) return _typeset(region, bounded, box);
+    if (region.typeset) return _typeset(region, bounded, box, index);
     final (:fill, text: textColor) = region.colors(style);
     final base = TegnalType.style(14, weight: FontWeight.w500, color: textColor).copyWith(height: 1.1);
     final label = TranslationLabelFit.place(region.text, bounded, page: box, style: base, placed: placement != null);
@@ -835,20 +880,24 @@ class TranslatedRegionsLayer extends StatelessWidget {
       top: center.dy - height / 2,
       width: width,
       height: height,
-      child: DecoratedBox(
-        decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(math.min(10.0, verticalPadding + 2))),
-        child: Center(
-          // As wide as the measured lines, so the text wraps where it was measured.
-          child: SizedBox(
-            width: label.size.width + 0.5,
-            child: Text(
-              label.text,
-              semanticsLabel: region.text,
-              textAlign: TextAlign.center,
-              textScaler: TextScaler.noScaling,
-              textWidthBasis: TextWidthBasis.longestLine,
-              overflow: TextOverflow.visible,
-              style: base.copyWith(fontSize: fontSize),
+      child: _revealed(
+        index,
+        height,
+        DecoratedBox(
+          decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(math.min(10.0, verticalPadding + 2))),
+          child: Center(
+            // As wide as the measured lines, so the text wraps where it was measured.
+            child: SizedBox(
+              width: label.size.width + 0.5,
+              child: Text(
+                label.text,
+                semanticsLabel: region.text,
+                textAlign: TextAlign.center,
+                textScaler: TextScaler.noScaling,
+                textWidthBasis: TextWidthBasis.longestLine,
+                overflow: TextOverflow.visible,
+                style: base.copyWith(fontSize: fontSize),
+              ),
             ),
           ),
         ),

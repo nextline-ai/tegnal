@@ -346,6 +346,16 @@ struct ReaderTranslationJob {
         // A test model's results stay out of the shared cache.
         cache = model == nil ? .shared : ReaderTranslationCache()
         self.cloudService = model == nil ? (cloud ?? (CloudTranslator.isTesting ? nil : .shared)) : cloud
+        #if DEBUG
+        // `--translation-skeleton-test`: a translator that takes its time, to watch a page arrive step by step.
+        if model == nil, ProcessInfo.processInfo.arguments.contains("--translation-skeleton-test") {
+            self.model = { sources, _, _ in
+                try await Task.sleep(for: .seconds(2.5))
+                return ReaderImprovedTranslation(entries: sources.enumerated().map { (id: $0.offset + 1, text: ["안녕, 오늘 날씨 정말 좋다!", "같이 공원에 가자.", "응, 좋아!", "내일도 즐거운 하루가 되길."][$0.offset % 4]) }, terms: [])
+            }
+            return
+        }
+        #endif
         self.model = model ?? Self.deviceModel
     }
 
@@ -380,6 +390,48 @@ struct ReaderTranslationJob {
     }
 
     func balloons(for hash: String) -> [ReaderTextRegion]? { isOn ? pages[hash] : nil }
+    /// A page's translation on its way, step by step (ReaderTranslationSkeleton.swift); nil once it came or failed.
+    func progress(for hash: String) -> ReaderTranslationProgress? { isOn ? progress[hash] : nil }
+
+    /// Each page's steps so far, on screen or not; `progress` holds only the pages on screen, so pages read ahead
+    /// cost no redrawing while the reader looks at another page, and show where they are the moment they turn up.
+    private var allProgress: [String: ReaderTranslationProgress] = [:]
+    private(set) var progress: [String: ReaderTranslationProgress] = [:]
+
+    private func setProgress(_ value: ReaderTranslationProgress?, for key: String) {
+        guard allProgress[key] != value else { return }
+        allProgress[key] = value
+        publishProgress()
+    }
+
+    private func publishProgress() {
+        let shown = allProgress.filter { visibleKeys.contains($0.key) }
+        if shown != progress { progress = shown }
+    }
+
+    /// One step of a page's reading (sent from the reading as it goes): shown unless the page is done or given up.
+    private func advance(_ key: String, _ step: ReaderTranslationStep, crop: CGRect?, activation: UUID) {
+        guard isOn, self.activation == activation, working.contains(key) else { return }
+        var value = allProgress[key] ?? ReaderTranslationProgress(rightToLeft: readsRightToLeft)
+        guard !value.translating else { return }
+        switch step {
+        case .blocks(let rects):
+            let regions = rects.map { ReaderTextRegion(text: "", bounds: $0) }
+            let placed = crop.map { ReaderTranslationCrop.place(regions, readIn: $0) } ?? regions
+            value.blocks = ComicTextReader.ordered(placed, rightToLeft: readsRightToLeft).map(\.bounds)
+        case .read(let regions):
+            value.read += crop.map { ReaderTranslationCrop.place(regions, readIn: $0) } ?? regions
+        }
+        setProgress(value, for: key)
+    }
+
+    /// The step reporter for a page: hops to the main actor, where `advance` drops anything late.
+    private func reporter(for job: ReaderTranslationJob) -> @Sendable (ReaderTranslationStep) -> Void {
+        let key = job.key, crop = job.crop, activation = self.activation
+        return { [weak self] step in
+            Task { @MainActor in self?.advance(key, step, crop: crop, activation: activation) }
+        }
+    }
     func isWorking(on hash: String) -> Bool { isOn && working.contains(hash) }
 
     /// Whether a page already has a translation on it: it is not translated again, only reported.
@@ -412,6 +464,8 @@ struct ReaderTranslationJob {
         activation = UUID()
         working.removeAll()
         inFlight = nil
+        allProgress.removeAll()
+        if !progress.isEmpty { progress = [:] }
     }
 
     /// What became of a report.
@@ -515,6 +569,7 @@ struct ReaderTranslationJob {
         let visible = wanted.prefix(visibleCount).map(\.key)
         let entering = visible.filter { !visibleKeys.contains($0) }
         visibleKeys = Set(visible)
+        publishProgress()
         let retry = retryCurrent ? jobs.first : nil
         if source != language { source = language }
         self.continues = continues
@@ -621,7 +676,10 @@ struct ReaderTranslationJob {
                 if visibleKeys.contains(job.key), message == nil { message = failure }
             }
         }
-        if self.activation == activation { working.remove(job.key) }
+        if self.activation == activation {
+            working.remove(job.key)
+            setProgress(nil, for: job.key)
+        }
     }
 
     /// `light` reads the page once, without closer second readings, for a hot or low-power phone.
@@ -631,7 +689,7 @@ struct ReaderTranslationJob {
         try Task.checkCancellation()
         guard let pixels = image.cgImage else { throw ContentError.unsupportedFormat }
         let found = try await Self.foreignBalloons(in: pixels, detail: job.loadDetail, language: language, target: target,
-                                                  rightToLeft: rightToLeft, thorough: !light)
+                                                  rightToLeft: rightToLeft, thorough: !light, report: reporter(for: job))
         guard !found.isEmpty else { return [] }
         let foreign = ImprovedReaderOCR.mergingNearby(found)
         // Sound effects are left as drawn and kept from the model, which mistakes their misread
@@ -639,6 +697,11 @@ struct ReaderTranslationJob {
         let effects = keepsEffects ? await ImprovedReaderOCR.effectsToLeaveOriginal(foreign, in: pixels) : []
         let lines = foreign.indices.filter { !effects.contains($0) }.map { foreign[$0] }
         guard !lines.isEmpty else { return [] }
+        // The balloons that go to the translator wait for it in place of everything read so far.
+        var waiting = allProgress[job.key] ?? ReaderTranslationProgress(rightToLeft: rightToLeft)
+        waiting.read = job.crop.map { ReaderTranslationCrop.place(lines, readIn: $0) } ?? lines
+        waiting.translating = true
+        if working.contains(job.key) { setProgress(waiting, for: job.key) }
         let texts = try await translate(lines.map(\.text), index: job.index, target: target)
         let visible = texts.indices.filter { !texts[$0].isEmpty }
         let balloons = visible.compactMap { index in
@@ -655,7 +718,8 @@ struct ReaderTranslationJob {
     /// The balloons of an image that are not yet in the target language.
     private nonisolated static func foreignBalloons(in pixels: CGImage, detail: (@MainActor () async throws -> UIImage)?,
                                                    language: String?, target: String, rightToLeft: Bool,
-                                                   thorough: Bool) async throws -> [ReaderTextRegion] {
+                                                   thorough: Bool,
+                                                   report: @escaping @Sendable (ReaderTranslationStep) -> Void = { _ in }) async throws -> [ReaderTextRegion] {
         guard #available(iOS 18.0, *) else { throw ContentError.unsupportedFormat }
         let languages = ReaderSourceLanguage.recognitionLanguages(for: language)
         let sourceCode = ReaderSourceLanguage.code(for: language)
@@ -676,12 +740,13 @@ struct ReaderTranslationJob {
             if let detection { return detection }
             let found = try await ComicTextReader.shared.detection(pixels, light: !thorough)
             detection = found
+            report(.blocks(found.blocks.map { ComicTextReader.vision($0.box) }))
             return found
         }
         /// A Japanese work's pages go to Manga OCR.
         func readComic() async throws -> [ReaderTextRegion] {
             guard ComicTextModelFiles.installed() != nil else { throw ComicTextError.modelMissing }
-            let blocks = try await ComicTextReader.shared.read(pixels, detection: detected())
+            let blocks = try await ComicTextReader.shared.read(pixels, detection: detected()) { report(.read($0)) }
             try Task.checkCancellation()
             let ordered = ImprovedReaderOCR.balloons(blocks, language: "ja", sourceHint: "ja", rightToLeft: true, image: pixels, grouped: true)
             return foreign(ordered, sourceHint: "ja")
@@ -696,7 +761,7 @@ struct ReaderTranslationJob {
             do {
                 let found = try await detected()
                 guard !found.blocks.isEmpty else { return nil }
-                let blocks = try await ComicTextReader.shared.read(pixels, recognizer: recognizer, detection: found)
+                let blocks = try await ComicTextReader.shared.read(pixels, recognizer: recognizer, detection: found) { report(.read($0)) }
                 try Task.checkCancellation()
                 let source = sourceHint ?? ReaderBalloonGrouping.language(of: blocks.map(\.text).joined(separator: " "))
                 let ordered = ImprovedReaderOCR.balloons(blocks, language: source, sourceHint: sourceHint,

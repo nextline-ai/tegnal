@@ -16,6 +16,7 @@ import 'page_image_store.dart';
 import 'reader_long_page.dart';
 import 'reader_models.dart';
 import 'reader_translation.dart';
+import 'reader_translation_skeleton.dart';
 
 /// How a page reports a tap: the horizontal position as a fraction of the reader's width.
 typedef ReaderTap = void Function(double x);
@@ -799,6 +800,7 @@ class _ReaderPageViewState extends State<ReaderPageView> {
                   gesture: widget.gesture,
                   onZoomChanged: widget.onZoomChanged,
                   translation: ReaderTranslationScope.of(context)?.balloons(widget.page.hash) ?? const [],
+                  translationProgress: ReaderTranslationScope.of(context)?.progress(widget.page.hash),
                 ),
         ),
         if (shown.veiled && _error == null)
@@ -891,6 +893,7 @@ class ZoomablePageView extends StatefulWidget {
     required this.gesture,
     required this.onZoomChanged,
     this.translation = const [],
+    this.translationProgress,
     this.pageKey,
     this.sharedZoom,
     this.longPages,
@@ -911,6 +914,9 @@ class ZoomablePageView extends StatefulWidget {
 
   /// Translated balloons laid over the page, zooming and panning with it.
   final List<TranslatedRegion> translation;
+
+  /// The page's AI translation on its way (the skeleton), null when none is.
+  final ReaderTranslationProgress? translationProgress;
   final ReaderTap tap;
 
   /// A hold, double tap or two-finger tap given an action in Gestures in the Viewer.
@@ -1007,8 +1013,12 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
             imageKey: widget.pageKey,
             child: RawImage(image: widget.image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium),
           ),
-          if (widget.translation.isNotEmpty)
-            TranslatedRegionsLayer(regions: widget.translation, style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle()),
+          // Always there, so a skeleton can fade out after a failure and the translation fade in over it.
+          ReaderTranslationOverlay(
+            regions: widget.translation,
+            style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle(),
+            progress: widget.translationProgress,
+          ),
         ],
       ),
     );
@@ -1042,14 +1052,14 @@ class _ZoomablePageViewState extends State<ZoomablePageView> with SingleTickerPr
                         child: RawImage(image: widget.image, fit: BoxFit.fill, filterQuality: ui.FilterQuality.medium),
                       ),
                     ),
-                    if (widget.translation.isNotEmpty)
-                      Positioned.fromRect(
-                        rect: _imageRect(size),
-                        child: TranslatedRegionsLayer(
-                          regions: widget.translation,
-                          style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle(),
-                        ),
+                    Positioned.fromRect(
+                      rect: _imageRect(size),
+                      child: ReaderTranslationOverlay(
+                        regions: widget.translation,
+                        style: ReaderTranslationScope.of(context)?.style ?? const TranslationStyle(),
+                        progress: widget.translationProgress,
                       ),
+                    ),
                   ],
                 ),
               );

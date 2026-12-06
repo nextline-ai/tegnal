@@ -83,6 +83,7 @@ struct ReaderPageView: View {
             if let shown = loadedImage, shown.hash == page.hash, censorKey == nil || shown.censor != nil {
                 ZoomablePageView(image: shown.image, tap: tap, gesture: gesture, viewport: viewport, contentID: page.hash,
                                  translation: translation?.balloons(for: page.hash) ?? [], translationStyle: translation?.style ?? ReaderTranslationStyle(),
+                                 translationProgress: translation?.progress(for: page.hash),
                                  paging: paging, sharedZoom: sharedZoom, sharedScale: sharedScale, longPage: sharedZoom == nil ? longPage : nil)
                     .overlay(alignment: .bottom) {
                         if let error {
@@ -155,6 +156,8 @@ struct ZoomablePageView: UIViewRepresentable {
     /// Translated balloons laid over the page, zooming and panning with it.
     var translation: [ReaderTextRegion] = []
     var translationStyle = ReaderTranslationStyle()
+    /// The page's AI translation on its way (skeleton UI), nil when none is.
+    var translationProgress: ReaderTranslationProgress?
     var paging: ReaderAccessiblePaging?
     var sharedZoom: ((ReaderSharedZoom) -> Void)?
     var sharedScale: CGFloat = 1
@@ -183,6 +186,7 @@ struct ZoomablePageView: UIViewRepresentable {
         view.setLongPage(longPage)
         view.update(image: image, contentID: contentID)
         view.setTranslation(translation, style: translationStyle)
+        view.setTranslationProgress(translationProgress, style: translationStyle)
         view.setPaging(paging)
     }
 }
@@ -388,9 +392,33 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
     /// Outlines behind labels set on the art.
     private var translationOutlines: [UILabel?] = []
     private var translationLayoutSize = CGSize.zero
+    /// The translation on its way, drawn step by step until it comes (ReaderTranslationSkeleton.swift).
+    private var skeleton: TranslationSkeletonView?
+    func setTranslationProgress(_ progress: ReaderTranslationProgress?, style: ReaderTranslationStyle) {
+        guard let progress else {
+            skeleton?.finish(after: revealedTranslation ? 0.15 : 0)
+            skeleton = nil
+            return
+        }
+        if skeleton == nil {
+            let view = TranslationSkeletonView(frame: imageView.bounds)
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            // Under the translation: its patches are the same as the translation's, so while it fades the new text
+            // shows over the fading lines instead of behind them.
+            imageView.insertSubview(view, at: 0)
+            skeleton = view
+        }
+        skeleton?.update(progress, style: style)
+    }
+    /// The last translation set faded in over its skeleton.
+    private var revealedTranslation = false
     /// Text and its padded background are children of the image so both zoom and pan with it.
     func setTranslation(_ regions: [ReaderTextRegion], style: ReaderTranslationStyle = ReaderTranslationStyle()) {
         guard regions != translation || style != translationStyle else { return }
+        // A translation that comes while its skeleton shows fades in balloon by balloon; one already at hand
+        // (a page translated before, a style change) shows at once.
+        let reveals = skeleton?.isShowing == true && !regions.isEmpty && regions != translation
+        revealedTranslation = reveals
         translation = regions; translationStyle = style
         translationLabels.forEach { $0.removeFromSuperview() }
         translationBackgrounds.forEach { $0.removeFromSuperview() }
@@ -437,6 +465,35 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
         translationLayoutSize = .zero
         placeTranslation()
         updateTextSharpness()
+        if reveals { revealTranslation() }
+    }
+    /// Each balloon fades in and settles a few points, in reading order. Core Animation only: the views keep their
+    /// final values, so a layout pass during the animation moves nothing.
+    private func revealTranslation() {
+        let now = CACurrentMediaTime()
+        for index in translation.indices {
+            let begin = now + min(0.6, Double(index) * 0.06)
+            // Patches show at once: the skeleton painted the same lettering out already, and fading them would let
+            // the original show through for a moment.
+            let layers = ([translationBackgrounds[index], translationOutlines[index], translationLabels[index]] as [UIView?])
+                .compactMap { $0 }.map(\.layer)
+            for layer in layers {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0
+                fade.toValue = layer.opacity
+                let settle = CASpringAnimation(keyPath: "transform.translation.y")
+                settle.fromValue = 5
+                settle.toValue = 0
+                settle.damping = 16
+                let group = CAAnimationGroup()
+                group.animations = TranslationSkeletonView.moves ? [fade, settle] : [fade]
+                group.duration = 0.45
+                group.beginTime = layer.convertTime(now, from: nil) + (begin - now)
+                group.fillMode = .backwards
+                group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                layer.add(group, forKey: "reveal")
+            }
+        }
     }
     private func placeTranslation() {
         let size = imageView.bounds.size
@@ -600,15 +657,24 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
 
     func update(image: UIImage, contentID: String? = nil) {
         guard imageView.image !== image || self.contentID != contentID else { return }
-        let preservesViewport = contentID != nil && self.contentID == contentID && imageView.image != nil
+        // A cached preview and its full-resolution page share image coordinates: pixels are replaced without moving a
+        // viewport the reader has already zoomed. Only when they have the same shape, though: a preview of another
+        // shape (a cropped or rounded list thumbnail) would leave the page letterboxed in a frame made for the preview,
+        // and translated balloons, placed on the frame, off their lettering.
+        let preservesViewport = contentID != nil && self.contentID == contentID
+            && imageView.image.map { Self.sameShape($0.size, image.size) } == true
         self.contentID = contentID
         imageView.image = image
-        // A cached preview and its full-resolution page share image coordinates.
-        // Replace pixels without moving a viewport the reader has already zoomed.
         if preservesViewport { return }
         previousSize = .zero
         setZoomScale(1, animated: false)
         setNeedsLayout()
+    }
+
+    /// Two image sizes of one shape, within rounding (0.4%).
+    static func sameShape(_ a: CGSize, _ b: CGSize) -> Bool {
+        guard a.width > 0, a.height > 0, b.width > 0, b.height > 0 else { return false }
+        return abs((a.width / a.height) / (b.width / b.height) - 1) < 0.004
     }
 
     override func layoutSubviews() {

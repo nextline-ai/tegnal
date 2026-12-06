@@ -184,7 +184,8 @@ object ComicTextReader {
      */
     fun readTypeset(
         argb: IntArray, width: Int, height: Int, models: Models, scale: Double = 1.0,
-        recognizer: Recognizer = Recognizer.Japanese, detection: Detection? = null, blockText: BlockText? = null,
+        recognizer: Recognizer = Recognizer.Japanese, detection: Detection? = null,
+        read: ((List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>>) -> Unit)? = null, blockText: BlockText? = null,
     ): List<Pair<PageText.Piece, ComicTextTypesetting.Layout?>> {
         val found = detection ?: detect(argb, width, height, models)
         fun scaled(box: PageText.Box) = PageText.Box(
@@ -208,31 +209,34 @@ object ComicTextReader {
         }
         val pieces = mutableListOf<Pair<PageText.Piece, ComicTextTypesetting.Layout?>>()
         for (block in found.blocks) {
+            val before = pieces.size
             if (recognizer == Recognizer.Japanese) {
                 japanese(block)?.let(pieces::add)
-                continue
-            }
-            // ML Kit reads the block on its own, in the work's language or by script; kana (no language known)
-            // and a tall block it reads nothing of go to Manga OCR.
-            val language = (recognizer as? Recognizer.Known)?.language
-            val lines = blockText?.read(ComicTextDecoding.readingArea(block, width, height), language).orEmpty()
-            val crop = ComicTextDecoding.pixels(block, width, height)
-            val tall = block.height * height > block.width * width * 1.15
-            when (ComicTextDecoding.reader(lines.joinToString("") { it.text }, tall, language)) {
-                ComicTextDecoding.BlockReader.NONE -> Unit
-                ComicTextDecoding.BlockReader.MANGA_OCR -> japanese(block)?.takeIf { ComicTextDecoding.hasCjk(it.first.text) }?.let(pieces::add)
-                ComicTextDecoding.BlockReader.TEXT_RECOGNITION -> {
-                    // Lines of two balloons the detector took as one block become two pieces, each set over its own lettering.
-                    val groups = PageText.layout(lines, tight = true, keepUncertain = true)
-                    for (group in groups) {
-                        val box = if (groups.size == 1) crop else ComicTextDecoding.groupBox(group.box, crop)
-                        val area = if (groups.size == 1) ComicTextTypesetting.Area(block.left, block.top, block.width, block.height)
-                        else ComicTextTypesetting.Area(box.left.toDouble() / width, box.top.toDouble() / height, box.width.toDouble() / width, box.height.toDouble() / height)
-                        val piece = PageText.Piece(scaled(box), group.text, group.language, group.lines, confidence = block.score, vertical = group.vertical)
-                        pieces.add(piece to layout(area, group.vertical, group.lines))
+            } else {
+                // ML Kit reads the block on its own, in the work's language or by script; kana (no language known)
+                // and a tall block it reads nothing of go to Manga OCR.
+                val language = (recognizer as? Recognizer.Known)?.language
+                val lines = blockText?.read(ComicTextDecoding.readingArea(block, width, height), language).orEmpty()
+                val crop = ComicTextDecoding.pixels(block, width, height)
+                val tall = block.height * height > block.width * width * 1.15
+                when (ComicTextDecoding.reader(lines.joinToString("") { it.text }, tall, language)) {
+                    ComicTextDecoding.BlockReader.NONE -> Unit
+                    ComicTextDecoding.BlockReader.MANGA_OCR -> japanese(block)?.takeIf { ComicTextDecoding.hasCjk(it.first.text) }?.let(pieces::add)
+                    ComicTextDecoding.BlockReader.TEXT_RECOGNITION -> {
+                        // Lines of two balloons the detector took as one block become two pieces, each set over its own lettering.
+                        val groups = PageText.layout(lines, tight = true, keepUncertain = true)
+                        for (group in groups) {
+                            val box = if (groups.size == 1) crop else ComicTextDecoding.groupBox(group.box, crop)
+                            val area = if (groups.size == 1) ComicTextTypesetting.Area(block.left, block.top, block.width, block.height)
+                            else ComicTextTypesetting.Area(box.left.toDouble() / width, box.top.toDouble() / height, box.width.toDouble() / width, box.height.toDouble() / height)
+                            val piece = PageText.Piece(scaled(box), group.text, group.language, group.lines, confidence = block.score, vertical = group.vertical)
+                            pieces.add(piece to layout(area, group.vertical, group.lines))
+                        }
                     }
                 }
             }
+            // Each block's pieces as soon as it is read, so the reader can show them before the page is done.
+            if (read != null && pieces.size > before) read(pieces.subList(before, pieces.size).toList())
         }
         return pieces
     }

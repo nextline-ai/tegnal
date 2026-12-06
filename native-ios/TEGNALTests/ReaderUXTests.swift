@@ -502,6 +502,116 @@ final class ReaderUXTests: XCTestCase {
         XCTAssertEqual(requests.count, 4)
     }
 
+    /// The page on screen shows its translation on the way (translation-skeleton.md): the balloons that went to the
+    /// translator wait in place until it answers, then give way to the translation. A page off screen keeps its steps to
+    /// itself and shows them once it is on screen.
+    @MainActor func testAITranslationShowsItsStepsOnlyOnThePageOnScreen() async throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("Requires Vision OCR") }
+        let defaults = ReaderPreferences.defaults, key = "reader.translationLanguage"
+        let previous = defaults.object(forKey: key)
+        defaults.set("ko", forKey: key)
+        defer { if let previous { defaults.set(previous, forKey: key) } else { defaults.removeObject(forKey: key) } }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 160)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 160))
+            ("今日はいい天気です。" as NSString).draw(at: CGPoint(x: 25, y: 56), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 28), .foregroundColor: UIColor.black,
+            ])
+        }
+        let started = expectation(description: "The model request starts")
+        let (replies, reply) = AsyncStream<String>.makeStream()
+        defer { reply.finish() }
+        let session = ReaderTranslationSession(model: { _, _, _ in
+            started.fulfill()
+            guard let text = await replies.first(where: { _ in true }) else { return nil }
+            return ReaderImprovedTranslation(entries: [(1, text)], terms: [])
+        })
+        session.toggle()
+        defer { session.stop() }
+        let page = ReaderTranslationJob(index: 0, key: "page 1") { image }
+        let next = ReaderTranslationJob(index: 1, key: "page 2") { image }
+        func waitUntil(_ predicate: () -> Bool) async throws {
+            for _ in 0..<150 {
+                if predicate() { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTFail("Timed out waiting for the reader state")
+        }
+
+        session.follow([page], language: "ja")
+        await fulfillment(of: [started], timeout: 5)
+        let waiting = try XCTUnwrap(session.progress(for: page.key))
+        XCTAssertTrue(waiting.translating, "The lines went to the translator")
+        XCTAssertFalse(waiting.read.isEmpty)
+        XCTAssertTrue(waiting.read.allSatisfy { $0.text.contains("天気") || $0.text.contains("今日") }, "What waits is what was read")
+        XCTAssertNil(session.balloons(for: page.key))
+
+        // Turning to the next page: the page being translated is finished, its steps no longer drawn.
+        session.follow([next, page], language: "ja", visibleCount: 1)
+        XCTAssertTrue(session.isWorking(on: page.key))
+        XCTAssertNil(session.progress(for: page.key), "A page off screen draws nothing")
+        // Back again: it shows where it is at once.
+        session.follow([page], language: "ja")
+        XCTAssertEqual(session.progress(for: page.key)?.translating, true)
+
+        reply.yield("오늘은 날씨가 좋네요.")
+        try await waitUntil { session.balloons(for: page.key) != nil }
+        XCTAssertNil(session.progress(for: page.key), "The translation takes the steps' place")
+        XCTAssertEqual(session.balloons(for: page.key)?.map(\.text), ["오늘은 날씨가 좋네요."])
+        session.stop()
+        XCTAssertNil(session.progress(for: page.key))
+    }
+
+    /// Lines standing in for a translation sit inside the balloon's label, centred, no taller than the lettering.
+    func testSkeletonLinesFitTheLabelAndFollowTheLettering() {
+        let tall = CGRect(x: 100, y: 50, width: 40, height: 200)
+        let lines = TranslationSkeletonView.lines(in: tall, characterHeight: 18)
+        XCTAssertFalse(lines.isEmpty)
+        XCTAssertLessThanOrEqual(lines.count, 5)
+        for line in lines {
+            XCTAssertTrue(tall.insetBy(dx: -0.5, dy: -0.5).contains(line), "\(line) inside \(tall)")
+            XCTAssertLessThanOrEqual(line.height, 18 * 0.55 + 0.01)
+            XCTAssertEqual(line.midX, tall.midX, accuracy: 0.5)
+        }
+        let top = lines.first!.minY - tall.minY, bottom = tall.maxY - lines.last!.maxY
+        XCTAssertEqual(top, bottom, accuracy: 1, "Centred like set text")
+        XCTAssertLessThan(lines.last!.width, lines.first!.width, "The last line runs short")
+        XCTAssertEqual(TranslationSkeletonView.lines(in: CGRect(x: 0, y: 0, width: 120, height: 14), characterHeight: nil).count, 1)
+        XCTAssertTrue(TranslationSkeletonView.lines(in: CGRect(x: 0, y: 0, width: 1, height: 1), characterHeight: nil).isEmpty)
+    }
+
+    /// Blocks keep their glow until the lines go out; then only the balloons being translated keep it, and the
+    /// skeleton goes once the translation is set over it.
+    @MainActor func testSkeletonKeepsTheGlowOnlyOnBalloonsBeingTranslated() throws {
+        let view = TranslatedPageView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 1200)).image { _ in }
+        view.configure(image, regions: [])
+        view.layoutIfNeeded()
+        let scroll = try XCTUnwrap(view.subviews.compactMap { $0 as? PageScrollView }.first)
+        scroll.layoutIfNeeded()
+        let speech = CGRect(x: 0.1, y: 0.6, width: 0.2, height: 0.3), effect = CGRect(x: 0.6, y: 0.2, width: 0.1, height: 0.1)
+        var progress = ReaderTranslationProgress(blocks: [speech, effect])
+        scroll.setTranslationProgress(progress, style: ReaderTranslationStyle())
+        let skeleton = try XCTUnwrap(scroll.imageView.subviews.compactMap { $0 as? TranslationSkeletonView }.first)
+        skeleton.layoutIfNeeded()
+        XCTAssertTrue(skeleton.isShowing)
+        let glows = skeleton.layer.sublayers?.count ?? 0
+        XCTAssertEqual(glows, 2, "One glow per block")
+
+        progress.read = [ReaderTextRegion(text: "今日", bounds: speech.insetBy(dx: 0.02, dy: 0.02))]
+        progress.translating = true
+        scroll.setTranslationProgress(progress, style: ReaderTranslationStyle())
+        let fading = (skeleton.layer.sublayers ?? []).filter { $0.opacity == 0 }
+        XCTAssertEqual(fading.count, 1, "The effect's glow lets go")
+
+        scroll.setTranslation([ReaderTextRegion(text: "오늘", bounds: speech.insetBy(dx: 0.02, dy: 0.02))])
+        XCTAssertNotNil(scroll.imageView.layer.sublayers?.lazy.compactMap { $0.animation(forKey: "reveal") }.first
+            ?? scroll.imageView.subviews.lazy.compactMap { $0.layer.animation(forKey: "reveal") }.first,
+            "The translation fades in over its skeleton")
+        scroll.setTranslationProgress(nil, style: ReaderTranslationStyle())
+        XCTAssertNotNil(skeleton.superview, "It fades before it goes")
+    }
+
     /// Scrolling or zooming to the next page must not throw away the page being translated and read it again.
     @MainActor func testAITranslationFinishesTheNeighbouringPageInsteadOfStartingItAgain() async throws {
         guard #available(iOS 18, *) else { throw XCTSkip("Requires Vision OCR") }
@@ -1878,6 +1988,23 @@ extension ReaderUXTests {
         page.update(image: full, contentID: "page-2")
         page.layoutIfNeeded()
         XCTAssertEqual(page.zoomScale, 1, accuracy: 0.01, "A different page still starts fitted to the viewport")
+    }
+
+    /// A preview of another shape than its page (a cropped list thumbnail) must not leave the page letterboxed in the
+    /// preview's frame: translated balloons are placed on the frame and would sit off their lettering.
+    @MainActor func testPageOfAnotherShapeThanItsPreviewIsLaidOutAgain() {
+        let page = PageScrollView()
+        page.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let thumbnail = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 600)).image { _ in }
+        let full = UIGraphicsImageRenderer(size: CGSize(width: 1512, height: 2150)).image { _ in }
+        page.update(image: thumbnail, contentID: "page-1")
+        page.layoutIfNeeded()
+        page.update(image: full, contentID: "page-1")
+        page.layoutIfNeeded()
+        let frame = page.imageView.bounds.size
+        XCTAssertEqual(frame.width / frame.height, 1512 / 2150, accuracy: 0.002, "The frame takes the page's own shape")
+        XCTAssertTrue(PageScrollView.sameShape(CGSize(width: 232, height: 330), CGSize(width: 1512, height: 2150)), "Rounding is the same shape")
+        XCTAssertFalse(PageScrollView.sameShape(CGSize(width: 800, height: 1200), CGSize(width: 1512, height: 2150)))
     }
 
     @MainActor private func pagerFixture(current: Binding<Int>, images: PageImageStore,

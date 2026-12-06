@@ -293,6 +293,13 @@ actor FixtureContentSource: ContentProviding {
         if thumbnail && ProcessInfo.processInfo.arguments.contains("--native-content-long-feed") { try await Task.sleep(for: .milliseconds(180)) }
         if thumbnail && ProcessInfo.processInfo.arguments.contains("--slow-detail-cover-test") { try await Task.sleep(for: .seconds(20)) }
         if ProcessInfo.processInfo.arguments.contains("--native-content-image-error") { throw URLError(.timedOut) }
+        // Real comic pages from a folder on the Mac (`-readerSamplePages <folder>`), to watch AI translation run on them.
+        if !thumbnail, let folder = UserDefaults.standard.string(forKey: "readerSamplePages"),
+           let names = try? FileManager.default.contentsOfDirectory(atPath: folder).filter({ $0.hasSuffix(".png") || $0.hasSuffix(".webp") || $0.hasSuffix(".jpg") }).sorted(),
+           !names.isEmpty, let index = Int(page.name.prefix { $0.isNumber }),
+           let data = FileManager.default.contents(atPath: folder + "/" + names[index % names.count]) {
+            return data
+        }
         return await MainActor.run {
             let short = ProcessInfo.processInfo.arguments.contains("--reader-short-page-test")
             // A webtoon-like strip, far taller than the screen.
