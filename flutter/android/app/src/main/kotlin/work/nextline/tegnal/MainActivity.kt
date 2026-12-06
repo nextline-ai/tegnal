@@ -215,6 +215,7 @@ class MainActivity : FlutterActivity() {
         CensorDetector.register(flutterEngine.dartExecutor.binaryMessenger)
         // Which way the phone is held, for video mode's full player.
         DeviceTurn.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        DeviceProof.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // Learning mode's sounds, on the media volume.
         StudySound.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // Alerts for a new cheat-sheet edition.

@@ -22,6 +22,20 @@ class _Transport implements ChatTransport {
   Future<(int, Stream<List<int>>)> stream(ChatHttpRequest request) async => (404, const Stream<List<int>>.empty());
 }
 
+/// A proof made of fixed values.
+class _Prover extends DeviceProver {
+  const _Prover();
+  @override
+  bool isAvailable(CloudTranslationStatus status) => true;
+  @override
+  Future<Map<String, Object?>> proof(String challenge, CloudTranslationStatus status) async => {
+    'platform': 'android',
+    'challenge': challenge,
+    'integrityToken': 'tok',
+    'hardware': 'a' * 64,
+  };
+}
+
 Map<String, Object?> _body(ChatHttpRequest request) => jsonDecode(utf8.decode(request.body ?? const [])) as Map<String, Object?>;
 
 void main() {
@@ -35,6 +49,7 @@ void main() {
     key: key,
     anthropic: Uri.parse('https://anthropic.test/v1/messages'),
     serverEnabled: () => server,
+    prover: const _Prover(),
   );
 
   setUp(() {
@@ -272,6 +287,18 @@ void main() {
     }
     expect(const CloudTranslationError(CloudTranslationFailure.pagesUsedUp).allowsDeviceFallback, isTrue);
     expect(const CloudTranslationError(CloudTranslationFailure.pagesUsedUp).lasts, isTrue);
+    // Pages refilled each day (2026-12-06): the error carries how many come back, and its message is not the plain one.
+    transport.respond = (_) => (429, '{"error":"pages","pages":{"weekly":300,"weeklyLeft":0,"resetsAt":"2026-12-06T15:00:00Z","daily":40,"shared":0,"sharedMax":100}}');
+    await expectLater(
+      translator().translate(const CloudTranslationRequest(lines: ['x'], target: 'ko')),
+      throwsA(isA<CloudTranslationError>()
+          .having((error) => error.daily, 'daily', 40)
+          .having((error) => error.message, 'message', isNot(const CloudTranslationError(CloudTranslationFailure.pagesUsedUp).message))),
+    );
+    final daily = CloudTranslationPages.parse({'weekly': 300, 'weeklyLeft': 12, 'daily': 40, 'shared': 7, 'sharedMax': 100})!;
+    expect((daily.daily, daily.shared, daily.sharedMax), (40, 7, 100));
+    final weekly = CloudTranslationPages.parse({'weekly': 200, 'weeklyLeft': 3})!;
+    expect((weekly.daily, weekly.sharedMax), (null, null));
     expect(const CloudTranslationError(CloudTranslationFailure.refused).lasts, isFalse);
     expect(const CloudTranslationError(CloudTranslationFailure.ownKey).allowsDeviceFallback, isFalse);
   });
@@ -362,6 +389,91 @@ void main() {
     // No work is held back by its tags here: the page goes to the reader's own service whatever the work is tagged.
     await service.translate(const CloudTranslationRequest(lines: ['x'], target: 'ko', tags: ['female:Low_Lolicon']));
     expect(transport.requests, hasLength(2));
+  });
+
+  test('tiers and the limited-time benefit are read (2026-12-06 (d))', () async {
+    transport.respond = (_) => (
+      200,
+      '{"enabled":true,"tier":"테스터","rank":"tester","batchPages":3,"verified":false,"attest":{"mode":"off"},'
+          '"pages":{"weekly":500,"weeklyLeft":480,"resetsAt":"2026-12-06T15:00:00Z","unlimitedUntil":null,"daily":75,"shared":0,"sharedMax":100,'
+          '"base":{"weekly":200,"daily":29},"benefitUntil":"2027-02-28T15:00:00Z"},'
+          '"ranks":[{"rank":"base","label":"","weekly":200,"daily":29,"shared":0,"until":null},'
+          '{"rank":"tester","label":"테스터","weekly":500,"daily":75,"shared":100,"until":"2027-02-28T15:00:00Z"},'
+          '{"rank":"admin","label":"관리자","weekly":5000,"daily":715,"shared":0,"until":null}]}',
+    );
+    final service = translator();
+    await service.refresh();
+    final status = service.status!;
+    expect(status.rank, 'tester');
+    expect(status.ranks.map((r) => r.kind), [CloudTranslationRankKind.base, CloudTranslationRankKind.tester, CloudTranslationRankKind.admin]);
+    final end = DateTime.utc(2027, 2, 28, 15);
+    expect(status.ranks[1].until, end);
+    expect(status.ranks[1].lastDay, end.subtract(const Duration(seconds: 1)));
+    expect(status.ranks[2].until, isNull);
+    expect(status.pages!.base, (weekly: 200, daily: 29));
+    expect(status.pages!.benefitUntil, end);
+    expect(status.pages!.hasBenefit(end.subtract(const Duration(seconds: 1))), isTrue);
+    expect(status.pages!.hasBenefit(end), isFalse);
+    expect(status.wantsProof, isFalse);
+    expect(transport.requests.map((r) => r.url.path), ['/v1/translation']);
+    // A page answer keeps the tier and ladder.
+    transport.respond = (_) => (200, '{"translations":["a"],"pages":{"weekly":500,"weeklyLeft":479,"daily":75}}');
+    await service.translate(const CloudTranslationRequest(lines: ['x'], target: 'ko'));
+    expect(service.status!.rank, 'tester');
+    expect(service.status!.ranks.length, 3);
+    expect(service.pages!.weeklyLeft, 479);
+    // An older server sends none of it.
+    final old = CloudTranslationPages.parse({'weekly': 300, 'weeklyLeft': 12})!;
+    expect(old.base, isNull);
+    expect(old.benefitUntil, isNull);
+  });
+
+  test('the device proves itself once when the server asks; an unproved page says why', () async {
+    var verified = true;
+    Map<String, Object?>? sent;
+    transport.respond = (request) => switch (request.url.path) {
+      '/v1/attest/challenge' => (200, '{"challenge":"1.abc.mac"}'),
+      '/v1/attest' => () {
+        sent = _body(request);
+        return verified
+            ? (200, '{"verified":true,"fresh":true,"pages":{"weekly":200,"weeklyLeft":200,"daily":29}}')
+            : (200, '{"verified":false,"reason":"unavailable"}');
+      }(),
+      _ => (200, '{"enabled":true,"tier":"","verified":false,"attest":{"mode":"soft","cloudProject":123},"pages":{"weekly":200,"weeklyLeft":0,"daily":29}}'),
+    };
+    final service = translator();
+    await service.refresh();
+    expect(transport.requests.map((r) => r.url.path), ['/v1/translation', '/v1/attest/challenge', '/v1/attest']);
+    expect(sent, {'platform': 'android', 'challenge': '1.abc.mac', 'integrityToken': 'tok', 'hardware': 'a' * 64});
+    expect(service.status!.verified, isTrue);
+    expect(service.status!.cloudProject, 123);
+    expect(service.pages!.weeklyLeft, 200);
+
+    // Not verified (the server can't check yet): not tried again this launch.
+    transport.requests.clear();
+    verified = false;
+    final other = translator();
+    await other.refresh();
+    await other.refresh();
+    expect(transport.requests.map((r) => r.url.path), ['/v1/translation', '/v1/attest/challenge', '/v1/attest', '/v1/translation']);
+    expect(other.status!.verified, isFalse);
+
+    // Proofs off: nothing is sent.
+    transport.requests.clear();
+    transport.respond = (_) => (200, '{"enabled":true,"tier":"","verified":false,"attest":{"mode":"off"},"pages":{"weekly":200,"weeklyLeft":5,"daily":29}}');
+    await translator().refresh();
+    expect(transport.requests.map((r) => r.url.path), ['/v1/translation']);
+
+    // An unproved device's new page: the reason, and the device may translate it instead.
+    transport.respond = (_) => (429, '{"error":"unverified"}');
+    await expectLater(
+      translator().translate(const CloudTranslationRequest(lines: ['x'], target: 'ko')),
+      throwsA(const CloudTranslationError(CloudTranslationFailure.unverified)),
+    );
+    const unverified = CloudTranslationError(CloudTranslationFailure.unverified);
+    expect(unverified.allowsDeviceFallback, isTrue);
+    expect(unverified.lasts, isTrue);
+    expect(unverified.message, isNot(const CloudTranslationError(CloudTranslationFailure.off).message));
   });
 
   test('leftover small tsu is dropped unless the target is Japanese', () {

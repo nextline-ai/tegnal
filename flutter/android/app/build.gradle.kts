@@ -85,6 +85,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-language-id:17.0.0")
     // Google Play's own rating prompt (`StoreReview` in Dart), shown at a quiet moment.
     implementation("com.google.android.play:review:2.0.2")
+    // Device proof for AI translation pages: Play Integrity's verdict that this is the app from Google Play on a real device.
+    implementation("com.google.android.play:integrity:1.6.0")
     implementation("com.google.mlkit:translate:17.0.3")
     // Image Mode's censor: downloaded detection models (ONNX) run on the device with Microsoft's own runtime.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")

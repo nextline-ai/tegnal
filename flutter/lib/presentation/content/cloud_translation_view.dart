@@ -4,10 +4,12 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../../core/chat/cloud_translation.dart';
 import '../../core/support/l10n.dart';
+import '../booru/booru_post_view.dart' show openExternalLink;
 import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_rows.dart';
+import '../study_mode/study_symbols.dart' show studySymbol;
 import 'image_translation.dart' show AITranslationModel;
 import 'reader_models.dart';
 
@@ -38,11 +40,7 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
     widget.translator.refresh();
   }
 
-  static String _when(DateTime date) {
-    final local = date.toLocal();
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '${local.month}/${local.day} ${two(local.hour)}:${two(local.minute)}';
-  }
+  static String _when(DateTime date) => cloudTranslationTime(date);
 
   @override
   Widget build(BuildContext context) {
@@ -52,10 +50,26 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
       listenable: translator,
       builder: (context, _) {
         final pages = translator.pages;
-        final tier = translator.status?.tier ?? '';
+        final status = translator.status;
+        final tier = status?.tier ?? '';
+        final serverPages = !translator.usesOwnKey && translator.usesServer;
+        // A tier code's limited-time pages: a card that says so, and when they end (2026-12-06 (d)).
+        final rung = serverPages && status != null && pages != null
+            ? status.ranks
+                  .where((r) => r.rank == status.rank && r.kind != CloudTranslationRankKind.base && r.kind != CloudTranslationRankKind.review)
+                  .firstOrNull
+            : null;
+        final base = status?.ranks.where((r) => r.kind == CloudTranslationRankKind.base).firstOrNull;
         return SettingsPage(
           title: L10n.text('AI Translation'),
           children: [
+            if (rung != null) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: CloudTranslationBenefitCard(rung: rung, base: base, baseWeekly: pages?.base?.weekly),
+              ),
+              const SizedBox(height: 26),
+            ],
             FormSection(
               rowColor: row,
               header: Text(L10n.text('Pages')),
@@ -76,13 +90,49 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
                 else if (pages.isUnlimited() && pages.unlimitedUntil != null) ...[
                   SettingsValueRow(title: L10n.text('This Week'), value: L10n.text('Unlimited')),
                   SettingsValueRow(title: L10n.text('Unlimited Until'), value: _when(pages.unlimitedUntil!)),
+                ] else if (pages.daily case final daily?) ...[
+                  // Pages refill each day (00:00 KST) up to the most a device holds.
+                  SettingsValueRow(title: L10n.text('cloudTranslation.left'), value: L10n.text('%1\$@ of %2\$@ Pages Left', ['${pages.weeklyLeft}', '${pages.weekly}'])),
+                  if (pages.weeklyLeft >= pages.weekly)
+                    SettingsValueRow(title: L10n.text('Refills'), value: L10n.text('cloudTranslation.full'))
+                  else if (daily > 0 && pages.resetsAt != null)
+                    SettingsValueRow(title: L10n.text('Refills'), value: L10n.text('cloudTranslation.refill', ['$daily', _when(pages.resetsAt!)])),
+                  if (pages.sharedMax case final most? when most > 0)
+                    SettingsValueRow(
+                      title: L10n.text('cloudTranslation.sharedBack'),
+                      value: L10n.text('cloudTranslation.sharedBack.value', ['${pages.shared ?? 0}', '$most']),
+                    ),
                 ] else ...[
                   SettingsValueRow(title: L10n.text('This Week'), value: L10n.text('%1\$@ of %2\$@ Pages Left', ['${pages.weeklyLeft}', '${pages.weekly}'])),
                   if (pages.resetsAt case final resets?) SettingsValueRow(title: L10n.text('Refills'), value: _when(resets)),
                 ],
                 if (tier.isNotEmpty && !translator.usesOwnKey) SettingsValueRow(title: L10n.text('Tier'), value: tier),
+                if (serverPages && pages?.base != null)
+                  SettingsValueRow(
+                    title: L10n.text('cloudTranslation.base'),
+                    value: L10n.text('cloudTranslation.base.value', ['${pages!.base!.weekly}', '${pages.base!.daily}']),
+                  ),
+                if (serverPages && status != null && pages != null && status.attestMode != 'off')
+                  SettingsValueRow(
+                    title: L10n.text('cloudTranslation.verified'),
+                    value: L10n.text(status.verified ? 'cloudTranslation.verified.yes' : 'cloudTranslation.verified.no'),
+                  ),
               ],
             ),
+            if (serverPages && status != null && status.ranks.length > 1) ...[
+              const SizedBox(height: 26),
+              FormSection(
+                rowColor: row,
+                children: [
+                  SettingsLinkRow(
+                    key: const ValueKey('cloudTranslation.ranks'),
+                    title: L10n.text('cloudTranslation.ranks'),
+                    icon: CupertinoIcons.sparkles,
+                    onTap: () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => CloudTranslationRanksView(status: status))),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 26),
             FormSection(
               rowColor: row,
@@ -107,6 +157,335 @@ class _CloudTranslationSettingsViewState extends State<CloudTranslationSettingsV
           ],
         );
       },
+    );
+  }
+}
+
+/// A day for the tier pages, in the app's language: 2027년 2월 28일, 2027年2月28日, Feb 28, 2027.
+String cloudTranslationDay(DateTime date) {
+  final local = date.toLocal();
+  return switch (L10n.language) {
+    'ko' => '${local.year}년 ${local.month}월 ${local.day}일',
+    'ja' => '${local.year}年${local.month}月${local.day}日',
+    _ => '${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][local.month - 1]} ${local.day}, ${local.year}',
+  };
+}
+
+/// A tier's colours: testers violet to pink, contributors orange to pink, admins gold (as on iOS).
+List<Color> cloudTranslationRankColors(CloudTranslationRankKind? kind) => switch (kind) {
+  CloudTranslationRankKind.tester => const [Color(0xFF5C45F2), Color(0xFFB040ED), Color(0xFFFA5C9E)],
+  CloudTranslationRankKind.contributor => const [Color(0xFFFA7329), Color(0xFFF5456B), Color(0xFFD42E9E)],
+  CloudTranslationRankKind.admin => const [Color(0xFFED9E1A), Color(0xFFFA6E33), Color(0xFFDB385C)],
+  _ => const [Color(0xFF8E8E93), Color(0xFFAEAEB2)],
+};
+
+/// The tier's symbol: SF Symbols' person, flask, ladybug and crown where the icon font has them.
+Widget cloudTranslationRankSymbol(CloudTranslationRankKind? kind, {required double size, required Color color}) => switch (kind) {
+  CloudTranslationRankKind.admin => studySymbol('crown.fill', size: size, color: color) ?? Icon(CupertinoIcons.star_fill, size: size, color: color),
+  CloudTranslationRankKind.contributor => Icon(CupertinoIcons.ant_fill, size: size, color: color),
+  CloudTranslationRankKind.tester => Icon(CupertinoIcons.lab_flask_solid, size: size, color: color),
+  CloudTranslationRankKind.base => Icon(CupertinoIcons.person_fill, size: size, color: color),
+  _ => Icon(CupertinoIcons.checkmark_seal_fill, size: size, color: color),
+};
+
+/// The limited-time benefit (`CloudTranslationBenefitCard` on iOS): a bright card with the tier, its pages next to the
+/// base, and how long they last; after the end, a quiet thank-you that says the pages are back to the base.
+class CloudTranslationBenefitCard extends StatefulWidget {
+  const CloudTranslationBenefitCard({super.key, required this.rung, this.base, this.baseWeekly});
+  final CloudTranslationRank rung;
+  final CloudTranslationRank? base;
+  final int? baseWeekly;
+
+  @override
+  State<CloudTranslationBenefitCard> createState() => _CloudTranslationBenefitCardState();
+}
+
+class _CloudTranslationBenefitCardState extends State<CloudTranslationBenefitCard> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200), lowerBound: 0.45);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pulse
+        ..stop()
+        ..value = 1;
+    } else if (!_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  String get _endText {
+    final last = widget.rung.lastDay;
+    if (last == null) return L10n.text('cloudTranslation.benefit.noEnd');
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final local = last.toLocal();
+    final left = DateTime(local.year, local.month, local.day).difference(today).inHours ~/ 24;
+    return left <= 0
+        ? L10n.text('cloudTranslation.benefit.lastDay', [cloudTranslationDay(last)])
+        : L10n.text('cloudTranslation.benefit.until', [cloudTranslationDay(last), '$left']);
+  }
+
+  static String _times(double value) => value == value.roundToDouble() ? '${value.round()}' : value.toStringAsFixed(1);
+
+  Widget _chip(String text) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(color: const Color(0x33FFFFFF), borderRadius: BorderRadius.circular(99)),
+    child: Text(text, style: TegnalType.style(15, weight: FontWeight.w600, color: const Color(0xFFFFFFFF))),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final rung = widget.rung;
+    if (rung.until case final until? when !until.isAfter(DateTime.now())) return _ended(context);
+    const white = Color(0xFFFFFFFF);
+    final colors = cloudTranslationRankColors(rung.kind);
+    final base = widget.base;
+    final baseWeekly = base?.weekly ?? widget.baseWeekly ?? 0;
+    return Semantics(
+      container: true,
+      identifier: 'cloudTranslation.benefit',
+      child: Container(
+        key: const ValueKey('cloudTranslation.benefit'),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: [BoxShadow(color: colors.last.withValues(alpha: 0.35), blurRadius: 28, offset: const Offset(0, 6))],
+        ),
+        child: Stack(
+          children: [
+            const Positioned(top: -14, right: -18, child: Icon(CupertinoIcons.sparkles, size: 110, color: Color(0x2EFFFFFF))),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: const Color(0x38FFFFFF), borderRadius: BorderRadius.circular(99)),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FadeTransition(opacity: _pulse, child: const Icon(CupertinoIcons.sparkles, size: 14, color: white)),
+                        const SizedBox(width: 6),
+                        Text(L10n.text('cloudTranslation.benefit.badge'), style: TegnalType.style(12, weight: FontWeight.w700, color: white)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        alignment: Alignment.center,
+                        decoration: const BoxDecoration(color: Color(0x38FFFFFF), shape: BoxShape.circle),
+                        child: cloudTranslationRankSymbol(rung.kind, size: 22, color: white),
+                      ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          L10n.text('cloudTranslation.benefit.title', [rung.title]),
+                          style: TegnalType.style(22, weight: FontWeight.w700, color: white),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      L10n.text('cloudTranslation.benefit.most', ['${rung.weekly}']),
+                      style: TegnalType.style(34, weight: FontWeight.w800, color: white),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _chip(L10n.text('cloudTranslation.benefit.daily', ['${rung.daily}'])),
+                      if (baseWeekly > 0 && rung.weekly > baseWeekly) _chip(L10n.text('cloudTranslation.benefit.times', [_times(rung.weekly / baseWeekly)])),
+                      if (rung.shared > 0) _chip(L10n.text('cloudTranslation.benefit.shared', ['${rung.shared}'])),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      const Icon(CupertinoIcons.hourglass, size: 16, color: white),
+                      const SizedBox(width: 6),
+                      Flexible(child: Text(_endText, style: TegnalType.style(15, weight: FontWeight.w600, color: white))),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    L10n.text('cloudTranslation.benefit.footer', ['$baseWeekly']),
+                    style: TegnalType.style(13, color: white.withValues(alpha: 0.9)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _ended(BuildContext context) {
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return Container(
+      key: const ValueKey('cloudTranslation.benefit.ended'),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: FormColors.listRow.resolveFrom(context), borderRadius: BorderRadius.circular(18)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: secondary.withValues(alpha: 0.12), shape: BoxShape.circle),
+            child: cloudTranslationRankSymbol(widget.rung.kind, size: 18, color: secondary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(L10n.text('cloudTranslation.benefit.ended'), style: TegnalType.style(17, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context))),
+                const SizedBox(height: 4),
+                Text(L10n.text('cloudTranslation.benefit.ended.body', [widget.rung.title]), style: TegnalType.style(15, color: secondary)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Every tier and its translation pages (`CloudTranslationRanksView` on iOS): the base everyone keeps, then the
+/// limited-time benefits of testers, contributors and admins, with who holds each and the way to the Discord.
+class CloudTranslationRanksView extends StatelessWidget {
+  const CloudTranslationRanksView({super.key, required this.status});
+  final CloudTranslationStatus status;
+  static const discord = 'https://discord.gg/DFT9Hm66Gz';
+
+  bool _isMine(CloudTranslationRank rung) =>
+      rung.kind == CloudTranslationRankKind.base ? status.rank == null || status.rank == 'review' : rung.rank == status.rank;
+
+  String _period(CloudTranslationRank rung) {
+    if (rung.kind == CloudTranslationRankKind.base) return L10n.text('cloudTranslation.ranks.ongoing');
+    final last = rung.lastDay;
+    return last == null ? L10n.text('cloudTranslation.ranks.limitedNoEnd') : L10n.text('cloudTranslation.ranks.limited', [cloudTranslationDay(last)]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = FormColors.listRow.resolveFrom(context);
+    final tint = TegnalColors.tint.resolveFrom(context);
+    final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
+    return SettingsPage(
+      title: L10n.text('cloudTranslation.ranks'),
+      children: [
+        FormSection(
+          rowColor: row,
+          footer: Text(L10n.text('cloudTranslation.ranks.footer')),
+          children: [
+            for (final rung in status.ranks)
+              FormRow(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: rung.kind == CloudTranslationRankKind.base ? [tint, tint] : cloudTranslationRankColors(rung.kind),
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                        ),
+                        child: cloudTranslationRankSymbol(rung.kind, size: 18, color: const Color(0xFFFFFFFF)),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(rung.title, style: TegnalType.style(17, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context))),
+                                ),
+                                if (_isMine(rung)) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(99)),
+                                    child: Text(
+                                      L10n.text('cloudTranslation.ranks.mine'),
+                                      style: TegnalType.style(11, weight: FontWeight.w700, color: const Color(0xFFFFFFFF)),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(rung.who, style: TegnalType.style(15, color: secondary)),
+                            const SizedBox(height: 3),
+                            Text(
+                              L10n.text('cloudTranslation.rank.pages', ['${rung.weekly}', '${rung.daily}']),
+                              style: TegnalType.style(15, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              _period(rung),
+                              style: TegnalType.style(
+                                12,
+                                weight: FontWeight.w600,
+                                color: rung.kind == CloudTranslationRankKind.base ? secondary : CupertinoColors.systemOrange.resolveFrom(context),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 26),
+        FormSection(
+          rowColor: row,
+          footer: Text(L10n.text('cloudTranslation.ranks.discord.footer')),
+          children: [
+            SettingsLinkRow(
+              key: const ValueKey('cloudTranslation.ranks.discord'),
+              title: L10n.text('cloudTranslation.ranks.discord'),
+              icon: CupertinoIcons.chat_bubble_2_fill,
+              tinted: true,
+              chevron: false,
+              onTap: () => openExternalLink(discord),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

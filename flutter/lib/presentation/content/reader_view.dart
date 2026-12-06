@@ -1030,7 +1030,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
             ReaderTranslationReportOutcome.translatedAgain => L10n.text('Translated again. Report it again if it’s still wrong.'),
             ReaderTranslationReportOutcome.sent => L10n.text('Thanks. Pages many readers report are translated again.'),
             ReaderTranslationReportOutcome.pagesUsedUp => L10n.text(
-              "Thanks. This week's AI translation pages are used up, so the page wasn't translated again.",
+              "Thanks. Your AI translation pages are used up, so the page wasn't translated again.",
             ),
             ReaderTranslationReportOutcome.failed => L10n.text('The report couldn’t be sent. Try again later.'),
           });

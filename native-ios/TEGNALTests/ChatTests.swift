@@ -1376,13 +1376,112 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
     }
 }
 
+/// A proof made of fixed values.
+struct StubDeviceProver: DeviceProver {
+    var isAvailable = true
+    func proof(for challenge: String) async throws -> DeviceProof {
+        DeviceProof(challenge: challenge, keyId: "key", attestation: "YXR0", deviceToken: "dG9r")
+    }
+}
+
 /// AI translation through the chat server (cloud-translation.md).
 @MainActor final class CloudTranslationTests: XCTestCase {
     private func translator(_ transport: StubChatTransport, own: CloudTranslationOwnKey? = nil,
-                            credentials: ChatMemoryCredentials = ChatMemoryCredentials(token: "dev.tok"), server: Bool = true) -> CloudTranslator {
+                            credentials: ChatMemoryCredentials = ChatMemoryCredentials(token: "dev.tok"), server: Bool = true,
+                            prover: any DeviceProver = StubDeviceProver()) -> CloudTranslator {
         let base = URL(string: "https://chat.test")!
         return CloudTranslator(client: CloudTranslationClient(base: base, transport: transport, anthropic: URL(string: "https://anthropic.test/v1/messages")!),
-                               chat: ChatClient(base: base, transport: transport), credentials: credentials, ownKey: { own }, serverEnabled: { server })
+                               chat: ChatClient(base: base, transport: transport), credentials: credentials, ownKey: { own }, serverEnabled: { server },
+                               prover: prover)
+    }
+
+    /// 2026-12-06 (d): the status carries the device's tier, the ladder (base first) and the limited-time end; after the
+    /// end the base applies again.
+    func testTiersAndTheLimitedTimeBenefitAreRead() async throws {
+        let transport = StubChatTransport()
+        transport.respond = { _ in
+            (200, #"{"enabled":true,"model":"claude-haiku-5-5","tier":"테스터","rank":"tester","batchPages":3,"verified":false,"attest":{"mode":"off"},"pages":{"weekly":500,"weeklyLeft":480,"resetsAt":"2026-12-06T15:00:00Z","unlimitedUntil":null,"daily":75,"shared":0,"sharedMax":100,"base":{"weekly":200,"daily":29},"benefitUntil":"2027-02-28T15:00:00Z"},"ranks":[{"rank":"base","label":"","weekly":200,"daily":29,"shared":0,"until":null},{"rank":"tester","label":"테스터","weekly":500,"daily":75,"shared":100,"until":"2027-02-28T15:00:00Z"},{"rank":"admin","label":"관리자","weekly":5000,"daily":715,"shared":0,"until":null}]}"#)
+        }
+        let service = translator(transport)
+        await service.refresh()
+        let status = try XCTUnwrap(service.status)
+        XCTAssertEqual(status.rank, "tester")
+        XCTAssertEqual(status.ranks.map(\.kind), [.base, .tester, .admin])
+        XCTAssertEqual(status.ranks[1].until, ChatDate.parse("2027-02-28T15:00:00Z"))
+        XCTAssertNil(status.ranks[2].until)
+        XCTAssertEqual(status.pages?.base, CloudTranslationPages.Base(weekly: 200, daily: 29))
+        let end = try XCTUnwrap(status.pages?.benefitUntil)
+        XCTAssertTrue(status.pages?.hasBenefit(at: end.addingTimeInterval(-1)) == true)
+        XCTAssertFalse(status.pages?.hasBenefit(at: end) == true)
+        XCTAssertFalse(status.wantsProof)
+        XCTAssertNotEqual(status.ranks[1].title, "")
+        XCTAssertNotEqual(status.ranks[1].who, "")
+        // The last day shown is the day before an end at 00:00 KST.
+        XCTAssertEqual(status.ranks[1].lastDay, end.addingTimeInterval(-1))
+        // An older server sends none of it.
+        let old = try JSONDecoder().decode(CloudTranslationPages.self, from: Data(#"{"weekly":300,"weeklyLeft":12}"#.utf8))
+        XCTAssertNil(old.base)
+        XCTAssertNil(old.benefitUntil)
+    }
+
+    /// The server asks for a proof (soft or required): a challenge, the proof, then the device is verified with its first
+    /// pages. Tried once a launch, never while proofs are off; a refused page says why.
+    func testTheDeviceProvesItselfOnceWhenTheServerAsks() async throws {
+        let transport = StubChatTransport()
+        var paths: [String] = []
+        var sent: [String: Any] = [:]
+        var verifiedAnswer = true
+        transport.respond = { request in
+            paths.append(request.url?.path ?? "")
+            switch request.url?.path {
+            case "/v1/attest/challenge": return (200, #"{"challenge":"1.abc.mac"}"#)
+            case "/v1/attest":
+                sent = self.body(request)
+                return verifiedAnswer ? (200, #"{"verified":true,"fresh":true,"pages":{"weekly":200,"weeklyLeft":200,"daily":29}}"#)
+                    : (200, #"{"verified":false,"reason":"unavailable"}"#)
+            case "/v1/translate": return (429, #"{"error":"unverified"}"#)
+            default: return (200, #"{"enabled":true,"tier":"","verified":false,"attest":{"mode":"soft"},"pages":{"weekly":200,"weeklyLeft":0,"daily":29}}"#)
+            }
+        }
+        let service = translator(transport)
+        await service.refresh()
+        XCTAssertEqual(paths, ["/v1/translation", "/v1/attest/challenge", "/v1/attest"])
+        XCTAssertEqual(sent["platform"] as? String, "ios")
+        XCTAssertEqual(sent["challenge"] as? String, "1.abc.mac")
+        XCTAssertEqual(sent["keyId"] as? String, "key")
+        XCTAssertEqual(sent["attestation"] as? String, "YXR0")
+        XCTAssertEqual(sent["deviceToken"] as? String, "dG9r")
+        XCTAssertEqual(service.status?.verified, true)
+        XCTAssertEqual(service.pages?.weeklyLeft, 200)
+        XCTAssertEqual(service.status?.attestMode, "soft")
+
+        // Not verified (the server can't check yet): not tried again this launch.
+        paths = []; verifiedAnswer = false
+        let other = translator(transport)
+        await other.refresh()
+        await other.refresh()
+        XCTAssertEqual(paths, ["/v1/translation", "/v1/attest/challenge", "/v1/attest", "/v1/translation"])
+        XCTAssertEqual(other.status?.verified, false)
+
+        // Proofs off: nothing is sent.
+        paths = []
+        transport.respond = { request in
+            paths.append(request.url?.path ?? "")
+            return (200, #"{"enabled":true,"tier":"","verified":false,"attest":{"mode":"off"},"pages":{"weekly":200,"weeklyLeft":5,"daily":29}}"#)
+        }
+        await translator(transport).refresh()
+        XCTAssertEqual(paths, ["/v1/translation"])
+
+        // An unproved device's new page: the reason, and the device may translate it instead.
+        transport.respond = { _ in (429, #"{"error":"unverified"}"#) }
+        do {
+            _ = try await translator(transport).translate(CloudTranslationRequest(lines: ["x"], target: "ko"))
+            XCTFail("unverified expected")
+        } catch let error as CloudTranslationError {
+            XCTAssertEqual(error, .unverified)
+            XCTAssertTrue(error.allowsDeviceFallback)
+            XCTAssertNotEqual(error.errorDescription, CloudTranslationError.off.errorDescription)
+        }
     }
 
     /// Claude AI Translation switched off (Settings → Language & Translation): the reader's session has no server service,
@@ -1499,6 +1598,8 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         let transport = StubChatTransport()
         let cases: [(Int, String, CloudTranslationError)] = [
             (429, #"{"error":"pages","pages":{"weekly":200,"weeklyLeft":0,"resetsAt":"2026-12-06T15:00:00Z"}}"#, .pagesUsedUp(ChatDate.parse("2026-12-06T15:00:00Z"))),
+            (429, #"{"error":"pages","pages":{"weekly":300,"weeklyLeft":0,"resetsAt":"2026-12-06T15:00:00Z","daily":40,"shared":0,"sharedMax":100}}"#,
+             .pagesUsedUp(ChatDate.parse("2026-12-06T15:00:00Z"), daily: 40)),
             (429, #"{"error":"budget"}"#, .budget),
             (422, #"{"error":"refused"}"#, .refused),
             (403, #"{"error":"blocked"}"#, .blocked),
@@ -1516,6 +1617,19 @@ final class StubChatTransport: ChatTransport, @unchecked Sendable {
         }
         XCTAssertTrue(CloudTranslationError.pagesUsedUp(nil).allowsDeviceFallback)
         XCTAssertFalse(CloudTranslationError.ownKey("x").allowsDeviceFallback)
+    }
+
+    /// Pages refilled each day (2026-12-06): the daily amount and the pages given back for sharing are read, the used-up
+    /// message says how many come back, and a server that counts weeks still reads as before.
+    func testDailyPagesAreReadAndTheUsedUpMessageSaysHowManyComeBack() throws {
+        let daily = try JSONDecoder().decode(CloudTranslationPages.self, from: Data(#"{"weekly":300,"weeklyLeft":12,"resetsAt":"2026-12-06T15:00:00Z","unlimitedUntil":null,"daily":40,"shared":7,"sharedMax":100}"#.utf8))
+        XCTAssertEqual(daily, CloudTranslationPages(weekly: 300, weeklyLeft: 12, resetsAt: ChatDate.parse("2026-12-06T15:00:00Z"), daily: 40, shared: 7, sharedMax: 100))
+        let weekly = try JSONDecoder().decode(CloudTranslationPages.self, from: Data(#"{"weekly":200,"weeklyLeft":3}"#.utf8))
+        XCTAssertNil(weekly.daily)
+        XCTAssertNil(weekly.sharedMax)
+        let message = try XCTUnwrap(CloudTranslationError.pagesUsedUp(Date(timeIntervalSince1970: 1_796_569_200), daily: 40).errorDescription)
+        XCTAssertTrue(message.contains("40"), message)
+        XCTAssertNotEqual(message, CloudTranslationError.pagesUsedUp(Date(timeIntervalSince1970: 1_796_569_200)).errorDescription)
     }
 
     func testAnUnknownDeviceRegistersAndAStaleTokenIsReplacedOnce() async throws {

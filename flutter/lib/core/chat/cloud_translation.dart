@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import '../content/manga_urls.dart' show ContentPreferences;
 import '../content/site_account.dart' show SecretStore, SiteAccount;
@@ -12,22 +15,50 @@ import 'chat_models.dart' show ChatDate, ChatError;
 
 // AI translation through the chat server (docs/features/cloud-translation.md, `CloudTranslation.swift` on iOS). The page
 // is read on the device; only its lines go to the server, which answers from the translations other readers already made
-// or asks Claude, and counts pages a week. With the reader's own Anthropic API key the request goes from this device to
-// Anthropic instead, and the key stays in the device's secure storage.
+// or asks Claude, and counts pages (refilled each day). With the reader's own Anthropic API key the request goes from this
+// device to Anthropic instead, and the key stays in the device's secure storage.
 
-/// This device's translation pages for the week.
+/// This device's translation pages. Since 2026-12-06 the server refills them each day: [weekly] is the most the device
+/// holds, [weeklyLeft] what it holds now and [resetsAt] the next 00:00 KST, when [daily] pages come back (an older server
+/// sends no `daily`, and then they are the week's pages, back on Monday). [shared]: pages given back this week because
+/// others read pages this device translated, at most [sharedMax].
 class CloudTranslationPages {
-  const CloudTranslationPages({required this.weekly, required this.weeklyLeft, this.resetsAt, this.unlimitedUntil});
+  const CloudTranslationPages({
+    required this.weekly,
+    required this.weeklyLeft,
+    this.resetsAt,
+    this.unlimitedUntil,
+    this.daily,
+    this.shared,
+    this.sharedMax,
+    this.base,
+    this.benefitUntil,
+  });
   final int weekly;
   final int weeklyLeft;
 
-  /// When the week's pages come back (Monday 00:00 KST).
+  /// When pages come back next.
   final DateTime? resetsAt;
 
   /// Until then pages are not limited (a time-boxed offer); null when there is none.
   final DateTime? unlimitedUntil;
 
+  /// Pages that come back each day; null from a server that counts weeks.
+  final int? daily;
+  final int? shared;
+  final int? sharedMax;
+
+  /// What every device keeps for good (2026-12-06 (d)): the most a device holds and the pages back each day without a
+  /// code, or after a code's limited-time benefit ends. Null from an older server.
+  final ({int weekly, int daily})? base;
+
+  /// When the tier code's limited-time pages end and the base applies again; null when they don't end (or no code).
+  final DateTime? benefitUntil;
+
   bool isUnlimited([DateTime? now]) => unlimitedUntil?.isAfter(now ?? DateTime.now()) ?? false;
+
+  /// A tier code's limited-time pages apply right now.
+  bool hasBenefit([DateTime? now]) => benefitUntil?.isAfter(now ?? DateTime.now()) ?? false;
 
   static CloudTranslationPages? parse(Object? raw) {
     if (raw is! Map || raw['weekly'] is! num || raw['weeklyLeft'] is! num) return null;
@@ -36,12 +67,91 @@ class CloudTranslationPages {
       weeklyLeft: (raw['weeklyLeft'] as num).toInt(),
       resetsAt: ChatDate.parse(raw['resetsAt']),
       unlimitedUntil: ChatDate.parse(raw['unlimitedUntil']),
+      daily: raw['daily'] is num ? (raw['daily'] as num).toInt() : null,
+      shared: raw['shared'] is num ? (raw['shared'] as num).toInt() : null,
+      sharedMax: raw['sharedMax'] is num ? (raw['sharedMax'] as num).toInt() : null,
+      base: switch (raw['base']) {
+        {'weekly': final num weekly, 'daily': final num daily} => (weekly: weekly.toInt(), daily: daily.toInt()),
+        _ => null,
+      },
+      benefitUntil: ChatDate.parse(raw['benefitUntil']),
     );
   }
 }
 
+/// A tier: the base every device has, then testers (Discord members), contributors (enough valid bug reports) and admins.
+enum CloudTranslationRankKind { base, tester, contributor, admin, review }
+
+/// A rung of the tier ladder the server shows (2026-12-06 (d)), with its pages and, for limited-time benefits, the end.
+@immutable
+class CloudTranslationRank {
+  const CloudTranslationRank({required this.rank, this.label = '', required this.weekly, required this.daily, this.shared = 0, this.until});
+  final String rank;
+  final String label;
+  final int weekly;
+  final int daily;
+  final int shared;
+  final DateTime? until;
+
+  CloudTranslationRankKind? get kind => CloudTranslationRankKind.values.where((kind) => kind.name == rank).firstOrNull;
+
+  /// The last moment shown to the reader: an end at 00:00 shows the day before.
+  DateTime? get lastDay => until?.subtract(const Duration(seconds: 1));
+
+  /// The tier's name in the app's language (the server's label is the operator's, in Korean).
+  String get title => switch (kind) {
+    CloudTranslationRankKind.base => L10n.text('cloudTranslation.rank.base'),
+    CloudTranslationRankKind.tester => L10n.text('cloudTranslation.rank.tester'),
+    CloudTranslationRankKind.contributor => L10n.text('cloudTranslation.rank.contributor'),
+    CloudTranslationRankKind.admin => L10n.text('cloudTranslation.rank.admin'),
+    CloudTranslationRankKind.review || null => label,
+  };
+
+  /// Who holds the tier.
+  String get who => switch (kind) {
+    CloudTranslationRankKind.base => L10n.text('cloudTranslation.rank.base.who'),
+    CloudTranslationRankKind.tester => L10n.text('cloudTranslation.rank.tester.who'),
+    CloudTranslationRankKind.contributor => L10n.text('cloudTranslation.rank.contributor.who'),
+    CloudTranslationRankKind.admin => L10n.text('cloudTranslation.rank.admin.who'),
+    CloudTranslationRankKind.review || null => '',
+  };
+
+  static CloudTranslationRank? parse(Object? raw) {
+    if (raw is! Map || raw['rank'] is! String || raw['weekly'] is! num) return null;
+    return CloudTranslationRank(
+      rank: raw['rank'] as String,
+      label: raw['label'] is String ? raw['label'] as String : '',
+      weekly: (raw['weekly'] as num).toInt(),
+      daily: raw['daily'] is num ? (raw['daily'] as num).toInt() : 0,
+      shared: raw['shared'] is num ? (raw['shared'] as num).toInt() : 0,
+      until: ChatDate.parse(raw['until']),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CloudTranslationRank &&
+      other.rank == rank &&
+      other.label == label &&
+      other.weekly == weekly &&
+      other.daily == daily &&
+      other.shared == shared &&
+      other.until == until;
+  @override
+  int get hashCode => Object.hash(rank, label, weekly, daily, shared, until);
+}
+
+/// A time for the translation settings and messages, in this device's time zone: month/day hour:minute.
+String cloudTranslationTime(DateTime date) {
+  final local = date.toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${local.month}/${local.day} ${two(local.hour)}:${two(local.minute)}';
+}
+
 /// `miss`: only a shared translation was asked for (translation turned on by itself) and the page has none.
-enum CloudTranslationFailure { pagesUsedUp, budget, refused, blocked, off, offline, server, ownKey, miss }
+/// `unverified`: the server takes new pages only from devices that proved they run the real app (2026-12-06 (d)), and
+/// this one hasn't.
+enum CloudTranslationFailure { pagesUsedUp, budget, refused, blocked, off, offline, server, ownKey, miss, unverified }
 
 /// What a reader reports about a translated page (the small button at the top). Enough "inaccurate" reports from
 /// different devices have the server translate the page again with a better model.
@@ -58,9 +168,12 @@ enum CloudTranslationReport {
 }
 
 class CloudTranslationError implements Exception {
-  const CloudTranslationError(this.kind, {this.resetsAt, this.detail});
+  const CloudTranslationError(this.kind, {this.resetsAt, this.daily, this.detail});
   final CloudTranslationFailure kind;
   final DateTime? resetsAt;
+
+  /// Pages used up: how many come back at [resetsAt] (null from a server that counts weeks).
+  final int? daily;
   final String? detail;
 
   /// After these the on-device translation may still translate the page.
@@ -71,10 +184,15 @@ class CloudTranslationError implements Exception {
       kind == CloudTranslationFailure.pagesUsedUp ||
       kind == CloudTranslationFailure.budget ||
       kind == CloudTranslationFailure.blocked ||
-      kind == CloudTranslationFailure.off;
+      kind == CloudTranslationFailure.off ||
+      kind == CloudTranslationFailure.unverified;
 
   String get message => switch (kind) {
-    CloudTranslationFailure.pagesUsedUp => L10n.text("This week's AI translation pages are used up."),
+    CloudTranslationFailure.pagesUsedUp => switch ((resetsAt, daily)) {
+      (final DateTime at, final int daily) when daily > 0 => L10n.text('cloudTranslation.usedUp.daily', ['$daily', cloudTranslationTime(at)]),
+      (final DateTime at, _) => L10n.text('AI translation pages are used up. They come back %@.', [cloudTranslationTime(at)]),
+      _ => L10n.text('AI translation pages are used up.'),
+    },
     CloudTranslationFailure.budget => L10n.text("AI translation has reached this month's limit. Standard translation still works."),
     CloudTranslationFailure.refused => L10n.text('AI translation declined this page.'),
     CloudTranslationFailure.blocked => L10n.text('AI translation is not available for this work.'),
@@ -83,15 +201,17 @@ class CloudTranslationError implements Exception {
     CloudTranslationFailure.server => L10n.text('AI translation couldn’t translate this page. Tap Retry Translation to try again.'),
     CloudTranslationFailure.ownKey => L10n.text('Your API key couldn’t be used: %@', [detail ?? '']),
     CloudTranslationFailure.miss => L10n.text('No one has translated this page yet.'),
+    CloudTranslationFailure.unverified => L10n.text('cloudTranslation.unverified'),
   };
 
   @override
   String toString() => message;
 
   @override
-  bool operator ==(Object other) => other is CloudTranslationError && other.kind == kind && other.resetsAt == resetsAt && other.detail == detail;
+  bool operator ==(Object other) =>
+      other is CloudTranslationError && other.kind == kind && other.resetsAt == resetsAt && other.daily == daily && other.detail == detail;
   @override
-  int get hashCode => Object.hash(kind, resetsAt, detail);
+  int get hashCode => Object.hash(kind, resetsAt, daily, detail);
 }
 
 /// One page to translate.
@@ -261,13 +381,99 @@ class CloudTranslationKey {
 }
 
 class CloudTranslationStatus {
-  const CloudTranslationStatus({required this.enabled, this.tier = '', this.pages, this.batchPages = 1});
+  const CloudTranslationStatus({
+    required this.enabled,
+    this.tier = '',
+    this.pages,
+    this.batchPages = 1,
+    this.rank,
+    this.ranks = const [],
+    this.verified = false,
+    this.attestMode = 'off',
+    this.cloudProject,
+  });
   final bool enabled;
   final String tier;
   final CloudTranslationPages? pages;
 
   /// Most pages one `POST /v1/translate/batch` may carry; 1 (or an older server) = every page alone.
   final int batchPages;
+
+  /// The device's tier ("tester", "contributor", "admin", "review"); null without a code.
+  final String? rank;
+
+  /// The ladder: the base first, then each shown tier.
+  final List<CloudTranslationRank> ranks;
+
+  /// The device proved it runs the real app.
+  final bool verified;
+
+  /// "off", "soft" or "required": whether the server asks devices to prove themselves.
+  final String attestMode;
+
+  /// The Google Cloud project number Play Integrity needs.
+  final int? cloudProject;
+
+  /// The device should send its proof: the server asks for one and it hasn't been given.
+  bool get wantsProof => enabled && !verified && attestMode != 'off';
+
+  CloudTranslationStatus copyWith({CloudTranslationPages? pages, bool? verified}) => CloudTranslationStatus(
+    enabled: true,
+    tier: tier,
+    pages: pages ?? this.pages,
+    batchPages: batchPages,
+    rank: rank,
+    ranks: ranks,
+    verified: verified ?? this.verified,
+    attestMode: attestMode,
+    cloudProject: cloudProject,
+  );
+
+  static CloudTranslationStatus parse(Map body) {
+    final attest = body['attest'] is Map ? body['attest'] as Map : const {};
+    return CloudTranslationStatus(
+      enabled: body['enabled'] == true,
+      tier: body['tier'] is String ? body['tier'] as String : '',
+      pages: CloudTranslationPages.parse(body['pages']),
+      batchPages: body['batchPages'] is int ? math.max(1, body['batchPages'] as int) : 1,
+      rank: body['rank'] is String ? body['rank'] as String : null,
+      ranks: [
+        if (body['ranks'] case final List list)
+          for (final item in list) ?CloudTranslationRank.parse(item),
+      ],
+      verified: body['verified'] == true,
+      attestMode: attest['mode'] is String ? attest['mode'] as String : 'off',
+      cloudProject: attest['cloudProject'] is num ? (attest['cloudProject'] as num).toInt() : null,
+    );
+  }
+}
+
+/// Makes the device's proof for `POST /v1/attest`: on Android a Play Integrity token bound to the challenge and a mark
+/// of the device (`DeviceProof.kt`).
+abstract class DeviceProver {
+  const DeviceProver();
+
+  /// The device can make a proof for this status (Android, with the server's cloud project).
+  bool isAvailable(CloudTranslationStatus status);
+
+  /// The body for `POST /v1/attest`: `platform`, `challenge` and the proof.
+  Future<Map<String, Object?>> proof(String challenge, CloudTranslationStatus status);
+}
+
+class PlayIntegrityProver extends DeviceProver {
+  const PlayIntegrityProver();
+  static const _channel = MethodChannel('work.nextline.tegnal/deviceProof');
+
+  @override
+  bool isAvailable(CloudTranslationStatus status) => !kIsWeb && Platform.isAndroid && (status.cloudProject ?? 0) > 0;
+
+  @override
+  Future<Map<String, Object?>> proof(String challenge, CloudTranslationStatus status) async {
+    final answer = await _channel.invokeMapMethod<String, Object?>('prove', {'challenge': challenge, 'cloudProject': status.cloudProject});
+    final token = answer?['token'], hardware = answer?['hardware'];
+    if (token is! String || hardware is! String) throw const CloudTranslationError(CloudTranslationFailure.server);
+    return {'platform': 'android', 'challenge': challenge, 'integrityToken': token, 'hardware': hardware};
+  }
 }
 
 /// One page of a batch answer: its translations and shared id, or what kept it from the model.
@@ -287,8 +493,15 @@ typedef CloudTranslationReportAnswer = ({List<String>? translations, bool pagesU
 /// The app's AI translation service: registers the device with the chat server when needed, keeps the week's pages, and
 /// translates pages through the server or with the reader's own key.
 class CloudTranslator extends ChangeNotifier {
-  CloudTranslator({ChatClient? chat, ChatCredentials? credentials, CloudTranslationKey? key, Uri? anthropic, bool Function()? serverEnabled})
-    : chat = chat ?? ChatClient(),
+  CloudTranslator({
+    ChatClient? chat,
+    ChatCredentials? credentials,
+    CloudTranslationKey? key,
+    Uri? anthropic,
+    bool Function()? serverEnabled,
+    DeviceProver? prover,
+  }) : chat = chat ?? ChatClient(),
+      prover = prover ?? const PlayIntegrityProver(),
       credentials = credentials ?? SecretChatCredentials(SiteAccount.store),
       key = key ?? CloudTranslationKey(SiteAccount.store),
       anthropic = anthropic ?? Uri.parse('https://api.anthropic.com/v1/messages'),
@@ -313,6 +526,12 @@ class CloudTranslator extends ChangeNotifier {
   static const consentKey = 'translation.cloudConsent';
 
   final ChatClient chat;
+
+  /// Makes the device's proof for the server (Play Integrity).
+  final DeviceProver prover;
+
+  /// The proof is tried once a launch at most.
+  bool _triedProof = false;
   final ChatCredentials credentials;
   final CloudTranslationKey key;
   final Uri anthropic;
@@ -381,15 +600,31 @@ class CloudTranslator extends ChangeNotifier {
     try {
       final (status, body) = await _call('GET', 'v1/translation');
       if (status != 200 || body is! Map) return;
-      this.status = CloudTranslationStatus(
-        enabled: body['enabled'] == true,
-        tier: body['tier'] is String ? body['tier'] as String : '',
-        pages: CloudTranslationPages.parse(body['pages']),
-        batchPages: body['batchPages'] is int ? math.max(1, body['batchPages'] as int) : 1,
-      );
+      this.status = CloudTranslationStatus.parse(body);
       notifyListeners();
     } on CloudTranslationError {
       // Shown as unknown; translating says what is wrong.
+    }
+    await proveIfAsked();
+  }
+
+  /// Sends the device's proof once when the server asks for one (2026-12-06 (d)): a one-time challenge, then the Play
+  /// Integrity token. A device that can't make one, or one the server can't check yet, tries again next launch.
+  Future<void> proveIfAsked() async {
+    final known = status;
+    if (known == null || !known.wantsProof || _triedProof || !prover.isAvailable(known)) return;
+    _triedProof = true;
+    try {
+      final (challengeStatus, challengeBody) = await _call('POST', 'v1/attest/challenge');
+      final challenge = challengeBody is Map ? challengeBody['challenge'] : null;
+      if (challengeStatus != 200 || challenge is! String) return;
+      final proof = await prover.proof(challenge, known);
+      final (answerStatus, answer) = await _call('POST', 'v1/attest', body: proof);
+      if (answerStatus != 200 || answer is! Map || answer['verified'] != true) return;
+      status = (status ?? known).copyWith(verified: true, pages: CloudTranslationPages.parse(answer['pages']));
+      notifyListeners();
+    } on Object {
+      // Tried again next launch.
     }
   }
 
@@ -418,8 +653,9 @@ class CloudTranslator extends ChangeNotifier {
     throw const CloudTranslationError(CloudTranslationFailure.server);
   }
 
+  /// New page counts from a translation or report answer; the rest of the status stays.
   void _keepPages(CloudTranslationPages pages) {
-    status = CloudTranslationStatus(enabled: true, tier: status?.tier ?? '', pages: pages, batchPages: status?.batchPages ?? 1);
+    status = status?.copyWith(pages: pages) ?? CloudTranslationStatus(enabled: true, pages: pages);
     notifyListeners();
   }
 
@@ -480,10 +716,7 @@ class CloudTranslator extends ChangeNotifier {
     if (status != 200) throw const CloudTranslationError(CloudTranslationFailure.server);
     final map = body is Map ? body : const {};
     final pages = CloudTranslationPages.parse(map['pages']);
-    if (pages != null) {
-      this.status = CloudTranslationStatus(enabled: true, tier: this.status?.tier ?? '', pages: pages, batchPages: this.status?.batchPages ?? 1);
-      notifyListeners();
-    }
+    if (pages != null) _keepPages(pages);
     final list = map['translations'];
     return (
       translations: list is List && list.every((item) => item is String) ? list.cast<String>() : null,
@@ -492,12 +725,13 @@ class CloudTranslator extends ChangeNotifier {
   }
 
   static CloudTranslationError error(String? code, CloudTranslationPages? pages) => switch (code) {
-    'pages' => CloudTranslationError(CloudTranslationFailure.pagesUsedUp, resetsAt: pages?.resetsAt),
+    'pages' => CloudTranslationError(CloudTranslationFailure.pagesUsedUp, resetsAt: pages?.resetsAt, daily: pages?.daily),
     'budget' => const CloudTranslationError(CloudTranslationFailure.budget),
     'refused' => const CloudTranslationError(CloudTranslationFailure.refused),
     'blocked' => const CloudTranslationError(CloudTranslationFailure.blocked),
     'off' || 'closed' => const CloudTranslationError(CloudTranslationFailure.off),
     'miss' => const CloudTranslationError(CloudTranslationFailure.miss),
+    'unverified' => const CloudTranslationError(CloudTranslationFailure.unverified),
     _ => const CloudTranslationError(CloudTranslationFailure.server),
   };
 
