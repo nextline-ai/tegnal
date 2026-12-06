@@ -180,6 +180,52 @@ final class NativeContentUITests: XCTestCase {
         capture(app, "One artist's works in one row")
     }
 
+    /// Settings › Explore & Search › Group Works by Artist off: Explore lays out without the run, while
+    /// it stays open, and the work at the top of the screen stays where it was.
+    func testGroupWorksByArtistOffShowsCardsWithoutMovingTheScreen() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--native-content-ui-test", "--native-content-tab-test", "--native-content-long-feed", "--author-run-test", "-AppleLanguages", "(en)"]
+        app.launch()
+        func tab(_ name: String) -> XCUIElement {
+            let tab = app.tabBars.buttons[name]
+            return tab.waitForExistence(timeout: 5) ? tab : app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
+        }
+        tab("Explore").tap()
+        let run = element(app, "content.authorRun.900000003")
+        XCTAssertTrue(run.waitForExistence(timeout: 15))
+        // A work at the top of the screen, below the run: the run going away adds rows above it. From
+        // the 11th work on, rows hold the same works with the run or without it.
+        let anchor = element(app, "content.gallery.900000013")
+        let window = app.windows.firstMatch
+        for _ in 0..<30 where !(anchor.exists && anchor.frame.minY < 260) {
+            // Short, slow drags that stop where they end, so the work is caught near the top.
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(anchor.exists && anchor.frame.minY < 260, "\(anchor.frame)")
+        let before = anchor.frame.minY
+        tab("Settings").tap()
+        let setting = app.settingsRow("settings.groupsArtists")
+        XCTAssertEqual(setting.value as? String, "1", "on by default")
+        let unknown = app.settingsRow("settings.groupsUnknownArtists")
+        XCTAssertEqual(unknown.value as? String, "0", "Group Unknown Artists Together is off by default")
+        XCTAssertTrue(unknown.isEnabled)
+        setting.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        XCTAssertEqual(setting.value as? String, "0")
+        XCTAssertFalse(unknown.isEnabled, "it counts only while works are grouped by artist")
+        tab("Explore").tap()
+        XCTAssertTrue(anchor.waitForExistence(timeout: 5))
+        var after = CGFloat.nan
+        for _ in 0..<10 {
+            after = anchor.exists ? anchor.frame.minY : .nan
+            if !run.exists && abs(after - before) < 40 { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertFalse(run.exists, "the run is gone")
+        XCTAssertLessThan(abs(after - before), 40, "the work at the top stays: \(before) → \(after)")
+        capture(app, "Group Works by Artist off")
+    }
+
     /// A list scrolled through thousands of works stalled every scroll. It now lets go of the works
     /// far above, without moving what is on screen, and starts on a later page.
     func testALongListLetsGoOfItsFirstWorksWithoutMovingTheScreen() {
@@ -250,6 +296,56 @@ final class NativeContentUITests: XCTestCase {
         XCTAssertTrue(element(app, "works.card.900000006").exists)
         XCTAssertFalse(element(app, "works.card.900000002").exists)
         capture(app, "Library narrowed to one category")
+    }
+
+    func testDraggingTheFastScrollHandleCrossesALargeFolder() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--native-content-ui-test", "--library-jump-test", "--large-folder-test", "-AppleLanguages", "(en)"]
+        app.launch()
+        let first = element(app, "works.card.950000001")
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        let handle = element(app, "fastScroll")
+        XCTAssertTrue(handle.waitForExistence(timeout: 10), "A folder of 6,000 works gets the handle")
+        // The handle shows while the list moves, as the system's indicator does.
+        app.swipeUp(velocity: .slow)
+        // The handle's element is its thumb; the track runs down to the bottom of the list, and a
+        // finger past its end holds the thumb at the end.
+        let frame = handle.frame
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+        let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: app.frame.maxY - 30))
+        start.press(forDuration: 0.3, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        capture(app, "Fast scroll handle dragged to the bottom of a large folder")
+        let value = handle.value as? String ?? ""
+        let pattern = try? NSRegularExpression(pattern: "([0-9,]+) / 6,000")
+        let match = pattern?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value))
+        let place = match.flatMap { Range($0.range(at: 1), in: value) }.flatMap { Int(value[$0].replacingOccurrences(of: ",", with: "")) } ?? 0
+        XCTAssertGreaterThan(place, 5000, value)
+        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'works.card.'"))
+        let shown = cards.allElementsBoundByIndex.filter(\.isHittable).compactMap { Int64($0.identifier.dropFirst("works.card.".count)) }
+        XCTAssertFalse(shown.isEmpty)
+        XCTAssertGreaterThan(shown.max() ?? 0, 950000001 + 600, "The cards at the bottom of the folder show: \(shown)")
+        XCTAssertFalse(first.exists && first.isHittable)
+        // Held halfway, the label says where the list is; let go, the list stays there. The handle
+        // has faded by now, so a scroll shows it again first.
+        app.swipeDown(velocity: .slow)
+        let thumb = handle.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: thumb.midX, dy: thumb.midY))
+            .press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: thumb.midX, dy: app.frame.midY)),
+                   withVelocity: .slow, thenHoldForDuration: 6)
+        let middle = handle.value as? String ?? ""
+        let halfway = pattern?.firstMatch(in: middle, range: NSRange(middle.startIndex..., in: middle))
+            .flatMap { Range($0.range(at: 1), in: middle) }.flatMap { Int(middle[$0].replacingOccurrences(of: ",", with: "")) } ?? 0
+        XCTAssertTrue((1000...5000).contains(halfway), middle)
+        // Jump to Top comes back.
+        element(app, "works.jump").tap()
+        element(app, "works.jump.top").tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        // A grouped folder offers its groups.
+        element(app, "works.jump").tap()
+        XCTAssertTrue(element(app, "works.jump.group").waitForExistence(timeout: 3))
+        element(app, "works.jump.group").tap()
+        XCTAssertTrue(app.navigationBars["Go to Group"].waitForExistence(timeout: 5))
+        capture(app, "Go to Group list")
     }
 
     func testLibraryWorkOpensRequestedInformationInBrowserAndCloses() {

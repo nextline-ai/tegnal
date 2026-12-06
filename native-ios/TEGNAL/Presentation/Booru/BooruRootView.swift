@@ -406,6 +406,8 @@ struct BooruFeedView: View {
     @FocusState private var searchFocused: Bool
     @State private var confirmingHistoryClear = false
     @SwiftUI.AppStorage("booru.rememberHistory", store: ReaderPreferences.booruDefaults) private var rememberHistory = true
+    /// Settings › Explore & Search › Group Works by Artist: off, Explore is rows of images only.
+    @SwiftUI.AppStorage(AuthorRuns.booruPreferenceKey, store: ReaderPreferences.booruDefaults) private var groupsArtistRuns = true
 
     init(server: BooruServer, source: any BooruProviding, initialQuery: String = "", pool: BooruPool? = nil) {
         self.init(servers: [server], source: source, initialQuery: initialQuery, pool: pool)
@@ -424,13 +426,13 @@ struct BooruFeedView: View {
     @State private var gridColumns = GridColumnsMemo()
     /// The viewer steps through the images in the order the list shows them, a strip's images together.
     private var viewerPosts: [BooruPost] {
-        groupsArtists ? BooruPostGrid.displayOrder(visiblePosts, columns: gridColumns.value) : visiblePosts
+        groupsArtists ? BooruPostGrid.displayOrder(visiblePosts, columns: gridColumns.value, unknown: AuthorRuns.groupsUnknown(booru: true)) : visiblePosts
     }
     /// As the comics feed does, one artist's images close together become one strip, except in a
-    /// pool, a challenge, or a search for one artist, whose images are all theirs.
+    /// pool, a challenge, or a search for one artist, whose images are all theirs, and with Group
+    /// Works by Artist off.
     private var groupsArtists: Bool {
-        guard pool == nil, challenge == nil else { return false }
-        return !AuthorRuns.searchesOneArtist(query, artists: visiblePosts.prefix(24).map(\.artists))
+        AuthorRuns.groups(enabled: groupsArtistRuns, oneArtist: pool != nil || challenge != nil, query: query, artists: visiblePosts.prefix(24).map(\.artists))
     }
     private var hasAccessiblePosts: Bool { loader.posts.contains(where: store.isVisible) }
     private var isActive: Bool { (challenge != nil || env.mode == browsingMode) && scenePhase == .active }
@@ -874,6 +876,8 @@ struct BooruPostGrid: View {
     @State private var filing: BooruPost?
     @State private var similarity: VisualSimilaritySeed?
     @SwiftUI.AppStorage(ThumbnailGesture.doubleTap.key(booru: true), store: ReaderPreferences.booruDefaults) private var doubleTapAction = ThumbnailGesture.doubleTap.standard(booru: true).rawValue
+    /// Settings › Explore & Search › Group Unknown Artists Together: off, images naming no artist stay cards.
+    @SwiftUI.AppStorage(AuthorRuns.booruUnknownPreferenceKey, store: ReaderPreferences.booruDefaults) private var groupsUnknownArtists = false
     var body: some View {
         let favorites = store.favoriteIDs
         let serversByID = Dictionary(uniqueKeysWithValues: store.servers.map { ($0.id, $0) })
@@ -881,6 +885,7 @@ struct BooruPostGrid: View {
         return Group {
             if let lines, !lines.isEmpty {
                 ArtworkGrid(mode: browsingMode, surroundingPadding: surroundingPadding, topMarginScale: topMarginScale, rows: true) { style in
+                    let _ = (columnsMemo?.value = style.columns)
                     let positions = positionsByID
                     ForEach(MediaRow.rows(lines, columns: style.columns)) { row in
                         Group {
@@ -900,7 +905,7 @@ struct BooruPostGrid: View {
             } else if let openArtist {
                 ArtworkGrid(mode: browsingMode, surroundingPadding: surroundingPadding, topMarginScale: topMarginScale, rows: true) { style in
                     let _ = (columnsMemo?.value = style.columns)
-                    let runs = AuthorRuns.runs(artists: posts.map(\.runArtists), columns: style.columns)
+                    let runs = AuthorRuns.runs(artists: posts.map(\.runArtists), columns: style.columns, unknown: groupsUnknownArtists)
                     let rows = AuthorRuns.rows(count: posts.count, runs: runs, columns: style.columns).map { (id: posts[$0.first].id, row: $0) }
                     ForEach(rows, id: \.id) { line in
                         let row = line.row
@@ -931,8 +936,8 @@ struct BooruPostGrid: View {
     }
 
     /// The images in the order Explore shows them: a run's images together where its strip is.
-    static func displayOrder(_ posts: [BooruPost], columns: Int) -> [BooruPost] {
-        let runs = AuthorRuns.runs(artists: posts.map(\.runArtists), columns: columns)
+    static func displayOrder(_ posts: [BooruPost], columns: Int, unknown: Bool = false) -> [BooruPost] {
+        let runs = AuthorRuns.runs(artists: posts.map(\.runArtists), columns: columns, unknown: unknown)
         return AuthorRuns.rows(count: posts.count, runs: runs, columns: columns).flatMap(\.positions).map { posts[$0] }
     }
 

@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/content/content_environment.dart';
 import 'package:tegnal/core/content/fixture_content_source.dart';
 import 'package:tegnal/core/content/gallery_content.dart';
 import 'package:tegnal/core/storage/folder_arrangement.dart';
+import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/domain/models.dart';
 import 'package:tegnal/presentation/content/author_runs.dart';
 import 'package:tegnal/presentation/content/gallery_feed_loader.dart';
@@ -72,27 +74,89 @@ void main() {
     expect(AuthorRuns.searchesOneArtist('summer', artists), isFalse);
   });
 
-  test('works without an artist run together; works not loaded yet never do', () {
+  // NativeContentTests.testGroupWorksByArtistOffLaysOutCardsOnly
+  test('Group Works by Artist is on by default; off, a feed never forms a run', () {
+    final content = ContentEnvironment(browserPreferences: MemoryPreferences());
+    expect(content.groupsArtists, isTrue);
+    expect(ContentEnvironment.groupsArtistsKey, AuthorRuns.preferenceKey);
+    content.groupsArtists = false;
+    expect(content.browserPreferences.boolean(AuthorRuns.preferenceKey), isFalse);
+    expect(ContentEnvironment(browserPreferences: content.browserPreferences).groupsArtists, isFalse, reason: 'kept across launches');
+    expect(AuthorRuns.booruPreferenceKey, isNot(AuthorRuns.preferenceKey), reason: 'image mode keeps its own switch');
+    expect(content.groupsUnknownArtists, isFalse, reason: 'Group Unknown Artists Together is off by default');
+    expect(ContentEnvironment.groupsUnknownArtistsKey, AuthorRuns.unknownPreferenceKey);
+    content.groupsUnknownArtists = true;
+    expect(ContentEnvironment(browserPreferences: content.browserPreferences).groupsUnknownArtists, isTrue);
+
+    final artists = <List<String>?>[['A'], ['A'], ['A'], ['A'], ['B']];
+    expect(AuthorRuns.groups(enabled: true, query: '', artists: artists), isTrue);
+    expect(AuthorRuns.groups(enabled: false, query: '', artists: artists), isFalse);
+    expect(AuthorRuns.groups(enabled: true, oneArtist: true, query: '', artists: artists), isFalse, reason: "an artist's own feed never runs");
+    expect(AuthorRuns.groups(enabled: true, query: 'artist:a', artists: artists), isFalse);
+    List<AuthorRunLine> lines(bool groups) => AuthorRuns.lines(artists.length, groups ? AuthorRuns.runs(artists, columns: 2) : const [], 2);
+    expect(lines(AuthorRuns.groups(enabled: true, query: '', artists: artists)).where((line) => line.run != null), hasLength(1));
+    expect(lines(AuthorRuns.groups(enabled: false, query: '', artists: artists)), [
+      const AuthorRunLine.works([0, 1]),
+      const AuthorRunLine.works([2, 3]),
+      const AuthorRunLine.works([4]),
+    ]);
+    // Group Unknown Artists Together counts only while Group Works by Artist is on.
+    final unknown = <List<String>?>[[], [], [], [], ['B']];
+    List<AuthorRunLine> unknownLines(bool enabled) => AuthorRuns.lines(
+      unknown.length,
+      AuthorRuns.groups(enabled: enabled, query: '', artists: unknown) ? AuthorRuns.runs(unknown, columns: 2, unknown: true) : const [],
+      2,
+    );
+    expect([for (final line in unknownLines(true)) ?line.run?.unknown], [true]);
+    expect(unknownLines(false), [
+      const AuthorRunLine.works([0, 1]),
+      const AuthorRunLine.works([2, 3]),
+      const AuthorRunLine.works([4]),
+    ]);
+  });
+
+  // testWorksWithoutAnArtistRunTogetherOnlyWhenAskedTo
+  test('works without an artist stay cards unless Group Unknown Artists Together is on; works not loaded yet never run', () {
     final artists = <List<String>?>[
-      [], ['A'], [' '], null, [], null, [], //
+      [], ['A'], [' '], null, ['Anonymous'], null, ['n/a', ''], //
     ];
-    final runs = AuthorRuns.runs(artists);
+    expect(AuthorRuns.runs(artists), isEmpty, reason: 'off by default');
+    final runs = AuthorRuns.runs(artists, unknown: true);
     expect(runs, [
       AuthorRun(FolderArrangement.unknownArtistName, const [0, 2, 4, 6], unknown: true),
     ]);
     expect(AuthorRuns.lines(7, runs, 2).first, AuthorRunLine.run(runs[0]));
+    // Named artists run as before, with or without the switch.
+    final named = <List<String>?>[
+      ['A'], [], ['A'], [], ['A'], //
+    ];
+    expect(AuthorRuns.runs(named), [
+      const AuthorRun('A', [0, 2, 4]),
+    ]);
+    expect(AuthorRuns.runs(named, unknown: true), [
+      const AuthorRun('A', [0, 2, 4]),
+    ]);
+    // A placeholder beside a real name: the work is that artist's.
+    expect(AuthorRuns.runs([
+      ['original', 'B'], ['B'], ['B'], //
+    ]), [
+      const AuthorRun('B', [0, 1, 2]),
+    ]);
+    expect(AuthorRuns.cut(AuthorRuns.lines(7, runs, 2), artists, columns: 2, groups: true, unknown: true, atLeast: 0), isNotNull);
   });
 
   // testExploreRunsKeepAPlaceholderArtistOfAWorkWithACircle.
-  test("Explore runs keep a placeholder artist's name, circle or not (Saved's circle fallback stays in Saved)", () {
+  test("a placeholder artist runs only as Unknown Artist, circle or not (Saved's circle fallback stays in Saved)", () {
     NativeGallery gallery(int id) =>
         NativeGallery(id: id, title: 'W$id', artists: const ['original'], language: '', type: '', tags: const [], pages: const []);
     final artists = <List<String>?>[for (var id = 1; id <= 3; id++) GalleryDisplay(gallery(id)).artistNames];
     expect(artists, [
       ['original'], ['original'], ['original'], //
     ]);
-    expect(AuthorRuns.runs(artists), [
-      const AuthorRun('original', [0, 1, 2]),
+    // "original" says nobody in particular: such works run only as Unknown Artist, when asked to.
+    expect(AuthorRuns.runs(artists), isEmpty);
+    expect(AuthorRuns.runs(artists, unknown: true), [
+      AuthorRun(FolderArrangement.unknownArtistName, const [0, 1, 2], unknown: true),
     ]);
     // The saved work's own names are as before; only Saved's grouping reads its circle.
     final saved = Work(galleryId: 1, title: 'W', artists: 'original', groups: 'Circle');

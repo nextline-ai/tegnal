@@ -407,6 +407,8 @@ struct SettingsCategoryPage: View {
 private struct ComicsBrowsingSettings: View {
     @Environment(AppEnvironment.self) private var env
     @SwiftUI.AppStorage(MangaThumbnailOpening.preferenceKey, store: ReaderPreferences.defaults) private var showsInformationBeforeReading = false
+    @SwiftUI.AppStorage(AuthorRuns.preferenceKey, store: ReaderPreferences.defaults) private var groupsArtists = true
+    @SwiftUI.AppStorage(AuthorRuns.unknownPreferenceKey, store: ReaderPreferences.defaults) private var groupsUnknownArtists = false
     var body: some View {
         @Bindable var env = env
         Section {
@@ -416,6 +418,13 @@ private struct ComicsBrowsingSettings: View {
             Toggle(isOn: $showsInformationBeforeReading) {
                 SettingsHelpLabel("Show Work Information Before Reading", help: "Shows the title, tags and page previews when you tap a work. When off, the work opens directly in the viewer.", symbol: "list.bullet.below.rectangle")
             }.accessibilityIdentifier("settings.mangaInfoBeforeReading")
+            Toggle(isOn: $groupsArtists) {
+                SettingsHelpLabel("Group Works by Artist", help: "When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card.", symbol: "person.crop.rectangle.stack")
+            }.accessibilityIdentifier("settings.groupsArtists")
+            // Read only while works are grouped by artist.
+            Toggle(isOn: $groupsUnknownArtists) {
+                SettingsHelpLabel("Group Unknown Artists Together", help: "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on.", symbol: "questionmark.square.dashed")
+            }.disabled(!groupsArtists).accessibilityIdentifier("settings.groupsUnknownArtists")
             NavigationLink { ThumbnailGestureSettings() } label: {
                 Label(L10n.text("Thumbnail Gestures"), systemImage: "hand.tap")
             }.accessibilityIdentifier("settings.thumbnailGestures")
@@ -428,6 +437,8 @@ private struct ComicsBrowsingSettings: View {
 private struct BooruBrowsingSettings: View {
     @Environment(BooruStore.self) private var store
     @SwiftUI.AppStorage("booru.useEmbeddedBrowser", store: ReaderPreferences.booruDefaults) private var useEmbeddedBrowser = false
+    @SwiftUI.AppStorage(AuthorRuns.booruPreferenceKey, store: ReaderPreferences.booruDefaults) private var groupsArtists = true
+    @SwiftUI.AppStorage(AuthorRuns.booruUnknownPreferenceKey, store: ReaderPreferences.booruDefaults) private var groupsUnknownArtists = false
     var body: some View {
         Section {
             NavigationLink { ThumbnailGestureSettings(booru: true) } label: {
@@ -436,6 +447,12 @@ private struct BooruBrowsingSettings: View {
             Toggle(isOn: $useEmbeddedBrowser) {
                 SettingsHelpLabel("Use Embedded Browser", help: "Opens the website instead of the app’s native screens. Try this if a website does not load correctly.", symbol: "safari")
             }.accessibilityIdentifier("booru.browserToggle")
+            Toggle(isOn: $groupsArtists) {
+                SettingsHelpLabel("Group Works by Artist", help: "When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card.", symbol: "person.crop.rectangle.stack")
+            }.accessibilityIdentifier("booru.groupsArtists")
+            Toggle(isOn: $groupsUnknownArtists) {
+                SettingsHelpLabel("Group Unknown Artists Together", help: "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on.", symbol: "questionmark.square.dashed")
+            }.disabled(!groupsArtists).accessibilityIdentifier("booru.groupsUnknownArtists")
         } header: { Text(L10n.text("Browsing")) }
         Section {
             NavigationLink {

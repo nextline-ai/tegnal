@@ -45,7 +45,7 @@ final class PagedCatalogTests: XCTestCase {
         XCTAssertTrue(ContentTransport.allows(URL(string: "https://img-2.media.example/a.webp")!))
         XCTAssertTrue(ContentTransport.allows(URL(string: "https://covers.media.example/0/3/0")!))
         XCTAssertFalse(ContentTransport.allows(URL(string: "https://elsewhere.example/a.webp")!))
-        XCTAssertEqual(GallerySort.available, [.latest])
+        XCTAssertEqual(GallerySort.available, [.popular, .latest])
     }
 
     func testListsAskForTheWebsitesOwnPagesAndShowCovers() async throws {
@@ -64,6 +64,24 @@ final class PagedCatalogTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(source.cachedPreview(2984)).tags.contains("female:big eyes"))
         XCTAssertTrue(preview.tags.contains("tag:color"))
         let jump = await source.pageJump(for: GalleryQuery(language: "all"), pageSize: 15)
+        XCTAssertEqual(jump, .numbered(lastPage: nil))
+    }
+
+    /// Explore's opening, Recommended + Popular: the website lists newest first in its one language, so Popular is its
+    /// own list, read once, page by page, with page numbers to go to.
+    func testTheOpeningReadsTheOneListNewestFirst() async throws {
+        let fixture = fixture()
+        let source = MangaContentSource(transport: fixture.transport())
+        let opening = GalleryQuery(language: GalleryQuery.recommended, sort: .popular)
+        XCTAssertEqual(GallerySort.order(.popular, for: .paged, language: GalleryQuery.recommended), .latest)
+        let first = try await source.list(opening, offset: 0, count: 15)
+        XCTAssertEqual(first.ids.first, 3000)
+        XCTAssertEqual(first.ids.count, 15, "Every row: the website's one language is the one worth reading here")
+        let second = try await source.list(opening, offset: 15, count: 15)
+        XCTAssertEqual(second.ids.first, 2985)
+        XCTAssertEqual(fixture.count("/list/2", host: "api.shelf.example"), 1, "Read once, not once a language")
+        XCTAssertEqual(GallerySort.today.resolved(language: GalleryQuery.recommended), .latest)
+        let jump = await source.pageJump(for: opening, pageSize: 15)
         XCTAssertEqual(jump, .numbered(lastPage: nil))
     }
 

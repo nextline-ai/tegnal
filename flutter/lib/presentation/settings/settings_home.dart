@@ -18,6 +18,7 @@ import '../../core/support/privacy_settings.dart' show EncryptedDNS, PrivacySett
 import '../../core/video/video_downloads.dart' show VideoDownloadPreferences, VideoDownloads;
 import '../../core/video/video_playback.dart' show VideoPlayback, VideoPreferences, VideoPreviews;
 import '../booru/booru_common.dart' show BooruContext;
+import '../content/author_runs.dart' show AuthorRuns;
 import '../content/feed_title_translation.dart' show FeedTitleTranslation;
 import '../content/image_translation.dart' show AITranslationModel, TranslationBackground, TranslationStyle;
 import '../content/reader_models.dart';
@@ -164,17 +165,7 @@ class SettingsTileRow extends StatelessWidget implements FormSeparatorInset {
 /// `SettingsItem`: one setting or page search finds, as in iOS's `SettingsCatalog`, and the Settings Assistant changes
 /// when it has a [control].
 class SettingsItem {
-  const SettingsItem(
-    this.id,
-    this.titleKey,
-    this.category, {
-    this.detailKey,
-    this.keywords = '',
-    this.hint,
-    this.modelTitle,
-    this.control,
-    this.listed = true,
-  });
+  const SettingsItem(this.id, this.titleKey, this.category, {this.detailKey, this.keywords = '', this.hint, this.modelTitle, this.control, this.listed = true});
   final String id;
   final String titleKey;
   final SettingsCategory category;
@@ -258,9 +249,8 @@ abstract final class SettingsCatalog {
           control: booru
               ? SettingsControl.toggle(
                   (env) => env.booru?.useEmbeddedBrowser ?? (ReaderPreferences.booruDefaults.boolean(BooruContext.embeddedBrowserKey) ?? false),
-                  (env, value) => env.booru != null
-                      ? env.booru!.useEmbeddedBrowser = value
-                      : ReaderPreferences.booruDefaults.set(BooruContext.embeddedBrowserKey, value),
+                  (env, value) =>
+                      env.booru != null ? env.booru!.useEmbeddedBrowser = value : ReaderPreferences.booruDefaults.set(BooruContext.embeddedBrowserKey, value),
                 )
               : SettingsControl.toggle((env) => env.content.useEmbeddedBrowser, (env, value) => env.content.useEmbeddedBrowser = value),
         ),
@@ -272,6 +262,35 @@ abstract final class SettingsCatalog {
           hint: 'tapping a work shows its details first instead of opening the viewer',
           control: SettingsControl.stored(comics, MangaThumbnailOpening.preferenceKey, standard: false),
         ),
+      SettingsItem(
+        'browse.groupsArtists',
+        'Group Works by Artist',
+        b,
+        hint: "one artist's works posted close together show as one swipeable row in Explore; off shows every work as its own card",
+        keywords: 'artist run row strip group together feed',
+        control: booru
+            ? SettingsControl.toggle(
+                (env) => env.booru?.groupsArtists ?? (ReaderPreferences.booruDefaults.boolean(AuthorRuns.booruPreferenceKey) ?? true),
+                (env, value) =>
+                    env.booru != null ? env.booru!.groupsArtists = value : ReaderPreferences.booruDefaults.set(AuthorRuns.booruPreferenceKey, value),
+              )
+            : SettingsControl.toggle((env) => env.content.groupsArtists, (env, value) => env.content.groupsArtists = value),
+      ),
+      SettingsItem(
+        'browse.groupsUnknownArtists',
+        'Group Unknown Artists Together',
+        b,
+        hint: 'works that name no artist also show as one row in Explore; only while Group Works by Artist is on; their artists often differ',
+        keywords: 'unknown artist no artist anonymous run row group together',
+        control: booru
+            ? SettingsControl.toggle(
+                (env) => env.booru?.groupsUnknownArtists ?? (ReaderPreferences.booruDefaults.boolean(AuthorRuns.booruUnknownPreferenceKey) ?? false),
+                (env, value) => env.booru != null
+                    ? env.booru!.groupsUnknownArtists = value
+                    : ReaderPreferences.booruDefaults.set(AuthorRuns.booruUnknownPreferenceKey, value),
+              )
+            : SettingsControl.toggle((env) => env.content.groupsUnknownArtists, (env, value) => env.content.groupsUnknownArtists = value),
+      ),
       const SettingsItem('browse.thumbnailGestures', 'Thumbnail Gestures', b),
       for (final gesture in ThumbnailGesture.values)
         SettingsItem(
@@ -298,7 +317,10 @@ abstract final class SettingsCatalog {
           'Allow Language Filter Exceptions',
           b,
           hint: 'Game CG, Artist CG and Image Set ignore the language filter',
-          control: SettingsControl.toggle((env) => env.content.allowsMangaLanguageExceptions, (env, value) => env.content.allowsMangaLanguageExceptions = value),
+          control: SettingsControl.toggle(
+            (env) => env.content.allowsMangaLanguageExceptions,
+            (env, value) => env.content.allowsMangaLanguageExceptions = value,
+          ),
         ),
         SettingsItem(
           'search.requireTags',
@@ -384,12 +406,17 @@ abstract final class SettingsCatalog {
           v,
           hint: 'how pages move',
           keywords: 'scroll webtoon vertical',
-          control: SettingsControl.storedChoice(
-            comics,
-            ReaderSettingKeys.mode,
-            standard: ReaderMode.horizontal.rawValue,
-            options: [for (final mode in ReaderMode.values) (mode.rawValue, mode.title)],
-          ).named({ReaderMode.horizontal.rawValue: 'sidewaysPages', ReaderMode.vertical.rawValue: 'upDownPages', ReaderMode.continuous.rawValue: 'webtoonScroll'}),
+          control:
+              SettingsControl.storedChoice(
+                comics,
+                ReaderSettingKeys.mode,
+                standard: ReaderMode.horizontal.rawValue,
+                options: [for (final mode in ReaderMode.values) (mode.rawValue, mode.title)],
+              ).named({
+                ReaderMode.horizontal.rawValue: 'sidewaysPages',
+                ReaderMode.vertical.rawValue: 'upDownPages',
+                ReaderMode.continuous.rawValue: 'webtoonScroll',
+              }),
         ),
         SettingsItem(
           'reader.backSwipe',
@@ -437,7 +464,12 @@ abstract final class SettingsCatalog {
         keywords: 'manga direction rtl',
         control: SettingsControl.stored(reader, ReaderSettingKeys.rtl, standard: false),
       ),
-      SettingsItem('reader.tapNavigation', 'Tap the Sides to Turn Pages', v, control: SettingsControl.stored(reader, ReaderSettingKeys.tapNavigation, standard: true)),
+      SettingsItem(
+        'reader.tapNavigation',
+        'Tap the Sides to Turn Pages',
+        v,
+        control: SettingsControl.stored(reader, ReaderSettingKeys.tapNavigation, standard: true),
+      ),
       SettingsItem(
         'reader.doubleTapZoom',
         'Double Tap to Zoom',
@@ -547,14 +579,15 @@ abstract final class SettingsCatalog {
         'Appearance',
         a,
         keywords: 'theme dark light mode color',
-        control: SettingsControl.choice(_themes(), (env) => (booru ? env.booruBrowser : env.browser).string(AppTheme.key(booru: booru)) ?? AppTheme.dark.rawValue, (
-          env,
-          value,
-        ) {
-          (booru ? env.booruBrowser : env.browser).set(AppTheme.key(booru: booru), value);
-          if (booru) _gridChanged();
-          env.appearanceChanged?.call();
-        }),
+        control: SettingsControl.choice(
+          _themes(),
+          (env) => (booru ? env.booruBrowser : env.browser).string(AppTheme.key(booru: booru)) ?? AppTheme.dark.rawValue,
+          (env, value) {
+            (booru ? env.booruBrowser : env.browser).set(AppTheme.key(booru: booru), value);
+            if (booru) _gridChanged();
+            env.appearanceChanged?.call();
+          },
+        ),
       ),
       SettingsItem(
         'appearance.thumbnailSize',
@@ -565,10 +598,11 @@ abstract final class SettingsCatalog {
         modelTitle: 'Thumbnail Size (Grid Columns)',
         control: booru
             ? _booruColumns('booru.grid_columns')
-            : SettingsControl.intChoice(_columns(), (env) => env.content.mangaColumns, (env, value) => env.content.mangaColumns = value).named({
-                ..._columnSizes,
-                '1': '1 column (tag list)',
-              }),
+            : SettingsControl.intChoice(
+                _columns(),
+                (env) => env.content.mangaColumns,
+                (env, value) => env.content.mangaColumns = value,
+              ).named({..._columnSizes, '1': '1 column (tag list)'}),
       ),
       SettingsItem(
         'appearance.folderSize',
@@ -774,20 +808,18 @@ abstract final class SettingsCatalog {
   }
 
   /// Image or video mode's columns, under [key] in their store; open lists take them at once.
-  static SettingsControl _booruColumns(String key) => SettingsControl.intChoice(
-    _columns(),
-    (env) => env.booruBrowser.integer(key).clamp(0, 5),
-    (env, value) {
-      env.booruBrowser.set(key, value);
-      _gridChanged();
-    },
-  ).named(_columnSizes);
+  static SettingsControl _booruColumns(String key) => SettingsControl.intChoice(_columns(), (env) => env.booruBrowser.integer(key).clamp(0, 5), (env, value) {
+    env.booruBrowser.set(key, value);
+    _gridChanged();
+  }).named(_columnSizes);
 
   /// Video mode's own list: its playback page, its appearance and language, and the pages for the
   /// whole app. Nothing of image mode's is in it, so asking in video mode changes only video mode and the app.
   static List<SettingsItem> videoItems() {
     const p = SettingsCategory.playback, a = SettingsCategory.appearance, l = SettingsCategory.language;
-    final qualities = [for (final height in [1080, 720, 480, 240]) (height, '${height}p')];
+    final qualities = [
+      for (final height in [1080, 720, 480, 240]) (height, '${height}p'),
+    ];
     return [
       // Video Playback
       SettingsItem(
@@ -803,7 +835,11 @@ abstract final class SettingsCatalog {
         p,
         hint: '0 is automatic',
         keywords: 'resolution data',
-        control: SettingsControl.intChoice([(0, L10n.text('Automatic')), ...qualities], (_) => VideoPreferences.quality, (_, value) => VideoPreferences.quality = value),
+        control: SettingsControl.intChoice(
+          [(0, L10n.text('Automatic')), ...qualities],
+          (_) => VideoPreferences.quality,
+          (_, value) => VideoPreferences.quality = value,
+        ),
       ),
       SettingsItem(
         'playback.skip',
@@ -812,7 +848,9 @@ abstract final class SettingsCatalog {
         hint: 'seconds',
         keywords: 'seek forward back',
         control: SettingsControl.intChoice(
-          [for (final seconds in [5, 10, 15, 30]) (seconds, L10n.text('%@ seconds', ['$seconds']))],
+          [
+            for (final seconds in [5, 10, 15, 30]) (seconds, L10n.text('%@ seconds', ['$seconds'])),
+          ],
           (_) => VideoPreferences.skipSeconds,
           (_, value) => VideoPreferences.skipSeconds = value,
         ),
@@ -837,7 +875,11 @@ abstract final class SettingsCatalog {
         p,
         keywords: 'preview autoplay data',
         control: SettingsControl.choice(
-          [(VideoPreviews.always.name, L10n.text('video.always')), (VideoPreviews.wifi.name, L10n.text('Wi-Fi Only')), (VideoPreviews.never.name, L10n.text('Never'))],
+          [
+            (VideoPreviews.always.name, L10n.text('video.always')),
+            (VideoPreviews.wifi.name, L10n.text('Wi-Fi Only')),
+            (VideoPreviews.never.name, L10n.text('Never')),
+          ],
           (_) => VideoPreferences.previews.name,
           (_, value) => VideoPreferences.previews = VideoPreviews.values.byName(value),
         ),
@@ -934,7 +976,10 @@ abstract final class SettingsCatalog {
         s,
         hint: 'shows only all-ages images from Safebooru and hides the library',
         keywords: 'safe kids sfw',
-        control: SettingsControl.toggle((env) => env.booru?.safeMode ?? (env.browser.boolean('booru.safeMode') ?? false), (env, value) => env.booru?.safeMode = value),
+        control: SettingsControl.toggle(
+          (env) => env.booru?.safeMode ?? (env.browser.boolean('booru.safeMode') ?? false),
+          (env, value) => env.booru?.safeMode = value,
+        ),
       ),
       // One Censor covers every mode, so every mode's search finds it.
       const SettingsItem(
@@ -1154,7 +1199,9 @@ class _SettingsHomeState extends State<SettingsHome> {
             children: [
               Icon(CupertinoIcons.sparkles, size: 20, color: tint),
               const SizedBox(width: 12),
-              Expanded(child: Text(L10n.text('assistant.askQuery', [query]), style: TegnalType.style(17, color: tint))),
+              Expanded(
+                child: Text(L10n.text('assistant.askQuery', [query]), style: TegnalType.style(17, color: tint)),
+              ),
             ],
           ),
         ),
@@ -1224,10 +1271,7 @@ class _SettingsHomeState extends State<SettingsHome> {
             ],
           )
         else ...[
-          FormSection(
-            rowColor: row,
-            children: [...widget.top, if (!widget.video) _pageRow(SettingsCategory.addons), _pageRow(SettingsCategory.usage)],
-          ),
+          FormSection(rowColor: row, children: [...widget.top, if (!widget.video) _pageRow(SettingsCategory.addons), _pageRow(SettingsCategory.usage)]),
           for (final group in SettingsCategory.groupsFor(video: widget.video)) ...[
             const SizedBox(height: 28),
             FormSection(

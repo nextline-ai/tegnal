@@ -186,9 +186,56 @@ final class DocumentCatalogTests: XCTestCase {
         XCTAssertFalse(search.contains("excluded"), "The remote search would read a minus as an ordinary word")
         XCTAssertTrue(search.contains("artist:sample_artist"))
         XCTAssertTrue(items.contains(.init(name: "categories", value: "2")))
-        XCTAssertTrue(items.contains { $0.name == "start-date" })
+        XCTAssertTrue(items.contains(.init(name: "start-date", value: String(1_800_000_000 - 7 * 86400))),
+                      "Seconds since 1970, as the site's own date filter sends it; a written date is ignored there")
         let suggestions = try await source.suggestions(for: "series:sam")
         XCTAssertEqual(suggestions, [.init(namespace: "series", name: "sample_series", count: nil)])
+    }
+
+    /// Explore's opening, recommended + popular today: each recommended language is the site's views ranking of the
+    /// works posted in the past day; all time ranks every work.
+    func testTheOpeningRanksEachRecommendedLanguageByViewsOfThePastDay() async throws {
+        let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
+        let opening = try await source.list(GalleryQuery(language: GalleryQuery.recommended, sort: .today), offset: 0, count: 24)
+        XCTAssertFalse(opening.ids.isEmpty)
+        let searches = fixture.requests.filter { $0.path == "/ajax/search" }.compactMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems }
+        for language in GalleryQuery.recommendedLanguages {
+            let lane = try XCTUnwrap(searches.first { $0.contains(.init(name: "search", value: "language:" + language)) }, language)
+            XCTAssertTrue(lane.contains(.init(name: "sort", value: "popular")))
+            let start = try XCTUnwrap(lane.first { $0.name == "start-date" }?.value.flatMap(Int.init))
+            XCTAssertEqual(Double(start), Date().timeIntervalSince1970 - 86400, accuracy: 120)
+        }
+        XCTAssertEqual(GallerySort.available, [.popular, .latest, .today, .week, .month, .year, .allTime])
+        let allTime = try DocumentCatalogSource.searchURL(GalleryQuery(language: "korean", sort: .allTime), site: MangaUrls.home)
+        let items = URLComponents(url: allTime, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertTrue(items.contains(.init(name: "sort", value: "popular")))
+        XCTAssertFalse(items.contains { $0.name == "start-date" })
+    }
+
+    /// Popular here: today's views ranking first, and when a language has few works posted today, the week's ranking
+    /// goes on without repeating them (then the month's, year's and all time's), so the list never runs dry.
+    func testPopularGoesOnFromTodaysRankingToTheWeeksWithoutRepeats() async throws {
+        let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
+        fixture.postedToday = 5
+        let popular = GalleryQuery(language: "korean", sort: .popular)
+        let first = try await source.list(popular, offset: 0, count: 24)
+        XCTAssertEqual(first.ids, Array((1977...2000).reversed()))
+        XCTAssertTrue(first.hasMore)
+        let second = try await source.list(popular, offset: 24, count: 76)
+        XCTAssertEqual(second.ids, Array((1901...1976).reversed()), "The week's ranking without today's five again")
+        XCTAssertTrue(second.hasMore, "The month's, year's and all time's rankings are still to come")
+
+        let starts = fixture.requests.filter { $0.path == "/ajax/search" }.compactMap {
+            URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "start-date" }?.value.flatMap(Double.init)
+        }
+        let now = Date().timeIntervalSince1970
+        XCTAssertEqual(try XCTUnwrap(starts.first), now - 86400, accuracy: 120, "Today's ranking first")
+        XCTAssertEqual(try XCTUnwrap(starts.last), now - 7 * 86400, accuracy: 120, "Then the week's")
+        XCTAssertEqual(GallerySort.order(.popular, for: .document, language: "korean"), .popular, "The catalog runs the rankings itself")
+        let jump = await source.pageJump(for: popular, pageSize: 24)
+        XCTAssertEqual(jump, .unavailable, "Several rankings one after another have no page numbers")
+        let today = await source.pageJump(for: GalleryQuery(language: "korean", sort: .today), pageSize: 24)
+        XCTAssertTrue(today.isAvailable)
     }
 
     func testTranslationsKeepTheirTranslatedTitleWhileOriginalsKeepTheirOwnScript() throws {
@@ -496,6 +543,8 @@ private final class CatalogFixture: @unchecked Sendable {
     var markEvenRows = false
     /// Rows the site returns per page.
     var pageSize = 50
+    /// How many of the newest works were posted in the past day, for a ranking that counts from a day ago.
+    var postedToday: Int64?
     var originalTitles: [Int64: String] = [:]
     var languages: [Int64: [String]] = [:]
     let image = Data(repeating: 0x42, count: 64)
@@ -542,7 +591,10 @@ private final class CatalogFixture: @unchecked Sendable {
             let offset = items.first { $0.name == "offset" }?.value.flatMap(Int64.init) ?? 0
             let start = cursor.map { $0 - 1 } ?? 2000 - offset
             let categories = Set((items.first { $0.name == "categories" }?.value ?? "2").split(separator: ",").compactMap { Int($0) })
-            var rows = categories.contains(2) ? stride(from: start, through: max(1901, start - Int64(pageSize - 1)), by: -1).map(row) : []
+            var oldest: Int64 = 1901
+            if let postedToday, let since = items.first(where: { $0.name == "start-date" })?.value.flatMap(Double.init),
+               abs(since - (Date().timeIntervalSince1970 - 86400)) < 3600 { oldest = 2001 - postedToday }
+            var rows = categories.contains(2) && start >= oldest ? stride(from: start, through: max(oldest, start - Int64(pageSize - 1)), by: -1).map(row) : []
             if visualCollections {
                 for (id, category) in [(Int64(2003), 3), (2002, 4), (2001, 6)] where categories.contains(category) && (cursor == nil || id < cursor!) {
                     var visual = row(id); visual["category"] = category

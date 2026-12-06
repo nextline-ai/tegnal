@@ -264,13 +264,26 @@ void main() {
     final defaults = MemoryPreferences({ExploreOpening.languageKey: 'korean', ExploreOpening.sortKey: GallerySort.latest.rawValue});
     final shared = ExploreOpening.current(defaults: defaults, cloudTranslation: true);
     expect(shared.language, GalleryQuery.recommended);
-    expect(shared.sort, GallerySort.today);
+    expect(shared.sort, GallerySort.popular, reason: "Each website's best popular list, whatever was chosen last");
     final own = ExploreOpening.current(defaults: defaults, cloudTranslation: false);
     expect(own.language, 'korean');
     expect(own.sort, GallerySort.latest);
     final fresh = ExploreOpening.current(defaults: MemoryPreferences(), cloudTranslation: false);
     expect(fresh.language, GalleryQuery.recommended, reason: 'nothing chosen yet opens as before');
-    expect(fresh.sort, GallerySort.today);
+    expect(fresh.sort, GallerySort.popular);
+    final unknown = ExploreOpening.current(defaults: MemoryPreferences({ExploreOpening.sortKey: 'newer-sort'}), cloudTranslation: false);
+    expect(unknown.sort, GallerySort.popular, reason: 'A sort this version does not know opens on Popular');
+    final stored = MemoryPreferences();
+    stored.set(ExploreOpening.sortKey, GallerySort.popular.rawValue);
+    expect(stored.string(ExploreOpening.sortKey), 'popular', reason: 'What an older version reads as an unknown sort, and opens on its default');
+    expect(ExploreOpening.current(defaults: stored, cloudTranslation: false).sort, GallerySort.popular);
+  });
+
+  test('the launch warmup asks for the list Explore opens on', () {
+    // Claude AI Translation is on unless turned off.
+    final env = ContentEnvironment(browserPreferences: MemoryPreferences());
+    expect(env.launchMangaQuery.language, GalleryQuery.recommended);
+    expect(env.launchMangaQuery.sort, GallerySort.popular);
   });
 
   test('language exceptions default off and persist into launch queries', () {

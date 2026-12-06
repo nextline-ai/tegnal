@@ -29,6 +29,18 @@ actor DocumentCatalogSource {
         let created = Date()
     }
     private var feeds: [GalleryQuery: Feed] = [:]
+    /// Popular: the rankings read one after another, and where it is in them.
+    private struct PopularRun {
+        var stage = 0
+        var stageOffset = 0
+        var ids: [Int64] = []
+        let created = Date()
+    }
+    private var popularRuns: [GalleryQuery: PopularRun] = [:]
+    /// The rankings Popular reads in turn: what is read most among the works posted today, then this
+    /// week, month and year, then of all time, so a language with few works posted today (Korean: 23
+    /// on 2026-12-06) goes on with the week's instead of ending.
+    nonisolated static let popularStages: [GallerySort] = [.today, .week, .month, .year, .allTime]
     private var documents: [Int64: (NativeGallery, Date)] = [:]
     private final class Preview {
         let gallery: NativeGallery
@@ -49,7 +61,7 @@ actor DocumentCatalogSource {
         guard requestedSite == MangaUrls.home else { throw CancellationError() }
         if site != requestedSite {
             site = requestedSite
-            feeds.removeAll(); documents.removeAll(); previews.removeAllObjects()
+            feeds.removeAll(); popularRuns.removeAll(); documents.removeAll(); previews.removeAllObjects()
         }
     }
 
@@ -99,6 +111,7 @@ actor DocumentCatalogSource {
 
     func list(_ query: GalleryQuery, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
         try prepare(site)
+        if query.sort == .popular { return try await popularList(query, offset: offset, count: count, site: site) }
         if query.language != "all", query.allowsLanguageExceptions { return try await listIncludingVisualCollections(query, offset: offset, count: count, site: site) }
         var feed = feeds[query] ?? Feed(offset: offset)
         if offset < feed.offset || offset > feed.offset + feed.ids.count || Date().timeIntervalSince(feed.created) > 300 {
@@ -142,6 +155,29 @@ actor DocumentCatalogSource {
         feeds[query] = feed
         let start = offset - feed.offset
         return GalleryBatch(ids: Array(feed.ids.dropFirst(start).prefix(count)), hasMore: feed.more || feed.ids.count > start + count)
+    }
+
+    /// Popular: each ranking of `popularStages` in turn, read a page at a time as the list scrolls,
+    /// leaving out works an earlier ranking showed. Only the next ranking's first page is read when one
+    /// runs out, so it costs what scrolling on would.
+    private func popularList(_ query: GalleryQuery, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
+        var run = popularRuns[query] ?? PopularRun()
+        if offset == 0 || Date().timeIntervalSince(run.created) > 300 { run = PopularRun() }
+        var seen = Set(run.ids), reads = 0
+        while run.ids.count < offset + count, run.stage < Self.popularStages.count, reads < 6 {
+            var ranking = query
+            ranking.sort = Self.popularStages[run.stage]
+            let batch = try await list(ranking, offset: run.stageOffset, count: 50, site: site)
+            run.stageOffset += batch.ids.count
+            for id in batch.ids where seen.insert(id).inserted { run.ids.append(id) }
+            if !batch.hasMore || batch.ids.isEmpty { run.stage += 1; run.stageOffset = 0 }
+            reads += 1
+        }
+        try prepare(site)
+        if popularRuns.count >= 8, popularRuns[query] == nil, let oldest = popularRuns.min(by: { $0.value.created < $1.value.created })?.key { popularRuns[oldest] = nil }
+        popularRuns[query] = run
+        let more = run.stage < Self.popularStages.count
+        return GalleryBatch(ids: Array(run.ids.dropFirst(offset).prefix(count)), hasMore: more || run.ids.count > offset + count)
     }
 
     private func listIncludingVisualCollections(_ query: GalleryQuery, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
@@ -215,6 +251,17 @@ actor DocumentCatalogSource {
         }
     }
 
+    /// How far back a ranking counts posted works; nil for all time.
+    nonisolated static func postedWithinDays(_ sort: GallerySort) -> Int? {
+        switch sort {
+        case .today: return 1
+        case .week: return 7
+        case .month: return 30
+        case .year: return 365
+        case .latest, .allTime, .watched, .rated, .popular: return nil
+        }
+    }
+
     /// The furthest a list request may start; a page jump goes no further.
     nonisolated static let maximumOffset = 5000
 
@@ -230,11 +277,10 @@ actor DocumentCatalogSource {
         var items = [URLQueryItem(name: "search", value: terms.joined(separator: " ")),
                      URLQueryItem(name: "sort", value: query.sort == .latest ? "id_desc" : "popular")]
         if categories.count != 11 { items.append(.init(name: "categories", value: categories.sorted().map(String.init).joined(separator: ","))) }
-        if query.sort != .latest {
-            let days = query.sort == .today ? 1 : query.sort == .week ? 7 : query.sort == .month ? 30 : 365
-            let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyy-MM-dd"
-            items.append(.init(name: "start-date", value: formatter.string(from: now.addingTimeInterval(-Double(days) * 86400))))
+        // A ranking counts the works posted since a time, in whole seconds since 1970 as the site's own date filter sends
+        // it (a written date is ignored, which ranked every time period as all time); all time sends none.
+        if query.sort != .latest, let days = postedWithinDays(query.sort) {
+            items.append(.init(name: "start-date", value: String(Int(now.timeIntervalSince1970) - days * 86400)))
         }
         if let nextID {
             items.append(.init(name: nextViews == nil ? "next-id" : "next-views-id", value: String(nextID)))

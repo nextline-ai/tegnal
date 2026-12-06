@@ -437,6 +437,10 @@ private struct GalleryFeedView: View {
     /// Bumped when arriving artists change the lines (`relayOutForArtists`); the lines read artists
     /// without observing each work's details.
     @State private var linesRevision = 0
+    /// Settings › Explore & Search › Group Works by Artist: off, the feed is rows of cards only.
+    @SwiftUI.AppStorage(AuthorRuns.preferenceKey, store: ReaderPreferences.defaults) private var groupsArtists = true
+    /// Settings › Explore & Search › Group Unknown Artists Together: off, works naming no artist stay cards.
+    @SwiftUI.AppStorage(AuthorRuns.unknownPreferenceKey, store: ReaderPreferences.defaults) private var groupsUnknownArtists = false
     /// Whether the list is at rest, and its scroll view, for the trim.
     @State private var feedScroll = FeedScrollState()
 
@@ -452,9 +456,10 @@ private struct GalleryFeedView: View {
         self.browsesTag = browsesTag
         self.initialText = initialQuery
         isMainFeed = artist == nil && initialQuery.isEmpty
-        // The main feed opens on the reader's language and Japanese, popular today: the list most readers share, so AI
+        // The main feed opens on the reader's language and Japanese, Popular (each website's best popular list): the list
+        // most readers share, so AI
         // translations made for one reach the next. With Claude AI Translation off it opens as the reader last left it.
-        // A website without the sort falls back to the latest works.
+        // A website without the sort in that language opens on its nearest ranking, else the latest works.
         let opening = ExploreOpening.current()
         let language = browsesArtist ? ArtistBrowsing.language : browsesTag ? TagBrowsing.language : initialQuery.isEmpty ? opening.language : "all"
         _query = State(initialValue: GalleryQuery(language: language, artist: artist, text: initialQuery,
@@ -467,8 +472,9 @@ private struct GalleryFeedView: View {
     private func effectiveQuery(category: String) -> GalleryQuery {
         var result = query.filtered(to: category).applyingDefaults(tags: env.searchDefaultTags, excluded: env.searchExcludedTags)
         result.allowsLanguageExceptions = env.allowsMangaLanguageExceptions
-        // A ranking chosen on another website, or before signing out, falls back to the latest works.
-        if !GallerySort.available.contains(result.sort) { result.sort = .latest }
+        // An order this website lacks in this language (chosen on another website, or before signing out) becomes its
+        // nearest one, as the sort menu shows.
+        result.sort = result.sort.resolved(language: result.language)
         return result
     }
 
@@ -500,8 +506,8 @@ private struct GalleryFeedView: View {
     }
 
     private var sortMenu: some View {
-        let sorts = GallerySort.available
-        let selected = sorts.contains(query.sort) ? query.sort : .latest
+        let sorts = GallerySort.available(language: query.language)
+        let selected = query.sort.resolved(in: sorts)
         return BrowseFilterMenu(title: selected.title, icon: "arrow.up.arrow.down") {
             Picker(L10n.text("Sort"), selection: Binding(get: { selected }, set: { query.sort = $0 })) {
                 ForEach(sorts) { Text($0.title).tag($0) }
@@ -654,6 +660,7 @@ private struct GalleryFeedView: View {
             else if isMainFeed { ExploreOpening.language = language }
         }
         .onChange(of: query.sort) { _, sort in if isMainFeed { ExploreOpening.sort = sort } }
+        .onChange(of: [groupsArtists, groupsUnknownArtists]) { keepTopWork(using: scrollProxy) }
         .task(id: "\(isSearchFocused):\(searchText)") {
             suggestions = []; suggesting = false
             guard isSearchFocused else { return }
@@ -723,6 +730,7 @@ private struct GalleryFeedView: View {
         .onAppear {
             isVisible = true
             loader.artistsArrived = { relayOutForArtists() }
+            if lineAnchors.keptTop != nil { keepTopWork(using: scrollProxy) }
             if isActive { resumeFeed() } else { loader.suspend() }
         }
         .onDisappear { isVisible = false; loader.suspend() }
@@ -814,8 +822,8 @@ private struct GalleryFeedView: View {
         let artists = AuthorRuns.artists(named) { cards.contains(entries[$0].element) }
         let columns = lineAnchors.columns
         let groups = groupsRuns(artists: named)
-        let rows = AuthorRuns.rows(count: entries.count, runs: groups ? AuthorRuns.runs(artists: artists, columns: columns) : [], columns: columns)
-        guard let cut = AuthorRuns.cut(rows: rows, artists: artists, columns: columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove),
+        let rows = AuthorRuns.rows(count: entries.count, runs: groups ? AuthorRuns.runs(artists: artists, columns: columns, unknown: groupsUnknownArtists) : [], columns: columns)
+        guard let cut = AuthorRuns.cut(rows: rows, artists: artists, columns: columns, groups: groups, unknown: groupsUnknownArtists, atLeast: kept - GalleryFeedLoader.keptAbove),
               cut <= kept else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         // The room of the lines let go of, each as tall as when it was last on screen; the list
@@ -859,6 +867,10 @@ private struct GalleryFeedView: View {
         lineAnchors.frames[id] = new.screen
         lineAnchors.contents[id] = new.content
         lineAnchors.heights[id] = new.screen.height
+        // The line at the top of the screen, for Group Works by Artist to keep in place (`keepTopWork`).
+        if new.screen.maxY > 0 && (new.screen.minY <= 0 || lineAnchors.top?.work == id) {
+            lineAnchors.top = (id, new.screen.minY, new.screen.height)
+        }
         // The line a trim put back, laid out in the shortened list: what is left to move is the page
         // header above it and any line that changed height since it was last on screen.
         if let restoring = lineAnchors.restoring, restoring.id == id, let content = restoring.content,
@@ -879,16 +891,34 @@ private struct GalleryFeedView: View {
     /// A work's artists arrived: the lines are laid out again only if they change, as when a run
     /// forms. Every work's details arriving used to lay out the whole list again.
     private func relayOutForArtists() {
-        guard lineAnchors.columns > 0 else { return }
+        // Without runs, artists never change the lines.
+        guard groupsArtists, lineAnchors.columns > 0 else { return }
         let rows = lineAnchors.rows
         let entries = loader.items.enumerated().filter { !env.hiddenMangaGalleryIDs.contains($0.element.id) }
         if feedLines(entries, previews: loader.previews, columns: lineAnchors.columns).map(\.row) != rows { linesRevision &+= 1 }
     }
 
-    /// An artist's feed, or a search for one artist, lists their works as cards, not as one run.
+    /// An artist's feed, or a search for one artist, lists their works as cards, not as one run;
+    /// so does every feed with Group Works by Artist off.
     private func groupsRuns(artists: [[String]?]) -> Bool {
-        guard !browsesArtist, query.artist == nil else { return false }
-        return !AuthorRuns.searchesOneArtist(query.text, artists: artists)
+        AuthorRuns.groups(enabled: groupsArtists, oneArtist: browsesArtist || query.artist != nil, query: query.text, artists: artists)
+    }
+
+    /// Group Works by Artist or Group Unknown Artists Together was switched: the lines are laid out again with or without runs, and
+    /// the work at the top of the screen goes back where it was. With Explore behind Settings, that
+    /// waits until it shows again.
+    private func keepTopWork(using scrollProxy: ScrollViewProxy) {
+        // Taken as the switch changes, before the new lines move it.
+        if lineAnchors.keptTop == nil { lineAnchors.keptTop = lineAnchors.top }
+        guard isVisible, let top = lineAnchors.keptTop else { return }
+        lineAnchors.keptTop = nil
+        // After the lines are laid out again, which names the line the work is in now.
+        DispatchQueue.main.async { [lineAnchors] in
+            let line = lineAnchors.ids[top.work] ?? top.work
+            let room = paginationViewport.height - (lineAnchors.heights[line] ?? top.height)
+            var transaction = Transaction(); transaction.disablesAnimations = true
+            withTransaction(transaction) { scrollProxy.scrollTo(line, anchor: UnitPoint(x: 0.5, y: room > 1 ? top.minY / room : 0)) }
+        }
     }
 
     private struct FeedLine: Identifiable {
@@ -911,7 +941,7 @@ private struct GalleryFeedView: View {
         let named = entries.map { previews[$0.element]?.artistNames }
         let cards = loader.keptAsCards
         let runs = groupsRuns(artists: named)
-            ? AuthorRuns.runs(artists: AuthorRuns.artists(named) { cards.contains(entries[$0].element) }, columns: columns) : []
+            ? AuthorRuns.runs(artists: AuthorRuns.artists(named) { cards.contains(entries[$0].element) }, columns: columns, unknown: groupsUnknownArtists) : []
         let lines = AuthorRuns.rows(count: entries.count, runs: runs, columns: columns).map { FeedLine(id: entries[$0.first].element, row: $0) }
         var anchors: [Int64: Int64] = [:]
         for line in lines { for position in line.row.positions { anchors[entries[position].element.id] = line.id.id } }
@@ -1239,6 +1269,10 @@ private final class FeedLineAnchors {
     var order: [FeedItem] = []
     /// The lines as last laid out.
     var rows: [AuthorRuns.Row] = []
+    /// The line at the top of the screen, by the work that names it, where it is and how tall.
+    var top: (work: Int64, minY: CGFloat, height: CGFloat)?
+    /// The top line as it was when Group Works by Artist was switched, until it is put back.
+    var keptTop: (work: Int64, minY: CGFloat, height: CGFloat)?
     /// The line a trim put back, and where on screen it has to be, until it shows there.
     var restoring: (id: Int64, minY: CGFloat, content: CGFloat?, token: Int)?
 }
@@ -2541,17 +2575,18 @@ final class GalleryFeedLoader {
 }
 
 /// How Explore's main feed opens (cloud-translation.md, Explore default). While Claude AI Translation is on, everyone
-/// opens on Recommended and Popular Today, so translations made for one reader serve the next; with it off, the feed
-/// opens on the language and sort the reader last chose there. The launch warmup asks for the same.
+/// opens on Recommended and Popular (each website's best popular list), so translations made for one reader serve the
+/// next; with it off, the feed opens on the language and sort the reader last chose there (Popular until they choose).
+/// The launch warmup asks for the same. A stored sort this version does not know opens on Popular.
 enum ExploreOpening {
     static let languageKey = "explore.mainLanguage"
     static let sortKey = "explore.mainSort"
 
     static func current(defaults: UserDefaults = ReaderPreferences.defaults,
                         cloudTranslation: Bool = CloudTranslationSwitch.isOn) -> (language: String, sort: GallerySort) {
-        guard !cloudTranslation else { return (GalleryQuery.recommended, .today) }
+        guard !cloudTranslation else { return (GalleryQuery.recommended, .popular) }
         return (defaults.string(forKey: languageKey) ?? GalleryQuery.recommended,
-                defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .today)
+                defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .popular)
     }
 
     /// The reader's last choices in the main feed, kept whether or not they open it yet.
@@ -2560,7 +2595,7 @@ enum ExploreOpening {
         set { ReaderPreferences.defaults.set(newValue, forKey: languageKey) }
     }
     static var sort: GallerySort {
-        get { ReaderPreferences.defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .today }
+        get { ReaderPreferences.defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .popular }
         set { ReaderPreferences.defaults.set(newValue.rawValue, forKey: sortKey) }
     }
 }

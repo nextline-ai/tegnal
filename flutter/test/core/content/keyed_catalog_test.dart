@@ -36,14 +36,24 @@ Future<(int, int)> imageSize(List<int> data) async {
   return (frame.image.width, frame.image.height);
 }
 
-String listing(List<int> ids, {int? next}) {
+String listing(List<int> ids, {int? next, bool toplists = false}) {
   final rows = ids
       .map((id) => '<tr><td class="gl3c"><a href="https://keyed.example/g/$id/${key(id)}/"><div class="glink">Sample $id</div></a></td></tr>')
       .join();
   final nav = next == null
       ? '<div class="searchnav"><span id="unext">Next &gt;</span></div>'
       : '<div class="searchnav"><a id="unext" href="https://keyed.example/?f_search=x&amp;next=$next">Next &gt;</a></div>';
-  return '<html><body><form><input type="text" id="f_search" name="f_search"></form><table class="itg">$rows</table>$nav</body></html>';
+  final menu = toplists ? '<div id="nb"><a href="https://keyed.example/toplist.php">Toplists</a></div>' : '';
+  return '<html><body>$menu<form><input type="text" id="f_search" name="f_search"></form><table class="itg">$rows</table>$nav</body></html>';
+}
+
+/// The past day's toplist, two pages of the site's ranking; a later page lists nothing.
+String toplistPage(int page) {
+  final ids = page == 0 ? [2999, 3002, 3000] : page == 1 ? [3001, 2998] : <int>[];
+  final rows = ids
+      .map((id) => '<tr><td class="gl3c"><a href="https://keyed.example/g/$id/${key(id)}/"><div class="glink">Sample $id</div></a></td></tr>')
+      .join();
+  return '<html><body><div id="nb"><a href="https://keyed.example/toplist.php">Toplists</a></div><h1>Gallery Toplists</h1><table class="itg">$rows</table><p>ranked by the past day</p></body></html>';
 }
 
 String detail(int id, {required int page, List<String> comments = const []}) {
@@ -113,6 +123,9 @@ class KeyedFixture {
 
   /// The account reads in the multi-page viewer, so work pages link there instead of to each page.
   bool viewer = false;
+
+  /// The website's navigation links its toplists, as the main keyed site's does.
+  bool linksToplists = false;
   final image = List.filled(64, 0x42);
 
   /// Tag votes, comments and archive forms as the website received them.
@@ -216,9 +229,11 @@ class KeyedFixture {
         var shown = ids;
         final mask = int.tryParse(item('f_cats') ?? '');
         if (mask != null && mask != 0 && mask & 4 == 0) shown = ids.where((id) => id == 3001).toList();
-        return FixtureReply.text(200, listing(shown, next: next == null ? 2999 : null), {'Content-Type': 'text/html'});
+        return FixtureReply.text(200, listing(shown, next: next == null ? 2999 : null, toplists: linksToplists), {'Content-Type': 'text/html'});
       case '/popular':
-        return FixtureReply.text(200, listing([2999, 3000, 3001]), {'Content-Type': 'text/html'});
+        return FixtureReply.text(200, listing([2999, 3000, 3001], toplists: linksToplists), {'Content-Type': 'text/html'});
+      case '/toplist.php' when linksToplists && item('tl') == '15':
+        return FixtureReply.text(200, toplistPage(int.tryParse(item('p') ?? '') ?? 0), {'Content-Type': 'text/html'});
       case '/uconfig.php':
         final chosen = (cookie ?? '').contains('sp=2') ? 2 : 1;
         final options = [
@@ -316,7 +331,7 @@ void main() {
     expect(MangaUrls.keyedAPI.toString(), 'https://api.keyed.example/api.php');
     expect(MangaUrls.signInURL.toString(), 'https://keyed.example/bounce_login.php?b=d&bt=1');
     expect(MangaUrls.galleryUrl(3000), 'https://keyed.example/g/3000/${key(3000)}/');
-    expect(GallerySort.available, [GallerySort.latest, GallerySort.today]);
+    expect(GallerySort.available, [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.rated]);
     expect(GalleryCategory.available.contains('western'), isTrue);
 
     final second = await source.list(const GalleryQuery(language: 'all'), offset: 3, count: 3);
@@ -704,15 +719,76 @@ void main() {
     expect(fixture.requests.any((url) => url.path == '/gallerypopups.php' && url.query.contains('t=${key(3000)}')), isTrue);
   });
 
-  test('popular narrows by search language and category', () async {
+  test('popular narrows by search and category while the site links no toplists', () async {
     final fixture = KeyedFixture(), source = MangaContentSource(transport: fixture.transport());
     final all = await source.list(const GalleryQuery(language: 'all', sort: GallerySort.today), offset: 0, count: 10);
     expect(all.ids, [2999, 3000, 3001]);
-    final korean = await source.list(const GalleryQuery(language: 'korean', sort: GallerySort.today), offset: 0, count: 10);
-    expect(korean.ids, [3000, 3001]);
     final manga = await source.list(const GalleryQuery(language: 'all', text: 'type:manga', sort: GallerySort.today), offset: 0, count: 10);
     expect(manga.ids, [3001]);
     expect(fixture.count('/popular'), 1);
+    expect(fixture.count('/toplist.php'), 0);
+  });
+
+  // Popular today in every language is the past day's toplist, which pages on, where the popular page stops after
+  // one page.
+  test('popular today reads the past day\'s toplist page by page', () async {
+    final fixture = KeyedFixture()..linksToplists = true;
+    final source = MangaContentSource(transport: fixture.transport());
+    await source.list(const GalleryQuery(language: 'all'), offset: 0, count: 3);
+    expect(MangaUrls.keyedFeatures, {KeyedFeature.toplist});
+    expect(KeyedCatalogSource.toplistFor(GallerySort.today, features: {KeyedFeature.toplist}), 15);
+    expect(KeyedCatalogSource.toplistFor(GallerySort.today, features: const {}), isNull);
+
+    final first = await source.list(const GalleryQuery(language: 'all', sort: GallerySort.today), offset: 0, count: 3);
+    expect(first.ids, [2999, 3002, 3000], reason: "In the site's own order");
+    expect(first.hasMore, isTrue);
+    final second = await source.list(const GalleryQuery(language: 'all', sort: GallerySort.today), offset: 3, count: 3);
+    expect(second.ids, [3001, 2998]);
+    expect(second.hasMore, isFalse, reason: 'An empty page ends the toplist');
+    final toplists = fixture.requests.where((url) => url.path == '/toplist.php').map((url) => url.query).toList();
+    expect(toplists, ['tl=15&p=0', 'tl=15&p=1', 'tl=15&p=2'], reason: 'One request a page, each page asked once');
+    expect(fixture.count('/popular'), 0);
+    final popular = await source.list(const GalleryQuery(language: 'all', sort: GallerySort.popular), offset: 0, count: 5);
+    expect(popular.ids, [2999, 3002, 3000, 3001, 2998], reason: 'Popular in every language is the same toplist');
+    expect(fixture.count('/toplist.php'), 3, reason: 'Read from what was already read');
+  });
+
+  // Its rankings mix every language (a Korean or Japanese work in one or two of fifty), so in one language, and in the
+  // recommended pair Explore opens on, popular today becomes the site's minimum-rating search: a whole list.
+  test('one language reads the highly rated search instead of a mixed ranking', () async {
+    final fixture = KeyedFixture()..linksToplists = true;
+    final source = MangaContentSource(transport: fixture.transport());
+    await source.list(const GalleryQuery(language: 'all'), offset: 0, count: 3);
+    expect(GallerySort.availableIn('korean'), [GallerySort.popular, GallerySort.latest, GallerySort.rated]);
+    expect(GallerySort.availableIn(GalleryQuery.recommended), [GallerySort.popular, GallerySort.latest, GallerySort.rated]);
+    expect(GallerySort.availableIn('all'),
+        [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.rated, GallerySort.month, GallerySort.year, GallerySort.allTime]);
+    expect(GallerySort.today.resolvedFor(GalleryQuery.recommended), GallerySort.rated, reason: 'The sort menu names what is read');
+    expect(GallerySort.month.resolvedFor('korean'), GallerySort.rated);
+    expect(GallerySort.latest.resolvedFor('korean'), GallerySort.latest);
+
+    final opening = await source.list(const GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.popular), offset: 0, count: 24);
+    expect(opening.ids, [3002, 3001, 3000, 2999, 2998]);
+    final jump = await source.pageJump(const GalleryQuery(language: 'korean', sort: GallerySort.popular), pageSize: 25);
+    expect(jump, const PageJump.unavailable(), reason: 'Paged by a cursor, as the highly rated search it reads');
+    final searches = fixture.requests.where((url) => url.path == '/' && url.query.contains('f_srdd=4')).toList();
+    for (final language in GalleryQuery.recommendedLanguages) {
+      final term = KeyedCatalogSource.remoteTerm('language:$language');
+      expect(
+        searches.any((url) {
+          final items = ContentURL.queryItems(url);
+          return items.contains(('f_search', term)) && items.contains(('advsearch', '1'));
+        }),
+        isTrue,
+        reason: 'A highly rated search in $language',
+      );
+    }
+    expect(searches.any((url) => url.query.contains('next=2999')), isTrue, reason: 'Paged on by the cursor, filters kept');
+    expect(fixture.count('/popular'), 0);
+    expect(fixture.count('/toplist.php'), 0);
+
+    final latest = KeyedCatalogSource.searchURL(const GalleryQuery(language: 'korean'), site: 'https://keyed.example/', categories: {'manga'}, language: 'korean');
+    expect(latest.query.contains('f_srdd'), isFalse, reason: 'Latest stays the plain search');
   });
 
   test('suggestions use the app namespaces and canonical tags', () async {

@@ -1692,6 +1692,7 @@
 "Pages and previews you’ve viewed are kept so they open without downloading again. When the cache is full, the least recently viewed images are removed first. Saved works and their covers are not affected." = "본 페이지와 미리보기를 보관해 다시 받지 않고 바로 엽니다. 캐시가 가득 차면 가장 오래전에 본 이미지부터 지웁니다. 저장한 작품과 표지는 영향을 받지 않습니다.";
 "Pass Hash" = "패스 해시";
 "Popular of All Time" = "역대 인기순";
+"Highly Rated, Newest" = "높은 평점 최신순";
 "Rate This Work" = "이 작품 평가하기";
 "Refresh Website Access" = "웹사이트 접근 권한 다시 받기";
 "Saved works are kept. Images will be downloaded again when needed." = "저장한 작품은 그대로 남습니다. 이미지는 필요할 때 다시 받습니다.";
@@ -3995,3 +3996,14 @@
 "cloudTranslation.extra.value" = "%@쪽 · 먼저 씀";
 "chat.code.pages" = "번역 %@쪽을 받았어요";
 "chat.code.couponAndPages" = "%1$@ 크레딧과 번역 %2$@쪽을 받았어요";
+"Group Works by Artist" = "작가별로 묶어 보기";
+"When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card." = "한 작가가 가까이 연달아 올린 작품을 탐색에서 옆으로 넘겨 보는 한 줄로 묶어 보여줍니다. 끄면 작품마다 카드가 하나씩 나옵니다.";
+
+"fastScroll.count" = "%@ / %@";
+"fastScroll.label" = "스크롤 위치";
+"fastScroll.hint" = "위나 아래로 쓸어 목록을 이동합니다.";
+"Go to Group…" = "그룹으로 이동…";
+"Go to Group" = "그룹으로 이동";
+"Search Groups" = "그룹 검색";
+"Group Unknown Artists Together" = "작가 미상끼리 묶기";
+"Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on." = "작가가 적혀 있지 않은 작품도 한 줄로 묶어 보여줍니다. 이런 작품은 실제 작가가 서로 다른 경우가 많아 기본으로 꺼져 있습니다.";

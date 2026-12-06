@@ -22,6 +22,8 @@ class ContentEnvironment extends ChangeNotifier {
       _isOnboardingCompleted = browserPreferences.boolean('onboarding_completed') ?? false,
       _useEmbeddedBrowser = browserPreferences.boolean('use_embedded_browser') ?? false,
       _allowsMangaLanguageExceptions = browserPreferences.boolean('manga.languageExceptions') ?? false,
+      _groupsArtists = browserPreferences.boolean(groupsArtistsKey) ?? true,
+      _groupsUnknownArtists = browserPreferences.boolean(groupsUnknownArtistsKey) ?? false,
       _chosenComicSites = _strings(browserPreferences.object('manga.exploreSites')),
       _defaultTags = browserPreferences.string('manga.defaultTags') ?? '',
       _defaultExcludedTags = browserPreferences.string('manga.defaultExcludedTags') ?? '',
@@ -136,6 +138,20 @@ class ContentEnvironment extends ChangeNotifier {
   bool _allowsMangaLanguageExceptions;
   bool get allowsMangaLanguageExceptions => _allowsMangaLanguageExceptions;
   set allowsMangaLanguageExceptions(bool value) => _allowsMangaLanguageExceptions = _store('manga.languageExceptions', value);
+
+  /// Settings › Explore & Search › Group Works by Artist: off, Explore is rows of cards only
+  /// (`AuthorRuns.preferenceKey`).
+  static const groupsArtistsKey = 'explore.groupsArtists';
+  bool _groupsArtists;
+  bool get groupsArtists => _groupsArtists;
+  set groupsArtists(bool value) => _groupsArtists = _store(groupsArtistsKey, value);
+
+  /// Settings › Explore & Search › Group Unknown Artists Together: off, works that name no artist
+  /// stay cards (`AuthorRuns.unknownPreferenceKey`). Read only while [groupsArtists] is on.
+  static const groupsUnknownArtistsKey = 'explore.groupsUnknownArtists';
+  bool _groupsUnknownArtists;
+  bool get groupsUnknownArtists => _groupsUnknownArtists;
+  set groupsUnknownArtists(bool value) => _groupsUnknownArtists = _store(groupsUnknownArtistsKey, value);
 
   /// The comics websites Explore and its searches list together, picked as image mode picks
   /// its servers. Null until someone picks.
@@ -336,7 +352,7 @@ class ContentEnvironment extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The first feed of the comics tab as Explore opens it: the reader's language and Japanese, popular today, or the
+  /// The first feed of the comics tab as Explore opens it: the reader's language and Japanese, Popular, or the
   /// reader's last choice there when Claude AI Translation is off.
   GalleryQuery get launchMangaQuery {
     final opening = ExploreOpening.current();
@@ -344,7 +360,7 @@ class ContentEnvironment extends ChangeNotifier {
         .filteredTo(mangaBrowseCategory)
         .applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
         .copyWith(allowsLanguageExceptions: allowsMangaLanguageExceptions);
-    return GallerySort.available.contains(query.sort) ? query : query.copyWith(sort: GallerySort.latest);
+    return query.copyWith(sort: query.sort.resolvedFor(query.language));
   }
 
   static bool supportsComicsAddress(String input) {

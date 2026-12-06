@@ -385,13 +385,18 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
 
   Future<GalleryBatch> _list(GalleryQuery query, {required int offset, required int count}) async {
     if (!RegExp(r'^[a-z]{2,24}$').hasMatch(query.language) || offset < 0 || offset >= 10000000 || count < 1 || count > 100) throw ContentError.invalidQuery;
-    if (query.language == GalleryQuery.recommended) {
-      return GalleryQuery.recommendedPage(query, offset: offset, count: count, list: (query, offset, count) => _list(query, offset: offset, count: count));
-    }
     final site = _prepareSite();
     final backend = await _resolve(site);
-    // Default and excluded tags are kept for every website; this one gets them in its own words.
+    // A paged catalog carries one language, so recommended is its one list (`PagedCatalogSource.request`); elsewhere
+    // each recommended language is a list of its own, read in turn.
+    if (query.language == GalleryQuery.recommended && backend != MangaBackend.paged) {
+      return GalleryQuery.recommendedPage(query, offset: offset, count: count, list: (query, offset, count) => _list(query, offset: offset, count: count));
+    }
+    // Default and excluded tags are kept for every website; this one gets them in its own words, and an order it
+    // lacks in this language (a combined list, a taste row) becomes its nearest one, as the sort menu shows, and
+    // Popular what it means on this website, in each call, so every website of a combined list gives its own best.
     query = query.adaptedTo(backend);
+    query = query.copyWith(sort: GallerySort.orderFor(query.sort, backend, language: query.language));
     switch (backend) {
       case MangaBackend.document:
         return documents.list(query, offset: offset, count: count, site: site);
@@ -458,9 +463,12 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
     try {
       final site = _prepareSite();
       final backend = await _resolve(site);
-      // Two languages read side by side have no shared page count to jump by.
-      if (query.language == GalleryQuery.recommended) return const PageJump.unavailable();
-      return PageJump.comics(backend: backend, query: query, pageSize: pageSize);
+      // Two languages read side by side have no shared page count to jump by; a paged catalog reads one list for them.
+      if (query.language == GalleryQuery.recommended && backend != MangaBackend.paged) return const PageJump.unavailable();
+      // Popular jumps as the order it reads here does; a document catalog's runs several rankings one after another.
+      final order = GallerySort.orderFor(query.sort, backend, language: query.language);
+      if (order == GallerySort.popular) return const PageJump.unavailable();
+      return PageJump.comics(backend: backend, query: query.copyWith(sort: order), pageSize: pageSize);
     } on Object {
       return const PageJump.unavailable();
     }

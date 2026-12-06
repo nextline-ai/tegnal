@@ -1692,6 +1692,7 @@
 "Pages and previews you’ve viewed are kept so they open without downloading again. When the cache is full, the least recently viewed images are removed first. Saved works and their covers are not affected." = "表示したページとプレビューを保管し、再ダウンロードせずにすぐ開けるようにします。キャッシュがいっぱいになると、最後に表示してから時間がたった画像から削除されます。保存した作品と表紙には影響しません。";
 "Pass Hash" = "パスハッシュ";
 "Popular of All Time" = "歴代人気順";
+"Highly Rated, Newest" = "高評価の新着順";
 "Rate This Work" = "この作品を評価";
 "Refresh Website Access" = "ウェブサイトのアクセス権を再取得";
 "Saved works are kept. Images will be downloaded again when needed." = "保存した作品はそのまま残ります。画像は必要なときに再度ダウンロードされます。";
@@ -3995,3 +3996,14 @@
 "cloudTranslation.extra.value" = "%@ページ・先に使用";
 "chat.code.pages" = "翻訳%@ページを受け取りました";
 "chat.code.couponAndPages" = "%1$@クレジットと翻訳%2$@ページを受け取りました";
+"Group Works by Artist" = "作者ごとにまとめる";
+"When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card." = "同じ作者の作品が近くに続けて並ぶとき、探索では横にスワイプして見る1行にまとめて表示します。オフの場合は作品ごとにカードを表示します。";
+
+"fastScroll.count" = "%@ / %@";
+"fastScroll.label" = "スクロール位置";
+"fastScroll.hint" = "上下にスワイプしてリストを移動します。";
+"Go to Group…" = "グループへ移動…";
+"Go to Group" = "グループへ移動";
+"Search Groups" = "グループを検索";
+"Group Unknown Artists Together" = "作者不明もまとめる";
+"Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on." = "作者が書かれていない作品も1行にまとめて表示します。実際には作者が異なることが多いため、初期設定ではオフです。";

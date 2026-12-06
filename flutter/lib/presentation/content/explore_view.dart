@@ -94,13 +94,19 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   late final GalleryFeedLoader _loader = GalleryFeedLoader(source: widget.source, images: widget.images);
   late final bool _browsesArtist = ArtistBrowsing.matches(widget.initialQuery);
   late final bool _browsesTag = !_browsesArtist && TagBrowsing.matches(widget.initialQuery);
-  /// An artist's feed, or a search for one artist, lists their works as cards, not as one run.
-  bool _groupsRuns(List<List<String>?> artists) {
-    if (_browsesArtist || _query.artist != null) return false;
-    return !AuthorRuns.searchesOneArtist(_query.text, artists);
-  }
+  /// An artist's feed, or a search for one artist, lists their works as cards, not as one run;
+  /// so does every feed with Group Works by Artist off.
+  bool _groupsRuns(List<List<String>?> artists) => AuthorRuns.groups(
+    enabled: widget.content.groupsArtists,
+    oneArtist: _browsesArtist || _query.artist != null,
+    query: _query.text,
+    artists: artists,
+  );
 
-  // The main feed opens on the reader's language and Japanese, popular today (iOS does the same): the list most readers
+  /// Group Works by Artist and Group Unknown Artists Together as the feed was last built with.
+  late (bool, bool) _groupsArtists = (widget.content.groupsArtists, widget.content.groupsUnknownArtists);
+
+  // The main feed opens on the reader's language and Japanese, Popular (iOS does the same): the list most readers
   // share, so AI translations made for one reach the next. With Claude AI Translation off it opens as the reader last
   // left it. A website without the sort shows the latest.
   late final _opening = ExploreOpening.current();
@@ -178,11 +184,12 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     return _query
         .filteredTo(category)
         .applyingDefaults(tags: content.searchDefaultTags, excluded: content.searchExcludedTags)
-        // A ranking chosen on another website, or before signing out, falls back to the latest works.
+        // An order this website lacks in this language (chosen on another website, or before signing out) becomes its
+        // nearest one, as the sort menu shows.
         .copyWith(allowsLanguageExceptions: content.allowsMangaLanguageExceptions, sort: _availableSort);
   }
 
-  GallerySort get _availableSort => GallerySort.available.contains(_query.sort) ? _query.sort : GallerySort.latest;
+  GallerySort get _availableSort => _query.sort.resolvedFor(_query.language);
 
   GalleryQuery get _effectiveQuery => _effective(_category);
 
@@ -236,7 +243,8 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   /// `relayOutForArtists`).
   void _relayOutForArtists() {
     final laidOut = _laidOut;
-    if (!mounted) return;
+    // Without runs, artists never change the lines.
+    if (!mounted || !widget.content.groupsArtists) return;
     if (laidOut == null) return setState(() {});
     final hidden = _hidden;
     final entries = [
@@ -248,7 +256,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final cards = _loader.keptAsCards;
     final artists = AuthorRuns.keepingCards(named, (position) => cards.contains(entries[position]));
     final columns = laidOut.$1;
-    final lines = AuthorRuns.lines(entries.length, _groupsRuns(named) ? AuthorRuns.runs(artists, columns: columns) : const [], columns);
+    final lines = AuthorRuns.lines(entries.length, _groupsRuns(named) ? AuthorRuns.runs(artists, columns: columns, unknown: widget.content.groupsUnknownArtists) : const [], columns);
     if (!listEquals(lines, laidOut.$2)) setState(() {});
   }
   final _linesInPlace = LinesInPlace();
@@ -274,8 +282,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final cards = _loader.keptAsCards;
     final artists = AuthorRuns.keepingCards(named, (position) => cards.contains(_loader.items[entries[position]]));
     final groups = _groupsRuns(named);
-    final lines = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: _columns) : const [], _columns);
-    final cut = AuthorRuns.cut(lines, artists, columns: _columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove);
+    final unknown = widget.content.groupsUnknownArtists;
+    final lines = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: _columns, unknown: unknown) : const [], _columns);
+    final cut = AuthorRuns.cut(lines, artists, columns: _columns, groups: groups, unknown: unknown, atLeast: kept - GalleryFeedLoader.keptAbove);
     if (cut == null || cut > kept) return;
     _linesInPlace.hold();
     _loader.trimLeading(entries[cut]);
@@ -326,6 +335,15 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   /// combined list checks that website and leaves the list as it is.
   void _contentChanged() {
     if (!mounted) return;
+    final groups = (widget.content.groupsArtists, widget.content.groupsUnknownArtists);
+    if (_groupsArtists != groups) {
+      // Group Works by Artist or Group Unknown Artists Together was switched: the lines are laid
+      // out again with or without runs, the lines on screen that stay kept where they are (iOS:
+      // `keepTopWork`).
+      _groupsArtists = groups;
+      _linesInPlace.hold();
+      setState(() {});
+    }
     _checkNotice();
     if (!widget.isActive || _loadedSite == null || _loadedSite == _feedSite) return;
     _reload();
@@ -490,7 +508,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final groups = _groupsRuns(named);
     final linesByColumns = <int, List<AuthorRunLine>>{};
     List<AuthorRunLine> lines(int columns) => linesByColumns.putIfAbsent(columns, () {
-      final laid = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: columns) : const [], columns);
+      final laid = AuthorRuns.lines(entries.length, groups ? AuthorRuns.runs(artists, columns: columns, unknown: widget.content.groupsUnknownArtists) : const [], columns);
       _laidOut = (columns, laid);
       return laid;
     });
@@ -718,7 +736,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final sort = BrowseFilterMenu<GallerySort>(
       title: _availableSort.title,
       icon: Symbols.arrowUpArrowDown,
-      options: [for (final value in GallerySort.available) (value, value.title)],
+      options: [for (final value in GallerySort.availableIn(_query.language)) (value, value.title)],
       selected: _availableSort,
       onSelected: (value) => _changeQuery(_query.copyWith(sort: value)),
     );

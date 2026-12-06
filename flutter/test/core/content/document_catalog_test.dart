@@ -29,6 +29,9 @@ class CatalogFixture {
 
   /// Rows the site returns per page.
   int pageSize = 50;
+
+  /// How many works the past day's ranking holds, when it is shorter than the rest.
+  int? postedToday;
   Map<int, String> originalTitles = {};
   Map<int, List<String>> languages = {};
   final image = List.filled(64, 0x42);
@@ -109,9 +112,15 @@ class CatalogFixture {
         final offset = int.tryParse(items.where((item) => item.$1 == 'offset').firstOrNull?.$2 ?? '') ?? 0;
         final start = cursor == null ? 2000 - offset : cursor - 1;
         final categories = (items.where((item) => item.$1 == 'categories').firstOrNull?.$2 ?? '2').split(',').map(int.tryParse).nonNulls.toSet();
+        var oldest = 1901;
+        final since = double.tryParse(items.where((item) => item.$1 == 'start-date').firstOrNull?.$2 ?? '');
+        final today = postedToday;
+        if (today != null && since != null && (since - (DateTime.now().millisecondsSinceEpoch / 1000 - 86400)).abs() < 3600) {
+          oldest = 2001 - today;
+        }
         final rows = <Map<String, Object?>>[
           if (categories.contains(2))
-            for (var id = start; id >= (1901 > start - (pageSize - 1) ? 1901 : start - (pageSize - 1)); id--) _row(id),
+            for (var id = start; id >= (oldest > start - (pageSize - 1) ? oldest : start - (pageSize - 1)); id--) _row(id),
         ];
         if (visualCollections) {
           for (final (id, category) in [(2003, 3), (2002, 4), (2001, 6)]) {
@@ -345,9 +354,58 @@ void main() {
     expect(search.contains('excluded'), isFalse, reason: 'The remote search would read a minus as an ordinary word');
     expect(search.contains('artist:sample_artist'), isTrue);
     expect(items.contains(('categories', '2')), isTrue);
-    expect(items.any((item) => item.$1 == 'start-date'), isTrue);
+    expect(items.contains(('start-date', '${1800000000 - 7 * 86400}')), isTrue,
+        reason: "Seconds since 1970, as the site's own date filter sends it; a written date is ignored there");
     final suggestions = await source.suggestions('series:sam');
     expect(suggestions, [const TagSuggestion(namespace: 'series', name: 'sample_series')]);
+  });
+
+  // Explore's opening, recommended + popular today: each recommended language is the site's views ranking of the works
+  // posted in the past day; all time ranks every work.
+  test('the opening ranks each recommended language by views of the past day', () async {
+    final fixture = CatalogFixture(), source = MangaContentSource(transport: fixture.transport());
+    final opening = await source.list(const GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.today), offset: 0, count: 24);
+    expect(opening.ids, isNotEmpty);
+    final searches = fixture.requests.where((url) => url.path == '/ajax/search').map(ContentURL.queryItems).toList();
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    for (final language in GalleryQuery.recommendedLanguages) {
+      final lane = searches.firstWhere((items) => items.contains(('search', 'language:$language')));
+      expect(lane.contains(('sort', 'popular')), isTrue);
+      final start = int.parse(lane.firstWhere((item) => item.$1 == 'start-date').$2!);
+      expect((start - (now - 86400)).abs() < 120, isTrue);
+    }
+    expect(GallerySort.available, [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year, GallerySort.allTime]);
+    final allTime = ContentURL.queryItems(DocumentCatalogSource.searchURL(const GalleryQuery(language: 'korean', sort: GallerySort.allTime), site: MangaUrls.home));
+    expect(allTime.contains(('sort', 'popular')), isTrue);
+    expect(allTime.any((item) => item.$1 == 'start-date'), isFalse);
+  });
+
+  // Popular reads the past day's ranking first and, where that runs out, the week's, month's, year's and all time's,
+  // skipping works already shown, so a language with few works posted today still has a whole list.
+  test("popular goes on from today's ranking to the week's without repeats", () async {
+    final fixture = CatalogFixture()..postedToday = 5;
+    final source = MangaContentSource(transport: fixture.transport());
+    const popular = GalleryQuery(language: 'korean', sort: GallerySort.popular);
+    final first = await source.list(popular, offset: 0, count: 24);
+    expect(first.ids, [for (var id = 2000; id >= 1977; id--) id]);
+    expect(first.hasMore, isTrue);
+    final second = await source.list(popular, offset: 24, count: 76);
+    expect(second.ids, [for (var id = 1976; id >= 1901; id--) id], reason: "The week's ranking without today's five again");
+    expect(second.hasMore, isTrue, reason: "The month's, year's and all time's rankings are still to come");
+
+    final starts = [
+      for (final url in fixture.requests.where((url) => url.path == '/ajax/search'))
+        ?double.tryParse(ContentURL.queryItems(url).where((item) => item.$1 == 'start-date').firstOrNull?.$2 ?? ''),
+    ];
+    final now = DateTime.now().millisecondsSinceEpoch / 1000;
+    expect((starts.first - (now - 86400)).abs() < 120, isTrue, reason: "Today's ranking first");
+    expect((starts.last - (now - 7 * 86400)).abs() < 120, isTrue, reason: "Then the week's");
+    expect(GallerySort.orderFor(GallerySort.popular, MangaBackend.document, language: 'korean'), GallerySort.popular,
+        reason: 'The catalog runs the rankings itself');
+    expect(await source.pageJump(popular, pageSize: 24), const PageJump.unavailable(),
+        reason: 'Several rankings one after another have no page numbers');
+    final today = await source.pageJump(const GalleryQuery(language: 'korean', sort: GallerySort.today), pageSize: 24);
+    expect(today.isAvailable, isTrue);
   });
 
   test('translations keep their translated title while originals keep their own script', () {

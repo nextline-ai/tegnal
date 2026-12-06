@@ -18,6 +18,7 @@ import 'package:tegnal/core/content/site_account_actions.dart';
 import 'package:tegnal/core/content/site_fallback_content.dart';
 import 'package:tegnal/core/storage/app_database.dart';
 import 'package:tegnal/core/storage/thumbnail_disk_cache.dart';
+import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/sync/library_sync_adapter.dart';
 import 'package:tegnal/presentation/content/work_extras_views.dart';
@@ -706,20 +707,76 @@ void main() {
 
     test('rankings the website links to become sorts', () {
       _resolveKeyed(preferences, 'keyed.example');
-      expect(GallerySort.available, [GallerySort.latest, GallerySort.today]);
+      expect(GallerySort.available, [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.rated]);
       MangaUrls.noteKeyedNavigation(
         '<a href="https://other.example/toplist.php">Toplists</a><a href="https://keyed.example/watched">Watched</a>',
         site: 'https://keyed.example/',
       );
       expect(MangaUrls.keyedFeatures, {KeyedFeature.watched}, reason: "A toplist on another host is not this website's");
-      expect(GallerySort.available, [GallerySort.latest, GallerySort.today], reason: 'Watched tags need a signed-in account');
+      expect(GallerySort.available, [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.rated], reason: 'Watched tags need a signed-in account');
       expect(SiteAccount.signInPasted(SiteAccount.parseCookies('ipb_member_id=7; ipb_pass_hash=$_hash'), host: 'keyed.example'), isTrue);
       MangaUrls.noteKeyedNavigation('<a href="https://keyed.example/toplist.php">Toplists</a>', site: 'https://keyed.example/');
-      expect(GallerySort.available, [GallerySort.latest, GallerySort.today, GallerySort.month, GallerySort.year, GallerySort.allTime, GallerySort.watched]);
+      expect(GallerySort.available, [
+        GallerySort.popular,
+        GallerySort.latest,
+        GallerySort.today,
+        GallerySort.rated,
+        GallerySort.month,
+        GallerySort.year,
+        GallerySort.allTime,
+        GallerySort.watched,
+      ]);
+      expect(GallerySort.availableIn('japanese'), [GallerySort.popular, GallerySort.latest, GallerySort.rated, GallerySort.watched],
+          reason: 'Rankings mixing every language are not offered in one');
       expect(GallerySort.allTime.toplist, 11);
       expect(GallerySort.watched.toplist, isNull);
       preferences.set('manga.site_address', 'indexed.example');
-      expect(GallerySort.available, [GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year]);
+      expect(GallerySort.available, [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year]);
+      expect(GallerySort.availableIn(GalleryQuery.recommended), [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year]);
+    });
+
+    // An order a website lacks becomes its nearest ranking, never quietly the latest works while the menu says
+    // otherwise (Explore opens on popular today with Claude AI Translation on).
+    test('an order a website lacks becomes its nearest ranking', () {
+      final indexed = GallerySort.availableFor(MangaBackend.indexed, language: 'korean', features: const {}, signedIn: false);
+      expect(GallerySort.rated.resolvedIn(indexed), GallerySort.today);
+      expect(GallerySort.allTime.resolvedIn(indexed), GallerySort.today);
+      expect(GallerySort.watched.resolvedIn(indexed), GallerySort.latest);
+      final document = GallerySort.availableFor(MangaBackend.document, language: GalleryQuery.recommended, features: const {}, signedIn: false);
+      expect(document, [GallerySort.popular, GallerySort.latest, GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year, GallerySort.allTime]);
+      expect(GallerySort.today.resolvedIn(document), GallerySort.today);
+      final paged = GallerySort.availableFor(MangaBackend.paged, language: GalleryQuery.recommended, features: const {}, signedIn: false);
+      expect(GallerySort.today.resolvedIn(paged), GallerySort.latest, reason: 'A list in one order only shows as Latest');
+      final keyed = GallerySort.availableFor(MangaBackend.keyed, language: 'all', features: const {}, signedIn: false);
+      expect(GallerySort.month.resolvedIn(keyed), GallerySort.today, reason: 'Without toplists, popular today is the popular page');
+      final keyedKorean = GallerySort.availableFor(MangaBackend.keyed, language: 'korean', features: {KeyedFeature.toplist}, signedIn: false);
+      expect(GallerySort.today.resolvedIn(keyedKorean), GallerySort.rated);
+    });
+
+    // Popular is first on every website and stays what the menu shows; each website reads it as its own best popular
+    // list, worked out per website and language in every call.
+    test('popular is each website\'s best popular list', () {
+      for (final backend in MangaBackend.values) {
+        for (final language in ['all', 'korean', GalleryQuery.recommended]) {
+          final available = GallerySort.availableFor(backend, language: language, features: {KeyedFeature.toplist}, signedIn: true);
+          expect(available.first, GallerySort.popular, reason: '$backend $language');
+          expect(GallerySort.popular.resolvedIn(available), GallerySort.popular);
+          expect(available, contains(GallerySort.orderFor(GallerySort.popular, backend, language: language)), reason: '$backend $language');
+        }
+      }
+      expect(GallerySort.orderFor(GallerySort.popular, MangaBackend.indexed, language: 'korean'), GallerySort.today);
+      expect(GallerySort.orderFor(GallerySort.popular, MangaBackend.keyed, language: 'all'), GallerySort.today,
+          reason: "The past day's toplist, or the popular page");
+      expect(GallerySort.orderFor(GallerySort.popular, MangaBackend.keyed, language: 'korean'), GallerySort.rated);
+      expect(GallerySort.orderFor(GallerySort.popular, MangaBackend.keyed, language: GalleryQuery.recommended), GallerySort.rated);
+      expect(GallerySort.orderFor(GallerySort.popular, MangaBackend.document, language: 'korean'), GallerySort.popular,
+          reason: "Today's ranking, then longer ones");
+      expect(GallerySort.orderFor(GallerySort.popular, MangaBackend.paged, language: GalleryQuery.recommended), GallerySort.latest);
+      expect(GallerySort.orderFor(GallerySort.week, MangaBackend.keyed, language: 'korean'), GallerySort.rated,
+          reason: 'Other orders keep the nearest-order rule');
+      expect(GallerySort.popular.title, L10n.text('Popular'));
+      expect(GallerySort.fromRawValue('popular'), GallerySort.popular);
+      expect(GallerySort.fromRawValue('newer-sort'), isNull, reason: 'An unknown stored sort decodes to nothing, and its reader opens on its default');
     });
   });
 

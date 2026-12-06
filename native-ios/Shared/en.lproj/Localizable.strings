@@ -1692,6 +1692,7 @@
 "Pages and previews you’ve viewed are kept so they open without downloading again. When the cache is full, the least recently viewed images are removed first. Saved works and their covers are not affected." = "Pages and previews you’ve viewed are kept so they open without downloading again. When the cache is full, the least recently viewed images are removed first. Saved works and their covers are not affected.";
 "Pass Hash" = "Pass Hash";
 "Popular of All Time" = "Popular of All Time";
+"Highly Rated, Newest" = "Highly Rated, Newest";
 "Rate This Work" = "Rate This Work";
 "Refresh Website Access" = "Refresh Website Access";
 "Saved works are kept. Images will be downloaded again when needed." = "Saved works are kept. Images will be downloaded again when needed.";
@@ -3995,3 +3996,14 @@
 "cloudTranslation.extra.value" = "%@ Pages, Used First";
 "chat.code.pages" = "You got %@ translation pages";
 "chat.code.couponAndPages" = "You got %1$@ credits and %2$@ translation pages";
+"Group Works by Artist" = "Group Works by Artist";
+"When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card." = "When one artist posts several works close together, Explore shows them as one row you swipe through. When off, every work has its own card.";
+
+"fastScroll.count" = "%@ / %@";
+"fastScroll.label" = "Scroll Position";
+"fastScroll.hint" = "Swipe up or down to move through the list.";
+"Go to Group…" = "Go to Group…";
+"Go to Group" = "Go to Group";
+"Search Groups" = "Search Groups";
+"Group Unknown Artists Together" = "Group Unknown Artists Together";
+"Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on." = "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on.";

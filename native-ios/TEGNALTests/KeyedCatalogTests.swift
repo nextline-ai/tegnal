@@ -5,7 +5,7 @@ import UIKit
 final class KeyedCatalogTests: XCTestCase {
     private let keys = ["manga.site_address", "manga.resolved_data_host", "manga.resolved_cdn_host", "manga.resolved_backend_site",
                         "manga.resolved_protocol", "manga.resolved_media_hosts", "manga.resolved_preview_base", "manga.resolved_api",
-                        "manga.resolved_login", "manga.account_site", "manga.account_host", "manga.account_required"]
+                        "manga.resolved_login", "manga.account_site", "manga.account_host", "manga.account_required", "manga.resolved_features"]
     private var saved: [String: Any] = [:]
     override func setUp() {
         super.setUp()
@@ -37,7 +37,7 @@ final class KeyedCatalogTests: XCTestCase {
         XCTAssertEqual(MangaUrls.keyedAPI?.absoluteString, "https://api.keyed.example/api.php")
         XCTAssertEqual(MangaUrls.signInURL?.absoluteString, "https://keyed.example/bounce_login.php?b=d&bt=1")
         XCTAssertEqual(MangaUrls.galleryUrl(for: 3000), "https://keyed.example/g/3000/\(KeyedFixture.key(3000))/")
-        XCTAssertEqual(GallerySort.available, [.latest, .today])
+        XCTAssertEqual(GallerySort.available, [.popular, .latest, .today, .rated])
         XCTAssertTrue(GalleryCategory.available.contains("western"))
 
         let second = try await source.list(GalleryQuery(language: "all"), offset: 3, count: 3)
@@ -409,15 +409,73 @@ final class KeyedCatalogTests: XCTestCase {
         XCTAssertTrue(fixture.requests.contains { $0.path == "/gallerypopups.php" && $0.query?.contains("t=\(KeyedFixture.key(3000))") == true })
     }
 
-    func testPopularNarrowsBySearchLanguageAndCategory() async throws {
+    func testPopularNarrowsBySearchAndCategoryWhileTheSiteLinksNoToplists() async throws {
         let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
         let all = try await source.list(GalleryQuery(language: "all", sort: .today), offset: 0, count: 10)
         XCTAssertEqual(all.ids, [2999, 3000, 3001])
-        let korean = try await source.list(GalleryQuery(language: "korean", sort: .today), offset: 0, count: 10)
-        XCTAssertEqual(korean.ids, [3000, 3001])
         let manga = try await source.list(GalleryQuery(language: "all", text: "type:manga", sort: .today), offset: 0, count: 10)
         XCTAssertEqual(manga.ids, [3001])
         XCTAssertEqual(fixture.count(path: "/popular"), 1)
+        XCTAssertEqual(fixture.count(path: "/toplist.php"), 0)
+    }
+
+    /// Popular today in every language is the past day's toplist, which pages on, where the popular page
+    /// stops after one page.
+    func testPopularTodayReadsThePastDaysToplistPageByPage() async throws {
+        let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
+        fixture.linksToplists = true
+        _ = try await source.list(GalleryQuery(language: "all"), offset: 0, count: 3)
+        XCTAssertEqual(MangaUrls.keyedFeatures, [.toplist])
+        XCTAssertEqual(KeyedCatalogSource.toplist(for: .today, features: [.toplist]), 15)
+        XCTAssertNil(KeyedCatalogSource.toplist(for: .today, features: []))
+
+        let first = try await source.list(GalleryQuery(language: "all", sort: .today), offset: 0, count: 3)
+        XCTAssertEqual(first.ids, [2999, 3002, 3000], "In the site's own order")
+        XCTAssertTrue(first.hasMore)
+        let second = try await source.list(GalleryQuery(language: "all", sort: .today), offset: 3, count: 3)
+        XCTAssertEqual(second.ids, [3001, 2998])
+        XCTAssertFalse(second.hasMore, "An empty page ends the toplist")
+        let toplists = fixture.requests.filter { $0.path == "/toplist.php" }.map { $0.query ?? "" }
+        XCTAssertEqual(toplists, ["tl=15&p=0", "tl=15&p=1", "tl=15&p=2"], "One request a page, each page asked once")
+        XCTAssertEqual(fixture.count(path: "/popular"), 0)
+
+        let popular = try await source.list(GalleryQuery(language: "all", sort: .popular), offset: 0, count: 5)
+        XCTAssertEqual(popular.ids, [2999, 3002, 3000, 3001, 2998], "Popular in every language is the same toplist")
+        XCTAssertEqual(fixture.count(path: "/toplist.php"), 3, "Read from what was already read")
+    }
+
+    /// Its rankings mix every language (a Korean or Japanese work in one or two of fifty), so in one language, and in
+    /// the recommended pair Explore opens on, popular today becomes the site's minimum-rating search: a whole list.
+    func testOneLanguageReadsTheHighlyRatedSearchInsteadOfAMixedRanking() async throws {
+        let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
+        fixture.linksToplists = true
+        _ = try await source.list(GalleryQuery(language: "all"), offset: 0, count: 3)
+        XCTAssertEqual(GallerySort.available(language: "korean"), [.popular, .latest, .rated])
+        XCTAssertEqual(GallerySort.available(language: GalleryQuery.recommended), [.popular, .latest, .rated])
+        XCTAssertEqual(GallerySort.available(language: "all"), [.popular, .latest, .today, .rated, .month, .year, .allTime])
+        XCTAssertEqual(GallerySort.today.resolved(language: GalleryQuery.recommended), .rated, "The sort menu names what is read")
+        XCTAssertEqual(GallerySort.month.resolved(language: "korean"), .rated)
+        XCTAssertEqual(GallerySort.latest.resolved(language: "korean"), .latest)
+
+        // Explore's opening: Recommended and Popular.
+        let opening = try await source.list(GalleryQuery(language: GalleryQuery.recommended, sort: .popular), offset: 0, count: 24)
+        XCTAssertEqual(opening.ids, [3002, 3001, 3000, 2999, 2998])
+        let jump = await source.pageJump(for: GalleryQuery(language: "korean", sort: .popular), pageSize: 25)
+        XCTAssertEqual(jump, .unavailable, "Paged by a cursor, as the highly rated search it reads")
+        let searches = fixture.requests.filter { $0.path == "/" && $0.query?.contains("f_srdd=4") == true }
+        for language in GalleryQuery.recommendedLanguages {
+            let term = KeyedCatalogSource.remoteTerm("language:" + language)
+            XCTAssertTrue(searches.contains { url in
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                return items.contains(.init(name: "f_search", value: term)) && items.contains(.init(name: "advsearch", value: "1"))
+            }, "A highly rated search in \(language)")
+        }
+        XCTAssertTrue(searches.contains { $0.query?.contains("next=2999") == true }, "Paged on by the cursor, filters kept")
+        XCTAssertEqual(fixture.count(path: "/popular"), 0)
+        XCTAssertEqual(fixture.count(path: "/toplist.php"), 0)
+
+        let url = try KeyedCatalogSource.searchURL(GalleryQuery(language: "korean", sort: .latest), site: "https://keyed.example/", categories: ["manga"], language: "korean", next: nil)
+        XCTAssertFalse(url.query?.contains("f_srdd") == true, "Latest stays the plain search")
     }
 
     func testSuggestionsUseTheAppNamespacesAndCanonicalTags() async throws {
@@ -503,6 +561,8 @@ private final class KeyedFixture: @unchecked Sendable {
     var favoriteReply = "<html><script>window.opener.location.reload();</script></html>"
     /// The account reads in the multi-page viewer, so work pages link there instead of to each page.
     var viewer = false
+    /// The website's navigation links its toplists, as the main keyed site's does.
+    var linksToplists = false
     let image = Data(repeating: 0x42, count: 64)
     var requests: [URL] { lock.withLock { recorded } }
     var cookies: [String] { lock.withLock { sentCookies } }
@@ -527,10 +587,18 @@ private final class KeyedFixture: @unchecked Sendable {
         return ContentTransport(configuration: configuration)
     }
 
-    private static func listing(_ ids: [Int64], next: Int64?) -> Data {
+    private static func listing(_ ids: [Int64], next: Int64?, toplists: Bool = false) -> Data {
         let rows = ids.map { #"<tr><td class="gl3c"><a href="https://keyed.example/g/\#($0)/\#(key($0))/"><div class="glink">Sample \#($0)</div></a></td></tr>"# }.joined()
         let nav = next.map { #"<div class="searchnav"><a id="unext" href="https://keyed.example/?f_search=x&amp;next=\#($0)">Next &gt;</a></div>"# } ?? #"<div class="searchnav"><span id="unext">Next &gt;</span></div>"#
-        return Data(#"<html><body><form><input type="text" id="f_search" name="f_search"></form><table class="itg">\#(rows)</table>\#(nav)</body></html>"#.utf8)
+        let menu = toplists ? #"<div id="nb"><a href="https://keyed.example/toplist.php">Toplists</a></div>"# : ""
+        return Data(#"<html><body>\#(menu)<form><input type="text" id="f_search" name="f_search"></form><table class="itg">\#(rows)</table>\#(nav)</body></html>"#.utf8)
+    }
+
+    /// The past day's toplist, two pages of the site's ranking; a later page lists nothing.
+    private static func toplist(page: Int) -> Data {
+        let ids: [Int64] = page == 0 ? [2999, 3002, 3000] : page == 1 ? [3001, 2998] : []
+        let rows = ids.map { #"<tr><td class="gl3c"><a href="https://keyed.example/g/\#($0)/\#(key($0))/"><div class="glink">Sample \#($0)</div></a></td></tr>"# }.joined()
+        return Data(#"<html><body><div id="nb"><a href="https://keyed.example/toplist.php">Toplists</a></div><h1>Gallery Toplists</h1><table class="itg">\#(rows)</table><p>ranked by the past day</p></body></html>"#.utf8)
     }
 
     static func detail(_ id: Int64, page: Int, comments: [String] = []) -> Data {
@@ -647,8 +715,10 @@ private final class KeyedFixture: @unchecked Sendable {
             let ids: [Int64] = next == nil ? [3002, 3001, 3000] : [2999, 2998]
             var shown = ids
             if let cats = items.first(where: { $0.name == "f_cats" })?.value, let mask = Int(cats), mask != 0, mask & 4 == 0 { shown = ids.filter { $0 == 3001 } }
-            return .data(200, Self.listing(shown, next: next == nil ? 2999 : nil), ["Content-Type": "text/html"])
-        case "/popular": return .data(200, Self.listing([2999, 3000, 3001], next: nil), ["Content-Type": "text/html"])
+            return .data(200, Self.listing(shown, next: next == nil ? 2999 : nil, toplists: linksToplists), ["Content-Type": "text/html"])
+        case "/popular": return .data(200, Self.listing([2999, 3000, 3001], next: nil, toplists: linksToplists), ["Content-Type": "text/html"])
+        case "/toplist.php" where linksToplists && items.contains(.init(name: "tl", value: "15")):
+            return .data(200, Self.toplist(page: Int(items.first { $0.name == "p" }?.value ?? "") ?? 0), ["Content-Type": "text/html"])
         case "/uconfig.php":
             let chosen = (request.value(forHTTPHeaderField: "Cookie") ?? "").contains("sp=2") ? 2 : 1
             let options = [(1, "Default Profile"), (2, "Reading in the App")].map { #"<option value="\#($0.0)"\#($0.0 == chosen ? #" selected="selected""# : "")>\#($0.1)</option>"# }.joined()

@@ -232,7 +232,7 @@ void main() {
     expect(ContentTransport.allows(Uri.parse('https://img-2.media.example/a.webp')), isTrue);
     expect(ContentTransport.allows(Uri.parse('https://covers.media.example/0/3/0')), isTrue);
     expect(ContentTransport.allows(Uri.parse('https://elsewhere.example/a.webp')), isFalse);
-    expect(GallerySort.available, [GallerySort.latest]);
+    expect(GallerySort.available, [GallerySort.popular, GallerySort.latest]);
   });
 
   test("lists ask for the website's own pages and show covers", () async {
@@ -251,6 +251,24 @@ void main() {
     expect(source.cachedPreview(2984)!.tags, contains('female:big eyes'));
     expect(preview.tags, contains('tag:color'));
     expect(await source.pageJump(const GalleryQuery(language: 'all'), pageSize: 15), const PageJump.numbered());
+  });
+
+  // Explore's opening, recommended + popular: the website lists newest first in its one language, so the opening
+  // reads its own list once, page by page, and the sort menu says Latest.
+  test('the opening reads the one list newest first', () async {
+    final fixture = PagedFixture();
+    final source = MangaContentSource(transport: fixture.transport());
+    const opening = GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.popular);
+    final first = await source.list(opening, offset: 0, count: 15);
+    expect(first.ids.first, 3000);
+    expect(first.ids.length, 15, reason: "Every row: the website's one language is the one worth reading here");
+    final second = await source.list(opening, offset: 15, count: 15);
+    expect(second.ids.first, 2985);
+    expect(fixture.count('/list/2', host: 'api.shelf.example'), 1, reason: 'Read once, not once a language');
+    expect(GallerySort.today.resolvedFor(GalleryQuery.recommended), GallerySort.latest);
+    expect(GallerySort.orderFor(GallerySort.popular, MangaBackend.paged, language: GalleryQuery.recommended), GallerySort.latest,
+        reason: 'Popular on this website is its own list, newest first');
+    expect(await source.pageJump(opening, pageSize: 15), const PageJump.numbered());
   });
 
   test("searches post terms in the website's words and filter the rest", () async {

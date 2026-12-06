@@ -178,7 +178,9 @@ struct TEGNALApp: App {
                 #if DEBUG
                 if ContentUITestSupport.libraryJumpTest {
                     NavigationStack {
-                        WorksGridView(folder: try? env.database.listFolders().first(where: { $0.name == "이동 테스트" }))
+                        // With the large folder, it is the one opened.
+                        let name = ProcessInfo.processInfo.arguments.contains("--large-folder-test") ? "대용량 폴더" : "이동 테스트"
+                        WorksGridView(folder: try? env.database.listFolders().first(where: { $0.name == name }))
                     }
                 } else if ContentUITestSupport.categoryLibraryTest {
                     NavigationStack { WorksGridView() }

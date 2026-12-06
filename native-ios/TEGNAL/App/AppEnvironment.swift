@@ -640,19 +640,21 @@ public final class AppEnvironment: @unchecked Sendable {
         browserPreferences.set(AppTheme.dark.rawValue, forKey: booru ? "booru.app_theme" : "app_theme")
         for key in booru ? ["booru.grid_columns", "booru.folder_columns", "booru.grid.noPadding"] : ["grid_columns", "folder_columns", "manga.grid.noPadding", "manga.grid.showCategories", "manga.list.showCategories", MangaThumbnailOpening.preferenceKey] { browserPreferences.removeObject(forKey: key) }
         let preferences = booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults
-        for key in ["search.retentionDays", booru ? "booru.rememberHistory" : "search.rememberHistory", "booru.fitThumbnails", BooruImageQuality.thumbnailKey, "booru.useEmbeddedBrowser"] { preferences.removeObject(forKey: key) }
+        for key in ["search.retentionDays", booru ? "booru.rememberHistory" : "search.rememberHistory", "booru.fitThumbnails", BooruImageQuality.thumbnailKey, "booru.useEmbeddedBrowser",
+                    booru ? AuthorRuns.booruPreferenceKey : AuthorRuns.preferenceKey,
+                    booru ? AuthorRuns.booruUnknownPreferenceKey : AuthorRuns.unknownPreferenceKey] { preferences.removeObject(forKey: key) }
         browserPreferences.removeObject(forKey: "app.resumeAnimation")
         ReaderPreferenceReset.reset(booru: booru)
     }
 
     var launchMangaQuery: GalleryQuery {
-        // Explore's main feed as it opens (NativeContentView): the reader's language and Japanese, popular today, or the
+        // Explore's main feed as it opens (NativeContentView): the reader's language and Japanese, Popular, or the
         // reader's last choice there when Claude AI Translation is off.
         let opening = ExploreOpening.current()
         var query = GalleryQuery(language: opening.language, sort: opening.sort).filtered(to: mangaBrowseCategory)
             .applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
         query.allowsLanguageExceptions = allowsMangaLanguageExceptions
-        if !GallerySort.available.contains(query.sort) { query.sort = .latest }
+        query.sort = query.sort.resolved(language: query.language)
         return query
     }
 

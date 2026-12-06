@@ -574,17 +574,60 @@ final class SiteAccessTests: XCTestCase {
 
     func testRankingsTheWebsiteLinksToBecomeSorts() {
         resolveKeyed("keyed.example")
-        XCTAssertEqual(GallerySort.available, [.latest, .today])
+        XCTAssertEqual(GallerySort.available, [.popular, .latest, .today, .rated])
         MangaUrls.noteKeyedNavigation(#"<a href="https://other.example/toplist.php">Toplists</a><a href="https://keyed.example/watched">Watched</a>"#, site: "https://keyed.example/")
         XCTAssertEqual(MangaUrls.keyedFeatures, [.watched], "A toplist on another host is not this website's")
-        XCTAssertEqual(GallerySort.available, [.latest, .today], "Watched tags need a signed-in account")
+        XCTAssertEqual(GallerySort.available, [.popular, .latest, .today, .rated], "Watched tags need a signed-in account")
         XCTAssertTrue(SiteAccount.signIn(pasted: SiteAccount.parseCookies("ipb_member_id=7; ipb_pass_hash=0123456789abcdef0123456789abcdef"), host: "keyed.example"))
         MangaUrls.noteKeyedNavigation(#"<a href="https://keyed.example/toplist.php">Toplists</a>"#, site: "https://keyed.example/")
-        XCTAssertEqual(GallerySort.available, [.latest, .today, .month, .year, .allTime, .watched])
+        XCTAssertEqual(GallerySort.available, [.popular, .latest, .today, .rated, .month, .year, .allTime, .watched])
+        XCTAssertEqual(GallerySort.available(language: "japanese"), [.popular, .latest, .rated, .watched], "Rankings mixing every language are not offered in one")
         XCTAssertEqual(GallerySort.allTime.toplist, 11)
         XCTAssertNil(GallerySort.watched.toplist)
         connect("indexed.example")
-        XCTAssertEqual(GallerySort.available, [.latest, .today, .week, .month, .year])
+        XCTAssertEqual(GallerySort.available, [.popular, .latest, .today, .week, .month, .year])
+        XCTAssertEqual(GallerySort.available(language: GalleryQuery.recommended), [.popular, .latest, .today, .week, .month, .year])
+    }
+
+    /// An order a website lacks becomes its nearest ranking, never quietly the latest works while the menu says
+    /// otherwise (Explore opens on popular today with Claude AI Translation on).
+    func testAnOrderAWebsiteLacksBecomesItsNearestRanking() {
+        let indexed = GallerySort.available(for: .indexed, language: "korean", features: [], signedIn: false)
+        XCTAssertEqual(GallerySort.rated.resolved(in: indexed), .today)
+        XCTAssertEqual(GallerySort.allTime.resolved(in: indexed), .today)
+        XCTAssertEqual(GallerySort.watched.resolved(in: indexed), .latest)
+        let document = GallerySort.available(for: .document, language: GalleryQuery.recommended, features: [], signedIn: false)
+        XCTAssertEqual(document, [.popular, .latest, .today, .week, .month, .year, .allTime])
+        XCTAssertEqual(GallerySort.today.resolved(in: document), .today)
+        let paged = GallerySort.available(for: .paged, language: GalleryQuery.recommended, features: [], signedIn: false)
+        XCTAssertEqual(GallerySort.today.resolved(in: paged), .latest, "A list in one order only shows as Latest")
+        let keyed = GallerySort.available(for: .keyed, language: "all", features: [], signedIn: false)
+        XCTAssertEqual(GallerySort.month.resolved(in: keyed), .today, "Without toplists, popular today is the popular page")
+        let keyedKorean = GallerySort.available(for: .keyed, language: "korean", features: [.toplist], signedIn: false)
+        XCTAssertEqual(GallerySort.today.resolved(in: keyedKorean), .rated)
+    }
+
+    /// Popular is first on every website and stays what the menu shows; each website reads it as its own best popular
+    /// list, worked out per website and language in every call.
+    func testPopularIsEachWebsitesBestPopularList() {
+        for backend in [MangaUrls.Backend.indexed, .keyed, .document, .paged] {
+            for language in ["all", "korean", GalleryQuery.recommended] {
+                let available = GallerySort.available(for: backend, language: language, features: [.toplist], signedIn: true)
+                XCTAssertEqual(available.first, .popular, "\(backend) \(language)")
+                XCTAssertEqual(GallerySort.popular.resolved(in: available), .popular)
+                XCTAssertTrue(available.contains(GallerySort.order(.popular, for: backend, language: language)), "\(backend) \(language)")
+            }
+        }
+        XCTAssertEqual(GallerySort.order(.popular, for: .indexed, language: "korean"), .today)
+        XCTAssertEqual(GallerySort.order(.popular, for: .keyed, language: "all"), .today, "The past day's toplist, or the popular page")
+        XCTAssertEqual(GallerySort.order(.popular, for: .keyed, language: "korean"), .rated)
+        XCTAssertEqual(GallerySort.order(.popular, for: .keyed, language: GalleryQuery.recommended), .rated)
+        XCTAssertEqual(GallerySort.order(.popular, for: .document, language: "korean"), .popular, "Today's ranking, then longer ones")
+        XCTAssertEqual(GallerySort.order(.popular, for: .paged, language: GalleryQuery.recommended), .latest)
+        XCTAssertEqual(GallerySort.order(.week, for: .keyed, language: "korean"), .rated, "Other orders keep the nearest-order rule")
+        XCTAssertEqual(GallerySort.popular.title, L10n.text("Popular"))
+        XCTAssertEqual(GallerySort(rawValue: "popular"), .popular)
+        XCTAssertNil(GallerySort(rawValue: "newer-sort"), "An unknown stored sort decodes to nothing, and its reader opens on its default")
     }
 
     // MARK: Cache

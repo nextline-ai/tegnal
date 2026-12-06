@@ -66,6 +66,50 @@ import XCTest
         XCTAssertTrue(SettingsCatalog.search("화질", in: SettingsCatalog.items(booru: true)).contains { $0.id == "reader.imageQuality" })
     }
 
+    /// Group Works by Artist is on Explore & Search in comics and image mode, on by default, each
+    /// mode switching only its own Explore; video Explore never groups, so video mode has none.
+    func testGroupWorksByArtistIsFoundAndOnByDefaultInEachMode() throws {
+        L10n.appLanguage = "en"
+        let (env, cleanup) = try environment(); defer { cleanup() }
+        for booru in [false, true] {
+            let items = SettingsCatalog.items(booru: booru)
+            let item = try XCTUnwrap(items.first { $0.id == "browse.groupsArtists" })
+            XCTAssertEqual(item.category, .browsing)
+            XCTAssertTrue(SettingsCatalog.search("group works", in: items).contains { $0.id == item.id })
+            XCTAssertTrue(SettingsCatalog.search("artist", in: items).contains { $0.id == item.id })
+            let store = booru ? ReaderPreferences.booruDefaults : ReaderPreferences.defaults
+            let key = booru ? AuthorRuns.booruPreferenceKey : AuthorRuns.preferenceKey
+            let earlier = store.object(forKey: key)
+            defer { store.set(earlier, forKey: key) }
+            store.removeObject(forKey: key)
+            let control = try XCTUnwrap(item.control)
+            XCTAssertEqual(control.get(env), "on", "on by default, booru: \(booru)")
+            control.set(env, "off")
+            XCTAssertFalse(AuthorRuns.isOn(booru: booru))
+            XCTAssertTrue(AuthorRuns.isOn(booru: !booru), "the other mode keeps its own")
+            // Group Unknown Artists Together: beside it, off by default.
+            let unknown = try XCTUnwrap(items.first { $0.id == "browse.groupsUnknownArtists" })
+            XCTAssertEqual(unknown.category, .browsing)
+            XCTAssertTrue(SettingsCatalog.search("unknown artist", in: items).contains { $0.id == unknown.id })
+            let unknownKey = booru ? AuthorRuns.booruUnknownPreferenceKey : AuthorRuns.unknownPreferenceKey
+            let earlierUnknown = store.object(forKey: unknownKey)
+            defer { store.set(earlierUnknown, forKey: unknownKey) }
+            store.removeObject(forKey: unknownKey)
+            let unknownControl = try XCTUnwrap(unknown.control)
+            XCTAssertEqual(unknownControl.get(env), "off", "off by default, booru: \(booru)")
+            unknownControl.set(env, "on")
+            XCTAssertTrue(AuthorRuns.groupsUnknown(booru: booru))
+            XCTAssertFalse(AuthorRuns.groupsUnknown(booru: !booru), "the other mode keeps its own")
+            env.resetModeSettings(booru: booru)
+            XCTAssertFalse(AuthorRuns.groupsUnknown(booru: booru), "Reset Settings to Defaults turns it off")
+            XCTAssertTrue(AuthorRuns.isOn(booru: booru), "and Group Works by Artist on")
+        }
+        XCTAssertFalse(SettingsCatalog.items(booru: true, video: true).contains { ["browse.groupsArtists", "browse.groupsUnknownArtists"].contains($0.id) })
+        L10n.appLanguage = "ko"
+        XCTAssertTrue(SettingsCatalog.search("작가별", in: SettingsCatalog.items(booru: false)).contains { $0.id == "browse.groupsArtists" })
+        XCTAssertTrue(SettingsCatalog.search("작가 미상", in: SettingsCatalog.items(booru: false)).contains { $0.id == "browse.groupsUnknownArtists" })
+    }
+
     func testControlsAcceptOnlyValuesTheyAllow() {
         let items = Dictionary(uniqueKeysWithValues: SettingsCatalog.items(booru: false).map { ($0.id, $0) })
         let rtl = try! XCTUnwrap(items["reader.rtl"]?.control)
@@ -150,17 +194,20 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: true).language, GalleryQuery.recommended)
-        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .today, "nothing chosen yet: the usual opening")
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .popular, "nothing chosen yet: the usual opening")
         defaults.set("korean", forKey: ExploreOpening.languageKey)
         defaults.set(GallerySort.week.rawValue, forKey: ExploreOpening.sortKey)
         let on = ExploreOpening.current(defaults: defaults, cloudTranslation: true)
         XCTAssertEqual(on.language, GalleryQuery.recommended)
-        XCTAssertEqual(on.sort, .today)
+        XCTAssertEqual(on.sort, .popular, "Each website's best popular list, whatever was chosen last")
         let off = ExploreOpening.current(defaults: defaults, cloudTranslation: false)
         XCTAssertEqual(off.language, "korean")
         XCTAssertEqual(off.sort, .week)
         defaults.set("gone", forKey: ExploreOpening.sortKey)
-        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .today)
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .popular, "A sort this version does not know opens on Popular")
+        defaults.set(GallerySort.popular.rawValue, forKey: ExploreOpening.sortKey)
+        XCTAssertEqual(defaults.string(forKey: ExploreOpening.sortKey), "popular", "What an older version reads as an unknown sort, and opens on its default")
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .popular)
 
         // The launch warmup asks for what the feed shows.
         let store = ReaderPreferences.defaults
@@ -172,6 +219,7 @@ import XCTest
         ExploreOpening.sort = .latest
         CloudTranslationSwitch.isOn = true
         XCTAssertEqual(env.launchMangaQuery.language, GalleryQuery.recommended)
+        XCTAssertEqual(env.launchMangaQuery.sort, .popular, "The warmup asks for the list Explore opens on")
         CloudTranslationSwitch.isOn = false
         XCTAssertEqual(env.launchMangaQuery.language, "english")
         XCTAssertEqual(env.launchMangaQuery.sort, .latest)
