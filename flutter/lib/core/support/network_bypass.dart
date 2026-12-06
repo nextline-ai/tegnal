@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -12,8 +13,10 @@ import '../content/encrypted_hello_fetcher.dart' show FilteredNetworkFetcher;
 import '../content/manga_urls.dart';
 import '../content/site_account.dart' show SiteClearance;
 import 'l10n.dart';
+import 'perf_trace.dart';
 import 'preferences.dart';
 import 'privacy_settings.dart';
+import 'split_http2.dart';
 
 /// The viewing mode a connection belongs to; each has its own Strong Network Security switch.
 enum BypassMode {
@@ -36,7 +39,7 @@ abstract final class NetworkBypass {
   static const legacyKey = 'network.bypass';
   static String key(BypassMode mode) => '$legacyKey.${mode.name}';
   static const _channel = MethodChannel('work.nextline.tegnal/privacy');
-  static final proxy = HelloSplitProxy();
+  static final proxy = SplitRoute();
 
   static bool isOnFor(BypassMode mode, [Preferences? preferences]) {
     final defaults = preferences ?? ContentPreferences.defaults;
@@ -222,7 +225,12 @@ typedef HelloSplitAttempt = ({HelloSplitMode mode, bool encryptedDNS});
 
 /// `HelloSplitProxy`: an HTTP CONNECT proxy on this device's loopback address, for this app's own connections only.
 class HelloSplitProxy {
-  HelloSplitProxy({this.patience = const Duration(seconds: 8), DnsOverHttps? resolver}) : _resolver = resolver; // ignore: prefer_initializing_formals
+  HelloSplitProxy({this.patience = const Duration(seconds: 8), DnsOverHttps? resolver, EncryptedDNS Function()? dns})
+    : _resolver = resolver, // ignore: prefer_initializing_formals
+      _dns = dns ?? (() => EncryptedDNS.current);
+
+  /// The person's choice of resolver. On the route's own thread the settings are out of reach, so it is told.
+  final EncryptedDNS Function() _dns;
 
   /// Two records come first: filters seen in use put plain segments back together and still cut the connection.
   static const List<HelloSplitAttempt> attempts = [
@@ -374,7 +382,8 @@ class HelloSplitProxy {
     Object target = host;
     if (encryptedDNS && InternetAddress.tryParse(host) == null) {
       // The person's own resolver when they chose one; otherwise the first on the list.
-      final choice = EncryptedDNS.current.endpoint == null ? EncryptedDNS.cloudflare : EncryptedDNS.current;
+      final current = _dns();
+      final choice = current.endpoint == null ? EncryptedDNS.cloudflare : current;
       final address = await (_resolver ?? NetworkPrivacy.resolver).lookup(host, choice);
       if (address == null) return null;
       target = address;
@@ -400,6 +409,245 @@ class SplitHelloFetcher extends IoHttpFetcher {
     // A network with a proxy of its own is not filtered by the first packet.
     if (_port() == null || SystemProxy.current != null) throw const NetworkError(NetworkErrorCode.secureConnectionFailed);
     return super.send(request);
+  }
+}
+
+/// The split route on a thread of its own: the proxy, and the connections the app's requests make through
+/// it. Every byte of a filtered website (its lists, its covers, its pages) passes the proxy and then a
+/// `dart:io` connection, and on the thread that draws the screen that work came between frames while a
+/// list scrolled. Here the screen's thread only hands over a request and takes the finished pieces of the
+/// answer. Web pages reach the same proxy by its port.
+class SplitRoute {
+  SplitRoute();
+
+  Future<SendPort>? _spawning;
+  Future<void>? _starting;
+  int? _port;
+  var _nextRequest = 0;
+
+  /// The proxy's port while it runs.
+  int? get port => _port;
+
+  Future<SendPort> _thread() => _spawning ??= () async {
+    final ready = ReceivePort();
+    await Isolate.spawn(_run, ready.sendPort, debugName: 'split route');
+    return await ready.first as SendPort;
+  }();
+
+  Future<Object?> _ask(List<Object?> command) async {
+    final thread = await _thread();
+    final answer = ReceivePort();
+    thread.send([...command, answer.sendPort]);
+    return answer.first;
+  }
+
+  Future<void> start() => _starting ??= () async {
+    try {
+      _port = await _ask(['start', EncryptedDNS.current.name]) as int?;
+    } on Object {
+      _port = null;
+    }
+    if (_port == null) _starting = null;
+  }();
+
+  Future<void> stop() async {
+    _starting = null;
+    _port = null;
+    if (_spawning == null) return;
+    try {
+      await _ask(['stop']);
+    } on Object {
+      // A thread that never started has nothing to stop.
+    }
+  }
+
+  /// One request through the route. The answer's head completes the future; its body comes in pieces, held
+  /// back while the reader is paused.
+  Future<HttpReply> send(HttpExchange request) async {
+    final thread = await _thread();
+    final id = _nextRequest++;
+    final events = RawReceivePort();
+    final head = Completer<HttpReply>();
+    late final StreamController<List<int>> body;
+    var finished = false;
+    void finish() {
+      if (finished) return;
+      finished = true;
+      events.close();
+      if (!body.isClosed) unawaited(body.close());
+    }
+
+    void abort() {
+      if (finished) return;
+      thread.send(['abort', id]);
+      finish();
+    }
+
+    body = StreamController<List<int>>(
+      onPause: () => finished ? null : thread.send(['pause', id]),
+      onResume: () => finished ? null : thread.send(['resume', id]),
+      onCancel: abort,
+    );
+    events.handler = (Object? message) {
+      final event = message as List<Object?>;
+      switch (event[0]) {
+        case 'head':
+          head.complete(
+            HttpReply(
+              statusCode: event[1] as int,
+              headers: {for (final MapEntry(:key, :value) in (event[2] as Map<Object?, Object?>).entries) key as String: (value as List<Object?>).cast<String>()},
+              body: body.stream,
+              abort: abort,
+            ),
+          );
+        case 'data':
+          if (!body.isClosed) body.add((event[1] as TransferableTypedData).materialize().asUint8List());
+        case 'done':
+          finish();
+        case 'error':
+          final error = NetworkError(NetworkErrorCode.values.asNameMap()[event[1]] ?? NetworkErrorCode.networkConnectionLost);
+          if (!head.isCompleted) {
+            head.completeError(error);
+          } else if (!body.isClosed) {
+            body.addError(error);
+          }
+          finish();
+      }
+    };
+    final sent = request.body;
+    thread.send([
+      'send',
+      id,
+      request.method,
+      request.url.toString(),
+      request.headers,
+      sent == null ? null : TransferableTypedData.fromList([sent is Uint8List ? sent : Uint8List.fromList(sent)]),
+      request.timeout.inMilliseconds,
+      EncryptedDNS.current.name,
+      events.sendPort,
+    ]);
+    return head.future;
+  }
+
+  /// The route's thread: the proxy, one `dart:io` client through it, and the answers on their way back.
+  static void _run(SendPort ready) {
+    var dns = EncryptedDNS.automatic;
+    final proxy = HelloSplitProxy(dns: () => dns);
+    // HTTP/2 where the website offers it, HTTP/1.1 otherwise; both through the proxy beside them.
+    final fetcher = SplitHttp2Fetcher(port: () => proxy.port, fallback: SplitHelloFetcher(port: () => proxy.port));
+    final running = <int, ({void Function() abort, void Function() pause, void Function() resume})>{};
+    void choose(Object? name) => dns = EncryptedDNS.values.asNameMap()[name] ?? dns;
+
+    Future<void> answer(List<Object?> command) async {
+      final id = command[1] as int;
+      final events = command[8] as SendPort;
+      choose(command[7]);
+      var aborted = false;
+      StreamSubscription<List<int>>? reading;
+      var paused = false;
+      HttpReply? reply;
+      running[id] = (
+        abort: () {
+          aborted = true;
+          reply?.abort?.call();
+          unawaited(reading?.cancel());
+          running.remove(id);
+        },
+        pause: () {
+          paused = true;
+          reading?.pause();
+        },
+        resume: () {
+          paused = false;
+          if (reading?.isPaused ?? false) reading?.resume();
+        },
+      );
+      void failed(Object error) {
+        running.remove(id);
+        if (!aborted) events.send(['error', error is NetworkError ? error.code.name : null, '$error']);
+      }
+
+      try {
+        final body = command[5] as TransferableTypedData?;
+        final got = reply = await fetcher.send(
+          HttpExchange(
+            method: command[2] as String,
+            url: Uri.parse(command[3] as String),
+            headers: (command[4] as Map<Object?, Object?>).cast<String, String>(),
+            body: body?.materialize().asUint8List(),
+            timeout: Duration(milliseconds: command[6] as int),
+          ),
+        );
+        if (aborted) {
+          got.abort?.call();
+          return;
+        }
+        events.send(['head', got.statusCode, got.headers]);
+        reading = got.body.listen(
+          (chunk) => events.send(['data', TransferableTypedData.fromList([chunk is Uint8List ? chunk : Uint8List.fromList(chunk)])]),
+          onError: (Object error) => failed(error is IOException ? IoHttpFetcher.networkError(error) : error),
+          onDone: () {
+            running.remove(id);
+            events.send(['done']);
+          },
+          cancelOnError: true,
+        );
+        if (paused) reading.pause();
+      } on Object catch (error) {
+        failed(error);
+      }
+    }
+
+    final commands = ReceivePort();
+    commands.listen((Object? message) async {
+      final command = message as List<Object?>;
+      switch (command[0]) {
+        case 'start':
+          choose(command[1]);
+          await proxy.start();
+          (command[2] as SendPort).send(proxy.port);
+        case 'stop':
+          await proxy.stop();
+          (command[1] as SendPort).send(null);
+        case 'send':
+          unawaited(answer(command));
+        case 'abort':
+          running[command[1]]?.abort();
+        case 'pause':
+          running[command[1]]?.pause();
+        case 'resume':
+          running[command[1]]?.resume();
+      }
+    });
+    ready.send(commands.sendPort);
+  }
+}
+
+/// [HttpFetcher] through the split route on its own thread ([SplitRoute]). Like [SplitHelloFetcher], it answers
+/// as a cut connection while there is no route, so the next route is tried.
+class ThreadedSplitFetcher implements HttpFetcher {
+  ThreadedSplitFetcher({this.mode, this.route});
+
+  /// [mode]'s switch decides whether the route is there; without one, any mode's switch does.
+  final BypassMode? mode;
+
+  /// For tests: a route of their own, used whatever the switches say.
+  final SplitRoute? route;
+
+  @override
+  Future<HttpReply> send(HttpExchange request) {
+    final route = this.route ?? NetworkBypass.proxy;
+    final port = this.route != null ? route.port : (mode == null ? NetworkBypass.port : NetworkBypass.portFor(mode!));
+    // A network with a proxy of its own is not filtered by the first packet.
+    if (port == null || SystemProxy.current != null) {
+      PerfTrace.event('split route unavailable', detail: 'port $port proxy ${SystemProxy.current != null}');
+      throw const NetworkError(NetworkErrorCode.secureConnectionFailed);
+    }
+    if (!PerfTrace.enabled) return route.send(request);
+    return route.send(request).catchError((Object error) {
+      PerfTrace.event('split route failed', detail: '${request.url.host} $error');
+      throw error;
+    });
   }
 }
 

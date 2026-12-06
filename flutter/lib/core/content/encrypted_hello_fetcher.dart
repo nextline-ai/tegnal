@@ -100,7 +100,13 @@ class FilteredNetworkFetcher implements HttpFetcher {
       error is NetworkError &&
       const [NetworkErrorCode.secureConnectionFailed, NetworkErrorCode.networkConnectionLost, NetworkErrorCode.timedOut].contains(error.code);
 
+  /// For measuring on a network that filters nothing: builds made with `--dart-define=TEGNAL_FILTERED=true`
+  /// send every request by the fallback route.
+  static const _forced = bool.fromEnvironment('TEGNAL_FILTERED');
+
   bool prefersFallback(String host, {DateTime? now}) {
+    // Only the first step is skipped: the routes after it keep their own order.
+    if (_forced && fallback is FilteredNetworkFetcher) return true;
     _load();
     final until = _until[host.toLowerCase()];
     return until != null && until.isAfter(now ?? DateTime.now());

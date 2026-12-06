@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tegnal/core/content/content_errors.dart';
+import 'package:tegnal/core/content/content_transport.dart';
 import 'package:tegnal/core/support/network_bypass.dart';
 
 /// A TLS 1.2-shaped ClientHello record whose last extension names [host].
@@ -144,6 +146,37 @@ void main() {
     await proxy.start();
     addTearDown(proxy.stop);
     expect((await exchange(proxy.port!, 25, const [])).head, startsWith('HTTP/1.1 403'));
+  });
+
+  test('the route on its own thread carries the hello and the answer, and stops', () async {
+    final record = hello('filtered.example');
+    final site = await website(refusals: 0, expected: record.length);
+    final route = SplitRoute();
+    await route.start();
+    addTearDown(() async {
+      await route.stop();
+      await site.close();
+    });
+    expect(route.port, isNotNull);
+    final reply = await exchange(route.port!, site.port, record);
+    expect(reply.head, startsWith('HTTP/1.1 200'));
+    expect(reply.body, [0xAA, for (final piece in ClientHelloSplitter.pieces(record, HelloSplitMode.records)) ...piece]);
+    await route.stop();
+    expect(route.port, isNull);
+  });
+
+  test('a request through the threaded route reports a failure as a network error, and none without a route', () async {
+    final route = SplitRoute();
+    final fetcher = ThreadedSplitFetcher(route: route);
+    HttpExchange get(int port) => HttpExchange(method: 'GET', url: Uri.parse('https://127.0.0.1:$port/'), headers: const {}, timeout: const Duration(seconds: 5));
+    expect(() => fetcher.send(get(443)), throwsA(isA<NetworkError>()), reason: 'No route yet: the next one is tried');
+    await route.start();
+    addTearDown(route.stop);
+    // Nothing listens there: the tunnel closes, and the failure crosses back from the route's thread.
+    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = closed.port;
+    await closed.close();
+    await expectLater(fetcher.send(get(port)), throwsA(isA<NetworkError>()));
   });
 
   test('the split fetcher answers as a cut connection while there is no route', () {
