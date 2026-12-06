@@ -28,7 +28,6 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -40,11 +39,9 @@ class MainActivity : FlutterActivity() {
     private var uiDisplayed = false
     private var resumed = false
 
-    // Flutter draws into a TextureView, part of the window, rather than a SurfaceView of its own. When the
-    // phone turns, Android waits for the window's first frame at the new shape and rotates that; a
-    // SurfaceView's frame is not waited for, so the old picture turned off-centre at its old size and the
-    // new layout snapped in at the end.
-    override fun getRenderMode(): RenderMode = RenderMode.texture
+    // Flutter draws into its own SurfaceView, the default, and turning the phone is Android's own animation. A
+    // TextureView (1.8.0 to 1.8.3, so that the turn rotated the new layout) is drawn again by the window, and on
+    // a 120 Hz phone only about half of the frames of a scrolling list were shown on time. Don't bring it back.
 
     /// iOS's active state: in front and receiving input. The app switcher, a picker or another
     /// window on top takes it away while the activity may stay resumed behind a live preview.
