@@ -155,6 +155,18 @@ final class MangaBackendTests: XCTestCase {
         XCTAssertEqual(strictPopular.ids, [1997, 2000], "Turning exceptions off must not reuse the permissive search cache")
     }
 
+    /// Popular on an indexed catalog is its popular-today ranking, narrowed to the language as popular today is.
+    func testPopularReadsTheIndexedPopularTodayList() async throws {
+        let fixture = fixture()
+        fixture.indexes = ["/popular/today-all.nozomi": [1999, 2005, 2003, 2000], "/index-korean.nozomi": [2003, 2000, 1999]]
+        let source = MangaContentSource(transport: fixture.transport())
+        let popular = try await source.list(GalleryQuery(language: "korean", sort: .popular), offset: 0, count: 10)
+        XCTAssertEqual(popular.ids, [1999, 2003, 2000])
+        XCTAssertEqual(fixture.count(path: "/popular/today-all.nozomi"), 1)
+        let jump = await source.pageJump(for: GalleryQuery(language: "korean", sort: .popular), pageSize: 25)
+        XCTAssertTrue(jump.isAvailable, "Jumps as popular today does")
+    }
+
     func testSavedEndpointsSurviveNewSourcesWithoutRediscovery() async throws {
         let fixture = fixture()
         _ = try await MangaContentSource(transport: fixture.transport()).list(GalleryQuery(), offset: 0, count: 2)

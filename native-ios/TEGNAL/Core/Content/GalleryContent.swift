@@ -472,6 +472,10 @@ enum GallerySort: String, CaseIterable, Identifiable, Sendable {
     /// Keyed catalogs: the newest works readers rated four stars or more (the site's own minimum-rating
     /// search). Their rankings mix every language, so in one language this is the order nearest to popular.
     case rated
+    /// Each website's own best popular list, full and pageable, worked out per website and language
+    /// (`popularOrder`). Explore opens on it while Claude AI Translation is on. An older version reads
+    /// the stored "popular" as an unknown value and opens on its default.
+    case popular
     var id: String { rawValue }
 
     /// The orders the connected website lists in `language` (Explore's sort menu).
@@ -489,13 +493,14 @@ enum GallerySort: String, CaseIterable, Identifiable, Sendable {
     /// - keyed catalogs rank only across every language: today is the past day's toplist (the popular
     ///   page while the site links no toplists), plus the toplists it links to. In one language those
     ///   hold a work or two a page, so there the minimum-rating search stands in for them.
+    /// Popular comes first on every website.
     static func available(for backend: MangaUrls.Backend, language: String, features: Set<MangaUrls.KeyedFeature>, signedIn: Bool) -> [GallerySort] {
         switch backend {
-        case .paged: return [.latest]
-        case .indexed: return [.latest, .today, .week, .month, .year]
-        case .document: return [.latest, .today, .week, .month, .year, .allTime]
+        case .paged: return [.popular, .latest]
+        case .indexed: return [.popular, .latest, .today, .week, .month, .year]
+        case .document: return [.popular, .latest, .today, .week, .month, .year, .allTime]
         case .keyed:
-            var sorts: [GallerySort] = [.latest]
+            var sorts: [GallerySort] = [.popular, .latest]
             if language == "all" {
                 sorts += [.today, .rated]
                 if features.contains(.toplist) { sorts += [.month, .year, .allTime] }
@@ -518,6 +523,30 @@ enum GallerySort: String, CaseIterable, Identifiable, Sendable {
     }
     func resolved(language: String) -> GallerySort { resolved(in: Self.available(language: language)) }
 
+    /// What Popular reads on a kind of website, in a language (cloud-translation.md, Popular):
+    /// - indexed catalogs: their popular-today list files;
+    /// - keyed catalogs: in every language the past day's toplist (`today`); in one language, or the
+    ///   recommended pair, the highly rated search, since their rankings mix every language;
+    /// - document catalogs: `popular` itself, which the catalog reads as today's views ranking, then the
+    ///   week's, month's, year's and all time's, each without the works already shown, so a language
+    ///   with few works posted today still fills a whole list;
+    /// - paged catalogs: the latest works, their only order.
+    static func popularOrder(for backend: MangaUrls.Backend, language: String) -> GallerySort {
+        switch backend {
+        case .indexed: return .today
+        case .keyed: return language == "all" ? .today : .rated
+        case .document: return .popular
+        case .paged: return .latest
+        }
+    }
+
+    /// The order a website is asked for: an order it lacks becomes its nearest one, and Popular what it
+    /// means there.
+    static func order(_ sort: GallerySort, for backend: MangaUrls.Backend, language: String) -> GallerySort {
+        let resolved = sort.resolved(in: available(for: backend, language: language, features: MangaUrls.keyedFeatures, signedIn: SiteAccount.isSignedIn))
+        return resolved == .popular ? popularOrder(for: backend, language: language) : resolved
+    }
+
     /// A keyed catalog's toplist of the past day, which pages on where its popular page stops.
     static let yesterdayToplist = 15
     /// The toplist a keyed catalog keeps for this ranking.
@@ -539,6 +568,7 @@ enum GallerySort: String, CaseIterable, Identifiable, Sendable {
         case .allTime: return L10n.text("Popular of All Time")
         case .watched: return L10n.text("Watched Tags")
         case .rated: return L10n.text("Highly Rated, Newest")
+        case .popular: return L10n.text("Popular")
         }
     }
 }

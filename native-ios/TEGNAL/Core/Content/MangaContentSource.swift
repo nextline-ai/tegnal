@@ -361,10 +361,10 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
             return try await GalleryQuery.recommendedPage(query, offset: offset, count: count) { try await self.list($0, offset: $1, count: $2) }
         }
         // Default and excluded tags are kept for every website; this one gets them in its own words, and an order it
-        // lacks in this language (a combined list, a taste row) becomes its nearest one, as the sort menu shows.
+        // lacks in this language (a combined list, a taste row) becomes its nearest one, as the sort menu shows, and
+        // Popular what it means on this website, in each call, so every website of a combined list gives its own best.
         var query = query.adapted(to: backend)
-        query.sort = query.sort.resolved(in: GallerySort.available(for: backend, language: query.language,
-                                                                   features: MangaUrls.keyedFeatures, signedIn: SiteAccount.isSignedIn))
+        query.sort = GallerySort.order(query.sort, for: backend, language: query.language)
         switch backend {
         case .document: return try await documents.list(query, offset: offset, count: count, site: site)
         case .keyed: return try await keyed.list(query, offset: offset, count: count, site: site)
@@ -419,6 +419,10 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         // Two languages read side by side have no shared page count to jump by.
         // A paged catalog reads one list for them, so its pages still go by number.
         guard query.language != GalleryQuery.recommended || backend == .paged else { return .unavailable }
+        // Popular jumps as the order it reads here does; a document catalog's runs several rankings one after another.
+        var query = query
+        query.sort = GallerySort.order(query.sort, for: backend, language: query.language)
+        guard query.sort != .popular else { return .unavailable }
         return PageJump.comics(backend: backend, query: query, pageSize: pageSize)
     }
 

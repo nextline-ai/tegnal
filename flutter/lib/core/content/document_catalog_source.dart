@@ -48,6 +48,14 @@ class _FilterLane {
   bool more = true;
 }
 
+/// Popular: the rankings read one after another, and where it is in them.
+class _PopularRun {
+  int stage = 0;
+  int stageOffset = 0;
+  final ids = <int>[];
+  final created = DateTime.now();
+}
+
 class _Feed {
   _Feed({required this.offset});
   final lanes = <_FilterLane>[];
@@ -68,7 +76,13 @@ class DocumentCatalogSource {
   final ContentTransport transport;
   String _site = '';
   final _feeds = <GalleryQuery, _Feed>{};
+  final _popularRuns = <GalleryQuery, _PopularRun>{};
   final _documents = <int, (NativeGallery, DateTime)>{};
+
+  /// The rankings Popular reads in turn: what is read most among the works posted today, then this
+  /// week, month and year, then of all time, so a language with few works posted today (Korean: 23
+  /// on 2026-12-06) goes on with the week's instead of ending.
+  static const popularStages = [GallerySort.today, GallerySort.week, GallerySort.month, GallerySort.year, GallerySort.allTime];
   final _previews = BoundedCache<String, NativeGallery>(512);
   static const _visualCategories = {3, 4, 6};
 
@@ -79,6 +93,7 @@ class DocumentCatalogSource {
     if (_site != requestedSite) {
       _site = requestedSite;
       _feeds.clear();
+      _popularRuns.clear();
       _documents.clear();
       _previews.clear();
     }
@@ -156,6 +171,7 @@ class DocumentCatalogSource {
 
   Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count, required String site}) async {
     _prepare(site);
+    if (query.sort == GallerySort.popular) return _popularList(query, offset: offset, count: count, site: site);
     if (query.language != 'all' && query.allowsLanguageExceptions) return _listIncludingVisualCollections(query, offset: offset, count: count, site: site);
     var feed = _feeds[query] ?? _Feed(offset: offset);
     if (offset < feed.offset || offset > feed.offset + feed.ids.length || DateTime.now().difference(feed.created) > const Duration(seconds: 300)) {
@@ -204,6 +220,36 @@ class DocumentCatalogSource {
       _feeds.remove(oldest);
     }
     _feeds[query] = feed;
+  }
+
+  /// Popular: each ranking of [popularStages] in turn, read a page at a time as the list scrolls,
+  /// leaving out works an earlier ranking showed. Only the next ranking's first page is read when one
+  /// runs out, so it costs what scrolling on would.
+  Future<GalleryBatch> _popularList(GalleryQuery query, {required int offset, required int count, required String site}) async {
+    var run = _popularRuns[query] ?? _PopularRun();
+    if (offset == 0 || DateTime.now().difference(run.created) > const Duration(seconds: 300)) run = _PopularRun();
+    final seen = run.ids.toSet();
+    var reads = 0;
+    while (run.ids.length < offset + count && run.stage < popularStages.length && reads < 6) {
+      final batch = await list(query.copyWith(sort: popularStages[run.stage]), offset: run.stageOffset, count: 50, site: site);
+      run.stageOffset += batch.ids.length;
+      for (final id in batch.ids) {
+        if (seen.add(id)) run.ids.add(id);
+      }
+      if (!batch.hasMore || batch.ids.isEmpty) {
+        run.stage += 1;
+        run.stageOffset = 0;
+      }
+      reads += 1;
+    }
+    _prepare(site);
+    if (_popularRuns.length >= 8 && !_popularRuns.containsKey(query)) {
+      final oldest = _popularRuns.entries.reduce((a, b) => a.value.created.isBefore(b.value.created) ? a : b).key;
+      _popularRuns.remove(oldest);
+    }
+    _popularRuns[query] = run;
+    final more = run.stage < popularStages.length;
+    return GalleryBatch(ids: run.ids.skip(offset).take(count).toList(), hasMore: more || run.ids.length > offset + count);
   }
 
   Future<GalleryBatch> _listIncludingVisualCollections(GalleryQuery query, {required int offset, required int count, required String site}) async {
@@ -299,7 +345,7 @@ class DocumentCatalogSource {
     GallerySort.week => 7,
     GallerySort.month => 30,
     GallerySort.year => 365,
-    GallerySort.latest || GallerySort.allTime || GallerySort.watched || GallerySort.rated => null,
+    GallerySort.latest || GallerySort.allTime || GallerySort.watched || GallerySort.rated || GallerySort.popular => null,
   };
 
   static Uri searchURL(GalleryQuery query, {required String site, int? offset, int? nextID, int? nextViews, DateTime? now, Set<int>? restrictCategories}) {

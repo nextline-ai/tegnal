@@ -240,17 +240,20 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: true).language, GalleryQuery.recommended)
-        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .today, "nothing chosen yet: the usual opening")
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .popular, "nothing chosen yet: the usual opening")
         defaults.set("korean", forKey: ExploreOpening.languageKey)
         defaults.set(GallerySort.week.rawValue, forKey: ExploreOpening.sortKey)
         let on = ExploreOpening.current(defaults: defaults, cloudTranslation: true)
         XCTAssertEqual(on.language, GalleryQuery.recommended)
-        XCTAssertEqual(on.sort, .today)
+        XCTAssertEqual(on.sort, .popular, "Each website's best popular list, whatever was chosen last")
         let off = ExploreOpening.current(defaults: defaults, cloudTranslation: false)
         XCTAssertEqual(off.language, "korean")
         XCTAssertEqual(off.sort, .week)
         defaults.set("gone", forKey: ExploreOpening.sortKey)
-        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .today)
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .popular, "A sort this version does not know opens on Popular")
+        defaults.set(GallerySort.popular.rawValue, forKey: ExploreOpening.sortKey)
+        XCTAssertEqual(defaults.string(forKey: ExploreOpening.sortKey), "popular", "What an older version reads as an unknown sort, and opens on its default")
+        XCTAssertEqual(ExploreOpening.current(defaults: defaults, cloudTranslation: false).sort, .popular)
 
         // The launch warmup asks for what the feed shows.
         let store = ReaderPreferences.defaults
@@ -262,6 +265,7 @@ import XCTest
         ExploreOpening.sort = .latest
         CloudTranslationSwitch.isOn = true
         XCTAssertEqual(env.launchMangaQuery.language, GalleryQuery.recommended)
+        XCTAssertEqual(env.launchMangaQuery.sort, .popular, "The warmup asks for the list Explore opens on")
         CloudTranslationSwitch.isOn = false
         XCTAssertEqual(env.launchMangaQuery.language, "english")
         XCTAssertEqual(env.launchMangaQuery.sort, .latest)

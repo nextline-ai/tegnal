@@ -29,6 +29,18 @@ actor DocumentCatalogSource {
         let created = Date()
     }
     private var feeds: [GalleryQuery: Feed] = [:]
+    /// Popular: the rankings read one after another, and where it is in them.
+    private struct PopularRun {
+        var stage = 0
+        var stageOffset = 0
+        var ids: [Int64] = []
+        let created = Date()
+    }
+    private var popularRuns: [GalleryQuery: PopularRun] = [:]
+    /// The rankings Popular reads in turn: what is read most among the works posted today, then this
+    /// week, month and year, then of all time, so a language with few works posted today (Korean: 23
+    /// on 2026-12-06) goes on with the week's instead of ending.
+    nonisolated static let popularStages: [GallerySort] = [.today, .week, .month, .year, .allTime]
     private var documents: [Int64: (NativeGallery, Date)] = [:]
     private final class Preview {
         let gallery: NativeGallery
@@ -49,7 +61,7 @@ actor DocumentCatalogSource {
         guard requestedSite == MangaUrls.home else { throw CancellationError() }
         if site != requestedSite {
             site = requestedSite
-            feeds.removeAll(); documents.removeAll(); previews.removeAllObjects()
+            feeds.removeAll(); popularRuns.removeAll(); documents.removeAll(); previews.removeAllObjects()
         }
     }
 
@@ -99,6 +111,7 @@ actor DocumentCatalogSource {
 
     func list(_ query: GalleryQuery, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
         try prepare(site)
+        if query.sort == .popular { return try await popularList(query, offset: offset, count: count, site: site) }
         if query.language != "all", query.allowsLanguageExceptions { return try await listIncludingVisualCollections(query, offset: offset, count: count, site: site) }
         var feed = feeds[query] ?? Feed(offset: offset)
         if offset < feed.offset || offset > feed.offset + feed.ids.count || Date().timeIntervalSince(feed.created) > 300 {
@@ -142,6 +155,29 @@ actor DocumentCatalogSource {
         feeds[query] = feed
         let start = offset - feed.offset
         return GalleryBatch(ids: Array(feed.ids.dropFirst(start).prefix(count)), hasMore: feed.more || feed.ids.count > start + count)
+    }
+
+    /// Popular: each ranking of `popularStages` in turn, read a page at a time as the list scrolls,
+    /// leaving out works an earlier ranking showed. Only the next ranking's first page is read when one
+    /// runs out, so it costs what scrolling on would.
+    private func popularList(_ query: GalleryQuery, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
+        var run = popularRuns[query] ?? PopularRun()
+        if offset == 0 || Date().timeIntervalSince(run.created) > 300 { run = PopularRun() }
+        var seen = Set(run.ids), reads = 0
+        while run.ids.count < offset + count, run.stage < Self.popularStages.count, reads < 6 {
+            var ranking = query
+            ranking.sort = Self.popularStages[run.stage]
+            let batch = try await list(ranking, offset: run.stageOffset, count: 50, site: site)
+            run.stageOffset += batch.ids.count
+            for id in batch.ids where seen.insert(id).inserted { run.ids.append(id) }
+            if !batch.hasMore || batch.ids.isEmpty { run.stage += 1; run.stageOffset = 0 }
+            reads += 1
+        }
+        try prepare(site)
+        if popularRuns.count >= 8, popularRuns[query] == nil, let oldest = popularRuns.min(by: { $0.value.created < $1.value.created })?.key { popularRuns[oldest] = nil }
+        popularRuns[query] = run
+        let more = run.stage < Self.popularStages.count
+        return GalleryBatch(ids: Array(run.ids.dropFirst(offset).prefix(count)), hasMore: more || run.ids.count > offset + count)
     }
 
     private func listIncludingVisualCollections(_ query: GalleryQuery, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
@@ -222,7 +258,7 @@ actor DocumentCatalogSource {
         case .week: return 7
         case .month: return 30
         case .year: return 365
-        case .latest, .allTime, .watched, .rated: return nil
+        case .latest, .allTime, .watched, .rated, .popular: return nil
         }
     }
 

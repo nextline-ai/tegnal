@@ -454,7 +454,8 @@ private struct GalleryFeedView: View {
         self.browsesTag = browsesTag
         self.initialText = initialQuery
         isMainFeed = artist == nil && initialQuery.isEmpty
-        // The main feed opens on the reader's language and Japanese, popular today: the list most readers share, so AI
+        // The main feed opens on the reader's language and Japanese, Popular (each website's best popular list): the list
+        // most readers share, so AI
         // translations made for one reach the next. With Claude AI Translation off it opens as the reader last left it.
         // A website without the sort in that language opens on its nearest ranking, else the latest works.
         let opening = ExploreOpening.current()
@@ -2572,17 +2573,18 @@ final class GalleryFeedLoader {
 }
 
 /// How Explore's main feed opens (cloud-translation.md, Explore default). While Claude AI Translation is on, everyone
-/// opens on Recommended and Popular Today, so translations made for one reader serve the next; with it off, the feed
-/// opens on the language and sort the reader last chose there. The launch warmup asks for the same.
+/// opens on Recommended and Popular (each website's best popular list), so translations made for one reader serve the
+/// next; with it off, the feed opens on the language and sort the reader last chose there (Popular until they choose).
+/// The launch warmup asks for the same. A stored sort this version does not know opens on Popular.
 enum ExploreOpening {
     static let languageKey = "explore.mainLanguage"
     static let sortKey = "explore.mainSort"
 
     static func current(defaults: UserDefaults = ReaderPreferences.defaults,
                         cloudTranslation: Bool = CloudTranslationSwitch.isOn) -> (language: String, sort: GallerySort) {
-        guard !cloudTranslation else { return (GalleryQuery.recommended, .today) }
+        guard !cloudTranslation else { return (GalleryQuery.recommended, .popular) }
         return (defaults.string(forKey: languageKey) ?? GalleryQuery.recommended,
-                defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .today)
+                defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .popular)
     }
 
     /// The reader's last choices in the main feed, kept whether or not they open it yet.
@@ -2591,7 +2593,7 @@ enum ExploreOpening {
         set { ReaderPreferences.defaults.set(newValue, forKey: languageKey) }
     }
     static var sort: GallerySort {
-        get { ReaderPreferences.defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .today }
+        get { ReaderPreferences.defaults.string(forKey: sortKey).flatMap(GallerySort.init(rawValue:)) ?? .popular }
         set { ReaderPreferences.defaults.set(newValue.rawValue, forKey: sortKey) }
     }
 }

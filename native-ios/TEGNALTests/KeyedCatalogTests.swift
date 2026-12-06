@@ -37,7 +37,7 @@ final class KeyedCatalogTests: XCTestCase {
         XCTAssertEqual(MangaUrls.keyedAPI?.absoluteString, "https://api.keyed.example/api.php")
         XCTAssertEqual(MangaUrls.signInURL?.absoluteString, "https://keyed.example/bounce_login.php?b=d&bt=1")
         XCTAssertEqual(MangaUrls.galleryUrl(for: 3000), "https://keyed.example/g/3000/\(KeyedFixture.key(3000))/")
-        XCTAssertEqual(GallerySort.available, [.latest, .today, .rated])
+        XCTAssertEqual(GallerySort.available, [.popular, .latest, .today, .rated])
         XCTAssertTrue(GalleryCategory.available.contains("western"))
 
         let second = try await source.list(GalleryQuery(language: "all"), offset: 3, count: 3)
@@ -438,6 +438,10 @@ final class KeyedCatalogTests: XCTestCase {
         let toplists = fixture.requests.filter { $0.path == "/toplist.php" }.map { $0.query ?? "" }
         XCTAssertEqual(toplists, ["tl=15&p=0", "tl=15&p=1", "tl=15&p=2"], "One request a page, each page asked once")
         XCTAssertEqual(fixture.count(path: "/popular"), 0)
+
+        let popular = try await source.list(GalleryQuery(language: "all", sort: .popular), offset: 0, count: 5)
+        XCTAssertEqual(popular.ids, [2999, 3002, 3000, 3001, 2998], "Popular in every language is the same toplist")
+        XCTAssertEqual(fixture.count(path: "/toplist.php"), 3, "Read from what was already read")
     }
 
     /// Its rankings mix every language (a Korean or Japanese work in one or two of fifty), so in one language, and in
@@ -446,15 +450,18 @@ final class KeyedCatalogTests: XCTestCase {
         let fixture = fixture(), source = MangaContentSource(transport: fixture.transport())
         fixture.linksToplists = true
         _ = try await source.list(GalleryQuery(language: "all"), offset: 0, count: 3)
-        XCTAssertEqual(GallerySort.available(language: "korean"), [.latest, .rated])
-        XCTAssertEqual(GallerySort.available(language: GalleryQuery.recommended), [.latest, .rated])
-        XCTAssertEqual(GallerySort.available(language: "all"), [.latest, .today, .rated, .month, .year, .allTime])
+        XCTAssertEqual(GallerySort.available(language: "korean"), [.popular, .latest, .rated])
+        XCTAssertEqual(GallerySort.available(language: GalleryQuery.recommended), [.popular, .latest, .rated])
+        XCTAssertEqual(GallerySort.available(language: "all"), [.popular, .latest, .today, .rated, .month, .year, .allTime])
         XCTAssertEqual(GallerySort.today.resolved(language: GalleryQuery.recommended), .rated, "The sort menu names what is read")
         XCTAssertEqual(GallerySort.month.resolved(language: "korean"), .rated)
         XCTAssertEqual(GallerySort.latest.resolved(language: "korean"), .latest)
 
-        let opening = try await source.list(GalleryQuery(language: GalleryQuery.recommended, sort: .today), offset: 0, count: 24)
+        // Explore's opening: Recommended and Popular.
+        let opening = try await source.list(GalleryQuery(language: GalleryQuery.recommended, sort: .popular), offset: 0, count: 24)
         XCTAssertEqual(opening.ids, [3002, 3001, 3000, 2999, 2998])
+        let jump = await source.pageJump(for: GalleryQuery(language: "korean", sort: .popular), pageSize: 25)
+        XCTAssertEqual(jump, .unavailable, "Paged by a cursor, as the highly rated search it reads")
         let searches = fixture.requests.filter { $0.path == "/" && $0.query?.contains("f_srdd=4") == true }
         for language in GalleryQuery.recommendedLanguages {
             let term = KeyedCatalogSource.remoteTerm("language:" + language)

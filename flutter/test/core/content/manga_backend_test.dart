@@ -237,6 +237,21 @@ void main() {
     expect(strictPopular.ids, [1997, 2000], reason: 'Turning exceptions off must not reuse the permissive search cache');
   });
 
+  // Popular on an indexed catalog is its popular-today ranking, narrowed to the language as popular today is.
+  test('popular reads the indexed popular today list', () async {
+    final fixture = BackendFixture();
+    fixture.indexes = {
+      '/popular/today-all.nozomi': [1999, 2005, 2003, 2000],
+      '/index-korean.nozomi': [2003, 2000, 1999],
+    };
+    final source = MangaContentSource(transport: fixture.transport());
+    final popular = await source.list(const GalleryQuery(language: 'korean', sort: GallerySort.popular), offset: 0, count: 10);
+    expect(popular.ids, [1999, 2003, 2000]);
+    expect(fixture.count(path: '/popular/today-all.nozomi'), 1);
+    final jump = await source.pageJump(const GalleryQuery(language: 'korean', sort: GallerySort.popular), pageSize: 25);
+    expect(jump.isAvailable, isTrue, reason: 'Jumps as popular today does');
+  });
+
   test('saved endpoints survive new sources without rediscovery', () async {
     final fixture = BackendFixture();
     await MangaContentSource(transport: fixture.transport()).list(const GalleryQuery(), offset: 0, count: 2);

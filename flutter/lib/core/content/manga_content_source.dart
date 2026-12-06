@@ -393,12 +393,10 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       return GalleryQuery.recommendedPage(query, offset: offset, count: count, list: (query, offset, count) => _list(query, offset: offset, count: count));
     }
     // Default and excluded tags are kept for every website; this one gets them in its own words, and an order it
-    // lacks in this language (a combined list, a taste row) becomes its nearest one, as the sort menu shows.
+    // lacks in this language (a combined list, a taste row) becomes its nearest one, as the sort menu shows, and
+    // Popular what it means on this website, in each call, so every website of a combined list gives its own best.
     query = query.adaptedTo(backend);
-    query = query.copyWith(
-      sort: query.sort.resolvedIn(GallerySort.availableFor(backend,
-          language: query.language, features: MangaUrls.keyedFeatures, signedIn: SiteAccount.isSignedIn)),
-    );
+    query = query.copyWith(sort: GallerySort.orderFor(query.sort, backend, language: query.language));
     switch (backend) {
       case MangaBackend.document:
         return documents.list(query, offset: offset, count: count, site: site);
@@ -467,7 +465,10 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       final backend = await _resolve(site);
       // Two languages read side by side have no shared page count to jump by; a paged catalog reads one list for them.
       if (query.language == GalleryQuery.recommended && backend != MangaBackend.paged) return const PageJump.unavailable();
-      return PageJump.comics(backend: backend, query: query, pageSize: pageSize);
+      // Popular jumps as the order it reads here does; a document catalog's runs several rankings one after another.
+      final order = GallerySort.orderFor(query.sort, backend, language: query.language);
+      if (order == GallerySort.popular) return const PageJump.unavailable();
+      return PageJump.comics(backend: backend, query: query.copyWith(sort: order), pageSize: pageSize);
     } on Object {
       return const PageJump.unavailable();
     }
