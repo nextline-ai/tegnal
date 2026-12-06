@@ -16,11 +16,11 @@ import 'folder_arrangement.dart';
 /// same JSON as iOS.
 @immutable
 class MediaArrangement {
-  const MediaArrangement({this.sort = MediaSort.saved, this.grouping = MediaGrouping.artist});
+  const MediaArrangement({this.sort = MediaSort.saved, this.grouping = MediaGrouping.auto});
 
   final MediaSort sort;
 
-  /// One artist's or uploader's items together unless the folder chose otherwise.
+  /// Grouped automatically, by artist or uploader, unless the folder chose otherwise.
   final MediaGrouping grouping;
 
   MediaArrangement copyWith({MediaSort? sort, MediaGrouping? grouping}) => MediaArrangement(sort: sort ?? this.sort, grouping: grouping ?? this.grouping);
@@ -36,7 +36,7 @@ class MediaArrangement {
   /// Only choices the library offers; another reads as its default.
   MediaArrangement fitted(MediaLibrary library) => MediaArrangement(
     sort: library.sorts.contains(sort) ? sort : MediaSort.saved,
-    grouping: library.groupings.contains(grouping) ? grouping : MediaGrouping.artist,
+    grouping: library.groupings.contains(grouping) ? grouping : MediaGrouping.auto,
   );
 
   @override
@@ -133,9 +133,16 @@ class MediaArrangement {
     switch (grouping) {
       case MediaGrouping.none:
         return List.filled(facts.length, null);
-      case MediaGrouping.artist:
+      case MediaGrouping.auto:
         // Items whose artist nobody named stay loose, where they are, as comics works do.
         return FolderArrangement.primaryNamesOf([for (final fact in facts) fact.artists]);
+      case MediaGrouping.artist:
+        // Items whose artist nobody named make one group of their own.
+        final unknown = FolderArrangement.unknownArtistName;
+        return [
+          for (final name in FolderArrangement.primaryNamesOf([for (final fact in facts) fact.artists]))
+            name ?? (key: FolderArrangement.unknownArtistKey, name: unknown),
+        ];
       case MediaGrouping.series:
         return FolderArrangement.primaryNamesOf([for (final fact in facts) fact.series]);
       case MediaGrouping.story:
@@ -210,8 +217,8 @@ enum MediaLibrary {
   };
 
   List<MediaGrouping> get groupings => switch (this) {
-    MediaLibrary.images => const [MediaGrouping.none, MediaGrouping.artist, MediaGrouping.series],
-    MediaLibrary.videos => const [MediaGrouping.none, MediaGrouping.artist, MediaGrouping.story],
+    MediaLibrary.images => const [MediaGrouping.auto, MediaGrouping.none, MediaGrouping.artist, MediaGrouping.series],
+    MediaLibrary.videos => const [MediaGrouping.auto, MediaGrouping.none, MediaGrouping.artist, MediaGrouping.story],
   };
 }
 
@@ -232,7 +239,13 @@ enum MediaSort {
 
 /// `MediaArrangement.Grouping`; the raw values are iOS's.
 enum MediaGrouping {
+  /// The default: one artist's or uploader's items together; an item by nobody named stays
+  /// loose. Images and videos name no circle to fall back on, so this is By Artist without its
+  /// Unknown Artist group.
+  auto('auto'),
   none('none'),
+
+  /// The artist or uploader; items by nobody named make one Unknown Artist group.
   artist('artist'),
   series('series'),
   story('story');
@@ -240,7 +253,7 @@ enum MediaGrouping {
   const MediaGrouping(this.raw);
   final String raw;
 
-  static MediaGrouping parse(Object? raw) => values.where((grouping) => grouping.raw == raw).firstOrNull ?? artist;
+  static MediaGrouping parse(Object? raw) => values.where((grouping) => grouping.raw == raw).firstOrNull ?? auto;
 }
 
 /// What an image or a video gives to be ordered and grouped.

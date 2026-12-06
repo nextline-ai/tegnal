@@ -16,8 +16,8 @@ struct MediaArrangement: Codable, Hashable, Sendable {
         }
         var groupings: [Grouping] {
             switch self {
-            case .images: [.none, .artist, .series]
-            case .videos: [.none, .artist, .story]
+            case .images: [.auto, .none, .artist, .series]
+            case .videos: [.auto, .none, .artist, .story]
             }
         }
         fileprivate var defaults: UserDefaults {
@@ -54,31 +54,43 @@ struct MediaArrangement: Codable, Hashable, Sendable {
     }
 
     enum Grouping: String, Codable, CaseIterable, Identifiable, Sendable {
-        case none, artist, series, story
+        /// The default: one artist's or uploader's items together; an item by nobody named stays
+        /// loose. Images and videos name no circle to fall back on, so this is By Artist without
+        /// its Unknown Artist group.
+        case auto
+        case none
+        /// The artist or uploader; items by nobody named make one Unknown Artist group.
+        case artist
+        case series, story
         var id: String { rawValue }
         func title(_ library: Library) -> String {
             switch self {
+            case .auto: L10n.text("folder.group.auto")
             case .none: L10n.text("folder.group.none")
             case .artist: L10n.text(library == .videos ? "folder.group.uploader" : "folder.group.artist")
             case .series: L10n.text("folder.group.series")
             case .story: L10n.text("folder.group.story")
             }
         }
+        /// The choice's icon in the menu.
         var icon: String {
             switch self {
+            case .auto: "wand.and.stars"
             case .none: "square.grid.2x2"
             case .artist: "person.crop.rectangle.stack"
             case .series: "rectangle.stack"
             case .story: "books.vertical"
             }
         }
+        /// A group's icon over its strip: an automatic group is one artist's or uploader's items.
+        var groupIcon: String { self == .auto ? Self.artist.icon : icon }
     }
 
     var sort: Sort = .saved
-    /// One artist's or uploader's items together unless the folder chose otherwise.
-    var grouping: Grouping = .artist
+    /// Grouped automatically, by artist or uploader, unless the folder chose otherwise.
+    var grouping: Grouping = .auto
 
-    init(sort: Sort = .saved, grouping: Grouping = .artist) {
+    init(sort: Sort = .saved, grouping: Grouping = .auto) {
         self.sort = sort
         self.grouping = grouping
     }
@@ -87,12 +99,12 @@ struct MediaArrangement: Codable, Hashable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         sort = (try? container.decodeIfPresent(String.self, forKey: .sort)).flatMap { $0.flatMap(Sort.init(rawValue:)) } ?? .saved
-        grouping = (try? container.decodeIfPresent(String.self, forKey: .grouping)).flatMap { $0.flatMap(Grouping.init(rawValue:)) } ?? .artist
+        grouping = (try? container.decodeIfPresent(String.self, forKey: .grouping)).flatMap { $0.flatMap(Grouping.init(rawValue:)) } ?? .auto
     }
 
     /// Only choices the library offers; another reads as its default.
     func fitted(to library: Library) -> MediaArrangement {
-        MediaArrangement(sort: library.sorts.contains(sort) ? sort : .saved, grouping: library.groupings.contains(grouping) ? grouping : .artist)
+        MediaArrangement(sort: library.sorts.contains(sort) ? sort : .saved, grouping: library.groupings.contains(grouping) ? grouping : .auto)
     }
 
     // MARK: Storage
@@ -247,9 +259,15 @@ extension MediaArrangement {
         switch grouping {
         case .none:
             return facts.map { _ in nil }
-        case .artist:
+        case .auto:
             // Items whose artist nobody named stay loose, where they are, as comics works do.
             return FolderArrangement.primaryNames(lists: facts.map(\.artists)).map { $0.map { FolderArrangement.Key(key: $0.key, name: $0.name) } }
+        case .artist:
+            // Items whose artist nobody named make one group of their own.
+            let unknown = FolderArrangement.unknownArtistName
+            return FolderArrangement.primaryNames(lists: facts.map(\.artists)).map {
+                FolderArrangement.Key(key: $0?.key ?? FolderArrangement.unknownArtistKey, name: $0?.name ?? unknown)
+            }
         case .series:
             return FolderArrangement.primaryNames(lists: facts.map(\.series)).map { $0.map { FolderArrangement.Key(key: $0.key, name: $0.name) } }
         case .story:
@@ -374,7 +392,7 @@ struct MediaGroupStrip<Item: Identifiable & Sendable, Card: View>: View where It
         // A single column of wide video cards leaves the next card peeking in, so the strip reads as one.
         let width = style.columns == 1 ? style.stripWidth * 0.78 : style.stripWidth
         let noun = L10n.text(library == .videos ? "%@ videos" : "%@ images", group.items.count.formatted())
-        AuthorRunCard(artist: group.title, count: group.items.count, openArtist: open, icon: group.grouping.icon, caption: noun,
+        AuthorRunCard(artist: group.title, count: group.items.count, openArtist: open, icon: group.grouping.groupIcon, caption: noun,
                       hint: L10n.text("folder.group.openHint"), showsArtists: false) {
             ForEach(shown) { item in card(item).frame(width: width) }
             if group.items.count > shown.count {

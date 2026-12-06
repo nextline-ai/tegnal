@@ -159,7 +159,9 @@ actor PagedCatalogSource {
             let base = included.isEmpty ? Set(categoryNames.values) : Set(included)
             request.types = Set(base.subtracting(removed).map(localType))
         }
-        if query.language != "all" {
+        // Recommended reads the whole list: these catalogs carry one language, so it is the one worth reading here, and
+        // asking for another would leave the list empty.
+        if query.language != "all", query.language != GalleryQuery.recommended {
             request.language = query.language
             request.allowsVisualLanguages = query.allowsLanguageExceptions
         }

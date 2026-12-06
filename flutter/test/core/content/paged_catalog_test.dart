@@ -253,6 +253,22 @@ void main() {
     expect(await source.pageJump(const GalleryQuery(language: 'all'), pageSize: 15), const PageJump.numbered());
   });
 
+  // Explore's opening, recommended + popular today: the website lists newest first in its one language, so the opening
+  // reads its own list once, page by page, and the sort menu says Latest.
+  test('the opening reads the one list newest first', () async {
+    final fixture = PagedFixture();
+    final source = MangaContentSource(transport: fixture.transport());
+    const opening = GalleryQuery(language: GalleryQuery.recommended, sort: GallerySort.today);
+    final first = await source.list(opening, offset: 0, count: 15);
+    expect(first.ids.first, 3000);
+    expect(first.ids.length, 15, reason: "Every row: the website's one language is the one worth reading here");
+    final second = await source.list(opening, offset: 15, count: 15);
+    expect(second.ids.first, 2985);
+    expect(fixture.count('/list/2', host: 'api.shelf.example'), 1, reason: 'Read once, not once a language');
+    expect(GallerySort.today.resolvedFor(GalleryQuery.recommended), GallerySort.latest);
+    expect(await source.pageJump(opening, pageSize: 15), const PageJump.numbered());
+  });
+
   test("searches post terms in the website's words and filter the rest", () async {
     final fixture = PagedFixture();
     final source = MangaContentSource(transport: fixture.transport());

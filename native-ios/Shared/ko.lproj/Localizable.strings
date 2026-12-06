@@ -1692,6 +1692,7 @@
 "Pages and previews you’ve viewed are kept so they open without downloading again. When the cache is full, the least recently viewed images are removed first. Saved works and their covers are not affected." = "본 페이지와 미리보기를 보관해 다시 받지 않고 바로 엽니다. 캐시가 가득 차면 가장 오래전에 본 이미지부터 지웁니다. 저장한 작품과 표지는 영향을 받지 않습니다.";
 "Pass Hash" = "패스 해시";
 "Popular of All Time" = "역대 인기순";
+"Highly Rated, Newest" = "높은 평점 최신순";
 "Rate This Work" = "이 작품 평가하기";
 "Refresh Website Access" = "웹사이트 접근 권한 다시 받기";
 "Saved works are kept. Images will be downloaded again when needed." = "저장한 작품은 그대로 남습니다. 이미지는 필요할 때 다시 받습니다.";
@@ -3620,6 +3621,7 @@
 "folder.sort.recentlyRead" = "최근 읽은 순";
 "folder.sort.label" = "정렬: %@";
 "folder.group.menu" = "묶기";
+"folder.group.auto" = "자동";
 "folder.group.none" = "묶지 않기";
 "folder.group.artist" = "작가별";
 "folder.group.story" = "연작별";

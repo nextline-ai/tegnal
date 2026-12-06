@@ -184,11 +184,12 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     return _query
         .filteredTo(category)
         .applyingDefaults(tags: content.searchDefaultTags, excluded: content.searchExcludedTags)
-        // A ranking chosen on another website, or before signing out, falls back to the latest works.
+        // An order this website lacks in this language (chosen on another website, or before signing out) becomes its
+        // nearest one, as the sort menu shows.
         .copyWith(allowsLanguageExceptions: content.allowsMangaLanguageExceptions, sort: _availableSort);
   }
 
-  GallerySort get _availableSort => GallerySort.available.contains(_query.sort) ? _query.sort : GallerySort.latest;
+  GallerySort get _availableSort => _query.sort.resolvedFor(_query.language);
 
   GalleryQuery get _effectiveQuery => _effective(_category);
 
@@ -732,7 +733,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final sort = BrowseFilterMenu<GallerySort>(
       title: _availableSort.title,
       icon: Symbols.arrowUpArrowDown,
-      options: [for (final value in GallerySort.available) (value, value.title)],
+      options: [for (final value in GallerySort.availableIn(_query.language)) (value, value.title)],
       selected: _availableSort,
       onSelected: (value) => _changeQuery(_query.copyWith(sort: value)),
     );

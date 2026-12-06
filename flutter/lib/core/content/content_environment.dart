@@ -352,7 +352,7 @@ class ContentEnvironment extends ChangeNotifier {
         .filteredTo(mangaBrowseCategory)
         .applyingDefaults(tags: searchDefaultTags, excluded: searchExcludedTags)
         .copyWith(allowsLanguageExceptions: allowsMangaLanguageExceptions);
-    return GallerySort.available.contains(query.sort) ? query : query.copyWith(sort: GallerySort.latest);
+    return query.copyWith(sort: query.sort.resolvedFor(query.language));
   }
 
   static bool supportsComicsAddress(String input) {

@@ -67,6 +67,23 @@ final class PagedCatalogTests: XCTestCase {
         XCTAssertEqual(jump, .numbered(lastPage: nil))
     }
 
+    /// Explore's opening, recommended + popular today: the website lists newest first in its one language, so the
+    /// opening reads its own list once, page by page, and the sort menu says Latest.
+    func testTheOpeningReadsTheOneListNewestFirst() async throws {
+        let fixture = fixture()
+        let source = MangaContentSource(transport: fixture.transport())
+        let opening = GalleryQuery(language: GalleryQuery.recommended, sort: .today)
+        let first = try await source.list(opening, offset: 0, count: 15)
+        XCTAssertEqual(first.ids.first, 3000)
+        XCTAssertEqual(first.ids.count, 15, "Every row: the website's one language is the one worth reading here")
+        let second = try await source.list(opening, offset: 15, count: 15)
+        XCTAssertEqual(second.ids.first, 2985)
+        XCTAssertEqual(fixture.count("/list/2", host: "api.shelf.example"), 1, "Read once, not once a language")
+        XCTAssertEqual(GallerySort.today.resolved(language: GalleryQuery.recommended), .latest)
+        let jump = await source.pageJump(for: opening, pageSize: 15)
+        XCTAssertEqual(jump, .numbered(lastPage: nil))
+    }
+
     func testSearchesPostTermsInTheWebsitesWordsAndFilterTheRest() async throws {
         let fixture = fixture()
         let source = MangaContentSource(transport: fixture.transport())

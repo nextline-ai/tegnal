@@ -99,6 +99,8 @@ actor KeyedCatalogSource {
     private static let categoryBits = ["misc": 1, "doujinshi": 2, "manga": 4, "artistcg": 8, "gamecg": 16, "imageset": 32,
                                        "cosplay": 64, "photo": 128, "non-h": 256, "western": 512]
     private static let searchLimit = 200
+    /// The fewest stars a highly rated work has (`GallerySort.rated`).
+    nonisolated static let minimumRating = 4
 
     init(transport: ContentTransport, keys: GalleryKeys = .shared, pacer: PagePacer = .shared) {
         self.transport = transport
@@ -127,8 +129,10 @@ actor KeyedCatalogSource {
     func list(_ query: GalleryQuery, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
         try prepare(site)
         let selected = try Self.selectedCategories(query)
-        if let toplist = query.sort.toplist { return try await toplistList(query, selected: selected, toplist: toplist, offset: offset, count: count, site: site) }
-        if query.sort != .latest && query.sort != .watched { return try await popularList(query, selected: selected, offset: offset, count: count, site: site) }
+        if let toplist = Self.toplist(for: query.sort, features: MangaUrls.keyedFeatures) {
+            return try await toplistList(query, selected: selected, toplist: toplist, offset: offset, count: count, site: site)
+        }
+        if query.sort.ranksPopularity && query.sort != .rated { return try await popularList(query, selected: selected, offset: offset, count: count, site: site) }
         var feed = feeds[query] ?? Feed(lanes: Self.lanes(query, selected: selected))
         if Date().timeIntervalSince(feed.created) > 300 { feed = Feed(lanes: Self.lanes(query, selected: selected)) }
         let exclusions = DocumentCatalogSource.exclusions(query)
@@ -188,13 +192,23 @@ actor KeyedCatalogSource {
         }
     }
 
+    /// The toplist read for a ranking. Popular today is the past day's toplist, which pages on for
+    /// thousands of works, where the popular page stops at one page of about 70; the popular page is
+    /// kept for a site that links no toplists of its own.
+    nonisolated static func toplist(for sort: GallerySort, features: Set<MangaUrls.KeyedFeature>) -> Int? {
+        if sort == .today { return features.contains(.toplist) ? GallerySort.yesterdayToplist : nil }
+        return sort.toplist
+    }
+
     /// The site ranks only what is popular right now, so the search narrows it here.
     private func popularList(_ query: GalleryQuery, selected: Set<String>, offset: Int, count: Int, site: String) async throws -> GalleryBatch {
         let ids: [Int64]
         if let (cached, date) = popular, Date().timeIntervalSince(date) < 300 { ids = cached }
         else {
             guard let url = URL(string: site + "popular") else { throw ContentError.invalidQuery }
-            let links = Self.links(in: try await page(url, site: site))
+            let text = try await page(url, site: site)
+            MangaUrls.noteKeyedNavigation(text, site: site)
+            let links = Self.links(in: text)
             keys.remember(links.map { ($0.id, $0.key) })
             _ = await previews(for: links, site: site)
             ids = links.map(\.id)
@@ -227,7 +241,9 @@ actor KeyedCatalogSource {
             guard var components = URLComponents(string: site + "toplist.php") else { throw ContentError.invalidQuery }
             components.queryItems = [URLQueryItem(name: "tl", value: String(toplist)), URLQueryItem(name: "p", value: String(list.page))]
             guard let url = components.url else { throw ContentError.invalidQuery }
-            let links = Self.links(in: try await page(url, site: site))
+            let text = try await page(url, site: site)
+            MangaUrls.noteKeyedNavigation(text, site: site)
+            let links = Self.links(in: text)
             keys.remember(links.map { ($0.id, $0.key) })
             _ = await previews(for: links, site: site)
             let known = Set(list.ids)
@@ -1106,6 +1122,8 @@ actor KeyedCatalogSource {
         // Always sent, so the categories picked here win over those an account leaves out by default.
         let shown = categories.reduce(0) { $0 | (categoryBits[$1] ?? 0) }
         items.append(URLQueryItem(name: "f_cats", value: String(1023 & ~shown)))
+        // Highly rated: the site's advanced search with its minimum rating, four stars, kept on every page.
+        if query.sort == .rated { items += [URLQueryItem(name: "advsearch", value: "1"), URLQueryItem(name: "f_srdd", value: String(minimumRating))] }
         if let next { items.append(URLQueryItem(name: "next", value: next)) }
         components.queryItems = items.isEmpty ? nil : items
         guard let url = components.url else { throw ContentError.invalidQuery }
