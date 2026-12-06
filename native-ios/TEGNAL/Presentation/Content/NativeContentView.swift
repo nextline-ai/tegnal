@@ -439,6 +439,8 @@ private struct GalleryFeedView: View {
     @State private var linesRevision = 0
     /// Settings › Explore & Search › Group Works by Artist: off, the feed is rows of cards only.
     @SwiftUI.AppStorage(AuthorRuns.preferenceKey, store: ReaderPreferences.defaults) private var groupsArtists = true
+    /// Settings › Explore & Search › Group Unknown Artists Together: off, works naming no artist stay cards.
+    @SwiftUI.AppStorage(AuthorRuns.unknownPreferenceKey, store: ReaderPreferences.defaults) private var groupsUnknownArtists = false
     /// Whether the list is at rest, and its scroll view, for the trim.
     @State private var feedScroll = FeedScrollState()
 
@@ -657,7 +659,7 @@ private struct GalleryFeedView: View {
             else if isMainFeed { ExploreOpening.language = language }
         }
         .onChange(of: query.sort) { _, sort in if isMainFeed { ExploreOpening.sort = sort } }
-        .onChange(of: groupsArtists) { keepTopWork(using: scrollProxy) }
+        .onChange(of: [groupsArtists, groupsUnknownArtists]) { keepTopWork(using: scrollProxy) }
         .task(id: "\(isSearchFocused):\(searchText)") {
             suggestions = []; suggesting = false
             guard isSearchFocused else { return }
@@ -819,8 +821,8 @@ private struct GalleryFeedView: View {
         let artists = AuthorRuns.artists(named) { cards.contains(entries[$0].element) }
         let columns = lineAnchors.columns
         let groups = groupsRuns(artists: named)
-        let rows = AuthorRuns.rows(count: entries.count, runs: groups ? AuthorRuns.runs(artists: artists, columns: columns) : [], columns: columns)
-        guard let cut = AuthorRuns.cut(rows: rows, artists: artists, columns: columns, groups: groups, atLeast: kept - GalleryFeedLoader.keptAbove),
+        let rows = AuthorRuns.rows(count: entries.count, runs: groups ? AuthorRuns.runs(artists: artists, columns: columns, unknown: groupsUnknownArtists) : [], columns: columns)
+        guard let cut = AuthorRuns.cut(rows: rows, artists: artists, columns: columns, groups: groups, unknown: groupsUnknownArtists, atLeast: kept - GalleryFeedLoader.keptAbove),
               cut <= kept else { return }
         var transaction = Transaction(); transaction.disablesAnimations = true
         // The room of the lines let go of, each as tall as when it was last on screen; the list
@@ -901,7 +903,7 @@ private struct GalleryFeedView: View {
         AuthorRuns.groups(enabled: groupsArtists, oneArtist: browsesArtist || query.artist != nil, query: query.text, artists: artists)
     }
 
-    /// Group Works by Artist was switched: the lines are laid out again with or without runs, and
+    /// Group Works by Artist or Group Unknown Artists Together was switched: the lines are laid out again with or without runs, and
     /// the work at the top of the screen goes back where it was. With Explore behind Settings, that
     /// waits until it shows again.
     private func keepTopWork(using scrollProxy: ScrollViewProxy) {
@@ -938,7 +940,7 @@ private struct GalleryFeedView: View {
         let named = entries.map { previews[$0.element]?.artistNames }
         let cards = loader.keptAsCards
         let runs = groupsRuns(artists: named)
-            ? AuthorRuns.runs(artists: AuthorRuns.artists(named) { cards.contains(entries[$0].element) }, columns: columns) : []
+            ? AuthorRuns.runs(artists: AuthorRuns.artists(named) { cards.contains(entries[$0].element) }, columns: columns, unknown: groupsUnknownArtists) : []
         let lines = AuthorRuns.rows(count: entries.count, runs: runs, columns: columns).map { FeedLine(id: entries[$0.first].element, row: $0) }
         var anchors: [Int64: Int64] = [:]
         for line in lines { for position in line.row.positions { anchors[entries[position].element.id] = line.id.id } }

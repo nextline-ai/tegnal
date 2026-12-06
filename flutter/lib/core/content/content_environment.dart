@@ -23,6 +23,7 @@ class ContentEnvironment extends ChangeNotifier {
       _useEmbeddedBrowser = browserPreferences.boolean('use_embedded_browser') ?? false,
       _allowsMangaLanguageExceptions = browserPreferences.boolean('manga.languageExceptions') ?? false,
       _groupsArtists = browserPreferences.boolean(groupsArtistsKey) ?? true,
+      _groupsUnknownArtists = browserPreferences.boolean(groupsUnknownArtistsKey) ?? false,
       _chosenComicSites = _strings(browserPreferences.object('manga.exploreSites')),
       _defaultTags = browserPreferences.string('manga.defaultTags') ?? '',
       _defaultExcludedTags = browserPreferences.string('manga.defaultExcludedTags') ?? '',
@@ -144,6 +145,13 @@ class ContentEnvironment extends ChangeNotifier {
   bool _groupsArtists;
   bool get groupsArtists => _groupsArtists;
   set groupsArtists(bool value) => _groupsArtists = _store(groupsArtistsKey, value);
+
+  /// Settings › Explore & Search › Group Unknown Artists Together: off, works that name no artist
+  /// stay cards (`AuthorRuns.unknownPreferenceKey`). Read only while [groupsArtists] is on.
+  static const groupsUnknownArtistsKey = 'explore.groupsUnknownArtists';
+  bool _groupsUnknownArtists;
+  bool get groupsUnknownArtists => _groupsUnknownArtists;
+  set groupsUnknownArtists(bool value) => _groupsUnknownArtists = _store(groupsUnknownArtistsKey, value);
 
   /// The comics websites Explore and its searches list together, picked as image mode picks
   /// its servers. Null until someone picks.

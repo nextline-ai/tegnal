@@ -87,10 +87,27 @@ import XCTest
             control.set(env, "off")
             XCTAssertFalse(AuthorRuns.isOn(booru: booru))
             XCTAssertTrue(AuthorRuns.isOn(booru: !booru), "the other mode keeps its own")
+            // Group Unknown Artists Together: beside it, off by default.
+            let unknown = try XCTUnwrap(items.first { $0.id == "browse.groupsUnknownArtists" })
+            XCTAssertEqual(unknown.category, .browsing)
+            XCTAssertTrue(SettingsCatalog.search("unknown artist", in: items).contains { $0.id == unknown.id })
+            let unknownKey = booru ? AuthorRuns.booruUnknownPreferenceKey : AuthorRuns.unknownPreferenceKey
+            let earlierUnknown = store.object(forKey: unknownKey)
+            defer { store.set(earlierUnknown, forKey: unknownKey) }
+            store.removeObject(forKey: unknownKey)
+            let unknownControl = try XCTUnwrap(unknown.control)
+            XCTAssertEqual(unknownControl.get(env), "off", "off by default, booru: \(booru)")
+            unknownControl.set(env, "on")
+            XCTAssertTrue(AuthorRuns.groupsUnknown(booru: booru))
+            XCTAssertFalse(AuthorRuns.groupsUnknown(booru: !booru), "the other mode keeps its own")
+            env.resetModeSettings(booru: booru)
+            XCTAssertFalse(AuthorRuns.groupsUnknown(booru: booru), "Reset Settings to Defaults turns it off")
+            XCTAssertTrue(AuthorRuns.isOn(booru: booru), "and Group Works by Artist on")
         }
-        XCTAssertFalse(SettingsCatalog.items(booru: true, video: true).contains { $0.id == "browse.groupsArtists" })
+        XCTAssertFalse(SettingsCatalog.items(booru: true, video: true).contains { ["browse.groupsArtists", "browse.groupsUnknownArtists"].contains($0.id) })
         L10n.appLanguage = "ko"
         XCTAssertTrue(SettingsCatalog.search("작가별", in: SettingsCatalog.items(booru: false)).contains { $0.id == "browse.groupsArtists" })
+        XCTAssertTrue(SettingsCatalog.search("작가 미상", in: SettingsCatalog.items(booru: false)).contains { $0.id == "browse.groupsUnknownArtists" })
     }
 
     func testControlsAcceptOnlyValuesTheyAllow() {

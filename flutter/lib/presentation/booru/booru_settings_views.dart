@@ -342,6 +342,13 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               value: _booru.groupsArtists,
               onChanged: (value) => setState(() => _booru.groupsArtists = value),
             ),
+            SettingsToggleRow(
+              title: L10n.text('Group Unknown Artists Together'),
+              help: L10n.text('Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on.'),
+              icon: CupertinoIcons.question_square,
+              value: _booru.groupsUnknownArtists,
+              onChanged: _booru.groupsArtists ? (value) => setState(() => _booru.groupsUnknownArtists = value) : null,
+            ),
           ],
         ),
         settingsSectionGap,

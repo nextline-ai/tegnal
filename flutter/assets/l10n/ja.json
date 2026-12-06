@@ -3570,5 +3570,7 @@
  "fastScroll.hint": "上下にスワイプしてリストを移動します。",
  "Go to Group…": "グループへ移動…",
  "Go to Group": "グループへ移動",
- "Search Groups": "グループを検索"
+ "Search Groups": "グループを検索",
+ "Group Unknown Artists Together": "作者不明もまとめる",
+ "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on.": "作者が書かれていない作品も1行にまとめて表示します。実際には作者が異なることが多いため、初期設定ではオフです。"
 }

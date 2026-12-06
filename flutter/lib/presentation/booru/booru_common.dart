@@ -110,7 +110,14 @@ class BooruContext {
     groupsArtistsChanges.value++;
   }
 
-  /// Counts changes to [groupsArtists], so an open Explore lays out its lines again.
+  /// Settings › Explore & Search › Group Unknown Artists Together: off, images naming no artist stay cards.
+  bool get groupsUnknownArtists => booruDefaults.boolean(AuthorRuns.booruUnknownPreferenceKey) ?? false;
+  set groupsUnknownArtists(bool value) {
+    booruDefaults.set(AuthorRuns.booruUnknownPreferenceKey, value);
+    groupsArtistsChanges.value++;
+  }
+
+  /// Counts changes to [groupsArtists] and [groupsUnknownArtists], so an open Explore lays out its lines again.
   final groupsArtistsChanges = ValueNotifier<int>(0);
 
   bool get safeMode => preferences.boolean('booru.safeMode') ?? false;
@@ -490,8 +497,8 @@ class BooruPostGridSliver extends StatelessWidget {
   final GlobalKey Function(String id)? groupKey;
 
   /// The images in the order Explore shows them: a run's images together where its strip is.
-  static List<BooruPost> displayOrder(List<BooruPost> posts, int columns) {
-    final runs = AuthorRuns.runs([for (final post in posts) post.runArtists], columns: columns);
+  static List<BooruPost> displayOrder(List<BooruPost> posts, int columns, {bool unknown = false}) {
+    final runs = AuthorRuns.runs([for (final post in posts) post.runArtists], columns: columns, unknown: unknown);
     return [
       for (final line in AuthorRuns.lines(posts.length, runs, columns))
         for (final position in line.positions) posts[position],
@@ -560,7 +567,7 @@ class BooruPostGridSliver extends StatelessWidget {
       final linesByColumns = <int, List<AuthorRunLine>>{};
       List<AuthorRunLine> runLines(int columns) => linesByColumns.putIfAbsent(columns, () {
         columnsMemo?.value = columns;
-        return AuthorRuns.lines(posts.length, AuthorRuns.runs([for (final post in posts) post.runArtists], columns: columns), columns);
+        return AuthorRuns.lines(posts.length, AuthorRuns.runs([for (final post in posts) post.runArtists], columns: columns, unknown: booru.groupsUnknownArtists), columns);
       });
       return ArtworkGridSliver.lines(
         topMarginScale: topMarginScale,

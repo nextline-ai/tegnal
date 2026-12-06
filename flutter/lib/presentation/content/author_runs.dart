@@ -20,28 +20,32 @@ abstract final class AuthorRuns {
   static const allowedGap = 5;
 
   /// Runs among works whose artists are known; null is a work not loaded yet, which never joins
-  /// a run but counts as a work between two of one. A loaded work that names no artist runs with
-  /// the others that name none. A work by several artists can join a run for any of them, and
-  /// joins one run at most: the longer one wins, then the earlier.
-  static List<AuthorRun> runs(List<List<String>?> artists, {int columns = 2}) {
+  /// a run but counts as a work between two of one. A loaded work that names no artist, or only a
+  /// name that says nobody in particular ("anonymous", "original", "n/a":
+  /// [FolderArrangement.anonymous]), stays a card, counting as a work between, unless [unknown]
+  /// lets it run with the others like it (Group Unknown Artists Together): such works are mostly by
+  /// different people. A work by several artists can join a run for any of them, and joins one run
+  /// at most: the longer one wins, then the earlier.
+  static List<AuthorRun> runs(List<List<String>?> artists, {int columns = 2, bool unknown = false}) {
     final least = minimum(columns);
     final positions = <String, List<int>>{};
     final names = <String, String>{};
     const unknownKey = FolderArrangement.unknownArtistKey;
     for (var index = 0; index < artists.length; index++) {
-      final seen = <String>{};
       final list = artists[index];
-      if (list != null && !list.any((name) => name.trim().isNotEmpty)) {
-        positions.putIfAbsent(unknownKey, () => []).add(index);
-        continue;
-      }
-      for (final name in list ?? const <String>[]) {
+      if (list == null) continue;
+      final seen = <String>{};
+      var named = false;
+      for (final name in list) {
         final trimmed = name.trim();
         final key = trimmed.toLowerCase();
-        if (key.isEmpty || !seen.add(key)) continue;
+        if (key.isEmpty || FolderArrangement.anonymous.contains(key)) continue;
+        named = true;
+        if (!seen.add(key)) continue;
         positions.putIfAbsent(key, () => []).add(index);
         names.putIfAbsent(key, () => trimmed);
       }
+      if (!named && unknown) positions.putIfAbsent(unknownKey, () => []).add(index);
     }
     final candidates = <(String, List<int>)>[
       for (final entry in positions.entries)
@@ -81,6 +85,13 @@ abstract final class AuthorRuns {
   /// in `ReaderPreferences.booruDefaults` (`BooruContext.groupsArtists`), as iOS does.
   static const preferenceKey = 'explore.groupsArtists';
   static const booruPreferenceKey = 'booru.groupsArtists';
+
+  /// Settings › Explore & Search › Group Unknown Artists Together, off unless a person turned it
+  /// on: works that name no artist are mostly by different people, so they stay cards. Kept per
+  /// mode beside Group Works by Artist ([ContentEnvironment.groupsUnknownArtists],
+  /// `BooruContext.groupsUnknownArtists`), and only read while that is on.
+  static const unknownPreferenceKey = 'explore.groupsUnknownArtists';
+  static const booruUnknownPreferenceKey = 'booru.groupsUnknownArtists';
 
   /// Whether a feed folds one artist's works into runs: only with the switch on, and never in a
   /// feed that is one artist's own (their page, or a search for them), whose works are all theirs.
@@ -162,13 +173,13 @@ abstract final class AuthorRuns {
   /// `AuthorRuns.cut`: where a long list can drop the works before it without moving a single
   /// line after it: the first position of a line at or after [atLeast] from which the rest lays
   /// out exactly as it does now. Null when no such line is found among the next few.
-  static int? cut(List<AuthorRunLine> lines, List<List<String>?> artists, {required int columns, required bool groups, required int atLeast}) {
+  static int? cut(List<AuthorRunLine> lines, List<List<String>?> artists, {required int columns, required bool groups, bool unknown = false, required int atLeast}) {
     var tries = 0;
     for (var index = 0; index < lines.length; index++) {
       final start = lines[index].first;
       if (start < atLeast) continue;
       final rest = artists.sublist(start);
-      final laid = AuthorRuns.lines(rest.length, groups ? runs(rest, columns: columns) : const [], columns);
+      final laid = AuthorRuns.lines(rest.length, groups ? runs(rest, columns: columns, unknown: unknown) : const [], columns);
       if (listEquals(laid, [for (final line in lines.skip(index)) line.shifted(-start)])) return start;
       if (++tries == 8) return null;
     }
