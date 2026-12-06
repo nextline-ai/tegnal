@@ -148,7 +148,7 @@ void main() {
     final asked = sent.length;
     session.follow(gallery, index: 2, count: 1, images: images, visibleSpreads: const [2], retryCurrent: true);
     await settle(session);
-    expect(session.message, "This week's AI translation pages are used up.");
+    expect(session.message, 'AI translation pages are used up.');
     expect(session.balloons(gallery.pages[2].hash)?.single.text, startsWith('기기'));
     expect(sent.length, asked + 1);
     // Read again: the page is read and translated on the device once, then the server is asked only for a shared

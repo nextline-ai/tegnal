@@ -3,24 +3,46 @@ import Security
 
 // AI translation through the chat server (docs/features/cloud-translation.md). The page is read on the device; only the
 // lines of text go to the server, which answers from the translations other readers already made or asks Claude, and
-// counts pages a week. With the reader's own Anthropic API key the request goes from this device to Anthropic instead,
+// counts pages (refilled each day). With the reader's own Anthropic API key the request goes from this device to Anthropic instead,
 // and the key never leaves the keychain.
 
-/// This device's translation pages for the week.
+/// This device's translation pages. Since 2026-12-06 the server refills them each day: `weekly` is the most the device
+/// holds, `weeklyLeft` what it holds now and `resetsAt` the next 00:00 KST, when `daily` pages come back (an older server
+/// sends no `daily`, and then they are the week's pages, back on Monday). `shared`: pages given back this week because
+/// others read pages this device translated, at most `sharedMax`.
 struct CloudTranslationPages: Equatable, Sendable, Decodable {
     var weekly: Int
     var weeklyLeft: Int
-    /// When the week's pages come back (Monday 00:00 KST).
+    /// When pages come back next.
     var resetsAt: Date?
     /// Until then pages are not limited (a time-boxed offer); nil when there is none.
     var unlimitedUntil: Date?
+    /// Pages that come back each day; nil from a server that counts weeks.
+    var daily: Int?
+    var shared: Int?
+    var sharedMax: Int?
+    /// What every device keeps for good (2026-12-06 (d)): the most a device holds and the pages back each day without a
+    /// code, or after a code's limited-time benefit ends. Nil from an older server.
+    var base: Base?
+    /// When the tier code's limited-time pages end and the base applies again; nil when the code's pages don't end (or
+    /// there is no code).
+    var benefitUntil: Date?
+
+    /// Event-code pages held: part of `weeklyLeft`, on top of the most, spent first (2026-12-06 (e)).
+    var extra = 0
+
+    struct Base: Equatable, Sendable, Decodable { var weekly: Int; var daily: Int }
 
     /// Not limited right now.
     func isUnlimited(at now: Date = Date()) -> Bool { unlimitedUntil.map { $0 > now } ?? false }
+    /// A tier code's limited-time pages apply right now.
+    func hasBenefit(at now: Date = Date()) -> Bool { benefitUntil.map { $0 > now } ?? false }
 
-    enum CodingKeys: String, CodingKey { case weekly, weeklyLeft, resetsAt, unlimitedUntil }
-    init(weekly: Int, weeklyLeft: Int, resetsAt: Date? = nil, unlimitedUntil: Date? = nil) {
+    enum CodingKeys: String, CodingKey { case weekly, weeklyLeft, resetsAt, unlimitedUntil, daily, shared, sharedMax, base, benefitUntil, extra }
+    init(weekly: Int, weeklyLeft: Int, resetsAt: Date? = nil, unlimitedUntil: Date? = nil, daily: Int? = nil, shared: Int? = nil, sharedMax: Int? = nil,
+         base: Base? = nil, benefitUntil: Date? = nil) {
         self.weekly = weekly; self.weeklyLeft = weeklyLeft; self.resetsAt = resetsAt; self.unlimitedUntil = unlimitedUntil
+        self.daily = daily; self.shared = shared; self.sharedMax = sharedMax; self.base = base; self.benefitUntil = benefitUntil
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -28,12 +50,79 @@ struct CloudTranslationPages: Equatable, Sendable, Decodable {
         weeklyLeft = try c.decode(Int.self, forKey: .weeklyLeft)
         resetsAt = try c.decodeIfPresent(String.self, forKey: .resetsAt).flatMap(ChatDate.parse)
         unlimitedUntil = try c.decodeIfPresent(String.self, forKey: .unlimitedUntil).flatMap(ChatDate.parse)
+        daily = try? c.decodeIfPresent(Int.self, forKey: .daily)
+        shared = try? c.decodeIfPresent(Int.self, forKey: .shared)
+        sharedMax = try? c.decodeIfPresent(Int.self, forKey: .sharedMax)
+        base = try? c.decodeIfPresent(Base.self, forKey: .base)
+        benefitUntil = (try? c.decodeIfPresent(String.self, forKey: .benefitUntil)).flatMap { $0 }.flatMap(ChatDate.parse)
+        extra = max(0, (try? c.decodeIfPresent(Int.self, forKey: .extra)).flatMap { $0 } ?? 0)
+    }
+}
+
+/// A rung of the rank ladder the server shows (2026-12-06 (d)): the base every device has, then testers (Discord
+/// members), contributors (enough valid bug reports) and admins, each with its pages and, for limited-time benefits, the end.
+struct CloudTranslationRank: Equatable, Sendable, Decodable, Identifiable {
+    enum Kind: String, Sendable { case base, tester, contributor, admin, review }
+    var rank: String
+    var label: String
+    var weekly: Int
+    var daily: Int
+    var shared: Int
+    var until: Date?
+
+    var id: String { rank }
+    var kind: Kind? { Kind(rawValue: rank) }
+
+    enum CodingKeys: String, CodingKey { case rank, label, weekly, daily, shared, until }
+    init(rank: String, label: String = "", weekly: Int, daily: Int, shared: Int = 0, until: Date? = nil) {
+        self.rank = rank; self.label = label; self.weekly = weekly; self.daily = daily; self.shared = shared; self.until = until
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rank = try c.decode(String.self, forKey: .rank)
+        label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
+        weekly = try c.decode(Int.self, forKey: .weekly)
+        daily = (try? c.decodeIfPresent(Int.self, forKey: .daily)) ?? 0
+        shared = (try? c.decodeIfPresent(Int.self, forKey: .shared)) ?? 0
+        until = (try? c.decodeIfPresent(String.self, forKey: .until)).flatMap { $0 }.flatMap(ChatDate.parse)
+    }
+
+    /// The rank's name in the app's language (the server's label is the operator's, in Korean).
+    var title: String {
+        switch kind {
+        case .base: L10n.text("cloudTranslation.rank.base")
+        case .tester: L10n.text("cloudTranslation.rank.tester")
+        case .contributor: L10n.text("cloudTranslation.rank.contributor")
+        case .admin: L10n.text("cloudTranslation.rank.admin")
+        case .review, nil: label
+        }
+    }
+
+    /// Who holds the rank.
+    var who: String {
+        switch kind {
+        case .base: L10n.text("cloudTranslation.rank.base.who")
+        case .tester: L10n.text("cloudTranslation.rank.tester.who")
+        case .contributor: L10n.text("cloudTranslation.rank.contributor.who")
+        case .admin: L10n.text("cloudTranslation.rank.admin.who")
+        case .review, nil: ""
+        }
+    }
+
+    var symbol: String {
+        switch kind {
+        case .base: "person.fill"
+        case .tester: "flask.fill"
+        case .contributor: "ladybug.fill"
+        case .admin: "crown.fill"
+        case .review, nil: "checkmark.seal.fill"
+        }
     }
 }
 
 enum CloudTranslationError: LocalizedError, Equatable {
-    /// This week's pages are used up; they come back at the date.
-    case pagesUsedUp(Date?)
+    /// The pages are used up; `daily` of them come back at the date (nil from a server that counts weeks).
+    case pagesUsedUp(Date?, daily: Int? = nil)
     /// The service's monthly budget is spent.
     case budget
     /// The model declined this page.
@@ -48,12 +137,16 @@ enum CloudTranslationError: LocalizedError, Equatable {
     case ownKey(String)
     /// Only a shared translation was asked for (translation turned on by itself) and this page has none.
     case miss
+    /// The server takes new pages only from devices that proved they run the real app (2026-12-06 (d)), and this one hasn't.
+    case unverified
 
     var errorDescription: String? {
         switch self {
-        case .pagesUsedUp(let date):
-            guard let date else { return L10n.text("This week's AI translation pages are used up.") }
-            return L10n.text("This week's AI translation pages are used up. They come back %@.", date.formatted(.dateTime.weekday(.wide).hour().minute()))
+        case .pagesUsedUp(let date, let daily):
+            guard let date else { return L10n.text("AI translation pages are used up.") }
+            let when = date.formatted(.dateTime.weekday(.wide).hour().minute())
+            guard let daily, daily > 0 else { return L10n.text("AI translation pages are used up. They come back %@.", when) }
+            return L10n.text("cloudTranslation.usedUp.daily", daily.formatted(), when)
         case .budget: return L10n.text("AI translation has reached this month's limit. Standard translation still works.")
         case .refused: return L10n.text("AI translation declined this page.")
         case .blocked: return L10n.text("AI translation is not available for this work.")
@@ -62,13 +155,14 @@ enum CloudTranslationError: LocalizedError, Equatable {
         case .server: return L10n.text("AI translation couldn’t translate this page. Tap Retry Translation to try again.")
         case .ownKey(let detail): return L10n.text("Your API key couldn’t be used: %@", detail)
         case .miss: return L10n.text("No one has translated this page yet.")
+        case .unverified: return L10n.text("cloudTranslation.unverified")
         }
     }
 
     /// Errors after which the on-device model may still translate the page.
     var allowsDeviceFallback: Bool {
         switch self {
-        case .pagesUsedUp, .budget, .refused, .blocked, .off, .offline: true
+        case .pagesUsedUp, .budget, .refused, .blocked, .off, .offline, .unverified: true
         case .server, .ownKey, .miss: false
         }
     }
@@ -76,7 +170,7 @@ enum CloudTranslationError: LocalizedError, Equatable {
     /// Errors that do not change from page to page (the week, the month, the work, the service).
     var lasts: Bool {
         switch self {
-        case .pagesUsedUp, .budget, .blocked, .off: true
+        case .pagesUsedUp, .budget, .blocked, .off, .unverified: true
         case .refused, .offline, .server, .ownKey, .miss: false
         }
     }
@@ -213,7 +307,22 @@ struct CloudTranslationClient: Sendable {
         var enabled: Bool; var tier: String; var pages: CloudTranslationPages?
         /// Most pages one `POST /v1/translate/batch` may carry; 1 (or an older server) = every page alone.
         var batchPages = 1
+        /// The device's rank ("tester", "contributor", "admin", "review"); nil without a code.
+        var rank: String?
+        /// The ladder: the base first, then each shown rank.
+        var ranks: [CloudTranslationRank] = []
+        /// The device proved it runs the real app.
+        var verified = false
+        /// "off", "soft" or "required": whether the server asks devices to prove themselves.
+        var attestMode = "off"
+        /// Android only: the Google Cloud project number Play Integrity needs.
+        var cloudProject: Int64?
+
+        /// The device should send its proof: the server asks for one and it hasn't been given.
+        var wantsProof: Bool { enabled && !verified && attestMode != "off" }
     }
+
+    struct AttestAnswer: Sendable { var verified: Bool; var reason: String?; var pages: CloudTranslationPages? }
 
     /// What `POST /v1/translate` answered: translations (from the cache or the model), or the request to send with an
     /// own key.
@@ -222,7 +331,11 @@ struct CloudTranslationClient: Sendable {
     struct Unauthorized: Error {}
 
     func status(token: String) async throws -> Status {
-        struct Body: Decodable { var enabled: Bool; var tier: String?; var pages: CloudTranslationPages?; var batchPages: Int? }
+        struct Attest: Decodable { var mode: String?; var cloudProject: Int64? }
+        struct Body: Decodable {
+            var enabled: Bool; var tier: String?; var pages: CloudTranslationPages?; var batchPages: Int?
+            var rank: String?; var ranks: [CloudTranslationRank]?; var verified: Bool?; var attest: Attest?
+        }
         var request = URLRequest(url: base.appending(path: "v1/translation"))
         request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -230,7 +343,40 @@ struct CloudTranslationClient: Sendable {
         let (data, response) = try await data(request)
         if response.statusCode == 401 { throw Unauthorized() }
         guard response.statusCode == 200, let body = try? JSONDecoder().decode(Body.self, from: data) else { throw CloudTranslationError.server }
-        return Status(enabled: body.enabled, tier: body.tier ?? "", pages: body.pages, batchPages: max(1, body.batchPages ?? 1))
+        return Status(enabled: body.enabled, tier: body.tier ?? "", pages: body.pages, batchPages: max(1, body.batchPages ?? 1),
+                      rank: body.rank, ranks: body.ranks ?? [], verified: body.verified ?? false, attestMode: body.attest?.mode ?? "off",
+                      cloudProject: body.attest?.cloudProject)
+    }
+
+    /// `POST /v1/attest/challenge`: a one-time value the proof must carry (valid for ten minutes).
+    func challenge(token: String) async throws -> String {
+        var request = URLRequest(url: base.appending(path: "v1/attest/challenge"))
+        request.httpMethod = "POST"
+        request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 20
+        let (data, response) = try await data(request)
+        if response.statusCode == 401 { throw Unauthorized() }
+        guard response.statusCode == 200, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let challenge = object["challenge"] as? String else { throw CloudTranslationError.server }
+        return challenge
+    }
+
+    /// `POST /v1/attest`: the device's proof (App Attest and DeviceCheck on iOS).
+    func attest(_ proof: DeviceProof, token: String) async throws -> AttestAnswer {
+        var request = URLRequest(url: base.appending(path: "v1/attest"))
+        request.httpMethod = "POST"
+        request.setValue(ChatClient.clientTag, forHTTPHeaderField: "X-Tegnal-Client")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 30
+        request.httpBody = try JSONSerialization.data(withJSONObject: proof.body)
+        let (data, response) = try await data(request)
+        if response.statusCode == 401 { throw Unauthorized() }
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard response.statusCode == 200, let verified = object["verified"] as? Bool else { throw CloudTranslationError.server }
+        let pages = object["pages"].flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode(CloudTranslationPages.self, from: $0) }
+        return AttestAnswer(verified: verified, reason: object["reason"] as? String, pages: pages)
     }
 
     /// The fields a page and a batch share: target, tags, the previous pages' lines, source, work, page.
@@ -317,12 +463,13 @@ struct CloudTranslationClient: Sendable {
 
     static func error(_ code: String?, status: Int, pages: CloudTranslationPages?) -> CloudTranslationError {
         switch code {
-        case "pages": .pagesUsedUp(pages?.resetsAt)
+        case "pages": .pagesUsedUp(pages?.resetsAt, daily: pages?.daily)
         case "budget": .budget
         case "refused": .refused
         case "blocked": .blocked
         case "off", "closed": .off
         case "miss": .miss
+        case "unverified": .unverified
         default: .server
         }
     }
@@ -599,11 +746,27 @@ struct CloudTranslationClient: Sendable {
     /// Claude AI Translation (Settings → Language & Translation): off, nothing goes to TEGNAL's translation server.
     @ObservationIgnored private let serverEnabled: () -> Bool
 
+    /// Makes the device's proof for the server (App Attest and DeviceCheck).
+    @ObservationIgnored private let prover: any DeviceProver
+    /// The proof is tried once a launch at most (Apple asks apps not to make keys again and again).
+    @ObservationIgnored private var triedProof = false
+
     init(client: CloudTranslationClient = CloudTranslationClient(), chat: ChatClient = ChatClient(),
          credentials: any ChatCredentials = ChatKeychain.shared,
          ownKey: @escaping () -> CloudTranslationOwnKey? = { CloudTranslationKey.current },
-         serverEnabled: @escaping () -> Bool = { CloudTranslationSwitch.isOn }) {
+         serverEnabled: @escaping () -> Bool = { CloudTranslationSwitch.isOn },
+         prover: any DeviceProver = AppleDeviceProver()) {
         self.client = client; self.chat = chat; self.credentials = credentials; self.ownKey = ownKey; self.serverEnabled = serverEnabled
+        self.prover = prover
+    }
+
+    /// New page counts from a translation or report answer; the rest of the status stays.
+    private func took(_ pages: CloudTranslationPages) {
+        if var known = status {
+            known.enabled = true; known.pages = pages; status = known
+        } else {
+            status = .init(enabled: true, tier: "", pages: pages)
+        }
     }
 
     /// Whether pages may go to TEGNAL's translation server (Claude AI Translation is on).
@@ -654,6 +817,24 @@ struct CloudTranslationClient: Sendable {
     func refresh() async {
         guard serverEnabled() else { return }
         if let fresh = try? await authorized({ try await client.status(token: $0) }) { status = fresh }
+        await proveIfAsked()
+    }
+
+    /// Sends the device's proof once when the server asks for one (2026-12-06 (d)): a one-time challenge, then App Attest
+    /// (where the device has it) and a DeviceCheck token. A device that can make neither, or one the server can't check
+    /// yet, tries again next launch.
+    func proveIfAsked() async {
+        guard let known = status, known.wantsProof, !triedProof, prover.isAvailable else { return }
+        triedProof = true
+        do {
+            let challenge = try await authorized { try await client.challenge(token: $0) }
+            let proof = try await prover.proof(for: challenge)
+            let answer = try await authorized { try await client.attest(proof, token: $0) }
+            guard answer.verified, var next = status else { return }
+            next.verified = true
+            if let pages = answer.pages { next.pages = pages }
+            status = next
+        } catch {}
     }
 
     func translate(_ page: CloudTranslationRequest) async throws -> [String] { try await translated(page).lines }
@@ -670,7 +851,7 @@ struct CloudTranslationClient: Sendable {
         let answer = try await authorized { try await client.translate(page, own: own != nil, token: $0) }
         switch answer {
         case .translated(let list, _, let id, let pages):
-            if let pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages, batchPages: status?.batchPages ?? 1) }
+            if let pages { took(pages) }
             return (list, id)
         case .send(let body, _):
             guard let own else { throw CloudTranslationError.server }
@@ -701,7 +882,7 @@ struct CloudTranslationClient: Sendable {
     func translatedBatch(_ pages: [CloudTranslationRequest]) async throws -> [CloudTranslationClient.BatchItem] {
         guard serverEnabled() else { throw CloudTranslationError.off }
         let answer = try await authorized { try await client.translateBatch(pages, token: $0) }
-        if let weekly = answer.pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: weekly, batchPages: status?.batchPages ?? 1) }
+        if let weekly = answer.pages { took(weekly) }
         return answer.items
     }
 
@@ -731,7 +912,7 @@ struct CloudTranslationClient: Sendable {
     func report(id: String, kind: CloudTranslationReport) async throws -> CloudTranslationClient.ReportAnswer {
         guard serverEnabled() else { throw CloudTranslationError.off }
         let answer = try await authorized { try await client.report(id: id, kind: kind, token: $0) }
-        if let pages = answer.pages { status = .init(enabled: true, tier: status?.tier ?? "", pages: pages, batchPages: status?.batchPages ?? 1) }
+        if let pages = answer.pages { took(pages) }
         return answer
     }
 }

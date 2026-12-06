@@ -68,18 +68,68 @@ struct LanguageSettingsSection: View {
     }
 }
 
-/// Claude AI Translation: on (the default), AI translation goes through TEGNAL's translation server and Claude; off,
-/// nothing goes there and the device translates (an own API key still works, from this device).
+/// AI translation at the top of Language & Translation (2026-12-06 (e)): the tier's limited-time benefit card, Claude
+/// AI Translation (on by default: pages go through TEGNAL's translation server and Claude; off, nothing goes there and the
+/// device translates, an own API key still working from this device), the pages left, tiers, the community, and one
+/// field for event and tier codes. Pages are never sold; longer explanations sit behind (i).
 struct CloudTranslationSwitchSection: View {
     var booru = false
+    @Environment(AppEnvironment.self) private var env
     @SwiftUI.AppStorage(CloudTranslationSwitch.key, store: ReaderPreferences.defaults) private var enabled = true
+    @State private var translator = CloudTranslator.shared
+    @Environment(\.openURL) private var openURL
+
+    private var serverPages: Bool { enabled && !CloudTranslationKey.isSet }
+
     var body: some View {
+        if serverPages, let status = translator.status, let pages = status.pages,
+           let rung = status.ranks.first(where: { $0.rank == status.rank && $0.kind != .base && $0.kind != .review }) {
+            Section {
+                // Tapping the card opens the tiers; the hidden link keeps the list's chevron off the card.
+                ZStack {
+                    NavigationLink { CloudTranslationRanksView(status: status) } label: { EmptyView() }.opacity(0)
+                    CloudTranslationBenefitCard(rung: rung, pages: pages, base: status.ranks.first { $0.kind == .base })
+                }
+                .accessibilityIdentifier("settings.cloudTranslation.benefit")
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
         Section {
             Toggle(isOn: $enabled) {
-                Label(L10n.text("Claude AI Translation"), systemImage: "sparkles")
+                SettingsHelpLabel("Claude AI Translation",
+                                  help: L10n.text("cloudTranslation.switch.footer") + (booru ? "" : " " + L10n.text("cloudTranslation.switch.footer.explore")),
+                                  symbol: "sparkles")
             }.accessibilityIdentifier("settings.cloudTranslationSwitch")
+            NavigationLink { CloudTranslationSettingsView() } label: {
+                LabeledContent {
+                    Text(CloudTranslationSettingsView.summary(translator))
+                } label: {
+                    Label(L10n.text("cloudTranslation.pagesRow"), systemImage: "doc.text.magnifyingglass")
+                }
+            }.accessibilityIdentifier("reader.settings.cloudTranslation")
+            if serverPages, let status = translator.status, status.ranks.count > 1 {
+                NavigationLink { CloudTranslationRanksView(status: status) } label: {
+                    Label(L10n.text("cloudTranslation.ranks"), systemImage: "rosette")
+                }.accessibilityIdentifier("settings.cloudTranslation.ranks")
+            }
+            if enabled {
+                Button { openURL(CloudTranslationRanksView.discord) } label: {
+                    Label(L10n.text("cloudTranslation.community"), systemImage: "person.2")
+                }.accessibilityIdentifier("settings.cloudTranslation.community")
+            }
+        } header: {
+            Text(L10n.text("AI Translation"))
         } footer: {
-            Text(L10n.text("cloudTranslation.switch.footer") + (booru ? "" : " " + L10n.text("cloudTranslation.switch.footer.explore")))
+            if enabled { Text(L10n.text("cloudTranslation.notForSale")) }
+        }
+        // The pages come from the server, asked only while Claude AI Translation is on.
+        .task(id: enabled) { await translator.refresh() }
+        if enabled {
+            ChatCodeField(chat: env.chat, hint: L10n.text("cloudTranslation.code.hint")) {}
+                .onChange(of: env.chat.redeemed) { _, done in
+                    if done != nil { Task { await translator.refresh() } }
+                }
         }
     }
 }
@@ -93,9 +143,7 @@ struct ReaderTranslationSettingsSection: View {
     @SwiftUI.AppStorage(ReaderTranslationStyle.opacityKey, store: ReaderPreferences.defaults) private var translationOpacity = 1.0
     @SwiftUI.AppStorage(ReaderTranslationStyle.effectsKey, store: ReaderPreferences.defaults) private var keepsEffects = true
     @SwiftUI.AppStorage("reader.translationLanguage", store: ReaderPreferences.defaults) private var translationLanguage = "system"
-    @SwiftUI.AppStorage(CloudTranslationSwitch.key, store: ReaderPreferences.defaults) private var cloudEnabled = true
     @State private var comicTextModels = ComicTextModelStore.shared
-    @State private var cloudTranslator = CloudTranslator.shared
 
     init(booru: Bool = false) {
         self.booru = booru
@@ -129,15 +177,6 @@ struct ReaderTranslationSettingsSection: View {
                         .foregroundStyle(.secondary)
                 }
             }.accessibilityIdentifier("settings.translationLanguage")
-            NavigationLink { CloudTranslationSettingsView() } label: {
-                HStack {
-                    Text(L10n.text("AI Translation"))
-                    Spacer()
-                    Text(CloudTranslationSettingsView.summary(cloudTranslator)).foregroundStyle(.secondary)
-                }
-            }.accessibilityIdentifier("reader.settings.cloudTranslation")
-            // The week's pages come from the server, asked only while Claude AI Translation is on.
-            .task(id: cloudEnabled) { await cloudTranslator.refresh() }
             NavigationLink { ComicTextSettingsView() } label: {
                 HStack {
                     Text(L10n.text("Comic Text Recognition"))

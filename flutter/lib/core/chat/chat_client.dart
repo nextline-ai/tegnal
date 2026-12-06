@@ -117,14 +117,26 @@ bool _isNetwork(Object error) =>
 enum ChatCodeKind { tier, coupon }
 
 /// `POST /v1/redeem` (§9.2). `kind` says what the code was: `tier` (the device's tier changed to [tier]) or `coupon`
-/// ([granted] bonus credits). Without a code both are null.
+/// ([granted] bonus credits and/or [pages] AI translation pages). Without a code both are null.
 class ChatRegistration {
-  const ChatRegistration({required this.token, required this.unlocked, this.tier = '', this.kind, this.granted, this.credits, this.expiresAt});
+  const ChatRegistration({
+    required this.token,
+    required this.unlocked,
+    this.tier = '',
+    this.kind,
+    this.granted,
+    this.pages,
+    this.credits,
+    this.expiresAt,
+  });
   final String token;
   final bool unlocked;
   final String tier;
   final ChatCodeKind? kind;
   final int? granted;
+
+  /// An event code's AI translation pages, spent before the daily ones (2026-12-06 (e)).
+  final int? pages;
   final ChatCredits? credits;
 
   /// A coupon's bonus: when this grant runs out (§10.2).
@@ -138,12 +150,13 @@ class ChatRegistration {
       other.tier == tier &&
       other.kind == kind &&
       other.granted == granted &&
+      other.pages == pages &&
       other.credits == credits &&
       other.expiresAt == expiresAt;
   @override
-  int get hashCode => Object.hash(token, unlocked, tier, kind, granted, credits, expiresAt);
+  int get hashCode => Object.hash(token, unlocked, tier, kind, granted, pages, credits, expiresAt);
   @override
-  String toString() => 'ChatRegistration($unlocked, $tier, $kind, $granted, $credits, $expiresAt)';
+  String toString() => 'ChatRegistration($unlocked, $tier, $kind, $granted, $pages, $credits, $expiresAt)';
 }
 
 class ChatClient {
@@ -173,13 +186,15 @@ class ChatClient {
     );
     final answer = _decode(data);
     if (answer is! Map || answer['token'] is! String || (answer['token'] as String).isEmpty) throw ChatError.server(200);
-    final tier = answer['tier'], granted = answer['granted'], expires = answer['expiresAt'];
+    final tier = answer['tier'], granted = answer['granted'], pages = answer['pages'], expires = answer['expiresAt'];
+    int? whole(Object? n) => n is int ? n : (n is double && n == n.roundToDouble() ? n.toInt() : null);
     return ChatRegistration(
       token: answer['token'] as String,
       unlocked: answer['unlocked'] == true,
       tier: tier is String ? tier : '',
       kind: ChatCodeKind.values.where((kind) => kind.name == answer['kind']).firstOrNull,
-      granted: granted is int ? granted : (granted is double && granted == granted.roundToDouble() ? granted.toInt() : null),
+      granted: whole(granted),
+      pages: whole(pages),
       credits: ChatCredits.parse(answer['credits']),
       expiresAt: ChatDate.parse(expires),
     );

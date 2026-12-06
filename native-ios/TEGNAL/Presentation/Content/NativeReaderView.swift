@@ -763,7 +763,7 @@ struct NativeReaderView: View {
                 toast = L10n.text("Translated again. Report it again if it’s still wrong.")
                 followTranslation()
             case .sent: toast = L10n.text("Thanks. Pages many readers report are translated again.")
-            case .pagesUsedUp: toast = L10n.text("Thanks. This week's AI translation pages are used up, so the page wasn't translated again.")
+            case .pagesUsedUp: toast = L10n.text("Thanks. Your AI translation pages are used up, so the page wasn't translated again.")
             case .failed: toast = L10n.text("The report couldn’t be sent. Try again later.")
             }
         }
