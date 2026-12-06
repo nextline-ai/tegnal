@@ -522,13 +522,8 @@ private struct GalleryFeedView: View {
         SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", topID: "content.top", submit: submitSearch) {
             searchPanel
         } controls: {
-            ViewThatFits(in: .horizontal) {
-                HStack { languageMenu; categoryMenu; Spacer(minLength: 0); sortMenu; GridColumnsButton() }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack { languageMenu; Spacer(minLength: 0); sortMenu; GridColumnsButton() }
-                    categoryMenu
-                }
-            }.padding(.horizontal, 16).padding(.top, 8)
+            ExploreFilterLayout { languageMenu; categoryMenu; sortMenu; GridColumnsButton() }
+                .padding(.horizontal, 16).padding(.top, 8)
         } content: {
             LazyVStack(spacing: 8) {
                 if let siteNotice, !picksNoSite { SiteNoticeBanner(notice: siteNotice) }
@@ -1317,6 +1312,64 @@ private struct FeedScrollViewFinder: UIViewRepresentable {
             while let current = view, !(current is UIScrollView) { view = current.superview }
             if let scroll = view as? UIScrollView { state.view = scroll }
         }
+    }
+}
+
+/// Explore's choices under the search field: language and category on the left, sort and columns
+/// on the right, in one row when they fit, or with the category on a line of its own under the
+/// language when they do not. A layout rather than `ViewThatFits`: the header floats over the list,
+/// and `ViewThatFits` made its menus anew each time the feed redrew while it was scrolled, which
+/// stalled the list (on the simulator, 11 frames over 16 ms in a 14-second scroll, against 1 without,
+/// as in 1.6.0, where the menus scrolled away with the list).
+/// The first two views go on the left, the rest on the right.
+private struct ExploreFilterLayout: Layout {
+    private static let rowSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, arrange(width: bounds.width, subviews: subviews).frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(width proposed: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        let width = proposed.flatMap { $0.isFinite ? $0 : nil }
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let leading = Array(subviews.indices.prefix(2)), trailing = Array(subviews.indices.dropFirst(2))
+        func gap(_ a: Int, _ b: Int) -> CGFloat { subviews[a].spacing.distance(to: subviews[b].spacing, along: .horizontal) }
+        func length(_ indices: [Int]) -> CGFloat {
+            zip(indices, indices.dropFirst()).reduce(indices.reduce(0) { $0 + sizes[$1].width }) { $0 + gap($1.0, $1.1) }
+        }
+        let trailingWidth = length(trailing)
+        let between = (leading.last.flatMap { last in trailing.first.map { gap(last, $0) } }) ?? 0
+        let oneRow = length(leading) + between + trailingWidth
+        let available = width ?? oneRow
+        var frames = Array(repeating: CGRect.zero, count: subviews.count)
+        // Lays a row out from x, centred on its height, and gives that height.
+        func row(_ indices: [Int], from x: CGFloat, y: CGFloat, height: CGFloat) {
+            var x = x
+            for (offset, index) in indices.enumerated() {
+                if offset > 0 { x += gap(indices[offset - 1], index) }
+                frames[index] = CGRect(x: x, y: y + (height - sizes[index].height) / 2, width: sizes[index].width, height: sizes[index].height)
+                x += sizes[index].width
+            }
+        }
+        if oneRow <= available || leading.count < 2 {
+            let height = sizes.map(\.height).max() ?? 0
+            row(leading, from: 0, y: 0, height: height)
+            row(trailing, from: max(0, available - trailingWidth), y: 0, height: height)
+            return (CGSize(width: width ?? oneRow, height: height), frames)
+        }
+        let first = [leading[0]], second = [leading[1]]
+        let firstHeight = (first + trailing).map { sizes[$0].height }.max() ?? 0
+        row(first, from: 0, y: 0, height: firstHeight)
+        row(trailing, from: max(0, available - trailingWidth), y: 0, height: firstHeight)
+        let secondHeight = sizes[second[0]].height
+        row(second, from: 0, y: firstHeight + Self.rowSpacing, height: secondHeight)
+        return (CGSize(width: available, height: firstHeight + Self.rowSpacing + secondHeight), frames)
     }
 }
 
