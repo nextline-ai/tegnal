@@ -690,22 +690,27 @@ struct SearchScrollView<Content: View, Panel: View, Controls: View>: View {
     let content: () -> Content
     /// What "Jump to Top" scrolls to: the very top, with the header's room above the content.
     let topID: AnyHashable
+    /// A Saved folder's lines, for the handle a long list can be dragged through; nil has none.
+    let fastScroll: FastScrollSource?
 
     init(text: Binding<String>, focused: FocusState<Bool>.Binding, prompt: String, identifier: String, showsField: Bool = true,
-         topID: AnyHashable = "search.top", submit: @escaping () -> Void = {}, @ViewBuilder panel: @escaping () -> Panel,
+         topID: AnyHashable = "search.top", fastScroll: FastScrollSource? = nil, submit: @escaping () -> Void = {}, @ViewBuilder panel: @escaping () -> Panel,
          @ViewBuilder controls: @escaping () -> Controls, @ViewBuilder content: @escaping () -> Content) {
-        _text = text; self.focused = focused; self.prompt = prompt; self.identifier = identifier; self.topID = topID
+        _text = text; self.focused = focused; self.prompt = prompt; self.identifier = identifier; self.topID = topID; self.fastScroll = fastScroll
         self.showsField = showsField; self.submit = submit; self.panel = panel; self.controls = controls; self.content = content
     }
 
     /// Read on every frame of a scroll, so kept out of SwiftUI's state: the content is not redrawn as
     /// it moves, and only the header redraws when it hides or shows.
     @State private var tracker = SearchHeaderTracker()
+    /// The same for the fast scroller: only the handle redraws as the list moves.
+    @State private var fastTracker = FastScrollTracker()
     private let space = "search.scroll"
 
     var body: some View {
         // The header is the scroll view's sibling, not its overlay: the system treats an overlay on a
         // scroll view like a bar and shades the content under it.
+        ScrollViewReader { proxy in
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(spacing: 0) {
@@ -716,26 +721,93 @@ struct SearchScrollView<Content: View, Panel: View, Controls: View>: View {
                     SearchHeaderSpace(tracker: tracker).id(topID)
                     VStack(spacing: 0) { content() }
                 }
+                .modifier(FastScrollContentGeometry(tracker: fastTracker, space: space, enabled: fastScroll != nil))
             }
             .coordinateSpace(name: space)
             .modifier(SearchHeaderScrolling(tracker: tracker))
+            .modifier(FastScrollGeometry(tracker: fastTracker, enabled: fastScroll != nil))
             SearchHeader(tracker: tracker) {
                 VStack(spacing: 0) {
                     if showsField { ScrollSearchBar(text: $text, focused: focused, prompt: prompt, identifier: identifier, submit: submit) }
                     controls()
                 }
             }
+            if let fastScroll {
+                // Under the header, so the handle never covers the field or the choices under it.
+                FastScrollerSpace(header: tracker) {
+                    FastScroller(tracker: fastTracker, source: fastScroll, scroll: { target in
+                        var transaction = Transaction(); transaction.disablesAnimations = true
+                        withTransaction(transaction) { proxy.scrollTo(target ?? topID, anchor: .top) }
+                    }, began: { [tracker] in
+                        focused.wrappedValue = false
+                        tracker.fastScrolling(true)
+                    }, ended: { [tracker] in tracker.fastScrolling(false) })
+                }
+            }
             if showsField { panel().padding(.top, SearchFieldPlacement.height) }
+        }
         }
         .onChange(of: focused.wrappedValue) { _, isFocused in tracker.focus(isFocused) }
     }
 }
 
+/// The fast scroller's track runs from under the header, at its full height, to the list's bottom.
+private struct FastScrollerSpace<Scroller: View>: View {
+    let header: SearchHeaderTracker
+    @ViewBuilder let scroller: () -> Scroller
+    var body: some View {
+        scroller().padding(.top, header.height + 4).padding(.bottom, 8)
+    }
+}
+
+/// iOS 18 reads where the list is, how long it is and how much of it shows from the scroll view.
+private struct FastScrollGeometry: ViewModifier {
+    let tracker: FastScrollTracker
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), enabled {
+            content.onScrollGeometryChange(for: FastScrollMetrics.self) { geometry in
+                FastScrollMetrics(offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                                  content: geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom,
+                                  viewport: geometry.containerSize.height)
+            } action: { [tracker] _, metrics in tracker.scrolled(offset: metrics.offset, content: metrics.content, viewport: metrics.viewport) }
+            .modifier(FastScrollIndicators(tracker: tracker))
+        } else if enabled {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [tracker] in tracker.viewport = $0 }
+                .modifier(FastScrollIndicators(tracker: tracker))
+        } else { content }
+    }
+}
+
+/// iOS 17 follows the content's frame in the scroll view instead.
+private struct FastScrollContentGeometry: ViewModifier {
+    let tracker: FastScrollTracker
+    let space: String
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) { content } else if enabled {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { [tracker] frame in
+                tracker.scrolled(offset: -frame.minY, content: frame.height, viewport: tracker.viewport)
+            }
+        } else { content }
+    }
+}
+
+private struct FastScrollMetrics: Equatable { var offset: CGFloat; var content: CGFloat; var viewport: CGFloat }
+
+/// The handle is the indicator of a long list, so the system's own is hidden there.
+private struct FastScrollIndicators: ViewModifier {
+    let tracker: FastScrollTracker
+    func body(content: Content) -> some View {
+        content.scrollIndicators(tracker.long ? .hidden : .automatic, axes: .vertical)
+    }
+}
+
 extension SearchScrollView where Controls == EmptyView {
     init(text: Binding<String>, focused: FocusState<Bool>.Binding, prompt: String, identifier: String, showsField: Bool = true,
-         topID: AnyHashable = "search.top", submit: @escaping () -> Void = {}, @ViewBuilder panel: @escaping () -> Panel,
+         topID: AnyHashable = "search.top", fastScroll: FastScrollSource? = nil, submit: @escaping () -> Void = {}, @ViewBuilder panel: @escaping () -> Panel,
          @ViewBuilder content: @escaping () -> Content) {
-        self.init(text: text, focused: focused, prompt: prompt, identifier: identifier, showsField: showsField, topID: topID, submit: submit,
+        self.init(text: text, focused: focused, prompt: prompt, identifier: identifier, showsField: showsField, topID: topID, fastScroll: fastScroll, submit: submit,
                   panel: panel, controls: { EmptyView() }, content: content)
     }
 }
@@ -748,12 +820,19 @@ extension SearchScrollView where Controls == EmptyView {
     @ObservationIgnored private var focused = false
     @ObservationIgnored private var lastY: CGFloat?
     @ObservationIgnored private let visibility = ScrollSearchVisibility()
+    /// While the fast scroller's handle is dragged the list moves by jumps, not by a finger on it.
+    @ObservationIgnored private var jumping = false
 
     /// `y` is how far the list is scrolled from its top, the header's room included; `end` how far it
     /// can go, nil where unknown.
     func scrolled(to y: CGFloat, end: CGFloat?) {
         defer { lastY = y }
         guard let lastY else { return }
+        if jumping {
+            // Back at the very top the header shows again; elsewhere it stays out of the way.
+            if y <= max(15, height), !shown { shown = true }
+            return
+        }
         // A bounce past the end springs back up on its own; that is not the person scrolling up.
         if let end, max(y, lastY) > end + 1 { return }
         if let show = visibility.update(oldY: lastY, newY: y, focused: focused, top: max(15, height)), show != shown { shown = show }
@@ -762,6 +841,13 @@ extension SearchScrollView where Controls == EmptyView {
     func focus(_ isFocused: Bool) {
         focused = isFocused
         if isFocused, !shown { shown = true }
+    }
+
+    /// Dragging the fast scroller's handle moves the list as scrolling it down does: the header
+    /// goes out of the way, unless the list is at its top.
+    func fastScrolling(_ active: Bool) {
+        jumping = active
+        if active, let lastY, lastY > max(15, height), shown { shown = false }
     }
 }
 
