@@ -657,15 +657,24 @@ final class PageScrollView: UIScrollView, UIScrollViewDelegate {
 
     func update(image: UIImage, contentID: String? = nil) {
         guard imageView.image !== image || self.contentID != contentID else { return }
-        let preservesViewport = contentID != nil && self.contentID == contentID && imageView.image != nil
+        // A cached preview and its full-resolution page share image coordinates: pixels are replaced without moving a
+        // viewport the reader has already zoomed. Only when they have the same shape, though: a preview of another
+        // shape (a cropped or rounded list thumbnail) would leave the page letterboxed in a frame made for the preview,
+        // and translated balloons, placed on the frame, off their lettering.
+        let preservesViewport = contentID != nil && self.contentID == contentID
+            && imageView.image.map { Self.sameShape($0.size, image.size) } == true
         self.contentID = contentID
         imageView.image = image
-        // A cached preview and its full-resolution page share image coordinates.
-        // Replace pixels without moving a viewport the reader has already zoomed.
         if preservesViewport { return }
         previousSize = .zero
         setZoomScale(1, animated: false)
         setNeedsLayout()
+    }
+
+    /// Two image sizes of one shape, within rounding (0.4%).
+    static func sameShape(_ a: CGSize, _ b: CGSize) -> Bool {
+        guard a.width > 0, a.height > 0, b.width > 0, b.height > 0 else { return false }
+        return abs((a.width / a.height) / (b.width / b.height) - 1) < 0.004
     }
 
     override func layoutSubviews() {

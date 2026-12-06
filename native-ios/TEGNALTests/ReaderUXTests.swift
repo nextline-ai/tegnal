@@ -1990,6 +1990,23 @@ extension ReaderUXTests {
         XCTAssertEqual(page.zoomScale, 1, accuracy: 0.01, "A different page still starts fitted to the viewport")
     }
 
+    /// A preview of another shape than its page (a cropped list thumbnail) must not leave the page letterboxed in the
+    /// preview's frame: translated balloons are placed on the frame and would sit off their lettering.
+    @MainActor func testPageOfAnotherShapeThanItsPreviewIsLaidOutAgain() {
+        let page = PageScrollView()
+        page.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let thumbnail = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 600)).image { _ in }
+        let full = UIGraphicsImageRenderer(size: CGSize(width: 1512, height: 2150)).image { _ in }
+        page.update(image: thumbnail, contentID: "page-1")
+        page.layoutIfNeeded()
+        page.update(image: full, contentID: "page-1")
+        page.layoutIfNeeded()
+        let frame = page.imageView.bounds.size
+        XCTAssertEqual(frame.width / frame.height, 1512 / 2150, accuracy: 0.002, "The frame takes the page's own shape")
+        XCTAssertTrue(PageScrollView.sameShape(CGSize(width: 232, height: 330), CGSize(width: 1512, height: 2150)), "Rounding is the same shape")
+        XCTAssertFalse(PageScrollView.sameShape(CGSize(width: 800, height: 1200), CGSize(width: 1512, height: 2150)))
+    }
+
     @MainActor private func pagerFixture(current: Binding<Int>, images: PageImageStore,
                                          tap: @escaping (CGFloat) -> Void = { _ in }, isActive: Bool = true) -> ReaderPager {
         let pages = (0..<6).map { GalleryPage(hash: String(format: "%064x", $0 + 1), name: "\($0).jpg", width: 800, height: 1200, hasAVIF: false) }
