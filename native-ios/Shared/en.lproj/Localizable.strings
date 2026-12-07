@@ -4058,3 +4058,19 @@
 "Images tagged any of %@ go in, unless they are tagged %@." = "Images tagged any of %1$@ go in, unless they are tagged %2$@.";
 "Can't Delete '%@'" = "Can't Delete '%@'";
 "This folder is empty, so no works move." = "This folder is empty, so no works move.";
+
+/* Library sync: large removals wait for the person (docs/features/library-data-safety.md) */
+"Remove Them" = "Remove Them";
+"Keep Mine" = "Keep Mine";
+"Remove on Other Devices" = "Remove on Other Devices";
+"Bring Them Back" = "Bring Them Back";
+"Another device removed %@ saved items that are still on this device. Remove them here too? A backup is made first. Keep Mine brings them back on every device." = "Another device removed %@ saved items that are still on this device. Remove them here too? A backup is made first. Keep Mine brings them back on every device.";
+"%@ saved items are missing from this device since the last sync. Remove them on your other devices too, or bring them back here?" = "%@ saved items are missing from this device since the last sync. Remove them on your other devices too, or bring them back here?";
+"Many Items Are Missing" = "Many Items Are Missing";
+"Items Removed on Another Device" = "Items Removed on Another Device";
+"Waiting for your answer. Nothing is synced until then." = "Waiting for your answer. Nothing is synced until then.";
+"Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well." = "Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well.";
+"Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries." = "Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries.";
+"iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted." = "iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted.";
+"Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included." = "Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included.";
+"I understand my other devices syncing with this library will be emptied too." = "I understand my other devices syncing with this library will be emptied too.";

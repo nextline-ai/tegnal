@@ -23,7 +23,7 @@ struct CloudSyncSection: View {
             }
             if env.sync.enabled {
                 Button(L10n.text("Sync Now"), systemImage: "arrow.triangle.2.circlepath") { Task { await env.sync.synchronize(env: env) } }
-                    .disabled(env.sync.syncing)
+                    .disabled(env.library.syncing)
             }
         } header: {
             Text("iCloud")
@@ -696,9 +696,12 @@ struct DeleteAllDataView: View {
                 Effect(symbol: "tray.fill", tint: .orange, title: "This Device Starts Empty",
                        detail: "Saved works and images, folders, notes, challenges, taste history and settings are emptied. Sign-ins, downloaded works, covers and caches stay."),
             ]
-            if env.sync.enabled {
+            if env.sync.enabled || env.driveSync.enabled {
                 rows.append(Effect(symbol: "ipad.and.iphone", tint: .red, title: "Your Other Devices Start Empty Too",
-                                   detail: "iCloud Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in iCloud is deleted."))
+                                   detail: env.driveSync.enabled
+                                       ? (env.sync.enabled ? "iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted."
+                                                           : "Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included.")
+                                       : "iCloud Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in iCloud is deleted."))
             }
             rows.append(Effect(symbol: "icloud.fill", tint: .blue, title: "Backups in iCloud Stay",
                                detail: "Automatic backups in iCloud Drive are not deleted."))
@@ -723,7 +726,7 @@ struct DeleteAllDataView: View {
         switch choice {
         case .startFresh:
             return ["I understand the libraries and settings on this device will be emptied.",
-                    env.sync.enabled ? "I understand my other devices syncing with iCloud will be emptied too." : nil,
+                    env.sync.enabled || env.driveSync.enabled ? "I understand my other devices syncing with this library will be emptied too." : nil,
                     "I understand I can restore the backup kept longer from Automatic Backups."].compactMap { $0 }
         case .eraseICloud:
             return ["I understand everything TEGNAL keeps in iCloud, backups included, will be deleted for good.",
@@ -790,5 +793,44 @@ struct DeleteAllDataView: View {
                 }
             } catch { failure = error.localizedDescription }
         }
+    }
+}
+
+/// Asks before a large removal goes through library sync (docs/features/library-data-safety.md, rule 4).
+/// Nothing is applied or sent through iCloud or Google Drive until it is answered.
+struct LibrarySyncHoldAlert: ViewModifier {
+    @Environment(AppEnvironment.self) private var env
+    let shown: Bool
+
+    func body(content: Content) -> some View {
+        let hold = env.library.hold
+        content.alert(title(hold), isPresented: Binding(get: { shown && hold != nil }, set: { _ in }), presenting: hold) { hold in
+            switch hold {
+            case .incoming:
+                Button(L10n.text("Remove Them"), role: .destructive) { answer(.removeThem) }
+                Button(L10n.text("Keep Mine"), role: .cancel) { answer(.keepMine) }
+            case .outgoing:
+                Button(L10n.text("Remove on Other Devices"), role: .destructive) { answer(.removeOnOtherDevices) }
+                Button(L10n.text("Bring Them Back"), role: .cancel) { answer(.bringThemBack) }
+            }
+        } message: { hold in
+            switch hold {
+            case .incoming(let count):
+                Text(L10n.text("Another device removed %@ saved items that are still on this device. Remove them here too? A backup is made first. Keep Mine brings them back on every device.", String(count)))
+            case .outgoing(let count):
+                Text(L10n.text("%@ saved items are missing from this device since the last sync. Remove them on your other devices too, or bring them back here?", String(count)))
+            }
+        }
+    }
+
+    private func title(_ hold: LibrarySyncHold?) -> String {
+        switch hold {
+        case .outgoing: L10n.text("Many Items Are Missing")
+        default: L10n.text("Items Removed on Another Device")
+        }
+    }
+
+    private func answer(_ answer: LibrarySyncAnswer) {
+        Task { await env.library.answer(answer, env: env) }
     }
 }

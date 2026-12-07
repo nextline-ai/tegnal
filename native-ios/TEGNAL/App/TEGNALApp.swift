@@ -93,9 +93,9 @@ private struct InactiveCover: UIViewRepresentable {
             do {
                 // The foreground task is being cancelled by scenePhase; let it
                 // release its sync lock before saving the final local changes.
-                while env.sync.syncing { try await Task.sleep(for: .milliseconds(100)) }
+                while env.library.syncing { try await Task.sleep(for: .milliseconds(100)) }
                 try Task.checkCancellation()
-                await env.sync.synchronize(env: env)
+                await env.library.synchronize(env: env)
             } catch { }
         }
     }
@@ -213,15 +213,11 @@ struct TEGNALApp: App {
                 env.pruneSearchHistory()
                 var prepareReports = true
                 while !Task.isCancelled {
+                    // One pass over iCloud and Google Drive together: they carry the same record.
+                    await env.library.synchronize(env: env)
                     if env.sync.enabled {
-                        await env.sync.synchronize(env: env)
                         guard !Task.isCancelled else { return }
                         await env.taste.synchronize(env: env)
-                    }
-                    // Google Drive, when connected, after iCloud: the libraries of Android, Windows and Linux devices.
-                    if env.driveSync.enabled {
-                        guard !Task.isCancelled else { return }
-                        await env.driveSync.synchronize(env: env)
                     }
                     if prepareReports { await env.taste.prepareCompletedReports(); prepareReports = false }
                     guard env.sync.enabled || env.driveSync.enabled else { return }
@@ -247,7 +243,7 @@ struct TEGNALApp: App {
                 if phase == .active { ScreenCaptureGuard.shared.start(); ScreenCaptureGuard.shared.update() }
                 env.setCoverQueueActive(phase == .active)
                 if phase == .active { backgroundSync.cancel() }
-                else if phase == .background, env.sync.enabled { backgroundSync.start(env: env) }
+                else if phase == .background, env.sync.enabled || env.driveSync.enabled { backgroundSync.start(env: env) }
                 if phase == .background { LabSheetAlerts.schedule() }
                 // The library's Spotlight entries follow what was saved or removed, when that is allowed.
                 if phase == .background { SiriLibraryIndex.refresh(env: env) }
@@ -320,6 +316,8 @@ struct TEGNALApp: App {
             )) { offer in
                 SiteFavoritesSetupSheet(offer: offer, sync: env.booruAccounts)
             }
+            // A large removal from another device, or of this device's own library, waits for the person.
+            .modifier(LibrarySyncHoldAlert(shown: env.isOnboardingCompleted && !stage.coversScreen))
             // A staged restore waits for the app to be closed and opened again; nothing is usable until then.
             // Last among the covers, so it sits above whatever else is showing.
             .appFullScreenCover(isPresented: Binding(get: { env.backups.pendingRestore != nil }, set: { _ in })) {

@@ -104,49 +104,64 @@ final class GoogleDriveSyncTests: XCTestCase {
         XCTAssertTrue(keychain.save(.init(clientID: Self.clientID, account: .init(id: "user-1", email: "person@example.com"), refreshToken: "r")))
         let drive = FakeDrive()
 
-        func device() throws -> (LibraryDriveSync, LibrarySyncAdapter, AppDatabase) {
-            let name = "drive-sync-test-" + UUID().uuidString
-            let defaults = UserDefaults(suiteName: name)!
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            addTeardownBlock { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: directory) }
-            defaults.set(try JSONEncoder().encode(GoogleDriveAccount(id: "user-1", email: "person@example.com")), forKey: LibraryDriveSync.accountKey)
-            defaults.set(true, forKey: LibraryDriveSync.enabledKey)
-            let sync = LibraryDriveSync(defaults: defaults, auth: GoogleDriveAuth(clientID: Self.clientID, keychain: keychain), files: drive, ledgerDirectory: directory)
-            let database = try AppDatabase.inMemory()
-            return (sync, LibrarySyncAdapter(manga: database, booru: try BooruStore(), mangaDefaults: defaults, booruDefaults: defaults), database)
-        }
+        let (phone, phoneDrive, phoneAdapter) = try device(drive, keychain: keychain, account: "user-1")
+        let (tablet, _, tabletAdapter) = try device(drive, keychain: keychain, account: "user-1")
+        _ = try phoneAdapter.manga.upsertWork(galleryId: 4321, title: "Saved on the phone", bookmarkedAt: "2026-12-07T00:00:00Z")
 
-        let (phone, phoneAdapter, phoneLibrary) = try device()
-        let (tablet, tabletAdapter, tabletLibrary) = try device()
-        _ = try phoneLibrary.upsertWork(galleryId: 4321, title: "Saved on the phone", bookmarkedAt: "2026-12-07T00:00:00Z")
-
-        try await phone.pass(adapter: phoneAdapter)
+        await phone.synchronize(adapter: phoneAdapter)
         XCTAssertEqual(drive.files.count, 1)
         XCTAssertTrue(try XCTUnwrap(drive.files.values.first?.name).hasPrefix("library-"))
-        XCTAssertEqual(phone.status, L10n.text("Google Drive Sync On"))
+        XCTAssertEqual(phoneDrive.status, L10n.text("Google Drive Sync On"))
 
-        try await tablet.pass(adapter: tabletAdapter)
-        XCTAssertEqual(try tabletLibrary.getWork(galleryId: 4321)?.title, "Saved on the phone")
+        await tablet.synchronize(adapter: tabletAdapter)
+        XCTAssertEqual(try tabletAdapter.manga.getWork(galleryId: 4321)?.title, "Saved on the phone")
         XCTAssertEqual(drive.files.count, 2, "Each device writes only its own document")
 
         // A second pass with nothing new uploads nothing again.
         let uploads = drive.uploads
-        try await tablet.pass(adapter: tabletAdapter)
+        await tablet.synchronize(adapter: tabletAdapter)
         XCTAssertEqual(drive.uploads, uploads)
+
+        // This device's document deleted from Drive (Erase on another device): it is written anew.
+        drive.files = drive.files.filter { !$0.value.name.contains(phone.device) }
+        _ = try phoneAdapter.manga.upsertWork(galleryId: 99, title: "After the erase")
+        await phone.synchronize(adapter: phoneAdapter)
+        XCTAssertEqual(phoneDrive.status, L10n.text("Google Drive Sync On"))
+        XCTAssertTrue(drive.files.values.contains { $0.name.contains(phone.device) })
     }
 
     @MainActor func testWithoutASavedSignInThePassAsksToSignIn() async throws {
+        let drive = FakeDrive()
+        let (engine, carrier, adapter) = try device(drive, keychain: Self.keychain(), account: "user-1")
+        await engine.synchronize(adapter: adapter)
+        XCTAssertEqual(carrier.status, L10n.text("Sign in to Google to sync."))
+        XCTAssertEqual(drive.uploads, 0)
+    }
+
+    /// A remembered account that is not the one signed in (a restored setting, say) never receives this library.
+    @MainActor func testARememberedAccountOtherThanTheSignedInOneNeverSyncs() async throws {
+        let keychain = Self.keychain()
+        defer { keychain.delete() }
+        XCTAssertTrue(keychain.save(.init(clientID: Self.clientID, account: .init(id: "user-1", email: "one@example.com"), refreshToken: "r")))
+        let drive = FakeDrive()
+        let (engine, carrier, adapter) = try device(drive, keychain: keychain, account: "user-2")
+        await engine.synchronize(adapter: adapter)
+        XCTAssertEqual(carrier.status, L10n.text("Sign in to Google to sync."))
+        XCTAssertEqual(drive.uploads, 0)
+    }
+
+    @MainActor private func device(_ drive: FakeDrive, keychain: GoogleDriveKeychain, account: String) throws -> (LibrarySyncEngine, LibraryDriveSync, LibrarySyncAdapter) {
         let name = "drive-sync-test-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: directory) }
+        defaults.set(try JSONEncoder().encode(GoogleDriveAccount(id: account, email: "person@example.com")), forKey: LibraryDriveSync.accountKey)
         defaults.set(true, forKey: LibraryDriveSync.enabledKey)
-        let drive = FakeDrive()
-        let sync = LibraryDriveSync(defaults: defaults, auth: GoogleDriveAuth(clientID: Self.clientID, keychain: Self.keychain()), files: drive,
-                                    ledgerDirectory: FileManager.default.temporaryDirectory)
-        try await sync.pass(adapter: LibrarySyncAdapter(manga: try .inMemory(), booru: try BooruStore(), mangaDefaults: defaults, booruDefaults: defaults))
-        XCTAssertEqual(sync.status, L10n.text("Sign in to Google to sync."))
-        XCTAssertEqual(drive.uploads, 0)
+        let carrier = LibraryDriveSync(defaults: defaults, auth: GoogleDriveAuth(clientID: Self.clientID, keychain: keychain), files: drive, ledgerDirectory: directory)
+        let engine = LibrarySyncEngine(defaults: defaults, directory: directory, device: String(UUID().uuidString.prefix(8)), carriers: [carrier])
+        let adapter = LibrarySyncAdapter(manga: try .inMemory(), booru: try BooruStore(), mangaDefaults: defaults, booruDefaults: defaults)
+        return (engine, carrier, adapter)
     }
 
     private static func keychain() -> GoogleDriveKeychain { GoogleDriveKeychain(service: "work.nextline.tegnal.drive.tests." + UUID().uuidString) }
@@ -201,6 +216,7 @@ private final class FakeDrive: GoogleDriveFiles {
     }
     func download(_ id: String) async throws -> Data { try XCTUnwrap(files[id]?.data) }
     func upload(_ data: Data, name: String, in folder: String, replacing id: String?) async throws -> String {
+        if let id, files[id] == nil { throw GoogleDriveError.request(404) }
         uploads += 1; clock += 1
         let key = id ?? UUID().uuidString
         files[key] = (name, data, clock)

@@ -4058,3 +4058,19 @@
 "Images tagged any of %@ go in, unless they are tagged %@." = "%1$@ のどれかのタグが付いた画像が入ります。ただし %2$@ のタグが付いた画像は除きます。";
 "Can't Delete '%@'" = "「%@」を削除できません";
 "This folder is empty, so no works move." = "空のフォルダなので、移動する作品はありません。";
+
+/* Library sync: large removals wait for the person (docs/features/library-data-safety.md) */
+"Remove Them" = "ここでも削除";
+"Keep Mine" = "この端末の分を残す";
+"Remove on Other Devices" = "ほかの端末でも削除";
+"Bring Them Back" = "元に戻す";
+"Another device removed %@ saved items that are still on this device. Remove them here too? A backup is made first. Keep Mine brings them back on every device." = "ほかの端末で、この端末にまだある保存項目が%@件削除されました。この端末でも削除しますか？削除の前にバックアップを作成します。「この端末の分を残す」を選ぶと、すべての端末に戻ります。";
+"%@ saved items are missing from this device since the last sync. Remove them on your other devices too, or bring them back here?" = "前回の同期のあと、この端末から保存項目が%@件なくなりました。ほかの端末でも削除しますか？それともこの端末に戻しますか？";
+"Many Items Are Missing" = "多くの項目がなくなっています";
+"Items Removed on Another Device" = "ほかの端末で削除された項目";
+"Waiting for your answer. Nothing is synced until then." = "回答を待っています。それまでは何も同期されません。";
+"Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well." = "ライブラリの同期がオンのため、ほかの端末も復元したライブラリに合わせます。バックアップにない項目はほかの端末からも削除されます。";
+"Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries." = "ライブラリの同期がオフのため、ほかの端末は変わりません。あとで同期をオンにすると、ライブラリが統合されます。";
+"iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted." = "iCloud同期とGoogleドライブ同期が空のライブラリからやり直すため、どちらかで同期している端末もAndroid、Windows、Linuxを含めて空になります。iCloudの好みの履歴は削除されます。";
+"Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included." = "Googleドライブ同期が空のライブラリからやり直すため、この同期を使う端末もAndroid、Windows、Linuxを含めて空になります。";
+"I understand my other devices syncing with this library will be emptied too." = "このライブラリを同期しているほかの端末も空になることを理解しました。";

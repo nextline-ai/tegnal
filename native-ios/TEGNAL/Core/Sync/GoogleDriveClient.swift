@@ -47,8 +47,10 @@ final class GoogleDriveClient: GoogleDriveFiles {
 
     func folder() async throws -> String {
         if let cachedFolder { return cachedFolder }
+        // The oldest one: two devices connecting at the same moment may each make a folder, and both then
+        // settle on the same one (docs/features/library-data-safety.md, rule 6).
         let found = try await object(get(Self.api, ["q": "name = 'TEGNAL' and mimeType = '\(Self.folderType)' and trashed = false",
-                                                    "fields": "files(id)", "spaces": "drive"]))
+                                                    "fields": "files(id)", "spaces": "drive", "orderBy": "createdTime"]))
         if let first = (found["files"] as? [[String: Any]])?.first?["id"] as? String { cachedFolder = first; return first }
         let body = try JSONSerialization.data(withJSONObject: ["name": "TEGNAL", "mimeType": Self.folderType])
         let created = try await object(send(url(Self.api, ["fields": "id"]), method: "POST", body: body, type: "application/json"))

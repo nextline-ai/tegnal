@@ -119,12 +119,10 @@ struct LibraryBackupSection: View {
                 env.recentImages.merge(backup.images?.recentImages(on: images.servers) ?? [])
                 database.syncFoldersToAppGroup()
                 env.startCoverQueue()
-                env.sync.libraryRestored()
-                env.driveSync.libraryRestored()
+                env.library.libraryRestored()
                 onRestore()
                 message = L10n.text("Backup restored: %@ works, %@ folders", String(backup.workCount), String(backup.folderCount))
-                await env.sync.synchronize(env: env)
-                await env.driveSync.synchronize(env: env)
+                await env.library.synchronize(env: env)
             } catch { message = L10n.text("Unable to restore backup: %@", error.localizedDescription) }
         }
     }

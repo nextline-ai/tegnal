@@ -183,7 +183,13 @@ struct LibrarySyncAdapter {
 
     /// Normalize old peer records as well as new snapshots before re-uploading them.
     static func mediaFreeChanges(_ changes: [String: LibrarySyncChange]) throws -> [String: LibrarySyncChange] {
-        try changes.mapValues { change in
+        try changes.mapValues(mediaFree)
+    }
+
+    /// The same, for one change; a payload this version cannot read is passed on as it came (rule 5).
+    static func mediaFreeOrUnchanged(_ change: LibrarySyncChange) -> LibrarySyncChange { (try? mediaFree(change)) ?? change }
+
+    private static func mediaFree(_ change: LibrarySyncChange) throws -> LibrarySyncChange {
             if change.row.table == "manga.folders" {
                 var row = change.row
                 row.values = MangaImportMetadata.normalized(row.values)
@@ -200,28 +206,38 @@ struct LibrarySyncAdapter {
                 row.values["payload"] = .blob(try encode(JSONDecoder().decode(BooruPost.self, from: data).cloudMetadata))
             }
             return .init(row: row, timestamp: change.timestamp, device: change.device, deleted: change.deleted)
-        }
     }
 
-    func apply(_ changes: [String: LibrarySyncChange]) throws {
+    /// Puts changes in place. A row this version cannot read or validate is skipped and counted, never
+    /// stopping the rest (docs/features/library-data-safety.md, rule 5): it stays in the record and goes
+    /// on to other devices unchanged. Returns how many rows were skipped.
+    @discardableResult
+    func apply(_ changes: [String: LibrarySyncChange]) throws -> Int {
         try assignFolderIdentities()
         let values = Array(changes.values)
+        var skipped = 0
+        func each(_ body: () throws -> Void) throws {
+            do { try body() } catch let error as DatabaseError where Self.failsTheDatabase(error) {
+                // The database itself failing is not one bad row: the transaction rolls back and the pass stops.
+                throw error
+            } catch { skipped += 1 }
+        }
         try manga.dbWriter.write { db in
             // Remove dependent links before parents; never replace a whole database.
             for table in ["folder_works", "artists", "works", "folders", "search_history", "saved_searches", "library_order"] {
-                for change in values where change.deleted && change.row.table == "manga." + table {
+                for change in values where change.deleted && change.row.table == "manga." + table { try each {
                     var row = change.row
                     if table == "folders", row.values["sync_id"]?.string == "unsorted",
-                       try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM folder_works JOIN folders ON folders.id = folder_works.folder_id WHERE folders.sync_id = 'unsorted')") == true { continue }
+                       try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM folder_works JOIN folders ON folders.id = folder_works.folder_id WHERE folders.sync_id = 'unsorted')") == true { return }
                     if table == "folder_works" {
-                        guard let folder = try localFolder(row.values["folder_id"], db), let work = try localWork(row.values["work_id"], db) else { continue }
+                        guard let folder = try localFolder(row.values["folder_id"], db), let work = try localWork(row.values["work_id"], db) else { return }
                         row.values["folder_id"] = .integer(folder); row.values["work_id"] = .integer(work)
                     }
                     try Self.delete(row, db: db)
-                }
+                } }
             }
             for table in ["folders", "works", "artists", "folder_works", "search_history", "saved_searches", "library_order"] {
-                for change in values.sorted(by: { $0.row.key < $1.row.key }) where !change.deleted && change.row.table == "manga." + table {
+                for change in values.sorted(by: { $0.row.key < $1.row.key }) where !change.deleted && change.row.table == "manga." + table { try each {
                     var row = change.row
                     if table == "folders", let uid = row.values["sync_id"]?.string, let name = row.values["name"]?.string {
                         if let conflict = try String.fetchOne(db, sql: "SELECT sync_id FROM folders WHERE name = ?", arguments: [name]), conflict != uid {
@@ -229,11 +245,11 @@ struct LibrarySyncAdapter {
                         }
                     }
                     if table == "folder_works" {
-                        guard let folder = try localFolder(row.values["folder_id"], db), let work = try localWork(row.values["work_id"], db) else { continue }
+                        guard let folder = try localFolder(row.values["folder_id"], db), let work = try localWork(row.values["work_id"], db) else { return }
                         row.values["folder_id"] = .integer(folder); row.values["work_id"] = .integer(work)
                     }
                     try Self.upsert(row, db: db)
-                }
+                } }
             }
             if let data = try Data.fetchOne(db, sql: "SELECT value FROM library_order WHERE key = 'folders'"), let order = try? JSONDecoder().decode([String].self, from: data) {
                 let others = try String.fetchAll(db, sql: "SELECT sync_id FROM folders ORDER BY sort_order, id").filter { !order.contains($0) }
@@ -248,8 +264,8 @@ struct LibrarySyncAdapter {
         try booru.database.write { db in
             var servers = try Row.fetchAll(db, sql: "SELECT payload FROM servers").map { try JSONDecoder().decode(BooruServer.self, from: $0["payload"] as Data) }
             var mapping = Dictionary(servers.map { ($0.canonicalAddress, $0.id) }, uniquingKeysWith: { a, _ in a })
-            for change in values where change.row.table == "booru.servers" {
-                guard let address = change.row.values["id"]?.string else { continue }
+            for change in values where change.row.table == "booru.servers" { try each {
+                guard let address = change.row.values["id"]?.string else { return }
                 if change.deleted {
                     if let id = mapping[address] {
                         for table in ["favorites", "history", "saved_tags"] { try db.execute(sql: "DELETE FROM \(table) WHERE server_id = ?", arguments: [id]) }
@@ -265,10 +281,10 @@ struct LibrarySyncAdapter {
                     var row = change.row; row.values["id"] = .text(server.id); row.values["payload"] = .blob(try Self.encode(server))
                     try Self.upsert(row, db: db)
                 }
-            }
+            } }
             servers.removeAll()
             for table in ["folders", "favorites", "history", "saved_tags", "settings", "challenges", "study_progress", "study_days", "study_lessons", "study_awards", "study_stats", "lab_records"] + Self.videoTables {
-                for change in values where change.row.table == "booru." + table {
+                for change in values where change.row.table == "booru." + table { try each {
                     var row = change.row
                     if table.hasPrefix("video_") {
                         if change.deleted {
@@ -280,42 +296,42 @@ struct LibrarySyncAdapter {
                         } else if VideoStore.accepts(table: table, values: row.values) {
                             try Self.upsert(row, db: db)
                         }
-                        continue
+                        return
                     }
                     if table == "study_progress", !change.deleted {
                         guard let tag = row.values["tag"]?.string, !tag.isEmpty, tag.count <= 200,
-                              let step = row.values["step"]?.integer, (0...Int64(StudyProgress.lastStep)).contains(step) else { continue }
+                              let step = row.values["step"]?.integer, (0...Int64(StudyProgress.lastStep)).contains(step) else { return }
                     }
                     if table == "study_days", !change.deleted {
-                        guard let day = row.values["day"]?.string, day.count == 10, (row.values["answered"]?.integer ?? -1) >= 0 else { continue }
+                        guard let day = row.values["day"]?.string, day.count == 10, (row.values["answered"]?.integer ?? -1) >= 0 else { return }
                     }
                     if table == "study_lessons", !change.deleted {
                         guard let lesson = row.values["lesson"]?.string, !lesson.isEmpty, lesson.count <= 200,
-                              (row.values["stars"]?.integer ?? -1) >= 0, (row.values["runs"]?.integer ?? -1) >= 0 else { continue }
+                              (row.values["stars"]?.integer ?? -1) >= 0, (row.values["runs"]?.integer ?? -1) >= 0 else { return }
                     }
                     if table == "study_awards", !change.deleted {
-                        guard let id = row.values["id"]?.string, !id.isEmpty, id.count <= 200 else { continue }
+                        guard let id = row.values["id"]?.string, !id.isEmpty, id.count <= 200 else { return }
                         // It was celebrated on the device that earned it; it is not celebrated again here.
                         row.values["seen"] = .integer(1)
                     }
                     if table == "study_stats", !change.deleted {
-                        guard let name = row.values["name"]?.string, !name.isEmpty, name.count <= 200, (row.values["value"]?.integer ?? -1) >= 0 else { continue }
+                        guard let name = row.values["name"]?.string, !name.isEmpty, name.count <= 200, (row.values["value"]?.integer ?? -1) >= 0 else { return }
                     }
                     if table == "lab_records", !change.deleted {
                         guard let key = row.values["key"]?.string, !key.isEmpty, key.count <= 200, (row.values["value"]?.integer ?? -1) >= 0,
-                              (row.values["text"]?.string?.count ?? 0) <= 2000, row.values["at"] != nil else { continue }
+                              (row.values["text"]?.string?.count ?? 0) <= 2000, row.values["at"] != nil else { return }
                     }
                     // The shared Uncategorized from before folder ownership never comes back; its images go to their servers' own.
-                    if table == "folders", row.values["id"]?.string == "unsorted" { continue }
+                    if table == "folders", row.values["id"]?.string == "unsorted" { return }
                     if let address = row.values["server_id"]?.string {
-                        guard let id = mapping[address] else { continue }
+                        guard let id = mapping[address] else { return }
                         row.values["server_id"] = .text(id)
                         if let data = row.values["payload"]?.data {
                             row.values["payload"] = .blob(try Self.encode(JSONDecoder().decode(BooruPost.self, from: data).onServer(id)))
                         }
                     }
                     if table == "settings", !Self.travelsUnchanged(row.values["key"]?.string) {
-                        guard let key = row.values["key"]?.string, key.hasPrefix("blacklist."), let id = mapping[String(key.dropFirst(10))] else { continue }
+                        guard let key = row.values["key"]?.string, key.hasPrefix("blacklist."), let id = mapping[String(key.dropFirst(10))] else { return }
                         row.values["key"] = .text("blacklist." + id)
                     }
                     if table == "challenges", !change.deleted {
@@ -333,7 +349,7 @@ struct LibrarySyncAdapter {
                     } else {
                         try Self.upsert(row, db: db)
                     }
-                }
+                } }
             }
             // An image in a folder gone, or put by an older version into another server's folder,
             // goes to its own server's folder of that name; each server keeps its Uncategorized.
@@ -344,14 +360,15 @@ struct LibrarySyncAdapter {
             }
         }
         booru.invalidateSnapshots()
-        for change in values where change.row.table.hasPrefix("preferences.") {
+        for change in values where change.row.table.hasPrefix("preferences.") { try each {
             let isBooru = change.row.table == "preferences.booru"
-            guard let key = change.row.values["key"]?.string, (isBooru ? Self.booruPreferences : Self.commonPreferences).contains(key) else { continue }
+            guard let key = change.row.values["key"]?.string, (isBooru ? Self.booruPreferences : Self.commonPreferences).contains(key) else { return }
             let defaults = isBooru ? booruDefaults : mangaDefaults
             if change.deleted { defaults.removeObject(forKey: key) }
             else if let data = change.row.values["value"]?.data, let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] { defaults.set(plist["value"], forKey: key) }
-        }
+        } }
         try applyRecents(values)
+        return skipped
     }
 
     /// Recent lists live in each mode's settings, not a database. Rows merge one entry at a
@@ -431,6 +448,10 @@ struct LibrarySyncAdapter {
     private static func delete(_ row: LibrarySyncRow, db: Database) throws {
         guard let keys = LibrarySyncRow.keys[row.table], columns[row.table] != nil else { throw BooruError.invalidResponse }
         try db.execute(sql: "DELETE FROM \(row.table.split(separator: ".")[1]) WHERE \(keys.map { $0 + " = ?" }.joined(separator: " AND "))", arguments: StatementArguments(keys.map { row.values[$0]?.databaseValue ?? .null }))
+    }
+    private static func failsTheDatabase(_ error: DatabaseError) -> Bool {
+        [.SQLITE_BUSY, .SQLITE_LOCKED, .SQLITE_FULL, .SQLITE_IOERR, .SQLITE_CORRUPT, .SQLITE_NOMEM, .SQLITE_READONLY, .SQLITE_CANTOPEN, .SQLITE_NOTADB]
+            .contains(error.resultCode)
     }
     private static func encode<T: Encodable>(_ value: T) throws -> Data { let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]; return try encoder.encode(value) }
 }

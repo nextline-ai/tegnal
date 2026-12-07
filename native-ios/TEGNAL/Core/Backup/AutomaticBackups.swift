@@ -242,10 +242,12 @@ final class AutomaticBackups {
             guard let cloud = self.cloud, await cloud.available() else { throw BackupError.unavailable }
             self.keepInICloud = false
             try await cloud.eraseAppData(folder: nil)
-            // The sync ledgers describe what iCloud held; a later start begins from nothing.
-            let shared = AppStorage.sharedContainerURL
-            for file in (try? FileManager.default.contentsOfDirectory(atPath: shared.path)) ?? [] where file.hasPrefix("sync-") && file.hasSuffix(".json") {
-                try? FileManager.default.removeItem(at: shared.appendingPathComponent(file))
+            // The sync record describes what iCloud held. With Google Drive still carrying it, it stays; otherwise
+            // a later start joins from what this device holds (docs/features/library-data-safety.md, rule 2).
+            if !UserDefaults.standard.bool(forKey: LibraryDriveSync.enabledKey) {
+                LibrarySyncEngine.resetRecord(in: AppStorage.sharedContainerURL)
+            } else {
+                LibrarySyncEngine.removeLegacyLedgers(in: AppStorage.sharedContainerURL, except: [])
             }
             await self.reload()
         }

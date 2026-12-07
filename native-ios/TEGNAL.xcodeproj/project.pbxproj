@@ -142,6 +142,7 @@
 		5C04F2D0D9ED0D3DD8DDD4C0 /* StudyModeRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF93AAF3BC5CA1DEAD65792 /* StudyModeRoot.swift */; };
 		5CA4A037D65646EF2CC1BC7F /* LearningCourses.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F87053BD35FDF63914EC111 /* LearningCourses.swift */; };
 		5D122D8DC5FE9368D38A4518 /* TasteRecap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 425A748A2ECB20A152506630 /* TasteRecap.swift */; };
+		5D4994FBF4AC69187506D86B /* LibrarySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D970450D6AE8729FE143CF /* LibrarySync.swift */; };
 		5E2BA554DD002C04F944A44D /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51E11B23B95979E948B6E5E /* ShareViewController.swift */; };
 		5EB1925858BF0979CF4C3EA9 /* VideoMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B78B117F31936D9197C7EFF /* VideoMarkup.swift */; };
 		5FA7EE577A2C3D59E934A149 /* BooruUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 976BBD471310E40FDAECC024 /* BooruUITests.swift */; };
@@ -210,6 +211,7 @@
 		812E57B5751352674399F316 /* LabTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = C526AF00833FE622B421A782 /* LabTools.swift */; };
 		834369072022170EACD51F95 /* BooruSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBE4C927DD3611D1A1BF84C6 /* BooruSettingsView.swift */; };
 		83561F9026109B58EAD6C807 /* LabGoods.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0DF9A0F0CA90425F06E41A /* LabGoods.swift */; };
+		83E5584709EDED5A11ECACD7 /* LibrarySyncEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5FBDD4E60CCCA430ED069C3 /* LibrarySyncEngineTests.swift */; };
 		8439E42FBE9B2621E9096273 /* StudySounds in Resources */ = {isa = PBXBuildFile; fileRef = BAAB6B5CD32085CC178E4B37 /* StudySounds */; };
 		846EEB6A7C18B9C7B6C54F85 /* VideoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 035090A1B91E19065AFBF8EE /* VideoTests.swift */; };
 		849058A2382BD8E05FEA8998 /* WorkExtrasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD00F377CACB5E58E072CB67 /* WorkExtrasViews.swift */; };
@@ -439,6 +441,7 @@
 		04BB8B70D93F30BF1743E1B6 /* VideoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoStore.swift; sourceTree = "<group>"; };
 		04C8AB5FD4BBE0A22D644D6D /* SearchLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchLibrary.swift; sourceTree = "<group>"; };
 		05AB10087E845A9D92809EF9 /* ReadingQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingQueue.swift; sourceTree = "<group>"; };
+		05D970450D6AE8729FE143CF /* LibrarySync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySync.swift; sourceTree = "<group>"; };
 		05E3F1EAE9D7D1BB151F0C9B /* TastePresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TastePresentation.swift; sourceTree = "<group>"; };
 		0722E722D26DAF2A93C7F2F0 /* LanguageSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanguageSettings.swift; sourceTree = "<group>"; };
 		07593689A7500FBCFC55A884 /* AuthorRuns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthorRuns.swift; sourceTree = "<group>"; };
@@ -681,6 +684,7 @@
 		A3FF26009C355C2F9156B384 /* ChallengeModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChallengeModels.swift; sourceTree = "<group>"; };
 		A462CE0973F3A2806F3C7C38 /* TasteDashboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasteDashboard.swift; sourceTree = "<group>"; };
 		A4BB97988C8029AD4C99CA81 /* LabSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabSheet.swift; sourceTree = "<group>"; };
+		A5FBDD4E60CCCA430ED069C3 /* LibrarySyncEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySyncEngineTests.swift; sourceTree = "<group>"; };
 		A713A9905D918C59F299E28F /* HomeMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeMedia.swift; sourceTree = "<group>"; };
 		A729174A55B0A4C1E6205D3D /* Discord_button_kr.webp */ = {isa = PBXFileReference; path = Discord_button_kr.webp; sourceTree = "<group>"; };
 		A74DED7A19E04FA5F7CC7241 /* TagCourse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagCourse.swift; sourceTree = "<group>"; };
@@ -1268,6 +1272,7 @@
 				688D76F8B1731FEA65C99B2C /* KeyedCatalogTests.swift */,
 				36A06A8570713CA3638DB8CC /* LabTests.swift */,
 				4556D73C71CB446566C58FF8 /* LibraryBackupTests.swift */,
+				A5FBDD4E60CCCA430ED069C3 /* LibrarySyncEngineTests.swift */,
 				14C07DEE28B0107B9FBBF489 /* LibrarySyncTests.swift */,
 				E323607BEDC7960D986621B2 /* MangaBackendTests.swift */,
 				D75B64C156D77A299864386E /* MediaInputTests.swift */,
@@ -1348,6 +1353,7 @@
 				089DD504E455977ED7034C6E /* GoogleDriveClient.swift */,
 				14A4679F049B9643B6474EE4 /* LibraryCloudSync.swift */,
 				5344FD5CE22901BD32A8FAA4 /* LibraryDriveSync.swift */,
+				05D970450D6AE8729FE143CF /* LibrarySync.swift */,
 				3F89B2543543DA10E7705407 /* LibrarySyncAdapter.swift */,
 				005A44568610D0F2F8B55F54 /* LibrarySyncRecord.swift */,
 			);
@@ -1863,6 +1869,7 @@
 				B6565650C0BBF89D311B8BAD /* KeyedCatalogTests.swift in Sources */,
 				690334B18C766FB154127EAD /* LabTests.swift in Sources */,
 				9F2CA1DB08E7855053D12E7B /* LibraryBackupTests.swift in Sources */,
+				83E5584709EDED5A11ECACD7 /* LibrarySyncEngineTests.swift in Sources */,
 				D1975A363436EC688FADCB40 /* LibrarySyncTests.swift in Sources */,
 				6C4FAFE810BEA5EBD62A556C /* MangaBackendTests.swift in Sources */,
 				517305711E2926DC0694CA77 /* MediaInputTests.swift in Sources */,
@@ -2059,6 +2066,7 @@
 				570FFF61B75CA05841862377 /* LibraryBackupSection.swift in Sources */,
 				181944EB687008326B16FC80 /* LibraryCloudSync.swift in Sources */,
 				95FA6B1B04BDD6CAB4DB5CAB /* LibraryDriveSync.swift in Sources */,
+				5D4994FBF4AC69187506D86B /* LibrarySync.swift in Sources */,
 				DC1D38A25E6CD52702981C76 /* LibrarySyncAdapter.swift in Sources */,
 				C6A9967E9F825572B1C8899E /* LibrarySyncRecord.swift in Sources */,
 				BF01E4F107E276895CBCB30D /* LiquidGlassModifiers.swift in Sources */,

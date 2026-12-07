@@ -673,16 +673,24 @@ public final class AppEnvironment: @unchecked Sendable {
     /// §11.2: video mode can be used now, so a chat may show videos (`ChatSupports.videoUsable`).
     @MainActor var chatVideoUsable: Bool { ChatSupports.videoUsable(safeMode: adultModesClosed, videoSites: VideoStore.shared.sites.count) }
     @ObservationIgnored private var chatStorage: ChatStore?
-    @MainActor var sync: LibraryCloudSync { syncStorage ?? makeSync() }
+    /// iCloud as a carrier of the library's one sync record (`library`).
+    @MainActor var sync: LibraryCloudSync { _ = library; return syncStorage! }
     @ObservationIgnored private var syncStorage: LibraryCloudSync?
-    @MainActor private func makeSync() -> LibraryCloudSync {
-        let value = LibraryCloudSync(defaults: browserPreferences); syncStorage = value; return value
-    }
-    /// Library sync through Google Drive, beside iCloud, for libraries shared with Android, Windows and Linux.
-    @MainActor var driveSync: LibraryDriveSync { driveSyncStorage ?? makeDriveSync() }
+    /// Google Drive as the other carrier, for libraries shared with Android, Windows and Linux.
+    @MainActor var driveSync: LibraryDriveSync { _ = library; return driveSyncStorage! }
     @ObservationIgnored private var driveSyncStorage: LibraryDriveSync?
-    @MainActor private func makeDriveSync() -> LibraryDriveSync {
-        let value = LibraryDriveSync(defaults: browserPreferences); driveSyncStorage = value; return value
+    /// The library's sync record, carried by iCloud and Google Drive alike
+    /// (docs/features/library-data-safety.md).
+    @MainActor var library: LibrarySyncEngine { libraryStorage ?? makeLibrary() }
+    @ObservationIgnored private var libraryStorage: LibrarySyncEngine?
+    @MainActor private func makeLibrary() -> LibrarySyncEngine {
+        let cloud = LibraryCloudSync(defaults: browserPreferences), drive = LibraryDriveSync(defaults: browserPreferences)
+        syncStorage = cloud; driveSyncStorage = drive
+        let value = LibrarySyncEngine(defaults: browserPreferences, carriers: [cloud, drive])
+        cloud.changed = { [weak value] in value?.carrierChanged() }
+        drive.changed = { [weak value] in value?.carrierChanged() }
+        libraryStorage = value
+        return value
     }
     /// Automatic backups: the list, Back Up Now, restore, export and import.
     @MainActor var backups: AutomaticBackups { backupsStorage ?? makeBackups() }
@@ -1329,8 +1337,7 @@ public final class AppEnvironment: @unchecked Sendable {
     /// Pull to refresh in comics Saved: the website favorites above, and the library on iCloud.
     @MainActor func refreshSavedLibrary() async {
         async let sites: Void = refreshSiteFavorites()
-        if sync.enabled { await sync.synchronize(env: self) }
-        if driveSync.enabled { await driveSync.synchronize(env: self) }
+        await library.synchronize(env: self)
         await sites
     }
 
