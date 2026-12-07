@@ -232,6 +232,8 @@ actor BooruClient: BooruProviding {
     nonisolated static func publicOffset(engine: BooruEngine, page: Int) -> Int { page * (engine == .oldGelbooru ? 20 : 42) }
 
     func posts(server: BooruServer, query: String, page: Int) async throws -> BooruBatch {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.posts(server: server, query: query, page: page) }
         let raw: Data
         switch server.engine {
         case .oldGelbooru:
@@ -293,6 +295,8 @@ actor BooruClient: BooruProviding {
     }
 
     func suggestions(server: BooruServer, token: String) async throws -> [BooruTag] {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.suggestions(server: server, token: token) }
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !token.isEmpty else { return [] }
         let key = server.canonicalAddress + ":" + server.engine.rawValue
@@ -340,6 +344,8 @@ actor BooruClient: BooruProviding {
     }
 
     func pools(server: BooruServer, query: String, page: Int) async throws -> [BooruPool] {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.pools(server: server, query: query, page: page) }
         if server.engine.usesGelbooruPages {
             if let id = Int64(query), id > 0 {
                 let raw = try await data(server, "index.php", [("page", "pool"), ("s", "show"), ("id", String(id))], authenticated: false)
@@ -379,6 +385,8 @@ actor BooruClient: BooruProviding {
     }
 
     func poolPosts(server: BooruServer, poolID: Int64, page: Int) async throws -> BooruBatch {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.poolPosts(server: server, poolID: poolID, page: page) }
         if server.engine.usesGelbooruPages {
             let key = server.id + ":" + String(poolID)
             let ids: [Int64]
@@ -438,6 +446,8 @@ actor BooruClient: BooruProviding {
     }
 
     func notes(server: BooruServer, postID: Int64) async throws -> [BooruNote] {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.notes(server: server, postID: postID) }
         let raw: Data
         switch server.engine {
         case .oldGelbooru:
@@ -470,6 +480,8 @@ actor BooruClient: BooruProviding {
     }
 
     func details(server: BooruServer, post: BooruPost) async throws -> BooruPost {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.details(server: server, post: post) }
         if post.isRemoved { throw BooruPostAccessError.removed }
         // Refresh metadata when resolving missing media or checking a failed URL.
         // Saved posts may predate removal flags or animation conversion metadata.
@@ -487,6 +499,8 @@ actor BooruClient: BooruProviding {
     }
 
     func tags(server: BooruServer, names: [String]) async throws -> [BooruTag] {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.tags(server: server, names: names) }
         let names = Array(Set(names.filter { !$0.isEmpty && !$0.contains(",") && !$0.contains(" ") })).sorted()
         var found: [BooruTag] = []
         // A long list is asked in parts so that no address grows past what servers accept.
@@ -516,6 +530,8 @@ actor BooruClient: BooruProviding {
     }
 
     func wiki(server: BooruServer, tag: String) async throws -> StudyWiki? {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.wiki(server: server, tag: tag) }
         guard server.engine == .danbooru else { throw BooruError.unsupported }
         // Searching by title answers an empty list for a tag without a page, where the page's own address answers 404.
         let raw = try await data(server, "wiki_pages.json", [("search[title]", tag), ("only", "title,body,other_names,is_deleted"), ("limit", "1")])
@@ -523,6 +539,8 @@ actor BooruClient: BooruProviding {
     }
 
     func relatedTags(server: BooruServer, tag: String) async throws -> [StudyRelatedTag] {
+        // A folder on this device is read from the device, never asked over the network.
+        if server.isLocalFolder { return try await LocalFolderImages.shared.relatedTags(server: server, tag: tag) }
         guard server.engine == .danbooru else { throw BooruError.unsupported }
         let raw = try await data(server, "related_tag.json", [("query", tag), ("limit", "24")])
         return try BooruDecoder.relatedTags(raw, excluding: tag)

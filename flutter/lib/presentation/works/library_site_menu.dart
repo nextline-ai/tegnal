@@ -58,6 +58,7 @@ class LibrarySiteMenu extends StatelessWidget {
     this.extra = const [],
     this.style = LibrarySiteMenuStyle.grouped,
     this.connect,
+    this.connectFolder,
   });
 
   final List<LibrarySite> sites;
@@ -72,6 +73,9 @@ class LibrarySiteMenu extends StatelessWidget {
 
   /// Opens Connect a Website; the shared sheet when null.
   final void Function(BuildContext context)? connect;
+
+  /// Offers connecting a folder on this device as one more site of this library.
+  final void Function(BuildContext context)? connectFolder;
 
   void _open(BuildContext context) {
     final picking = this.picking;
@@ -111,6 +115,8 @@ class LibrarySiteMenu extends StatelessWidget {
           startsSection: extra.isEmpty && sites.isNotEmpty,
           onSelected: connect == null ? null : () => connect(context),
         ),
+        if (connectFolder case final connectFolder?)
+          ContextMenuAction(title: L10n.text('Connect a Folder'), icon: CupertinoIcons.folder_badge_plus, onSelected: () => connectFolder(context)),
       ],
     );
   }

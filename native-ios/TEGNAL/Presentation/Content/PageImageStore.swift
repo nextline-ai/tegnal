@@ -151,6 +151,8 @@ actor PageImageStore {
     }
 
     private func diskWrite(_ data: Data, key: String) async {
+        // Pages of a folder on this device are read from it again, never copied into the cache.
+        if key.hasPrefix("local:") { return }
         if let sharedDisk { await sharedDisk.write(data, key: key) }
         else if disk.capacity > 0 { disk.write(data, key: key) }
     }

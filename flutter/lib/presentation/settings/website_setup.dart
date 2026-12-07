@@ -11,6 +11,8 @@ import '../../core/content/content_environment.dart';
 import '../../core/content/fixture_content_source.dart';
 import '../../core/content/manga_urls.dart';
 import '../../core/content/website_detection.dart';
+import '../../core/local_folders/local_folders.dart';
+import '../local_folders/local_folder_views.dart';
 import '../../core/support/l10n.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
@@ -158,10 +160,22 @@ abstract final class WebsiteConnect {
 
 /// `WebsiteSetupContent`: the neutral first step when no website is connected.
 class WebsiteSetupView extends StatelessWidget {
-  const WebsiteSetupView({super.key, required this.content, required this.state, this.booru, this.importLinks, this.topInset = 0, this.bottomInset = 0});
+  const WebsiteSetupView({
+    super.key,
+    required this.content,
+    required this.state,
+    this.booru,
+    this.importLinks,
+    this.topInset = 0,
+    this.bottomInset = 0,
+    this.folderKind,
+  });
   final ContentEnvironment content;
   final AppState state;
   final BooruStore? booru;
+
+  /// Offers a folder on this device in place of a website.
+  final LocalFolderKind? folderKind;
 
   /// `WebsiteImportLinks`, below the mode guide.
   final Widget? importLinks;
@@ -199,6 +213,20 @@ class WebsiteSetupView extends StatelessWidget {
                   label: L10n.text('Enter Website Address'),
                   onPressed: () => showWebsiteConnectionEditor(context, content: content, state: state, booru: booru),
                 ),
+                if (folderKind case final kind?) ...[
+                  const SizedBox(height: 24),
+                  UseFolderButton(
+                    kind: kind,
+                    onPressed: () {
+                      final booru = this.booru;
+                      if (kind == LocalFolderKind.images && booru != null) {
+                        LocalFolderConnect.images(context, booru);
+                      } else {
+                        LocalFolderConnect.comics(context, content);
+                      }
+                    },
+                  ),
+                ],
                 const SizedBox(height: 24),
                 const WebsiteModeGuide(),
                 if (importLinks != null) ...[const SizedBox(height: 24), importLinks!],
@@ -992,24 +1020,37 @@ class _ComicSitesPageState extends State<ComicSitesPage> {
                       // The check sits before the name, as image servers show theirs.
                       Icon(_content.listedComicSites.contains(site) ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.circle, size: 22, color: tint),
                       const SizedBox(width: 12),
+                      if (LocalFolders.isSite(site)) ...[
+                        Icon(CupertinoIcons.folder, size: 20, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                        const SizedBox(width: 8),
+                      ],
                       Expanded(
                         child: Semantics(
                           selected: _content.listedComicSites.contains(site),
-                          child: Text(site, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          child: Text(LocalFolders.displayName(site), maxLines: 1, overflow: TextOverflow.ellipsis),
                         ),
                       ),
                       // Each website keeps its own account and check, like an image server.
                       Semantics(
                         button: true,
-                        label: '${L10n.text('Website Settings')} $site',
+                        label: '${L10n.text('Website Settings')} ${LocalFolders.displayName(site)}',
                         child: CupertinoButton(
+                          key: Key('settings.site.settings.$site'),
                           padding: const EdgeInsets.only(left: 12),
                           minimumSize: const Size(44, 44),
-                          onPressed: () => Navigator.of(context).push(
-                            CupertinoPageRoute<void>(
-                              builder: (_) => ComicSiteSettingsPage(site: site, content: _content, siteAccount: widget.siteAccount),
-                            ),
-                          ),
+                          onPressed: () {
+                            // A connected folder offers its own settings in place of a website's.
+                            final folder = LocalFolders.folderForSite(site);
+                            if (folder != null) {
+                              LocalFolderSettingsPage.push(context, folderID: folder.id, remove: () => _content.removeComicsSite(site));
+                              return;
+                            }
+                            Navigator.of(context).push(
+                              CupertinoPageRoute<void>(
+                                builder: (_) => ComicSiteSettingsPage(site: site, content: _content, siteAccount: widget.siteAccount),
+                              ),
+                            );
+                          },
                           child: Icon(CupertinoIcons.slider_horizontal_3, size: 22, color: tint),
                         ),
                       ),
@@ -1035,7 +1076,7 @@ class _ComicSitesPageState extends State<ComicSitesPage> {
                   builder: (context, controller) => FolderOrderView<String>(
                     title: 'Website Priority',
                     footer: L10n.text(_priorityFooter),
-                    folders: [for (final site in _content.comicSites) (id: site, name: site)],
+                    folders: [for (final site in _content.comicSites) (id: site, name: LocalFolders.displayName(site))],
                     save: _content.reorderComicSites,
                   ),
                 ),
@@ -1046,6 +1087,7 @@ class _ComicSitesPageState extends State<ComicSitesPage> {
         settingsSectionGap,
         FormSection(
           rowColor: row,
+          footer: Text(L10n.text('A folder on this device shows each folder of images inside it as one work.')),
           children: [
             SettingsLinkRow(
               title: L10n.text('Add Website'),
@@ -1053,6 +1095,14 @@ class _ComicSitesPageState extends State<ComicSitesPage> {
               tinted: true,
               chevron: false,
               onTap: () => showWebsiteConnectionEditor(context, content: _content, state: widget.state),
+            ),
+            SettingsLinkRow(
+              key: const Key('settings.addFolder'),
+              title: L10n.text('Connect a Folder'),
+              icon: CupertinoIcons.folder_badge_plus,
+              tinted: true,
+              chevron: false,
+              onTap: () => LocalFolderConnect.comics(context, _content),
             ),
           ],
         ),

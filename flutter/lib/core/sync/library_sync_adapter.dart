@@ -11,6 +11,7 @@ import '../chat/cloud_translation.dart' show CloudTranslationSwitch;
 import '../booru/booru_store.dart';
 import '../challenge/challenge_models.dart';
 import '../content/recent_works.dart';
+import '../local_folders/local_folders.dart';
 import '../study/study_models.dart';
 import '../storage/app_database.dart';
 import '../storage/folder_rules.dart';
@@ -210,7 +211,11 @@ class LibrarySyncAdapter {
             ? 'SELECT f.sync_id AS folder_id, w.gallery_id AS work_id, fw.added_at FROM folder_works fw JOIN folders f ON f.id = fw.folder_id JOIN works w ON w.id = fw.work_id'
             : 'SELECT ${names.join(',')} FROM $local';
         for (final row in db.rows(sql)) {
-          result.add(LibrarySyncRow(table: table, values: {for (final name in names) name: SyncValue.fromDatabase(row[name])}));
+          final values = {for (final name in names) name: SyncValue.fromDatabase(row[name])};
+          // Works read from a folder on this device stay on it: other devices can't open them.
+          final id = (values['gallery_id'] ?? values['work_id'])?.integer;
+          if (id != null && LocalFolders.isWorkID(id)) continue;
+          result.add(LibrarySyncRow(table: table, values: values));
         }
       }
       return result;
@@ -219,16 +224,25 @@ class LibrarySyncAdapter {
       booru.database.read((db) {
         final servers = [for (final payload in db.column<Uint8List>('SELECT payload FROM servers')) BooruServer.fromJson(decodeJsonObject(payload))];
         final addresses = {for (final server in servers) server.id: server.canonicalAddress};
+        // A folder on this device and what was saved from it stay on this device.
+        final folders = {
+          for (final server in servers)
+            if (LocalFolders.isServer(server.baseURL)) server.id,
+        };
         final result = <LibrarySyncRow>[];
         for (final MapEntry(key: table, value: names) in columns.entries) {
           if (!table.startsWith('booru.')) continue;
           final local = table.substring(6);
           for (final row in db.rows('SELECT ${names.join(',')} FROM $local')) {
             final values = {for (final name in names) name: SyncValue.fromDatabase(row[name])};
+            if (folders.contains(values['server_id']?.string)) continue;
+            final settingKey = values['key']?.string;
+            if (local == 'settings' && settingKey != null && settingKey.startsWith('blacklist.') && folders.contains(settingKey.substring(10))) continue;
             if (local == 'servers') {
               final raw = values['payload']?.data;
               if (raw != null) {
                 final server = BooruServer.fromJson(decodeJsonObject(raw));
+                if (folders.contains(server.id)) continue;
                 server.id = server.canonicalAddress;
                 values['id'] = SyncValue.text(server.id);
                 values['payload'] = SyncValue.blob(_encode(server.toJson()));
@@ -257,6 +271,7 @@ class LibrarySyncAdapter {
         // One row per recently opened image, so opens on two devices merge. A server that
         // is no longer in the list cannot place its image on another device.
         for (final entry in RecentImage.stored(booruDefaults)) {
+          if (folders.contains(entry.post.serverID)) continue;
           final address = addresses[entry.post.serverID];
           if (address == null) continue;
           final post = entry.post.onServer(address).cloudMetadata;
@@ -275,6 +290,7 @@ class LibrarySyncAdapter {
       }),
     );
     for (final entry in RecentWork.stored(mangaDefaults)) {
+      if (LocalFolders.isWorkID(entry.id)) continue;
       rows.add(LibrarySyncRow(table: 'recent.works', values: {'id': SyncValue.integer(entry.id), 'payload': SyncValue.blob(_encode(entry.toJson()))}));
     }
     for (final (mode, defaults, keys) in [('manga', mangaDefaults, commonPreferences), ('booru', booruDefaults, booruPreferences)]) {

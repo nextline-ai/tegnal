@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import '../local_folders/local_folders.dart';
 import 'gallery_content.dart';
 import 'keyed_work_extras.dart';
 import 'manga_content_source.dart';
@@ -66,6 +67,11 @@ class SiteContent extends ContentProviding implements WorkExtrasProviding {
   static SiteContent of(String site) => _sources.putIfAbsent(site, () => SiteContent(site));
 }
 
+/// `ComicSource`: the reader of a connected site: a connected folder's own, or the website's.
+abstract final class ComicSource {
+  static ContentProviding of(String site) => LocalFolderContent.forSite(site) ?? SiteContent.of(site);
+}
+
 /// `FeedItem`: a work in a list that shows several websites: its number means something only
 /// together with the website it came from.
 class FeedItem {
@@ -100,7 +106,7 @@ class _Lane {
 /// a number another website already showed is left out before it is shown, and nothing
 /// disappears on screen.
 class CombinedCatalog {
-  CombinedCatalog({this.pageSize = 24, ContentProviding Function(String site)? sourceFor}) : _sourceFor = sourceFor ?? SiteContent.of;
+  CombinedCatalog({this.pageSize = 24, ContentProviding Function(String site)? sourceFor}) : _sourceFor = sourceFor ?? ComicSource.of;
 
   final int pageSize;
   final ContentProviding Function(String site) _sourceFor;

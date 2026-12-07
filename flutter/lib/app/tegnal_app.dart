@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/addons/addon_models.dart';
+import '../core/local_folders/local_folders.dart' show LocalFolderKind, LocalFolders;
 import '../core/usage/usage_ledger.dart';
 import '../core/usage/usage_recorder.dart';
 import 'app_notice.dart';
@@ -1065,7 +1066,14 @@ class _ExploreRoot extends StatelessWidget {
         return Stack(
           children: [
             Positioned.fill(
-              child: WebsiteSetupView(content: content, state: state, importLinks: importLinks, topInset: top, bottomInset: tabBarClearance(context)),
+              child: WebsiteSetupView(
+                content: content,
+                state: state,
+                importLinks: importLinks,
+                topInset: top,
+                bottomInset: tabBarClearance(context),
+                folderKind: LocalFolderKind.comics,
+              ),
             ),
             Positioned(
               left: 0,
@@ -1077,7 +1085,7 @@ class _ExploreRoot extends StatelessWidget {
         );
       }
       // `ContentEntryView(embedded: true)`: the website itself when the embedded browser is on.
-      if (content.useEmbeddedBrowser) {
+      if (content.useEmbeddedBrowser && !LocalFolders.isSite(content.mangaSiteAddress)) {
         return InAppMangaBrowserView(key: ValueKey('browser:${content.mangaSiteAddress}'), embedded: true, state: state);
       }
       return ExploreView(

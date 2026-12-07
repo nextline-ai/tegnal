@@ -10,6 +10,7 @@ struct BooruServersView: View {
     @Environment(BooruStore.self) private var store
     @State private var editing: ServerEdit?
     @State private var deleting: BooruServer?
+    @State private var folderSettings: String?
     var body: some View {
         List {
             Section {
@@ -21,13 +22,16 @@ struct BooruServersView: View {
                                 // The name the app uses for the server everywhere, over its address.
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(server.displayName).foregroundStyle(.primary)
-                                    Text(server.baseURL.host ?? server.baseURL.absoluteString).font(.footnote).foregroundStyle(.secondary)
+                                    if server.isLocalFolder { Label(L10n.text("Folder on This Device"), systemImage: "folder").font(.footnote).foregroundStyle(.secondary) }
+                                    else { Text(server.baseURL.host ?? server.baseURL.absoluteString).font(.footnote).foregroundStyle(.secondary) }
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.buttonStyle(.plain)
                             // Safe Mode browses Safebooru alone; the other servers stay, unchosen, until it is off.
                             .disabled(store.safeMode && !server.isSafebooru)
-                        Button { editing = .init(server: server) } label: { Image(systemName: "slider.horizontal.3") }
+                        Button {
+                            if server.isLocalFolder { folderSettings = LocalFolders.folder(server: server)?.id } else { editing = .init(server: server) }
+                        } label: { Image(systemName: "slider.horizontal.3") }
                             .buttonStyle(.borderless).accessibilityLabel(L10n.text("Edit") + " " + server.displayName)
                             .accessibilityIdentifier("booru.editServer.\(server.id)")
                     }.padding(.vertical, 4).swipeActions {
@@ -35,8 +39,15 @@ struct BooruServersView: View {
                     }
                 }
                 Button(L10n.text("Add a Server"), systemImage: "plus") { editing = .init() }.accessibilityIdentifier("booru.addServer")
+                ConnectFolderButton(kind: .images, identifier: "booru.addFolder")
             } header: { SettingsHelpLabel("Servers", help: "Add a supported image website, then select the servers you want to search. Each server keeps its own favorites and filters.") }
         }.navigationTitle(L10n.text("Servers")).navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $folderSettings) { id in
+                LocalFolderSettingsView(folderID: id) {
+                    guard let server = store.servers.first(where: { LocalFolders.folder(server: $0)?.id == id }) else { return }
+                    store.perform { try store.deleteServer(server) }
+                }
+            }
             .appSheet(item: $editing) { item in WebsiteConnectionEditor(server: item.server) }
             .confirmationDialog(L10n.text("Delete Server?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
                 Button(L10n.text("Delete"), role: .destructive) {

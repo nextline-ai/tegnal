@@ -1,3 +1,4 @@
+import '../local_folders/local_folder_views.dart' show LocalFolderConnect;
 import '../works/saved_fast_scroll.dart' show GridColumnsMemo;
 import 'censor_settings_view.dart';
 import '../../core/support/load_gate.dart';
@@ -698,6 +699,7 @@ class BooruServerMenuButton extends StatelessWidget {
         },
       ),
       label: '${L10n.text('Servers')}: ${names.isEmpty ? L10n.text('None') : names}',
+      connectFolder: (context) => LocalFolderConnect.images(context, store),
       // A lone toolbar button sits in a glass pill barely wider than it is tall.
       style: grouped ? LibrarySiteMenuStyle.grouped : LibrarySiteMenuStyle.pill,
     );

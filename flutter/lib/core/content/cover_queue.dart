@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../booru/booru_models.dart';
+import '../local_folders/local_folders.dart';
 import '../storage/app_database.dart';
 import '../support/preferences.dart';
 import '../storage/app_storage.dart';
@@ -90,6 +91,8 @@ abstract final class CoverFillGuard {
   /// The websites a fill reads last, for works the others no longer have: those that block bulk
   /// reading, while another website can be read.
   static Set<String> skipped(List<String> sites, {bool Function(String site) blocks = blocksBulkReading}) {
+    // A connected folder can't stand in for a website: its works are its own.
+    sites = sites.where((site) => !LocalFolders.isSite(site)).toList();
     final blocking = sites.where(blocks).toSet();
     return blocking.length < sites.length ? blocking : <String>{};
   }
@@ -126,6 +129,7 @@ abstract final class CoverFillGuard {
     required bool manual,
     Preferences? defaults,
   }) {
+    sites = sites.where((site) => !LocalFolders.isSite(site)).toList();
     final blocking = sites.where(blocks).toList();
     if (blocking.isEmpty || blocking.length != sites.length) return const CoverFillRun();
     final waiting = pending();
@@ -203,7 +207,7 @@ class CoverQueueActor {
     this.delay = const Duration(milliseconds: 150),
     this.slowDelay = CoverFillGuard.slowDelay,
   }) : _thumbnailData = thumbnailData ?? ((page, galleryID) => source.image(page, galleryID: galleryID, thumbnail: true)),
-       _siteSource = siteSource ?? ((site) => site != ComicSites.active && ComicSites.all.contains(site) ? SiteContent.of(site) : null),
+       _siteSource = siteSource ?? ((site) => site != ComicSites.active && ComicSites.all.contains(site) ? ComicSource.of(site) : null),
        _allowsBackfill = allowsBackfill ?? (() => CoverQueuePolicy.allowsBackfill);
 
   final AppDatabase database;

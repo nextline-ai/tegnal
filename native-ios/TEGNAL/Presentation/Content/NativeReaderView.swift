@@ -523,6 +523,8 @@ struct NativeReaderView: View {
             // While it downloads, a ring turns around the icon and fills as pages arrive, in place of the Downloads page.
             let downloaded = offline || DownloadStore.shared.isDownloaded(galleryID)
             let progress = downloaded ? nil : DownloadStore.shared.comicProgress(galleryID)
+            // A work read from a folder on this device is already there to download.
+            if !LocalFolders.isWorkID(galleryID) {
             menuButton(L10n.text(downloaded ? "Downloaded" : progress != nil ? "Downloading" : "Download Work"),
                        icon: downloaded ? "arrow.down.circle.fill" : progress != nil ? "arrow.down" : "arrow.down.circle",
                        id: downloaded ? "download.offline" : progress != nil ? "download.progress" : "download", compact: compact, progress: progress) {
@@ -530,6 +532,7 @@ struct NativeReaderView: View {
                 else if progress != nil { confirmingDownloadCancel = true }
                 else if let gallery { DownloadStore.shared.enqueue(gallery) }
             }.disabled(gallery == nil)
+            }
             menuButton(L10n.text(saved ? "Remove Bookmark" : "Bookmark"), icon: saved ? "bookmark.fill" : "bookmark", id: "bookmark", compact: compact,
                        color: saved ? WorkSaveResult.added(.comics).color : nil, action: bookmark)
             menuButton(L10n.text("Preview"), icon: "square.grid.2x2", id: "previews", compact: compact) { sheet = .previews }
@@ -655,11 +658,11 @@ struct NativeReaderView: View {
         switch action {
         case .bookmark, .favorite: bookmark()
         case .download:
-            guard let gallery, !offline, !DownloadStore.shared.isDownloaded(galleryID) else { return }
+            guard let gallery, !offline, !DownloadStore.shared.isDownloaded(galleryID), !LocalFolders.isWorkID(galleryID) else { return }
             DownloadStore.shared.enqueue(gallery)
             toast = L10n.text("Downloading")
         case .share:
-            let address = MangaUrls.galleryUrl(for: galleryID)
+            let address = LocalFolders.isWorkID(galleryID) ? "" : MangaUrls.galleryUrl(for: galleryID)
             if let url = URL(string: address), !address.isEmpty { ViewerGestureFeedback.share(url) }
         case .details, .folder: sheet = .information
         case .previews: sheet = .previews

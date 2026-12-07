@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../local_folders/local_folders.dart';
 import 'combined_catalog.dart';
 import 'content_errors.dart';
 import 'content_url.dart';
@@ -142,7 +143,7 @@ class SiteFallbackContent extends ContentProviding implements WorkExtrasProvidin
     WorkSiteMemory? memory,
     bool Function(String site)? blocksBulkReading,
   }) : _primaryOverride = primary,
-       _sourceFor = sourceFor ?? SiteContent.of,
+       _sourceFor = sourceFor ?? ComicSource.of,
        _sites = sites ?? (() => (ComicSites.active, ComicSites.all)),
        _memoryOverride = memory,
        _blocksBulkReading = blocksBulkReading ?? CoverFillGuard.blocksBulkReading;
@@ -178,8 +179,12 @@ class SiteFallbackContent extends ContentProviding implements WorkExtrasProvidin
   List<String> candidates(int id, {String? preferring}) {
     final (active, all) = _sites();
     final order = <String>[];
+    // A folder's works are read only from folders, and a website's only from websites: the
+    // numbers never meet, and a folder must not answer for a website's work or the other way round.
+    final local = LocalFolders.isWorkID(id);
     void add(String? site) {
       if (site == null || site.isEmpty || !(all.contains(site) || site == active) || order.contains(site)) return;
+      if (LocalFolders.isSite(site) != local) return;
       order.add(site);
     }
 
@@ -197,7 +202,16 @@ class SiteFallbackContent extends ContentProviding implements WorkExtrasProvidin
     return site == _sites().$1 ? null : site;
   }
 
-  ContentProviding _source(String site) => site == _sites().$1 ? primary : _sourceFor(site);
+  ContentProviding _source(String site) {
+    if (LocalFolders.isSite(site)) return _sourceFor(site);
+    return site == _sites().$1 ? primary : _sourceFor(site);
+  }
+
+  /// The checked site's lists: a connected folder's own, or the website's.
+  ContentProviding get _current {
+    final active = _sites().$1;
+    return LocalFolders.isSite(active) ? _sourceFor(active) : primary;
+  }
 
   /// `inBulk` reads for a background fill. Websites that block bulk reading are read last, and
   /// only for a work every other connected website says it no longer has; a work the others
@@ -213,8 +227,13 @@ class SiteFallbackContent extends ContentProviding implements WorkExtrasProvidin
 
   Future<NativeGallery> _read(int id, Future<NativeGallery> Function(ContentProviding source) body, {String? preferring, required bool inBulk}) async {
     final order = candidates(id, preferring: preferring);
-    if (order.isEmpty) return body(primary);
-    final skipped = inBulk ? CoverFillGuard.skipped(_sites().$2, blocks: _blocksBulkReading) : const <String>{};
+    if (order.isEmpty) {
+      if (LocalFolders.isWorkID(id)) throw ContentError.galleryNotFound;
+      return body(primary);
+    }
+    final skipped = inBulk
+        ? CoverFillGuard.skipped(_sites().$2.where((site) => !LocalFolders.isSite(site)).toList(), blocks: _blocksBulkReading)
+        : const <String>{};
     final others = order.where((site) => !skipped.contains(site)), last = order.where(skipped.contains);
     Object? firstError;
     StackTrace? firstTrace;
@@ -275,32 +294,32 @@ class SiteFallbackContent extends ContentProviding implements WorkExtrasProvidin
   }
 
   @override
-  Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count}) => primary.list(query, offset: offset, count: count);
+  Future<GalleryBatch> list(GalleryQuery query, {required int offset, required int count}) => _current.list(query, offset: offset, count: count);
 
   @override
-  Future<PageJump> pageJump(GalleryQuery query, {required int pageSize}) => primary.pageJump(query, pageSize: pageSize);
+  Future<PageJump> pageJump(GalleryQuery query, {required int pageSize}) => _current.pageJump(query, pageSize: pageSize);
 
   @override
-  Future<List<TagSuggestion>> suggestions(String token) => primary.suggestions(token);
+  Future<List<TagSuggestion>> suggestions(String token) => _current.suggestions(token);
 
   @override
   NativeGallery? cachedGallery(int id) {
     final site = _serving[id] ?? candidates(id).firstOrNull;
-    if (site != null && site != _sites().$1) {
-      final cached = _sourceFor(site).cachedGallery(id);
+    if (site != null && (site != _sites().$1 || LocalFolders.isSite(site))) {
+      final cached = _source(site).cachedGallery(id);
       if (cached != null) return cached;
     }
-    return primary.cachedGallery(id);
+    return LocalFolders.isWorkID(id) ? null : primary.cachedGallery(id);
   }
 
   @override
   NativeGallery? cachedPreview(int id) {
     final site = _serving[id] ?? candidates(id).firstOrNull;
-    if (site != null && site != _sites().$1) {
-      final cached = _sourceFor(site).cachedPreview(id);
+    if (site != null && (site != _sites().$1 || LocalFolders.isSite(site))) {
+      final cached = _source(site).cachedPreview(id);
       if (cached != null) return cached;
     }
-    return primary.cachedPreview(id);
+    return LocalFolders.isWorkID(id) ? null : primary.cachedPreview(id);
   }
 
   /// Ratings and comments come from the website the work was read from.

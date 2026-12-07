@@ -733,18 +733,27 @@ struct BooruPostView: View {
         }
         .anchorPreference(key: ReaderGuideMenuBounds.self, value: .bounds) { $0 }
     }
+    /// What Share sends: a folder's image as its file, a website's image as its page.
+    private var shareURL: URL {
+        if server.isLocalFolder, let address = post.fileURL, let file = LocalFolders.file(for: address) { return file }
+        return server.pageURL(post: post)
+    }
+
     private func menuActions(compact: Bool) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: compact ? 4 : 3), spacing: compact ? 18 : 20) {
             // As in the comics viewer: a downloaded image shows a filled icon and offers to delete the
             // download; while it downloads, a ring turns around the icon and fills, and a tap offers to cancel.
             let downloaded = DownloadStore.shared.isDownloaded(post)
             let progress = downloaded ? nil : DownloadStore.shared.postProgress(post)
+            // An image in a folder on this device is already there to download.
+            if !server.isLocalFolder {
             menuButton(L10n.text(downloaded ? "Downloaded" : progress != nil ? "Downloading" : "Download Work"),
                        icon: downloaded ? "arrow.down.circle.fill" : progress != nil ? "arrow.down" : "arrow.down.circle",
                        id: downloaded ? "download.done" : progress != nil ? "download.progress" : "download", compact: compact, progress: progress) {
                 if downloaded { confirmingDownloadDelete = true }
                 else if progress != nil { confirmingDownloadCancel = true }
                 else { DownloadStore.shared.enqueue(post, server: server); viewing.note(.download) }
+            }
             }
             menuButton(L10n.text(store.isFavorite(post) ? "Remove Favorite" : "Add Favorite"), icon: store.isFavorite(post) ? "heart.fill" : "heart", id: "favorite", compact: compact,
                        color: store.isFavorite(post) ? WorkSaveResult.added(.booru).color : nil) { toggleFavorite() }
@@ -755,7 +764,8 @@ struct BooruPostView: View {
             menuButton(L10n.text("Exit"), icon: "rectangle.portrait.and.arrow.right", id: "close", compact: compact) { closeViewer() }
             menuButton(L10n.text("Notes"), icon: showNotes ? "text.bubble.fill" : "text.bubble", id: "notes", compact: compact) { showNotes.toggle() }
             menuButton(L10n.text("Details"), icon: "info.circle", id: "info", compact: compact) { info = true }
-            ShareLink(item: server.pageURL(post: post)) { menuLabel(L10n.text("Share"), icon: "square.and.arrow.up", compact: compact) }
+            // A folder's image is shared as the file itself; a website's as its page.
+            ShareLink(item: shareURL) { menuLabel(L10n.text("Share"), icon: "square.and.arrow.up", compact: compact) }
                 .simultaneousGesture(TapGesture().onEnded { viewing.note(.share) })
             menuButton(L10n.text("More Settings"), icon: "slider.horizontal.3", id: "readerSettings", compact: compact) { readerSettings = true }
         }.buttonStyle(.plain).foregroundStyle(.white).tint(.white)
@@ -796,10 +806,10 @@ struct BooruPostView: View {
         case .favorite, .bookmark: toggleFavorite()
         case .folder: filing = true
         case .download:
-            guard !DownloadStore.shared.isDownloaded(post), DownloadStore.shared.postProgress(post) == nil else { return }
+            guard !server.isLocalFolder, !DownloadStore.shared.isDownloaded(post), DownloadStore.shared.postProgress(post) == nil else { return }
             DownloadStore.shared.enqueue(post, server: server); viewing.note(.download)
             toast = L10n.text("Downloading")
-        case .share: ViewerGestureFeedback.share(server.pageURL(post: post))
+        case .share: ViewerGestureFeedback.share(shareURL)
         case .details, .previews: info = true
         case .menu: withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() }
         case .translate: if showsTranslationBar || !post.isVideo && mediaStatus == "ready" { translate() }
@@ -906,7 +916,7 @@ struct BooruPostView: View {
                     if !post.isVideo && !post.isAnimated {
                         Toggle(L10n.text("Original Image"), isOn: $original)
                     }
-                    Link(L10n.text("Open on Website"), destination: server.pageURL(post: post))
+                    if !server.isLocalFolder { Link(L10n.text("Open on Website"), destination: server.pageURL(post: post)) }
                 }
                 Section {
                     PromptAnalyzerRow(post: post, source: source)
@@ -925,7 +935,7 @@ struct BooruPostView: View {
                         }
                     }
                 }
-                BooruCommentsSection(server: server, postID: post.postID)
+                if !server.isLocalFolder { BooruCommentsSection(server: server, postID: post.postID) }
                 Section(L10n.text("Notes")) {
                     if let notesError {
                         Text(notesError).foregroundStyle(.secondary)
@@ -936,9 +946,11 @@ struct BooruPostView: View {
                     }
                 }
                 Section(L10n.text("Content Controls")) {
-                    NavigationLink { ContentReportView(page: server.pageURL(post: post)) } label: {
-                        Label(L10n.text("Report Content"), systemImage: "flag")
-                    }.accessibilityIdentifier("booru.report")
+                    if !server.isLocalFolder {
+                        NavigationLink { ContentReportView(page: server.pageURL(post: post)) } label: {
+                            Label(L10n.text("Report Content"), systemImage: "flag")
+                        }.accessibilityIdentifier("booru.report")
+                    }
                     Button(L10n.text("Hide This Post"), systemImage: "eye.slash") { hideContent(rule: "id:\(post.postID)") }
                         .accessibilityIdentifier("booru.hidePost")
                     if !post.artists.isEmpty {

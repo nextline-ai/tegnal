@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/local_folders/local_folders.dart';
 import '../../core/booru/booru_models.dart';
 import '../../core/chat/chat_client.dart' show ChatRegistration;
 import '../../core/chat/chat_store.dart';
@@ -564,12 +565,13 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       case ViewerAction.bookmark || ViewerAction.favorite:
         _bookmark();
       case ViewerAction.download:
-        if (gallery != null && widget.download != null && !_downloaded) {
+        if (gallery != null && widget.download != null && !_downloaded && !LocalFolders.isWorkID(widget.galleryID)) {
           widget.download!(context, gallery);
           _showToast(L10n.text('Downloading'));
         }
       case ViewerAction.share:
-        final address = MangaUrls.galleryUrl(widget.galleryID);
+        // A work read from a folder on this device has no address to share.
+        final address = LocalFolders.isWorkID(widget.galleryID) ? '' : MangaUrls.galleryUrl(widget.galleryID);
         if (address.isNotEmpty) {
           unawaited(shareBrowserAddress(address).then((copied) => copied && mounted ? _showToast(L10n.text('Copied')) : null));
         }
@@ -1316,33 +1318,35 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     final progress = downloaded ? null : DownloadStore.shared?.comicProgress(widget.galleryID);
     final items = <(String, Widget Function(Color), VoidCallback?)>[
       // Translation arrives with its own rebuild step.
-      (
-        L10n.text(
-          downloaded
-              ? 'Downloaded'
+      // A work read from a folder on this device is already there to download.
+      if (!LocalFolders.isWorkID(widget.galleryID))
+        (
+          L10n.text(
+            downloaded
+                ? 'Downloaded'
+                : progress != null
+                ? 'Downloading'
+                : 'Download Work',
+          ),
+          (color) => Icon(
+            downloaded
+                ? CupertinoIcons.arrow_down_circle_fill
+                : progress != null
+                ? CupertinoIcons.arrow_down
+                : CupertinoIcons.arrow_down_circle,
+            size: progress != null && compact ? 13 : 24,
+            color: color,
+          ),
+          !hasGallery
+              ? null
+              : downloaded
+              ? _confirmDownloadDelete
               : progress != null
-              ? 'Downloading'
-              : 'Download Work',
+              ? _confirmDownloadCancel
+              : widget.download == null
+              ? null
+              : () => widget.download!(context, _gallery!),
         ),
-        (color) => Icon(
-          downloaded
-              ? CupertinoIcons.arrow_down_circle_fill
-              : progress != null
-              ? CupertinoIcons.arrow_down
-              : CupertinoIcons.arrow_down_circle,
-          size: progress != null && compact ? 13 : 24,
-          color: color,
-        ),
-        !hasGallery
-            ? null
-            : downloaded
-            ? _confirmDownloadDelete
-            : progress != null
-            ? _confirmDownloadCancel
-            : widget.download == null
-            ? null
-            : () => widget.download!(context, _gallery!),
-      ),
       (
         WorkSaveResult.actionTitle(saved: saved, mode: TasteMode.comics),
         (color) => saved ? Icon(CupertinoIcons.bookmark_fill, size: 24, color: savedColor) : Icon(CupertinoIcons.bookmark, size: 24, color: color),

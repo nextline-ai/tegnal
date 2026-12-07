@@ -46,6 +46,8 @@ enum CoverFillGuard {
     /// The websites a fill reads last, for works the others no longer have: those that block bulk
     /// reading, while another website can be read.
     static func skipped(among sites: [String], blocks: (String) -> Bool = blocksBulkReading) -> Set<String> {
+        // A connected folder can't stand in for a website: its works are its own.
+        let sites = sites.filter { !LocalFolders.isSite($0) }
         let blocking = sites.filter(blocks)
         return blocking.count < sites.count ? Set(blocking) : []
     }
@@ -73,6 +75,7 @@ enum CoverFillGuard {
     /// waiting than when they last answered.
     static func outcome(sites: [String], blocks: (String) -> Bool = blocksBulkReading, pending: () -> Int, manual: Bool,
                         defaults: UserDefaults = ContentPreferences.defaults) -> Outcome {
+        let sites = sites.filter { !LocalFolders.isSite($0) }
         let blocking = sites.filter(blocks)
         guard !blocking.isEmpty, blocking.count == sites.count else { return .run }
         let waiting = pending()

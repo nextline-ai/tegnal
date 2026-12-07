@@ -1,3 +1,4 @@
+import '../../core/local_folders/local_folders.dart';
 import '../../core/addons/addon_models.dart';
 import '../../core/content/site_fallback_content.dart';
 import 'work_extras_views.dart';
@@ -1665,7 +1666,8 @@ class _MangaContentControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final tint = TegnalColors.tint.resolveFrom(context);
     final hidden = content.hiddenMangaGalleryIDs.contains(gallery.id);
-    final page = MangaUrls.galleryUrl(gallery.id);
+    // A work read from a folder on this device has no page on a website to report.
+    final page = LocalFolders.isWorkID(gallery.id) ? '' : MangaUrls.galleryUrl(gallery.id);
     Widget label(IconData icon, String title, {Color? color, bool chevron = false}) => Row(
       children: [
         Icon(icon, size: 22, color: tint),

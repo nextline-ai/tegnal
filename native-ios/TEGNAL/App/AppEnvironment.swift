@@ -778,6 +778,7 @@ public final class AppEnvironment: @unchecked Sendable {
             else { isSiteVerified = false; mangaSiteAddress = "" }
         }
         ComicSites.remove(site)
+        if let folder = LocalFolders.folder(site: site) { LocalFolders.remove(id: folder.id) }
         // A removed website's account goes with it.
         SiteAccount.signOut(host: site)
         CoverFillGuard.forget()
@@ -905,6 +906,19 @@ public final class AppEnvironment: @unchecked Sendable {
         // As for image servers, a site is the same with or without `www.`, and its other
         // hosts are named from the bare one.
         return BooruServer.bareHost(host)
+    }
+
+    /// Connects a folder picked in the document picker as a comics site and checks it, so Explore
+    /// shows its works at once. A folder alone is enough to use comics mode without any website.
+    @MainActor @discardableResult
+    func connectComicsFolder(_ url: URL) throws -> LocalFolder {
+        let folder = try LocalFolders.add(url, kind: .comics)
+        ComicSites.add(folder.siteKey)
+        isSiteVerified = true
+        if mangaSiteAddress != folder.siteKey { mangaSiteAddress = folder.siteKey }
+        chosenComicSites = nil
+        comicSitesRevision += 1
+        return folder
     }
 
     @discardableResult

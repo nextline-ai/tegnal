@@ -5,9 +5,15 @@ import '../../core/censor/censor_settings.dart';
 import '../../core/censor/censor_engine.dart';
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../core/local_folders/local_folder_images.dart';
+import '../../core/local_folders/local_folders.dart';
+
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -936,6 +942,8 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
 
   /// Starts the download; the quick menu's ring shows it going, in place of the Downloads page.
   void _download() {
+    // An image in a folder on this device is already there to download.
+    if (_server.isLocalFolder) return;
     _booru.downloads.store.enqueuePost(_post, _server);
     _viewing.note(TasteViewingAction.download);
     _showToast(L10n.text('Downloading'));
@@ -987,7 +995,27 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
 
   Future<void> _share() async {
     _viewing.note(TasteViewingAction.share);
+    // A folder's image is shared as the file itself; a website's as its page.
+    if (_server.isLocalFolder) return _shareFile();
     if (await AppShare.text(_server.pageURLFor(_post)) && mounted) _showToast(L10n.text('Copied'));
+  }
+
+  /// The image of a folder on this device, through the share sheet's own folder (the only one the
+  /// phone offers to other apps); a computer saves it where the person chooses.
+  Future<void> _shareFile() async {
+    try {
+      final address = _post.fileURL;
+      final file = address == null ? null : await LocalFolders.fileFor(address);
+      if (file == null) return;
+      final name = Uri.parse(address!).pathSegments.lastOrNull ?? 'image.${_post.fileExtension}';
+      final folder = Directory('${(await getApplicationCacheDirectory()).path}/shared');
+      await folder.create(recursive: true);
+      final copy = await File('${folder.path}/$name').writeAsBytes(await LocalFolders.files.read(file));
+      final extension = _post.fileExtension;
+      await AppShare.image(copy, title: name, mimeType: extension == 'jpg' ? 'image/jpeg' : 'image/$extension');
+    } on Object catch (error) {
+      if (mounted) _showToast('$error');
+    }
   }
 
   Future<void> _jump() async {
@@ -1286,29 +1314,31 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
     final downloaded = store.isPostDownloaded(_post);
     final progress = downloaded ? null : store.postProgress(_post);
     final items = <(String, Widget, VoidCallback?)>[
-      (
-        L10n.text(
+      // An image in a folder on this device is already there to download.
+      if (!_server.isLocalFolder)
+        (
+          L10n.text(
+            downloaded
+                ? 'Downloaded'
+                : progress != null
+                ? 'Downloading'
+                : 'Download Work',
+          ),
+          Icon(
+            downloaded
+                ? CupertinoIcons.arrow_down_circle_fill
+                : progress != null
+                ? CupertinoIcons.arrow_down
+                : CupertinoIcons.arrow_down_circle,
+            size: progress != null && compact ? 13 : 24,
+            color: const Color(0xFFFFFFFF),
+          ),
           downloaded
-              ? 'Downloaded'
+              ? _confirmDownloadDelete
               : progress != null
-              ? 'Downloading'
-              : 'Download Work',
+              ? _confirmDownloadCancel
+              : _download,
         ),
-        Icon(
-          downloaded
-              ? CupertinoIcons.arrow_down_circle_fill
-              : progress != null
-              ? CupertinoIcons.arrow_down
-              : CupertinoIcons.arrow_down_circle,
-          size: progress != null && compact ? 13 : 24,
-          color: const Color(0xFFFFFFFF),
-        ),
-        downloaded
-            ? _confirmDownloadDelete
-            : progress != null
-            ? _confirmDownloadCancel
-            : _download,
-      ),
       (
         WorkSaveResult.actionTitle(saved: favorite, mode: TasteMode.booru),
         favorite ? Icon(CupertinoIcons.heart_fill, size: 24, color: SystemColors.pink.resolveFrom(context)) : symbol(CupertinoIcons.heart),

@@ -137,7 +137,7 @@ final class SiteFallbackContent: ContentProviding, WorkExtrasProviding, @uncheck
     private nonisolated(unsafe) var blockingReads = Set<Int64>()
 
     init(primary: any ContentProviding = MangaContentSource.shared,
-         sourceFor: @escaping SourceFor = { SiteContent.for($0) },
+         sourceFor: @escaping SourceFor = { ComicSource.for($0) },
          sites: @escaping @Sendable () -> (active: String, all: [String]) = { (ComicSites.active, ComicSites.all) },
          memory: WorkSiteMemory = .shared,
          blocksBulkReading: @escaping @Sendable (String) -> Bool = { CoverFillGuard.blocksBulkReading($0) }) {
@@ -163,8 +163,12 @@ final class SiteFallbackContent: ContentProviding, WorkExtrasProviding, @uncheck
     func candidates(for id: Int64, preferring preferred: String? = nil) -> [String] {
         let (active, all) = sites()
         var order: [String] = []
+        // A folder's works are read only from folders, and a website's only from websites: the
+        // numbers never meet, and a folder must not answer for a website's work or the other way round.
+        let local = LocalFolders.isWorkID(id)
         func add(_ site: String?) {
-            guard let site, !site.isEmpty, all.contains(site) || site == active, !order.contains(site) else { return }
+            guard let site, !site.isEmpty, all.contains(site) || site == active, !order.contains(site),
+                  LocalFolders.isSite(site) == local else { return }
             order.append(site)
         }
         add(active)
@@ -182,7 +186,14 @@ final class SiteFallbackContent: ContentProviding, WorkExtrasProviding, @uncheck
     }
 
     private func source(for site: String) -> any ContentProviding {
-        site == sites().active ? primary : sourceFor(site)
+        if LocalFolders.isSite(site) { return sourceFor(site) }
+        return site == sites().active ? primary : sourceFor(site)
+    }
+
+    /// The checked site's lists: a connected folder's own, or the website's.
+    private var current: any ContentProviding {
+        let active = sites().active
+        return LocalFolders.isSite(active) ? sourceFor(active) : primary
     }
 
     func gallery(_ id: Int64) async throws -> NativeGallery { try await gallery(id, preferring: nil) }
@@ -204,8 +215,11 @@ final class SiteFallbackContent: ContentProviding, WorkExtrasProviding, @uncheck
     private func read(_ id: Int64, preferring preferred: String?, inBulk: Bool,
                       _ body: (any ContentProviding) async throws -> NativeGallery) async throws -> NativeGallery {
         let order = candidates(for: id, preferring: preferred)
-        guard !order.isEmpty else { return try await body(primary) }
-        let skipped = inBulk ? CoverFillGuard.skipped(among: sites().all, blocks: blocksBulkReading) : []
+        guard !order.isEmpty else {
+            if LocalFolders.isWorkID(id) { throw ContentError.galleryNotFound }
+            return try await body(primary)
+        }
+        let skipped = inBulk ? CoverFillGuard.skipped(among: sites().all.filter { !LocalFolders.isSite($0) }, blocks: blocksBulkReading) : []
         let others = order.filter { !skipped.contains($0) }, last = order.filter(skipped.contains)
         var firstError: Error?
         var missingElsewhere = true
@@ -263,11 +277,11 @@ final class SiteFallbackContent: ContentProviding, WorkExtrasProviding, @uncheck
     }
 
     func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch {
-        try await primary.list(query, offset: offset, count: count)
+        try await current.list(query, offset: offset, count: count)
     }
 
     func pageJump(for query: GalleryQuery, pageSize: Int) async -> PageJump {
-        await primary.pageJump(for: query, pageSize: pageSize)
+        await current.pageJump(for: query, pageSize: pageSize)
     }
 
     /// Ratings and comments come from the website the work was read from.
@@ -300,18 +314,18 @@ final class SiteFallbackContent: ContentProviding, WorkExtrasProviding, @uncheck
     }
 
     func suggestions(for token: String) async throws -> [TagSuggestion] {
-        try await primary.suggestions(for: token)
+        try await current.suggestions(for: token)
     }
 
     func cachedGallery(_ id: Int64) -> NativeGallery? {
-        if let site = lock.withLock({ serving[id] }) ?? candidates(for: id).first, site != sites().active,
-           let cached = sourceFor(site).cachedGallery(id) { return cached }
-        return primary.cachedGallery(id)
+        if let site = lock.withLock({ serving[id] }) ?? candidates(for: id).first, site != sites().active || LocalFolders.isSite(site),
+           let cached = source(for: site).cachedGallery(id) { return cached }
+        return LocalFolders.isWorkID(id) ? nil : primary.cachedGallery(id)
     }
 
     func cachedPreview(_ id: Int64) -> NativeGallery? {
-        if let site = lock.withLock({ serving[id] }) ?? candidates(for: id).first, site != sites().active,
-           let cached = sourceFor(site).cachedPreview(id) { return cached }
-        return primary.cachedPreview(id)
+        if let site = lock.withLock({ serving[id] }) ?? candidates(for: id).first, site != sites().active || LocalFolders.isSite(site),
+           let cached = source(for: site).cachedPreview(id) { return cached }
+        return LocalFolders.isWorkID(id) ? nil : primary.cachedPreview(id)
     }
 }

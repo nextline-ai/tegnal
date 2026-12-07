@@ -291,7 +291,21 @@ final class BooruStore: @unchecked Sendable {
         revision += 1
     }
 
+    /// Connects a folder picked in the document picker as one more server and shows it.
+    @discardableResult
+    func connectFolder(_ url: URL) throws -> BooruServer {
+        let folder = try LocalFolders.add(url, kind: .images)
+        let server = servers.first(where: { $0.baseURL.host == folder.siteKey })
+            // The engine is never used: a folder server is read by `LocalFolderImages`.
+            ?? BooruServer(name: folder.name, baseURL: folder.serverURL, engine: .gelbooru)
+        if !servers.contains(where: { $0.id == server.id }) { try saveServer(server) }
+        // Saving the first server may already choose it; it is added to what is chosen, never toggled off.
+        if !selectedServerIDs.contains(server.id) { try setSelectedServers(selectedServerIDs + [server.id]) }
+        return server
+    }
+
     func deleteServer(_ server: BooruServer) throws {
+        if server.isLocalFolder, let folder = LocalFolders.folder(server: server) { LocalFolders.remove(id: folder.id) }
         try BooruKeychain.save(.init(), serverID: server.id)
         try database.write { db in
             for data in try Data.fetchAll(db, sql: "SELECT payload FROM favorites WHERE server_id = ?", arguments: [server.id]) {

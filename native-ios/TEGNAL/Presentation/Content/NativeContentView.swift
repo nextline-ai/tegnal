@@ -22,7 +22,7 @@ struct ContentEntryView: View {
                         }
                     }
             }
-        } else if env.useEmbeddedBrowser {
+        } else if env.useEmbeddedBrowser && !LocalFolders.isSite(env.mangaSiteAddress) {
             if embedded {
                 NavigationStack { InAppMangaBrowserView(initialUrl: initialUrl, embedded: true).appRootHeader("Explore") }
             } else { InAppMangaBrowserView(initialUrl: initialUrl, embedded: false) }
@@ -188,10 +188,10 @@ struct ComicSiteMenu: View {
     var body: some View {
         let listed = env.listedComicSites
         // Image mode's server menu, listing the connected comics websites.
-        LibrarySiteMenu(sites: env.comicSites.map { .init(id: $0, name: $0) },
+        LibrarySiteMenu(sites: env.comicSites.map { .init(id: $0, name: LocalFolders.displayName(forSite: $0)) },
                         picking: .several(isOn: { env.listedComicSites.contains($0) }, set: { site, _ in env.toggleListedComicSite(site) }),
-                        accessibilityLabel: L10n.text("Website") + ": " + (listed.isEmpty ? L10n.text("No websites selected") : listed.joined(separator: ", ")),
-                        identifier: "content.siteMenu") {
+                        accessibilityLabel: L10n.text("Website") + ": " + (listed.isEmpty ? L10n.text("No websites selected") : listed.map(LocalFolders.displayName(forSite:)).joined(separator: ", ")),
+                        identifier: "content.siteMenu", connectFolder: { try env.connectComicsFolder($0) }) {
             if let addWork { Button(L10n.text("Add Work Number"), systemImage: "number", action: addWork).accessibilityIdentifier("manga.addWork") }
         }
     }
@@ -522,8 +522,10 @@ private struct GalleryFeedView: View {
         SearchScrollView(text: $searchText, focused: $isSearchFocused, prompt: L10n.text("Search, number, or link"), identifier: "content.search", topID: "content.top", submit: submitSearch) {
             searchPanel
         } controls: {
-            ExploreFilterLayout { languageMenu; categoryMenu; sortMenu; GridColumnsButton() }
-                .padding(.horizontal, 16).padding(.top, 8)
+            // A connected folder has no languages, categories or website orders: its works are newest first.
+            if listsOnlyFolders { ExploreFilterLayout { GridColumnsButton() }.padding(.horizontal, 16).padding(.top, 8) }
+            else { ExploreFilterLayout { languageMenu; categoryMenu; sortMenu; GridColumnsButton() }
+                .padding(.horizontal, 16).padding(.top, 8) }
         } content: {
             LazyVStack(spacing: 8) {
                 if let siteNotice, !picksNoSite { SiteNoticeBanner(notice: siteNotice) }
@@ -714,7 +716,7 @@ private struct GalleryFeedView: View {
         .task(id: "\(feedSite)|\(env.mangaSiteAddress)|\(loader.didLoad)") {
             // Only the main feed showing the connected website, once reading it has learned its kind;
             // the feed reads the websites through their fallback wrapper.
-            guard loader.didLoad, artist == nil, !browsesTag, !env.mangaSiteAddress.isEmpty,
+            guard loader.didLoad, artist == nil, !browsesTag, !env.mangaSiteAddress.isEmpty, !LocalFolders.isSite(env.mangaSiteAddress),
                   env.listedComicSites.contains(env.mangaSiteAddress),
                   source as AnyObject === SiteFallbackContent.shared || source as AnyObject === MangaContentSource.shared
             else { siteNotice = nil; return }
@@ -1011,6 +1013,9 @@ private struct GalleryFeedView: View {
 
     /// What the list shows: the checked website, the picked ones together, or none.
     private var feedSite: String { picksNoSite || env.listsSeveralComicSites ? "*" + env.listedComicSites.joined(separator: ",") : env.mangaSiteAddress }
+
+    /// Every listed site is a connected folder.
+    private var listsOnlyFolders: Bool { !env.listedComicSites.isEmpty && env.listedComicSites.allSatisfy(LocalFolders.isSite) }
 
     /// Every connected website unpicked in the website menu.
     private var picksNoSite: Bool { env.listedComicSites.isEmpty && !env.comicSites.isEmpty }
@@ -2170,7 +2175,7 @@ private struct MangaContentControls: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.text("Content Controls")).foregroundStyle(.secondary).padding(.horizontal, GalleryDetailInset.text)
             VStack(spacing: 0) {
-                if let page = URL(string: MangaUrls.galleryUrl(for: gallery.id)) {
+                if !LocalFolders.isWorkID(gallery.id), let page = URL(string: MangaUrls.galleryUrl(for: gallery.id)) {
                     NavigationLink { ContentReportView(page: page) } label: {
                         row(L10n.text("Report Content"), icon: "flag", color: .primary, chevron: true)
                     }.accessibilityIdentifier("content.report")
@@ -2397,12 +2402,12 @@ final class GalleryFeedLoader {
     func preview(_ id: Int64) -> GalleryFeedPreview? { previews.first { $0.key.id == id }?.value }
 
     /// The reader of a work's website: in a combined list, that website's own.
-    func source(for item: FeedItem) -> any ContentProviding { combinedSites == nil ? source : SiteContent.for(item.site) }
+    func source(for item: FeedItem) -> any ContentProviding { combinedSites == nil ? source : ComicSource.for(item.site) }
 
     func images(for item: FeedItem) -> PageImageStore? {
         guard combinedSites != nil, images != nil else { return images }
         if let store = Self.siteImages[item.site] { return store }
-        let store = PageImageStore(source: SiteContent.for(item.site))
+        let store = PageImageStore(source: ComicSource.for(item.site))
         Self.siteImages[item.site] = store
         return store
     }
