@@ -3612,5 +3612,20 @@
  "assistant.reason.server": "サーバーエラー",
  "assistant.onDevice.download": "%@をダウンロード",
  "assistant.onDevice.downloading": "%@をダウンロード中…",
- "assistant.onDevice.downloadNote": "%@は回答する前にGoogleから一度ダウンロードする必要があります。準備ができるまでアシスタントはClaudeを使います。"
+ "assistant.onDevice.downloadNote": "%@は回答する前にGoogleから一度ダウンロードする必要があります。準備ができるまでアシスタントはClaudeを使います。",
+ "To delete Unfiled while it holds works, first choose another Default Save Folder in Settings. Its works then move there.": "作品がある未分類フォルダを削除するには、先に設定でほかのフォルダをデフォルトの保存先フォルダにしてください。未分類の作品はそのフォルダへ移ります。",
+ "This is your Default Save Folder. Choose another one in Settings before deleting it.": "デフォルトの保存先フォルダは削除できません。設定でほかのフォルダを保存先にしてから削除してください。",
+ "Its works move to %@, your Default Save Folder.": "未分類の作品はデフォルトの保存先フォルダ「%@」へ移ります。",
+ "Works only in this folder move to %@, your Default Save Folder. Works also in other folders stay there.": "このフォルダだけにあった作品はデフォルトの保存先フォルダ「%@」に入り、ほかのフォルダにもある作品はそのまま残ります。",
+ "Tags Needed": "タグの条件",
+ "All Tags": "すべて一致",
+ "Any Tag": "いずれか一致",
+ "Enter tags separated by spaces, such as language:korean. A work needs any one of the tags to go in.": "language:korean のようにタグをスペースで区切って入力します。どれか一つでもタグが付いた作品が入ります。",
+ "Enter tags separated by spaces, such as landscape. An image needs any one of the tags to go in.": "landscape のようにタグをスペースで区切って入力します。どれか一つでもタグが付いた画像が入ります。",
+ "Works tagged any of %@ go in.": "%@ のどれかのタグが付いた作品が入ります。",
+ "Images tagged any of %@ go in.": "%@ のどれかのタグが付いた画像が入ります。",
+ "Works tagged any of %@ go in, unless they are tagged %@.": "%1$@ のどれかのタグが付いた作品が入ります。ただし %2$@ のタグが付いた作品は除きます。",
+ "Images tagged any of %@ go in, unless they are tagged %@.": "%1$@ のどれかのタグが付いた画像が入ります。ただし %2$@ のタグが付いた画像は除きます。",
+ "Can't Delete '%@'": "「%@」を削除できません",
+ "This folder is empty, so no works move.": "空のフォルダなので、移動する作品はありません。"
 }

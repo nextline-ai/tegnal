@@ -68,6 +68,7 @@ void main() {
     List<String>? sources,
     bool? isEnabled,
     bool? keepsOriginal,
+    bool? matchesAnyTag,
   }) => database.saveRule(
     FolderRule(
       folder: database.identityOfFolder(folderID),
@@ -77,6 +78,7 @@ void main() {
       sources: sources,
       includesOtherFolders: includesOtherFolders,
       keepsOriginal: keepsOriginal,
+      matchesAnyTag: matchesAnyTag,
     ),
   );
 
@@ -377,12 +379,67 @@ void main() {
     expect(database.folderRules(), isEmpty);
   });
 
-  test('default save folder falls back after deletion', () {
+  test('default save folder stays until another is chosen', () {
     final favorites = database.createFolder(name: 'Favorites');
     setDefaultFolder(favorites);
     expect(database.defaultSaveFolder().name, 'Favorites');
+    expect(
+      () => database.deleteFolder(favorites.id!),
+      throwsA(isA<FolderDeletionError>().having((error) => error.reason, 'reason', FolderDeletionReason.defaultSaveFolder)),
+    );
+    preferences.defaults.set(LibrarySavePreferences.defaultFolderKey, 'unsorted');
     database.deleteFolder(favorites.id!);
     expect(database.defaultSaveFolder().name, '미분류');
+  });
+
+  test('Unfiled can be deleted once another folder is the default', () {
+    final unfiledID = database.unfiledFolderID();
+    save(1);
+    expect(database.folderDeletionError(unfiledID)?.reason, FolderDeletionReason.unfiledContainsWorks);
+    expect(
+      () => database.deleteFolder(unfiledID),
+      throwsA(isA<FolderDeletionError>().having((error) => error.reason, 'reason', FolderDeletionReason.unfiledContainsWorks)),
+      reason: 'Unfiled with works stays while it is where saves land',
+    );
+    final inbox = database.createFolder(name: 'Inbox'), other = database.createFolder(name: 'Other');
+    setDefaultFolder(inbox);
+    expect(database.folderDeletionError(inbox.id!)?.reason, FolderDeletionReason.defaultSaveFolder, reason: 'Delete answers before any dialog');
+    expect(database.folderDeletionError(unfiledID), isNull);
+    database.upsertWork(galleryId: 2, folderId: other.id);
+    database.deleteFolder(unfiledID);
+    expect(database.listFolders().any((folder) => folder.name == '미분류'), isFalse);
+    expect(folderNames(1), {'Inbox'}, reason: "Unfiled's works move to the default save folder");
+
+    // With Unfiled gone, works without a folder land in the default save folder, which keeps them.
+    database.deleteFolder(other.id!);
+    expect(folderNames(2), {'Inbox'});
+    database.removeWorkFromFolders(1, {inbox.id!});
+    expect(folderNames(1), {'Inbox'});
+    database.ensureDefaultFolder();
+    expect(database.listFolders().any((folder) => folder.name == '미분류'), isFalse, reason: 'Unfiled is not made again');
+    save(3);
+    expect(folderNames(3), {'Inbox'});
+    expect(() => database.deleteFolder(inbox.id!), throwsA(isA<FolderDeletionError>()));
+  });
+
+  test('any-tag rule takes works with one of its tags', () {
+    final asian = database.createFolder(name: 'Asian');
+    saveFolderRule(asian.id!, query: 'language:korean language:japanese', excluded: 'tag:spoiler', matchesAnyTag: true);
+    save(1);
+    save(2, language: 'japanese');
+    save(3, language: 'english');
+    save(4, language: 'japanese', tags: ['tag:spoiler']);
+    expect(folderNames(1), {'Asian'});
+    expect(folderNames(2), {'Asian'});
+    expect(folderNames(3), {'미분류'});
+    expect(folderNames(4), {'미분류'}, reason: 'A left-out tag still keeps a work out');
+    final every = rule('language:korean language:japanese');
+    expect(database.matchingWorkCount(every), 0, reason: 'Every tag stays the default');
+    every.matchesAnyTag = true;
+    expect(database.matchingWorkCount(every), 1, reason: 'Only the left-out work is still in Unfiled to match');
+    expect(WorkQuery('language:korean language:english', matchingAny: true).matches(WorkFields(galleryID: 9, language: 'english')), isTrue);
+    expect(WorkQuery('language:korean language:english').matches(WorkFields(galleryID: 9, language: 'english')), isFalse);
+    expect(FolderRule.fromJson(FolderRule(folder: 'x', query: 'a', matchesAnyTag: true).toJson()).matchesAny, isTrue);
   });
 
   test('backup carries rules', () {
@@ -487,6 +544,18 @@ void main() {
     store.saveServer(alpha);
     return (store: store, server: alpha, site: 'site:${alpha.canonicalAddress}');
   }
+
+  test('image any-tag rule takes images with one of its tags', () {
+    final alpha = server('alpha');
+    final either = FolderRule(folder: 'x', query: 'mountain river -night', matchesAnyTag: true).postMatcher;
+    expect(either(post(1, alpha, tags: ['river'])), isTrue);
+    expect(either(post(2, alpha, tags: ['mountain'])), isTrue);
+    expect(either(post(3, alpha, tags: ['sea'])), isFalse);
+    expect(either(post(4, alpha, tags: ['river', 'night'])), isFalse);
+    final both = FolderRule(folder: 'x', query: 'mountain river').postMatcher;
+    expect(both(post(5, alpha, tags: ['river'])), isFalse);
+    expect(both(post(6, alpha, tags: ['river', 'mountain'])), isTrue);
+  });
 
   test('image rules file new favorites and leave choices alone', () {
     final (:store, :server, :site) = images();

@@ -16,7 +16,8 @@ enum BooruUITestSupport {
         }
         return try BooruStore(path: path)
     }
-    static let source = BooruFixtureSource()
+    /// The showcase library, when a capture gave one; the made-up site the tests expect otherwise.
+    static let source: any BooruProviding = Showcase.library != nil ? ShowcaseBooruSource() : BooruFixtureSource()
 }
 
 actor BooruFixtureSource: BooruProviding {

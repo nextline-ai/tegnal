@@ -3612,5 +3612,20 @@
  "assistant.reason.server": "서버 오류",
  "assistant.onDevice.download": "%@ 다운로드",
  "assistant.onDevice.downloading": "%@ 다운로드 중…",
- "assistant.onDevice.downloadNote": "%@은(는) 답하기 전에 Google에서 한 번 내려받아야 해요. 준비될 때까지 도우미는 Claude를 써요."
+ "assistant.onDevice.downloadNote": "%@은(는) 답하기 전에 Google에서 한 번 내려받아야 해요. 준비될 때까지 도우미는 Claude를 써요.",
+ "To delete Unfiled while it holds works, first choose another Default Save Folder in Settings. Its works then move there.": "작품이 있는 미분류 폴더를 삭제하려면 먼저 설정에서 다른 폴더를 기본 저장 폴더로 지정하세요. 그러면 미분류의 작품이 그 폴더로 옮겨집니다.",
+ "This is your Default Save Folder. Choose another one in Settings before deleting it.": "기본 저장 폴더는 삭제할 수 없습니다. 설정에서 다른 폴더를 기본 저장 폴더로 지정한 뒤 삭제해 주세요.",
+ "Its works move to %@, your Default Save Folder.": "미분류의 작품은 기본 저장 폴더인 %@(으)로 옮겨집니다.",
+ "Works only in this folder move to %@, your Default Save Folder. Works also in other folders stay there.": "이 폴더에만 있던 작품은 기본 저장 폴더인 %@(으)로 들어가고, 다른 폴더에도 있는 작품은 그 폴더에 그대로 남습니다.",
+ "Tags Needed": "태그 조건",
+ "All Tags": "모두 일치",
+ "Any Tag": "하나라도 일치",
+ "Enter tags separated by spaces, such as language:korean. A work needs any one of the tags to go in.": "language:korean처럼 태그를 띄어 써서 입력하세요. 태그 중 하나라도 붙은 작품이 들어갑니다.",
+ "Enter tags separated by spaces, such as landscape. An image needs any one of the tags to go in.": "landscape처럼 태그를 띄어 써서 입력하세요. 태그 중 하나라도 붙은 이미지가 들어갑니다.",
+ "Works tagged any of %@ go in.": "%@ 중 하나라도 태그가 붙은 작품이 들어갑니다.",
+ "Images tagged any of %@ go in.": "%@ 중 하나라도 태그가 붙은 이미지가 들어갑니다.",
+ "Works tagged any of %@ go in, unless they are tagged %@.": "%1$@ 중 하나라도 태그가 붙은 작품이 들어갑니다. 단, %2$@ 태그가 붙은 작품은 빠집니다.",
+ "Images tagged any of %@ go in, unless they are tagged %@.": "%1$@ 중 하나라도 태그가 붙은 이미지가 들어갑니다. 단, %2$@ 태그가 붙은 이미지는 빠집니다.",
+ "Can't Delete '%@'": "'%@' 폴더를 삭제할 수 없음",
+ "This folder is empty, so no works move.": "빈 폴더라 옮겨지는 작품은 없습니다."
 }

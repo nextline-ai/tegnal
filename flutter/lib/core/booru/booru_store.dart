@@ -903,6 +903,7 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
     sources: sources ?? rule.sources,
     includesOtherFolders: rule.includesOtherFolders,
     keepsOriginal: rule.keepsOriginal,
+    matchesAnyTag: rule.matchesAnyTag,
   );
 
   /// A rule's folders as the server's own: each of its folders that may hold the server's images,

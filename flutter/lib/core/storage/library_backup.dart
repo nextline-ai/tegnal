@@ -402,9 +402,10 @@ class MangaSearchRecord {
 }
 
 class MangaRuleRecord {
-  MangaRuleRecord({required this.folder, required this.query, this.excluded, this.includesOtherFolders, this.isEnabled, this.sources, this.keepsOriginal});
+  MangaRuleRecord({required this.folder, required this.query, this.excluded, this.includesOtherFolders, this.isEnabled, this.sources, this.keepsOriginal, this.matchesAnyTag});
   final String folder;
   final bool? keepsOriginal;
+  final bool? matchesAnyTag;
   final String query;
   final String? excluded;
   final bool? includesOtherFolders;
@@ -419,13 +420,15 @@ class MangaRuleRecord {
     isEnabled: json.booleanOrNull('isEnabled'),
     sources: json.stringsOrNull('sources'),
     keepsOriginal: json.booleanOrNull('keepsOriginal'),
+    matchesAnyTag: json.booleanOrNull('matchesAnyTag'),
   );
   JsonObject toJson() => <String, Object?>{'folder': folder, 'query': query}
     ..putIfPresent('excluded', excluded)
     ..putIfPresent('includesOtherFolders', includesOtherFolders)
     ..putIfPresent('isEnabled', isEnabled)
     ..putIfPresent('sources', sources)
-    ..putIfPresent('keepsOriginal', keepsOriginal);
+    ..putIfPresent('keepsOriginal', keepsOriginal)
+    ..putIfPresent('matchesAnyTag', matchesAnyTag);
 }
 
 /// A recently opened work; `opened_at` is seconds since 1970, as both apps write it.
@@ -561,6 +564,7 @@ class MangaBackup {
           isEnabled: rule.isEnabled,
           sources: sources,
           keepsOriginal: rule.keepsOriginal,
+          matchesAnyTag: rule.matchesAnyTag,
         ),
       );
     }
@@ -682,7 +686,7 @@ class MangaBackup {
       AppDatabase.saveWork(work, db);
       var destinations = (record.folders ?? const <String>[]).map((name) => mapping[name]).nonNulls.toList();
       if (destinations.isEmpty && db.value<int>('SELECT COUNT(*) FROM folder_works WHERE work_id = ?', [work.id]) == 0) {
-        destinations = [AppDatabase.unfiledFolder(db).id!];
+        destinations = [AppDatabase.unfiledFolder(db, defaults: library.preferences.defaults).id!];
       }
       for (final id in destinations) {
         db.execute(
@@ -720,6 +724,7 @@ class MangaBackup {
           sources: sources,
           includesOtherFolders: record.includesOtherFolders,
           keepsOriginal: record.keepsOriginal,
+          matchesAnyTag: record.matchesAnyTag,
         ),
         db,
       );

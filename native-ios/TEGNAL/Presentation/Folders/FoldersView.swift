@@ -20,6 +20,8 @@ public struct FoldersView: View {
     @State private var showAddSheet = false
     @State private var editingColorFolder: Folder?
     @State private var folderPendingDelete: Folder?
+    /// A folder that cannot go now, with the reason, shown the moment Delete is tapped.
+    @State private var blockedDelete: BlockedFolderDelete?
     /// A folder kept in step with a website's favorites category, which can't be deleted while signed in.
     @State private var syncedFolder: Folder?
     @State private var renamingFolder: Folder?
@@ -89,9 +91,11 @@ public struct FoldersView: View {
                                 }
                                 Button(role: .destructive) {
                                     if let id = folder.id, env.isSiteFavoritesFolder(id) { syncedFolder = folder }
-                                    // Unfiled and Downloads go only when empty; deleting says so otherwise.
-                                    else if folder.name == "미분류" || folder.id == downloadsFolder, let id = folder.id { deleteFolder(id) }
-                                    else { folderPendingDelete = folder }
+                                    // Every folder answers at once in the same kind of alert: why it stays, or
+                                    // where its works go.
+                                    else if let id = folder.id, let error = env.database.folderDeletionError(id: id) {
+                                        blockedDelete = BlockedFolderDelete(name: folder.plainName, message: error.localizedDescription)
+                                    } else { folderPendingDelete = folder }
                                 } label: { Label(L10n.text("Delete Folder"), systemImage: "trash") }
                             }
                         }
@@ -148,7 +152,7 @@ public struct FoldersView: View {
         .newFolderPrompt(isPresented: $showCreateAlert, identifier: "folder.name") { _ in loadFolders() }
         .appSheet(item: $smartFolder, onDismiss: loadFolders) { FolderRuleEditor(folder: $0.id) }
         .alert(
-            L10n.text("Delete the folder '%@'?", String(describing: folderPendingDelete?.name ?? "")),
+            L10n.text("Delete the folder '%@'?", String(describing: folderPendingDelete?.plainName ?? "")),
             isPresented: Binding(
                 get: { folderPendingDelete != nil },
                 set: { if !$0 { folderPendingDelete = nil } }
@@ -164,9 +168,16 @@ public struct FoldersView: View {
             Button(L10n.text("Cancel"), role: .cancel) {
                 folderPendingDelete = nil
             }
-        } message: { _ in
-            Text(L10n.text("Works only in this folder move to Unfiled. Works also in other folders stay there."))
+        } message: { folder in
+            Text(deleteMessage(folder))
         }
+        .alert(
+            L10n.text("Can't Delete '%@'", blockedDelete?.name ?? ""),
+            isPresented: Binding(get: { blockedDelete != nil }, set: { if !$0 { blockedDelete = nil } }),
+            presenting: blockedDelete
+        ) { _ in
+            Button(L10n.text("OK"), role: .cancel) { blockedDelete = nil }
+        } message: { Text($0.message) }
         .alert(L10n.text("Synced with Website Favorites"), isPresented: Binding(get: { syncedFolder != nil }, set: { if !$0 { syncedFolder = nil } })) {
             Button(L10n.text("OK"), role: .cancel) { syncedFolder = nil }
         } message: {
@@ -223,6 +234,26 @@ public struct FoldersView: View {
 
     private func loadFolders() {
         reloadGeneration += 1
+    }
+
+    /// The default save folder when it is not `folder`: where Unfiled's works go once it is deleted.
+    private func landingFolder(other folder: Folder) -> Folder? {
+        guard let landing = try? env.database.defaultSaveFolder(), landing.id != folder.id, landing.name != "미분류" else { return nil }
+        return landing
+    }
+
+    /// Where the folder's works go: Unfiled, or the default save folder once Unfiled is gone.
+    private func deleteMessage(_ folder: Folder) -> String {
+        if folder.name == "미분류" || folder.id == downloadsFolder, folder.workCount == 0 {
+            return L10n.text("This folder is empty, so no works move.")
+        }
+        if folder.name == "미분류", let landing = landingFolder(other: folder) {
+            return L10n.text("Its works move to %@, your Default Save Folder.", landing.plainName)
+        }
+        if !folders.contains(where: { $0.name == "미분류" }), let landing = landingFolder(other: folder) {
+            return L10n.text("Works only in this folder move to %@, your Default Save Folder. Works also in other folders stay there.", landing.plainName)
+        }
+        return L10n.text("Works only in this folder move to Unfiled. Works also in other folders stay there.")
     }
 
     private func deleteFolder(_ id: Int64) {
@@ -474,4 +505,10 @@ private struct FolderNamePrompt: View {
         .task { focused = true }
         .accessibilityAction(.escape) { finish(nil, false) }
     }
+}
+
+private struct BlockedFolderDelete: Identifiable {
+    let id = UUID()
+    let name: String
+    let message: String
 }

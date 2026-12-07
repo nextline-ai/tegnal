@@ -22,6 +22,8 @@ struct FolderRuleEditor: View {
     @State private var name: String
     @State private var tag: String
     @State private var excluded = ""
+    /// One of the tags is enough instead of every one.
+    @State private var matchesAny = false
     @State private var choices: [SmartFolderChoice] = []
     @State private var openFolders: [SmartFolderChoice] = []
     @State private var defaultSources: Set<String> = []
@@ -77,7 +79,7 @@ struct FolderRuleEditor: View {
         let server = creatingFolder ? booruServerID : folder.flatMap { env.booru.folder($0)?.serverID }
         return BooruServerFolders(store: env.booru, serverID: server)
     }
-    private var query: WorkQuery { WorkQuery(tag, excluding: excluded) }
+    private var query: WorkQuery { WorkQuery(tag, excluding: excluded, matchingAny: matchesAny) }
     /// A folder that is not smart holds only what is put in it, so its tags are hidden.
     private var usesTags: Bool { isSmart }
     private var sourceChoices: [SmartFolderChoice] { choices.filter { $0.id != folder } }
@@ -93,19 +95,32 @@ struct FolderRuleEditor: View {
     private var rule: FolderRule {
         FolderRule(folder: folder ?? "", query: tag, excluded: excluded, isEnabled: isSmart ? nil : false,
                    sources: sources.map { $0.sorted() }, includesOtherFolders: everyFolder ? true : nil,
-                   keepsOriginal: booru ? nil : copies && copyMatters)
+                   keepsOriginal: booru ? nil : copies && copyMatters, matchesAnyTag: matchesAny ? true : nil)
     }
     /// What the tags do, said as a sentence a newcomer can check: which works go in, how many
     /// already saved match, and how many more sit where the folder does not look.
     private var matchFooter: String {
         if query.isEmpty {
+            if matchesAny {
+                return L10n.text(booru ? "Enter tags separated by spaces, such as landscape. An image needs any one of the tags to go in."
+                                       : "Enter tags separated by spaces, such as language:korean. A work needs any one of the tags to go in.")
+            }
             return L10n.text(booru ? "Enter tags separated by spaces, such as landscape. An image needs every tag to go in."
                                    : "Enter tags separated by spaces, such as language:korean. A work needs every tag to go in.")
         }
-        let included = Self.spoken(tag), left = Self.spoken(excluded)
-        var lines = [left.isEmpty
-            ? L10n.text(booru ? "Images tagged %@ go in." : "Works tagged %@ go in.", included)
-            : L10n.text(booru ? "Images tagged %@ go in, unless they are tagged %@." : "Works tagged %@ go in, unless they are tagged %@.", included, left)]
+        let left = Self.spoken(excluded)
+        var lines: [String]
+        if matchesAny {
+            let included = Self.alternatives(tag)
+            lines = [left.isEmpty
+                ? L10n.text(booru ? "Images tagged any of %@ go in." : "Works tagged any of %@ go in.", included)
+                : L10n.text(booru ? "Images tagged any of %@ go in, unless they are tagged %@." : "Works tagged any of %@ go in, unless they are tagged %@.", included, left)]
+        } else {
+            let included = Self.spoken(tag)
+            lines = [left.isEmpty
+                ? L10n.text(booru ? "Images tagged %@ go in." : "Works tagged %@ go in.", included)
+                : L10n.text(booru ? "Images tagged %@ go in, unless they are tagged %@." : "Works tagged %@ go in, unless they are tagged %@.", included, left)]
+        }
         lines.append(L10n.text(booru ? "%@ saved images match now." : "%@ saved works match now.", String(matches)))
         if matchesElsewhere > 0 {
             lines.append(L10n.text("%@ more are in other folders and stay there. To bring them in too, choose those folders under More Options.", String(matchesElsewhere)))
@@ -116,6 +131,10 @@ struct FolderRuleEditor: View {
     private static func spoken(_ text: String) -> String {
         let tags = text.split(whereSeparator: \.isWhitespace).map { $0.replacingOccurrences(of: "_", with: " ") }
         return ListFormatter.localizedString(byJoining: tags)
+    }
+    /// Tags as words for an any-tag rule, where "and" would say the opposite.
+    private static func alternatives(_ text: String) -> String {
+        text.split { $0.isWhitespace || $0 == "," }.filter { !$0.hasPrefix("-") }.map { $0.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ")
     }
     private var smartFooter: String {
         if isSmart {
@@ -179,6 +198,10 @@ struct FolderRuleEditor: View {
                             .tagInput().accessibilityIdentifier("folderRule.tag")
                             .accessibilityLabel(L10n.text("Tags to Include"))
                             .labeled(L10n.text("Include"))
+                        Picker(L10n.text("Tags Needed"), selection: $matchesAny) {
+                            Text(L10n.text("All Tags")).tag(false)
+                            Text(L10n.text("Any Tag")).tag(true)
+                        }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("folderRule.matchesAny")
                         Toggle(L10n.text(booru ? "Also Bring In Saved Images" : "Also Bring In Saved Works"), isOn: $fillsSavedWorks)
                             .accessibilityIdentifier("folderRule.extends")
                     } header: {
@@ -270,6 +293,7 @@ struct FolderRuleEditor: View {
         guard let folder, let rule = try? library.rule(forFolder: folder) else { return }
         tag = rule.query
         excluded = rule.excluded
+        matchesAny = rule.matchesAny
         isSmart = rule.isActive
         everyFolder = rule.includesOtherFolders == true
         copies = rule.copies
@@ -340,6 +364,7 @@ struct FolderRulesView: View {
                     Button { editing = Editing(folder: rule.folder) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(rule.query.replacingOccurrences(of: "_", with: " ")).foregroundStyle(.primary)
+                            if rule.matchesAny { Text(L10n.text("Any Tag")).font(.caption).foregroundStyle(.secondary) }
                             if !rule.excluded.isEmpty {
                                 Text(L10n.text("Except %@", rule.excluded.replacingOccurrences(of: "_", with: " "))).font(.caption).foregroundStyle(.secondary)
                             }
