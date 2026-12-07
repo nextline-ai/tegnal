@@ -108,6 +108,14 @@ void main() {
     }
   });
 
+  test('a property list with more than 65,535 objects round-trips', () {
+    final kept = {for (var index = 0; index < 40000; index++) 'work-$index': index.toDouble()};
+    final decoded = (BinaryPropertyList.decode(BinaryPropertyList.encode({'value': kept})) as Map)['value'] as Map;
+    expect(decoded.length, kept.length);
+    expect(decoded['work-0'], 0.0);
+    expect(decoded['work-39999'], 39999.0);
+  });
+
   test('historical imported folder sync normalizes metadata without losing identity', () {
     final source = adapter(), destination = adapter();
     source.manga.createFolder(name: 'Imported folder', sourceGroupId: 42);

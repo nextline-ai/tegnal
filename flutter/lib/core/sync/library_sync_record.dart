@@ -352,7 +352,13 @@ abstract final class BinaryPropertyList {
     }
 
     flatten(value);
-    final refSize = objects.length < 256 ? 1 : 2;
+    // Object references are as wide as the object count needs: two bytes stop at 65,535 objects, which a
+    // large left-alone record (one work and its time per entry) can pass.
+    final refSize = objects.length < 0x100
+        ? 1
+        : objects.length < 0x10000
+        ? 2
+        : 4;
     final body = BytesBuilder();
     body.add(ascii.encode('bplist00'));
     final offsets = <int>[];
