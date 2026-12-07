@@ -102,7 +102,8 @@ jobs:
           set -e
           cat launch.log
           if [ "$code" -ne 124 ]; then echo "The app exited with $code before the timeout"; exit 1; fi
-          if grep -E "Unhandled Exception|Failed to|Segmentation" launch.log; then exit 1; fi
+          # The runner has no video driver: libmpv's "Failed to open VDPAU backend" is not an app error.
+          if grep -E "Unhandled Exception|Failed to|Segmentation" launch.log | grep -v "VDPAU backend"; then exit 1; fi
 
       - name: Launch the Windows build
         if: runner.os == 'Windows'
