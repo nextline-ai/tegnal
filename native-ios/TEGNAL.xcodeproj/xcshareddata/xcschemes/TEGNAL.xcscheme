@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
-   LastUpgradeVersion = "2720"
+   LastUpgradeVersion = "1600"
    version = "1.7">
    <BuildAction
       parallelizeBuildables = "YES"
-      buildImplicitDependencies = "YES">
+      buildImplicitDependencies = "YES"
+      buildArchitectures = "Automatic"
+      runPostActionsOnFailure = "NO">
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"
@@ -14,7 +16,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "9A0004834F8BDB7CCBC0B7DB"
+               BlueprintIdentifier = "3909192DB7487F2512064087"
                BuildableName = "TEGNAL.app"
                BlueprintName = "TEGNAL"
                ReferencedContainer = "container:TEGNAL.xcodeproj">
@@ -26,20 +28,12 @@
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
-      shouldUseLaunchSchemeArgsEnv = "YES">
-      <MacroExpansion>
-         <BuildableReference
-            BuildableIdentifier = "primary"
-            BlueprintIdentifier = "9A0004834F8BDB7CCBC0B7DB"
-            BuildableName = "TEGNAL.app"
-            BlueprintName = "TEGNAL"
-            ReferencedContainer = "container:TEGNAL.xcodeproj">
-         </BuildableReference>
-      </MacroExpansion>
+      shouldUseLaunchSchemeArgsEnv = "YES"
+      onlyGenerateCoverageForSpecifiedTargets = "NO">
       <TestPlans>
          <TestPlanReference
-            reference = "container:TestPlans/Smoke.xctestplan"
-            default = "YES">
+            default = "YES"
+            reference = "container:TestPlans/Smoke.xctestplan">
          </TestPlanReference>
          <TestPlanReference
             reference = "container:TestPlans/Unit.xctestplan">
@@ -48,6 +42,19 @@
             reference = "container:TestPlans/UI.xctestplan">
          </TestPlanReference>
       </TestPlans>
+      <MacroExpansion>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "3909192DB7487F2512064087"
+            BuildableName = "TEGNAL.app"
+            BlueprintName = "TEGNAL"
+            ReferencedContainer = "container:TEGNAL.xcodeproj">
+         </BuildableReference>
+      </MacroExpansion>
+      <Testables>
+      </Testables>
+      <CommandLineArguments>
+      </CommandLineArguments>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -63,7 +70,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "9A0004834F8BDB7CCBC0B7DB"
+            BlueprintIdentifier = "3909192DB7487F2512064087"
             BuildableName = "TEGNAL.app"
             BlueprintName = "TEGNAL"
             ReferencedContainer = "container:TEGNAL.xcodeproj">
@@ -80,7 +87,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "9A0004834F8BDB7CCBC0B7DB"
+            BlueprintIdentifier = "3909192DB7487F2512064087"
             BuildableName = "TEGNAL.app"
             BlueprintName = "TEGNAL"
             ReferencedContainer = "container:TEGNAL.xcodeproj">
