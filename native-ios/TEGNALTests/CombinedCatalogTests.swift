@@ -357,3 +357,217 @@ final class CombinedCatalogTests: XCTestCase {
         XCTAssertEqual((defaults.dictionary(forKey: ScopedPreferences.snapshotsKey)?["keyed.example.org"] as? [String: Any])?["manga.resolved_data_host"] as? String, "api.keyed.example.org")
     }
 }
+
+/// Site-account favorites never lose works to a short read, a large removal, another device's
+/// choice or a sync cut short.
+extension CombinedCatalogTests {
+    func testAShortReadNeverStandsForRemovals() {
+        let base: [Int64: Set<Int>] = Dictionary(uniqueKeysWithValues: (1...6).map { (Int64($0), Set([0])) })
+        var cut = AccountFavorites(categories: [], members: [1: [0]], exclusive: true)
+        cut.complete = false
+        XCTAssertTrue(FavoriteSyncSafety.isShort(cut, baseline: base), "A read stopped at a limit")
+        let empty = AccountFavorites(categories: [], members: [:], exclusive: true)
+        XCTAssertTrue(FavoriteSyncSafety.isShort(empty, baseline: base), "Nothing read where the last sync knew six")
+        XCTAssertFalse(FavoriteSyncSafety.isShort(empty, baseline: [1: [0], 2: [0]]), "A few may really be gone")
+        XCTAssertFalse(FavoriteSyncSafety.isShort(AccountFavorites(categories: [], members: [1: [0]], exclusive: true), baseline: base))
+
+        XCTAssertEqual(FavoriteSyncSafety.filled([1: [2]], baseline: [1: [0], 2: [0]], exclusive: true), [1: [2], 2: [0]],
+                       "A favorite in one category is where the read found it; one not read stays as it was")
+        XCTAssertEqual(FavoriteSyncSafety.filled([1: [2]], baseline: [1: [0], 2: [0]], exclusive: false), [1: [0, 2], 2: [0]],
+                       "Lists keep what the read missed")
+
+        // Work 1 is gone from the read, work 2 from the library, work 3 was saved in the app.
+        let remote: [Int64: Set<Int>] = [2: [0], 4: [0, 1]]
+        let plan = FavoriteSyncPlan.make(local: [1: [.category(0)], 3: [.category(0)], 4: [.category(0)]], remote: remote, base: [1: [0], 2: [0], 4: [0, 1]],
+                                         folders: [0, 1], unassigned: nil, localOnly: [], exclusive: false)
+        XCTAssertTrue(plan.local.contains(.remove(1)))
+        XCTAssertTrue(plan.site.contains { !$0.adds })
+        let safe = FavoriteSyncSafety.withoutRemovals(plan, remote: remote, base: [1: [0], 2: [0], 4: [0, 1]])
+        XCTAssertFalse(safe.local.contains(.remove(1)), "Nothing leaves the library")
+        XCTAssertFalse(safe.site.contains { !$0.adds }, "Nothing leaves the website")
+        XCTAssertFalse(safe.site.contains { $0.id == 4 }, "A move that takes a work out of a list waits too")
+        XCTAssertTrue(safe.site.contains(FavoriteSyncPlan.SiteChange(id: 3, category: 0, adds: true)), "Additions still go")
+        XCTAssertEqual(safe.settled[1], [0])
+        XCTAssertEqual(safe.settled[2], [0])
+        XCTAssertEqual(safe.settled[4], [0, 1])
+    }
+
+    func testManyRemovalsWaitForAnAnswerGivenOnce() {
+        func plan(removing count: Int, of total: Int) -> FavoriteSyncPlan {
+            let ids = (1...total).map(Int64.init)
+            let base = Dictionary(uniqueKeysWithValues: ids.map { ($0, Set([0])) })
+            let remote = base.filter { $0.key > Int64(count) }
+            return FavoriteSyncPlan.make(local: base.mapValues { _ in [.category(0)] }, remote: remote, base: base,
+                                         folders: [0], unassigned: nil, localOnly: [])
+        }
+        XCTAssertNil(FavoriteSyncSafety.question(plan(removing: 9, of: 20), synced: 20, approved: nil), "Fewer than ten go ahead")
+        XCTAssertNil(FavoriteSyncSafety.question(plan(removing: 10, of: 41), synced: 41, approved: nil), "Under a quarter go ahead")
+        let question = FavoriteSyncSafety.question(plan(removing: 10, of: 40), synced: 40, approved: nil)
+        XCTAssertEqual(question?.local, Set((1...10).map(Int64.init)))
+        XCTAssertEqual(question?.site, [])
+        XCTAssertNil(FavoriteSyncSafety.question(plan(removing: 10, of: 40), synced: 40, approved: question), "Agreed to, they aren't asked again")
+
+        // Taken out of the library: the website side is weighed on its own.
+        let base = Dictionary(uniqueKeysWithValues: (1...12).map { (Int64($0), Set([0])) })
+        let gone = FavoriteSyncPlan.make(local: [:], remote: base, base: base, folders: [0], unassigned: nil, localOnly: [])
+        XCTAssertEqual(FavoriteSyncSafety.question(gone, synced: 12, approved: nil)?.site.count, 12)
+
+        // Only so many requests go in one sync: the rest of an approval waits for the next.
+        var settled: [Int64: Set<Int>] = [:]
+        for id in 11...12 { settled[Int64(id)] = [0] }
+        let approved = FavoriteRemovals(local: [99], site: Set(base.keys))
+        let rest = FavoriteSyncSafety.remaining(approved, plan: gone, settled: settled, readInFull: true)
+        XCTAssertEqual(rest?.site, [11, 12])
+        XCTAssertEqual(rest?.local, [], "A full read made every removal from the library")
+        XCTAssertEqual(FavoriteSyncSafety.remaining(approved, plan: gone, settled: settled, readInFull: false)?.local, [99])
+        XCTAssertNil(FavoriteSyncSafety.remaining(approved, plan: gone, settled: [:], readInFull: true))
+    }
+
+    func testKeepingEverythingPutsBackWhatEachSideLost() {
+        // 1 is gone from the website, 2 from the library.
+        let base: [Int64: Set<Int>] = [1: [0], 2: [0], 3: [0]]
+        let kept = FavoriteSyncSafety.keepingEverything(FavoriteRemovals(local: [1], site: [2]), baseline: base)
+        XCTAssertEqual(kept, [3: [0]])
+        let plan = FavoriteSyncPlan.make(local: [1: [.category(0)], 3: [.category(0)]], remote: [2: [0], 3: [0]], base: kept,
+                                         folders: [0], unassigned: nil, localOnly: [])
+        XCTAssertEqual(plan.site, [FavoriteSyncPlan.SiteChange(id: 1, category: 0, adds: true)], "Sent back to the website")
+        XCTAssertEqual(plan.local, [.place(2, [.category(0)])], "Saved again in the library")
+    }
+
+    func testTheRecordKeptWhileSendingSendsAgainAfterAnInterruption() {
+        let remote: [Int64: Set<Int>] = [1: [0], 2: [0]]
+        let plan = FavoriteSyncPlan.make(local: [1: [.category(1)], 2: [.category(0)], 3: [.category(0)]], remote: remote, base: remote,
+                                         folders: [0, 1], unassigned: nil, localOnly: [])
+        XCTAssertEqual(Set(plan.site.map(\.id)), [1, 3])
+        let before = FavoriteSyncSafety.beforeSending(plan.settled, plan: plan, remote: remote)
+        XCTAssertEqual(before, [1: [0], 2: [0]], "Works still to send are recorded as the website held them")
+        // Cut short there: the next sync finds the library ahead and sends again rather than undoing it.
+        let again = FavoriteSyncPlan.make(local: [1: [.category(1)], 2: [.category(0)], 3: [.category(0)]], remote: remote, base: before,
+                                          folders: [0, 1], unassigned: nil, localOnly: [])
+        XCTAssertEqual(again.site, plan.site)
+        XCTAssertTrue(again.local.isEmpty)
+    }
+
+    func testWorksLeftAloneTravelToOtherDevicesAndStayTakenOut() throws {
+        let suites = ["kept-a-\(UUID().uuidString)", "kept-b-\(UUID().uuidString)"]
+        defer { for suite in suites { UserDefaults().removePersistentDomain(forName: suite) } }
+        let a = try XCTUnwrap(UserDefaults(suiteName: suites[0])), b = try XCTUnwrap(UserDefaults(suiteName: suites[1]))
+        let first = SiteFavoriteFolders(defaults: a), second = SiteFavoriteFolders(defaults: b)
+        let key = SiteFavoriteFolders.mangaKeys.kept
+        XCTAssertTrue(LibrarySyncAdapter.commonPreferences.contains(key))
+        XCTAssertTrue(LibrarySyncAdapter.booruPreferences.contains(SiteFavoriteFolders.booruKeys.kept))
+        let site = "a.example.org"
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        func carry(_ from: UserDefaults, _ to: UserDefaults) { to.set(from.object(forKey: key), forKey: key) }
+
+        var state = SiteFavoriteFolders.State()
+        state.ignored = [1, 2]
+        first.setState(state, for: site, now: day)
+        carry(a, b)
+        var other = SiteFavoriteFolders.State()
+        other.ignored = [3]
+        second.mergeKept(into: &other, site: site, now: day.addingTimeInterval(10))
+        XCTAssertEqual(other.ignored, [1, 2, 3], "What one device left alone, the other leaves alone too")
+        second.setState(other, for: site, now: day.addingTimeInterval(20))
+        let record = b.dictionary(forKey: key) as? [String: [String: Double]]
+        XCTAssertEqual(record?[site]?["1"], day.timeIntervalSince1970, "A choice merged in keeps its time")
+        XCTAssertEqual(record?[site]?["3"], day.addingTimeInterval(10).timeIntervalSince1970, "This device's own is added to the record")
+
+        // Put in a category's folder on the second device: no longer left alone, and the first follows.
+        other.ignored = [1, 3]
+        second.setState(other, for: site, now: day.addingTimeInterval(30))
+        carry(b, a)
+        var back = try XCTUnwrap(first.state(for: site))
+        first.mergeKept(into: &back, site: site, now: day.addingTimeInterval(40))
+        XCTAssertEqual(back.ignored, [1, 3], "Taken out on one device, it doesn't come back from another's copy")
+        first.setState(back, for: site, now: day.addingTimeInterval(50))
+        XCTAssertEqual((a.dictionary(forKey: key) as? [String: [String: Double]])?[site]?["2"], -day.addingTimeInterval(30).timeIntervalSince1970)
+    }
+
+    /// The comics website sync end to end, with the website's reads handed in and nothing sent.
+    @MainActor func testComicsFavoritesSyncKeepsWorksThroughShortReadsLargeRemovalsAndDeletedCategories() async throws {
+        let site = "safety-\(UUID().uuidString.prefix(8).lowercased()).example.org"
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: site, .path: "/", .name: "token", .value: "sample",
+                                                           .expires: Date().addingTimeInterval(86_400)]))
+        XCTAssertTrue(SiteAccount.signIn(session: [cookie], host: site))
+        let store = SiteFavoriteFolders.shared
+        defer {
+            SiteAccount.signOut(host: site)
+            store.remove(site, declined: false)
+            let key = SiteFavoriteFolders.mangaKeys.kept
+            var record = ContentPreferences.defaults.dictionary(forKey: key) ?? [:]
+            record[site] = nil
+            ContentPreferences.defaults.set(record, forKey: key)
+        }
+        let suite = "comics-safety-\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let env = AppEnvironment(database: try .inMemory(), browserPreferences: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        env.setCoverQueueActive(false)
+        let db = env.database
+        let category = try XCTUnwrap(db.createFolder(name: "Favorites 0").id), mine = try XCTUnwrap(db.createFolder(name: "Mine").id)
+        for id in 1...40 { _ = try db.upsertWork(galleryId: Int64(id), folderId: category, site: site) }
+        try db.addWork(galleryId: 1, folderID: mine)
+        var state = SiteFavoriteFolders.State(exclusive: true)
+        state.folders = [0: try db.identity(ofFolder: category)]
+        state.baseline = Dictionary(uniqueKeysWithValues: (1...40).map { (Int64($0), Set([0])) })
+        state.lastPull = Date()
+        store.setState(state, for: site)
+        func read(_ ids: ClosedRange<Int>?, complete: Bool = true, categories: [Int] = [0]) -> AccountFavorites {
+            var favorites = AccountFavorites(categories: categories.map { FavoriteCategory(id: $0, name: "Favorites \($0)", count: 1) },
+                                             members: Dictionary(uniqueKeysWithValues: (ids.map(Array.init) ?? []).map { (Int64($0), Set([categories[0]])) }),
+                                             exclusive: true)
+            favorites.complete = complete
+            return favorites
+        }
+        func saved() throws -> Set<Int64> { Set(try db.galleryIDs(inFolder: category)) }
+
+        // A: an empty read where forty were, and a read stopped at its limit, remove nothing.
+        _ = try await env.syncSiteFavorites(site: site, remote: read(nil))
+        XCTAssertEqual(try saved().count, 40, "An empty read is not forty removals")
+        _ = try await env.syncSiteFavorites(site: site, remote: read(1...5, complete: false))
+        XCTAssertEqual(try saved().count, 40, "A read cut short is not thirty-five removals")
+        XCTAssertEqual(store.state(for: site)?.baseline?.count, 40)
+
+        // D: gone from the website, a work leaves the category's folder but stays in the person's own.
+        _ = try await env.syncSiteFavorites(site: site, remote: read(6...40))
+        XCTAssertEqual(try saved(), Set((6...40).map(Int64.init)))
+        XCTAssertNotNil(try db.getWork(galleryId: 1), "Kept in a folder of the person's own")
+        XCTAssertEqual(try db.folderIDs(galleryId: 1), [mine])
+        XCTAssertNil(try db.getWork(galleryId: 2))
+        XCTAssertTrue(store.state(for: site)?.localOnly.contains(1) == true, "and in the app only from then on")
+        let next = try await env.syncSiteFavorites(site: site, remote: read(6...40))
+        XCTAssertEqual(next?.site, [], "It isn't sent back to the website")
+
+        // B: twenty of thirty-five gone at once waits for an answer, alerted once.
+        let held = try await env.syncSiteFavorites(site: site, remote: read(6...20))
+        XCTAssertNil(held)
+        XCTAssertEqual(try saved().count, 35, "Nothing is removed while the sync waits")
+        XCTAssertEqual(env.favoriteRemovalAlert?.removals.local, Set((21...40).map(Int64.init)))
+        XCTAssertEqual(env.siteFavoriteRemovalQuestion(site: site)?.removals.local.count, 20)
+        env.favoriteRemovalAlert = nil
+        _ = try await env.syncSiteFavorites(site: site, pull: false)
+        _ = try await env.syncSiteFavorites(site: site, remote: read(6...20))
+        XCTAssertNil(env.favoriteRemovalAlert, "The same question isn't alerted twice")
+        XCTAssertEqual(try saved().count, 35)
+        try await env.answerSiteFavoriteRemovals(site: site, remove: true, remote: read(6...20))
+        XCTAssertEqual(try saved(), Set((6...20).map(Int64.init)), "Agreed to, the removals are made")
+        XCTAssertNil(env.siteFavoriteRemovalQuestion(site: site))
+        _ = try await env.syncSiteFavorites(site: site, remote: read(6...20))
+        XCTAssertNil(store.state(for: site)?.pendingRemovals, "and not asked about again")
+
+        // Twelve taken out of the library at once: kept, they come back from the website.
+        for id in 6...17 { try db.deleteWork(galleryId: Int64(id)) }
+        let waiting = try await env.syncSiteFavorites(site: site, pull: false)
+        XCTAssertNil(waiting)
+        XCTAssertEqual(env.siteFavoriteRemovalQuestion(site: site)?.removals.site.count, 12)
+        try await env.answerSiteFavoriteRemovals(site: site, remove: false, remote: read(6...20))
+        XCTAssertEqual(try saved(), Set((6...20).map(Int64.init)), "Keeping everything saves them again")
+        XCTAssertNil(store.state(for: site)?.pendingRemovals)
+
+        // D: a category deleted on the website unlinks its folder, which keeps its works.
+        _ = try await env.syncSiteFavorites(site: site, remote: read(18...20, categories: [1]))
+        XCTAssertNil(store.state(for: site)?.folders[0])
+        XCTAssertEqual(Set(try db.galleryIDs(inFolder: category)).intersection(Set((6...17).map(Int64.init))), Set((6...17).map(Int64.init)))
+        XCTAssertNotNil(try db.getWork(galleryId: 6))
+    }
+}

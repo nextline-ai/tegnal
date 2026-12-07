@@ -1041,7 +1041,7 @@ public final class AppEnvironment: @unchecked Sendable {
         var added = 0
         if intoCategoryFolders {
             let categories = try await MangaContentSource.shared.favoriteCategories()
-            for category in categories where category.count > 0 {
+            for category in categories where category.count != 0 {
                 try Task.checkCancellation()
                 let folder = try database.createFolder(name: category.name)
                 added += try await importAccountFavorites(category: category.id, folder: folder.id, joinsExisting: true)
@@ -1092,6 +1092,8 @@ public final class AppEnvironment: @unchecked Sendable {
     static let favoriteSendsPerSync = 30
     /// A website whose favorites can be synced, waiting for the person to choose how to start.
     public internal(set) var favoriteSetupOffer: SiteFavoritesSetupOffer?
+    /// Removals a website's favorites sync held back, shown once as an alert; settings keep asking.
+    var favoriteRemovalAlert: FavoriteRemovalQuestion?
     /// Pages on screen that ask how a signed-in website's favorites start syncing themselves, as the
     /// import page does right after a sign-in; the app's own sheet waits while one is shown.
     var favoriteSetupShownInPlace = 0
@@ -1348,44 +1350,87 @@ public final class AppEnvironment: @unchecked Sendable {
         let content = SiteContent.for(site)
         let remote: [Int64: Set<Int>]
         var favorites = fetched
+        var short = false
         if favorites == nil, pull || missing || state.baseline == nil { favorites = try await content.accountFavoriteLists() }
         if let favorites {
-            remote = favorites.members
             state.exclusive = favorites.exclusive
             state.lastPull = Date()
-            // A category or list removed on the website lets its folder go; the folder keeps its works.
+            // A read that stopped short, or found nothing where the last sync found several, can't
+            // tell what went from the website: what it missed stays as the last sync left it.
+            short = FavoriteSyncSafety.isShort(favorites, baseline: state.baseline)
+            remote = short ? FavoriteSyncSafety.filled(favorites.members, baseline: state.baseline, exclusive: favorites.exclusive) : favorites.members
             let existing = Set(favorites.categories.map(\.id))
-            for category in state.folders.keys where !existing.contains(category) { state.folders[category] = nil }
-            if let unassigned = state.unassigned, !existing.contains(unassigned) {
-                state.unassigned = favorites.spareCategory(besides: Set(state.folders.keys))
+            if !short {
+                // A category or list removed on the website lets its folder go; the folder keeps its
+                // works, which stay in the app only from then on.
+                for (category, identity) in state.folders where !existing.contains(category) {
+                    if let id = try database.folderID(identity: identity) { state.localOnly.formUnion(try database.galleryIDs(inFolder: id)) }
+                    state.folders[category] = nil
+                }
+                if let unassigned = state.unassigned, !existing.contains(unassigned) {
+                    state.unassigned = favorites.spareCategory(besides: Set(state.folders.keys))
+                }
             }
             // Every category holding favorites keeps a folder: one filled on the website later, or one
             // whose folder went missing, gets one now and takes its works from the website.
             let linked = try linkCategoryFolders(favorites, state: &state)
             if !linked.isEmpty, let baseline = state.baseline { state.baseline = baseline.mapValues { $0.subtracting(linked) } }
         } else { remote = state.baseline ?? [:] }
+        let readInFull = favorites != nil && !short
         var folders: [Int: Int64] = [:]
         for (category, identity) in state.folders { folders[category] = try database.folderID(identity: identity) }
         let exclusive = state.exclusive ?? true
-        // Works deleted in the app only while the website was read are left alone too.
+        // Works deleted in the app only while the website was read are left alone too, and so are
+        // the ones the person's other devices left alone.
         if let stored = store.state(for: site)?.ignored { state.ignored = (state.ignored ?? []).union(stored) }
+        store.mergeKept(into: &state, site: site)
         // Read after the website answers, so a change made meanwhile is not lost.
-        let plan = FavoriteSyncPlan.make(local: try savedFavoritePlaces(folders: folders), remote: remote, base: state.baseline,
+        var plan = FavoriteSyncPlan.make(local: try savedFavoritePlaces(folders: folders), remote: remote, base: state.baseline,
                                          folders: Set(folders.keys), unassigned: state.unassigned, localOnly: state.localOnly,
                                          exclusive: exclusive, ignored: state.ignored ?? [])
+        if short { plan = FavoriteSyncSafety.withoutRemovals(plan, remote: remote, base: state.baseline) }
+        // Removals too many to be ordinary wait for the person; until then nothing changes on either side.
+        if let question = FavoriteSyncSafety.question(plan, synced: state.baseline?.count ?? 0, approved: state.approvedRemovals) {
+            holdSiteFavorites(site: site, state: &state, question: question)
+            return nil
+        }
+        if var pending = state.pendingRemovals {
+            // Only a full read can tell whether the website still lacks what it lacked.
+            pending.site = []
+            if readInFull { pending.local = [] }
+            if !pending.isEmpty { holdSiteFavorites(site: site, state: &state, question: nil); return nil }
+            state.pendingRemovals = nil
+            if favoriteRemovalAlert?.site == site { favoriteRemovalAlert = nil }
+        }
         var settled = plan.settled
         state.localOnly.formUnion(plan.keepLocal)
         state.localOnly.subtract(plan.stopKeepingLocal)
         if !plan.stopIgnoring.isEmpty { state.ignored?.subtract(plan.stopIgnoring) }
-        // Recorded first, so the folder changes below are not taken for new ones made by hand.
-        state.baseline = settled
-        store.setState(state, for: site)
+        // A work gone from the website leaves its category folders only: one the person also keeps in
+        // a folder of their own stays there, in the app only from then on.
         let linked = Set(folders.values)
+        var managed = linked
+        for other in store.syncedSites where other != site {
+            for identity in (store.state(for: other)?.folders ?? [:]).values { if let id = try database.folderID(identity: identity) { managed.insert(id) } }
+        }
         let unfiled = try database.unfiledFolderID()
+        if let downloads = try database.downloadsFolderID() { managed.insert(downloads) }
+        managed.insert(unfiled)
+        var staying = Set<Int64>()
+        for case .remove(let id) in plan.local {
+            if !Set(try database.folderIDs(galleryId: id)).subtracting(managed).isEmpty { staying.insert(id) }
+        }
+        state.localOnly.formUnion(staying)
+        // Recorded before the folders change, so those changes are not taken for new ones made by
+        // hand; a work with a request still to send is recorded as the website held it until it is sent.
+        state.baseline = FavoriteSyncSafety.beforeSending(settled, plan: plan, remote: remote)
+        store.setState(state, for: site)
         for change in plan.local {
             switch change {
             case .remove(let id):
-                try database.deleteWork(galleryId: id)
+                if staying.contains(id) {
+                    try database.removeWork(galleryId: id, fromFolders: Set(try database.folderIDs(galleryId: id)).intersection(linked))
+                } else { try database.deleteWork(galleryId: id) }
             case .place(let id, let places):
                 let targets = Set(places.compactMap { $0.category.flatMap { folders[$0] } })
                 let current = try database.folderIDs(galleryId: id)
@@ -1424,7 +1469,9 @@ public final class AppEnvironment: @unchecked Sendable {
         }
         // A work the website won't keep stays in the app only.
         for id in refused { state.localOnly.insert(id); settled[id] = remote[id] }
-        if favorites != nil { try dropEmptiedCategoryFolders(state: &state, settled: settled) }
+        if readInFull { try dropEmptiedCategoryFolders(state: &state, settled: settled) }
+        state.approvedRemovals = FavoriteSyncSafety.remaining(state.approvedRemovals, plan: plan, settled: settled, readInFull: readInFull)
+        // Saved once the website's requests are done.
         state.baseline = settled
         if let stored = store.state(for: site)?.ignored {
             state.ignored = (state.ignored ?? []).union(stored.subtracting(plan.stopIgnoring))
@@ -1433,6 +1480,55 @@ public final class AppEnvironment: @unchecked Sendable {
         if plan.local.contains(where: { if case .place = $0 { return true } else { return false } }) { startCoverQueue() }
         favoriteFoldersRevision += 1
         return plan
+    }
+
+    /// Keeps a website's favorites as they are while removals wait for the person's answer, and
+    /// alerts them once to a new question.
+    @MainActor private func holdSiteFavorites(site: String, state: inout SiteFavoriteFolders.State, question: FavoriteRemovals?) {
+        if var question {
+            question.alerted = state.pendingRemovals?.alerted ?? false
+            state.pendingRemovals = question
+        }
+        if let pending = state.pendingRemovals, !pending.alerted, favoriteRemovalAlert == nil {
+            state.pendingRemovals?.alerted = true
+            favoriteRemovalAlert = siteFavoriteRemovalQuestion(site: site, removals: pending)
+        }
+        SiteFavoriteFolders.shared.setState(state, for: site)
+        favoriteFoldersRevision += 1
+    }
+
+    /// The removals a website's favorites sync holds back, waiting for the person's answer.
+    func siteFavoriteRemovalQuestion(site: String) -> FavoriteRemovalQuestion? {
+        _ = favoriteFoldersRevision
+        return SiteFavoriteFolders.shared.state(for: site)?.pendingRemovals.map { siteFavoriteRemovalQuestion(site: site, removals: $0) }
+    }
+
+    private func siteFavoriteRemovalQuestion(site: String, removals: FavoriteRemovals) -> FavoriteRemovalQuestion {
+        let host = SiteScope.$site.withValue(site) { MangaUrls.configuredHost }
+        return FavoriteRemovalQuestion(site: site, name: host.isEmpty ? site : host, removals: removals)
+    }
+
+    /// The person's answer to removals a website's favorites sync held back: make them, or keep every
+    /// favorite and put back what is missing on each side. Either answer counts once; the next sync
+    /// carries it out and doesn't ask about the same removals again.
+    @MainActor func answerSiteFavoriteRemovals(site: String, remove: Bool, remote fetched: AccountFavorites? = nil) async throws {
+        if favoriteRemovalAlert?.site == site { favoriteRemovalAlert = nil }
+        // A sync under way would save its own copy of the question over the answer.
+        while syncingFavorites.contains(site), !Task.isCancelled { try await Task.sleep(for: .milliseconds(200)) }
+        let store = SiteFavoriteFolders.shared
+        guard var state = store.state(for: site), let question = state.pendingRemovals else { return }
+        state.pendingRemovals = nil
+        if remove {
+            var approved = state.approvedRemovals ?? FavoriteRemovals()
+            approved.local.formUnion(question.local)
+            approved.site.formUnion(question.site)
+            state.approvedRemovals = approved
+        } else {
+            state.baseline = FavoriteSyncSafety.keepingEverything(question, baseline: state.baseline)
+        }
+        store.setState(state, for: site)
+        favoriteFoldersRevision += 1
+        _ = try await syncSiteFavorites(site: site, remote: fetched)
     }
 
     /// Keeps the Downloads folder in step with downloads: a finished download saved nowhere goes in,

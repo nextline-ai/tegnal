@@ -61,8 +61,8 @@ struct LibrarySyncAdapter {
     let booru: BooruStore
     let mangaDefaults: UserDefaults
     let booruDefaults: UserDefaults
-    static let commonPreferences = ["site_verified", "app.language", "app_theme", "booru.app_theme", "video.app_theme", "manga.defaultTags", "manga.defaultExcludedTags", "manga.artistLanguage", "manga.tagLanguage", "search.retentionDays", "search.rememberHistory", "reader.translationLanguage", CloudTranslationSwitch.key, LibrarySavePreferences.defaultFolderKey, LibrarySavePreferences.rulesEnabledKey, RecentWorks.limitKey]
-    static let booruPreferences = ["search.retentionDays", "reader.translationLanguage", "booru.rememberHistory", "booru.showNotes", RecentImages.limitKey,
+    static let commonPreferences = ["site_verified", "app.language", "app_theme", "booru.app_theme", "video.app_theme", "manga.defaultTags", "manga.defaultExcludedTags", "manga.artistLanguage", "manga.tagLanguage", "search.retentionDays", "search.rememberHistory", "reader.translationLanguage", CloudTranslationSwitch.key, LibrarySavePreferences.defaultFolderKey, LibrarySavePreferences.rulesEnabledKey, RecentWorks.limitKey, SiteFavoriteFolders.mangaKeys.kept]
+    static let booruPreferences = ["search.retentionDays", "reader.translationLanguage", "booru.rememberHistory", "booru.showNotes", RecentImages.limitKey, SiteFavoriteFolders.booruKeys.kept,
                                    // 2D AI 배우기: the daily goal, sound and whether the welcome has been seen go with the learner.
                                    "study.goal", "study.sound", "study.welcomed"]
     static let columns: [String: [String]] = [

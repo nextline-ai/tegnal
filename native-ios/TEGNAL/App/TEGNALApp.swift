@@ -320,6 +320,8 @@ struct TEGNALApp: App {
             )) { offer in
                 SiteFavoritesSetupSheet(offer: offer, sync: env.booruAccounts)
             }
+            // A favorites sync that would remove many favorites waits; the person is told once.
+            .favoriteRemovalAlert(env, allowed: env.isOnboardingCompleted && !stage.coversScreen && env.favoriteSetupOffer == nil && env.booruAccounts.setupOffer == nil)
             // A staged restore waits for the app to be closed and opened again; nothing is usable until then.
             // Last among the covers, so it sits above whatever else is showing.
             .appFullScreenCover(isPresented: Binding(get: { env.backups.pendingRestore != nil }, set: { _ in })) {
