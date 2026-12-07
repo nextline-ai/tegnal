@@ -13,9 +13,11 @@ import '../backup/backup_retention.dart';
 import '../booru/booru_store.dart';
 import '../storage/app_database.dart';
 import '../storage/folder_rules.dart';
+import '../support/app_platform.dart';
 import '../support/l10n.dart';
 import '../support/preferences.dart';
 import '../support/swift_json.dart';
+import 'desktop_google_auth.dart';
 import 'library_sync_adapter.dart';
 import 'library_sync_record.dart';
 
@@ -114,11 +116,13 @@ abstract interface class DriveTasteFiles {
 }
 
 /// Google Sign-In (Android's Credential Manager and authorization APIs) plus the Drive
-/// REST API with the non-sensitive `drive.file` scope.
+/// REST API with the non-sensitive `drive.file` scope. Windows and Linux have no Google Sign-In
+/// SDK: they sign in through the browser with [DesktopGoogleAuth] instead.
 class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFiles {
-  GoogleDriveBackend({String? serverClientID, http.Client? client})
+  GoogleDriveBackend({String? serverClientID, http.Client? client, DesktopGoogleAuth? desktop})
     : _serverClientID = serverClientID ?? const String.fromEnvironment('GOOGLE_WEB_CLIENT_ID'),
-      _client = client ?? http.Client();
+      _client = client ?? http.Client(),
+      _desktop = desktop ?? (AppPlatform.isDesktop ? DesktopGoogleAuth(scopes: scopes) : null);
 
   static const scopes = ['https://www.googleapis.com/auth/drive.file'];
   static const _folderType = 'application/vnd.google-apps.folder';
@@ -127,12 +131,13 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
 
   final String _serverClientID;
   final http.Client _client;
+  final DesktopGoogleAuth? _desktop;
   Future<void>? _initialized;
   DriveAccount? _account;
   String? _folder;
 
   @override
-  bool get isConfigured => _serverClientID.isNotEmpty;
+  bool get isConfigured => _desktop?.isConfigured ?? _serverClientID.isNotEmpty;
 
   Future<void> _initialize() => _initialized ??= GoogleSignIn.instance.initialize(serverClientId: _serverClientID);
 
@@ -152,6 +157,11 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
   @override
   Future<DriveAccount?> restore({DriveAccount? known}) async {
     if (!isConfigured) return null;
+    if (_desktop case final desktop?) {
+      // The saved sign-in is enough; its token is renewed when Drive is first used, so an offline start stays connected.
+      final account = await desktop.restore();
+      return _account = account == null ? null : DriveAccount(id: account.id, email: account.email);
+    }
     await _initialize();
     if (known != null) {
       // The account connected before: its Drive access is checked quietly, with no sign-in.
@@ -170,6 +180,16 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
   @override
   Future<DriveAccount> connect() async {
     if (!isConfigured) throw const DriveAuthorizationError();
+    if (_desktop case final desktop?) {
+      final DesktopGoogleAccount account;
+      try {
+        account = await desktop.connect();
+      } on DesktopSignInError catch (error) {
+        throw DriveConsentError(error.reason);
+      }
+      _folder = null;
+      return _account = DriveAccount(id: account.id, email: account.email);
+    }
     await _initialize();
     final account = await GoogleSignIn.instance.authenticate(scopeHint: scopes);
     try {
@@ -187,6 +207,7 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
     _account = null;
     _folder = null;
     if (!isConfigured) return;
+    if (_desktop case final desktop?) return desktop.disconnect();
     await _initialize();
     try {
       await GoogleSignIn.instance.disconnect();
@@ -199,6 +220,15 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
   Future<String> _bearer() async {
     final account = _account;
     if (account == null) throw const DriveAuthorizationError();
+    if (_desktop case final desktop?) {
+      try {
+        return await desktop.accessToken();
+      } on DesktopSignInError catch (error) {
+        // Revoked or expired access signs out; anything else (Google busy, a 5xx) is a failed request to retry later.
+        if (const {'invalid_grant', 'signed_out', 'invalid_client', 'unauthorized_client'}.contains(error.reason)) throw const DriveAuthorizationError();
+        throw const DriveRequestError(503);
+      }
+    }
     final token = await _token(account);
     if (token == null) throw const DriveAuthorizationError();
     return token;
@@ -210,7 +240,11 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
     var response = await request(headers(token));
     if (response.statusCode == 401) {
       // A cached token can be stale; drop it once and ask again without prompting.
-      await GoogleSignInPlatform.instance.clearAuthorizationToken(ClearAuthorizationTokenParams(accessToken: token));
+      if (_desktop case final desktop?) {
+        desktop.invalidate(token);
+      } else {
+        await GoogleSignInPlatform.instance.clearAuthorizationToken(ClearAuthorizationTokenParams(accessToken: token));
+      }
       token = await _bearer();
       response = await request(headers(token));
     }
@@ -540,6 +574,8 @@ class LibraryDriveSync extends ChangeNotifier {
     } on DriveConsentError catch (error) {
       debugPrint('Google Drive access: ${error.reason}');
       return L10n.text('Unable to connect Google Account: %@', [error.reason]);
+    } on DesktopSignInCancelled {
+      return null;
     } on GoogleSignInException catch (error) {
       if (error.code == GoogleSignInExceptionCode.canceled) return null;
       debugPrint('Google sign-in: ${error.code.name} ${error.description ?? ''}');

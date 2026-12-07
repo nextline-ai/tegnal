@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../core/content/manga_urls.dart' show ContentPreferences;
+import '../../core/support/app_platform.dart';
 import '../../core/support/preferences.dart';
 import 'image_translation.dart' show TranslationLanguage;
 import 'reader_models.dart';
@@ -33,6 +34,8 @@ abstract final class FeedTitleTranslation {
 
   /// The language a library's titles are translated into, or null while its switch is off.
   static String? target({required bool video, Preferences? defaults}) {
+    // ML Kit translates on the phone only: a computer's lists keep their titles as the website gives them.
+    if (!AppPlatform.hasImageTranslation) return null;
     final store = defaults ?? FeedTitleTranslation.store(video: video);
     if ((store.boolean(key(video: video)) ?? isOnByDefault(video: video)) != true) return null;
     return TranslationLanguage.resolved(store.string(languageKey(video: video)) ?? 'system');

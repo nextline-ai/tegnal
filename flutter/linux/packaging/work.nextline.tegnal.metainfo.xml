@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata for Flathub and Linux software centres. Check it with
+     `flatpak run --command=flatpak-builder-lint org.flatpak.Builder appstream <this file>`
+     and `appstreamcli validate --explain <this file>`. -->
+<component type="desktop-application">
+  <id>work.nextline.tegnal</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <name>TEGNAL</name>
+  <summary>Read comics, browse art, learn AI</summary>
+  <summary xml:lang="ko">만화와 그림을 보고 AI를 배우는 앱</summary>
+  <summary xml:lang="ja">漫画とイラストを見て、AIを学ぶアプリ</summary>
+
+  <developer id="work.nextline">
+    <name>NextLine</name>
+  </developer>
+
+  <description>
+    <p>
+      TEGNAL brings comics and illustrations together in one library, and teaches how image AI works along the way.
+      The app contains no websites of its own: connect the address of a site you use and TEGNAL shows its works in the app.
+    </p>
+    <p xml:lang="ko">
+      TEGNAL은 만화와 일러스트를 앱 하나로 보고, 그림 AI가 어떻게 움직이는지도 함께 배우는 앱입니다.
+      앱에 사이트가 들어 있지는 않습니다. 쓰는 사이트의 주소를 연결하면 그 사이트의 작품을 앱 화면으로 보여 줍니다.
+    </p>
+    <p xml:lang="ja">
+      TEGNALは漫画とイラストをひとつのライブラリで楽しみながら、画像AIの仕組みも学べるアプリです。
+      アプリにサイトは含まれていません。使っているサイトのアドレスをつなぐと、そのサイトの作品をアプリの画面で表示します。
+    </p>
+    <p>Viewing mode:</p>
+    <p xml:lang="ko">감상 모드:</p>
+    <p xml:lang="ja">鑑賞モード:</p>
+    <ul>
+      <li>Read comics page by page or as one long scroll, with resume and bookmarks</li>
+      <li xml:lang="ko">만화를 한 장씩 넘기거나 세로로 이어 읽고, 읽던 곳과 북마크를 기억합니다</li>
+      <li xml:lang="ja">漫画を1ページずつ、または縦に続けて読み、続きとブックマークを覚えます</li>
+      <li>Browse several image boards at once, with full-size images, GIFs, videos, pools and notes</li>
+      <li xml:lang="ko">여러 이미지 보드를 함께 둘러보고 고해상도 이미지, GIF, 동영상, 풀, 노트까지 봅니다</li>
+      <li xml:lang="ja">複数の画像ボードをまとめて閲覧し、高解像度画像、GIF、動画、プール、ノートまで表示します</li>
+      <li>Save works into folders and smart folders that sort themselves by tag</li>
+      <li xml:lang="ko">작품을 폴더와 태그에 따라 알아서 정리되는 스마트 폴더에 저장합니다</li>
+      <li xml:lang="ja">作品をフォルダや、タグで自動的に整理されるスマートフォルダに保存します</li>
+      <li>Smart recommendations and a monthly recap, worked out on your own computer</li>
+      <li xml:lang="ko">스마트 추천과 월간 리캡은 내 컴퓨터 안에서 계산합니다</li>
+      <li xml:lang="ja">スマートおすすめと月刊リキャップは自分のコンピューターの中で計算します</li>
+    </ul>
+    <p>Learning mode:</p>
+    <p xml:lang="ko">학습 모드:</p>
+    <p xml:lang="ja">学習モード:</p>
+    <ul>
+      <li>AI Lab: a card deck, short episodes and a cheat sheet about image generation</li>
+      <li xml:lang="ko">AI 실험실: 그림 생성을 다루는 카드 덱, 짧은 에피소드, 치트 시트</li>
+      <li xml:lang="ja">AIラボ:画像生成を扱うカードデッキ、短いエピソード、チートシート</li>
+      <li>Learn 2D AI: a course on the tags image models understand</li>
+      <li xml:lang="ko">2D AI 배우기: 그림 모델이 알아듣는 태그를 익히는 코스</li>
+      <li xml:lang="ja">2D AIを学ぶ:画像モデルが理解するタグを覚えるコース</li>
+    </ul>
+    <p>
+      Connected sites can show content for adults. That content comes from the sites you connect, not from the app.
+    </p>
+    <p xml:lang="ko">
+      연결한 사이트에 따라 성인용 콘텐츠가 보일 수 있습니다. 그 콘텐츠는 앱이 아니라 연결한 사이트에서 옵니다.
+    </p>
+    <p xml:lang="ja">
+      つないだサイトによっては成人向けのコンテンツが表示されることがあります。そのコンテンツはアプリではなく、つないだサイトから届きます。
+    </p>
+  </description>
+
+  <launchable type="desktop-id">work.nextline.tegnal.desktop</launchable>
+
+  <!-- TODO before submitting: desktop screenshots at 16:9, hosted at a stable URL
+       (for example the GitHub repository's .github/assets/). Flathub requires at least one. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>Comics library</caption>
+      <image>https://raw.githubusercontent.com/nextline-ai/tegnal/main/.github/assets/desktop/linux-1.png</image>
+    </screenshot>
+  </screenshots>
+
+  <url type="homepage">https://nextline.work</url>
+  <url type="bugtracker">https://github.com/nextline-ai/tegnal/issues</url>
+  <url type="vcs-browser">https://github.com/nextline-ai/tegnal</url>
+  <url type="contact">https://discord.gg/DFT9Hm66Gz</url>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#f2f2f7</color>
+    <color type="primary" scheme_preference="dark">#1c1c1e</color>
+  </branding>
+
+  <requires>
+    <display_length compare="ge">400</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <categories>
+    <category>Graphics</category>
+    <category>Viewer</category>
+    <category>Education</category>
+  </categories>
+  <keywords>
+    <keyword>comics</keyword>
+    <keyword>manga</keyword>
+    <keyword>booru</keyword>
+    <keyword>illustration</keyword>
+    <keyword>image viewer</keyword>
+    <keyword>AI</keyword>
+  </keywords>
+
+  <!-- The app ships no content, but connected sites can show nudity and sexual content
+       (the phone versions are rated 17+/18+). Chat and cloud translation send text and
+       pictures to NextLine's server. Confirm with the questionnaire at https://hughsie.github.io/oars/generate.html -->
+  <content_rating type="oars-1.1">
+    <content_attribute id="violence-cartoon">moderate</content_attribute>
+    <content_attribute id="violence-fantasy">moderate</content_attribute>
+    <content_attribute id="violence-realistic">mild</content_attribute>
+    <content_attribute id="violence-bloodshed">moderate</content_attribute>
+    <content_attribute id="sex-nudity">intense</content_attribute>
+    <content_attribute id="sex-themes">intense</content_attribute>
+    <content_attribute id="language-profanity">moderate</content_attribute>
+    <content_attribute id="language-humor">mild</content_attribute>
+    <content_attribute id="social-info">mild</content_attribute>
+  </content_rating>
+
+  <releases>
+    <release version="1.8.3" date="2026-12-06">
+      <description>
+        <p>First release for Linux.</p>
+      </description>
+    </release>
+  </releases>
+</component>

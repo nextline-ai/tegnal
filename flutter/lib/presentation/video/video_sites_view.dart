@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
 import '../../core/video/video_account.dart';
 import '../../core/video/video_downloads.dart' show VideoDownloadPreferences;
@@ -192,22 +193,25 @@ class _VideoSiteSettingsViewState extends State<VideoSiteSettingsView> {
             ),
           ],
         ),
-        const SizedBox(height: 28),
-        // The account of this website: shown while it is the one browsed, as the sign-in is kept under its address.
-        ListenableBuilder(
-          listenable: Listenable.merge([VideoStore.shared, VideoAccount.changes]),
-          builder: (context, _) => VideoStore.shared.selectedSite?.id == _site.id
-              ? VideoAccountSection(site: _site)
-              : FormSection(
-                  prominentHeader: true,
-                  rowColor: row,
-                  header: Text(L10n.text('video.account')),
-                  footer: Text(L10n.text('video.account.footer')),
-                  children: [
-                    SettingsLinkRow(title: L10n.text('Sign In to Website'), tinted: true, chevron: false, onTap: () => VideoStore.shared.select(_site)),
-                  ],
-                ),
-        ),
+        // The account of this website: shown while it is the one browsed, as the sign-in is kept under its address. The
+        // sign-in is the website's own page in a web view, which a computer doesn't have.
+        if (AppPlatform.hasWebView) ...[
+          const SizedBox(height: 28),
+          ListenableBuilder(
+            listenable: Listenable.merge([VideoStore.shared, VideoAccount.changes]),
+            builder: (context, _) => VideoStore.shared.selectedSite?.id == _site.id
+                ? VideoAccountSection(site: _site)
+                : FormSection(
+                    prominentHeader: true,
+                    rowColor: row,
+                    header: Text(L10n.text('video.account')),
+                    footer: Text(L10n.text('video.account.footer')),
+                    children: [
+                      SettingsLinkRow(title: L10n.text('Sign In to Website'), tinted: true, chevron: false, onTap: () => VideoStore.shared.select(_site)),
+                    ],
+                  ),
+          ),
+        ],
       ],
     );
   }

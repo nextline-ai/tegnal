@@ -6,14 +6,13 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/lab/lab_course.dart';
 import '../../core/lab/lab_shop.dart';
 import '../../core/lab/lab_store.dart';
+import '../../core/support/app_share.dart';
 import '../../core/support/l10n.dart';
-import '../../core/support/privacy_settings.dart';
 import '../design/glass.dart';
 import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
@@ -814,9 +813,8 @@ class _LabEngraveViewState extends State<LabEngraveView> with TickerProviderStat
   }
 }
 
-const _screen = MethodChannel('work.nextline.tegnal/screen');
-
-/// Shares a picture of the card under [key] through the system share sheet, as the iOS ShareLink does.
+/// Shares a picture of the card under [key] through the system share sheet, as the iOS ShareLink does; a computer saves it
+/// where the person chooses.
 Future<void> labShare(GlobalKey key, String title) async {
   final boundary = key.currentContext?.findRenderObject() as RenderRepaintBoundary?;
   if (boundary == null) return;
@@ -830,7 +828,7 @@ Future<void> labShare(GlobalKey key, String title) async {
     await folder.create(recursive: true);
     final file = File('${folder.path}/TEGNAL AI Lab.png');
     await file.writeAsBytes(data.buffer.asUint8List());
-    await AppAway.run(() => _screen.invokeMethod<void>('shareImage', {'path': file.path, 'title': title}));
+    await AppShare.image(file, title: title);
   } on Object catch (error) {
     debugPrint('Lab share: $error');
   }

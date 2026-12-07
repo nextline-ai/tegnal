@@ -39,6 +39,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  msix: ^3.18.0
 
 flutter:
   uses-material-design: true
@@ -60,3 +61,24 @@ flutter:
     - family: Pretendard JP
       fonts:
         - asset: assets/fonts/PretendardJPVariable.ttf
+
+# Microsoft Store package (Windows). Build the app first, then package it:
+#   flutter build windows --release --dart-define=TEGNAL_VERSION=<x.y.z>
+#   dart run msix:create
+# identity_name and publisher come from Partner Center (Product management > Product identity)
+# and must match it exactly; the Store signs the package, so nothing is signed here.
+# msix_version keeps its last part 0 (the Store reserves it) and must rise with every upload.
+msix_config:
+  display_name: TEGNAL
+  publisher_display_name: NextLine
+  identity_name: NextLine.TEGNAL # TODO: Package/Identity/Name from Partner Center
+  publisher: CN=00000000-0000-0000-0000-000000000000 # TODO: Package/Identity/Publisher from Partner Center
+  msix_version: 1.8.3.0
+  logo_path: assets/branding/app-icon.png
+  capabilities: internetClient
+  languages: en-us, ko-kr, ja-jp
+  architecture: x64
+  os_min_version: 10.0.17763.0
+  build_windows: false
+  store: true
+  output_name: tegnal

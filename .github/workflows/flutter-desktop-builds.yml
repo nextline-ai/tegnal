@@ -17,6 +17,10 @@ concurrency:
 
 env:
   FLUTTER_VERSION: 3.50.0
+  # Google Drive sync's "Desktop app" OAuth client (docs: google-drive-setup). Without these
+  # repository secrets the build runs with Drive switched off.
+  GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.GOOGLE_DESKTOP_CLIENT_ID }}
+  GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.GOOGLE_DESKTOP_CLIENT_SECRET }}
 
 jobs:
   build:
@@ -66,6 +70,7 @@ jobs:
         shell: bash
         run: |
           echo "TEGNAL_VERSION=$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)" >> "$GITHUB_ENV"
+          echo "TEGNAL_BUILD=$(sed -n 's/^version: [^+]*+\(.*\)/\1/p' pubspec.yaml)" >> "$GITHUB_ENV"
 
       - name: Resolve packages
         run: flutter pub get
@@ -74,7 +79,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          flutter build windows --release --dart-define=TEGNAL_VERSION=$env:TEGNAL_VERSION
+          flutter build windows --release --dart-define=TEGNAL_VERSION=$env:TEGNAL_VERSION --dart-define=TEGNAL_BUILD=$env:TEGNAL_BUILD --dart-define=GOOGLE_DESKTOP_CLIENT_ID=$env:GOOGLE_DESKTOP_CLIENT_ID --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET=$env:GOOGLE_DESKTOP_CLIENT_SECRET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "tegnal-$env:TEGNAL_VERSION-windows-x64.zip"
 
@@ -82,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          flutter build linux --release --dart-define=TEGNAL_VERSION=$TEGNAL_VERSION
+          flutter build linux --release --dart-define=TEGNAL_VERSION=$TEGNAL_VERSION --dart-define=TEGNAL_BUILD=$TEGNAL_BUILD --dart-define=GOOGLE_DESKTOP_CLIENT_ID="$GOOGLE_DESKTOP_CLIENT_ID" --dart-define=GOOGLE_DESKTOP_CLIENT_SECRET="$GOOGLE_DESKTOP_CLIENT_SECRET"
           tar -czf "tegnal-$TEGNAL_VERSION-linux-x64.tar.gz" -C build/linux/x64/release bundle
 
       # A build that compiles can still fail at launch; each one runs for a while to show it starts.
@@ -107,6 +112,16 @@ jobs:
           Start-Sleep -Seconds 25
           if ($app.HasExited) { Write-Error "The app exited with $($app.ExitCode) before the timeout"; exit 1 }
           Stop-Process -Id $app.Id
+
+      # The Microsoft Store package (unsigned: the Store signs it). msix_config in pubspec.yaml
+      # must carry the Partner Center identity before this package can be uploaded.
+      - name: Package for the Microsoft Store
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dart run msix:create --store
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item build/windows/x64/runner/Release/tegnal.msix "tegnal-$env:TEGNAL_VERSION-windows-x64.msix"
 
       - name: Upload build
         uses: actions/upload-artifact@v7

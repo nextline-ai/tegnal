@@ -12,6 +12,7 @@ import '../../core/content/site_account.dart';
 import '../../core/content/site_favorites_sync.dart';
 import '../../core/migration/other_app_file.dart';
 import '../../core/support/document_files.dart';
+import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
 import '../../core/video/video_sources.dart';
 import '../../core/video/video_account.dart';
@@ -1126,7 +1127,8 @@ class _ComicSiteImportRowState extends State<_ComicSiteImportRow> {
   }
 
   Future<void> _signIn() async {
-    var cookies = !_canSignIn;
+    // A computer has no web view for the website's own page: pasted cookies are its sign-in.
+    var cookies = !_canSignIn || !AppPlatform.hasWebView;
     if (!cookies && !_scoped(() => MangaUrls.usesSiteSession)) {
       final choice = await showCupertinoModalPopup<bool>(
         context: context,
@@ -1272,7 +1274,8 @@ class _BooruServerImportRowState extends State<_BooruServerImportRow> {
         name: server.displayName,
         colors: colors,
         status: L10n.text('Not Signed In'),
-        action: _rowAction(context, key: const Key('websiteImport.signIn'), title: 'Sign In', onTap: sync == null ? null : _signIn),
+        // The sign-in is the website's own page in a web view, which a computer doesn't have.
+        action: _rowAction(context, key: const Key('websiteImport.signIn'), title: 'Sign In', onTap: sync == null || !AppPlatform.hasWebView ? null : _signIn),
       );
     }
     if (sync?.state(server) != null) {
@@ -1348,7 +1351,7 @@ class _VideoSiteImportRowState extends State<_VideoSiteImportRow> {
           name: name,
           colors: colors,
           status: L10n.text('Not Signed In'),
-          action: _rowAction(context, key: const Key('websiteImport.signIn'), title: 'Sign In', onTap: _signIn),
+          action: _rowAction(context, key: const Key('websiteImport.signIn'), title: 'Sign In', onTap: AppPlatform.hasWebView ? _signIn : null),
         );
       }
       return _WebsiteImportRow(

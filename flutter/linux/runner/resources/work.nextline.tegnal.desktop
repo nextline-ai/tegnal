@@ -1,11 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=TEGNAL
-Comment=Personal comics and image library
-Comment[ko]=나만의 만화와 이미지 라이브러리
-Comment[ja]=自分だけの漫画と画像ライブラリ
+Comment=Read comics, browse art, learn AI
+Comment[ko]=만화와 그림을 보고 AI를 배우는 앱
+Comment[ja]=漫画とイラストを見て、AIを学ぶアプリ
 Exec=tegnal
 Icon=work.nextline.tegnal
 Terminal=false
-Categories=Graphics;Viewer;
+Categories=Graphics;Viewer;Education;
+Keywords=comics;manga;booru;illustration;image;viewer;AI;
 StartupWMClass=work.nextline.tegnal
+StartupNotify=true

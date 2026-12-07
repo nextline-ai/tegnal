@@ -490,11 +490,12 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
         // The Claude switch and the viewer's translation options (they left the viewer's settings, which open them here).
-        settingsSectionGap,
-        CloudTranslationSwitchSection(rowColor: row, onChanged: () => setState(() {})),
-        settingsSectionGap,
-        ReaderTranslationSettingsSection(preferences: ReaderPreferences.defaults, rowColor: row),
+        // Pages are read on the phone before any translator sees them, so a computer has none of these.
         if (AppPlatform.hasImageTranslation) ...[
+          settingsSectionGap,
+          CloudTranslationSwitchSection(rowColor: row, onChanged: () => setState(() {})),
+          settingsSectionGap,
+          ReaderTranslationSettingsSection(preferences: ReaderPreferences.defaults, rowColor: row),
           settingsSectionGap,
           section(
             footer: L10n.text('feed.titleTranslation.footer.comics'),

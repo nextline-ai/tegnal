@@ -17,6 +17,7 @@ import '../../core/booru/booru_models.dart';
 import '../../core/booru/booru_browser.dart';
 import '../../core/booru/booru_support.dart';
 import '../../core/challenge/challenge_engine.dart';
+import '../../core/support/app_share.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import '../../core/taste/taste_models.dart';
@@ -45,7 +46,6 @@ import '../content/viewer_quick_menu.dart';
 import '../../core/content/recent_works.dart';
 import '../../core/support/app_platform.dart';
 import '../design/desktop_input.dart';
-import '../../core/support/privacy_settings.dart';
 import '../../core/support/store_review.dart';
 import '../design/announce.dart';
 import '../chat/chat_pet_view.dart' show ChatHandoffCloser, ChatPet, ChatPetPlace;
@@ -987,11 +987,7 @@ class _BooruPostViewState extends State<BooruPostView> with TickerProviderStateM
 
   Future<void> _share() async {
     _viewing.note(TasteViewingAction.share);
-    try {
-      await AppAway.run(() => const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': _server.pageURLFor(_post)}));
-    } on Object {
-      await Clipboard.setData(ClipboardData(text: _server.pageURLFor(_post)));
-    }
+    if (await AppShare.text(_server.pageURLFor(_post)) && mounted) _showToast(L10n.text('Copied'));
   }
 
   Future<void> _jump() async {

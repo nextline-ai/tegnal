@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/support/app_share.dart';
 import '../../core/support/load_gate.dart';
 import '../../core/support/network_bypass.dart' show SiteCooldown;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
@@ -20,6 +21,7 @@ import '../design/context_menu.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../library/folder_picker_sheet.dart';
+import '../library/library_routes.dart' show showTransientMessage;
 import '../library/folders_view.dart' show ContentUnavailable;
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
@@ -375,10 +377,10 @@ abstract final class VideoActions {
     if (filed != null && navigator.context.mounted && context.mounted) VideoActions.filed(context, item, filed!);
   }
 
-  static void share(String key) {
-    unawaited(
-      const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': VideoSources.current.shareURL(key)}).catchError((Object _) {}),
-    );
+  /// The system share sheet; a computer copies the address and says so.
+  static Future<void> share(BuildContext context, String key) async {
+    final copied = await AppShare.text(VideoSources.current.shareURL(key));
+    if (copied && context.mounted) showTransientMessage(context, L10n.text('Copied'));
   }
 }
 
@@ -409,7 +411,7 @@ List<ContextMenuAction> videoItemMenu(BuildContext context, VideoItem item, {boo
       ),
     if (uploader != null && opensUploader)
       ContextMenuAction(title: uploader.name, icon: CupertinoIcons.person_crop_circle, onSelected: () => VideoRouter.shared.openPerson(uploader)),
-    ContextMenuAction(title: L10n.text('Share'), icon: CupertinoIcons.square_arrow_up, onSelected: () => VideoActions.share(item.key)),
+    ContextMenuAction(title: L10n.text('Share'), icon: CupertinoIcons.square_arrow_up, onSelected: () => VideoActions.share(context, item.key)),
     ...extra,
   ];
 }

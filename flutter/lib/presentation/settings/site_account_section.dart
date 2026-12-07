@@ -17,6 +17,7 @@ import '../../core/content/site_account_actions.dart';
 import '../../core/content/site_favorites_sync.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/storage/folder_rules.dart';
+import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../design/alert_dialog.dart';
@@ -26,11 +27,14 @@ import '../design/tegnal_theme.dart';
 import '../library/folders_view.dart' show ContentUnavailable;
 import 'settings_rows.dart';
 
-/// Reads and clears the WebView's cookies, which webview_flutter cannot do on Android.
+/// Reads and clears the WebView's cookies, which webview_flutter cannot do on Android. A computer has no web view, so
+/// there are no cookies to read or clear.
 abstract final class WebCookies {
   static const _channel = MethodChannel('work.nextline.tegnal/screen');
-  static Future<String?> header(Uri url) => _channel.invokeMethod<String>('cookies', {'url': url.toString()});
-  static Future<void> clear() => _channel.invokeMethod<bool>('clearCookies');
+  static Future<String?> header(Uri url) async => AppPlatform.hasWebView ? _channel.invokeMethod<String>('cookies', {'url': url.toString()}) : null;
+  static Future<void> clear() async {
+    if (AppPlatform.hasWebView) await _channel.invokeMethod<bool>('clearCookies');
+  }
 }
 
 /// What a bot check's page shows while it is still checking.

@@ -1,9 +1,9 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/content/gallery_content.dart';
 import '../../core/content/manga_urls.dart';
+import '../../core/support/app_share.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../booru/censor_settings_view.dart';
@@ -17,7 +17,6 @@ import '../design/tegnal_theme.dart';
 import '../navigation/app_header.dart';
 import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
-import '../../core/support/privacy_settings.dart';
 
 /// Which addresses the website fallback opens (`EmbeddedBrowserModel.allows`).
 abstract final class EmbeddedBrowserPolicy {
@@ -35,14 +34,8 @@ abstract final class EmbeddedBrowserPolicy {
   }
 }
 
-/// Shares an address through the system share sheet, or copies it when sharing is unavailable.
-Future<void> shareBrowserAddress(String address) async {
-  try {
-    await AppAway.run(() => const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('share', {'text': address}));
-  } on Object {
-    await Clipboard.setData(ClipboardData(text: address));
-  }
-}
+/// Shares an address through the system share sheet, or copies it when sharing is unavailable (a computer); true when copied.
+Future<bool> shareBrowserAddress(String address) => AppShare.text(address);
 
 /// An icon-only borderless button of the browser's bars: tinted, dimmed while disabled.
 class BrowserIconButton extends StatelessWidget {

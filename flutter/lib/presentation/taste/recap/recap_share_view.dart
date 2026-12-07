@@ -2,10 +2,10 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../../core/support/app_share.dart';
 import '../../../core/support/l10n.dart';
 import '../../../core/taste/recap_shelf.dart';
 import '../../../core/taste/taste_models.dart';
@@ -19,9 +19,6 @@ import 'recap_artwork.dart';
 import 'recap_cover.dart';
 import 'recap_cover_art.dart';
 import 'recap_style.dart';
-import '../../../core/support/app_platform.dart';
-import '../../../core/support/document_files.dart';
-import '../../../core/support/privacy_settings.dart';
 
 enum _ShareFormat {
   story(Size(360, 640)),
@@ -48,8 +45,6 @@ class _RecapShareViewState extends State<RecapShareView> {
   bool _showsTags = false;
   bool _saving = false;
 
-  static const _screen = MethodChannel('work.nextline.tegnal/screen');
-
   /// Offers the card as a PNG at three times its size through the system share sheet, as
   /// the native ShareLink does.
   Future<void> _save() async {
@@ -66,12 +61,8 @@ class _RecapShareViewState extends State<RecapShareView> {
         await folder.create(recursive: true);
         final file = File('${folder.path}/TEGNAL Recap.png');
         await file.writeAsBytes(data.buffer.asUint8List());
-        if (AppPlatform.isDesktop) {
-          // A computer has no share sheet; the card is saved where the person chooses.
-          await const DocumentFiles().createDocument(name: 'TEGNAL Recap.png', source: file, mimeType: 'image/png');
-        } else {
-          await AppAway.run(() => _screen.invokeMethod<void>('shareImage', {'path': file.path, 'title': L10n.text('My TEGNAL Recap')}));
-        }
+        // A computer has no share sheet; the card is saved where the person chooses.
+        await AppShare.image(file, title: L10n.text('My TEGNAL Recap'));
       }
     } on Object catch (error) {
       if (mounted) showTransientMessage(context, '$error');

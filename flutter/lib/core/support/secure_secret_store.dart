@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../content/site_account.dart';
+import 'app_platform.dart';
 
 /// The asynchronous key-value secure storage behind [SecureSecretStore].
 abstract interface class SecureStorage {
@@ -47,9 +48,12 @@ class SecureSecretStore implements SecretStore {
     final backing = storage ?? KeystoreStorage();
     Map<String, String> all;
     try {
-      all = await backing.readAll();
+      final reading = backing.readAll();
+      // Linux keeps secrets in the desktop's keyring (libsecret), which may be missing, locked or waiting on a password
+      // prompt: the launch never waits on it for long.
+      all = await (AppPlatform.isDesktop ? reading.timeout(const Duration(seconds: 5)) : reading);
     } on Object {
-      // An unreadable store (a reset Keystore) behaves as signed out.
+      // An unreadable store (a reset Keystore, no keyring on a computer) behaves as signed out.
       all = {};
     }
     return SecureSecretStore._(backing, {

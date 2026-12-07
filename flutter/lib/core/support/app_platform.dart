@@ -15,11 +15,26 @@ abstract final class AppPlatform {
   /// Hidden browser pages, the embedded browser, site sign-in and client validation.
   static bool get hasWebView => !isDesktop;
 
-  /// Google Drive sync signs in with Google's mobile sign-in.
-  static bool get hasDriveSync => !isDesktop;
+  /// Google Drive sync: the phone signs in with Google's own SDK, a computer through the browser
+  /// (`DesktopGoogleAuth`). Either way it stays switched off until the build carries its OAuth client IDs
+  /// (`--dart-define-from-file=.env.drive.json`).
+  static bool get hasDriveSync => true;
 
-  /// ML Kit text recognition and translation run only on the phone.
+  /// ML Kit text recognition and translation run only on the phone. AI (Claude) translation reads a page's balloons
+  /// with the same on-device recognizer and comic text models before the server translates them, so it, its settings
+  /// and the translated titles in lists go with it.
   static bool get hasImageTranslation => !isDesktop;
+
+  /// Censor finds what to cover with ONNX models that Android's own runtime runs (`CensorDetector.kt`). Without it
+  /// every picture would stay blurred, so the Censor settings stay out of the way.
+  static bool get hasCensorModels => !isDesktop;
+
+  /// The floating video window is Android's picture-in-picture; a computer's player is already a window of its own.
+  static bool get hasPictureInPicture => !isDesktop;
+
+  /// Google Play's in-app rating prompt. The Microsoft Store's needs code of its own on Windows and Flathub has none, so
+  /// a computer never asks.
+  static bool get hasStoreReview => !isDesktop;
 }
 
 /// The computer's time zone, as an IANA name where the system keeps one (Linux and macOS);

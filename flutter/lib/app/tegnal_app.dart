@@ -133,7 +133,7 @@ class AppServices {
     if (!isTesting) _connectDownloadsFolder();
     sync = LibraryDriveSync(
       // Without Google's mobile sign-in the backend stays unconfigured and sync never starts.
-      backend: GoogleDriveBackend(serverClientID: AppPlatform.hasDriveSync ? null : ''),
+      backend: GoogleDriveBackend(),
       database: database,
       booru: booru,
       defaults: preferences.defaults,
