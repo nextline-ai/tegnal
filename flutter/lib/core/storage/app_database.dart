@@ -16,15 +16,29 @@ import 'folder_rules.dart';
 import 'work_query.dart';
 import '../support/privacy_settings.dart';
 
+enum FolderDeletionReason { containsWorks, downloadsContainsWorks, unfiledContainsWorks, defaultSaveFolder }
+
 class FolderDeletionError implements Exception {
-  const FolderDeletionError() : downloads = false;
+  const FolderDeletionError() : reason = FolderDeletionReason.containsWorks;
 
-  /// `downloadsContainsWorks`: Downloads, like Unfiled, goes only when empty.
-  const FolderDeletionError.downloadsContainsWorks() : downloads = true;
-  final bool downloads;
+  /// `downloadsContainsWorks`: Downloads goes only when empty.
+  const FolderDeletionError.downloadsContainsWorks() : reason = FolderDeletionReason.downloadsContainsWorks;
 
-  String get errorDescription =>
-      L10n.text(downloads ? 'Move or remove the works in Downloads before deleting it.' : 'Move or remove the works in Uncategorized before deleting it.');
+  /// Unfiled with works goes only once another folder is the default save folder.
+  const FolderDeletionError.unfiledContainsWorks() : reason = FolderDeletionReason.unfiledContainsWorks;
+
+  /// The default save folder stays until another is chosen.
+  const FolderDeletionError.defaultSaveFolder() : reason = FolderDeletionReason.defaultSaveFolder;
+  final FolderDeletionReason reason;
+  bool get downloads => reason == FolderDeletionReason.downloadsContainsWorks;
+
+  String get errorDescription => L10n.text(switch (reason) {
+    FolderDeletionReason.containsWorks => 'Move or remove the works in Uncategorized before deleting it.',
+    FolderDeletionReason.downloadsContainsWorks => 'Move or remove the works in Downloads before deleting it.',
+    FolderDeletionReason.unfiledContainsWorks =>
+      'To delete Unfiled while it holds works, first choose another Default Save Folder in Settings. Its works then move there.',
+    FolderDeletionReason.defaultSaveFolder => "This is your Default Save Folder. Choose another one in Settings before deleting it.",
+  });
 
   /// What a screen shows when it prints the error.
   @override
@@ -241,9 +255,20 @@ class AppDatabase implements SmartFolderLibrary {
     }
   }
 
-  static Folder unfiledFolder(SqlDatabase db) {
+  /// The default save folder a person chose, while it exists.
+  static int? chosenSaveFolderID(SqlDatabase db, Preferences defaults) {
+    final identity = LibrarySavePreferences.defaultFolderIdentity(db, defaults);
+    return identity == null ? null : db.value<int>('SELECT id FROM folders WHERE sync_id = ?', [identity]);
+  }
+
+  /// Where a work in no folder goes: Unfiled, or once Unfiled was deleted for another default
+  /// save folder, that folder. Unfiled is made again only when neither is there.
+  static Folder unfiledFolder(SqlDatabase db, {Preferences? defaults}) {
     final existing = db.row("SELECT * FROM folders WHERE sync_id = 'unsorted' OR name = '미분류' LIMIT 1");
     if (existing != null) return Folder.fromRow(existing);
+    final chosen = defaults == null ? null : chosenSaveFolderID(db, defaults);
+    final chosenRow = chosen == null ? null : db.row('SELECT * FROM folders WHERE id = ?', [chosen]);
+    if (chosenRow != null) return Folder.fromRow(chosenRow);
     db.execute("INSERT INTO folders (name, description, color, sort_order, created_at, sync_id) VALUES ('미분류', '기본 폴더', ?, 1, ?, 'unsorted')", [
       FolderPalette.unfiled,
       iso8601(),
@@ -257,7 +282,11 @@ class AppDatabase implements SmartFolderLibrary {
   }
 
   Folder ensureDefaultFolder() => dbWriter.write((db) {
-    final existing = db.row("SELECT * FROM folders WHERE name = '미분류' LIMIT 1") ?? db.row('SELECT * FROM folders ORDER BY sort_order ASC, id ASC LIMIT 1');
+    final chosen = chosenSaveFolderID(db, preferences.defaults);
+    final existing =
+        db.row("SELECT * FROM folders WHERE name = '미분류' LIMIT 1") ??
+        (chosen == null ? null : db.row('SELECT * FROM folders WHERE id = ?', [chosen])) ??
+        db.row('SELECT * FROM folders ORDER BY sort_order ASC, id ASC LIMIT 1');
     final Folder folder;
     if (existing != null) {
       folder = Folder.fromRow(existing);
@@ -279,7 +308,8 @@ class AppDatabase implements SmartFolderLibrary {
         [defaultId],
       );
 
-      // Prune works from defaultFolder if they belong to other folders
+      // Only Unfiled lets a work go once another folder holds it; a real folder keeps them.
+      if (folder.name != '미분류') return folder;
       db.execute(
         '''
         DELETE FROM folder_works
@@ -411,14 +441,35 @@ class AppDatabase implements SmartFolderLibrary {
     return folder;
   }
 
+  /// Why a folder cannot be deleted now, or null when it can. Unfiled can go once another folder
+  /// is where saves land; that folder takes its works and stays while it is the default.
+  /// Downloads goes only when empty.
+  FolderDeletionError? _deletionError(Folder folder, SqlDatabase db) {
+    final id = folder.id;
+    if (id == null) return null;
+    final hasWorks = db.exists('SELECT EXISTS(SELECT 1 FROM folder_works WHERE folder_id = ?)', [id]);
+    final chosen = chosenSaveFolderID(db, preferences.defaults);
+    if (folder.name == '미분류') return hasWorks && (chosen == null || chosen == id) ? const FolderDeletionError.unfiledContainsWorks() : null;
+    if (chosen == id) return const FolderDeletionError.defaultSaveFolder();
+    if (hasWorks && AppDatabaseDownloads.folderIDIn(db, creating: false) == id) return const FolderDeletionError.downloadsContainsWorks();
+    return null;
+  }
+
+  /// Asked when Delete is tapped, so every folder answers before anything is shown.
+  FolderDeletionError? folderDeletionError(int id) => dbWriter.read((db) {
+    final row = db.row('SELECT * FROM folders WHERE id = ?', [id]);
+    return row == null ? null : _deletionError(Folder.fromRow(row), db);
+  });
+
   void deleteFolder(int id) {
     dbWriter.write((db) {
       final row = db.row('SELECT * FROM folders WHERE id = ?', [id]);
       if (row == null) return;
-      final folder = Folder.fromRow(row);
+      final error = _deletionError(Folder.fromRow(row), db);
+      if (error != null) throw error;
       final hasWorks = db.exists('SELECT EXISTS(SELECT 1 FROM folder_works WHERE folder_id = ?)', [id]);
-      if (folder.name == '미분류' && hasWorks) throw const FolderDeletionError();
-      if (hasWorks && AppDatabaseDownloads.folderIDIn(db, creating: false) == id) throw const FolderDeletionError.downloadsContainsWorks();
+      final chosenID = chosenSaveFolderID(db, preferences.defaults);
+      final chosen = chosenID == id ? null : chosenID;
       final identity = db.value<String>('SELECT sync_id FROM folders WHERE id = ?', [id]);
       if (identity != null) {
         db.execute('DELETE FROM library_order WHERE key IN (?, ?)', [FolderRule.keyPrefix + identity, FolderArrangement.keyPrefix + identity]);
@@ -429,8 +480,9 @@ class AppDatabase implements SmartFolderLibrary {
       }
       final fallback =
           db.row("SELECT * FROM folders WHERE name = '미분류' AND id != ? LIMIT 1", [id]) ??
+          (chosen == null ? null : db.row('SELECT * FROM folders WHERE id = ?', [chosen])) ??
           db.row('SELECT * FROM folders WHERE id != ? ORDER BY sort_order ASC, id ASC LIMIT 1', [id]);
-      final defaultFolder = fallback != null ? Folder.fromRow(fallback) : unfiledFolder(db);
+      final defaultFolder = fallback != null ? Folder.fromRow(fallback) : unfiledFolder(db, defaults: preferences.defaults);
       // Works only this folder held move to Unfiled; ones another folder holds stay there.
       db.execute(
         '''
@@ -609,7 +661,7 @@ class AppDatabase implements SmartFolderLibrary {
 
     // A deleted last folder is recreated only when a new save actually needs one.
     var effectiveFolderId = folderId;
-    if (effectiveFolderId == null && db.value<int>('SELECT COUNT(*) FROM folders') == 0) effectiveFolderId = unfiledFolder(db).id;
+    if (effectiveFolderId == null && db.value<int>('SELECT COUNT(*) FROM folders') == 0) effectiveFolderId = unfiledFolder(db, defaults: preferences.defaults).id;
     if (effectiveFolderId != null) {
       final workId = work.id ?? db.value<int>('SELECT id FROM works WHERE gallery_id = ?', [galleryId]);
       if (workId != null) {

@@ -1,8 +1,9 @@
 import Foundation
 import GRDB
 
-/// A search over saved works. Spaces and commas separate terms, and every term must match.
-/// `field:value` reads one field exactly, `-` excludes a term and `_` stands for a space.
+/// A search over saved works. Spaces and commas separate terms, and every term must match, or
+/// with `matchingAny` one of them. `field:value` reads one field exactly, `-` excludes a term
+/// and `_` stands for a space. An excluded term always keeps a work out.
 struct WorkQuery: Equatable, Sendable {
     private struct Term: Equatable, Sendable {
         let excluded: Bool
@@ -11,9 +12,11 @@ struct WorkQuery: Equatable, Sendable {
     }
     private static let fields: Set<String> = ["artist", "group", "series", "parody", "character", "type", "female", "male", "language", "tag", "meta"]
     private let terms: [Term]
+    private let matchingAny: Bool
 
-    init(_ text: String, excluding excluded: String = "") {
+    init(_ text: String, excluding excluded: String = "", matchingAny: Bool = false) {
         terms = Self.tokens(text).compactMap { Self.term($0, excluded: false) } + Self.tokens(excluded).compactMap { Self.term($0, excluded: true) }
+        self.matchingAny = matchingAny
     }
 
     /// Exclusions alone never count, so they cannot select an entire library.
@@ -21,13 +24,15 @@ struct WorkQuery: Equatable, Sendable {
 
     /// Conditions over the `works` table aliased as `w`.
     var conditions: (sql: String, arguments: [DatabaseValueConvertible]) {
-        var clauses: [String] = [], arguments: [DatabaseValueConvertible] = []
+        var included: [String] = [], excluded: [String] = []
+        var includedArguments: [DatabaseValueConvertible] = [], excludedArguments: [DatabaseValueConvertible] = []
         for term in terms {
             let (clause, values) = Self.condition(term)
-            clauses.append(term.excluded ? "NOT (\(clause))" : "(\(clause))")
-            arguments += values
+            if term.excluded { excluded.append("NOT (\(clause))"); excludedArguments += values }
+            else { included.append("(\(clause))"); includedArguments += values }
         }
-        return (clauses.joined(separator: " AND "), arguments)
+        let wanted = matchingAny && included.count > 1 ? ["(" + included.joined(separator: " OR ") + ")"] : included
+        return ((wanted + excluded).joined(separator: " AND "), includedArguments + excludedArguments)
     }
 
     private static func tokens(_ text: String) -> [String] {
@@ -82,9 +87,11 @@ struct WorkQuery: Equatable, Sendable {
     }
 
     /// The same match the SQL conditions make, over a work's fields in memory: every term must
-    /// hit, and an excluded term must miss.
+    /// hit, or one of them with `matchingAny`, and an excluded term must miss.
     func matches(_ fields: Fields) -> Bool {
-        terms.allSatisfy { term in Self.hits(term, fields) != term.excluded }
+        let included = terms.filter { !$0.excluded }
+        let wanted = matchingAny ? included.isEmpty || included.contains { Self.hits($0, fields) } : included.allSatisfy { Self.hits($0, fields) }
+        return wanted && !terms.contains { $0.excluded && Self.hits($0, fields) }
     }
 
     private static func hits(_ term: Term, _ fields: Fields) -> Bool {

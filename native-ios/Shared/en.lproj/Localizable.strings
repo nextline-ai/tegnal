@@ -4021,3 +4021,20 @@
 "Search Groups" = "Search Groups";
 "Group Unknown Artists Together" = "Group Unknown Artists Together";
 "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on." = "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on.";
+
+/* Default save folder & any-tag smart folders */
+"To delete Unfiled while it holds works, first choose another Default Save Folder in Settings. Its works then move there." = "To delete Unfiled while it holds works, first choose another Default Save Folder in Settings. Its works then move there.";
+"This is your Default Save Folder. Choose another one in Settings before deleting it." = "This is your Default Save Folder. Choose another one in Settings before deleting it.";
+"Its works move to %@, your Default Save Folder." = "Its works move to %@, your Default Save Folder.";
+"Works only in this folder move to %@, your Default Save Folder. Works also in other folders stay there." = "Works only in this folder move to %@, your Default Save Folder. Works also in other folders stay there.";
+"Tags Needed" = "Tags Needed";
+"All Tags" = "All Tags";
+"Any Tag" = "Any Tag";
+"Enter tags separated by spaces, such as language:korean. A work needs any one of the tags to go in." = "Enter tags separated by spaces, such as language:korean. A work needs any one of the tags to go in.";
+"Enter tags separated by spaces, such as landscape. An image needs any one of the tags to go in." = "Enter tags separated by spaces, such as landscape. An image needs any one of the tags to go in.";
+"Works tagged any of %@ go in." = "Works tagged any of %@ go in.";
+"Images tagged any of %@ go in." = "Images tagged any of %@ go in.";
+"Works tagged any of %@ go in, unless they are tagged %@." = "Works tagged any of %1$@ go in, unless they are tagged %2$@.";
+"Images tagged any of %@ go in, unless they are tagged %@." = "Images tagged any of %1$@ go in, unless they are tagged %2$@.";
+"Can't Delete '%@'" = "Can't Delete '%@'";
+"This folder is empty, so no works move." = "This folder is empty, so no works move.";

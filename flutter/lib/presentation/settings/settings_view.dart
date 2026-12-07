@@ -810,6 +810,7 @@ class _FolderRulesPageState extends State<FolderRulesPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(rule.query.replaceAll('_', ' ')),
+                      if (rule.matchesAny) Text(L10n.text('Any Tag'), style: TegnalType.style(12, color: secondary)),
                       if (rule.excluded.isNotEmpty)
                         Text(L10n.text('Except %@', [rule.excluded.replaceAll('_', ' ')]), style: TegnalType.style(12, color: secondary)),
                       Row(

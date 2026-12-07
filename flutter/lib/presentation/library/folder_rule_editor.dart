@@ -13,6 +13,12 @@ import '../design/tegnal_theme.dart';
 import '../design/alert_dialog.dart';
 
 /// Tags as words: spaces for underscores, joined the way the language lists things.
+/// Tags as words for an any-tag rule, where "and" would say the opposite.
+String alternativeTags(String text) => [
+  for (final tag in text.split(RegExp(r'[\s,]+')))
+    if (tag.isNotEmpty && !tag.startsWith('-')) tag.replaceAll('_', ' '),
+].join(', ');
+
 String spokenTags(String text) {
   final tags = [
     for (final tag in text.split(RegExp(r'\s+')))
@@ -115,6 +121,9 @@ class _FolderRuleEditorState extends State<FolderRuleEditor> {
   /// choice existed loads as copying, which is what it did.
   bool _copies = false;
 
+  /// One of the tags is enough instead of every one.
+  bool _matchesAny = false;
+
   /// Where it looks and whether it moves or copies: shown open only when a folder already
   /// changed them, so a newcomer sees just the tags.
   bool _showsMore = false;
@@ -123,7 +132,7 @@ class _FolderRuleEditorState extends State<FolderRuleEditor> {
   Timer? _count;
 
   bool get _fixedFolder => !widget.creatingFolder && widget.folder != null;
-  WorkQuery get _query => WorkQuery(_tag.text, excluding: _excluded.text);
+  WorkQuery get _query => WorkQuery(_tag.text, excluding: _excluded.text, matchingAny: _matchesAny);
 
   /// A folder that is not smart holds only what is put in it, so its tags are hidden.
   bool get _usesTags => _isSmart;
@@ -137,13 +146,36 @@ class _FolderRuleEditorState extends State<FolderRuleEditor> {
   String get _matchFooter {
     final booru = widget.booru;
     if (_query.isEmpty) {
+      if (_matchesAny) {
+        return L10n.text(
+          booru
+              ? 'Enter tags separated by spaces, such as landscape. An image needs any one of the tags to go in.'
+              : 'Enter tags separated by spaces, such as language:korean. A work needs any one of the tags to go in.',
+        );
+      }
       return L10n.text(
         booru
             ? 'Enter tags separated by spaces, such as landscape. An image needs every tag to go in.'
             : 'Enter tags separated by spaces, such as language:korean. A work needs every tag to go in.',
       );
     }
-    final included = spokenTags(_tag.text), left = spokenTags(_excluded.text);
+    final left = spokenTags(_excluded.text);
+    if (_matchesAny) {
+      final included = alternativeTags(_tag.text);
+      return [
+        if (left.isEmpty)
+          L10n.text(booru ? 'Images tagged any of %@ go in.' : 'Works tagged any of %@ go in.', [included])
+        else
+          L10n.text(
+            booru ? 'Images tagged any of %@ go in, unless they are tagged %@.' : 'Works tagged any of %@ go in, unless they are tagged %@.',
+            [included, left],
+          ),
+        L10n.text(booru ? '%@ saved images match now.' : '%@ saved works match now.', ['$_matches']),
+        if (_matchesElsewhere > 0)
+          L10n.text('%@ more are in other folders and stay there. To bring them in too, choose those folders under More Options.', ['$_matchesElsewhere']),
+      ].join(' ');
+    }
+    final included = spokenTags(_tag.text);
     return [
       if (left.isEmpty)
         L10n.text(booru ? 'Images tagged %@ go in.' : 'Works tagged %@ go in.', [included])
@@ -226,6 +258,7 @@ class _FolderRuleEditorState extends State<FolderRuleEditor> {
     sources: _sources == null ? null : (_sources!.toList()..sort()),
     includesOtherFolders: _everyFolder ? true : null,
     keepsOriginal: widget.booru ? null : _copies && _copyMatters,
+    matchesAnyTag: _matchesAny ? true : null,
   );
 
   bool get _canSave {
@@ -284,6 +317,7 @@ class _FolderRuleEditorState extends State<FolderRuleEditor> {
     if (rule == null) return;
     _tag.text = rule.query;
     _excluded.text = rule.excluded;
+    _matchesAny = rule.matchesAny;
     _isSmart = rule.isActive;
     _everyFolder = rule.includesOtherFolders == true;
     _copies = rule.copies;
@@ -472,6 +506,24 @@ class _FolderRuleEditorState extends State<FolderRuleEditor> {
               footer: footer('$_matchFooter $_fillFooter'),
               children: [
                 _tagField(L10n.text('Include'), _tag, widget.booru ? 'landscape' : 'language:korean'),
+                FormRow(
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Semantics(
+                      label: L10n.text('Tags Needed'),
+                      child: CupertinoSlidingSegmentedControl<bool>(
+                        key: const ValueKey('folderRule.matchesAny'),
+                        groupValue: _matchesAny,
+                        children: {false: Text(L10n.text('All Tags')), true: Text(L10n.text('Any Tag'))},
+                        onValueChanged: (value) {
+                          if (value == null) return;
+                          _matchesAny = value;
+                          _changed();
+                        },
+                      ),
+                    ),
+                  ),
+                ),
                 FormRow(
                   child: Row(
                     children: [

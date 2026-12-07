@@ -367,7 +367,7 @@ class LibrarySyncAdapter {
       }
       // Concurrent folder deletion cannot orphan an independently saved work.
       if (db.exists('SELECT EXISTS(SELECT 1 FROM works WHERE id NOT IN (SELECT work_id FROM folder_works))')) {
-        final unfiled = AppDatabase.unfiledFolder(db).id!;
+        final unfiled = AppDatabase.unfiledFolder(db, defaults: mangaDefaults).id!;
         db.execute(
           'INSERT INTO folder_works (folder_id, work_id, added_at) SELECT ?, id, bookmarked_at FROM works WHERE id NOT IN (SELECT work_id FROM folder_works) ON CONFLICT(folder_id, work_id) DO UPDATE SET added_at = MAX(added_at, excluded.added_at)',
           [unfiled],

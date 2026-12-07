@@ -374,12 +374,75 @@ import GRDB
         XCTAssertEqual(try folderNames(2), ["Second"], "A work another folder holds stays only there")
     }
 
-    func testDefaultSaveFolderFallsBackAfterDeletion() throws {
+    func testDefaultSaveFolderStaysUntilAnotherIsChosen() throws {
         let favorites = try database.createFolder(name: "Favorites")
         try setDefaultFolder(favorites)
         XCTAssertEqual(try database.defaultSaveFolder().name, "Favorites")
+        XCTAssertThrowsError(try database.deleteFolder(id: favorites.id!)) {
+            XCTAssertEqual($0 as? FolderDeletionError, .defaultSaveFolder)
+        }
+        ReaderPreferences.defaults.set("unsorted", forKey: LibrarySavePreferences.defaultFolderKey)
         try database.deleteFolder(id: favorites.id!)
         XCTAssertEqual(try database.defaultSaveFolder().name, "미분류")
+    }
+
+    func testUnfiledCanBeDeletedOnceAnotherFolderIsTheDefault() throws {
+        let unfiled = try database.unfiledFolderID()
+        try save(1)
+        XCTAssertEqual(database.folderDeletionError(id: unfiled), .unfiledContainsWorks)
+        XCTAssertThrowsError(try database.deleteFolder(id: unfiled)) {
+            XCTAssertEqual($0 as? FolderDeletionError, .unfiledContainsWorks, "Unfiled with works stays while it is where saves land")
+        }
+        let inbox = try database.createFolder(name: "Inbox"), other = try database.createFolder(name: "Other")
+        try setDefaultFolder(inbox)
+        XCTAssertEqual(database.folderDeletionError(id: inbox.id!), .defaultSaveFolder, "Delete answers before any dialog")
+        XCTAssertNil(database.folderDeletionError(id: unfiled))
+        _ = try database.upsertWork(galleryId: 2, folderId: other.id!)
+        try database.deleteFolder(id: unfiled)
+        XCTAssertFalse(try database.listFolders().contains { $0.name == "미분류" })
+        XCTAssertEqual(try folderNames(1), ["Inbox"], "Unfiled's works move to the default save folder")
+
+        // With Unfiled gone, works without a folder land in the default save folder, which keeps them.
+        try database.deleteFolder(id: other.id!)
+        XCTAssertEqual(try folderNames(2), ["Inbox"])
+        try database.removeWork(galleryId: 1, fromFolders: [inbox.id!])
+        XCTAssertEqual(try folderNames(1), ["Inbox"])
+        try database.ensureDefaultFolder()
+        XCTAssertFalse(try database.listFolders().contains { $0.name == "미분류" }, "Unfiled is not made again")
+        try save(3)
+        XCTAssertEqual(try folderNames(3), ["Inbox"])
+        XCTAssertThrowsError(try database.deleteFolder(id: inbox.id!))
+    }
+
+    func testAnyTagRuleTakesWorksWithOneOfItsTags() throws {
+        let asian = try database.createFolder(name: "Asian")
+        try database.saveFolderRule(folderID: asian.id!, query: "language:korean language:japanese", excluded: "tag:spoiler", matchesAnyTag: true)
+        try save(1)
+        try save(2, language: "japanese")
+        try save(3, language: "english")
+        try save(4, language: "japanese", tags: ["tag:spoiler"])
+        XCTAssertEqual(try folderNames(1), ["Asian"])
+        XCTAssertEqual(try folderNames(2), ["Asian"])
+        XCTAssertEqual(try folderNames(3), ["미분류"])
+        XCTAssertEqual(try folderNames(4), ["미분류"], "A left-out tag still keeps a work out")
+        var every = rule("language:korean language:japanese")
+        XCTAssertEqual(try database.matchingWorkCount(every), 0, "Every tag stays the default")
+        every.matchesAnyTag = true
+        XCTAssertEqual(try database.matchingWorkCount(every), 1, "Only the left-out work is still in Unfiled to match")
+        XCTAssertTrue(WorkQuery("language:korean language:english", matchingAny: true).matches(.init(galleryID: 9, language: "english")))
+        XCTAssertFalse(WorkQuery("language:korean language:english").matches(.init(galleryID: 9, language: "english")))
+    }
+
+    func testImageAnyTagRuleTakesImagesWithOneOfItsTags() {
+        let server = BooruServer.presets[0]
+        let either = FolderRule(folder: "x", query: "mountain river -night", matchesAnyTag: true).postMatcher
+        XCTAssertTrue(either(BooruFixtureSource.post(1, server: server, tags: ["river"])))
+        XCTAssertTrue(either(BooruFixtureSource.post(2, server: server, tags: ["mountain"])))
+        XCTAssertFalse(either(BooruFixtureSource.post(3, server: server, tags: ["sea"])))
+        XCTAssertFalse(either(BooruFixtureSource.post(4, server: server, tags: ["river", "night"])))
+        let both = FolderRule(folder: "x", query: "mountain river").postMatcher
+        XCTAssertFalse(both(BooruFixtureSource.post(5, server: server, tags: ["river"])))
+        XCTAssertTrue(both(BooruFixtureSource.post(6, server: server, tags: ["river", "mountain"])))
     }
 
     func testRemovedBookmarkReturnsToItsFoldersAndNote() throws {
@@ -401,6 +464,7 @@ import GRDB
         try setDefaultFolder(first)
         _ = try ContentBookmarkAction.toggle(id: 1, gallery: gallery(1), env: env)
         _ = try ContentBookmarkAction.toggle(id: 1, gallery: gallery(1), env: env)
+        ReaderPreferences.defaults.set("unsorted", forKey: LibrarySavePreferences.defaultFolderKey)
         try database.deleteFolder(id: first.id!)
         _ = try ContentBookmarkAction.toggle(id: 1, gallery: gallery(1), env: env)
         XCTAssertEqual(try folderNames(1), ["미분류"])
@@ -620,8 +684,8 @@ import GRDB
 }
 
 private extension AppDatabase {
-    func saveFolderRule(folderID: Int64, query: String, excluded: String, includesOtherFolders: Bool? = nil, sources: [String]? = nil, isEnabled: Bool? = nil, keepsOriginal: Bool? = nil) throws {
-        try saveRule(FolderRule(folder: identity(ofFolder: folderID), query: query, excluded: excluded, isEnabled: isEnabled, sources: sources, includesOtherFolders: includesOtherFolders, keepsOriginal: keepsOriginal))
+    func saveFolderRule(folderID: Int64, query: String, excluded: String, includesOtherFolders: Bool? = nil, sources: [String]? = nil, isEnabled: Bool? = nil, keepsOriginal: Bool? = nil, matchesAnyTag: Bool? = nil) throws {
+        try saveRule(FolderRule(folder: identity(ofFolder: folderID), query: query, excluded: excluded, isEnabled: isEnabled, sources: sources, includesOtherFolders: includesOtherFolders, keepsOriginal: keepsOriginal, matchesAnyTag: matchesAnyTag))
     }
 }
 
