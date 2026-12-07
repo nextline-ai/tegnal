@@ -17,7 +17,7 @@ import 'work_query.dart';
 /// A smart folder's rule. A folder has at most one, kept in its own row so sync merges
 /// edits folder by folder, and folders are named by their sync identity.
 class FolderRule {
-  FolderRule({required this.folder, required this.query, this.excluded = '', this.isEnabled, this.sources, this.includesOtherFolders, this.keepsOriginal});
+  FolderRule({required this.folder, required this.query, this.excluded = '', this.isEnabled, this.sources, this.includesOtherFolders, this.keepsOriginal, this.matchesAnyTag});
 
   static const keyPrefix = 'folder_rule.';
   String folder;
@@ -38,10 +38,15 @@ class FolderRule {
   /// Images are in one folder at a time and always move.
   bool? keepsOriginal;
 
+  /// A work or image needs one of the tags instead of every one. Absent, as in rules saved
+  /// before this choice, means every tag.
+  bool? matchesAnyTag;
+
   String get id => folder;
+  bool get matchesAny => matchesAnyTag == true;
   bool get isActive => isEnabled != false;
   bool get copies => keepsOriginal ?? true;
-  WorkQuery get workQuery => WorkQuery(query, excluding: excluded);
+  WorkQuery get workQuery => WorkQuery(query, excluding: excluded, matchingAny: matchesAny);
 
   /// The mark stays with the name, so every list of folders shows it.
   static String markedName(String name, {required bool isSmart}) => isSmart ? '$name ✦' : name;
@@ -49,8 +54,16 @@ class FolderRule {
   /// Parsed once, because a library is scanned on every edit of the tags.
   bool Function(BooruPost post) get postMatcher {
     if (workQuery.isEmpty) return (_) => false;
-    final required = BooruBlacklist(query.replaceAll(',', ' '));
-    final refused = BooruBlacklist(swiftSplit(excluded, (character) => isWhitespace(character) || character == ',').join('\n'));
+    bool separator(String character) => isWhitespace(character) || character == ',';
+    final terms = swiftSplit(query, separator);
+    // One line needs every term; a line each needs any one. A `-` term always keeps an image out.
+    final wanted = matchesAny ? terms.where((term) => !term.startsWith('-')).toList() : terms;
+    final required = BooruBlacklist(wanted.join(matchesAny ? '\n' : ' '));
+    final leftOut = [
+      ...swiftSplit(excluded, separator),
+      if (matchesAny) ...terms.where((term) => term.startsWith('-')).map((term) => term.substring(1)),
+    ];
+    final refused = BooruBlacklist(leftOut.join('\n'));
     return (post) => required.contains(post) && !refused.contains(post);
   }
 
@@ -62,13 +75,15 @@ class FolderRule {
     sources: json.stringsOrNull('sources'),
     includesOtherFolders: json.booleanOrNull('includesOtherFolders'),
     keepsOriginal: json.booleanOrNull('keepsOriginal'),
+    matchesAnyTag: json.booleanOrNull('matchesAnyTag'),
   );
 
   JsonObject toJson() => <String, Object?>{'folder': folder, 'query': query, 'excluded': excluded}
     ..putIfPresent('isEnabled', isEnabled)
     ..putIfPresent('sources', sources)
     ..putIfPresent('includesOtherFolders', includesOtherFolders)
-    ..putIfPresent('keepsOriginal', keepsOriginal);
+    ..putIfPresent('keepsOriginal', keepsOriginal)
+    ..putIfPresent('matchesAnyTag', matchesAnyTag);
 
   /// A row that cannot be read, say from a newer version, is skipped.
   static FolderRule? tryDecode(List<int> data) {

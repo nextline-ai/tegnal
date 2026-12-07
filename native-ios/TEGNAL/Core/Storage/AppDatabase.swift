@@ -2,10 +2,12 @@ import Foundation
 import GRDB
 
 enum FolderDeletionError: LocalizedError {
-    case containsWorks, downloadsContainsWorks
+    case containsWorks, downloadsContainsWorks, unfiledContainsWorks, defaultSaveFolder
     var errorDescription: String? {
         switch self {
         case .containsWorks: L10n.text("Move or remove the works in Uncategorized before deleting it.")
+        case .unfiledContainsWorks: L10n.text("To delete Unfiled while it holds works, first choose another Default Save Folder in Settings. Its works then move there.")
+        case .defaultSaveFolder: L10n.text("This is your Default Save Folder. Choose another one in Settings before deleting it.")
         case .downloadsContainsWorks: L10n.text("Move or remove the works in Downloads before deleting it.")
         }
     }
@@ -289,8 +291,16 @@ public final class AppDatabase: Sendable {
         }
     }
 
+    /// The default save folder a person chose, while it exists.
+    static func chosenSaveFolderID(_ db: Database) throws -> Int64? {
+        try LibrarySavePreferences.defaultFolderIdentity(db).flatMap { try Int64.fetchOne(db, sql: "SELECT id FROM folders WHERE sync_id = ?", arguments: [$0]) }
+    }
+
+    /// Where a work in no folder goes: Unfiled, or once Unfiled was deleted for another default
+    /// save folder, that folder. Unfiled is made again only when neither is there.
     static func unfiledFolder(in db: Database) throws -> Folder {
         if let existing = try Folder.fetchOne(db, sql: "SELECT * FROM folders WHERE sync_id = 'unsorted' OR name = '미분류' LIMIT 1") { return existing }
+        if let chosen = try chosenSaveFolderID(db), let folder = try Folder.fetchOne(db, key: chosen) { return folder }
         try db.execute(sql: "INSERT INTO folders (name, description, color, sort_order, created_at, sync_id) VALUES ('미분류', '기본 폴더', ?, 1, ?, 'unsorted')", arguments: [FolderPalette.unfiled, ISO8601DateFormatter().string(from: Date())])
         return try Folder.fetchOne(db, key: db.lastInsertedRowID)!
     }
@@ -305,6 +315,7 @@ public final class AppDatabase: Sendable {
         try dbWriter.write { db in
             let folder: Folder
             if let existing = try Folder.fetchOne(db, sql: "SELECT * FROM folders WHERE name = '미분류' LIMIT 1")
+                ?? Self.chosenSaveFolderID(db).flatMap({ try Folder.fetchOne(db, key: $0) })
                 ?? Folder.fetchOne(db, sql: "SELECT * FROM folders ORDER BY sort_order ASC, id ASC LIMIT 1") {
                 folder = existing
             } else {
@@ -323,7 +334,8 @@ public final class AppDatabase: Sendable {
                 WHERE id NOT IN (SELECT work_id FROM folder_works) ON CONFLICT(folder_id, work_id) DO UPDATE SET added_at = MAX(added_at, excluded.added_at)
                 """, arguments: [defaultId])
 
-                // Prune works from defaultFolder if they belong to other folders
+                // Only Unfiled lets a work go once another folder holds it; a real folder keeps them.
+                guard folder.name == "미분류" else { return folder }
                 try db.execute(sql: """
                 DELETE FROM folder_works
                 WHERE folder_id = ?
@@ -453,12 +465,30 @@ public final class AppDatabase: Sendable {
         return folder
     }
 
+    /// Why a folder cannot be deleted now, or nil when it can. Unfiled can go once another folder
+    /// is where saves land; that folder takes its works and stays while it is the default.
+    /// Downloads goes only when empty.
+    static func deletionError(of folder: Folder, db: Database) throws -> FolderDeletionError? {
+        guard let id = folder.id else { return nil }
+        let hasWorks = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM folder_works WHERE folder_id = ?)", arguments: [id]) == true
+        let chosen = try chosenSaveFolderID(db)
+        if folder.name == "미분류" { return hasWorks && (chosen == nil || chosen == id) ? .unfiledContainsWorks : nil }
+        if chosen == id { return .defaultSaveFolder }
+        if hasWorks, try downloadsFolderID(db, creating: false) == id { return .downloadsContainsWorks }
+        return nil
+    }
+
+    /// Asked when Delete is tapped, so every folder answers before anything is shown.
+    func folderDeletionError(id: Int64) -> FolderDeletionError? {
+        (try? dbWriter.read { db in try Folder.fetchOne(db, key: id).flatMap { try Self.deletionError(of: $0, db: db) } }) ?? nil
+    }
+
     public func deleteFolder(id: Int64) throws {
         try dbWriter.write { db in
             guard let folder = try Folder.fetchOne(db, key: id) else { return }
+            if let error = try Self.deletionError(of: folder, db: db) { throw error }
             let hasWorks = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM folder_works WHERE folder_id = ?)", arguments: [id]) == true
-            if folder.name == "미분류", hasWorks { throw FolderDeletionError.containsWorks }
-            if hasWorks, try Self.downloadsFolderID(db, creating: false) == id { throw FolderDeletionError.downloadsContainsWorks }
+            let chosen = try Self.chosenSaveFolderID(db).flatMap { $0 == id ? nil : $0 }
             if let identity = try String.fetchOne(db, sql: "SELECT sync_id FROM folders WHERE id = ?", arguments: [id]) {
                 try db.execute(sql: "DELETE FROM library_order WHERE key IN (?, ?)", arguments: [FolderRule.keyPrefix + identity, FolderArrangement.keyPrefix + identity])
             }
@@ -467,6 +497,7 @@ public final class AppDatabase: Sendable {
                 return
             }
             let defaultFolder = try Folder.fetchOne(db, sql: "SELECT * FROM folders WHERE name = '미분류' AND id != ? LIMIT 1", arguments: [id])
+                ?? chosen.flatMap { try Folder.fetchOne(db, key: $0) }
                 ?? Folder.fetchOne(db, sql: "SELECT * FROM folders WHERE id != ? ORDER BY sort_order ASC, id ASC LIMIT 1", arguments: [id])
                 ?? Self.unfiledFolder(in: db)
             // Works only this folder held move to Unfiled; ones another folder holds stay there.

@@ -7,10 +7,11 @@ class _Term {
   final String value;
 }
 
-/// A search over saved works. Spaces and commas separate terms, and every term must match.
-/// `field:value` reads one field exactly, `-` excludes a term and `_` stands for a space.
+/// A search over saved works. Spaces and commas separate terms, and every term must match, or
+/// with `matchingAny` one of them. `field:value` reads one field exactly, `-` excludes a term
+/// and `_` stands for a space. An excluded term always keeps a work out.
 class WorkQuery {
-  WorkQuery(String text, {String excluding = ''})
+  WorkQuery(String text, {String excluding = '', this.matchingAny = false})
     : _terms = [
         ..._tokens(text).map((token) => _term(token, excluded: false)).nonNulls,
         ..._tokens(excluding).map((token) => _term(token, excluded: true)).nonNulls,
@@ -18,19 +19,27 @@ class WorkQuery {
 
   static const _fields = {'artist', 'group', 'series', 'parody', 'character', 'type', 'female', 'male', 'language', 'tag', 'meta'};
   final List<_Term> _terms;
+  final bool matchingAny;
 
   /// Exclusions alone never count, so they cannot select an entire library.
   bool get isEmpty => _terms.every((term) => term.excluded);
 
   /// Conditions over the `works` table aliased as `w`.
   (String sql, List<Object?> arguments) get conditions {
-    final clauses = <String>[], arguments = <Object?>[];
+    final included = <String>[], excluded = <String>[];
+    final includedArguments = <Object?>[], excludedArguments = <Object?>[];
     for (final term in _terms) {
       final (clause, values) = _condition(term);
-      clauses.add(term.excluded ? 'NOT ($clause)' : '($clause)');
-      arguments.addAll(values);
+      if (term.excluded) {
+        excluded.add('NOT ($clause)');
+        excludedArguments.addAll(values);
+      } else {
+        included.add('($clause)');
+        includedArguments.addAll(values);
+      }
     }
-    return (clauses.join(' AND '), arguments);
+    final wanted = matchingAny && included.length > 1 ? ['(${included.join(' OR ')})'] : included;
+    return ([...wanted, ...excluded].join(' AND '), [...includedArguments, ...excludedArguments]);
   }
 
   static List<String> _tokens(String text) => swiftSplit(text, (character) => isWhitespace(character) || character == ',');
@@ -45,8 +54,14 @@ class WorkQuery {
   }
 
   /// The same match the SQL conditions make, over a work's fields in memory: every term must
-  /// hit, and an excluded term must miss.
-  bool matches(WorkFields fields) => _terms.every((term) => _hits(term, fields) != term.excluded);
+  /// hit, or one of them with `matchingAny`, and an excluded term must miss.
+  bool matches(WorkFields fields) {
+    final included = _terms.where((term) => !term.excluded);
+    final wanted = matchingAny
+        ? included.isEmpty || included.any((term) => _hits(term, fields))
+        : included.every((term) => _hits(term, fields));
+    return wanted && !_terms.any((term) => term.excluded && _hits(term, fields));
+  }
 
   static bool _hits(_Term term, WorkFields fields) {
     String normalized(String text) => text.replaceAll('_', ' ').toLowerCase();

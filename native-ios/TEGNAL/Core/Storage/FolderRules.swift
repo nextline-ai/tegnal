@@ -18,10 +18,14 @@ struct FolderRule: Identifiable, Codable, Hashable, Sendable {
     /// this choice existed copied, so absent reads as true; the editor always writes it.
     /// Images are in one folder at a time and always move.
     var keepsOriginal: Bool?
+    /// A work or image needs one of the tags instead of every one. Absent, as in rules saved
+    /// before this choice, means every tag.
+    var matchesAnyTag: Bool?
     var id: String { folder }
+    var matchesAny: Bool { matchesAnyTag == true }
     var isActive: Bool { isEnabled != false }
     var copies: Bool { keepsOriginal ?? true }
-    var workQuery: WorkQuery { WorkQuery(query, excluding: excluded) }
+    var workQuery: WorkQuery { WorkQuery(query, excluding: excluded, matchingAny: matchesAny) }
 
     /// The mark stays with the name, so every list of folders shows it.
     static func markedName(_ name: String, isSmart: Bool) -> String { isSmart ? name + "\u{00A0}✦" : name }
@@ -29,8 +33,12 @@ struct FolderRule: Identifiable, Codable, Hashable, Sendable {
     /// Parsed once, because a library is scanned on every edit of the tags.
     var postMatcher: (BooruPost) -> Bool {
         guard !workQuery.isEmpty else { return { _ in false } }
-        let required = BooruBlacklist(query.replacingOccurrences(of: ",", with: " "))
-        let refused = BooruBlacklist(excluded.split { $0.isWhitespace || $0 == "," }.joined(separator: "\n"))
+        let terms = query.split { $0.isWhitespace || $0 == "," }.map(String.init)
+        // One line needs every term; a line each needs any one. A `-` term always keeps an image out.
+        let wanted = matchesAny ? terms.filter { !$0.hasPrefix("-") } : terms
+        let required = BooruBlacklist(matchesAny ? wanted.joined(separator: "\n") : wanted.joined(separator: " "))
+        let leftOut = excluded.split { $0.isWhitespace || $0 == "," }.map(String.init) + (matchesAny ? terms.filter { $0.hasPrefix("-") }.map { String($0.dropFirst()) } : [])
+        let refused = BooruBlacklist(leftOut.joined(separator: "\n"))
         return { required.contains($0) && !refused.contains($0) }
     }
 }

@@ -103,7 +103,6 @@ class _FoldersViewState extends State<FoldersView> {
     final unfiled = folder.name == '미분류';
     final id = folder.id;
     if (id == null) return;
-    // Unfiled and Downloads go only when empty; deleting says so otherwise.
     final keptWhileFull = unfiled || id == _downloadsFolder;
     showContextMenu(
       cardContext,
@@ -133,9 +132,7 @@ class _FoldersViewState extends State<FoldersView> {
           destructive: true,
           onSelected: () => SiteFavoritesSync.shared?.isSiteFavoritesFolder(id) ?? false
               ? _explainSyncedFolder()
-              : keptWhileFull
-              ? _delete(id)
-              : _confirmDelete(folder),
+              : _requestDelete(folder),
         ),
       ],
     );
@@ -184,12 +181,29 @@ class _FoldersViewState extends State<FoldersView> {
     ),
   );
 
+  /// Every folder answers at once in the same kind of alert: why it stays, or where its works go.
+  void _requestDelete(Folder folder) {
+    final error = _database.folderDeletionError(folder.id!);
+    if (error == null) {
+      _confirmDelete(folder);
+      return;
+    }
+    showCupertinoDialog<void>(
+      context: context,
+      builder: (context) => TegnalAlertDialog(
+        title: Text(L10n.text("Can't Delete '%@'", [folder.plainName])),
+        content: Text(error.errorDescription),
+        actions: [CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: Text(L10n.text('OK')))],
+      ),
+    );
+  }
+
   Future<void> _confirmDelete(Folder folder) async {
     final delete = await showCupertinoDialog<bool>(
       context: context,
       builder: (context) => TegnalAlertDialog(
-        title: Text(L10n.text("Delete the folder '%@'?", [folder.displayName])),
-        content: Text(L10n.text('Works only in this folder move to Unfiled. Works also in other folders stay there.')),
+        title: Text(L10n.text("Delete the folder '%@'?", [folder.plainName])),
+        content: Text(_deleteMessage(folder)),
         actions: [
           CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(context, true), child: Text(L10n.text('Delete'))),
           CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context, false), child: Text(L10n.text('Cancel'))),
@@ -197,6 +211,27 @@ class _FoldersViewState extends State<FoldersView> {
       ),
     );
     if (delete == true && folder.id != null) _delete(folder.id!);
+  }
+
+  /// The default save folder when it is not `folder`: where Unfiled's works go once it is deleted.
+  Folder? _landingFolder({required Folder other}) {
+    try {
+      final landing = _database.defaultSaveFolder();
+      return landing.id == other.id || landing.name == '미분류' ? null : landing;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Where the folder's works go: Unfiled, or the default save folder once Unfiled is gone.
+  String _deleteMessage(Folder folder) {
+    if ((folder.name == '미분류' || folder.id == _downloadsFolder) && folder.workCount == 0) return L10n.text('This folder is empty, so no works move.');
+    final landing = _landingFolder(other: folder);
+    if (folder.name == '미분류' && landing != null) return L10n.text('Its works move to %@, your Default Save Folder.', [landing.plainName]);
+    if (!_folders.any((each) => each.name == '미분류') && landing != null) {
+      return L10n.text('Works only in this folder move to %@, your Default Save Folder. Works also in other folders stay there.', [landing.plainName]);
+    }
+    return L10n.text('Works only in this folder move to Unfiled. Works also in other folders stay there.');
   }
 
   void _delete(int id) {
