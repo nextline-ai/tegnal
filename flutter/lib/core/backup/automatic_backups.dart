@@ -268,8 +268,8 @@ class AutomaticBackups extends ChangeNotifier {
 
   /// Removes everything TEGNAL keeps in Google Drive, for every device of the account: the synced library, taste
   /// history, every backup and keep list. New backups stay on this device (Keep in Google Drive goes off); the
-  /// backups and data on this device are not touched. The caller turns library sync off first and drops its
-  /// ledgers after (`LibraryDriveSync.forgetDriveData`).
+  /// backups and data on this device are not touched. The caller turns library sync off first and resets its
+  /// record after (`LibraryDriveSync.forgetDriveData`), so turning sync on later joins (rule 2).
   Future<void> eraseDrive() => _serial(() async {
     final drive = this.drive;
     if (drive == null || !await drive.available()) throw BackupError.unavailable;

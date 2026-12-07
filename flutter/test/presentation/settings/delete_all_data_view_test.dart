@@ -195,7 +195,8 @@ void main() {
     });
     addTearDown(() => fixture.closeLibrary(library));
     expect(sync.enabled, isTrue);
-    expect(ledgers.listSync().where((file) => file.path.contains('drive-sync-')), isNotEmpty, reason: 'The first pass wrote a ledger');
+    // One record per device (docs/features/library-data-safety.md, rule 1), no longer one per Google account.
+    expect(File('${ledgers.path}/library-ledger.json').existsSync(), isTrue, reason: 'The first pass wrote the sync record');
 
     await tester.pumpWidget(
       CupertinoApp(
@@ -229,7 +230,7 @@ void main() {
     expect(drive.folders, isEmpty);
     expect(sync.enabled, isFalse);
     expect(model.keepInDrive, isFalse);
-    expect(ledgers.listSync().where((file) => file.path.contains('drive-sync-')), isEmpty, reason: 'Turning sync on later starts from nothing');
+    expect(File('${ledgers.path}/library-ledger.json').existsSync(), isFalse, reason: 'Turning sync on later joins from what this device holds');
     expect(File('${ledgers.path}/installation').existsSync(), isTrue, reason: 'This installation keeps its ID');
   });
 }
