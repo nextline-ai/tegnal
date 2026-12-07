@@ -18,7 +18,7 @@ import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
 import '../library/folders_view.dart' show ContentUnavailable;
 import '../settings/settings_rows.dart';
-import '../settings/site_account_section.dart' show WebCookies;
+import '../settings/site_account_section.dart' show WebCookies, favoriteRemovalQuestionRows;
 import 'booru_common.dart';
 import 'booru_settings_views.dart' show booruClientValidated;
 
@@ -139,6 +139,13 @@ class _BooruAccountSectionState extends State<BooruAccountSection> {
               },
       ),
       if (state != null) ...[
+        if (sync.removalQuestion(_server) case final question?)
+          ...favoriteRemovalQuestionRows(
+            context,
+            question,
+            busy: _syncing,
+            answer: (remove) => _run(() => sync.answerRemovals(_server.id, remove: remove)),
+          ),
         for (final list in state.folders.keys.toList()..sort())
           if (folderNames[state.folders[list]] case final folder?) SettingsValueRow(title: name(list), value: folder),
         // -1 stands for keeping them in the app only; lists count from 0.

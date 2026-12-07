@@ -3639,5 +3639,12 @@
  "Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well.": "라이브러리 동기화가 켜져 있어 다른 기기도 복원된 라이브러리를 따릅니다. 백업에 없는 항목은 다른 기기에서도 삭제됩니다.",
  "Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries.": "라이브러리 동기화가 꺼져 있어 다른 기기는 바뀌지 않습니다. 나중에 동기화를 켜면 라이브러리가 합쳐집니다.",
  "I understand my other devices syncing with this library will be emptied too.": "이 라이브러리를 동기화하는 다른 기기도 비워진다는 것을 이해합니다.",
- "Each device asks before removing many items.": "많은 항목을 삭제하기 전에는 각 기기에서 먼저 묻습니다."
+ "Each device asks before removing many items.": "많은 항목을 삭제하기 전에는 각 기기에서 먼저 묻습니다.",
+ "Remove These Favorites?": "이 즐겨찾기를 지울까요?",
+ "Remove These Favorites": "즐겨찾기 지우기",
+ "Keep All Favorites": "모두 남기기",
+ "Waiting for Your Answer": "답을 기다리는 중",
+ "%@ no longer has %@ of your synced favorites, so syncing would take them out of your library.": "%1$@에 동기화된 즐겨찾기 %2$@개가 더 이상 없어서, 동기화하면 라이브러리에서도 빠집니다.",
+ "%@ synced favorites are no longer in your library, so syncing would take them off %@.": "동기화된 즐겨찾기 %1$@개가 라이브러리에 더 이상 없어서, 동기화하면 %2$@에서도 지워집니다.",
+ "Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other.": "아직 아무것도 바뀌지 않았습니다. 지울 수도 있고, 모두 남겨 한쪽에 빠진 것을 다른 쪽에서 다시 채울 수도 있습니다."
 }

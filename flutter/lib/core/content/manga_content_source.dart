@@ -254,7 +254,9 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
       case MangaBackend.keyed:
         final categories = await keyed.favoriteCategories(site: site);
         final members = <int, Set<int>>{};
-        for (final category in categories.where((category) => category.count > 0)) {
+        var complete = true;
+        // A category whose count wasn't readable is read too, and then counted.
+        for (final category in categories.where((category) => category.count != 0)) {
           String? next;
           var pages = 0;
           do {
@@ -265,8 +267,20 @@ class MangaContentSource extends ContentProviding implements WorkExtrasProviding
             next = cursor;
             pages += 1;
           } while (next != null && pages < 500);
+          // Stopped at the page limit: the rest of the category wasn't read.
+          if (next != null) complete = false;
         }
-        return AccountFavorites(categories: categories, members: members, exclusive: true);
+        return AccountFavorites(
+          categories: [
+            for (final category in categories)
+              category.count == FavoriteCategory.unknownCount
+                  ? FavoriteCategory(id: category.id, name: category.name, count: members.values.where((held) => held.contains(category.id)).length)
+                  : category,
+          ],
+          members: members,
+          exclusive: true,
+          complete: complete,
+        );
       case MangaBackend.document:
         return documents.favoriteLists(site: site);
       case MangaBackend.paged:

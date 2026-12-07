@@ -834,6 +834,7 @@ class _RootState extends State<_Root> {
         child: SiteFavoritesSetupGate(
           sync: services.favorites,
           images: services.booruAccounts,
+          onboarded: () => services.content.isOnboardingCompleted,
           child: BooruFolderStyleGate(
             store: services.booru,
             state: state,

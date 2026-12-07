@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../domain/models.dart';
 import '../storage/app_database.dart';
 import '../storage/folder_rules.dart';
+import '../support/l10n.dart';
 import '../support/preferences.dart';
 import 'combined_catalog.dart';
 import 'content_environment.dart';
@@ -37,7 +38,18 @@ class FavoritePlace {
 
 /// What `SiteFavoriteFolders` keeps for one website.
 class SiteFavoriteState {
-  SiteFavoriteState({Map<int, String>? folders, this.unassigned, this.baseline, Set<int>? localOnly, this.lastPull, this.exclusive, Set<int>? ignored, this.setUpAt})
+  SiteFavoriteState({
+    Map<int, String>? folders,
+    this.unassigned,
+    this.baseline,
+    Set<int>? localOnly,
+    this.lastPull,
+    this.exclusive,
+    Set<int>? ignored,
+    this.setUpAt,
+    this.pendingRemovals,
+    this.approvedRemovals,
+  })
     : folders = folders ?? {},
       localOnly = localOnly ?? {},
       ignored = ignored ?? {};
@@ -67,6 +79,12 @@ class SiteFavoriteState {
   /// When the sync was set up, so works brought in then can be told apart later.
   DateTime? setUpAt;
 
+  /// Removals too many to make without asking: nothing changes on either side until the person answers.
+  FavoriteRemovals? pendingRemovals;
+
+  /// Removals the person agreed to, made as the syncs that carry them out reach them.
+  FavoriteRemovals? approvedRemovals;
+
   Map<String, Object?> toJson() => {
     'folders': {for (final MapEntry(:key, :value) in folders.entries) '$key': value},
     'unassigned': ?unassigned,
@@ -76,6 +94,8 @@ class SiteFavoriteState {
     'exclusive': ?exclusive,
     if (ignored.isNotEmpty) 'ignored': ignored.toList()..sort(),
     if (setUpAt case final setUpAt?) 'setUpAt': setUpAt.millisecondsSinceEpoch / 1000,
+    if (pendingRemovals case final pending?) 'pendingRemovals': pending.toJson(),
+    if (approvedRemovals case final approved?) 'approvedRemovals': approved.toJson(),
   };
 
   static SiteFavoriteState? fromJson(Object? json) {
@@ -103,6 +123,8 @@ class SiteFavoriteState {
       exclusive: json['exclusive'] as bool?,
       ignored: ints(json['ignored']),
       setUpAt: setUp is num ? DateTime.fromMillisecondsSinceEpoch((setUp * 1000).round()) : null,
+      pendingRemovals: FavoriteRemovals.fromJson(json['pendingRemovals']),
+      approvedRemovals: FavoriteRemovals.fromJson(json['approvedRemovals']),
     );
   }
 }
@@ -123,6 +145,12 @@ class SiteFavoriteFolders {
   final String _statesKey;
   final String _declinedKey;
 
+  /// The name another device knows a site by in the synced record of works left alone. Comics
+  /// websites go by their address everywhere; an image server's id is this device's own, so the
+  /// image sync names it by its address. Null keeps a site's choices on this device.
+  String? Function(String site) syncedName = _sameName;
+  static String? _sameName(String site) => site;
+
   Map<String, Object?> get _states {
     final text = _preferences.string(_statesKey);
     if (text == null) return {};
@@ -142,8 +170,11 @@ class SiteFavoriteFolders {
   /// A website whose favorites are synced, with what was learned about them.
   SiteFavoriteState? state(String site) => SiteFavoriteState.fromJson(_states[site]);
 
-  void setState(SiteFavoriteState state, String site) {
-    _preferences.set(_statesKey, jsonEncode({..._states, site: state.toJson()}));
+  void setState(SiteFavoriteState state, String site, {DateTime? now}) {
+    final states = _states;
+    final before = SiteFavoriteState.fromJson(states[site]);
+    _recordKept(before?.ignored ?? const {}, state.ignored, site, now ?? DateTime.now());
+    _preferences.set(_statesKey, jsonEncode({...states, site: state.toJson()}));
     _preferences.set(_declinedKey, (_declined..remove(site)).toList()..sort());
     _answered(site);
   }
@@ -177,6 +208,103 @@ class SiteFavoriteFolders {
     if (!asking.remove(site)) return;
     _preferences.set(_askKey, asking.isEmpty ? null : (asking.toList()..sort()));
   }
+
+  // Works left alone, on every device.
+  //
+  // The works left alone on a website are a set every device adds to and takes from, while device
+  // sync carries a preference as one value, the newest write winning. So the synced value keeps
+  // each work with the time of its last change rather than a bare set: a positive time means left
+  // alone since then, a negative one no longer left alone since then (the work was put in a
+  // category's folder by hand, went from the website, or a cleanup was undone). Each device takes
+  // what the record says over what it holds, and adds what it holds that the record lacks, as
+  // when another device's write replaced its own. Taking a work out therefore stays taken out
+  // everywhere instead of coming back from another device's copy, which a plain union would do.
+  // Entries taken out are forgotten after a year.
+  static const _keptMemory = 365 * 24 * 3600.0;
+
+  String get _keptKey => SiteFavoriteKeys(_statesKey, _declinedKey).kept;
+
+  /// The synced record: site name → work number → time in seconds (negative: no longer left alone).
+  Map<String, Map<String, double>> get _keptRecord {
+    var stored = _preferences.object(_keptKey);
+    if (stored is String) {
+      try {
+        stored = jsonDecode(stored);
+      } on FormatException {
+        return {};
+      }
+    }
+    if (stored is! Map) return {};
+    return {
+      for (final MapEntry(:key, :value) in stored.entries)
+        if (key is String && value is Map)
+          key: {
+            for (final MapEntry(key: id, value: time) in value.entries)
+              if (id is String && time is num) id: time.toDouble(),
+          },
+    };
+  }
+
+  void _saveKept(Map<String, Map<String, double>> record) => _preferences.set(_keptKey, <String, Object>{...record});
+
+  /// Notes what changed in a site's left-alone works in the synced record. A change the record
+  /// already shows keeps its time, so merging another device's choices never stamps them anew.
+  void _recordKept(Set<int> before, Set<int> after, String site, DateTime now) {
+    if (setEquals(before, after)) return;
+    final name = syncedName(site);
+    if (name == null) return;
+    final record = _keptRecord;
+    final old = record[name] ?? const <String, double>{};
+    final entries = {...old};
+    final time = now.millisecondsSinceEpoch / 1000;
+    for (final id in after.difference(before)) {
+      if ((entries['$id'] ?? -1) <= 0) entries['$id'] = time;
+    }
+    for (final id in before.difference(after)) {
+      if ((entries['$id'] ?? 1) > 0) entries['$id'] = -time;
+    }
+    entries.removeWhere((_, value) => !(value > 0 || -value > time - _keptMemory));
+    if (mapEquals(entries, record[name])) return;
+    if (entries.isEmpty) {
+      record.remove(name);
+    } else {
+      record[name] = entries;
+    }
+    _saveKept(record);
+  }
+
+  /// Brings what other devices chose into [state]'s works left alone, and what this device holds
+  /// that the record lacks into the record. Saving the state afterwards keeps the record as is.
+  void mergeKept(SiteFavoriteState state, String site, {DateTime? now}) {
+    final name = syncedName(site);
+    if (name == null) return;
+    final record = _keptRecord;
+    final entries = {...?record[name]};
+    final ignored = {...state.ignored};
+    for (final MapEntry(key: key, value: time) in entries.entries) {
+      final id = int.tryParse(key);
+      if (id == null) continue;
+      if (time > 0) {
+        ignored.add(id);
+      } else {
+        ignored.remove(id);
+      }
+    }
+    final missing = ignored.where((id) => !entries.containsKey('$id')).toList();
+    if (missing.isNotEmpty) {
+      final time = (now ?? DateTime.now()).millisecondsSinceEpoch / 1000;
+      for (final id in missing) {
+        entries['$id'] = time;
+      }
+      record[name] = entries;
+      _saveKept(record);
+    }
+    if (!setEquals(ignored, state.ignored)) {
+      state.ignored
+        ..clear()
+        ..addAll(ignored);
+    }
+  }
 }
 
 /// Where the favorites sync keeps its states in a preferences store. [states] and [declined] are the
@@ -193,6 +321,11 @@ class SiteFavoriteKeys {
 
   /// Set by a restore: the accounts that existed then, which are asked how to start even with no favorites.
   String get asksAgain => '${states}AskAgain';
+
+  /// The works left alone on each website ("Delete in App Only", "Keep My Library As It Is"), as
+  /// device sync carries them to the person's other devices (`LibrarySyncAdapter`).
+  String get kept => '${states}Kept';
+  static const mangaKept = '${mangaStates}Kept', booruKept = '${booruStates}Kept';
 
   /// After a restore the restored library would otherwise be compared with today's favorites and the
   /// changes it undid made again, so every sync waits for the first-sync choice once more. Accounts
@@ -268,6 +401,21 @@ class FavoriteSyncPlan {
   final stopIgnoring = <int>[];
 
   bool get isEmpty => local.isEmpty && site.isEmpty;
+
+  /// A copy whose parts can change without changing this plan.
+  FavoriteSyncPlan copy() => FavoriteSyncPlan()
+    ..local.addAll({for (final MapEntry(:key, :value) in local.entries) key: {...value}})
+    ..site.addAll(site)
+    ..settled.addAll({for (final MapEntry(:key, :value) in settled.entries) key: {...value}})
+    ..keepLocal.addAll(keepLocal)
+    ..stopKeepingLocal.addAll(stopKeepingLocal)
+    ..stopIgnoring.addAll(stopIgnoring);
+
+  /// Works the plan takes out of the library.
+  Set<int> get removedHere => {
+    for (final MapEntry(key: id, value: places) in local.entries)
+      if (places.isEmpty) id,
+  };
 
   /// [local] is where each saved work sits; [remote] the categories holding each favorite, or the
   /// baseline to send only changes made in the app. A category without a folder counts as
@@ -378,6 +526,185 @@ class FavoriteSyncPlan {
     }
     return plan;
   }
+}
+
+/// `settled[id] = value`, where a missing value removes the entry.
+void _setOrRemove(Map<int, Set<int>> map, int id, Set<int>? value) {
+  if (value == null) {
+    map.remove(id);
+  } else {
+    map[id] = value;
+  }
+}
+
+/// `FavoriteRemovals`: favorites one sync would remove: works leaving the library because the
+/// website no longer has them, and favorites leaving the website because the library no longer has them.
+class FavoriteRemovals {
+  FavoriteRemovals({Set<int>? local, Set<int>? site, this.alerted = false}) : local = local ?? {}, site = site ?? {};
+
+  /// Gone from the website; the sync would take them out of the library.
+  Set<int> local;
+
+  /// Gone from the library; the sync would take them off the website.
+  Set<int> site;
+
+  /// Whether the person was alerted to this question already; it is shown once.
+  bool alerted;
+
+  bool get isEmpty => local.isEmpty && site.isEmpty;
+
+  FavoriteRemovals copy() => FavoriteRemovals(local: {...local}, site: {...site}, alerted: alerted);
+
+  Map<String, Object?> toJson() => {'local': local.toList()..sort(), 'site': site.toList()..sort(), 'alerted': alerted};
+
+  static FavoriteRemovals? fromJson(Object? json) {
+    if (json is! Map) return null;
+    Set<int> ints(Object? list) => list is List ? list.whereType<num>().map((value) => value.toInt()).toSet() : {};
+    return FavoriteRemovals(local: ints(json['local']), site: ints(json['site']), alerted: json['alerted'] == true);
+  }
+
+  @override
+  bool operator ==(Object other) => other is FavoriteRemovals && setEquals(other.local, local) && setEquals(other.site, site) && other.alerted == alerted;
+  @override
+  int get hashCode => Object.hash(Object.hashAllUnordered(local), Object.hashAllUnordered(site), alerted);
+  @override
+  String toString() => 'FavoriteRemovals(local: $local, site: $site, alerted: $alerted)';
+}
+
+/// `FavoriteSyncSafety`: the checks every favorites sync passes before it changes anything: a read
+/// that came back short never stands for removals, and removals too many to be ordinary wait for the person.
+abstract final class FavoriteSyncSafety {
+  /// A read with no favorites at all is believed only while the last sync knew fewer than this many.
+  static const emptyReadMinimum = 5;
+
+  /// One sync asks first before removing at least this many favorites on one side...
+  static const askingMinimum = 10;
+
+  /// ...that are also at least this share of the website's synced favorites.
+  static const askingShare = 0.25;
+
+  /// Whether a read can't tell which favorites went from the website: it stopped short, or it
+  /// found nothing where the last sync found several.
+  static bool isShort(AccountFavorites read, Map<int, Set<int>>? baseline) =>
+      !read.complete || (read.members.isEmpty && (baseline?.length ?? 0) >= emptyReadMinimum);
+
+  /// The website's favorites as a short read leaves them: what was read, and everything else as
+  /// the last sync left it. Lists that hold a work together keep the ones the read missed; a
+  /// favorite in one category at a time is where the read found it.
+  static Map<int, Set<int>> filled(Map<int, Set<int>> read, Map<int, Set<int>>? baseline, {required bool exclusive}) {
+    final result = {for (final MapEntry(:key, :value) in (baseline ?? const <int, Set<int>>{}).entries) key: {...value}};
+    for (final MapEntry(key: id, value: categories) in read.entries) {
+      result[id] = exclusive ? {...categories} : {...categories, ...?result[id]};
+    }
+    return result;
+  }
+
+  /// The plan without a single removal on either side, for a short read: the works stay where they
+  /// are, and the last sync's record of them stays too, so a full read later decides.
+  static FavoriteSyncPlan withoutRemovals(FavoriteSyncPlan plan, {required Map<int, Set<int>> remote, required Map<int, Set<int>>? base}) {
+    final result = plan.copy();
+    final removedHere = plan.removedHere;
+    result.local.removeWhere((_, places) => places.isEmpty);
+    for (final id in removedHere) {
+      _setOrRemove(result.settled, id, base?[id]);
+    }
+    // A work that would leave any category or list on the website keeps every request for now.
+    final leaving = {
+      for (final change in plan.site)
+        if (!change.adds) change.id,
+    };
+    result.site.removeWhere((change) => leaving.contains(change.id));
+    for (final id in leaving) {
+      _setOrRemove(result.settled, id, remote[id]);
+    }
+    return result;
+  }
+
+  /// What a plan removes on each side: works it takes out of the library, and favorites it takes
+  /// off the website altogether (a move between lists is not one).
+  static FavoriteRemovals removals(FavoriteSyncPlan plan) => FavoriteRemovals(
+    local: plan.removedHere,
+    site: {
+      for (final change in plan.site)
+        if (!change.adds && plan.settled[change.id] == null) change.id,
+    },
+  );
+
+  /// Whether removing [count] of the [synced] favorites in one sync needs the person's answer.
+  static bool needsAsking(int count, int synced) => count >= askingMinimum && count >= synced * askingShare;
+
+  /// The question a plan raises, or null when it may go ahead: removals the person already agreed
+  /// to don't count again. Each side is weighed on its own.
+  static FavoriteRemovals? question(FavoriteSyncPlan plan, {required int synced, required FavoriteRemovals? approved}) {
+    final found = removals(plan);
+    final local = found.local.difference(approved?.local ?? const {}), site = found.site.difference(approved?.site ?? const {});
+    if (!needsAsking(local.length, synced) && !needsAsking(site.length, synced)) return null;
+    return found;
+  }
+
+  /// What is left of an approval once a sync has run: removals still to be made. A sync that read
+  /// the website in full made every removal from the library it was going to; favorites the
+  /// website still holds wait for a later sync, as only so many requests go in one.
+  static FavoriteRemovals? remaining(FavoriteRemovals? approved, {required FavoriteSyncPlan plan, required Map<int, Set<int>> settled, required bool readInFull}) {
+    if (approved == null) return null;
+    final result = approved.copy();
+    if (readInFull) result.local = {};
+    final unsent = {
+      for (final change in plan.site)
+        if (!change.adds && settled[change.id] != null) change.id,
+    };
+    result.site = result.site.intersection(unsent);
+    return result.isEmpty ? null : result;
+  }
+
+  /// The record kept while the website's requests are under way. A work with a request still to
+  /// make is recorded as the website held it when read, so a sync cut short (the app closed, the
+  /// connection lost) finds the library ahead of the record and sends the change again, instead
+  /// of taking the website's older state for the newer one and undoing the library.
+  static Map<int, Set<int>> beforeSending(Map<int, Set<int>> settled, {required FavoriteSyncPlan plan, required Map<int, Set<int>> remote}) {
+    final result = {...settled};
+    for (final id in {for (final change in plan.site) change.id}) {
+      _setOrRemove(result, id, remote[id]);
+    }
+    return result;
+  }
+
+  /// Keeping everything: each work missing on one side is put back there. A work gone from the
+  /// website goes back to it, and a favorite gone from the library comes back to the library,
+  /// because the last sync forgets having seen either, so the next sync takes it for new.
+  static Map<int, Set<int>>? keepingEverything(FavoriteRemovals question, Map<int, Set<int>>? baseline) {
+    if (baseline == null) return null;
+    final forgotten = {...question.local, ...question.site};
+    return {
+      for (final MapEntry(:key, :value) in baseline.entries)
+        if (!forgotten.contains(key)) key: value,
+    };
+  }
+}
+
+/// `FavoriteRemovalQuestion`: a favorites sync holding back removals until the person answers, as
+/// its alert and its settings show it.
+class FavoriteRemovalQuestion {
+  const FavoriteRemovalQuestion({required this.site, required this.name, required this.removals});
+
+  /// The comics website's address, or the image server's id.
+  final String site;
+
+  /// The website as the person knows it.
+  final String name;
+  final FavoriteRemovals removals;
+
+  static const title = 'Remove These Favorites?';
+  static const removeChoice = 'Remove These Favorites';
+  static const keepChoice = 'Keep All Favorites';
+
+  String get message => [
+    if (removals.local.isNotEmpty)
+      L10n.text('%@ no longer has %@ of your synced favorites, so syncing would take them out of your library.', [name, '${removals.local.length}']),
+    if (removals.site.isNotEmpty)
+      L10n.text('%@ synced favorites are no longer in your library, so syncing would take them off %@.', ['${removals.site.length}', name]),
+    L10n.text("Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other."),
+  ].join(' ');
 }
 
 /// `SiteFavoritesSync`: keeps each signed-in website's favorites categories and their folders the
@@ -712,15 +1039,26 @@ class SiteFavoritesSync extends ChangeNotifier {
     var favorites = remote;
     if (favorites == null && (pull || missing || state.baseline == null)) favorites = await source.accountFavoriteLists();
     final Map<int, Set<int>> answer;
+    var short = false;
     if (favorites != null) {
-      answer = favorites.members;
       state.exclusive = favorites.exclusive;
       state.lastPull = DateTime.now();
-      // A category or list removed on the website lets its folder go; the folder keeps its works.
+      // A read that stopped short, or found nothing where the last sync found several, can't
+      // tell what went from the website: what it missed stays as the last sync left it.
+      short = FavoriteSyncSafety.isShort(favorites, state.baseline);
+      answer = short ? FavoriteSyncSafety.filled(favorites.members, state.baseline, exclusive: favorites.exclusive) : favorites.members;
       final existing = {for (final category in favorites.categories) category.id};
-      state.folders.removeWhere((category, _) => !existing.contains(category));
-      if (state.unassigned case final unassigned? when !existing.contains(unassigned)) {
-        state.unassigned = favorites.spareCategory(besides: state.folders.keys.toSet());
+      if (!short) {
+        // A category or list removed on the website lets its folder go; the folder keeps its
+        // works, which stay in the app only from then on.
+        for (final MapEntry(key: category, value: identity) in {...state.folders}.entries) {
+          if (existing.contains(category)) continue;
+          if (database.folderIDForIdentity(identity) case final id?) state.localOnly.addAll(database.galleryIDsInFolder(id));
+          state.folders.remove(category);
+        }
+        if (state.unassigned case final unassigned? when !existing.contains(unassigned)) {
+          state.unassigned = favorites.spareCategory(besides: state.folders.keys.toSet());
+        }
       }
       // Every category holding favorites keeps a folder: one filled on the website later, or one
       // whose folder went missing, gets one now and takes its works from the website.
@@ -731,13 +1069,16 @@ class SiteFavoritesSync extends ChangeNotifier {
     } else {
       answer = state.baseline ?? const {};
     }
+    final readInFull = favorites != null && !short;
     final folders = <int, int>{
       for (final MapEntry(key: category, value: identity) in state.folders.entries) category: ?database.folderIDForIdentity(identity),
     };
-    // Works deleted in the app only while the website was read are left alone too.
+    // Works deleted in the app only while the website was read are left alone too, and so are
+    // the ones the person's other devices left alone.
     state.ignored.addAll(store.state(site)?.ignored ?? const {});
+    store.mergeKept(state, site);
     // Read after the website answers, so a change made meanwhile is not lost.
-    final plan = FavoriteSyncPlan.make(
+    var plan = FavoriteSyncPlan.make(
       local: _savedPlaces(folders),
       remote: answer,
       base: state.baseline,
@@ -747,20 +1088,61 @@ class SiteFavoritesSync extends ChangeNotifier {
       exclusive: state.exclusive ?? true,
       ignored: state.ignored,
     );
+    if (short) plan = FavoriteSyncSafety.withoutRemovals(plan, remote: answer, base: state.baseline);
+    // Removals too many to be ordinary wait for the person; until then nothing changes on either side.
+    if (FavoriteSyncSafety.question(plan, synced: state.baseline?.length ?? 0, approved: state.approvedRemovals) case final question?) {
+      _hold(site, state, question);
+      return null;
+    }
+    if (state.pendingRemovals case final pending?) {
+      // Only a full read can tell whether the website still lacks what it lacked.
+      pending.site = {};
+      if (readInFull) pending.local = {};
+      if (!pending.isEmpty) {
+        _hold(site, state, null);
+        return null;
+      }
+      state.pendingRemovals = null;
+      if (removalAlert?.site == site) removalAlert = null;
+    }
     final settled = {...plan.settled};
     state.localOnly
       ..addAll(plan.keepLocal)
       ..removeAll(plan.stopKeepingLocal);
     state.ignored.removeAll(plan.stopIgnoring);
-    // Recorded first, so the folder changes below are not taken for new ones made by hand.
-    state.baseline = {...settled};
-    store.setState(state, site);
+    // A work gone from the website that sits in a category's folder and also in a folder of the
+    // person's own leaves the category's folders only and stays there, in the app only from then
+    // on. A work only in their own folders stands for the category kept for other folders, so it
+    // follows the website as before.
     final linked = folders.values.toSet();
+    final managed = {...linked};
+    for (final other in store.syncedSites) {
+      if (other == site) continue;
+      for (final identity in (store.state(other)?.folders ?? const <int, String>{}).values) {
+        if (database.folderIDForIdentity(identity) case final id?) managed.add(id);
+      }
+    }
     final unfiled = database.unfiledFolderID();
+    if (database.downloadsFolderID() case final downloads?) managed.add(downloads);
+    managed.add(unfiled);
+    final staying = <int>{};
+    for (final id in plan.removedHere) {
+      final current = database.folderIDs(id).toSet();
+      if (current.intersection(linked).isNotEmpty && current.difference(managed).isNotEmpty) staying.add(id);
+    }
+    state.localOnly.addAll(staying);
+    // Recorded before the folders change, so those changes are not taken for new ones made by
+    // hand; a work with a request still to send is recorded as the website held it until it is sent.
+    state.baseline = FavoriteSyncSafety.beforeSending(settled, plan: plan, remote: answer);
+    store.setState(state, site);
     var placed = false;
     for (final MapEntry(key: id, value: places) in plan.local.entries) {
       if (places.isEmpty) {
-        database.deleteWork(id);
+        if (staying.contains(id)) {
+          database.removeWorkFromFolders(id, database.folderIDs(id).toSet().intersection(linked));
+        } else {
+          database.deleteWork(id);
+        }
         continue;
       }
       placed = true;
@@ -796,11 +1178,7 @@ class SiteFavoritesSync extends ChangeNotifier {
     for (final change in plan.site) {
       if (refused.contains(change.id)) continue;
       if (failed || sent >= sendsPerSync) {
-        if (answer[change.id] case final before?) {
-          settled[change.id] = before;
-        } else {
-          settled.remove(change.id);
-        }
+        _setOrRemove(settled, change.id, answer[change.id]);
         continue;
       }
       if (sent > 0) await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -812,31 +1190,21 @@ class SiteFavoritesSync extends ChangeNotifier {
           refused.add(change.id);
         } else {
           failed = true;
-          if (answer[change.id] case final before?) {
-            settled[change.id] = before;
-          } else {
-            settled.remove(change.id);
-          }
+          _setOrRemove(settled, change.id, answer[change.id]);
         }
       } on Object {
         failed = true;
-        if (answer[change.id] case final before?) {
-          settled[change.id] = before;
-        } else {
-          settled.remove(change.id);
-        }
+        _setOrRemove(settled, change.id, answer[change.id]);
       }
     }
     // A work the website won't keep stays in the app only.
     for (final id in refused) {
       state.localOnly.add(id);
-      if (answer[id] case final before?) {
-        settled[id] = before;
-      } else {
-        settled.remove(id);
-      }
+      _setOrRemove(settled, id, answer[id]);
     }
-    if (favorites != null) _dropEmptiedCategoryFolders(state, settled);
+    if (readInFull) _dropEmptiedCategoryFolders(state, settled);
+    state.approvedRemovals = FavoriteSyncSafety.remaining(state.approvedRemovals, plan: plan, settled: settled, readInFull: readInFull);
+    // Saved once the website's requests are done.
     state.baseline = settled;
     state.ignored.addAll((store.state(site)?.ignored ?? const <int>{}).difference(plan.stopIgnoring.toSet()));
     store.setState(state, site);
@@ -844,6 +1212,65 @@ class SiteFavoritesSync extends ChangeNotifier {
     notifyListeners();
     return plan;
   }
+
+  /// Removals a website's favorites sync held back, shown once as an alert; settings keep asking.
+  FavoriteRemovalQuestion? removalAlert;
+
+  /// Keeps a website's favorites as they are while removals wait for the person's answer, and
+  /// alerts them once to a new question.
+  void _hold(String site, SiteFavoriteState state, FavoriteRemovals? question) {
+    if (question != null) {
+      question.alerted = state.pendingRemovals?.alerted ?? false;
+      state.pendingRemovals = question;
+    }
+    if (state.pendingRemovals case final pending? when !pending.alerted && removalAlert == null) {
+      pending.alerted = true;
+      removalAlert = _question(site, pending);
+    }
+    store.setState(state, site);
+    notifyListeners();
+  }
+
+  /// The removals a website's favorites sync holds back, waiting for the person's answer.
+  FavoriteRemovalQuestion? removalQuestion(String site) {
+    final pending = store.state(site)?.pendingRemovals;
+    return pending == null ? null : _question(site, pending);
+  }
+
+  FavoriteRemovalQuestion _question(String site, FavoriteRemovals removals) {
+    final host = SiteScope.run(site, () => MangaUrls.configuredHost);
+    return FavoriteRemovalQuestion(site: site, name: host.isEmpty ? site : host, removals: removals.copy());
+  }
+
+  /// The person's answer to removals a website's favorites sync held back: make them, or keep every
+  /// favorite and put back what is missing on each side. Either answer counts once; the next sync
+  /// carries it out and doesn't ask about the same removals again.
+  Future<void> answerRemovals(String site, {required bool remove, AccountFavorites? remote}) async {
+    if (removalAlert?.site == site) {
+      removalAlert = null;
+      notifyListeners();
+    }
+    // A sync under way would save its own copy of the question over the answer.
+    while (_syncing.contains(site)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    final state = store.state(site);
+    final question = state?.pendingRemovals;
+    if (state == null || question == null) return;
+    state.pendingRemovals = null;
+    if (remove) {
+      final approved = state.approvedRemovals ?? FavoriteRemovals();
+      approved.local.addAll(question.local);
+      approved.site.addAll(question.site);
+      state.approvedRemovals = approved;
+    } else {
+      state.baseline = FavoriteSyncSafety.keepingEverything(question, state.baseline);
+    }
+    store.setState(state, site);
+    notifyListeners();
+    await sync(site, remote: remote);
+  }
+
   /// While the app is in front: sets up websites signed in since, reads each website's favorites
   /// again when it has not for half an hour, and sends library changes made in the app.
   Future<void> setActive(bool active) async {

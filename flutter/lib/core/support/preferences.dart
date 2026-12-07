@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// The subset of `UserDefaults` the core logic reads. Values keep their type,
@@ -34,8 +36,22 @@ class StoredPreferences extends Preferences {
   final String _prefix;
   final Set<Future<void>> _pending;
 
+  /// A dictionary value (as `UserDefaults` keeps one, and device sync carries it) is stored as JSON
+  /// text after this mark, and reads back as a map.
+  static const _mapMark = 'tegnal.map:';
+
   @override
-  Object? object(String key) => _store.get(_prefix + key);
+  Object? object(String key) {
+    final value = _store.get(_prefix + key);
+    if (value is String && value.startsWith(_mapMark)) {
+      try {
+        return jsonDecode(value.substring(_mapMark.length));
+      } on FormatException {
+        return null;
+      }
+    }
+    return value;
+  }
 
   @override
   void set(String key, Object? value) {
@@ -47,6 +63,7 @@ class StoredPreferences extends Preferences {
       double value => _store.setDouble(name, value),
       String value => _store.setString(name, value),
       List<String> value => _store.setStringList(name, value),
+      Map<Object?, Object?> value => _store.setString(name, _mapMark + jsonEncode(value)),
       _ => throw ArgumentError.value(value, key, 'Unsupported preference type'),
     };
     _pending.add(write);

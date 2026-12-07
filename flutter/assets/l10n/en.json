@@ -3639,5 +3639,12 @@
  "Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well.": "Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well.",
  "Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries.": "Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries.",
  "I understand my other devices syncing with this library will be emptied too.": "I understand my other devices syncing with this library will be emptied too.",
- "Each device asks before removing many items.": "Each device asks before removing many items."
+ "Each device asks before removing many items.": "Each device asks before removing many items.",
+ "Remove These Favorites?": "Remove These Favorites?",
+ "Remove These Favorites": "Remove These Favorites",
+ "Keep All Favorites": "Keep All Favorites",
+ "Waiting for Your Answer": "Waiting for Your Answer",
+ "%@ no longer has %@ of your synced favorites, so syncing would take them out of your library.": "%@ no longer has %@ of your synced favorites, so syncing would take them out of your library.",
+ "%@ synced favorites are no longer in your library, so syncing would take them off %@.": "%@ synced favorites are no longer in your library, so syncing would take them off %@.",
+ "Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other.": "Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other."
 }

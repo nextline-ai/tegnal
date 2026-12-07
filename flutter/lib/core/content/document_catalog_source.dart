@@ -442,13 +442,18 @@ class DocumentCatalogSource {
   /// works it holds. One work can be in several lists.
   Future<AccountFavorites> favoriteLists({required String site}) async {
     _prepare(site);
+    // Without the account the website shows a guest's page, whose empty lists say nothing.
+    final host = ContentURL.parse(site)?.host.toLowerCase();
+    if (host == null || host.isEmpty || !SiteAccount.isSignedInAt(host)) throw ContentError.signInRequired;
     final url = ContentURL.parse('${site}favorites');
     if (url == null) throw ContentError.invalidQuery;
     final result = await transport.get(url, limit: 8000000);
     _prepare(site);
     final head = result.data.length > 200000 ? result.data.sublist(0, 200000) : result.data;
     if (KeyedCatalogSource.asksForSignIn(utf8.decode(head, allowMalformed: true))) throw ContentError.signInRequired;
-    return favoriteListsIn(result.data);
+    final favorites = favoriteListsIn(result.data);
+    // A page with no list at all is a guest's or a broken one: an account keeps at least its own.
+    return favorites.categories.isEmpty ? favorites.withComplete(false) : favorites;
   }
 
   static AccountFavorites favoriteListsIn(List<int> data) {

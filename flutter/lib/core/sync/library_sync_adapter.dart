@@ -111,6 +111,8 @@ class LibrarySyncAdapter {
     LibrarySavePreferences.defaultFolderKey,
     LibrarySavePreferences.rulesEnabledKey,
     RecentWorks.limitKey,
+    // `SiteFavoriteKeys.mangaKept`: the works left alone on each comics website.
+    'manga.favoriteSyncKept',
   ];
   static const booruPreferences = [
     'search.retentionDays',
@@ -118,6 +120,8 @@ class LibrarySyncAdapter {
     'booru.rememberHistory',
     'booru.showNotes',
     RecentImages.limitKey,
+    // `SiteFavoriteKeys.booruKept`: the images left alone on each image server, by its address.
+    'booru.favoriteSyncKept',
     // 2D AI 배우기: the daily goal, sound and whether the welcome has been seen go with the learner.
     'study.goal',
     'study.sound',
