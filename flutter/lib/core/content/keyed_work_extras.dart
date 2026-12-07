@@ -18,7 +18,11 @@ class FavoriteCategory {
   const FavoriteCategory({required this.id, required this.name, required this.count});
   final int id;
   final String name;
+
+  /// How many works it holds; [unknownCount] when the website's page didn't say.
   final int count;
+
+  static const unknownCount = -1;
 
   @override
   bool operator ==(Object other) => other is FavoriteCategory && other.id == id && other.name == name && other.count == count;
@@ -31,7 +35,7 @@ class FavoriteCategory {
 /// `AccountFavorites`: a website's favorites as one read gives them: its categories, or the lists
 /// an account makes, and which of them hold each work.
 class AccountFavorites {
-  const AccountFavorites({required this.categories, required this.members, required this.exclusive, this.searches = const []});
+  const AccountFavorites({required this.categories, required this.members, required this.exclusive, this.searches = const [], this.complete = true});
   final List<FavoriteCategory> categories;
   final Map<int, Set<int>> members;
 
@@ -41,6 +45,15 @@ class AccountFavorites {
 
   /// Searches the account keeps beside its works, in the app's spelling; brought in as saved searches.
   final List<String> searches;
+
+  /// False when the read stopped short of the end: a page or item limit, a page that wasn't the
+  /// favorites, or a category whose works couldn't all be read. A work missing from such a read
+  /// may still be a favorite, so it is never taken for one removed on the website.
+  final bool complete;
+
+  /// The same read, marked as stopped short or not.
+  AccountFavorites withComplete(bool complete) =>
+      AccountFavorites(categories: categories, members: members, exclusive: exclusive, searches: searches, complete: complete);
 
   /// A category or list the account doesn't use and no folder stands for, to keep works from other
   /// folders in; null when there is none, as when all ten fixed categories hold favorites.

@@ -1075,9 +1075,10 @@ class KeyedCatalogSource {
       final start = matches[index].end;
       final end = index + 1 < matches.length ? matches[index + 1].start : (start + 800).clamp(0, text.length);
       final texts = KeyedWorkPage.textsInDivs(text.substring(start, end));
-      final count = int.tryParse((texts.firstOrNull ?? '').replaceAll(',', '')) ?? 0;
+      // A count the row doesn't show as a number is unknown, never none: the category is still read.
+      final count = int.tryParse((texts.firstOrNull ?? '').replaceAll(',', '')) ?? FavoriteCategory.unknownCount;
       // The last row runs on into the "show all" button after it, so the name is the first text after the count.
-      final name = texts.skip(1).firstWhere((value) => value.isNotEmpty && int.tryParse(value.replaceAll(',', '')) == null, orElse: () => '');
+      final name = texts.firstWhere((value) => value.isNotEmpty && int.tryParse(value.replaceAll(',', '')) == null, orElse: () => '');
       result.add(FavoriteCategory(id: number, name: name.isEmpty ? '$number' : name, count: count));
     }
     return result..sort((a, b) => a.id.compareTo(b.id));

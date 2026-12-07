@@ -23,6 +23,7 @@ import '../../core/support/network_bypass.dart' show BypassMode, NetworkBypass;
 import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
+import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../library/folders_view.dart' show ContentUnavailable;
 import 'settings_rows.dart';
@@ -101,6 +102,51 @@ abstract final class BotCheckAutoPass {
     return false;
   }
 }
+
+/// `FavoriteRemovalQuestionRows`: a favorites sync holding back removals until the person answers:
+/// what it would remove, and the two answers. Shown where the website's or server's favorites sync is managed.
+List<Widget> favoriteRemovalQuestionRows(BuildContext context, FavoriteRemovalQuestion question, {bool busy = false, required void Function(bool remove) answer}) => [
+  FormRow(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: MergeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(CupertinoIcons.exclamationmark_triangle_fill, size: 17, color: SystemColors.yellow.resolveFrom(context)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    L10n.text('Waiting for Your Answer'),
+                    style: TegnalType.style(17, weight: FontWeight.w600, color: TegnalColors.label.resolveFrom(context)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(question.message, style: TegnalType.style(TegnalType.subheadline, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+          ],
+        ),
+      ),
+    ),
+  ),
+  SettingsLinkRow(
+    key: const ValueKey('favorites.removals.remove'),
+    title: L10n.text(FavoriteRemovalQuestion.removeChoice),
+    destructive: true,
+    chevron: false,
+    onTap: busy ? null : () => answer(true),
+  ),
+  SettingsLinkRow(
+    key: const ValueKey('favorites.removals.keep'),
+    title: L10n.text(FavoriteRemovalQuestion.keepChoice),
+    tinted: true,
+    chevron: false,
+    onTap: busy ? null : () => answer(false),
+  ),
+];
 
 /// `SiteAccountSection`: one connected website's account, in that website's own settings. The
 /// person signs in on the website itself or pastes the cookies of a browser where they are signed
@@ -292,6 +338,13 @@ class _SiteAccountSectionState extends State<SiteAccountSection> {
               },
       ),
       if (state != null) ...[
+        if (sync.removalQuestion(widget.site) case final question?)
+          ...favoriteRemovalQuestionRows(
+            context,
+            question,
+            busy: _syncingFavorites,
+            answer: (remove) => _runFavoritesSync(() => sync.answerRemovals(widget.site, remove: remove)),
+          ),
         for (final category in state.folders.keys.toList()..sort())
           if (widget.database.folderIDForIdentity(state.folders[category]!) case final folder? when folderNames[folder] != null)
             SettingsValueRow(title: name(category), value: folderNames[folder]!),

@@ -510,4 +510,149 @@ void main() {
     expect(store.isFavorite(kept), isTrue);
     expect(store.folderIDFor(kept), isNot(BooruFolder.downloadsID));
   });
+
+  // Image-server favorites never lose images to a short read, a large removal, another device's
+  // choice or a deleted favorite group.
+  test('only the account’s own favorites page ends the read', () {
+    List<int> page(String html) => utf8.encode(html);
+    final empty = page('<html><body><a href="index.php?page=favorites&amp;s=view&amp;id=7">My Favorites</a><div id="paginator"></div></body></html>');
+    expect(BooruAccountParser.isOwnFavoritesPage(empty, 7), isTrue);
+    expect(BooruAccountParser.isOwnFavoritesPage(empty, 70), isFalse, reason: "Another account's link is not this one's page");
+    expect(BooruAccountParser.isOwnFavoritesPage(page('<html><body><h1>Nobody here but us chickens!</h1></body></html>'), 7), isTrue);
+    final busy = page('<html><body><h1>Too many requests</h1><a href="index.php?page=account&amp;s=login">Log in</a></body></html>');
+    expect(BooruAccountParser.isEmptyFavoritesPage(busy), isTrue, reason: 'It shows no images either');
+    expect(BooruAccountParser.isOwnFavoritesPage(busy, 7), isFalse, reason: "but says nothing about the account's favorites");
+  });
+
+  test('favorites pages that stop on another page are a read cut short, or an error on the first page', () async {
+    final store = BooruStore.inMemory();
+    final old = BooruServer(id: 'account-old', name: 'Old', baseURL: 'https://example.net/old', engine: BooruEngine.oldGelbooru);
+    store.saveServer(old);
+    var pages = <String>[];
+    final client = BooruAccountClient(
+      fetcher: FixtureFetcher((request) {
+        final offset = int.tryParse(request.url.queryParameters['pid'] ?? '') ?? 0;
+        final index = offset == 0 ? 0 : 1;
+        return FixtureReply.text(200, index < pages.length ? pages[index] : '<html><body>Nobody here but us chickens!</body></html>');
+      }),
+      credentials: MemoryCredentialStore(),
+      session: BooruBrowserSession(),
+      pause: Duration.zero,
+    );
+    const busy = '<html><body><h1>Too many requests</h1></body></html>';
+    const first = '<html><body><span class="thumb" id="s5"><a href="index.php?page=post&amp;s=view&amp;id=5"><img src="https://example.net/thumbnails/1/thumbnail_a.jpg" title="sky"></a></span></body></html>';
+    const identity = BooruAccountIdentity(userID: 7, name: 'me');
+    pages = [busy];
+    await expectLater(client.favorites(old, identity), throwsA(isA<BooruError>()));
+    pages = [first, busy];
+    final cut = await client.favorites(old, identity);
+    expect(cut.favorites.members.keys, [5]);
+    expect(cut.favorites.complete, isFalse, reason: 'A busy page after the first is a read cut short');
+    pages = [first];
+    final whole = await client.favorites(old, identity);
+    expect(whole.favorites.complete, isTrue, reason: "The website's own empty page ends the read");
+  });
+
+  test('danbooru favorites sync holds back short reads and large removals, and keeps deleted groups', () async {
+    final store = BooruStore.inMemory();
+    store.saveServer(dan);
+    final preferences = MemoryPreferences();
+    final accounts = BooruAccounts(preferences);
+    accounts.setIdentity(const BooruAccountIdentity(userID: 42, name: 'me'), dan.id);
+    final log = <String>[];
+    var favorites = <int>[];
+    var groups = '[]';
+    void serve(List<int> ids, {String groupList = '[]'}) {
+      favorites = ids;
+      groups = groupList;
+    }
+
+    final client = BooruAccountClient(
+      fetcher: FixtureFetcher((request) {
+        final path = request.url.path.replaceFirst('/booru/', '');
+        log.add('${request.method} $path ${request.url.query}');
+        return FixtureReply.text(200, switch (path) {
+          'favorites.json' when request.method == 'GET' => '[${favorites.map((id) => '{"post_id":$id}').join(',')}]',
+          'favorite_groups.json' => groups,
+          'posts.json' => () {
+            final ids = (request.url.queryParameters['tags'] ?? '').replaceFirst('id:', '').split(',');
+            return '[${ids.map((id) => '{"id":$id,"file_url":"https://cdn.example.com/$id.jpg"}').join(',')}]';
+          }(),
+          'profile' => '<html><head><meta name="csrf-token" content="tok"></head></html>',
+          _ => '{}',
+        });
+      }),
+      credentials: MemoryCredentialStore(),
+      session: BooruBrowserSession(),
+      pause: Duration.zero,
+    );
+    final sync = BooruAccountSync(store: store, accounts: accounts, client: client)..sendGap = Duration.zero;
+    Set<int> saved() => store.favoriteFolders(dan.id).keys.toSet();
+    final all = [for (var id = 1; id <= 12; id++) id];
+    serve(all);
+    await sync.setUp(dan);
+    await sync.answerSetup(SiteFavoritesSetupChoice.bringIn);
+    expect(saved(), all.toSet());
+
+    // A: an empty answer where twelve were removes nothing.
+    serve([]);
+    await sync.sync(dan);
+    expect(saved().length, 12);
+
+    // B: eleven of twelve gone at once waits for an answer; nothing changes meanwhile.
+    log.clear();
+    serve([1]);
+    expect(await sync.sync(dan), isNull);
+    expect(saved().length, 12);
+    expect(sync.removalAlert?.removals.local.length, 11);
+    expect(sync.removalQuestion(dan)?.removals.local.length, 11);
+    await sync.sync(dan, pull: false);
+    expect(log.where((entry) => entry.startsWith('POST') || entry.startsWith('DELETE')), isEmpty);
+    // Keeping everything sends them back to the website.
+    await sync.answerRemovals(dan.id, remove: false);
+    expect(log.where((entry) => entry.startsWith('POST favorites.json')).toSet(), {for (var id = 2; id <= 12; id++) 'POST favorites.json post_id=$id'});
+    expect(saved().length, 12);
+    expect(sync.removalQuestion(dan), isNull);
+    expect(sync.removalAlert, isNull);
+    serve(all);
+    await sync.sync(dan);
+    expect(accounts.favorites.state(dan.id)?.pendingRemovals, isNull);
+
+    // Eleven taken out of the library: removed from the website only once agreed to.
+    log.clear();
+    final posts = [for (final id in saved()) if (id != 1) store.savedPost(dan.id, id)!];
+    sync.removeFavorites(posts, keepOnServer: false);
+    expect(await sync.sync(dan, pull: false), isNull);
+    expect(log.where((entry) => entry.startsWith('DELETE')), isEmpty);
+    expect(sync.removalQuestion(dan)?.removals.site.length, 11);
+    await sync.answerRemovals(dan.id, remove: true);
+    expect(log.where((entry) => entry.startsWith('DELETE')).length, 11, reason: 'Agreed to, they leave the website');
+    serve([1]);
+    await sync.sync(dan);
+    expect(accounts.favorites.state(dan.id)?.pendingRemovals, isNull, reason: "and aren't asked about again");
+    expect(accounts.favorites.state(dan.id)?.approvedRemovals, isNull);
+
+    // C: kept on the website, a choice goes into the record other devices read, by the server's address.
+    sync.removeFavorites([store.savedPost(dan.id, 1)!], keepOnServer: true);
+    final record = (preferences.object(SiteFavoriteKeys.booruKept) as Map?)?.cast<String, Object?>();
+    expect((record?[dan.canonicalAddress] as Map?)?['1'], isNotNull);
+    expect(record?[dan.id], isNull);
+
+    // D: a favorite group deleted on the website leaves its folder and images in place.
+    serve([1], groupList: '[{"id":7,"name":"my_group","post_ids":[20,21]}]');
+    await sync.sync(dan);
+    final folder = accounts.favorites.state(dan.id)!.folders[7]!;
+    expect(store.favoriteFolders(dan.id).values.where((value) => value == folder).length, 2);
+    serve([1]);
+    await sync.sync(dan);
+    expect(accounts.favorites.state(dan.id)?.folders.containsKey(7), isFalse);
+    Set<int> inFolder() => {
+      for (final MapEntry(:key, :value) in store.favoriteFolders(dan.id).entries)
+        if (value == folder) key,
+    };
+    expect(inFolder(), {20, 21}, reason: 'The images stay in the folder');
+    await sync.sync(dan);
+    expect(inFolder(), {20, 21}, reason: "and aren't sent back");
+    expect(log.where((entry) => entry.contains('post_id=20') && !entry.startsWith('GET')), isEmpty);
+  });
 }

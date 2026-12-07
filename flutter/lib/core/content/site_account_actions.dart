@@ -115,7 +115,7 @@ abstract final class SiteAccountActions {
     var added = 0;
     if (categories != null) {
       for (final category in await categories()) {
-        if (category.count <= 0) continue;
+        if (category.count == 0) continue;
         final folder = database.createFolder(name: category.name).id;
         added += await _importFavorites(database, favorites, preview, category: category.id, folder: folder, joinsExisting: true);
       }

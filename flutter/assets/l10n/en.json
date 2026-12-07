@@ -3627,5 +3627,12 @@
  "Works tagged any of %@ go in, unless they are tagged %@.": "Works tagged any of %1$@ go in, unless they are tagged %2$@.",
  "Images tagged any of %@ go in, unless they are tagged %@.": "Images tagged any of %1$@ go in, unless they are tagged %2$@.",
  "Can't Delete '%@'": "Can't Delete '%@'",
- "This folder is empty, so no works move.": "This folder is empty, so no works move."
+ "This folder is empty, so no works move.": "This folder is empty, so no works move.",
+ "Remove These Favorites?": "Remove These Favorites?",
+ "Remove These Favorites": "Remove These Favorites",
+ "Keep All Favorites": "Keep All Favorites",
+ "Waiting for Your Answer": "Waiting for Your Answer",
+ "%@ no longer has %@ of your synced favorites, so syncing would take them out of your library.": "%@ no longer has %@ of your synced favorites, so syncing would take them out of your library.",
+ "%@ synced favorites are no longer in your library, so syncing would take them off %@.": "%@ synced favorites are no longer in your library, so syncing would take them off %@.",
+ "Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other.": "Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other."
 }
