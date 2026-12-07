@@ -149,5 +149,24 @@ for language in ['ko', 'en', 'ja']:
                             clip='video-clip.mov', duration=seconds, views=18_400 + index * 73_500, rating=92 + index % 7,
                             channel=dict(slug=channels[channel]['slug'], name=channels[channel]['name'][language], subscribers=channels[channel]['subscribers']),
                             added=added[language].format(index % 9 + 1)))
-    (out / f'catalog-{language}.json').write_text(json.dumps(dict(comics=comics, videos=entries), ensure_ascii=False, indent=1) + '\n')
+    # The work's lines in this language, by their Japanese text: what AI translation shows in a showcase scene.
+    lines = args.sources / 'comics' / f'translations-{language}.json'
+    translations = json.loads(lines.read_text()) if lines.exists() else None
+    (out / f'catalog-{language}.json').write_text(json.dumps(dict(comics=comics, videos=entries, translations=translations),
+                                                             ensure_ascii=False, indent=1) + '\n')
+
+# The comic text models compiled for the simulator, laid out as a download installs them (Showcase.installComicTextModels).
+models = repo / 'docs' / 'ocr' / 'model' / 'publish' / 'comic-text'
+if (models / 'listing.json').exists():
+    listing = json.loads((models / 'listing.json').read_text())
+    folder = out / 'comic-text'
+    folder.mkdir(exist_ok=True)
+    for package in ['detector', 'ocr-encoder', 'ocr-decoder']:
+        compiled = folder / f"{package}-v{listing['version']}.mlmodelc"
+        if not compiled.exists():
+            subprocess.run(['xcrun', 'coremlcompiler', 'compile', str(models / f'{package}.mlpackage'), str(folder)], check=True,
+                           stdout=subprocess.DEVNULL)
+            (folder / f'{package}.mlmodelc').rename(compiled)
+    shutil.copy2(models / 'vocab.txt', folder / 'vocab.txt')
+    (folder / 'installed.json').write_text(json.dumps(dict(listing, files=[]), ensure_ascii=False) + '\n')
 print(json.dumps(dict(assets=str(out), pictures=len(pictures), comics=len(comics), videos=len(videos)), ensure_ascii=False))

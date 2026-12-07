@@ -14,7 +14,7 @@ with --posture closed|open; the screenshots go to raw/duo-<posture>/. The App St
 2007 × 2853 / 2853 × 2007 (open).
 """
 from pathlib import Path
-import argparse, datetime, hashlib, json, re, shutil, subprocess, sys, tempfile
+import argparse, datetime, hashlib, json, re, shutil, signal, subprocess, sys, tempfile, time
 
 here = Path(__file__).resolve().parent
 native = here.parents[1]
@@ -89,15 +89,29 @@ try:
             if not chosen: continue
             variant = f'{language}-{theme}'
             plan = runs / f'plan-{variant}.json'
-            plan.write_text(json.dumps(dict(language=language, theme=theme, assets=str(assets),
+            plan.write_text(json.dumps(dict(language=language, theme=theme, assets=str(assets), posture=args.posture,
                                             scenes=[dict(id=s['id'], args=s['args']) for s in chosen]), ensure_ascii=False, indent=1))
             run(['xcrun', 'simctl', 'ui', udid, 'appearance', theme])
             result = runs / f'{variant}.xcresult'
+            # Scenes marked "video" are also recorded: the whole run is filmed, then each is cut out between the
+            # start and end marks the test writes (plan-<variant>.json.marks, Mac clock on both sides).
+            recording = None
+            if any(s.get('video') for s in chosen):
+                film = runs / f'{variant}.mov'
+                # An iPhone Duo has two displays: film the one lit in this posture (inner "LCD-1" open, outer "LCD" closed).
+                display = {'open': ['--display=LCD-1'], 'closed': ['--display=LCD']}.get(args.posture, []) if args.device == 'duo' else []
+                recording = subprocess.Popen(['xcrun', 'simctl', 'io', udid, 'recordVideo', '--codec', 'h264', *display, '--force', str(film)],
+                                             stderr=subprocess.PIPE, text=True)
+                for line in recording.stderr:
+                    if 'Recording started' in line: break
+                filmed_from = time.time()
             test = subprocess.run(['xcodebuild', 'test-without-building', '-project', str(project), '-scheme', 'TEGNAL', '-testPlan', 'UI',
                                    '-destination', destination, '-derivedDataPath', str(derived), '-resultBundlePath', str(result),
                                    '-only-testing:TEGNALUITests/ShowcaseUITests/testShowcase', '-quiet'],
                                   env={**__import__('os').environ, 'TEST_RUNNER_SHOWCASE_PLAN': str(plan)})
             if test.returncode: failures.append(variant)
+            if recording:
+                recording.send_signal(signal.SIGINT); recording.wait()
             exported = runs / f'{variant}-attachments'
             run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', str(result), '--output-path', str(exported)], capture_output=True)
             folder = root / 'raw' / label / variant
@@ -110,6 +124,22 @@ try:
                     target = folder / f'{match[1]}.png'
                     shutil.copy2(exported / item['exportedFileName'], target)
                     records.append(dict(scene=match[1], file=target.name, sha256=hashlib.sha256(target.read_bytes()).hexdigest()))
+            marks = Path(str(plan) + '.marks')
+            if recording and marks.exists():
+                times = {}
+                for line in marks.read_text().split('\n'):
+                    if line.strip():
+                        scene, name, when = line.split(' ')
+                        times[(scene, name)] = float(when) - filmed_from
+                for s in chosen:
+                    if s.get('video') and (s['id'], 'start') in times and (s['id'], 'end') in times:
+                        target = folder / f"{s['id']}.mp4"
+                        start, end = times[(s['id'], 'start')], times[(s['id'], 'end')]
+                        # The simulator films only when the screen changes: fps=60 holds each frame until the next, and
+                        # seeking after -i cuts at the exact moment rather than the nearest key frame.
+                        run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(film), '-ss', f'{start:.2f}', '-t', f'{end - start:.2f}',
+                             '-vf', 'fps=60', '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', str(target)])
+                        records.append(dict(scene=s['id'], file=target.name, sha256=hashlib.sha256(target.read_bytes()).hexdigest()))
             # A partial run (--scenes) keeps the other scenes' records.
             if (folder / 'manifest.json').exists():
                 taken = {r['scene'] for r in records}

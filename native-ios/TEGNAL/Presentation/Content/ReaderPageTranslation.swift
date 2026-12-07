@@ -347,6 +347,11 @@ struct ReaderTranslationJob {
         cache = model == nil ? .shared : ReaderTranslationCache()
         self.cloudService = model == nil ? (cloud ?? (CloudTranslator.isTesting ? nil : .shared)) : cloud
         #if DEBUG
+        // A showcase scene answers with the lines prepared for its work (Showcase.swift).
+        if model == nil, let showcase = Showcase.translator {
+            self.model = showcase
+            return
+        }
         // `--translation-skeleton-test`: a translator that takes its time, to watch a page arrive step by step.
         if model == nil, ProcessInfo.processInfo.arguments.contains("--translation-skeleton-test") {
             self.model = { sources, _, _ in
