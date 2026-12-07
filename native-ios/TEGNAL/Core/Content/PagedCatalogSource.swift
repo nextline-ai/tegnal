@@ -288,11 +288,16 @@ actor PagedCatalogSource {
     private var bookmarkIDs: [Int64: Int64] = [:]
 
     /// Every bookmark of the signed-in account, page by page as the website lists them.
-    func bookmarks(site: String) async throws -> [Bookmark] {
+    func bookmarks(site: String) async throws -> [Bookmark] { try await readBookmarks(site: site).bookmarks }
+
+    /// The bookmarks, and whether every page was read: an empty page before the website's count, or
+    /// the page limit, leaves the rest unread.
+    private func readBookmarks(site: String) async throws -> (bookmarks: [Bookmark], complete: Bool) {
         try prepare(site)
         guard let base = Self.interface, Self.accountToken(for: base) != nil else { throw ContentError.signInRequired }
-        var all: [Bookmark] = [], page = 1, total = Int.max
-        while (page - 1) * Self.pageSize < total, page <= 2000 {
+        var all: [Bookmark] = [], page = 1, total = Int.max, complete = true
+        while (page - 1) * Self.pageSize < total {
+            guard page <= 2000 else { complete = false; break }
             try Task.checkCancellation()
             guard let url = URL(string: "bookmark/\(page)", relativeTo: base)?.absoluteURL else { throw ContentError.invalidQuery }
             let body = try JSONSerialization.data(withJSONObject: ["paging": page])
@@ -301,11 +306,15 @@ actor PagedCatalogSource {
             let (rows, count) = try Self.parseBookmarks(data)
             all += rows
             total = count ?? (rows.isEmpty ? 0 : Int.max)
-            if rows.isEmpty { break }
+            if rows.isEmpty {
+                // An empty page before the count the website gave stops the read short of it.
+                if let count, (page - 1) * Self.pageSize < count { complete = false }
+                break
+            }
             page += 1
         }
         bookmarkIDs = Dictionary(all.compactMap { bookmark in bookmark.work.map { ($0, bookmark.id) } }, uniquingKeysWith: { first, _ in first })
-        return all
+        return (all, complete)
     }
 
     /// A page of bookmarks. A reply with only a message means the website no longer knows the account.
@@ -337,8 +346,9 @@ actor PagedCatalogSource {
 
     /// The account's bookmarks as one list of favorites.
     func favoriteLists(site: String) async throws -> AccountFavorites {
-        let bookmarks = try await bookmarks(site: site)
+        let (bookmarks, complete) = try await readBookmarks(site: site)
         var favorites = Self.favorites(bookmarks.compactMap(\.work))
+        favorites.complete = complete
         var seen = Set<String>()
         favorites.searches = bookmarks.compactMap { $0.search.map(Self.localSearch) }.filter { !$0.isEmpty && seen.insert($0).inserted }
         return favorites

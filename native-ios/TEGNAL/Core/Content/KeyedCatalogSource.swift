@@ -890,9 +890,10 @@ actor KeyedCatalogSource {
             let end = index + 1 < matches.count ? matches[index + 1].range.location : min(source.length, start + 800)
             let body = source.substring(with: NSRange(location: start, length: max(0, end - start)))
             let texts = KeyedWorkPage.texts(inDivs: body)
-            let count = texts.first.flatMap { Int($0.replacingOccurrences(of: ",", with: "")) } ?? 0
+            // A count the row doesn't show as a number is unknown, never none: the category is still read.
+            let count = texts.first.flatMap { Int($0.replacingOccurrences(of: ",", with: "")) } ?? FavoriteCategory.unknownCount
             // The last row runs on into the "show all" button after it, so the name is the first text after the count.
-            let name = texts.dropFirst().first { !$0.isEmpty && Int($0.replacingOccurrences(of: ",", with: "")) == nil } ?? ""
+            let name = texts.first { !$0.isEmpty && Int($0.replacingOccurrences(of: ",", with: "")) == nil } ?? ""
             result.append(FavoriteCategory(id: number, name: name.isEmpty ? "\(number)" : name, count: count))
         }
         return result.sorted { $0.id < $1.id }

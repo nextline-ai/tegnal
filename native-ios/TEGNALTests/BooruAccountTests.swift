@@ -420,3 +420,115 @@ private final class BooruAccountURLProtocol: URLProtocol {
     }
     override func stopLoading() {}
 }
+
+/// Image-server favorites never lose images to a short read, a large removal, another device's
+/// choice or a deleted favorite group.
+extension BooruAccountTests {
+    func testOnlyTheAccountsOwnFavoritesPageEndsTheRead() {
+        let empty = Data("<html><body><a href=\"index.php?page=favorites&amp;s=view&amp;id=7\">My Favorites</a><div id=\"paginator\"></div></body></html>".utf8)
+        XCTAssertTrue(BooruAccountParser.isOwnFavoritesPage(empty, user: 7))
+        XCTAssertFalse(BooruAccountParser.isOwnFavoritesPage(empty, user: 70), "Another account's link is not this one's page")
+        XCTAssertTrue(BooruAccountParser.isOwnFavoritesPage(Data("<html><body><h1>Nobody here but us chickens!</h1></body></html>".utf8), user: 7))
+        let busy = Data("<html><body><h1>Too many requests</h1><a href=\"index.php?page=account&amp;s=login\">Log in</a></body></html>".utf8)
+        XCTAssertTrue(BooruAccountParser.isEmptyFavoritesPage(busy), "It shows no images either")
+        XCTAssertFalse(BooruAccountParser.isOwnFavoritesPage(busy, user: 7), "but says nothing about the account's favorites")
+    }
+
+    @MainActor func testDanbooruFavoritesSyncHoldsBackShortReadsAndLargeRemovalsAndKeepsDeletedGroups() async throws {
+        let store = try BooruStore()
+        try store.saveServer(dan)
+        let suite = "booru-account-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let accounts = BooruAccounts(defaults: defaults)
+        accounts.setIdentity(BooruAccountIdentity(userID: 42, name: "me"), serverID: dan.id)
+        let log = RequestLog()
+        let favorites = RequestLog(), groups = RequestLog()
+        func serve(_ ids: [Int], groups list: String = "[]") {
+            favorites.append("[" + ids.map { #"{"post_id":\#($0)}"# }.joined(separator: ",") + "]")
+            groups.append(list)
+        }
+        BooruAccountURLProtocol.handler = { request in
+            let url = request.url!
+            log.append("\(request.httpMethod ?? "GET") \(url.path.replacingOccurrences(of: "/booru/", with: "")) \(url.query ?? "")")
+            switch url.path {
+            case "/booru/favorites.json" where request.httpMethod == "GET": return (200, favorites.entries.last ?? "[]")
+            case "/booru/favorite_groups.json": return (200, groups.entries.last ?? "[]")
+            case "/booru/posts.json":
+                let ids = (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "tags" }?.value ?? "")
+                    .replacingOccurrences(of: "id:", with: "").split(separator: ",")
+                return (200, "[" + ids.map { #"{"id":\#($0),"file_url":"https://cdn.example.com/\#($0).jpg"}"# }.joined(separator: ",") + "]")
+            case "/booru/profile": return (200, #"<html><head><meta name="csrf-token" content="tok"></head></html>"#)
+            default: return (200, "{}")
+            }
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BooruAccountURLProtocol.self]
+        let sync = BooruAccountSync(store: store, accounts: accounts, client: BooruAccountClient(session: URLSession(configuration: config)))
+        func saved() throws -> Set<Int64> { Set(try store.favoriteFolders(serverID: dan.id).keys) }
+        let all = Array(1...12)
+        serve(all)
+        await sync.setUp(dan)
+        await sync.answerSetup(.bringIn)
+        XCTAssertEqual(try saved(), Set(all.map(Int64.init)))
+
+        // A: an empty answer where twelve were removes nothing.
+        serve([])
+        _ = try await sync.sync(dan)
+        XCTAssertEqual(try saved().count, 12)
+
+        // B: eleven of twelve gone at once waits for an answer; nothing changes meanwhile.
+        log.removeAll()
+        serve([1])
+        let held = try await sync.sync(dan)
+        XCTAssertNil(held)
+        XCTAssertEqual(try saved().count, 12)
+        XCTAssertEqual(sync.removalAlert?.removals.local.count, 11)
+        XCTAssertEqual(sync.removalQuestion(dan)?.removals.local.count, 11)
+        _ = try await sync.sync(dan, pull: false)
+        XCTAssertFalse(log.entries.contains { $0.hasPrefix("POST") || $0.hasPrefix("DELETE") })
+        // Keeping everything sends them back to the website.
+        try await sync.answerRemovals(serverID: dan.id, remove: false)
+        XCTAssertEqual(Set(log.entries.filter { $0.hasPrefix("POST favorites.json") }), Set((2...12).map { "POST favorites.json post_id=\($0)" }))
+        XCTAssertEqual(try saved().count, 12)
+        XCTAssertNil(sync.removalQuestion(dan))
+        serve(all)
+        _ = try await sync.sync(dan)
+        XCTAssertNil(accounts.favorites.state(for: dan.id)?.pendingRemovals)
+
+        // Eleven taken out of the library: removed from the website only once agreed to.
+        log.removeAll()
+        let posts = try store.favoriteFolders(serverID: dan.id).keys.filter { $0 != 1 }.compactMap { store.savedPost(serverID: dan.id, postID: $0) }
+        try sync.removeFavorites(posts, keepOnServer: false)
+        let waiting = try await sync.sync(dan, pull: false)
+        XCTAssertNil(waiting)
+        XCTAssertFalse(log.entries.contains { $0.hasPrefix("DELETE") })
+        XCTAssertEqual(sync.removalQuestion(dan)?.removals.site.count, 11)
+        try await sync.answerRemovals(serverID: dan.id, remove: true)
+        XCTAssertEqual(log.entries.filter { $0.hasPrefix("DELETE") }.count, 11, "Agreed to, they leave the website")
+        serve([1])
+        _ = try await sync.sync(dan)
+        XCTAssertNil(accounts.favorites.state(for: dan.id)?.pendingRemovals, "and aren't asked about again")
+        XCTAssertNil(accounts.favorites.state(for: dan.id)?.approvedRemovals)
+
+        // C: kept on the website, a choice goes into the record other devices read, by the server's address.
+        let one = try XCTUnwrap(store.savedPost(serverID: dan.id, postID: 1))
+        try sync.removeFavorites([one], keepOnServer: true)
+        let record = defaults.dictionary(forKey: SiteFavoriteFolders.booruKeys.kept) as? [String: [String: Double]]
+        XCTAssertNotNil(record?[dan.canonicalAddress]?["1"])
+        XCTAssertNil(record?[dan.id])
+
+        // D: a favorite group deleted on the website leaves its folder and images in place.
+        serve([1], groups: #"[{"id":7,"name":"my_group","post_ids":[20,21]}]"#)
+        _ = try await sync.sync(dan)
+        let folder = try XCTUnwrap(accounts.favorites.state(for: dan.id)?.folders[7])
+        XCTAssertEqual(try store.favoriteFolders(serverID: dan.id).filter { $0.value == folder }.count, 2)
+        serve([1])
+        _ = try await sync.sync(dan)
+        XCTAssertNil(accounts.favorites.state(for: dan.id)?.folders[7])
+        XCTAssertEqual(Set(try store.favoriteFolders(serverID: dan.id).filter { $0.value == folder }.keys), [20, 21], "The images stay in the folder")
+        _ = try await sync.sync(dan)
+        XCTAssertEqual(Set(try store.favoriteFolders(serverID: dan.id).filter { $0.value == folder }.keys), [20, 21], "and aren't sent back")
+        XCTAssertFalse(log.entries.contains { $0.contains("post_id=20") && !$0.hasPrefix("GET") })
+    }
+}

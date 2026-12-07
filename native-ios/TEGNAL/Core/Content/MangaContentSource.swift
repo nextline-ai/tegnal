@@ -228,9 +228,10 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
         let site = try prepareSite()
         switch try await resolve(site) {
         case .keyed:
-            let categories = try await keyed.favoriteCategories(site: site)
-            var members: [Int64: Set<Int>] = [:]
-            for category in categories where category.count > 0 {
+            var categories = try await keyed.favoriteCategories(site: site)
+            var members: [Int64: Set<Int>] = [:], complete = true
+            // A category whose count wasn't readable is read too, and then counted.
+            for category in categories where category.count != 0 {
                 var next: String?, pages = 0
                 repeat {
                     let page = try await keyed.favorites(after: next, category: category.id, site: site)
@@ -239,8 +240,16 @@ actor MangaContentSource: ContentProviding, WorkExtrasProviding {
                     next = page.next
                     pages += 1
                 } while next != nil && pages < 500
+                // Stopped at the page limit: the rest of the category wasn't read.
+                if next != nil { complete = false }
             }
-            return AccountFavorites(categories: categories, members: members, exclusive: true)
+            categories = categories.map { category in
+                guard category.count == FavoriteCategory.unknownCount else { return category }
+                return FavoriteCategory(id: category.id, name: category.name, count: members.values.filter { $0.contains(category.id) }.count)
+            }
+            var favorites = AccountFavorites(categories: categories, members: members, exclusive: true)
+            favorites.complete = complete
+            return favorites
         case .document:
             return try await documents.favoriteLists(site: site)
         case .paged:

@@ -4075,3 +4075,10 @@
 "Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included." = "Googleドライブ同期が空のライブラリからやり直すため、この同期を使う端末もAndroid、Windows、Linuxを含めて空になります。";
 "I understand my other devices syncing with this library will be emptied too." = "このライブラリを同期しているほかの端末も空になることを理解しました。";
 "Each device asks before removing many items." = "多くの項目を削除する前に、それぞれの端末で確認します。";
+"Remove These Favorites?" = "これらのお気に入りを削除しますか？";
+"Remove These Favorites" = "お気に入りを削除";
+"Keep All Favorites" = "すべて残す";
+"Waiting for Your Answer" = "回答待ち";
+"%@ no longer has %@ of your synced favorites, so syncing would take them out of your library." = "%1$@から同期中のお気に入り%2$@件がなくなっているため、同期するとライブラリからも外れます。";
+"%@ synced favorites are no longer in your library, so syncing would take them off %@." = "同期中のお気に入り%1$@件がライブラリからなくなっているため、同期すると%2$@からも削除されます。";
+"Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other." = "まだ何も変わっていません。削除することも、すべて残して片方で欠けているものをもう片方から戻すこともできます。";

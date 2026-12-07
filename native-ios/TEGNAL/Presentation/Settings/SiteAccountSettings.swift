@@ -495,6 +495,61 @@ private struct SiteSignInWebView: UIViewRepresentable {
     }
 }
 
+/// A favorites sync holding back removals until the person answers: what it would remove, and the
+/// two answers. Shown where the website's or server's favorites sync is managed.
+struct FavoriteRemovalQuestionRows: View {
+    let question: FavoriteRemovalQuestion
+    var busy = false
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(L10n.text("Waiting for Your Answer"), systemImage: "exclamationmark.triangle.fill")
+                .font(.headline)
+                .symbolRenderingMode(.multicolor)
+            Text(question.message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        Button(L10n.text(FavoriteRemovalQuestion.removeChoice), role: .destructive) { answer(true) }
+            .disabled(busy)
+            .accessibilityIdentifier("favorites.removals.remove")
+        Button(L10n.text(FavoriteRemovalQuestion.keepChoice)) { answer(false) }
+            .disabled(busy)
+            .accessibilityIdentifier("favorites.removals.keep")
+    }
+}
+
+extension View {
+    /// Alerts the person once to removals a website's or an image server's favorites sync held back.
+    /// Not Now leaves the question in the sync's settings.
+    @MainActor func favoriteRemovalAlert(_ env: AppEnvironment, allowed: Bool) -> some View {
+        let question = env.favoriteRemovalAlert ?? env.booruAccounts.removalAlert
+        let isComics = env.favoriteRemovalAlert != nil
+        @MainActor func answer(_ question: FavoriteRemovalQuestion, remove: Bool) {
+            Task {
+                if isComics { try? await env.answerSiteFavoriteRemovals(site: question.site, remove: remove) }
+                else { try? await env.booruAccounts.answerRemovals(serverID: question.site, remove: remove) }
+            }
+        }
+        return alert(L10n.text(FavoriteRemovalQuestion.title), isPresented: Binding(
+            get: { allowed && question != nil },
+            set: { shown in
+                guard !shown else { return }
+                if isComics { env.favoriteRemovalAlert = nil } else { env.booruAccounts.removalAlert = nil }
+            }
+        ), presenting: question) { question in
+            Button(L10n.text(FavoriteRemovalQuestion.removeChoice), role: .destructive) { answer(question, remove: true) }
+            Button(L10n.text(FavoriteRemovalQuestion.keepChoice)) { answer(question, remove: false) }
+            Button(L10n.text("Not Now"), role: .cancel) {}
+        } message: { question in
+            Text(question.message)
+        }
+    }
+}
+
 /// Whether a website's favorites categories and their folders are kept the same, which folder each
 /// category has, the category works in other folders are kept in, and a sync on demand.
 private struct SiteFavoritesSyncRows: View {
@@ -536,6 +591,11 @@ private struct SiteFavoritesSyncRows: View {
             categories = (try? await SiteContent.for(site).favoriteCategories()) ?? []
         }
         if let state {
+            if let question = env.siteFavoriteRemovalQuestion(site: site) {
+                FavoriteRemovalQuestionRows(question: question, busy: syncing) { remove in
+                    run { try await env.answerSiteFavoriteRemovals(site: site, remove: remove) }
+                }
+            }
             let names = folderNames(state)
             ForEach(state.folders.keys.sorted(), id: \.self) { category in
                 if let identity = state.folders[category], let folder = names[identity] {

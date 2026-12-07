@@ -366,11 +366,16 @@ actor DocumentCatalogSource {
     /// works it holds. One work can be in several lists.
     func favoriteLists(site: String) async throws -> AccountFavorites {
         try prepare(site)
+        // Without the account the website shows a guest's page, whose empty lists say nothing.
+        guard let host = URL(string: site)?.host?.lowercased(), SiteAccount.isSignedIn(host: host) else { throw ContentError.signInRequired }
         guard let url = URL(string: site + "favorites") else { throw ContentError.invalidQuery }
         let (data, _) = try await transport.get(url, limit: 8_000_000)
         try prepare(site)
         if KeyedCatalogSource.asksForSignIn(String(decoding: data.prefix(200_000), as: UTF8.self)) { throw ContentError.signInRequired }
-        return try Self.favoriteLists(in: data)
+        var favorites = try Self.favoriteLists(in: data)
+        // A page with no list at all is a guest's or a broken one: an account keeps at least its own.
+        if favorites.categories.isEmpty { favorites.complete = false }
+        return favorites
     }
 
     nonisolated static func favoriteLists(in data: Data) throws -> AccountFavorites {

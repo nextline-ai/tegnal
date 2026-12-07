@@ -318,6 +318,9 @@ struct TEGNALApp: App {
             }
             // A large removal from another device, or of this device's own library, waits for the person.
             .modifier(LibrarySyncHoldAlert(shown: env.isOnboardingCompleted && !stage.coversScreen))
+            // A favorites sync that would remove many favorites waits; the person is told once. Never at the
+            // same time as the library question above: one alert at a time.
+            .favoriteRemovalAlert(env, allowed: env.isOnboardingCompleted && !stage.coversScreen && env.favoriteSetupOffer == nil && env.booruAccounts.setupOffer == nil && env.library.hold == nil)
             // A staged restore waits for the app to be closed and opened again; nothing is usable until then.
             // Last among the covers, so it sits above whatever else is showing.
             .appFullScreenCover(isPresented: Binding(get: { env.backups.pendingRestore != nil }, set: { _ in })) {

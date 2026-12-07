@@ -135,6 +135,11 @@ private struct BooruFavoritesSyncRows: View {
         .disabled(syncing)
         .accessibilityIdentifier("booru.account.syncFavorites")
         if let state {
+            if let question = sync.removalQuestion(server) {
+                FavoriteRemovalQuestionRows(question: question, busy: syncing) { remove in
+                    run { try await sync.answerRemovals(serverID: server.id, remove: remove) }
+                }
+            }
             ForEach(state.folders.keys.sorted(), id: \.self) { list in
                 if let folder = state.folders[list], let name = env.booru.folders().first(where: { $0.id == folder })?.displayName {
                     LabeledContent(list == BooruAccounts.favoritesList ? L10n.text("Favorites") : names[list] ?? "#\(list)", value: name)
