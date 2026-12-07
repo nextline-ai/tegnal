@@ -4021,3 +4021,24 @@
 "Search Groups" = "グループを検索";
 "Group Unknown Artists Together" = "作者不明もまとめる";
 "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on." = "作者が書かれていない作品も1行にまとめて表示します。実際には作者が異なることが多いため、初期設定ではオフです。";
+
+/* Google Drive sync (shared with the Android, Windows and Linux apps) */
+"Google Account" = "Google アカウント";
+"Google Drive Sync" = "Google ドライブ同期";
+"Google Drive Sync Documents" = "Google ドライブ同期書類";
+"Disconnect Google Account" = "Google アカウントの接続を解除";
+"Connect Google Account" = "Google アカウントを接続";
+"Google Drive" = "Google ドライブ";
+"TEGNAL can see only the files it creates in a TEGNAL folder. Your other Google Drive files stay private." = "TEGNAL が見られるのは、TEGNAL フォルダに自分で作成したファイルだけです。Google ドライブのほかのファイルは非公開のままです。";
+"Google Drive sync is off. Changes cannot reach your other devices until it is enabled." = "Google ドライブ同期はオフです。有効にするまで変更は他のデバイスに届きません。";
+"Turn Off Google Drive Sync?" = "Google ドライブ同期をオフにしますか？";
+"Changes on this device will stop syncing. Existing data on this device and in Google Drive will be kept. Turning sync on again will merge changes." = "このデバイスの変更は同期されなくなります。このデバイスと Google ドライブにある既存のデータは保持されます。同期を再びオンにすると変更が統合されます。";
+"Not Connected" = "未接続";
+"Optional. Use the same library in TEGNAL on Android, Windows and Linux. iCloud Sync keeps working as it is." = "任意です。Android、Windows、LinuxのTEGNALで同じライブラリを使えます。iCloud同期はそのまま続きます。";
+"Google Drive is not available in this version of TEGNAL." = "このバージョンのTEGNALではGoogle ドライブを使えません。";
+"Keeps both libraries, folders and general settings in sync with TEGNAL on your other devices, Android, Windows and Linux included, through a TEGNAL folder in your Google Drive. Layout, viewer preferences, downloaded media and sign-in details stay on each device." = "Google ドライブの TEGNAL フォルダを通じて、Android、Windows、Linux を含むほかのデバイスの TEGNAL と、両方のライブラリ、フォルダ、一般設定を同期します。レイアウト、ビューアの設定、ダウンロードしたメディア、サインイン情報は各デバイスにだけ残ります。";
+"Waiting for Google Drive" = "Google ドライブを待っています";
+"Unable to connect Google Account: %@" = "Google アカウントを接続できません: %@";
+"Sign in to Google to sync." = "同期するには Google にサインインしてください。";
+"Some Google Drive files could not be read. Other changes were merged. Try syncing again." = "一部の Google ドライブのファイルを読み込めませんでした。ほかの変更は統合されました。もう一度同期してください。";
+"Google Drive Sync On" = "Google ドライブ同期オン";

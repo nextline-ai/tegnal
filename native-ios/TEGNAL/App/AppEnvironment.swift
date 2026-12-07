@@ -678,6 +678,12 @@ public final class AppEnvironment: @unchecked Sendable {
     @MainActor private func makeSync() -> LibraryCloudSync {
         let value = LibraryCloudSync(defaults: browserPreferences); syncStorage = value; return value
     }
+    /// Library sync through Google Drive, beside iCloud, for libraries shared with Android, Windows and Linux.
+    @MainActor var driveSync: LibraryDriveSync { driveSyncStorage ?? makeDriveSync() }
+    @ObservationIgnored private var driveSyncStorage: LibraryDriveSync?
+    @MainActor private func makeDriveSync() -> LibraryDriveSync {
+        let value = LibraryDriveSync(defaults: browserPreferences); driveSyncStorage = value; return value
+    }
     /// Automatic backups: the list, Back Up Now, restore, export and import.
     @MainActor var backups: AutomaticBackups { backupsStorage ?? makeBackups() }
     @ObservationIgnored private var backupsStorage: AutomaticBackups?
@@ -1324,6 +1330,7 @@ public final class AppEnvironment: @unchecked Sendable {
     @MainActor func refreshSavedLibrary() async {
         async let sites: Void = refreshSiteFavorites()
         if sync.enabled { await sync.synchronize(env: self) }
+        if driveSync.enabled { await driveSync.synchronize(env: self) }
         await sites
     }
 

@@ -404,7 +404,8 @@ enum SettingsCatalog {
         add(.init(id: "library.downloads", titleKey: "Downloads", category: .library, keywords: "download offline"))
         if !booru { add(.init(id: "library.defaultFolder", titleKey: "Default Save Folder", category: .library, keywords: "folder save")) }
         add(.init(id: "library.smartFolders", titleKey: "Smart Folders", category: .library, keywords: "folder rule automatic"))
-        add(.init(id: "library.management", titleKey: "Library Management", category: .library, keywords: "backup export sync icloud"))
+        add(.init(id: "library.management", titleKey: "Library Management", category: .library, keywords: "backup export sync icloud google drive"))
+        add(.init(id: "library.googleDrive", titleKey: "Google Drive", category: .library, keywords: "sync google drive android windows linux account"))
         add(.init(id: "library.duplicates", titleKey: "Clean Up Duplicates", category: .library, keywords: "duplicate"))
         add(.init(id: "library.classify", titleKey: "Classify into Folders", category: .library, keywords: "folder organize"))
         add(.init(id: "library.cache", titleKey: booru ? "Clear Image Cache" : "Image Cache", category: .library, keywords: "cache storage space"))

@@ -4021,3 +4021,24 @@
 "Search Groups" = "그룹 검색";
 "Group Unknown Artists Together" = "작가 미상끼리 묶기";
 "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on." = "작가가 적혀 있지 않은 작품도 한 줄로 묶어 보여줍니다. 이런 작품은 실제 작가가 서로 다른 경우가 많아 기본으로 꺼져 있습니다.";
+
+/* Google Drive sync (shared with the Android, Windows and Linux apps) */
+"Google Account" = "Google 계정";
+"Google Drive Sync" = "Google 드라이브 동기화";
+"Google Drive Sync Documents" = "Google 드라이브 동기화 문서";
+"Disconnect Google Account" = "Google 계정 연결 해제";
+"Connect Google Account" = "Google 계정 연결";
+"Google Drive" = "Google 드라이브";
+"TEGNAL can see only the files it creates in a TEGNAL folder. Your other Google Drive files stay private." = "TEGNAL은 TEGNAL 폴더에 직접 만든 파일만 볼 수 있습니다. Google 드라이브의 다른 파일은 그대로 비공개입니다.";
+"Google Drive sync is off. Changes cannot reach your other devices until it is enabled." = "Google 드라이브 동기화가 꺼져 있습니다. 동기화를 켜야 다른 기기에 변경 사항을 전달할 수 있습니다.";
+"Turn Off Google Drive Sync?" = "Google 드라이브 동기화를 끌까요?";
+"Changes on this device will stop syncing. Existing data on this device and in Google Drive will be kept. Turning sync on again will merge changes." = "이 기기의 변경 사항이 더 이상 동기화되지 않습니다. 이 기기와 Google 드라이브에 있는 기존 데이터는 유지됩니다. 동기화를 다시 켜면 변경 사항이 병합됩니다.";
+"Not Connected" = "연결 안 됨";
+"Optional. Use the same library in TEGNAL on Android, Windows and Linux. iCloud Sync keeps working as it is." = "선택 사항입니다. Android, Windows, Linux의 TEGNAL에서 같은 보관함을 씁니다. iCloud 동기화는 그대로 계속됩니다.";
+"Google Drive is not available in this version of TEGNAL." = "이 버전의 TEGNAL에서는 Google 드라이브를 쓸 수 없습니다.";
+"Keeps both libraries, folders and general settings in sync with TEGNAL on your other devices, Android, Windows and Linux included, through a TEGNAL folder in your Google Drive. Layout, viewer preferences, downloaded media and sign-in details stay on each device." = "Google 드라이브의 TEGNAL 폴더를 통해 Android, Windows, Linux를 포함한 다른 기기의 TEGNAL과 두 라이브러리, 폴더, 일반 설정을 동기화합니다. 레이아웃, 뷰어 설정, 다운로드한 미디어, 로그인 정보는 각 기기에만 남습니다.";
+"Waiting for Google Drive" = "Google 드라이브를 기다리는 중";
+"Unable to connect Google Account: %@" = "Google 계정을 연결할 수 없습니다: %@";
+"Sign in to Google to sync." = "동기화하려면 Google에 로그인하세요.";
+"Some Google Drive files could not be read. Other changes were merged. Try syncing again." = "일부 Google 드라이브 파일을 읽지 못했습니다. 나머지 변경 사항은 병합되었습니다. 다시 동기화해 보세요.";
+"Google Drive Sync On" = "Google 드라이브 동기화 켜짐";

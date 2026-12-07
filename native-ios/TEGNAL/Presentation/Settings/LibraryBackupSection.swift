@@ -120,9 +120,11 @@ struct LibraryBackupSection: View {
                 database.syncFoldersToAppGroup()
                 env.startCoverQueue()
                 env.sync.libraryRestored()
+                env.driveSync.libraryRestored()
                 onRestore()
                 message = L10n.text("Backup restored: %@ works, %@ folders", String(backup.workCount), String(backup.folderCount))
                 await env.sync.synchronize(env: env)
+                await env.driveSync.synchronize(env: env)
             } catch { message = L10n.text("Unable to restore backup: %@", error.localizedDescription) }
         }
     }

@@ -208,7 +208,7 @@ struct TEGNALApp: App {
                 await env.launchFeeds.run(mangaQuery: request.query, site: request.site, servers: request.servers,
                                           preferredMode: env.mode, booruQuery: request.booruQuery)
             }
-            .task(id: "\(scenePhase):\(env.sync.enabled):\(isSplashScreenVisible):\(isResumeSplashVisible)") {
+            .task(id: "\(scenePhase):\(env.sync.enabled):\(env.driveSync.enabled):\(isSplashScreenVisible):\(isResumeSplashVisible)") {
                 guard !isContentUITest, scenePhase == .active, !isSplashScreenVisible, !isResumeSplashVisible else { return }
                 env.pruneSearchHistory()
                 var prepareReports = true
@@ -218,8 +218,13 @@ struct TEGNALApp: App {
                         guard !Task.isCancelled else { return }
                         await env.taste.synchronize(env: env)
                     }
+                    // Google Drive, when connected, after iCloud: the libraries of Android, Windows and Linux devices.
+                    if env.driveSync.enabled {
+                        guard !Task.isCancelled else { return }
+                        await env.driveSync.synchronize(env: env)
+                    }
                     if prepareReports { await env.taste.prepareCompletedReports(); prepareReports = false }
-                    guard env.sync.enabled else { return }
+                    guard env.sync.enabled || env.driveSync.enabled else { return }
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
             }
