@@ -575,6 +575,10 @@ struct AccountFavorites: Equatable, Sendable {
     var exclusive: Bool
     /// Searches the account keeps beside its works, in the app's spelling; brought in as saved searches.
     var searches: [String] = []
+    /// False when the read stopped short of the end: a page or item limit, a page that wasn't the
+    /// favorites, or a category whose works couldn't all be read. A work missing from such a read
+    /// may still be a favorite, so it is never taken for one removed on the website.
+    var complete = true
 }
 
 /// Each signed-in website's favorites categories and the app folders kept in step with them.
@@ -600,6 +604,10 @@ final class SiteFavoriteFolders: @unchecked Sendable {
         var ignored: Set<Int64>?
         /// When the sync was set up, so works brought in then can be told apart later.
         var setUpAt: Date?
+        /// Removals too many to make without asking: nothing changes on either side until the person answers.
+        var pendingRemovals: FavoriteRemovals?
+        /// Removals the person agreed to, made as the syncs that carry them out reach them.
+        var approvedRemovals: FavoriteRemovals?
     }
 
     /// Where the states live in a preferences domain.
@@ -608,6 +616,9 @@ final class SiteFavoriteFolders: @unchecked Sendable {
         var declined: String
         /// Set by a restore: the accounts asked how to start again, even one with no favorites.
         var asksAgain: String { states + "AskAgain" }
+        /// The works left alone on each website ("Delete in App Only", "Keep My Library As It Is"),
+        /// as device sync carries them to the person's other devices (`LibrarySyncAdapter`).
+        var kept: String { states + "Kept" }
     }
     static let mangaKeys = Keys(states: "manga.favoriteSync", declined: "manga.favoriteSyncDeclined")
     static let booruKeys = Keys(states: "booru.favoriteSync", declined: "booru.favoriteSyncDeclined")
@@ -616,6 +627,10 @@ final class SiteFavoriteFolders: @unchecked Sendable {
     private let lock = NSLock()
     private let statesKey: String
     private let declinedKey: String
+    /// The name another device knows a site by in the synced record of works left alone. Comics
+    /// websites go by their address everywhere; an image server's id is this device's own, so the
+    /// image sync names it by its address. Nil keeps a site's choices on this device.
+    var syncedName: @Sendable (String) -> String? = { $0 }
 
     /// Image servers keep their own states under other keys, by server.
     init(defaults: UserDefaults, statesKey: String = SiteFavoriteFolders.mangaKeys.states, declinedKey: String = SiteFavoriteFolders.mangaKeys.declined) {
@@ -656,9 +671,11 @@ final class SiteFavoriteFolders: @unchecked Sendable {
         lock.withLock { (states[site]).flatMap { try? JSONDecoder().decode(State.self, from: $0) } }
     }
 
-    func setState(_ state: State, for site: String) {
+    func setState(_ state: State, for site: String, now: Date = Date()) {
         lock.withLock {
             var states = states
+            let before = states[site].flatMap { try? JSONDecoder().decode(State.self, from: $0) }
+            recordKept(from: before?.ignored ?? [], to: state.ignored ?? [], site: site, now: now)
             states[site] = try? JSONEncoder().encode(state)
             defaults.set(states, forKey: statesKey)
             defaults.set(declined.subtracting([site]).sorted(), forKey: declinedKey)
@@ -680,6 +697,63 @@ final class SiteFavoriteFolders: @unchecked Sendable {
     }
 
     func isDeclined(_ site: String) -> Bool { lock.withLock { declined.contains(site) } }
+
+    // MARK: Works left alone, on every device
+
+    // The works left alone on a website are a set every device adds to and takes from, while device
+    // sync carries a preference as one value, the newest write winning. So the synced value keeps
+    // each work with the time of its last change rather than a bare set: a positive time means left
+    // alone since then, a negative one no longer left alone since then (the work was put in a
+    // category's folder by hand, went from the website, or a cleanup was undone). Each device takes
+    // what the record says over what it holds, and adds what it holds that the record lacks, as
+    // when another device's write replaced its own. Taking a work out therefore stays taken out
+    // everywhere instead of coming back from another device's copy, which a plain union would do.
+    // Entries taken out are forgotten after a year.
+    private static let keptMemory: TimeInterval = 365 * 24 * 3600
+
+    private var keptKey: String { Keys(states: statesKey, declined: declinedKey).kept }
+
+    /// The synced record: site name → work number → time (negative: no longer left alone).
+    private var keptRecord: [String: [String: Double]] {
+        (defaults.dictionary(forKey: keptKey) as? [String: [String: Double]]) ?? [:]
+    }
+
+    /// Notes what changed in a site's left-alone works in the synced record. A change the record
+    /// already shows keeps its time, so merging another device's choices never stamps them anew.
+    private func recordKept(from before: Set<Int64>, to after: Set<Int64>, site: String, now: Date) {
+        guard before != after, let name = syncedName(site) else { return }
+        var record = keptRecord
+        var entries = record[name] ?? [:]
+        let time = now.timeIntervalSince1970
+        for id in after.subtracting(before) where (entries[String(id)] ?? -1) <= 0 { entries[String(id)] = time }
+        for id in before.subtracting(after) where (entries[String(id)] ?? 1) > 0 { entries[String(id)] = -time }
+        entries = entries.filter { $0.value > 0 || -$0.value > time - Self.keptMemory }
+        guard entries != record[name] else { return }
+        record[name] = entries.isEmpty ? nil : entries
+        defaults.set(record, forKey: keptKey)
+    }
+
+    /// Brings what other devices chose into [state]'s works left alone, and what this device holds
+    /// that the record lacks into the record. Saving the state afterwards keeps the record as is.
+    func mergeKept(into state: inout State, site: String, now: Date = Date()) {
+        lock.withLock {
+            guard let name = syncedName(site) else { return }
+            var record = keptRecord
+            var entries = record[name] ?? [:]
+            var ignored = state.ignored ?? []
+            for (key, time) in entries {
+                guard let id = Int64(key) else { continue }
+                if time > 0 { ignored.insert(id) } else { ignored.remove(id) }
+            }
+            let missing = ignored.filter { entries[String($0)] == nil }
+            if !missing.isEmpty {
+                for id in missing { entries[String(id)] = now.timeIntervalSince1970 }
+                record[name] = entries
+                defaults.set(record, forKey: keptKey)
+            }
+            if ignored != state.ignored ?? [] { state.ignored = ignored }
+        }
+    }
 
     private var states: [String: Data] { defaults.dictionary(forKey: statesKey) as? [String: Data] ?? [:] }
     private var declined: Set<String> { Set(defaults.stringArray(forKey: declinedKey) ?? []) }
@@ -811,5 +885,136 @@ struct FavoriteSyncPlan: Equatable, Sendable {
             if !wanted.isEmpty { plan.settled[id] = wanted }
         }
         return plan
+    }
+}
+
+/// Favorites one sync would remove: works leaving the library because the website no longer has
+/// them, and favorites leaving the website because the library no longer has them.
+struct FavoriteRemovals: Codable, Equatable, Sendable {
+    /// Gone from the website; the sync would take them out of the library.
+    var local: Set<Int64> = []
+    /// Gone from the library; the sync would take them off the website.
+    var site: Set<Int64> = []
+    /// Whether the person was alerted to this question already; it is shown once.
+    var alerted = false
+
+    var isEmpty: Bool { local.isEmpty && site.isEmpty }
+}
+
+/// The checks every favorites sync passes before it changes anything: a read that came back short
+/// never stands for removals, and removals too many to be ordinary wait for the person.
+enum FavoriteSyncSafety {
+    /// A read with no favorites at all is believed only while the last sync knew fewer than this many.
+    static let emptyReadMinimum = 5
+    /// One sync asks first before removing at least this many favorites on one side...
+    static let askingMinimum = 10
+    /// ...that are also at least this share of the website's synced favorites.
+    static let askingShare = 0.25
+
+    /// Whether a read can't tell which favorites went from the website: it stopped short, or it
+    /// found nothing where the last sync found several.
+    static func isShort(_ read: AccountFavorites, baseline: [Int64: Set<Int>]?) -> Bool {
+        !read.complete || (read.members.isEmpty && (baseline?.count ?? 0) >= emptyReadMinimum)
+    }
+
+    /// The website's favorites as a short read leaves them: what was read, and everything else as
+    /// the last sync left it. Lists that hold a work together keep the ones the read missed; a
+    /// favorite in one category at a time is where the read found it.
+    static func filled(_ read: [Int64: Set<Int>], baseline: [Int64: Set<Int>]?, exclusive: Bool) -> [Int64: Set<Int>] {
+        var result = baseline ?? [:]
+        for (id, categories) in read { result[id] = exclusive ? categories : categories.union(result[id] ?? []) }
+        return result
+    }
+
+    /// The plan without a single removal on either side, for a short read: the works stay where they
+    /// are, and the last sync's record of them stays too, so a full read later decides.
+    static func withoutRemovals(_ plan: FavoriteSyncPlan, remote: [Int64: Set<Int>], base: [Int64: Set<Int>]?) -> FavoriteSyncPlan {
+        var result = plan
+        let removedHere = Set(plan.local.compactMap { if case .remove(let id) = $0 { id } else { nil } })
+        result.local.removeAll { if case .remove = $0 { true } else { false } }
+        for id in removedHere { result.settled[id] = base?[id] }
+        // A work that would leave any category or list on the website keeps every request for now.
+        let leaving = Set(plan.site.filter { !$0.adds }.map(\.id))
+        result.site.removeAll { leaving.contains($0.id) }
+        for id in leaving { result.settled[id] = remote[id] }
+        return result
+    }
+
+    /// What a plan removes on each side: works it takes out of the library, and favorites it takes
+    /// off the website altogether (a move between lists is not one).
+    static func removals(_ plan: FavoriteSyncPlan) -> FavoriteRemovals {
+        FavoriteRemovals(local: Set(plan.local.compactMap { if case .remove(let id) = $0 { id } else { nil } }),
+                         site: Set(plan.site.filter { !$0.adds && plan.settled[$0.id] == nil }.map(\.id)))
+    }
+
+    /// Whether removing [count] of the [synced] favorites in one sync needs the person's answer.
+    static func needsAsking(_ count: Int, synced: Int) -> Bool {
+        count >= askingMinimum && Double(count) >= Double(synced) * askingShare
+    }
+
+    /// The question a plan raises, or nil when it may go ahead: removals the person already agreed
+    /// to don't count again. Each side is weighed on its own.
+    static func question(_ plan: FavoriteSyncPlan, synced: Int, approved: FavoriteRemovals?) -> FavoriteRemovals? {
+        let removals = removals(plan)
+        let local = removals.local.subtracting(approved?.local ?? []), site = removals.site.subtracting(approved?.site ?? [])
+        guard needsAsking(local.count, synced: synced) || needsAsking(site.count, synced: synced) else { return nil }
+        return removals
+    }
+
+    /// What is left of an approval once a sync has run: removals still to be made. A sync that read
+    /// the website in full made every removal from the library it was going to; favorites the
+    /// website still holds wait for a later sync, as only so many requests go in one.
+    static func remaining(_ approved: FavoriteRemovals?, plan: FavoriteSyncPlan, settled: [Int64: Set<Int>], readInFull: Bool) -> FavoriteRemovals? {
+        guard var approved else { return nil }
+        if readInFull { approved.local = [] }
+        let unsent = Set(plan.site.filter { !$0.adds && settled[$0.id] != nil }.map(\.id))
+        approved.site.formIntersection(unsent)
+        return approved.isEmpty ? nil : approved
+    }
+
+    /// The record kept while the website's requests are under way. A work with a request still to
+    /// make is recorded as the website held it when read, so a sync cut short (the app closed, the
+    /// connection lost) finds the library ahead of the record and sends the change again, instead
+    /// of taking the website's older state for the newer one and undoing the library.
+    static func beforeSending(_ settled: [Int64: Set<Int>], plan: FavoriteSyncPlan, remote: [Int64: Set<Int>]) -> [Int64: Set<Int>] {
+        var result = settled
+        for id in Set(plan.site.map(\.id)) { result[id] = remote[id] }
+        return result
+    }
+
+    /// Keeping everything: each work missing on one side is put back there. A work gone from the
+    /// website goes back to it, and a favorite gone from the library comes back to the library,
+    /// because the last sync forgets having seen either, so the next sync takes it for new.
+    static func keepingEverything(_ question: FavoriteRemovals, baseline: [Int64: Set<Int>]?) -> [Int64: Set<Int>]? {
+        guard var baseline else { return nil }
+        for id in question.local.union(question.site) { baseline[id] = nil }
+        return baseline
+    }
+}
+
+/// A favorites sync holding back removals until the person answers, as its alert and its settings
+/// show it.
+struct FavoriteRemovalQuestion: Identifiable, Equatable {
+    var id: String { site }
+    /// The comics website's address, or the image server's id.
+    let site: String
+    /// The website as the person knows it.
+    let name: String
+    let removals: FavoriteRemovals
+
+    static let title = "Remove These Favorites?"
+    static let removeChoice = "Remove These Favorites"
+    static let keepChoice = "Keep All Favorites"
+
+    var message: String {
+        var lines: [String] = []
+        if !removals.local.isEmpty {
+            lines.append(L10n.text("%@ no longer has %@ of your synced favorites, so syncing would take them out of your library.", name, String(removals.local.count)))
+        }
+        if !removals.site.isEmpty {
+            lines.append(L10n.text("%@ synced favorites are no longer in your library, so syncing would take them off %@.", String(removals.site.count), name))
+        }
+        lines.append(L10n.text("Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other."))
+        return lines.joined(separator: " ")
     }
 }

@@ -242,6 +242,8 @@ struct AutomaticBackupsView: View {
     private func restoreMessage(_ item: AutomaticBackups.Item) -> String {
         [L10n.text("Everything in TEGNAL is replaced by the backup of %@. It is not merged with what you have now.", AutomaticBackupText.date(item.createdAt)),
          L10n.text("Your current data is backed up first, so you can go back."),
+         // docs/features/library-data-safety.md, rule 3: say what the other devices do.
+         (env.sync.enabled || env.driveSync.enabled) ? L10n.text("Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well.") + " " + L10n.text("Each device asks before removing many items.") : L10n.text("Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries."),
          L10n.text("Passwords, sign-ins, downloaded files and covers are not part of a backup and stay as they are. Website favorites sync asks again how to start."),
          L10n.text("TEGNAL has to be closed and opened again to finish.")].joined(separator: "\n\n")
     }

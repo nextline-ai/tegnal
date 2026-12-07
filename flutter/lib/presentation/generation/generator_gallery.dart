@@ -7,10 +7,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/generation/generation_client.dart' show GenerationModel;
 import '../../core/generation/generation_store.dart';
-import '../../core/support/app_platform.dart';
-import '../../core/support/document_files.dart';
+import '../../core/support/app_share.dart';
 import '../../core/support/l10n.dart';
-import '../../core/support/privacy_settings.dart';
 import '../design/grouped_form.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
@@ -142,18 +140,7 @@ class _GeneratedPictureViewState extends State<GeneratedPictureView> {
       await folder.create(recursive: true);
       final extension = _picture.file.split('.').last;
       final copy = await source.copy('${folder.path}/TEGNAL Generated.$extension');
-      if (AppPlatform.isDesktop) {
-        await const DocumentFiles().createDocument(
-          name: 'TEGNAL Generated.$extension',
-          source: copy,
-          mimeType: extension == 'jpg' ? 'image/jpeg' : 'image/$extension',
-        );
-      } else {
-        await AppAway.run(
-          () =>
-              const MethodChannel('work.nextline.tegnal/screen').invokeMethod<void>('shareImage', {'path': copy.path, 'title': L10n.text('Generated Picture')}),
-        );
-      }
+      await AppShare.image(copy, title: L10n.text('Generated Picture'), mimeType: extension == 'jpg' ? 'image/jpeg' : 'image/$extension');
     } on Object catch (error) {
       if (mounted) showTransientMessage(context, '$error');
     }

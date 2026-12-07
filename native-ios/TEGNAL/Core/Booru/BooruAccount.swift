@@ -312,12 +312,15 @@ actor BooruAccountClient {
         var members: [Int64: Set<Int>] = [:]
         var posts: [Int64: BooruPost] = [:]
         var lists: [FavoriteCategory] = []
+        // A read that stops at its page limit hasn't seen every favorite; the sync then removes nothing.
+        var complete = true
         let main = BooruAccounts.favoritesList
         switch server.engine {
         case .danbooru:
             guard let user = account.userID else { throw BooruError.authentication }
             var page = 1, count = 0
-            while page <= 100 {
+            while true {
+                guard page <= 100 else { complete = false; break }
                 let data = try await send(server, "GET", "favorites.json", query: [("search[user_id]", String(user)), ("limit", "1000"), ("page", String(page)), ("only", "post_id")])
                 let rows = try BooruDecoder.rows(data, key: "favorite")
                 for row in rows { let id = Int64(BooruDecoder.integer(row["post_id"])); if id > 0 { members[id, default: []].insert(main); count += 1 } }
@@ -342,17 +345,21 @@ actor BooruAccountClient {
             let cookies = await BooruBrowserSession.cookies(for: server).filter { BooruBrowserSession.matches($0, url: server.baseURL) }
             let website = BooruAccountParser.gelbooruIdentity(cookies: cookies)?.userID
             if server.engine == .gelbooru, website == nil, let key, !key.isEmpty,
-               let read = try? await gelbooruAPIFavorites(server, user: user), !read.isEmpty {
-                found = read
+               let read = try? await gelbooruAPIFavorites(server, user: user), !read.posts.isEmpty {
+                found = read.posts
+                complete = read.complete
             } else {
-                found = try await favoritesPages(server, user: user)
+                let read = try await favoritesPages(server, user: user)
+                found = read.posts
+                complete = read.complete
             }
             for post in found { members[post.postID, default: []].insert(main); posts[post.postID] = post }
             lists.append(FavoriteCategory(id: main, name: L10n.text("Favorites"), count: found.count))
         case .moebooru:
             guard !account.name.isEmpty else { throw BooruError.authentication }
             var page = 1
-            while page <= 200 {
+            while true {
+                guard page <= 200 else { complete = false; break }
                 let data = try await send(server, "GET", "post.json", query: [("tags", "vote:3:\(account.name) order:vote"), ("limit", "100"), ("page", String(page))])
                 let rows = try BooruDecoder.rows(data, key: "post")
                 for row in rows { if let post = try? BooruDecoder.post(row, server: server) { members[post.postID, default: []].insert(main); posts[post.postID] = post } }
@@ -361,40 +368,50 @@ actor BooruAccountClient {
             }
             lists.append(FavoriteCategory(id: main, name: L10n.text("Favorites"), count: members.count))
         }
-        return BooruAccountFavorites(favorites: AccountFavorites(categories: lists, members: members, exclusive: false), posts: posts)
+        var favorites = AccountFavorites(categories: lists, members: members, exclusive: false)
+        favorites.complete = complete
+        return BooruAccountFavorites(favorites: favorites, posts: posts)
     }
 
-    private func gelbooruAPIFavorites(_ server: BooruServer, user: Int64) async throws -> [BooruPost] {
+    private func gelbooruAPIFavorites(_ server: BooruServer, user: Int64) async throws -> (posts: [BooruPost], complete: Bool) {
         var result: [BooruPost] = [], seen = Set<Int64>()
         for page in 0..<200 {
             let data = try await send(server, "GET", "index.php", query: [("page", "dapi"), ("s", "post"), ("q", "index"), ("json", "1"),
                                                                          ("tags", "fav:\(user)"), ("limit", "100"), ("pid", String(page))])
             let rows = try BooruDecoder.rows(data, key: "post")
             for row in rows { if let post = try? BooruDecoder.post(row, server: server), seen.insert(post.postID).inserted { result.append(post) } }
-            if rows.count < 100 { break }
+            if rows.count < 100 { return (result, true) }
         }
-        return result
+        return (result, false)
     }
 
     /// The account's favorites pages, read until a page brings nothing new.
-    private func favoritesPages(_ server: BooruServer, user: Int64) async throws -> [BooruPost] {
-        var result: [BooruPost] = [], seen = Set<Int64>(), offset = 0
+    private func favoritesPages(_ server: BooruServer, user: Int64) async throws -> (posts: [BooruPost], complete: Bool) {
+        var result: [BooruPost] = [], seen = Set<Int64>(), offset = 0, ended = false
         for _ in 0..<200 {
             let data = try await send(server, "GET", "index.php", query: [("page", "favorites"), ("s", "view"), ("id", String(user)), ("pid", String(offset))], html: true)
             let found: [BooruPost]
             do {
                 found = try BooruLegacyHTML.posts(data, server: server)
             } catch BooruError.invalidResponse where BooruAccountParser.isEmptyFavoritesPage(data) {
-                // Past the last page, or an account without favorites: the page shows no images at all.
+                // Past the last page, or an account without favorites: the website's own favorites
+                // page with no images on it. Any other page without images (a sign-in, a rate limit,
+                // maintenance) is not an end: on the first page it is an error, later a read cut short.
+                guard BooruAccountParser.isOwnFavoritesPage(data, user: user) else {
+                    if offset == 0 { throw BooruError.invalidResponse }
+                    return (result, false)
+                }
+                ended = true
                 break
             }
             let page = found.filter { seen.insert($0.postID).inserted }
-            if page.isEmpty { break }
+            if page.isEmpty { ended = true; break }
             result += page
             offset += page.count
             try await Task.sleep(for: .milliseconds(300))
         }
-        return result
+        // Two hundred pages without reaching the end: the rest weren't read.
+        return (result, ended)
     }
 
     /// Adds an image to the account's favorites or one of its lists, or takes it out.
@@ -531,6 +548,14 @@ enum BooruAccountParser {
         guard !checks.contains(where: html.contains) else { return false }
         return html.firstMatch(of: /page=post(&|&amp;)s=view(&|&amp;)id=\d/) == nil
             && !["class=\"thumb", "thumbnail-preview", "thumbnail-container"].contains(where: html.contains)
+    }
+
+    /// The website's own favorites page of [user]: one that says the account has none, or one that
+    /// links the account's own favorites. A sign-in, maintenance or rate-limit page shows neither.
+    static func isOwnFavoritesPage(_ data: Data, user: Int64) -> Bool {
+        let html = String(decoding: data, as: UTF8.self).lowercased()
+        if html.contains("nobody here but us chickens") { return true }
+        return html.firstMatch(of: try! Regex("page=favorites(&|&amp;)s=view(&|&amp;)id=\(user)(?![0-9])")) != nil
     }
 
     static func csrfToken(_ html: String) -> String? {
@@ -802,6 +827,8 @@ final class BooruAccountSync {
     private(set) var listNames: [String: [Int: String]] = [:]
     /// A server whose favorites can be synced, waiting for the person to choose how to start.
     var setupOffer: BooruFavoritesSetupOffer?
+    /// Removals a server's favorites sync held back, shown once as an alert; settings keep asking.
+    var removalAlert: FavoriteRemovalQuestion?
     @ObservationIgnored private var syncing = Set<String>()
     /// A sync asked for while one was running, run again once it ends (true when it reads the server),
     /// so an image saved during a sync is not left until the next change.
@@ -817,6 +844,8 @@ final class BooruAccountSync {
         self.store = store
         self.accounts = accounts
         self.client = client
+        // A server's id is this device's own; the works it leaves alone travel by its address.
+        accounts.favorites.syncedName = { [weak store] id in store?.servers.first { $0.id == id }?.canonicalAddress }
     }
 
     func identity(_ server: BooruServer) -> BooruAccountIdentity? {
@@ -1142,25 +1171,57 @@ final class BooruAccountSync {
         }
         expired.remove(server.id)
         let remote: [Int64: Set<Int>]
+        var short = false
         if let read {
             remember(read, server: server)
-            remote = read.favorites.members
             state.lastPull = Date()
-            let existing = Set(read.favorites.categories.map(\.id))
-            for list in state.folders.keys where !existing.contains(list) { state.folders[list] = nil }
+            // A read that stopped short, or found nothing where the last sync found several, can't
+            // tell what went from the server: what it missed stays as the last sync left it.
+            short = FavoriteSyncSafety.isShort(read.favorites, baseline: state.baseline)
+            remote = short ? FavoriteSyncSafety.filled(read.favorites.members, baseline: state.baseline, exclusive: false) : read.favorites.members
+            if !short {
+                // A favorite group deleted on the website lets its folder go; the folder keeps its
+                // images, which stay in the app only from then on.
+                let existing = Set(read.favorites.categories.map(\.id))
+                let gone = state.folders.filter { !existing.contains($0.key) }
+                if !gone.isEmpty {
+                    let folders = Set(gone.values)
+                    state.localOnly.formUnion(try store.favoriteFolders(serverID: server.id).filter { folders.contains($0.value) }.keys)
+                    for list in gone.keys { state.folders[list] = nil }
+                }
+            }
             let linked = try linkListFolders(read.favorites, server: server, state: &state)
             if !linked.isEmpty, let baseline = state.baseline { state.baseline = baseline.mapValues { $0.subtracting(linked) } }
         } else { remote = state.baseline ?? [:] }
-        // Images deleted in the app only while the server was read are left alone too.
+        let readInFull = read != nil && !short
+        // Images deleted in the app only while the server was read are left alone too, and so are
+        // the ones the person's other devices left alone.
         if let stored = favoritesStore.state(for: server.id)?.ignored { state.ignored = (state.ignored ?? []).union(stored) }
-        let plan = FavoriteSyncPlan.make(local: try localPlaces(server, state: state), remote: remote, base: state.baseline,
+        favoritesStore.mergeKept(into: &state, site: server.id)
+        var plan = FavoriteSyncPlan.make(local: try localPlaces(server, state: state), remote: remote, base: state.baseline,
                                          folders: Set(state.folders.keys), unassigned: state.unassigned, localOnly: state.localOnly, exclusive: false,
                                          ignored: state.ignored ?? [])
+        if short { plan = FavoriteSyncSafety.withoutRemovals(plan, remote: remote, base: state.baseline) }
+        // Removals too many to be ordinary wait for the person; until then nothing changes on either side.
+        if let question = FavoriteSyncSafety.question(plan, synced: state.baseline?.count ?? 0, approved: state.approvedRemovals) {
+            hold(server, state: &state, question: question)
+            return nil
+        }
+        if var pending = state.pendingRemovals {
+            // Only a full read can tell whether the server still lacks what it lacked.
+            pending.site = []
+            if readInFull { pending.local = [] }
+            if !pending.isEmpty { hold(server, state: &state, question: nil); return nil }
+            state.pendingRemovals = nil
+            if removalAlert?.site == server.id { removalAlert = nil }
+        }
         var settled = plan.settled
         state.localOnly.formUnion(plan.keepLocal)
         state.localOnly.subtract(plan.stopKeepingLocal)
         if !plan.stopIgnoring.isEmpty { state.ignored?.subtract(plan.stopIgnoring) }
-        state.baseline = settled
+        // Recorded before the folders change; an image with a request still to send is recorded as
+        // the server held it until it is sent.
+        state.baseline = FavoriteSyncSafety.beforeSending(settled, plan: plan, remote: remote)
         favoritesStore.setState(state, for: server.id)
 
         // Images new to the app: the answers' own descriptions, or a lookup by number.
@@ -1216,7 +1277,9 @@ final class BooruAccountSync {
             }
         }
         for id in refused { state.localOnly.insert(id); settled[id] = remote[id] }
-        if read != nil { try dropEmptiedListFolders(state: &state, settled: settled) }
+        if readInFull { try dropEmptiedListFolders(state: &state, settled: settled) }
+        state.approvedRemovals = FavoriteSyncSafety.remaining(state.approvedRemovals, plan: plan, settled: settled, readInFull: readInFull)
+        // Saved once the server's requests are done.
         state.baseline = settled
         if let stored = favoritesStore.state(for: server.id)?.ignored {
             state.ignored = (state.ignored ?? []).union(stored.subtracting(plan.stopIgnoring))
@@ -1224,6 +1287,53 @@ final class BooruAccountSync {
         favoritesStore.setState(state, for: server.id)
         revision += 1
         return plan
+    }
+
+    /// Keeps a server's favorites as they are while removals wait for the person's answer, and
+    /// alerts them once to a new question.
+    private func hold(_ server: BooruServer, state: inout SiteFavoriteFolders.State, question: FavoriteRemovals?) {
+        if var question {
+            question.alerted = state.pendingRemovals?.alerted ?? false
+            state.pendingRemovals = question
+        }
+        if let pending = state.pendingRemovals, !pending.alerted, removalAlert == nil {
+            state.pendingRemovals?.alerted = true
+            removalAlert = FavoriteRemovalQuestion(site: server.id, name: server.displayName, removals: pending)
+        }
+        accounts.favorites.setState(state, for: server.id)
+        revision += 1
+    }
+
+    /// The removals a server's favorites sync holds back, waiting for the person's answer.
+    func removalQuestion(_ server: BooruServer) -> FavoriteRemovalQuestion? {
+        _ = revision
+        return accounts.favorites.state(for: server.id)?.pendingRemovals.map {
+            FavoriteRemovalQuestion(site: server.id, name: server.displayName, removals: $0)
+        }
+    }
+
+    /// The person's answer to removals a server's favorites sync held back: make them, or keep every
+    /// favorite and put back what is missing on each side. Either answer counts once; the next sync
+    /// carries it out and doesn't ask about the same removals again.
+    func answerRemovals(serverID: String, remove: Bool, remote fetched: BooruAccountFavorites? = nil) async throws {
+        if removalAlert?.site == serverID { removalAlert = nil }
+        // A sync under way would save its own copy of the question over the answer.
+        while syncing.contains(serverID), !Task.isCancelled { try await Task.sleep(for: .milliseconds(200)) }
+        let favorites = accounts.favorites
+        guard var state = favorites.state(for: serverID), let question = state.pendingRemovals,
+              let server = store.servers.first(where: { $0.id == serverID }) else { return }
+        state.pendingRemovals = nil
+        if remove {
+            var approved = state.approvedRemovals ?? FavoriteRemovals()
+            approved.local.formUnion(question.local)
+            approved.site.formUnion(question.site)
+            state.approvedRemovals = approved
+        } else {
+            state.baseline = FavoriteSyncSafety.keepingEverything(question, baseline: state.baseline)
+        }
+        favorites.setState(state, for: serverID)
+        revision += 1
+        _ = try await sync(server, remote: fetched)
     }
 
     @ObservationIgnored private var downloadsConnected = false

@@ -758,31 +758,37 @@ final class UpdateBackupTests: XCTestCase {
         XCTAssertNotNil(try local.adapter.manga.getWork(galleryId: 9), "A cloud row the backup lacks comes back")
     }
 
-    @MainActor func testRestoreStampIsUsedOnlyWhileSyncIsOnInTheSameSession() {
-        let suite = "update-backup-tests-sync-" + UUID().uuidString; suites.append(suite)
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.set(false, forKey: LibraryCloudSync.enabledKey)
-        defaults.set(123.0, forKey: UpdateBackup.libraryReplacedKey)
-        XCTAssertNil(LibraryCloudSync(defaults: defaults).pendingReplacement, "Sync off: the stamp is dropped")
-        XCTAssertNil(defaults.object(forKey: UpdateBackup.libraryReplacedKey))
-
-        defaults.set(true, forKey: LibraryCloudSync.enabledKey)
-        defaults.set(456.0, forKey: UpdateBackup.libraryReplacedKey)
-        let sync = LibraryCloudSync(defaults: defaults)
-        XCTAssertEqual(sync.pendingReplacement, 456)
-        XCTAssertNil(defaults.object(forKey: UpdateBackup.libraryReplacedKey), "A later session never sees the old stamp")
-        XCTAssertNil(LibraryCloudSync(defaults: defaults).pendingReplacement)
-        sync.enabled = false
-        XCTAssertNil(sync.pendingReplacement, "Turned off before its first sync, the stamp goes")
-    }
-
-    func testRestoreWithSyncOffLeavesNoStamp() throws {
+    /// With sync off, the sync record starts over, so turning sync on later merges instead of removing
+    /// elsewhere what the backup lacks (docs/features/library-data-safety.md, rule 3).
+    func testRestoreWithSyncOffLeavesNoStampAndStartsTheRecordOver() throws {
         let setup = makeSetup()
         setup.markerDefaults.set(false, forKey: LibraryCloudSync.enabledKey)
         _ = try stageChangedRestore(setup)
+        for name in [LibrarySyncEngine.ledgerName, "sync-account.json", "drive-sync-account.json"] {
+            try Data("{}".utf8).write(to: setup.dataFolder.appendingPathComponent(name))
+        }
         XCTAssertEqual(UpdateBackup.runAtLaunch(setup).restored, true)
         XCTAssertNil(setup.markerDefaults.object(forKey: UpdateBackup.libraryReplacedKey))
         XCTAssertEqual(setup.markerDefaults.object(forKey: LibraryCloudSync.enabledKey) as? Bool, false)
+        for name in [LibrarySyncEngine.ledgerName, "sync-account.json", "drive-sync-account.json"] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: setup.dataFolder.appendingPathComponent(name).path), name)
+        }
+    }
+
+    /// Google Drive alone on counts as sync on: the restore goes out as the newest state, and the
+    /// remembered Google account survives the restore.
+    func testRestoreWithOnlyGoogleDriveOnStampsAndKeepsTheAccount() throws {
+        let setup = makeSetup()
+        setup.markerDefaults.set(false, forKey: LibraryCloudSync.enabledKey)
+        setup.markerDefaults.set(true, forKey: LibraryDriveSync.enabledKey)
+        _ = try stageChangedRestore(setup)
+        // Connected after the backup was made: the backup has no account, yet the connection stays.
+        setup.markerDefaults.set(Data("account".utf8), forKey: LibraryDriveSync.accountKey)
+        try Data("{}".utf8).write(to: setup.dataFolder.appendingPathComponent(LibrarySyncEngine.ledgerName))
+        XCTAssertEqual(UpdateBackup.runAtLaunch(setup).restored, true)
+        XCTAssertNotNil(setup.markerDefaults.object(forKey: UpdateBackup.libraryReplacedKey))
+        XCTAssertEqual(setup.markerDefaults.data(forKey: LibraryDriveSync.accountKey), Data("account".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: setup.dataFolder.appendingPathComponent(LibrarySyncEngine.ledgerName).path))
     }
 
     // MARK: Screen model

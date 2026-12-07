@@ -3,6 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../../core/booru/booru_account.dart';
 import '../../core/content/site_favorites_sync.dart';
 import '../../core/support/l10n.dart';
+import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
@@ -156,11 +157,33 @@ class SiteFavoritesSetupSheet extends StatelessWidget {
 
 /// `SiteFavoritesSetupGate`: shows [SiteFavoritesSetupSheet] once a website's or image server's
 /// favorites wait for an answer, never over the home scene.
+/// The alert a favorites sync holding back removals raises once: Remove These Favorites, Keep All
+/// Favorites, or Not Now (null), which leaves the question in the sync's settings.
+Future<bool?> showFavoriteRemovalAlert(BuildContext context, FavoriteRemovalQuestion question) => showCupertinoDialog<bool>(
+  context: context,
+  builder: (context) => TegnalAlertDialog(
+    title: Text(L10n.text(FavoriteRemovalQuestion.title)),
+    content: Text(question.message),
+    actions: [
+      CupertinoDialogAction(
+        isDestructiveAction: true,
+        onPressed: () => Navigator.pop(context, true),
+        child: Text(L10n.text(FavoriteRemovalQuestion.removeChoice)),
+      ),
+      CupertinoDialogAction(onPressed: () => Navigator.pop(context, false), child: Text(L10n.text(FavoriteRemovalQuestion.keepChoice))),
+      CupertinoDialogAction(onPressed: () => Navigator.pop(context), child: Text(L10n.text('Not Now'))),
+    ],
+  ),
+);
+
 class SiteFavoritesSetupGate extends StatefulWidget {
-  const SiteFavoritesSetupGate({super.key, required this.sync, required this.images, required this.child});
+  const SiteFavoritesSetupGate({super.key, required this.sync, required this.images, required this.child, this.onboarded});
   final SiteFavoritesSync sync;
   final BooruAccountSync images;
   final Widget child;
+
+  /// Whether the person is past the first-run onboarding; removal alerts wait until then.
+  final bool Function()? onboarded;
 
   @override
   State<SiteFavoritesSetupGate> createState() => _SiteFavoritesSetupGateState();
@@ -201,6 +224,29 @@ class _SiteFavoritesSetupGateState extends State<SiteFavoritesSetupGate> {
       final choice = await SiteFavoritesSetupSheet.showImages(context, offer);
       _asking = false;
       await widget.images.answerSetup(choice);
+    } else if ((widget.sync.removalAlert ?? widget.images.removalAlert) case final question?
+        when widget.images.setupOffer == null && (widget.onboarded?.call() ?? true)) {
+      // A favorites sync that would remove many favorites waits; the person is told once. Not Now
+      // leaves the question in the sync's settings.
+      final comics = widget.sync.removalAlert != null;
+      _asking = true;
+      final remove = await showFavoriteRemovalAlert(context, question);
+      _asking = false;
+      if (comics) {
+        if (widget.sync.removalAlert?.site == question.site) widget.sync.removalAlert = null;
+      } else if (widget.images.removalAlert?.site == question.site) {
+        widget.images.removalAlert = null;
+      }
+      if (remove == null) return _check();
+      try {
+        if (comics) {
+          await widget.sync.answerRemovals(question.site, remove: remove);
+        } else {
+          await widget.images.answerRemovals(question.site, remove: remove);
+        }
+      } on Object {
+        // The question stays in the sync's settings until it can be carried out.
+      }
     }
   }
 

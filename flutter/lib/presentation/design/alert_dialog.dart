@@ -60,12 +60,17 @@ class TegnalAlertDialog extends StatelessWidget {
                     ),
                   if (content != null) ...[
                     SizedBox(height: title == null ? 0 : 6),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: DefaultTextStyle(
-                        style: TegnalType.style(15, color: label.withValues(alpha: 0.85)).copyWith(height: 1.3),
-                        textAlign: TextAlign.center,
-                        child: content!,
+                    // A message taller than the screen scrolls, as a UIKit alert's does, and the buttons stay in view.
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: DefaultTextStyle(
+                            style: TegnalType.style(15, color: label.withValues(alpha: 0.85)).copyWith(height: 1.3),
+                            textAlign: TextAlign.center,
+                            child: content!,
+                          ),
+                        ),
                       ),
                     ),
                   ],

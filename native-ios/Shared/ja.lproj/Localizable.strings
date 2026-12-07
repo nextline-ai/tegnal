@@ -4022,6 +4022,26 @@
 "Group Unknown Artists Together" = "作者不明もまとめる";
 "Works that name no artist are shown together as one row too. Their artists often differ, so this is off unless you turn it on." = "作者が書かれていない作品も1行にまとめて表示します。実際には作者が異なることが多いため、初期設定ではオフです。";
 
+/* Google Drive sync (shared with the Android, Windows and Linux apps) */
+"Google Account" = "Google アカウント";
+"Google Drive Sync" = "Google ドライブ同期";
+"Google Drive Sync Documents" = "Google ドライブ同期書類";
+"Disconnect Google Account" = "Google アカウントの接続を解除";
+"Connect Google Account" = "Google アカウントを接続";
+"Google Drive" = "Google ドライブ";
+"TEGNAL can see only the files it creates in a TEGNAL folder. Your other Google Drive files stay private." = "TEGNAL が見られるのは、TEGNAL フォルダに自分で作成したファイルだけです。Google ドライブのほかのファイルは非公開のままです。";
+"Google Drive sync is off. Changes cannot reach your other devices until it is enabled." = "Google ドライブ同期はオフです。有効にするまで変更は他のデバイスに届きません。";
+"Turn Off Google Drive Sync?" = "Google ドライブ同期をオフにしますか？";
+"Changes on this device will stop syncing. Existing data on this device and in Google Drive will be kept. Turning sync on again will merge changes." = "このデバイスの変更は同期されなくなります。このデバイスと Google ドライブにある既存のデータは保持されます。同期を再びオンにすると変更が統合されます。";
+"Not Connected" = "未接続";
+"Optional. Use the same library in TEGNAL on Android, Windows and Linux. iCloud Sync keeps working as it is." = "任意です。Android、Windows、LinuxのTEGNALで同じライブラリを使えます。iCloud同期はそのまま続きます。";
+"Google Drive is not available in this version of TEGNAL." = "このバージョンのTEGNALではGoogle ドライブを使えません。";
+"Keeps both libraries, folders and general settings in sync with TEGNAL on your other devices, Android, Windows and Linux included, through a TEGNAL folder in your Google Drive. Layout, viewer preferences, downloaded media and sign-in details stay on each device." = "Google ドライブの TEGNAL フォルダを通じて、Android、Windows、Linux を含むほかのデバイスの TEGNAL と、両方のライブラリ、フォルダ、一般設定を同期します。レイアウト、ビューアの設定、ダウンロードしたメディア、サインイン情報は各デバイスにだけ残ります。";
+"Waiting for Google Drive" = "Google ドライブを待っています";
+"Unable to connect Google Account: %@" = "Google アカウントを接続できません: %@";
+"Sign in to Google to sync." = "同期するには Google にサインインしてください。";
+"Some Google Drive files could not be read. Other changes were merged. Try syncing again." = "一部の Google ドライブのファイルを読み込めませんでした。ほかの変更は統合されました。もう一度同期してください。";
+"Google Drive Sync On" = "Google ドライブ同期オン";
 /* Default save folder & any-tag smart folders */
 "To delete Unfiled while it holds works, first choose another Default Save Folder in Settings. Its works then move there." = "作品がある未分類フォルダを削除するには、先に設定でほかのフォルダをデフォルトの保存先フォルダにしてください。未分類の作品はそのフォルダへ移ります。";
 "This is your Default Save Folder. Choose another one in Settings before deleting it." = "デフォルトの保存先フォルダは削除できません。設定でほかのフォルダを保存先にしてから削除してください。";
@@ -4038,3 +4058,27 @@
 "Images tagged any of %@ go in, unless they are tagged %@." = "%1$@ のどれかのタグが付いた画像が入ります。ただし %2$@ のタグが付いた画像は除きます。";
 "Can't Delete '%@'" = "「%@」を削除できません";
 "This folder is empty, so no works move." = "空のフォルダなので、移動する作品はありません。";
+
+/* Library sync: large removals wait for the person (docs/features/library-data-safety.md) */
+"Remove Them" = "ここでも削除";
+"Keep Mine" = "この端末の分を残す";
+"Remove on Other Devices" = "ほかの端末でも削除";
+"Bring Them Back" = "元に戻す";
+"Another device removed %@ saved items that are still on this device. Remove them here too? A backup is made first. Keep Mine brings them back on every device." = "ほかの端末で、この端末にまだある保存項目が%@件削除されました。この端末でも削除しますか？削除の前にバックアップを作成します。「この端末の分を残す」を選ぶと、すべての端末に戻ります。";
+"%@ saved items are missing from this device since the last sync. Remove them on your other devices too, or bring them back here?" = "前回の同期のあと、この端末から保存項目が%@件なくなりました。ほかの端末でも削除しますか？それともこの端末に戻しますか？";
+"Many Items Are Missing" = "多くの項目がなくなっています";
+"Items Removed on Another Device" = "ほかの端末で削除された項目";
+"Waiting for your answer. Nothing is synced until then." = "回答を待っています。それまでは何も同期されません。";
+"Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well." = "ライブラリの同期がオンのため、ほかの端末も復元したライブラリに合わせます。バックアップにない項目はほかの端末からも削除されます。";
+"Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries." = "ライブラリの同期がオフのため、ほかの端末は変わりません。あとで同期をオンにすると、ライブラリが統合されます。";
+"iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted." = "iCloud同期とGoogleドライブ同期が空のライブラリからやり直すため、どちらかで同期している端末もAndroid、Windows、Linuxを含めて空になります。iCloudの好みの履歴は削除されます。";
+"Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included." = "Googleドライブ同期が空のライブラリからやり直すため、この同期を使う端末もAndroid、Windows、Linuxを含めて空になります。";
+"I understand my other devices syncing with this library will be emptied too." = "このライブラリを同期しているほかの端末も空になることを理解しました。";
+"Each device asks before removing many items." = "多くの項目を削除する前に、それぞれの端末で確認します。";
+"Remove These Favorites?" = "これらのお気に入りを削除しますか？";
+"Remove These Favorites" = "お気に入りを削除";
+"Keep All Favorites" = "すべて残す";
+"Waiting for Your Answer" = "回答待ち";
+"%@ no longer has %@ of your synced favorites, so syncing would take them out of your library." = "%1$@から同期中のお気に入り%2$@件がなくなっているため、同期するとライブラリからも外れます。";
+"%@ synced favorites are no longer in your library, so syncing would take them off %@." = "同期中のお気に入り%1$@件がライブラリからなくなっているため、同期すると%2$@からも削除されます。";
+"Nothing has changed yet. Remove them, or keep all of them: what's missing on one side is put back from the other." = "まだ何も変わっていません。削除することも、すべて残して片方で欠けているものをもう片方から戻すこともできます。";

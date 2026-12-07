@@ -10,6 +10,7 @@ import '../../core/censor/censor_engine.dart';
 import '../../core/censor/censor_models.dart';
 import '../../core/censor/censor_renderer.dart';
 import '../../core/censor/censor_settings.dart';
+import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
 import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
@@ -187,7 +188,7 @@ class CensorSettingsLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = CensorState.shared;
-    if (state == null) return const SizedBox.shrink();
+    if (state == null || !AppPlatform.hasCensorModels) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: state,
       builder: (context, _) => FormSection(

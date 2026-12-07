@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'app_platform.dart';
 import 'preferences.dart';
 
 /// `StoreReviewPolicy`: when TEGNAL may ask for a Google Play rating. Only Play's own in-app review is used (asking
@@ -168,7 +169,7 @@ class StoreReview {
   }
 
   static Future<void> _playReview() async {
-    if (_fixture.isNotEmpty || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    if (_fixture.isNotEmpty || Platform.environment.containsKey('FLUTTER_TEST') || !AppPlatform.hasStoreReview) return;
     try {
       await _channel.invokeMethod<bool>('requestReview');
     } on Object {

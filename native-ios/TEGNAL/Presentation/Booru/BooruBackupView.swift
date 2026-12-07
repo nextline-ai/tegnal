@@ -8,6 +8,7 @@ struct BooruBackupView: View {
             BooruFolderStyleSection()
             LibraryBackupSection(busy: $busy)
             CloudSyncSection()
+            GoogleDriveSyncSection()
             DeleteAllDataSection()
         }
         .navigationTitle(L10n.text("Library Management"))

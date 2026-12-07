@@ -13,11 +13,16 @@ import '../backup/backup_retention.dart';
 import '../booru/booru_store.dart';
 import '../storage/app_database.dart';
 import '../storage/folder_rules.dart';
+import '../support/app_platform.dart';
 import '../support/l10n.dart';
 import '../support/preferences.dart';
 import '../support/swift_json.dart';
+import 'desktop_google_auth.dart';
 import 'library_sync_adapter.dart';
+import 'library_sync_engine.dart';
 import 'library_sync_record.dart';
+
+export 'library_sync_engine.dart' show LibrarySyncAnswer, LibrarySyncHold, LibrarySyncHoldKind, LibrarySyncEngine;
 
 /// The Google account Drive sync uses. Only its identity: tokens stay in the SDK.
 class DriveAccount {
@@ -114,11 +119,13 @@ abstract interface class DriveTasteFiles {
 }
 
 /// Google Sign-In (Android's Credential Manager and authorization APIs) plus the Drive
-/// REST API with the non-sensitive `drive.file` scope.
+/// REST API with the non-sensitive `drive.file` scope. Windows and Linux have no Google Sign-In
+/// SDK: they sign in through the browser with [DesktopGoogleAuth] instead.
 class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFiles {
-  GoogleDriveBackend({String? serverClientID, http.Client? client})
+  GoogleDriveBackend({String? serverClientID, http.Client? client, DesktopGoogleAuth? desktop})
     : _serverClientID = serverClientID ?? const String.fromEnvironment('GOOGLE_WEB_CLIENT_ID'),
-      _client = client ?? http.Client();
+      _client = client ?? http.Client(),
+      _desktop = desktop ?? (AppPlatform.isDesktop ? DesktopGoogleAuth(scopes: scopes) : null);
 
   static const scopes = ['https://www.googleapis.com/auth/drive.file'];
   static const _folderType = 'application/vnd.google-apps.folder';
@@ -127,12 +134,13 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
 
   final String _serverClientID;
   final http.Client _client;
+  final DesktopGoogleAuth? _desktop;
   Future<void>? _initialized;
   DriveAccount? _account;
   String? _folder;
 
   @override
-  bool get isConfigured => _serverClientID.isNotEmpty;
+  bool get isConfigured => _desktop?.isConfigured ?? _serverClientID.isNotEmpty;
 
   Future<void> _initialize() => _initialized ??= GoogleSignIn.instance.initialize(serverClientId: _serverClientID);
 
@@ -152,6 +160,11 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
   @override
   Future<DriveAccount?> restore({DriveAccount? known}) async {
     if (!isConfigured) return null;
+    if (_desktop case final desktop?) {
+      // The saved sign-in is enough; its token is renewed when Drive is first used, so an offline start stays connected.
+      final account = await desktop.restore();
+      return _account = account == null ? null : DriveAccount(id: account.id, email: account.email);
+    }
     await _initialize();
     if (known != null) {
       // The account connected before: its Drive access is checked quietly, with no sign-in.
@@ -170,6 +183,16 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
   @override
   Future<DriveAccount> connect() async {
     if (!isConfigured) throw const DriveAuthorizationError();
+    if (_desktop case final desktop?) {
+      final DesktopGoogleAccount account;
+      try {
+        account = await desktop.connect();
+      } on DesktopSignInError catch (error) {
+        throw DriveConsentError(error.reason);
+      }
+      _folder = null;
+      return _account = DriveAccount(id: account.id, email: account.email);
+    }
     await _initialize();
     final account = await GoogleSignIn.instance.authenticate(scopeHint: scopes);
     try {
@@ -187,6 +210,7 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
     _account = null;
     _folder = null;
     if (!isConfigured) return;
+    if (_desktop case final desktop?) return desktop.disconnect();
     await _initialize();
     try {
       await GoogleSignIn.instance.disconnect();
@@ -199,6 +223,15 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
   Future<String> _bearer() async {
     final account = _account;
     if (account == null) throw const DriveAuthorizationError();
+    if (_desktop case final desktop?) {
+      try {
+        return await desktop.accessToken();
+      } on DesktopSignInError catch (error) {
+        // Revoked or expired access signs out; anything else (Google busy, a 5xx) is a failed request to retry later.
+        if (const {'invalid_grant', 'signed_out', 'invalid_client', 'unauthorized_client'}.contains(error.reason)) throw const DriveAuthorizationError();
+        throw const DriveRequestError(503);
+      }
+    }
     final token = await _token(account);
     if (token == null) throw const DriveAuthorizationError();
     return token;
@@ -210,7 +243,11 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
     var response = await request(headers(token));
     if (response.statusCode == 401) {
       // A cached token can be stale; drop it once and ask again without prompting.
-      await GoogleSignInPlatform.instance.clearAuthorizationToken(ClearAuthorizationTokenParams(accessToken: token));
+      if (_desktop case final desktop?) {
+        desktop.invalidate(token);
+      } else {
+        await GoogleSignInPlatform.instance.clearAuthorizationToken(ClearAuthorizationTokenParams(accessToken: token));
+      }
       token = await _bearer();
       response = await request(headers(token));
     }
@@ -225,8 +262,16 @@ class GoogleDriveBackend implements DriveBackend, DriveBackupFiles, DriveTasteFi
   Future<String> folder() async {
     final cached = _folder;
     if (cached != null) return cached;
-    final query = Uri.parse(_api)
-        .replace(queryParameters: {'q': "name = 'TEGNAL' and mimeType = '$_folderType' and trashed = false", 'fields': 'files(id)', 'spaces': 'drive'});
+    // The oldest one: two devices connecting at the same moment may each make a folder, and both then settle on the
+    // same one (docs/features/library-data-safety.md, rule 6).
+    final query = Uri.parse(_api).replace(
+      queryParameters: {
+        'q': "name = 'TEGNAL' and mimeType = '$_folderType' and trashed = false",
+        'fields': 'files(id)',
+        'spaces': 'drive',
+        'orderBy': 'createdTime',
+      },
+    );
     final found = jsonObject(jsonDecode((await _send((headers) => _client.get(query, headers: headers))).body)).list('files', jsonObject);
     if (found.isNotEmpty) return _folder = found.first.string('id');
     final created = await _send(
@@ -355,10 +400,10 @@ class DriveReadState {
   int documentCount = 0;
 }
 
-/// `LibraryCloudSync` on Google Drive. Each device writes its own coordinated document
-/// into the `TEGNAL` folder; independent additions merge, and timestamped removals
-/// persist so an offline device cannot resurrect deleted items. Off until a person
-/// connects an account.
+/// Google Drive as the carrier of this device's sync record ([LibrarySyncEngine]). Each device writes its own
+/// `library-<device>.json` into the `TEGNAL` folder and reads every other device's; independent additions merge,
+/// and timestamped removals persist so an offline device cannot resurrect deleted items. Off until a person
+/// connects an account. See docs/features/library-data-safety.md.
 class LibraryDriveSync extends ChangeNotifier {
   LibraryDriveSync({
     required this.backend,
@@ -370,7 +415,7 @@ class LibraryDriveSync extends ChangeNotifier {
     this.onApplied,
     this.interval = const Duration(seconds: 60),
   }) : _enabled = defaults.boolean(enabledKey) ?? false {
-    // The installation ID lives beside the ledger, which device backups leave out, so a
+    // The installation ID lives beside the record, which device backups leave out, so a
     // restored or transferred device writes its own document instead of another's.
     final file = File('${directory.path}/installation');
     var installation = file.existsSync() ? file.readAsStringSync().trim() : '';
@@ -380,6 +425,7 @@ class LibraryDriveSync extends ChangeNotifier {
       file.writeAsStringSync(installation);
     }
     _device = _digest(utf8.encode(installation));
+    engine = LibrarySyncEngine(directory: directory, device: _device, defaults: defaults, legacyLedger: _legacyLedger);
     _status = !backend.isConfigured
         ? L10n.text('Google Drive backup is coming soon. For now, back up manually to a local file in Library Management.')
         : _enabled
@@ -410,11 +456,9 @@ class LibraryDriveSync extends ChangeNotifier {
   void _remember(DriveAccount? account) =>
       account == null ? defaults.remove(accountKey) : defaults.set(accountKey, jsonEncode({'id': account.id, 'email': account.email}));
 
-  /// Set by a restore (`UpdateBackup.libraryReplacedKey`); the next sync sends the restored library as the newest state.
-  static const replacedKey = 'backup.libraryReplacedAt';
-
-  /// How long the signal is honored; after it, a normal capture handles the restored library.
-  static const replacedLifetime = Duration(days: 1);
+  /// Set by a restore (`UpdateBackup.libraryReplacedKey`); the next sync sends the restored library as the newest
+  /// state. It stays until a pass has recorded it, across launches (rule 3).
+  static const replacedKey = LibrarySyncEngine.replacedKey;
 
   final DriveBackend backend;
   final AppDatabase database;
@@ -422,8 +466,8 @@ class LibraryDriveSync extends ChangeNotifier {
   final Preferences defaults;
   final Preferences booruDefaults;
 
-  /// Holds the installation ID and each account's ledger, the comparison point it syncs
-  /// from. The app passes `<files>/drive-sync`, which device backups exclude.
+  /// Holds the installation ID and this device's sync record (`library-ledger.json`). The app passes
+  /// `<files>/drive-sync`, which device backups exclude.
   final Directory directory;
 
   /// Runs after remote changes were written: reload synced preferences and screens.
@@ -434,6 +478,9 @@ class LibraryDriveSync extends ChangeNotifier {
   Future<void> Function()? afterSync;
   final Duration interval;
 
+  /// This device's one sync record: capture, merge, holds and apply.
+  late final LibrarySyncEngine engine;
+
   late final String _device;
   String _status = '';
   bool _syncing = false;
@@ -443,12 +490,12 @@ class LibraryDriveSync extends ChangeNotifier {
   int? _cloudBytes;
   int _cloudDocumentCount = 0;
   DriveAccount? _account;
-  String? _accountID;
+  String? _folderID;
   String? _ownFileID;
-  LibrarySyncLedger _ledger = LibrarySyncLedger();
-  bool _needsUpload = false;
   int _accessGeneration = 0;
-  final _cache = LibrarySyncSnapshotCache();
+
+  /// The record revision each account last received.
+  final _posted = <String, int>{};
   final _downloads = <String, (String, LibrarySyncDocument)>{};
   Timer? _timer;
   bool _active = false;
@@ -463,11 +510,18 @@ class LibraryDriveSync extends ChangeNotifier {
   DriveAccount? get account => _account;
   bool get enabled => _enabled;
 
+  /// A large removal waiting for the person (rule 4); nothing is applied or sent until it is answered.
+  LibrarySyncHold? get hold => engine.hold;
+
+  /// This installation's name in document names (`library-<device>.json`).
+  String get device => _device;
+
   set enabled(bool value) {
     _enabled = value;
     defaults.set(enabledKey, value);
     if (!value) {
       _invalidateAccess();
+      engine.dismissHold();
       _status = L10n.text('Sync Off');
     } else if (!_syncing) {
       _status = L10n.text('Waiting for Google Drive');
@@ -476,29 +530,27 @@ class LibraryDriveSync extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// After everything the app kept in Drive was deleted: sync goes off, and the ledgers that described what Drive
-  /// held are removed, so turning sync on later starts from nothing. The account and this installation's ID stay.
+  /// The record this device kept for the current account before the record was one per device.
+  File? _legacyLedger() {
+    final account = _account;
+    return account == null ? null : File('${directory.path}/drive-sync-${_digest(utf8.encode(account.id))}.json');
+  }
+
+  /// After everything the app kept in Drive was deleted: sync goes off, and the sync record is reset, so turning
+  /// sync on later joins from what this device holds. The account and this installation's ID stay.
   void forgetDriveData() {
     enabled = false;
     _documentBytes = null;
     _lastSynced = null;
-    try {
-      if (directory.existsSync()) {
-        for (final entity in directory.listSync()) {
-          final name = entity.uri.pathSegments.last;
-          if (entity is File && name.startsWith('drive-sync-') && (name.endsWith('.json') || name.endsWith('.json.tmp'))) entity.deleteSync();
-        }
-      }
-    } on FileSystemException catch (error) {
-      debugPrint('Drive sync ledger not removed: $error');
-    }
+    LibrarySyncEngine.resetRecord(directory);
+    engine.forget();
     notifyListeners();
   }
 
-  /// Restoring a backup changes both databases; the next pass captures a fresh snapshot.
+  /// Restoring a backup changes both databases; the next pass captures a fresh snapshot and posts again.
   void libraryRestored() {
-    _cache.invalidate();
-    _needsUpload = true;
+    engine.libraryRestored();
+    _posted.clear();
   }
 
   // Installs from before the flag kept sync on only after connecting.
@@ -520,13 +572,24 @@ class LibraryDriveSync extends ChangeNotifier {
   Future<void> restore() async {
     if (!isConfigured || !_connected) return;
     try {
-      _account = await backend.restore(known: _remembered);
-      if (_account != null) _remember(_account);
+      _adopt(await backend.restore(known: _remembered));
     } on Object {
       _account = null;
     }
     if (_account == null && _enabled) _status = L10n.text('Sign in to Google to sync.');
     notifyListeners();
+  }
+
+  /// The account the backend found. The account remembered here must be the one signed in to Google on this
+  /// device (rule 6): a remembered account naming another one never sends this library into that account's Drive.
+  void _adopt(DriveAccount? restored) {
+    final remembered = _remembered;
+    if (restored != null && remembered != null && restored.id != remembered.id) {
+      _account = null;
+      return;
+    }
+    _account = restored;
+    if (restored != null) _remember(restored);
   }
 
   /// Asks for an account and Drive access, then turns sync on and runs a first pass.
@@ -540,6 +603,8 @@ class LibraryDriveSync extends ChangeNotifier {
     } on DriveConsentError catch (error) {
       debugPrint('Google Drive access: ${error.reason}');
       return L10n.text('Unable to connect Google Account: %@', [error.reason]);
+    } on DesktopSignInCancelled {
+      return null;
     } on GoogleSignInException catch (error) {
       if (error.code == GoogleSignInExceptionCode.canceled) return null;
       debugPrint('Google sign-in: ${error.code.name} ${error.description ?? ''}');
@@ -568,6 +633,22 @@ class LibraryDriveSync extends ChangeNotifier {
     }
   }
 
+  /// The person's answer to [hold]; a pass runs at once with it. "Remove Them" makes a backup first.
+  Future<void> answer(LibrarySyncAnswer answer, {Future<void> Function()? backUp}) async {
+    if (engine.hold == null) return;
+    if (answer == LibrarySyncAnswer.removeThem && backUp != null) {
+      try {
+        // What is about to go is kept in a backup first.
+        await backUp();
+      } on Object catch (error) {
+        debugPrint('Backup before removing synced items failed: $error');
+      }
+    }
+    engine.accept(answer);
+    notifyListeners();
+    await synchronize();
+  }
+
   /// Syncs every [interval] while the app is in front and sync is on.
   void setActive(bool active) {
     _active = active;
@@ -588,17 +669,13 @@ class LibraryDriveSync extends ChangeNotifier {
 
   void _invalidateAccess() {
     _accessGeneration += 1;
-    _accountID = null;
+    _folderID = null;
     _ownFileID = null;
-    _ledger = LibrarySyncLedger();
-    _cache.invalidate();
     _downloads.clear();
-    _needsUpload = false;
+    _posted.clear();
     _cloudBytes = null;
     _cloudDocumentCount = 0;
   }
-
-  File _ledgerFile(String accountID) => File('${directory.path}/drive-sync-$accountID.json');
 
   Future<void> synchronize() async {
     if (!_enabled || _syncing || !isConfigured) return;
@@ -612,7 +689,8 @@ class LibraryDriveSync extends ChangeNotifier {
         _invalidateAccess();
         _status = L10n.text('Sign in to Google to sync.');
       }
-    } on Object {
+    } on Object catch (error) {
+      debugPrint('Google Drive sync: $error');
       if (_enabled) _status = L10n.text('Unable to sync now. Your data is saved on this device.');
     } finally {
       _syncing = false;
@@ -623,91 +701,56 @@ class LibraryDriveSync extends ChangeNotifier {
   }
 
   Future<void> _synchronize() async {
-    if (_account == null && _connected) {
-      _account = await backend.restore(known: _remembered);
-      if (_account != null) _remember(_account);
-    }
-    final account = _account;
-    if (account == null) {
+    if (_account == null && _connected) _adopt(await backend.restore(known: _remembered));
+    final account = _account, remembered = _remembered;
+    // The stored account must be the signed-in one (rule 6).
+    if (account == null || (remembered != null && remembered.id != account.id)) {
+      _account = null;
       _invalidateAccess();
       _status = L10n.text('Sign in to Google to sync.');
       return;
     }
-    final accountID = _digest(utf8.encode(account.id));
-    if (_accountID != accountID) {
-      final local = _ledgerFile(accountID);
-      if (local.existsSync()) {
-        _ledger = LibrarySyncLedger.fromJson(decodeJsonValue(local.readAsBytesSync()));
-        if (_ledger.version != 1) throw const LibrarySyncError();
-      } else {
-        _ledger = LibrarySyncLedger();
-      }
-      _accountID = accountID;
-      _ownFileID = null;
-      _downloads.clear();
-      _needsUpload = true;
-    }
     final generation = _accessGeneration;
-    bool current() => generation == _accessGeneration && _enabled && _accountID == accountID;
+    bool current() => generation == _accessGeneration && _enabled && _account?.id == account.id;
 
     final folder = await backend.folder();
+    if (_folderID != folder) {
+      _folderID = folder;
+      _ownFileID = null;
+      _downloads.clear();
+    }
     final incoming = await _read(folder);
     if (!current()) return;
-
-    final adapter = LibrarySyncAdapter(manga: database, booru: booru, mangaDefaults: defaults, booruDefaults: booruDefaults);
-    // Take a fresh snapshot after the downloads so edits made meanwhile win.
     _cloudBytes = incoming.storedBytes;
     _cloudDocumentCount = incoming.documentCount;
-    final before = _ledger.changes;
-    // The first sync after a restore sends the restored library as the newest state.
-    var replacedAt = (defaults.object(replacedKey) as num?)?.toDouble();
-    // A signal that waited for days (sync was off or signed out) would stamp today's rows with the restore's old
-    // time, and edits made since would lose to other devices. Dropped, the normal capture stamps what differs now.
-    if (replacedAt != null && unixSeconds() - replacedAt > replacedLifetime.inSeconds) {
-      defaults.remove(replacedKey);
-      replacedAt = null;
+
+    // A fresh snapshot after the downloads, so edits made meanwhile win.
+    final adapter = LibrarySyncAdapter(manga: database, booru: booru, mangaDefaults: defaults, booruDefaults: booruDefaults);
+    final ready = await engine.pass(
+      adapter,
+      incoming.documents,
+      repair: () {
+        // Older documents may still carry the shared import destination; the repair goes out too.
+        booru.organizeLegacyImports();
+        database.adoptLegacyRules();
+      },
+      applied: () {
+        booru.refresh();
+        onApplied?.call();
+      },
+    );
+    if (!ready) {
+      if (_enabled) _status = L10n.text('Waiting for your answer. Nothing is synced until then.');
+      return;
     }
-    final next = _ledger.copy();
-    if (replacedAt != null) {
-      next.captureReplacement(_cache.snapshot(adapter), device: _device, at: replacedAt);
-    } else {
-      next.capture(_cache.snapshot(adapter), device: _device);
-    }
-    final captured = Map.of(next.changes);
-    for (final document in incoming.documents) {
-      next.merge(document.changes);
-    }
-    // Local snapshots are already sanitized; only incoming edits need normalizing.
-    if (!changesEquality.equals(next.changes, captured)) next.changes = LibrarySyncAdapter.mediaFreeChanges(next.changes);
-    if (!changesEquality.equals(next.changes, captured)) {
-      adapter.apply(next.changes);
-      // Older documents may still carry the shared import destination; publish the repair too.
-      next.baseline = _cache.snapshot(adapter);
-      booru.organizeLegacyImports();
-      database.adoptLegacyRules();
-      next.capture(_cache.snapshot(adapter), device: _device);
-      booru.refresh();
-      onApplied?.call();
-    }
-    final saveLedger = _needsUpload || !changesEquality.equals(before, next.changes) || !rowsEquality.equals(_ledger.baseline, next.baseline);
-    _ledger = next;
-    _needsUpload = _needsUpload || !changesEquality.equals(before, _ledger.changes);
-    if (saveLedger) {
-      final local = _ledgerFile(accountID);
-      await local.parent.create(recursive: true);
-      final staging = File('${local.path}.tmp');
-      await staging.writeAsBytes(encodeJson(next.toJson(), escapingSlashes: false), flush: true);
-      await staging.rename(local.path);
+    if (!current()) return;
+    if (_posted[account.id] != engine.revision) {
+      final sent = engine.revision;
+      final data = LibrarySyncDocument(changes: engine.changes).encode();
+      await _post(folder, data);
       if (!current()) return;
-    }
-    if (replacedAt != null) defaults.remove(replacedKey);
-    if (_needsUpload) {
-      final data = LibrarySyncDocument(changes: _ledger.changes).encode();
       _documentBytes = data.length;
-      if (!current()) return;
-      _ownFileID = await backend.upload(folder, 'library-$_device.json', data, fileID: _ownFileID);
-      if (!current()) return;
-      _needsUpload = false;
+      _posted[account.id] = sent;
     }
     if (incoming.unreadableFiles > 0) {
       _status = L10n.text('Some Google Drive files could not be read. Other changes were merged. Try syncing again.');
@@ -717,12 +760,27 @@ class LibraryDriveSync extends ChangeNotifier {
     }
   }
 
+  /// Writes this device's document. One deleted meanwhile (Delete All Google Drive Data on another device, or by
+  /// hand) is written anew instead of failing every pass (rule 6).
+  Future<void> _post(String folder, Uint8List data) async {
+    final name = 'library-$_device.json';
+    try {
+      _ownFileID = await backend.upload(folder, name, data, fileID: _ownFileID);
+    } on DriveRequestError catch (error) {
+      if (error.status != 404 || _ownFileID == null) rethrow;
+      _ownFileID = null;
+      _ownFileID = await backend.upload(folder, name, data);
+    }
+  }
+
   /// Reads every device's document; a file unchanged since the last pass is not downloaded again.
   Future<DriveReadState> _read(String folder) async {
     final state = DriveReadState();
+    final present = <String>{};
     for (final file in await backend.documents(folder)) {
       state.storedBytes += file.size;
       state.documentCount += 1;
+      present.add(file.id);
       if (file.name == 'library-$_device.json') _ownFileID ??= file.id;
       try {
         final cached = _downloads[file.id];
@@ -741,6 +799,7 @@ class LibraryDriveSync extends ChangeNotifier {
         state.unreadableFiles += 1;
       }
     }
+    _downloads.removeWhere((id, _) => !present.contains(id));
     return state;
   }
 

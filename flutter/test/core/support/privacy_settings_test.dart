@@ -139,6 +139,20 @@ void main() {
     expect(proxy.directive(Uri.parse('https://nas.local/')), 'DIRECT');
     expect(proxy.directive(Uri.parse('https://intranet.example/')), 'DIRECT');
   });
+
+  test("a computer's proxy comes from the shell's environment", () {
+    expect(SystemProxy.fromEnvironment(const {}), isNull);
+    expect(SystemProxy.fromEnvironment(const {'HTTPS_PROXY': 'socks5://10.0.0.2:1080'}), isNull);
+    final proxy = SystemProxy.fromEnvironment(const {'https_proxy': 'http://10.0.0.2:3128/', 'NO_PROXY': 'localhost, .local,intranet.example'})!;
+    expect((proxy.host, proxy.port), ('10.0.0.2', 3128));
+    expect(proxy.directive(Uri.parse('https://catalog.example/')), 'PROXY 10.0.0.2:3128');
+    expect(proxy.directive(Uri.parse('https://nas.local/')), 'DIRECT');
+    expect(proxy.directive(Uri.parse('https://intranet.example/')), 'DIRECT');
+    expect(proxy.directive(Uri.parse('https://wiki.intranet.example/')), 'DIRECT');
+    expect(proxy.directive(Uri.parse('http://localhost/')), 'DIRECT');
+    final bare = SystemProxy.fromEnvironment(const {'HTTP_PROXY': 'proxy.lan:8080'})!;
+    expect((bare.host, bare.port), ('proxy.lan', 8080));
+  });
 }
 
 const _iosLocked = r'''

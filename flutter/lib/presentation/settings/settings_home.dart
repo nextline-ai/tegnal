@@ -756,9 +756,9 @@ abstract final class SettingsCatalog {
           ),
         ),
       if (AppPlatform.hasImageTranslation) const SettingsItem('language.translation', 'Translation Language', l, keywords: 'translate'),
-      const SettingsItem('translation.ai', 'AI Translation', l, keywords: 'translate pages api key deepl chatgpt gemini'),
-      const SettingsItem('translation.comicText', 'Comic Text Recognition', l, keywords: 'translate ocr japanese model'),
       if (AppPlatform.hasImageTranslation) ...[
+        const SettingsItem('translation.ai', 'AI Translation', l, keywords: 'translate pages api key deepl chatgpt gemini'),
+        const SettingsItem('translation.comicText', 'Comic Text Recognition', l, keywords: 'translate ocr japanese model'),
         SettingsItem(
           'translation.effects',
           'Leave Sound Effects Untranslated',
@@ -864,13 +864,14 @@ abstract final class SettingsCatalog {
         keywords: 'autoplay continue',
         control: SettingsControl.toggle((_) => VideoPreferences.autoplaysNext, (_, value) => VideoPreferences.autoplaysNext = value),
       ),
-      SettingsItem(
-        'playback.pip',
-        'Picture in Picture',
-        p,
-        keywords: 'pip floating window',
-        control: SettingsControl.toggle((_) => VideoPreferences.pictureInPicture, (_, value) => VideoPreferences.pictureInPicture = value),
-      ),
+      if (AppPlatform.hasPictureInPicture)
+        SettingsItem(
+          'playback.pip',
+          'Picture in Picture',
+          p,
+          keywords: 'pip floating window',
+          control: SettingsControl.toggle((_) => VideoPreferences.pictureInPicture, (_, value) => VideoPreferences.pictureInPicture = value),
+        ),
       SettingsItem(
         'playback.previews',
         'Preview Clips',
@@ -984,13 +985,14 @@ abstract final class SettingsCatalog {
         ),
       ),
       // One Censor covers every mode, so every mode's search finds it.
-      const SettingsItem(
-        'start.censor',
-        'Censor',
-        s,
-        hint: 'covers explicit parts of images with a mosaic, blur or black bar',
-        keywords: 'mosaic blur censor nsfw hide cover',
-      ),
+      if (AppPlatform.hasCensorModels)
+        const SettingsItem(
+          'start.censor',
+          'Censor',
+          s,
+          hint: 'covers explicit parts of images with a mosaic, blur or black bar',
+          keywords: 'mosaic blur censor nsfw hide cover',
+        ),
       SettingsItem(
         'start.learning',
         'Open in Learning Mode',
@@ -1014,20 +1016,20 @@ abstract final class SettingsCatalog {
         keywords: 'private history',
         control: SettingsControl.toggle((_) => PrivacySettings.isIncognito, (_, value) => PrivacySettings.setIncognito(value)),
       ),
-      SettingsItem(
-        'privacy.capture',
-        'Hide During Screen Recording',
-        p,
-        keywords: 'screenshot mirror',
-        control: AppLock.isAvailable
-            ? SettingsControl.stored(
-                (_) => ContentPreferences.defaults,
-                PrivacySettings.screenProtectionKey,
-                standard: false,
-                after: (_) => AppLock.applyScreenProtection(),
-              )
-            : null,
-      ),
+      // Android's secure window flag; a computer's Privacy & Security page has no such switch.
+      if (AppLock.isAvailable)
+        SettingsItem(
+          'privacy.capture',
+          'Hide During Screen Recording',
+          p,
+          keywords: 'screenshot mirror',
+          control: SettingsControl.stored(
+            (_) => ContentPreferences.defaults,
+            PrivacySettings.screenProtectionKey,
+            standard: false,
+            after: (_) => AppLock.applyScreenProtection(),
+          ),
+        ),
       for (final mode in BypassMode.values)
         SettingsItem(
           'network.bypass.${mode.name}',

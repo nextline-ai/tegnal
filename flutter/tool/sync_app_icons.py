@@ -58,6 +58,9 @@ def main() -> None:
     for density, size in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():
         resized(size, FLUTTER / "android" / "app" / "src" / "main" / "res" / f"mipmap-{density}" / "ic_launcher.png")
     resized(256, FLUTTER / "linux" / "runner" / "resources" / "work.nextline.tegnal.png")
+    # Flathub installs the hicolor sizes from linux/packaging/icons (it needs at least 256px).
+    for size in (64, 128, 256, 512):
+        resized(size, FLUTTER / "linux" / "packaging" / "icons" / f"{size}x{size}" / "work.nextline.tegnal.png")
     sizes = (16, 24, 32, 48, 64, 128, 256)
     with tempfile.TemporaryDirectory(prefix="tegnal-icons-") as directory:
         images = []
@@ -75,7 +78,7 @@ def main() -> None:
         offset += len(image)
     icon = FLUTTER / "windows" / "runner" / "resources" / "app_icon.ico"
     icon.write_bytes(header + b"".join(entries) + b"".join(images))
-    print("Packaged the supplied TEGNAL symbol: Flutter branding, Android adaptive/density icons, Linux PNG and 7-size Windows ICO.")
+    print("Packaged the supplied TEGNAL symbol: Flutter branding, Android adaptive/density icons, Linux PNGs (runner + hicolor sizes) and 7-size Windows ICO.")
 
 
 if __name__ == "__main__":

@@ -205,7 +205,7 @@ const rowsEquality = MapEquality<String, LibrarySyncRow>();
 
 /// Each device's clock of row changes, plus the snapshot it last captured.
 class LibrarySyncLedger {
-  LibrarySyncLedger({this.version = 1, Map<String, LibrarySyncChange>? changes, Map<String, LibrarySyncRow>? baseline})
+  LibrarySyncLedger({this.version = 1, Map<String, LibrarySyncChange>? changes, Map<String, LibrarySyncRow>? baseline, this.applying})
     : changes = changes ?? {},
       baseline = baseline ?? {};
 
@@ -213,7 +213,16 @@ class LibrarySyncLedger {
   Map<String, LibrarySyncChange> changes;
   Map<String, LibrarySyncRow> baseline;
 
-  LibrarySyncLedger copy() => LibrarySyncLedger(version: version, changes: Map.of(changes), baseline: Map.of(baseline));
+  /// Rows a pass was putting in place when the record was saved ahead of the apply. A pass that finds
+  /// them puts them in place again before capturing, so an interrupted apply is never taken for this
+  /// device's own edits (docs/features/library-data-safety.md, rule 5).
+  List<String>? applying;
+
+  /// Nothing recorded yet: this device is joining with whatever its library holds (rule 2).
+  bool get isEmpty => changes.isEmpty && baseline.isEmpty;
+
+  LibrarySyncLedger copy() =>
+      LibrarySyncLedger(version: version, changes: Map.of(changes), baseline: Map.of(baseline), applying: applying == null ? null : List.of(applying!));
 
   void capture(Map<String, LibrarySyncRow> snapshot, {required String device, double? now}) {
     final latest = changes.values.map((change) => change.timestamp).fold<double>(0, math.max);
@@ -246,18 +255,13 @@ class LibrarySyncLedger {
   void captureReplacement(Map<String, LibrarySyncRow> snapshot, {required String device, required double at}) {
     final latest = changes.values.map((change) => change.timestamp).fold<double>(0, math.max);
     final timestamp = math.max(at, latest + 0.000001);
-    final known = {
-      ...baseline.keys,
-      for (final MapEntry(:key, :value) in changes.entries)
-        if (!value.deleted) key,
-    };
     for (final MapEntry(:key, value: row) in snapshot.entries) {
       changes[key] = LibrarySyncChange(row: row, timestamp: timestamp, device: device, deleted: false);
     }
-    for (final key in known) {
+    // Only rows this device held: a row it received but could not put in place (a server it lacks,
+    // a newer version's record) is not this device's to remove (rule 3).
+    for (final MapEntry(:key, value: row) in baseline.entries) {
       if (snapshot.containsKey(key)) continue;
-      final row = baseline[key] ?? changes[key]?.row;
-      if (row == null) continue;
       final keyColumns = LibrarySyncRow.keys[row.table] ?? const <String>[];
       final tombstone = LibrarySyncRow(
         table: row.table,
@@ -283,14 +287,17 @@ class LibrarySyncLedger {
     'version': version,
     'changes': {for (final entry in changes.entries) entry.key: entry.value.toJson()},
     'baseline': {for (final entry in baseline.entries) entry.key: entry.value.toJson()},
+    'applying': ?applying,
   };
 
   factory LibrarySyncLedger.fromJson(Object? json) {
     final object = jsonObject(json);
+    final applying = object['applying'];
     return LibrarySyncLedger(
       version: object.integer('version'),
       changes: object.dictionary('changes', LibrarySyncChange.fromJson),
       baseline: object.dictionary('baseline', LibrarySyncRow.fromJson),
+      applying: applying is List ? [for (final key in applying) key as String] : null,
     );
   }
 }
@@ -345,7 +352,13 @@ abstract final class BinaryPropertyList {
     }
 
     flatten(value);
-    final refSize = objects.length < 256 ? 1 : 2;
+    // Object references are as wide as the object count needs: two bytes stop at 65,535 objects, which a
+    // large left-alone record (one work and its time per entry) can pass.
+    final refSize = objects.length < 0x100
+        ? 1
+        : objects.length < 0x10000
+        ? 2
+        : 4;
     final body = BytesBuilder();
     body.add(ascii.encode('bplist00'));
     final offsets = <int>[];

@@ -9,6 +9,7 @@ import '../../core/backup/update_backup.dart';
 import '../../core/downloads/download_store.dart';
 import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
+import '../../core/sync/library_drive_sync.dart';
 import '../design/alert_dialog.dart';
 import '../design/context_menu.dart';
 import '../design/grouped_form.dart';
@@ -103,9 +104,13 @@ abstract final class AutomaticBackupText {
 /// Backups made before updates, by hand and before restores: see them, restore one, export or delete.
 class AutomaticBackupsView extends StatefulWidget {
   /// [hasDrive] is whether this app has Google Drive at all; without it the Drive switch and its footer are left out.
-  AutomaticBackupsView({super.key, required this.backups, bool? hasDrive}) : hasDrive = hasDrive ?? AppPlatform.hasDriveSync;
+  AutomaticBackupsView({super.key, required this.backups, bool? hasDrive, this.sync}) : hasDrive = hasDrive ?? AppPlatform.hasDriveSync;
   final AutomaticBackups backups;
   final bool hasDrive;
+
+  /// Library sync on Google Drive, so the restore question says what the other devices do; null where this build
+  /// has none.
+  final LibraryDriveSync? sync;
 
   @override
   State<AutomaticBackupsView> createState() => _AutomaticBackupsViewState();
@@ -149,6 +154,11 @@ class _AutomaticBackupsViewState extends State<AutomaticBackupsView> {
       message: [
         L10n.text('Everything in TEGNAL is replaced by the backup of %@. It is not merged with what you have now.', [AutomaticBackupText.date(item.createdAt)]),
         L10n.text('Your current data is backed up first, so you can go back.'),
+        // docs/features/library-data-safety.md, rule 3: say what the other devices do.
+        if (widget.sync case final sync? when sync.isConfigured)
+          sync.enabled
+              ? '${L10n.text('Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well.')} ${L10n.text('Each device asks before removing many items.')}'
+              : L10n.text('Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries.'),
         L10n.text(
           'Passwords, sign-ins, downloaded files and covers are not part of a backup and stay as they are. Website favorites sync asks again how to start.',
         ),

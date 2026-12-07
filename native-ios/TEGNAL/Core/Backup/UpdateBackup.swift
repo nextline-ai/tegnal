@@ -143,8 +143,14 @@ enum UpdateBackup {
     /// web view state) belong to the system.
     static func isKept(_ key: String) -> Bool {
         key.hasPrefix("backup.") || key.hasPrefix("privacy.")
-            || ["icloud.installation", "icloud.librarySyncEnabled", "icloud.offReminderShown", "drive.librarySyncEnabled"].contains(key)
+            // Carrier sign-ins survive a restore like the iCloud switch (docs/features/library-data-safety.md, rule 3).
+            || ["icloud.installation", "icloud.librarySyncEnabled", "icloud.offReminderShown", "drive.librarySyncEnabled", "drive.account"].contains(key)
             || ["Apple", "NS", "com.apple.", "WebKit"].contains { key.hasPrefix($0) }
+    }
+
+    /// iCloud or Google Drive carries the library.
+    static func librarySyncOn(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: LibraryCloudSync.enabledKey) as? Bool ?? true || defaults.bool(forKey: LibraryDriveSync.enabledKey)
     }
 
     /// A short id naming this device in backup file names, made once.
@@ -499,10 +505,17 @@ enum UpdateBackup {
                 try? files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? files.copyItem(at: source, to: destination)
             }
-            // Library sync off now would make this a stale stamp later; its ordinary capture handles the restore then.
-            if setup.markerDefaults.object(forKey: LibraryCloudSync.enabledKey) as? Bool ?? true {
+            // Sync on: the restored library goes out as the newest state at the first pass, through every
+            // carrier. Sync off: the sync record starts over, so turning sync on later merges instead of
+            // removing elsewhere what this backup lacks (docs/features/library-data-safety.md, rule 3).
+            if Self.librarySyncOn(setup.markerDefaults) {
                 setup.markerDefaults.set(setup.now().timeIntervalSince1970, forKey: libraryReplacedKey)
-                if pending.isFreshStart { setup.markerDefaults.set(true, forKey: cloudTasteResetKey) }
+                if pending.isFreshStart, setup.markerDefaults.object(forKey: LibraryCloudSync.enabledKey) as? Bool ?? true {
+                    setup.markerDefaults.set(true, forKey: cloudTasteResetKey)
+                }
+            } else {
+                setup.markerDefaults.removeObject(forKey: libraryReplacedKey)
+                LibrarySyncEngine.resetRecord(in: setup.dataFolder)
             }
             try setup.restoreFault?(.commit)
             // The commit: from here the restore counts as done, and the old files may go.

@@ -16,6 +16,7 @@ import '../../core/chat/chat_capabilities.dart';
 import '../../core/chat/chat_exercise_run.dart';
 import '../../core/chat/chat_models.dart';
 import '../../core/chat/chat_store.dart';
+import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
 import '../../core/taste/taste_models.dart';
 import '../booru/booru_common.dart';
@@ -1617,13 +1618,14 @@ class ChatCensorCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                   ],
-                  _CardButton(
-                    key: const Key('chat.censor.settings'),
-                    title: L10n.text('Censor'),
-                    icon: CupertinoIcons.slider_horizontal_3,
-                    tint: tint,
-                    onPressed: () => showAppSheet<void>(context, builder: (context, controller) => const CensorSettingsView(sheet: true)),
-                  ),
+                  if (AppPlatform.hasCensorModels)
+                    _CardButton(
+                      key: const Key('chat.censor.settings'),
+                      title: L10n.text('Censor'),
+                      icon: CupertinoIcons.slider_horizontal_3,
+                      tint: tint,
+                      onPressed: () => showAppSheet<void>(context, builder: (context, controller) => const CensorSettingsView(sheet: true)),
+                    ),
                 ],
               ),
             ],

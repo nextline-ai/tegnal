@@ -70,6 +70,13 @@ struct LibrarySyncLedger: Codable, Sendable {
     var version = 1
     var changes: [String: LibrarySyncChange] = [:]
     var baseline: [String: LibrarySyncRow] = [:]
+    /// Rows a pass was putting in place when the record was saved ahead of the apply. A pass that finds
+    /// them puts them in place again before capturing, so an interrupted apply is never taken for this
+    /// device's own edits (docs/features/library-data-safety.md, rule 5).
+    var applying: [String]?
+
+    /// Nothing recorded yet: this device is joining with whatever its library holds (rule 2).
+    var isEmpty: Bool { changes.isEmpty && baseline.isEmpty }
 
     mutating func capture(_ snapshot: [String: LibrarySyncRow], device: String, now: Double = Date().timeIntervalSince1970) {
         let timestamp = max(now, (changes.values.map(\.timestamp).max() ?? 0) + 0.000001)
@@ -90,10 +97,11 @@ struct LibrarySyncLedger: Codable, Sendable {
     /// Stamped no earlier than the restore, so edits made elsewhere after it still win.
     mutating func captureReplacement(_ snapshot: [String: LibrarySyncRow], device: String, at restored: Double) {
         let timestamp = max(restored, (changes.values.map(\.timestamp).max() ?? 0) + 0.000001)
-        let known = Set(baseline.keys).union(changes.filter { !$0.value.deleted }.keys)
+        // Only rows this device held: a row it received but could not put in place (a server it lacks,
+        // a newer version's record) is not this device's to remove.
         for (key, row) in snapshot { changes[key] = .init(row: row, timestamp: timestamp, device: device, deleted: false) }
-        for key in known where snapshot[key] == nil {
-            guard let row = baseline[key] ?? changes[key]?.row else { continue }
+        for key in baseline.keys where snapshot[key] == nil {
+            guard let row = baseline[key] else { continue }
             let tombstone = LibrarySyncRow(table: row.table, values: row.values.filter { (LibrarySyncRow.keys[row.table] ?? []).contains($0.key) })
             changes[key] = .init(row: tombstone, timestamp: timestamp, device: device, deleted: true)
         }

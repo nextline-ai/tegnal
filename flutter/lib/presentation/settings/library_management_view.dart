@@ -311,7 +311,7 @@ class _LibraryManagementViewState extends State<LibraryManagementView> {
                       title: L10n.text('Automatic Backups'),
                       icon: CupertinoIcons.clock,
                       value: count > 0 ? '$count' : null,
-                      onTap: () => open((_) => AutomaticBackupsView(backups: widget.library.backups)),
+                      onTap: () => open((_) => AutomaticBackupsView(backups: widget.library.backups, sync: widget.library.sync)),
                     ),
                   );
                 },

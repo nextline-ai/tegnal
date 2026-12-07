@@ -438,13 +438,19 @@ class BooruAccountClient {
     final members = <int, Set<int>>{};
     final posts = <int, BooruPost>{};
     final lists = <FavoriteCategory>[];
+    // A read that stops at its page limit hasn't seen every favorite; the sync then removes nothing.
+    var complete = true;
     const main = BooruAccounts.favoritesList;
     switch (server.engine) {
       case BooruEngine.danbooru:
         final user = account.userID;
         if (user == null) throw const BooruError(BooruErrorKind.authentication);
         var count = 0;
-        for (var page = 1; page <= 100; page++) {
+        for (var page = 1; ; page++) {
+          if (page > 100) {
+            complete = false;
+            break;
+          }
           final data = await send(
             server,
             'GET',
@@ -481,20 +487,22 @@ class BooruAccountClient {
       case BooruEngine.gelbooru || BooruEngine.oldGelbooru:
         final user = account.userID;
         if (user == null) throw const BooruError(BooruErrorKind.authentication);
-        List<BooruPost>? found;
+        ({List<BooruPost> posts, bool complete})? read;
         // The website's sign-in comes first; the API key reads favorites only without one,
         // and an empty API answer is checked against the favorites pages.
         final key = credentials.read(server.id);
         final website = BooruAccountParser.gelbooruIdentity(_cookies(server))?.userID;
         if (server.engine == BooruEngine.gelbooru && website == null && !key.isEmpty) {
           try {
-            found = await _gelbooruAPIFavorites(server, user);
-            if (found.isEmpty) found = null;
+            read = await _gelbooruAPIFavorites(server, user);
+            if (read.posts.isEmpty) read = null;
           } on Object {
-            found = null;
+            read = null;
           }
         }
-        found ??= await _favoritesPages(server, user);
+        read ??= await _favoritesPages(server, user);
+        final found = read.posts;
+        complete = read.complete;
         for (final post in found) {
           (members[post.postID] ??= {}).add(main);
           posts[post.postID] = post;
@@ -502,7 +510,11 @@ class BooruAccountClient {
         lists.add(FavoriteCategory(id: main, name: L10n.text('Favorites'), count: found.length));
       case BooruEngine.moebooru:
         if (account.name.isEmpty) throw const BooruError(BooruErrorKind.authentication);
-        for (var page = 1; page <= 200; page++) {
+        for (var page = 1; ; page++) {
+          if (page > 200) {
+            complete = false;
+            break;
+          }
           final data = await send(server, 'GET', 'post.json', query: [('tags', 'vote:3:${account.name} order:vote'), ('limit', '100'), ('page', '$page')]);
           final rows = BooruDecoder.rows(data, 'post');
           for (final row in rows) {
@@ -519,12 +531,12 @@ class BooruAccountClient {
         lists.add(FavoriteCategory(id: main, name: L10n.text('Favorites'), count: members.length));
     }
     return BooruAccountFavorites(
-      favorites: AccountFavorites(categories: lists, members: members, exclusive: false),
+      favorites: AccountFavorites(categories: lists, members: members, exclusive: false, complete: complete),
       posts: posts,
     );
   }
 
-  Future<List<BooruPost>> _gelbooruAPIFavorites(BooruServer server, int user) async {
+  Future<({List<BooruPost> posts, bool complete})> _gelbooruAPIFavorites(BooruServer server, int user) async {
     final result = <BooruPost>[];
     final seen = <int>{};
     for (var page = 0; page < 200; page++) {
@@ -543,33 +555,45 @@ class BooruAccountClient {
           continue;
         }
       }
-      if (rows.length < 100) break;
+      if (rows.length < 100) return (posts: result, complete: true);
     }
-    return result;
+    return (posts: result, complete: false);
   }
 
   /// The account's favorites pages, read until a page brings nothing new.
-  Future<List<BooruPost>> _favoritesPages(BooruServer server, int user) async {
+  Future<({List<BooruPost> posts, bool complete})> _favoritesPages(BooruServer server, int user) async {
     final result = <BooruPost>[];
     final seen = <int>{};
     var offset = 0;
+    var ended = false;
     for (var index = 0; index < 200; index++) {
       final data = await send(server, 'GET', 'index.php', query: [('page', 'favorites'), ('s', 'view'), ('id', '$user'), ('pid', '$offset')], html: true);
       final List<BooruPost> found;
       try {
         found = BooruLegacyHTML.posts(data, server);
       } on BooruError catch (error) {
-        // Past the last page, or an account without favorites: the page shows no images at all.
-        if (error.kind == BooruErrorKind.invalidResponse && BooruAccountParser.isEmptyFavoritesPage(data)) break;
-        rethrow;
+        if (error.kind != BooruErrorKind.invalidResponse || !BooruAccountParser.isEmptyFavoritesPage(data)) rethrow;
+        // Past the last page, or an account without favorites: the website's own favorites
+        // page with no images on it. Any other page without images (a sign-in, a rate limit,
+        // maintenance) is not an end: on the first page it is an error, later a read cut short.
+        if (!BooruAccountParser.isOwnFavoritesPage(data, user)) {
+          if (offset == 0) throw const BooruError(BooruErrorKind.invalidResponse);
+          return (posts: result, complete: false);
+        }
+        ended = true;
+        break;
       }
       final page = found.where((post) => seen.add(post.postID)).toList();
-      if (page.isEmpty) break;
+      if (page.isEmpty) {
+        ended = true;
+        break;
+      }
       result.addAll(page);
       offset += page.length;
       await Future<void>.delayed(pause);
     }
-    return result;
+    // Two hundred pages without reaching the end: the rest weren't read.
+    return (posts: result, complete: ended);
   }
 
   /// Adds an image to the account's favorites or one of its lists, or takes it out.
@@ -734,6 +758,14 @@ abstract final class BooruAccountParser {
     if (['challenge-form', 'cf-chl', 'just a moment', 'checking your browser'].any(html.contains)) return false;
     return !RegExp(r'page=post(&|&amp;)s=view(&|&amp;)id=\d').hasMatch(html) &&
         !['class="thumb', 'thumbnail-preview', 'thumbnail-container'].any(html.contains);
+  }
+
+  /// The website's own favorites page of [user]: one that says the account has none, or one that
+  /// links the account's own favorites. A sign-in, maintenance or rate-limit page shows neither.
+  static bool isOwnFavoritesPage(List<int> data, int user) {
+    final html = utf8.decode(data, allowMalformed: true).toLowerCase();
+    if (html.contains('nobody here but us chickens')) return true;
+    return RegExp('page=favorites(&|&amp;)s=view(&|&amp;)id=$user(?![0-9])').hasMatch(html);
   }
 
   static String? csrfToken(String html) {
@@ -1039,7 +1071,10 @@ extension BooruStoreAccounts on BooruStore {
 /// groups) becomes a folder of the same name. What was added, removed or moved on one side since
 /// the last sync is done on the other; when both changed the same place, the website wins.
 class BooruAccountSync extends ChangeNotifier {
-  BooruAccountSync({required this.store, required this.accounts, BooruAccountClient? client}) : client = client ?? BooruAccountClient.shared;
+  BooruAccountSync({required this.store, required this.accounts, BooruAccountClient? client}) : client = client ?? BooruAccountClient.shared {
+    // A server's id is this device's own; the works it leaves alone travel by its address.
+    accounts.favorites.syncedName = (id) => store.servers.where((server) => server.id == id).firstOrNull?.canonicalAddress;
+  }
 
   static BooruAccountSync? shared;
 
@@ -1475,12 +1510,31 @@ class BooruAccountSync extends ChangeNotifier {
     }
     expired.remove(server.id);
     final Map<int, Set<int>> remoteMembers;
+    var short = false;
     if (read != null) {
       _remember(read, server);
-      remoteMembers = read.favorites.members;
       state.lastPull = DateTime.now();
-      final existing = {for (final list in read.favorites.categories) list.id};
-      state.folders.removeWhere((list, _) => !existing.contains(list));
+      // A read that stopped short, or found nothing where the last sync found several, can't
+      // tell what went from the server: what it missed stays as the last sync left it.
+      short = FavoriteSyncSafety.isShort(read.favorites, state.baseline);
+      remoteMembers = short ? FavoriteSyncSafety.filled(read.favorites.members, state.baseline, exclusive: false) : read.favorites.members;
+      if (!short) {
+        // A favorite group deleted on the website lets its folder go; the folder keeps its
+        // images, which stay in the app only from then on.
+        final existing = {for (final list in read.favorites.categories) list.id};
+        final gone = {
+          for (final MapEntry(key: list, value: folder) in state.folders.entries)
+            if (!existing.contains(list)) list: folder,
+        };
+        if (gone.isNotEmpty) {
+          final goneFolders = gone.values.toSet();
+          state.localOnly.addAll([
+            for (final MapEntry(key: post, value: folder) in store.favoriteFolders(server.id).entries)
+              if (goneFolders.contains(folder)) post,
+          ]);
+          state.folders.removeWhere((list, _) => gone.containsKey(list));
+        }
+      }
       final linked = _linkListFolders(read.favorites, server, state);
       if (linked.isNotEmpty && state.baseline != null) {
         state.baseline = {for (final MapEntry(:key, :value) in state.baseline!.entries) key: value.difference(linked)};
@@ -1488,9 +1542,12 @@ class BooruAccountSync extends ChangeNotifier {
     } else {
       remoteMembers = state.baseline ?? {};
     }
-    // Images deleted in the app only while the server was read are left alone too.
+    final readInFull = read != null && !short;
+    // Images deleted in the app only while the server was read are left alone too, and so are
+    // the ones the person's other devices left alone.
     state.ignored.addAll(favoritesStore.state(server.id)?.ignored ?? const {});
-    final plan = FavoriteSyncPlan.make(
+    favoritesStore.mergeKept(state, server.id);
+    var plan = FavoriteSyncPlan.make(
       local: places(store.favoriteFolders(server.id), state),
       remote: remoteMembers,
       base: state.baseline,
@@ -1500,12 +1557,31 @@ class BooruAccountSync extends ChangeNotifier {
       exclusive: false,
       ignored: state.ignored,
     );
+    if (short) plan = FavoriteSyncSafety.withoutRemovals(plan, remote: remoteMembers, base: state.baseline);
+    // Removals too many to be ordinary wait for the person; until then nothing changes on either side.
+    if (FavoriteSyncSafety.question(plan, synced: state.baseline?.length ?? 0, approved: state.approvedRemovals) case final question?) {
+      _hold(server, state, question);
+      return null;
+    }
+    if (state.pendingRemovals case final pending?) {
+      // Only a full read can tell whether the server still lacks what it lacked.
+      pending.site = {};
+      if (readInFull) pending.local = {};
+      if (!pending.isEmpty) {
+        _hold(server, state, null);
+        return null;
+      }
+      state.pendingRemovals = null;
+      if (removalAlert?.site == server.id) removalAlert = null;
+    }
     final settled = {...plan.settled};
     state.localOnly
       ..addAll(plan.keepLocal)
       ..removeAll(plan.stopKeepingLocal);
     state.ignored.removeAll(plan.stopIgnoring);
-    state.baseline = {...settled};
+    // Recorded before the folders change; an image with a request still to send is recorded as
+    // the server held it until it is sent.
+    state.baseline = FavoriteSyncSafety.beforeSending(settled, plan: plan, remote: remoteMembers);
     favoritesStore.setState(state, server.id);
 
     // Images new to the app: the answers' own descriptions, or a lookup by number.
@@ -1592,12 +1668,69 @@ class BooruAccountSync extends ChangeNotifier {
       state.localOnly.add(id);
       _settle1(settled, id, remoteMembers);
     }
-    if (read != null) _dropEmptiedListFolders(state, settled);
+    if (readInFull) _dropEmptiedListFolders(state, settled);
+    state.approvedRemovals = FavoriteSyncSafety.remaining(state.approvedRemovals, plan: plan, settled: settled, readInFull: readInFull);
+    // Saved once the server's requests are done.
     state.baseline = settled;
     state.ignored.addAll((favoritesStore.state(server.id)?.ignored ?? const <int>{}).difference(plan.stopIgnoring.toSet()));
     favoritesStore.setState(state, server.id);
     notifyListeners();
     return plan;
+  }
+
+  /// Removals a server's favorites sync held back, shown once as an alert; settings keep asking.
+  FavoriteRemovalQuestion? removalAlert;
+
+  /// Keeps a server's favorites as they are while removals wait for the person's answer, and
+  /// alerts them once to a new question.
+  void _hold(BooruServer server, SiteFavoriteState state, FavoriteRemovals? question) {
+    if (question != null) {
+      question.alerted = state.pendingRemovals?.alerted ?? false;
+      state.pendingRemovals = question;
+    }
+    if (state.pendingRemovals case final pending? when !pending.alerted && removalAlert == null) {
+      pending.alerted = true;
+      removalAlert = FavoriteRemovalQuestion(site: server.id, name: server.displayName, removals: pending.copy());
+    }
+    accounts.favorites.setState(state, server.id);
+    notifyListeners();
+  }
+
+  /// The removals a server's favorites sync holds back, waiting for the person's answer.
+  FavoriteRemovalQuestion? removalQuestion(BooruServer server) {
+    final pending = accounts.favorites.state(server.id)?.pendingRemovals;
+    return pending == null ? null : FavoriteRemovalQuestion(site: server.id, name: server.displayName, removals: pending);
+  }
+
+  /// The person's answer to removals a server's favorites sync held back: make them, or keep every
+  /// favorite and put back what is missing on each side. Either answer counts once; the next sync
+  /// carries it out and doesn't ask about the same removals again.
+  Future<void> answerRemovals(String serverID, {required bool remove, BooruAccountFavorites? remote}) async {
+    if (removalAlert?.site == serverID) {
+      removalAlert = null;
+      notifyListeners();
+    }
+    // A sync under way would save its own copy of the question over the answer.
+    while (_syncing.contains(serverID)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    final favorites = accounts.favorites;
+    final state = favorites.state(serverID);
+    final question = state?.pendingRemovals;
+    final server = store.servers.where((server) => server.id == serverID).firstOrNull;
+    if (state == null || question == null || server == null) return;
+    state.pendingRemovals = null;
+    if (remove) {
+      final approved = state.approvedRemovals ?? FavoriteRemovals();
+      approved.local.addAll(question.local);
+      approved.site.addAll(question.site);
+      state.approvedRemovals = approved;
+    } else {
+      state.baseline = FavoriteSyncSafety.keepingEverything(question, state.baseline);
+    }
+    favorites.setState(state, serverID);
+    notifyListeners();
+    await sync(server, remote: remote);
   }
 
   /// `settled[id] = remote[id]`, where a missing value removes the entry.

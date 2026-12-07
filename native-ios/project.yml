@@ -55,6 +55,9 @@ targets:
         SUPPORTS_MACCATALYST: NO
         INFOPLIST_FILE: TEGNAL/Info.plist
         CODE_SIGN_ENTITLEMENTS: TEGNAL/TEGNAL.entitlements
+        # Google Drive sync: the iOS OAuth client ID from Google Cloud (…apps.googleusercontent.com).
+        # Empty keeps Google Drive off. See docs/android/google-drive-setup.md.
+        GOOGLE_IOS_CLIENT_ID: "23162361077-m2tmcthlmnt1r9rel8j9jh7oj0h96it0.apps.googleusercontent.com"
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Midnight AppIcon-Gold AppIcon-Violet
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         PROVISIONING_PROFILE_SPECIFIER: ""

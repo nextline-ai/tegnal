@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:characters/characters.dart';
 import 'package:collection/collection.dart';
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../../domain/models.dart';
 import '../booru/booru_models.dart';
@@ -110,6 +111,8 @@ class LibrarySyncAdapter {
     LibrarySavePreferences.defaultFolderKey,
     LibrarySavePreferences.rulesEnabledKey,
     RecentWorks.limitKey,
+    // `SiteFavoriteKeys.mangaKept`: the works left alone on each comics website.
+    'manga.favoriteSyncKept',
   ];
   static const booruPreferences = [
     'search.retentionDays',
@@ -117,6 +120,8 @@ class LibrarySyncAdapter {
     'booru.rememberHistory',
     'booru.showNotes',
     RecentImages.limitKey,
+    // `SiteFavoriteKeys.booruKept`: the images left alone on each image server, by its address.
+    'booru.favoriteSyncKept',
     // 2D AI 배우기: the daily goal, sound and whether the welcome has been seen go with the learner.
     'study.goal',
     'study.sound',
@@ -295,13 +300,26 @@ class LibrarySyncAdapter {
   }
 
   /// Normalizes old peer records as well as new snapshots before they are uploaded again.
-  static Map<String, LibrarySyncChange> mediaFreeChanges(Map<String, LibrarySyncChange> changes) => changes.map((key, change) {
+  static Map<String, LibrarySyncChange> mediaFreeChanges(Map<String, LibrarySyncChange> changes) =>
+      changes.map((key, change) => MapEntry(key, _mediaFree(change)));
+
+  /// The same, for one change; a payload this version cannot read is passed on as it came
+  /// (docs/features/library-data-safety.md, rule 5).
+  static LibrarySyncChange mediaFreeOrUnchanged(LibrarySyncChange change) {
+    try {
+      return _mediaFree(change);
+    } on Object {
+      return change;
+    }
+  }
+
+  static LibrarySyncChange _mediaFree(LibrarySyncChange change) {
     if (change.row.table == 'manga.folders') {
       final row = LibrarySyncRow(table: change.row.table, values: MangaImportMetadata.normalized(change.row.values));
-      return MapEntry(key, LibrarySyncChange(row: row, timestamp: change.timestamp, device: change.device, deleted: change.deleted));
+      return LibrarySyncChange(row: row, timestamp: change.timestamp, device: change.device, deleted: change.deleted);
     }
     final data = change.row.values['payload']?.data;
-    if (change.deleted || !const {'booru.favorites', 'recent.images'}.contains(change.row.table) || data == null) return MapEntry(key, change);
+    if (change.deleted || !const {'booru.favorites', 'recent.images'}.contains(change.row.table) || data == null) return change;
     final JsonObject cleaned;
     if (change.row.table == 'recent.images') {
       final entry = RecentImage.fromJson(decodeJsonObject(data));
@@ -310,51 +328,83 @@ class LibrarySyncAdapter {
       cleaned = BooruPost.fromJson(decodeJsonObject(data)).cloudMetadata.toJson();
     }
     final row = change.row.copy()..values['payload'] = SyncValue.blob(_encode(cleaned));
-    return MapEntry(key, LibrarySyncChange(row: row, timestamp: change.timestamp, device: change.device, deleted: change.deleted));
-  });
+    return LibrarySyncChange(row: row, timestamp: change.timestamp, device: change.device, deleted: change.deleted);
+  }
 
-  void apply(Map<String, LibrarySyncChange> changes) {
+  /// The database itself failing is not one bad row: the transaction rolls back and the pass stops.
+  static bool _failsTheDatabase(SqliteException error) => const {
+    5, // SQLITE_BUSY
+    6, // SQLITE_LOCKED
+    7, // SQLITE_NOMEM
+    8, // SQLITE_READONLY
+    10, // SQLITE_IOERR
+    11, // SQLITE_CORRUPT
+    13, // SQLITE_FULL
+    14, // SQLITE_CANTOPEN
+    26, // SQLITE_NOTADB
+  }.contains(error.resultCode);
+
+  /// Puts changes in place. A row this version cannot read or validate is skipped and counted, never
+  /// stopping the rest (docs/features/library-data-safety.md, rule 5): it stays in the record and goes
+  /// on to other devices unchanged. Returns how many rows were skipped.
+  int apply(Map<String, LibrarySyncChange> changes) {
     _assignFolderIdentities();
     final values = changes.values.toList();
+    var skipped = 0;
+    void each(void Function() body) {
+      try {
+        body();
+      } on SqliteException catch (error) {
+        if (_failsTheDatabase(error)) rethrow;
+        skipped += 1;
+      } on Object {
+        skipped += 1;
+      }
+    }
+
     manga.dbWriter.write((db) {
       // Remove dependent links before parents; never replace a whole database.
       for (final table in ['folder_works', 'artists', 'works', 'folders', 'search_history', 'saved_searches', 'library_order']) {
         for (final change in values) {
           if (!change.deleted || change.row.table != 'manga.$table') continue;
-          final row = change.row.copy();
-          if (table == 'folders' &&
-              row.values['sync_id']?.string == 'unsorted' &&
-              db.exists("SELECT EXISTS(SELECT 1 FROM folder_works JOIN folders ON folders.id = folder_works.folder_id WHERE folders.sync_id = 'unsorted')")) {
-            continue;
-          }
-          if (table == 'folder_works') {
-            final folder = _localFolder(row.values['folder_id'], db), work = _localWork(row.values['work_id'], db);
-            if (folder == null || work == null) continue;
-            row.values['folder_id'] = SyncValue.integer(folder);
-            row.values['work_id'] = SyncValue.integer(work);
-          }
-          _delete(row, db);
+          each(() {
+            final row = change.row.copy();
+            if (table == 'folders' &&
+                row.values['sync_id']?.string == 'unsorted' &&
+                db.exists("SELECT EXISTS(SELECT 1 FROM folder_works JOIN folders ON folders.id = folder_works.folder_id WHERE folders.sync_id = 'unsorted')")) {
+              return;
+            }
+            if (table == 'folder_works') {
+              final folder = _localFolder(row.values['folder_id'], db), work = _localWork(row.values['work_id'], db);
+              if (folder == null || work == null) return;
+              row.values['folder_id'] = SyncValue.integer(folder);
+              row.values['work_id'] = SyncValue.integer(work);
+            }
+            _delete(row, db);
+          });
         }
       }
       final sorted = [...values]..sort((a, b) => a.row.key.compareTo(b.row.key));
       for (final table in ['folders', 'works', 'artists', 'folder_works', 'search_history', 'saved_searches', 'library_order']) {
         for (final change in sorted) {
           if (change.deleted || change.row.table != 'manga.$table') continue;
-          final row = change.row.copy();
-          if (table == 'folders') {
-            final uid = row.values['sync_id']?.string, name = row.values['name']?.string;
-            if (uid != null && name != null) {
-              final conflict = db.value<String>('SELECT sync_id FROM folders WHERE name = ?', [name]);
-              if (conflict != null && conflict != uid) row.values['name'] = SyncValue.text('$name (${uid.substring(0, uid.length < 8 ? uid.length : 8)})');
+          each(() {
+            final row = change.row.copy();
+            if (table == 'folders') {
+              final uid = row.values['sync_id']?.string, name = row.values['name']?.string;
+              if (uid != null && name != null) {
+                final conflict = db.value<String>('SELECT sync_id FROM folders WHERE name = ?', [name]);
+                if (conflict != null && conflict != uid) row.values['name'] = SyncValue.text('$name (${uid.substring(0, uid.length < 8 ? uid.length : 8)})');
+              }
             }
-          }
-          if (table == 'folder_works') {
-            final folder = _localFolder(row.values['folder_id'], db), work = _localWork(row.values['work_id'], db);
-            if (folder == null || work == null) continue;
-            row.values['folder_id'] = SyncValue.integer(folder);
-            row.values['work_id'] = SyncValue.integer(work);
-          }
-          _upsert(row, db);
+            if (table == 'folder_works') {
+              final folder = _localFolder(row.values['folder_id'], db), work = _localWork(row.values['work_id'], db);
+              if (folder == null || work == null) return;
+              row.values['folder_id'] = SyncValue.integer(folder);
+              row.values['work_id'] = SyncValue.integer(work);
+            }
+            _upsert(row, db);
+          });
         }
       }
       final orderData = db.value<Uint8List>("SELECT value FROM library_order WHERE key = 'folders'");
@@ -382,30 +432,32 @@ class LibrarySyncAdapter {
       }
       for (final change in values) {
         if (change.row.table != 'booru.servers') continue;
-        final address = change.row.values['id']?.string;
-        if (address == null) continue;
-        if (change.deleted) {
-          final id = mapping[address];
-          if (id != null) {
-            for (final table in ['favorites', 'history', 'saved_tags']) {
-              db.execute('DELETE FROM $table WHERE server_id = ?', [id]);
+        each(() {
+          final address = change.row.values['id']?.string;
+          if (address == null) return;
+          if (change.deleted) {
+            final id = mapping[address];
+            if (id != null) {
+              for (final table in ['favorites', 'history', 'saved_tags']) {
+                db.execute('DELETE FROM $table WHERE server_id = ?', [id]);
+              }
+              db.execute('DELETE FROM servers WHERE id = ?', [id]);
+              mapping.remove(address);
             }
-            db.execute('DELETE FROM servers WHERE id = ?', [id]);
-            mapping.remove(address);
+          } else {
+            final data = change.row.values['payload']?.data;
+            if (data == null) return;
+            final server = BooruServer.fromJson(decodeJsonObject(data));
+            BooruServer.validatedURL(server.baseURL);
+            if (server.canonicalAddress != address) throw const BooruError(BooruErrorKind.invalidServer);
+            server.id = mapping[address] ?? uuidString();
+            final row = change.row.copy()
+              ..values['id'] = SyncValue.text(server.id)
+              ..values['payload'] = SyncValue.blob(_encode(server.toJson()));
+            _upsert(row, db);
+            mapping[address] = server.id;
           }
-        } else {
-          final data = change.row.values['payload']?.data;
-          if (data == null) continue;
-          final server = BooruServer.fromJson(decodeJsonObject(data));
-          BooruServer.validatedURL(server.baseURL);
-          if (server.canonicalAddress != address) throw const BooruError(BooruErrorKind.invalidServer);
-          server.id = mapping[address] ?? uuidString();
-          mapping[address] = server.id;
-          final row = change.row.copy()
-            ..values['id'] = SyncValue.text(server.id)
-            ..values['payload'] = SyncValue.blob(_encode(server.toJson()));
-          _upsert(row, db);
-        }
+        });
       }
       for (final table in [
         'folders',
@@ -424,89 +476,91 @@ class LibrarySyncAdapter {
       ]) {
         for (final change in values) {
           if (change.row.table != 'booru.$table') continue;
-          final row = change.row.copy();
-          if (table.startsWith('video_')) {
-            if (change.deleted) {
-              // A folder gone leaves its videos saved, filed nowhere.
+          each(() {
+            final row = change.row.copy();
+            if (table.startsWith('video_')) {
+              if (change.deleted) {
+                // A folder gone leaves its videos saved, filed nowhere.
+                final id = row.values['id']?.string;
+                if (table == 'video_folders' && id != null) db.execute("UPDATE video_saved SET folder_id = '' WHERE folder_id = ?", [id]);
+                _delete(row, db);
+              } else if (VideoStore.accepts(table, row.values)) {
+                _upsert(row, db);
+              }
+              return;
+            }
+            if (table == 'study_progress' && !change.deleted) {
+              final tag = row.values['tag']?.string, step = row.values['step']?.integer;
+              if (tag == null || tag.isEmpty || tag.characters.length > 200 || step == null || step < 0 || step > StudyProgress.lastStep) return;
+            }
+            if (table == 'study_days' && !change.deleted) {
+              final day = row.values['day']?.string;
+              if (day == null || day.characters.length != 10 || (row.values['answered']?.integer ?? -1) < 0) return;
+            }
+            if (table == 'study_lessons' && !change.deleted) {
+              final lesson = row.values['lesson']?.string;
+              if (lesson == null ||
+                  lesson.isEmpty ||
+                  lesson.characters.length > 200 ||
+                  (row.values['stars']?.integer ?? -1) < 0 ||
+                  (row.values['runs']?.integer ?? -1) < 0) {
+                return;
+              }
+            }
+            if (table == 'study_awards' && !change.deleted) {
               final id = row.values['id']?.string;
-              if (table == 'video_folders' && id != null) db.execute("UPDATE video_saved SET folder_id = '' WHERE folder_id = ?", [id]);
+              if (id == null || id.isEmpty || id.characters.length > 200) return;
+              // It was celebrated on the device that earned it; it is not celebrated again here.
+              row.values['seen'] = SyncValue.integer(1);
+            }
+            if (table == 'study_stats' && !change.deleted) {
+              final name = row.values['name']?.string;
+              if (name == null || name.isEmpty || name.characters.length > 200 || (row.values['value']?.integer ?? -1) < 0) return;
+            }
+            if (table == 'lab_records' && !change.deleted) {
+              final key = row.values['key']?.string;
+              if (key == null ||
+                  key.isEmpty ||
+                  key.characters.length > 200 ||
+                  (row.values['value']?.integer ?? -1) < 0 ||
+                  (row.values['text']?.string?.characters.length ?? 0) > 2000 ||
+                  row.values['at'] == null) {
+                return;
+              }
+            }
+            // The shared Uncategorized from before folder ownership never comes back; its images go to their servers' own.
+            if (table == 'folders' && row.values['id']?.string == 'unsorted') return;
+            final address = row.values['server_id']?.string;
+            if (address != null) {
+              final id = mapping[address];
+              if (id == null) return;
+              row.values['server_id'] = SyncValue.text(id);
+              final data = row.values['payload']?.data;
+              if (data != null) row.values['payload'] = SyncValue.blob(_encode(BooruPost.fromJson(decodeJsonObject(data)).onServer(id).toJson()));
+            }
+            if (table == 'settings' && !_travelsUnchanged(row.values['key']?.string)) {
+              final key = row.values['key']?.string;
+              if (key == null || !key.startsWith('blacklist.')) return;
+              final id = mapping[key.substring(10)];
+              if (id == null) return;
+              row.values['key'] = SyncValue.text('blacklist.$id');
+            }
+            if (table == 'challenges' && !change.deleted) {
+              final data = row.values['payload']?.data;
+              if (data == null || data.length > ChallengeBackup.maximumBytes) throw const ChallengeError.unsupported();
+              final game = ChallengeDefinition.fromJson(decodeJsonObject(data));
+              game.validate();
+              if (game.id != row.values['id']?.string) throw const ChallengeError.invalid('Challenges');
+            }
+            if (change.deleted) {
+              final id = row.values['id']?.string;
+              if (table == 'challenges' && id != null) db.execute('DELETE FROM challenge_sessions WHERE id = ?', [id]);
+              if (table == 'folders' && id != null) BooruStore.moveImagesOutOf(id, db);
               _delete(row, db);
-            } else if (VideoStore.accepts(table, row.values)) {
+            } else {
               _upsert(row, db);
             }
-            continue;
-          }
-          if (table == 'study_progress' && !change.deleted) {
-            final tag = row.values['tag']?.string, step = row.values['step']?.integer;
-            if (tag == null || tag.isEmpty || tag.characters.length > 200 || step == null || step < 0 || step > StudyProgress.lastStep) continue;
-          }
-          if (table == 'study_days' && !change.deleted) {
-            final day = row.values['day']?.string;
-            if (day == null || day.characters.length != 10 || (row.values['answered']?.integer ?? -1) < 0) continue;
-          }
-          if (table == 'study_lessons' && !change.deleted) {
-            final lesson = row.values['lesson']?.string;
-            if (lesson == null ||
-                lesson.isEmpty ||
-                lesson.characters.length > 200 ||
-                (row.values['stars']?.integer ?? -1) < 0 ||
-                (row.values['runs']?.integer ?? -1) < 0) {
-              continue;
-            }
-          }
-          if (table == 'study_awards' && !change.deleted) {
-            final id = row.values['id']?.string;
-            if (id == null || id.isEmpty || id.characters.length > 200) continue;
-            // It was celebrated on the device that earned it; it is not celebrated again here.
-            row.values['seen'] = SyncValue.integer(1);
-          }
-          if (table == 'study_stats' && !change.deleted) {
-            final name = row.values['name']?.string;
-            if (name == null || name.isEmpty || name.characters.length > 200 || (row.values['value']?.integer ?? -1) < 0) continue;
-          }
-          if (table == 'lab_records' && !change.deleted) {
-            final key = row.values['key']?.string;
-            if (key == null ||
-                key.isEmpty ||
-                key.characters.length > 200 ||
-                (row.values['value']?.integer ?? -1) < 0 ||
-                (row.values['text']?.string?.characters.length ?? 0) > 2000 ||
-                row.values['at'] == null) {
-              continue;
-            }
-          }
-          // The shared Uncategorized from before folder ownership never comes back; its images go to their servers' own.
-          if (table == 'folders' && row.values['id']?.string == 'unsorted') continue;
-          final address = row.values['server_id']?.string;
-          if (address != null) {
-            final id = mapping[address];
-            if (id == null) continue;
-            row.values['server_id'] = SyncValue.text(id);
-            final data = row.values['payload']?.data;
-            if (data != null) row.values['payload'] = SyncValue.blob(_encode(BooruPost.fromJson(decodeJsonObject(data)).onServer(id).toJson()));
-          }
-          if (table == 'settings' && !_travelsUnchanged(row.values['key']?.string)) {
-            final key = row.values['key']?.string;
-            if (key == null || !key.startsWith('blacklist.')) continue;
-            final id = mapping[key.substring(10)];
-            if (id == null) continue;
-            row.values['key'] = SyncValue.text('blacklist.$id');
-          }
-          if (table == 'challenges' && !change.deleted) {
-            final data = row.values['payload']?.data;
-            if (data == null || data.length > ChallengeBackup.maximumBytes) throw const ChallengeError.unsupported();
-            final game = ChallengeDefinition.fromJson(decodeJsonObject(data));
-            game.validate();
-            if (game.id != row.values['id']?.string) throw const ChallengeError.invalid('Challenges');
-          }
-          if (change.deleted) {
-            final id = row.values['id']?.string;
-            if (table == 'challenges' && id != null) db.execute('DELETE FROM challenge_sessions WHERE id = ?', [id]);
-            if (table == 'folders' && id != null) BooruStore.moveImagesOutOf(id, db);
-            _delete(row, db);
-          } else {
-            _upsert(row, db);
-          }
+          });
         }
       }
       // An image in a folder gone, or put by an older version into another server's folder,
@@ -523,22 +577,25 @@ class LibrarySyncAdapter {
     });
     for (final change in values) {
       if (!change.row.table.startsWith('preferences.')) continue;
-      final isBooru = change.row.table == 'preferences.booru';
-      final key = change.row.values['key']?.string;
-      if (key == null || !(isBooru ? booruPreferences : commonPreferences).contains(key)) continue;
-      final defaults = isBooru ? booruDefaults : mangaDefaults;
-      if (change.deleted) {
-        defaults.remove(key);
-        continue;
-      }
-      final data = change.row.values['value']?.data;
-      if (data == null) continue;
-      final plist = BinaryPropertyList.decode(data);
-      if (plist is! Map) continue;
-      final value = plist['value'];
-      defaults.set(key, value is List ? value.whereType<String>().toList() : value);
+      each(() {
+        final isBooru = change.row.table == 'preferences.booru';
+        final key = change.row.values['key']?.string;
+        if (key == null || !(isBooru ? booruPreferences : commonPreferences).contains(key)) return;
+        final defaults = isBooru ? booruDefaults : mangaDefaults;
+        if (change.deleted) {
+          defaults.remove(key);
+          return;
+        }
+        final data = change.row.values['value']?.data;
+        if (data == null) return;
+        final plist = BinaryPropertyList.decode(data);
+        if (plist is! Map) return;
+        final value = plist['value'];
+        defaults.set(key, value is List ? value.whereType<String>().toList() : value);
+      });
     }
     _applyRecents(values);
+    return skipped;
   }
 
   /// Recent lists live in each mode's settings, not a database. Rows merge one entry at a

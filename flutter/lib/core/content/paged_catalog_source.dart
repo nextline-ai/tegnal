@@ -376,20 +376,33 @@ class PagedCatalogSource {
   var _bookmarkIDs = <int, int>{};
 
   /// Every bookmark of the signed-in account, page by page as the website lists them.
-  Future<List<PagedBookmark>> bookmarks({required String site}) async {
+  Future<List<PagedBookmark>> bookmarks({required String site}) async => (await _readBookmarks(site: site)).bookmarks;
+
+  /// The bookmarks, and whether every page was read: an empty page before the website's count, or
+  /// the page limit, leaves the rest unread.
+  Future<({List<PagedBookmark> bookmarks, bool complete})> _readBookmarks({required String site}) async {
     _prepare(site);
     final base = _interface;
     if (base == null || accountToken(base) == null) throw ContentError.signInRequired;
     final all = <PagedBookmark>[];
     var page = 1, total = 1 << 62;
-    while ((page - 1) * pageSize < total && page <= 2000) {
+    var complete = true;
+    while ((page - 1) * pageSize < total) {
+      if (page > 2000) {
+        complete = false;
+        break;
+      }
       final body = utf8.encode(jsonEncode({'paging': page}));
       final result = await transport.post(base.resolve('bookmark/$page'), body: body, contentType: 'application/json', limit: 2000000);
       _prepare(site);
       final (rows, count) = parseBookmarks(result.data);
       all.addAll(rows);
       total = count ?? (rows.isEmpty ? 0 : 1 << 62);
-      if (rows.isEmpty) break;
+      if (rows.isEmpty) {
+        // An empty page before the count the website gave stops the read short of it.
+        if (count != null && (page - 1) * pageSize < count) complete = false;
+        break;
+      }
       page += 1;
     }
     final ids = <int, int>{};
@@ -398,7 +411,7 @@ class PagedCatalogSource {
       if (work != null) ids.putIfAbsent(work, () => bookmark.id);
     }
     _bookmarkIDs = ids;
-    return all;
+    return (bookmarks: all, complete: complete);
   }
 
   /// A page of bookmarks. A reply with only a message means the website no longer knows the account.
@@ -445,14 +458,14 @@ class PagedCatalogSource {
 
   /// The account's bookmarks as one list of favorites.
   Future<AccountFavorites> favoriteLists({required String site}) async {
-    final all = await bookmarks(site: site);
+    final (bookmarks: all, :complete) = await _readBookmarks(site: site);
     final seen = <String>{};
     final searches = [
       for (final bookmark in all)
         if (bookmark.search case final search?)
           if (localSearch(search) case final local when local.isNotEmpty && seen.add(local)) local,
     ];
-    return favorites([for (final bookmark in all) ?bookmark.work], searches: searches);
+    return favorites([for (final bookmark in all) ?bookmark.work], searches: searches).withComplete(complete);
   }
 
   /// The single list a paged catalog keeps; its number names it in the app's folders.

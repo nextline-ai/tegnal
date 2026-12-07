@@ -41,6 +41,7 @@ import '../presentation/browser/in_app_manga_browser_view.dart';
 import '../presentation/imports/import_views.dart';
 import '../presentation/settings/drive_invitation.dart';
 import '../presentation/settings/drive_suggestion.dart';
+import '../presentation/settings/library_sync_hold_alert.dart';
 import '../presentation/taste/taste_context.dart';
 import '../presentation/taste/taste_dashboard.dart';
 import '../presentation/taste/taste_settings_view.dart';
@@ -133,7 +134,7 @@ class AppServices {
     if (!isTesting) _connectDownloadsFolder();
     sync = LibraryDriveSync(
       // Without Google's mobile sign-in the backend stays unconfigured and sync never starts.
-      backend: GoogleDriveBackend(serverClientID: AppPlatform.hasDriveSync ? null : ''),
+      backend: GoogleDriveBackend(),
       database: database,
       booru: booru,
       defaults: preferences.defaults,
@@ -833,17 +834,24 @@ class _RootState extends State<_Root> {
         child: SiteFavoritesSetupGate(
           sync: services.favorites,
           images: services.booruAccounts,
+          onboarded: () => services.content.isOnboardingCompleted,
           child: BooruFolderStyleGate(
             store: services.booru,
             state: state,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: HomeRoot(stage: _stage, freeze: widget.homeFreeze, library: _libraryPlace, study: (context) => _studyPlace()),
-                ),
-                // A character whose task plays in Image Mode sits over the app until she is put away.
-                const Positioned.fill(child: ChatPet(place: ChatPetPlace.library)),
-              ],
+            // A large removal from another device, or of this device's own library, waits for the person.
+            child: LibrarySyncHoldGate(
+              sync: AppPlatform.hasDriveSync && !services.isTesting ? services.sync : null,
+              content: services.content,
+              backUp: services.backups.backUpNow,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: HomeRoot(stage: _stage, freeze: widget.homeFreeze, library: _libraryPlace, study: (context) => _studyPlace()),
+                  ),
+                  // A character whose task plays in Image Mode sits over the app until she is put away.
+                  const Positioned.fill(child: ChatPet(place: ChatPetPlace.library)),
+                ],
+              ),
             ),
           ),
         ),

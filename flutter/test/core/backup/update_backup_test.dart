@@ -375,6 +375,10 @@ void main() {
       'icloud.librarySyncEnabled',
       'icloud.offReminderShown',
       'drive.librarySyncEnabled',
+      // The Google account that is connected survives a restore (docs/features/library-data-safety.md, rule 3).
+      'drive.account',
+      'drive.accountConnected',
+      'drive.suggested',
     ]) {
       expect(UpdateBackup.isKept(key), isTrue, reason: key);
       expect(UpdateBackup.isKept('booru.suite.$key'), isTrue, reason: 'image mode form of $key');
@@ -697,6 +701,44 @@ void main() {
     expect((await UpdateBackup.runAtLaunch(fixture.setup)).restored, isTrue);
     expect(sites.syncedSites, isEmpty);
     expect(sites.asksAgain('synced.example'), isTrue);
+  });
+
+  test('a restore with library sync off starts the sync record over; with it on the record stays and is stamped', () async {
+    // docs/features/library-data-safety.md, rule 3.
+    for (final syncOn in [false, true]) {
+      final fixture = BackupFixture(addTearDown);
+      final store = fixture.store.values;
+      final File backup;
+      {
+        final library = fixture.openLibrary();
+        library.$1.upsertWork(galleryId: 1, title: 'One');
+        backup = await fixture.manualBackup(library);
+        fixture.closeLibrary(library);
+      }
+      final records = fixture.setup.syncRecords..createSync(recursive: true);
+      final ledger = File('${records.path}/library-ledger.json')..writeAsStringSync('{}');
+      final legacy = File('${records.path}/drive-sync-abc.json')..writeAsStringSync('{}');
+      final installation = File('${records.path}/installation')..writeAsStringSync('this-installation');
+      store[UpdateBackup.driveSyncEnabledKey] = syncOn;
+      store['drive.account'] = '{"id":"account-1","email":"person@example.com"}';
+      store['drive.accountConnected'] = true;
+      store['drive.suggested'] = true;
+      store[UpdateBackup.libraryReplacedKey] = 1.0;
+
+      expect((await fixture.restore(backup)).restored, isTrue, reason: 'sync on: $syncOn');
+      expect(ledger.existsSync(), syncOn, reason: 'sync on: $syncOn — off starts the record over, so turning sync on later merges');
+      expect(legacy.existsSync(), syncOn, reason: 'sync on: $syncOn');
+      expect(installation.existsSync(), isTrue, reason: 'This installation keeps its ID');
+      if (syncOn) {
+        expect(store[UpdateBackup.libraryReplacedKey], isA<double>());
+        expect(store[UpdateBackup.libraryReplacedKey], isNot(1.0), reason: 'Stamped as the restore');
+      } else {
+        expect(store.containsKey(UpdateBackup.libraryReplacedKey), isFalse, reason: 'No replacement waits for sync to come on');
+      }
+      expect(store['drive.account'], '{"id":"account-1","email":"person@example.com"}', reason: 'The Google account stays connected');
+      expect(store['drive.accountConnected'], isTrue);
+      expect(store['drive.suggested'], isTrue, reason: 'Google Drive is not suggested again because of the restore');
+    }
   });
 
   test('library sync sends the restored library as the newest state', () async {

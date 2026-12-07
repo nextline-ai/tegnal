@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart' as vp;
 
 import '../../core/censor/censor_settings.dart';
+import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
 import '../../core/video/video_models.dart';
 import '../../core/video/video_playback.dart';
@@ -258,7 +259,8 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     _heldUpright = hold;
     SystemChrome.setPreferredOrientations(hold ? const [DeviceOrientation.portraitUp] : const []);
     _tilt?.cancel();
-    _tilt = hold ? _deviceTurn.receiveBroadcastStream().listen(_tilted, onError: (Object _) {}) : null;
+    // A computer has no sensor that says which way it is held.
+    _tilt = hold && !AppPlatform.isDesktop ? _deviceTurn.receiveBroadcastStream().listen(_tilted, onError: (Object _) {}) : null;
   }
 
   void _tilted(dynamic degrees) {
@@ -1516,7 +1518,7 @@ Future<void> showVideoOptionsMenu(BuildContext context) {
         ),
       if (playback.item case final item?)
         // Sharing lives here, not beside Save (2026-11-30, owner).
-        ContextMenuAction(title: L10n.text('Share'), icon: CupertinoIcons.square_arrow_up, startsSection: true, onSelected: () => VideoActions.share(item.key)),
+        ContextMenuAction(title: L10n.text('Share'), icon: CupertinoIcons.square_arrow_up, startsSection: true, onSelected: () => VideoActions.share(context, item.key)),
       ContextMenuAction(
         title: L10n.text('Sleep Timer'),
         icon: playback.sleepsAt == null ? CupertinoIcons.moon_zzz : CupertinoIcons.moon_zzz_fill,

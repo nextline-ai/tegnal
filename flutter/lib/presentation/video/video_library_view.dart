@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/storage/media_arrangement.dart';
+import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
 import '../../core/video/video_sources.dart';
 import '../../core/video/video_account.dart';
@@ -1176,11 +1177,12 @@ class _VideoSettingsViewState extends State<VideoSettingsView> {
               value: VideoPreferences.autoplaysNext,
               onChanged: (value) => _set(() => VideoPreferences.autoplaysNext = value),
             ),
-            SettingsToggleRow(
-              title: L10n.text('Picture in Picture'),
-              value: VideoPreferences.pictureInPicture,
-              onChanged: (value) => _set(() => VideoPreferences.pictureInPicture = value),
-            ),
+            if (AppPlatform.hasPictureInPicture)
+              SettingsToggleRow(
+                title: L10n.text('Picture in Picture'),
+                value: VideoPreferences.pictureInPicture,
+                onChanged: (value) => _set(() => VideoPreferences.pictureInPicture = value),
+              ),
           ],
         ),
         gap,

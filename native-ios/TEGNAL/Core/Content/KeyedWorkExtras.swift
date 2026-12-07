@@ -315,7 +315,10 @@ enum KeyedWorkPage {
 struct FavoriteCategory: Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
+    /// How many works it holds; `unknownCount` when the website's page didn't say.
     let count: Int
+
+    static let unknownCount = -1
 }
 
 /// Catalogs that keep ratings and comments for their works.

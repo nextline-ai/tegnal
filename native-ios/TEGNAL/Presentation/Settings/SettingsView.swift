@@ -227,6 +227,7 @@ struct MangaLibraryToolsView: View {
                 }
             }
             CloudSyncSection()
+            GoogleDriveSyncSection()
             DeleteAllDataSection()
         }
         .listStyle(.insetGrouped)

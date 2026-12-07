@@ -14,6 +14,7 @@ import '../storage/app_database.dart';
 import '../support/preferences.dart';
 import '../support/sql_database.dart';
 import '../support/swift_json.dart';
+import '../sync/library_sync_engine.dart';
 import 'backup_container.dart';
 import 'backup_preferences.dart';
 
@@ -76,6 +77,9 @@ class BackupSetup {
   Directory get vault => Directory('${root.path}/Vault');
   Directory get work => Directory('${root.path}/Work');
   Directory get restore => Directory('${root.path}/Restore');
+
+  /// Library sync's own folder beside the databases (`LibraryDriveSync.directory`): this device's sync record.
+  Directory get syncRecords => Directory('${dataFolder.path}/drive-sync');
 
   /// The app's own folders: both databases and the small files sit in the support directory, and the
   /// engine keeps `Backups/` beside them.
@@ -272,7 +276,17 @@ abstract final class UpdateBackup {
     final plain = key.startsWith(BackupPreferences.imagePrefix) ? key.substring(BackupPreferences.imagePrefix.length) : key;
     return plain.startsWith('backup.') ||
         plain.startsWith('privacy.') ||
-        const {'icloud.installation', 'icloud.librarySyncEnabled', 'icloud.offReminderShown', 'drive.librarySyncEnabled'}.contains(plain);
+        const {
+          'icloud.installation',
+          'icloud.librarySyncEnabled',
+          'icloud.offReminderShown',
+          'drive.librarySyncEnabled',
+          // The Google account stays connected, and its suggestion stays answered, like the iOS sync switch
+          // (docs/features/library-data-safety.md, rule 3).
+          'drive.account',
+          'drive.accountConnected',
+          'drive.suggested',
+        }.contains(plain);
   }
 
   /// A short id naming this device in backup file names, made once.
@@ -831,10 +845,12 @@ abstract final class UpdateBackup {
     for (final keys in setup.favorites) {
       next = SiteFavoriteKeys.restoredPreferences(next, current: current, keys: keys);
     }
-    // The next library sync sends the restored library as the newest state. Only where sync is on: with it off or
-    // signed out the signal would wait for months and stamp the library with this time. A normal capture handles it.
+    // Sync on: the restored library goes out as the newest state at the first pass. Sync off: the sync record starts
+    // over, so turning sync on later merges instead of removing elsewhere what this backup lacks
+    // (docs/features/library-data-safety.md, rule 3).
+    final syncOn = current[driveSyncEnabledKey] == true;
     next.remove(libraryReplacedKey);
-    if (current[driveSyncEnabledKey] == true) {
+    if (syncOn) {
       next[libraryReplacedKey] = setup.now().millisecondsSinceEpoch / 1000;
       // After a fresh start the other devices' taste history in Drive goes too (`AutomaticBackups.afterLaunch`).
       if (freshStart) next[cloudTasteResetKey] = true;
@@ -849,6 +865,7 @@ abstract final class UpdateBackup {
       }
       rethrow;
     }
+    if (!syncOn) LibrarySyncEngine.resetRecord(setup.syncRecords);
     return current;
   }
 

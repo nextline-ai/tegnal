@@ -516,6 +516,7 @@ private struct ComicsLibrarySettings: View {
             NavigationLink { MangaLibraryToolsView() } label: {
                 Label(L10n.text("Library Management"), systemImage: "externaldrive")
             }.accessibilityIdentifier("settings.libraryManagement")
+            GoogleDriveSettingsLink()
             NavigationLink { ComicsCacheSettingsView() } label: {
                 Label(L10n.text("Image Cache"), systemImage: "photo.stack")
             }.accessibilityIdentifier("settings.imageCache")
@@ -537,6 +538,7 @@ private struct BooruLibrarySettings: View {
         Section {
             NavigationLink { BooruBackupView() } label: { Label(L10n.text("Library Management"), systemImage: "externaldrive") }
                 .accessibilityIdentifier("booru.libraryManagement")
+            GoogleDriveSettingsLink()
             HStack(spacing: 4) {
                 Button(L10n.text(cacheCleared ? "Image Cache Cleared" : "Clear Image Cache")) {
                     confirmClearCache = true

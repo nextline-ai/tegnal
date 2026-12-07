@@ -624,7 +624,8 @@ class _BooruServersViewState extends State<BooruServersView> {
         builder: (context) => BooruCookiesView(booru: _booru, server: server),
       ),
     ),
-    account: BooruAccountSync.shared == null ? null : (context, server) => BooruAccountSection(booru: _booru, server: server),
+    // The account is signed in on the website's own page in a web view, which a computer doesn't have.
+    account: BooruAccountSync.shared == null || !AppPlatform.hasWebView ? null : (context, server) => BooruAccountSection(booru: _booru, server: server),
     blacklist: (context, server) => Navigator.of(context).push(
       CupertinoPageRoute<void>(
         builder: (context) => BooruBlacklistView(booru: _booru, server: server),

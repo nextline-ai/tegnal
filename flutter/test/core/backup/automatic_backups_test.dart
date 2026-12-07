@@ -462,9 +462,11 @@ void main() {
     expect(model.pendingRestore, isNull);
     await model.startFresh();
     fixture.closeLibrary(library);
+    final ledger = File('${(fixture.setup.syncRecords..createSync(recursive: true)).path}/library-ledger.json')..writeAsStringSync('{}');
     expect((await UpdateBackup.runAtLaunch(fixture.setup)).restored, isTrue);
     expect(fixture.store.values.containsKey(UpdateBackup.cloudTasteResetKey), isFalse);
     expect(fixture.store.values.containsKey(UpdateBackup.libraryReplacedKey), isFalse);
+    expect(ledger.existsSync(), isFalse, reason: 'With sync off the record starts over, so turning sync on later merges (rule 3)');
     final reopened = fixture.openLibrary();
     expect(reopened.$1.worksCount(), 0);
     fixture.closeLibrary(reopened);

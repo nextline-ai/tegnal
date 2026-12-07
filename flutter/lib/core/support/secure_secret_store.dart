@@ -1,8 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:dbus/dbus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../content/site_account.dart';
+import 'app_platform.dart';
 
 /// The asynchronous key-value secure storage behind [SecureSecretStore].
 abstract interface class SecureStorage {
@@ -11,17 +17,105 @@ abstract interface class SecureStorage {
   Future<void> delete(String key);
 }
 
-/// Android Keystore-wrapped storage (`flutter_secure_storage`), the app's keychain.
+/// Android Keystore-wrapped storage (`flutter_secure_storage`), the app's keychain; on a computer the
+/// system's own (Windows Credential Manager, the Linux Secret Service). A Linux desktop without a
+/// Secret Service (no keyring daemon) gets [OwnerOnlyFileStorage] instead: asking libsecret there
+/// aborts the whole app from native code.
 class KeystoreStorage implements SecureStorage {
   KeystoreStorage([FlutterSecureStorage? storage]) : _storage = storage ?? const FlutterSecureStorage(aOptions: AndroidOptions());
   final FlutterSecureStorage _storage;
 
+  static Future<SecureStorage?>? _linuxFallback;
+
+  /// Null when the system store is used; checked once per launch.
+  static Future<SecureStorage?> _fallback() {
+    if (kIsWeb || !Platform.isLinux) return Future.value();
+    return _linuxFallback ??= () async {
+      if (await LinuxSecretService.reachable()) return null;
+      final directory = await getApplicationSupportDirectory();
+      return OwnerOnlyFileStorage(File('${directory.path}/secrets.json'));
+    }();
+  }
+
   @override
-  Future<Map<String, String>> readAll() => _storage.readAll();
+  Future<Map<String, String>> readAll() async => await (await _fallback())?.readAll() ?? await _storage.readAll();
   @override
-  Future<void> write(String key, String value) => _storage.write(key: key, value: value);
+  Future<void> write(String key, String value) async {
+    final fallback = await _fallback();
+    return fallback == null ? _storage.write(key: key, value: value) : fallback.write(key, value);
+  }
+
   @override
-  Future<void> delete(String key) => _storage.delete(key: key);
+  Future<void> delete(String key) async {
+    final fallback = await _fallback();
+    return fallback == null ? _storage.delete(key: key) : fallback.delete(key);
+  }
+}
+
+/// Whether a Linux session has a Secret Service (GNOME Keyring, KWallet's, KeePassXC's) to keep secrets in.
+abstract final class LinuxSecretService {
+  static const name = 'org.freedesktop.secrets';
+
+  /// Inside Flatpak libsecret keeps secrets through the portal, which is always there. Elsewhere the
+  /// service must be running or startable on the session bus.
+  static Future<bool> reachable({Map<String, String>? environment, DBusClient Function()? bus}) async {
+    final env = environment ?? Platform.environment;
+    if (env.containsKey('FLATPAK_ID')) return true;
+    if ((env['DBUS_SESSION_BUS_ADDRESS'] ?? '').isEmpty && bus == null) return false;
+    DBusClient? client;
+    try {
+      client = (bus ?? DBusClient.session)();
+      final session = client;
+      return await (() async => await session.nameHasOwner(name) || (await session.listActivatableNames()).contains(name))().timeout(const Duration(seconds: 3));
+    } on Object {
+      return false;
+    } finally {
+      unawaited(client?.close().catchError((Object _) {}));
+    }
+  }
+}
+
+/// Secrets in one JSON file only the person's own account can read (mode 0600), for a Linux desktop
+/// with no keyring. Writes replace the file whole, through a temporary file.
+class OwnerOnlyFileStorage implements SecureStorage {
+  OwnerOnlyFileStorage(this.file);
+  final File file;
+  Future<void> _queue = Future.value();
+
+  @override
+  Future<Map<String, String>> readAll() async {
+    await _queue;
+    return _read();
+  }
+
+  Future<Map<String, String>> _read() async {
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      return decoded is Map ? {for (final MapEntry(:key, :value) in decoded.entries) if (key is String && value is String) key: value} : {};
+    } on Object {
+      return {};
+    }
+  }
+
+  Future<void> _change(void Function(Map<String, String> values) change) {
+    final next = _queue.then((_) async {
+      final values = await _read();
+      change(values);
+      await file.parent.create(recursive: true);
+      final temporary = File('${file.path}.tmp');
+      await temporary.writeAsString('');
+      await Process.run('chmod', ['600', temporary.path]);
+      await temporary.writeAsString(jsonEncode(values), flush: true);
+      await temporary.rename(file.path);
+    });
+    _queue = next.catchError((Object _) {});
+    return next;
+  }
+
+  @override
+  Future<void> write(String key, String value) => _change((values) => values[key] = value);
+  @override
+  Future<void> delete(String key) => _change((values) => values.remove(key));
 }
 
 class MemorySecureStorage implements SecureStorage {
@@ -47,9 +141,12 @@ class SecureSecretStore implements SecretStore {
     final backing = storage ?? KeystoreStorage();
     Map<String, String> all;
     try {
-      all = await backing.readAll();
+      final reading = backing.readAll();
+      // Linux keeps secrets in the desktop's keyring (libsecret), which may be missing, locked or waiting on a password
+      // prompt: the launch never waits on it for long.
+      all = await (AppPlatform.isDesktop ? reading.timeout(const Duration(seconds: 5)) : reading);
     } on Object {
-      // An unreadable store (a reset Keystore) behaves as signed out.
+      // An unreadable store (a reset Keystore, no keyring on a computer) behaves as signed out.
       all = {};
     }
     return SecureSecretStore._(backing, {

@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart';
 
+import '../../core/support/app_platform.dart';
 import '../../core/support/l10n.dart';
 import '../../core/support/preferences.dart';
 import 'study_kit.dart';
@@ -14,7 +16,8 @@ import 'study_kit.dart';
 
 /// The sounds learning mode makes. They play as media: the volume buttons turn them up and down, the silent mode
 /// does not mute them, and they play over the learner's music without stopping it. The native side is a `SoundPool`
-/// behind the `work.nextline.tegnal/study_sound` channel; where it is missing every call does nothing.
+/// behind the `work.nextline.tegnal/study_sound` channel; a computer plays the same WAV assets through the video player
+/// (media_kit on Windows and Linux). Anywhere else without the channel every call does nothing.
 enum StudySound {
   /// A button press.
   tap,
@@ -73,6 +76,10 @@ enum StudySound {
 
   static void _send(String method, [Object? arguments]) {
     if (kIsWeb) return;
+    if (AppPlatform.isDesktop) {
+      _DesktopSounds.handle(method, arguments);
+      return;
+    }
     unawaited(channel.invokeMethod<void>(method, arguments).then<void>((_) {}, onError: (Object _) {}));
   }
 
@@ -91,6 +98,52 @@ enum StudySound {
   void play() {
     if (!isOn) return;
     _send('play', {'name': name});
+  }
+}
+
+/// [StudySound] on a computer, which has no `SoundPool`: one player per sound, loaded on first use and started again from
+/// the beginning on every play, mixed with whatever else is playing.
+abstract final class _DesktopSounds {
+  static final _players = <String, Future<VideoPlayerController?>>{};
+
+  static void handle(String method, Object? arguments) {
+    final map = arguments is Map ? arguments : const {};
+    switch (method) {
+      case 'warm':
+        for (final name in (map['names'] as List?) ?? const []) {
+          if (name is String) unawaited(_player(name));
+        }
+      case 'play':
+        if (map['name'] case final String name) unawaited(_play(name));
+      case 'rest':
+        final players = [..._players.values];
+        _players.clear();
+        for (final player in players) {
+          unawaited(player.then((controller) => controller?.dispose()));
+        }
+    }
+  }
+
+  static Future<VideoPlayerController?> _player(String name) => _players.putIfAbsent(name, () async {
+    final controller = VideoPlayerController.asset('assets/study/sounds/StudySound-$name.wav', videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
+    try {
+      await controller.initialize();
+      return controller;
+    } on Object {
+      unawaited(controller.dispose());
+      return null;
+    }
+  });
+
+  static Future<void> _play(String name) async {
+    try {
+      final controller = await _player(name);
+      if (controller == null) return;
+      await controller.seekTo(Duration.zero);
+      await controller.play();
+    } on Object {
+      // A sound that cannot play is skipped.
+    }
   }
 }
 

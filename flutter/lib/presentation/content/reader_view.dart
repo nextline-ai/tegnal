@@ -570,7 +570,9 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         }
       case ViewerAction.share:
         final address = MangaUrls.galleryUrl(widget.galleryID);
-        if (address.isNotEmpty) shareBrowserAddress(address);
+        if (address.isNotEmpty) {
+          unawaited(shareBrowserAddress(address).then((copied) => copied && mounted ? _showToast(L10n.text('Copied')) : null));
+        }
       case ViewerAction.details || ViewerAction.folder:
         if (gallery != null) _openInformation();
       case ViewerAction.previews:

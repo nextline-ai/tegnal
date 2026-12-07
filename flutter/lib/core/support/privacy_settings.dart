@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../content/manga_urls.dart';
+import 'app_platform.dart';
 import 'l10n.dart';
 import 'network_bypass.dart' show NetworkBypass;
 
@@ -200,6 +201,10 @@ class SystemProxy {
 
   /// Reads the proxy again; the app calls this at launch and whenever it returns to the front.
   static Future<void> refresh() async {
+    if (AppPlatform.isDesktop) {
+      current = fromEnvironment(Platform.environment);
+      return;
+    }
     if (!Platform.isAndroid) return;
     try {
       final value = await _channel.invokeMapMethod<String, Object?>('proxy');
@@ -210,6 +215,23 @@ class SystemProxy {
     } on Object {
       current = null;
     }
+  }
+
+  /// A computer's proxy as the shell names it (`https_proxy`, else `http_proxy`, with `no_proxy`), as curl and most
+  /// command-line tools read it on Linux. The proxy Windows keeps in its own settings is not read.
+  static SystemProxy? fromEnvironment(Map<String, String> environment) {
+    String? named(String key) => [environment[key], environment[key.toUpperCase()]].nonNulls.where((value) => value.trim().isNotEmpty).firstOrNull?.trim();
+    final value = named('https_proxy') ?? named('http_proxy');
+    if (value == null) return null;
+    final url = Uri.tryParse(value.contains('://') ? value : 'http://$value');
+    // An HTTP proxy only: `connectionFactory` opens a plain socket to it.
+    if (url == null || url.host.isEmpty || url.scheme != 'http') return null;
+    final port = url.hasPort ? url.port : 80;
+    final exclusions = [
+      for (final item in (named('no_proxy') ?? '').split(','))
+        if (item.trim() case final rule when rule.isNotEmpty) ...(rule.startsWith('.') || rule.startsWith('*') ? ['*${rule.replaceFirst('*', '')}'] : [rule, '*.$rule']),
+    ];
+    return SystemProxy(host: url.host, port: port, exclusions: exclusions);
   }
 
   /// `findProxy`'s answer for [url].

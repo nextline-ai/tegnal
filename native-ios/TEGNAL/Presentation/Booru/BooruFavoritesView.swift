@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension AppEnvironment {
-    /// Pull to refresh in image Saved: each signed-in server's favorites, and the library on iCloud.
+    /// Pull to refresh in image Saved: each signed-in server's favorites, and the library on iCloud and Google Drive.
     @MainActor func refreshImageSaved() async {
         async let servers: Void = booruAccounts.refresh()
-        if sync.enabled { await sync.synchronize(env: self) }
+        await library.synchronize(env: self)
         await servers
     }
 }
