@@ -513,11 +513,11 @@ struct AppTabLayout<Saved: View, Explore: View, Collections: View, Settings: Vie
         Group {
             if #available(iOS 18.0, *) {
                 TabView(selection: $selection) {
-                    Tab(L10n.text("Saved"), systemImage: "folder.fill", value: .folders) { saved.modifier(queueInset) }
-                    Tab(L10n.text("Explore"), systemImage: "globe", value: .works) { explore.modifier(queueInset) }
-                    Tab(collectionsTitle, systemImage: collectionsIcon, value: .artists) { collections.modifier(queueInset) }
-                    Tab(settingsTitle, systemImage: settingsIcon, value: .settings) { settings }
-                    Tab(L10n.text("Smart"), systemImage: "apple.intelligence", value: .insights, role: insightsRole) { insights.modifier(queueInset) }
+                    Tab(L10n.text("Saved"), systemImage: "folder.fill", value: .folders) { saved.modifier(queueInset).background(SidebarStartsHidden()) }
+                    Tab(L10n.text("Explore"), systemImage: "globe", value: .works) { explore.modifier(queueInset).background(SidebarStartsHidden()) }
+                    Tab(collectionsTitle, systemImage: collectionsIcon, value: .artists) { collections.modifier(queueInset).background(SidebarStartsHidden()) }
+                    Tab(settingsTitle, systemImage: settingsIcon, value: .settings) { settings.background(SidebarStartsHidden()) }
+                    Tab(L10n.text("Smart"), systemImage: "apple.intelligence", value: .insights, role: insightsRole) { insights.modifier(queueInset).background(SidebarStartsHidden()) }
                 }
             } else {
                 TabView(selection: $selection) {
@@ -649,7 +649,7 @@ private struct ComicsRootTabs: View {
                 if env.adultModesClosed { SafeModeComicsPlaceholder { selection = .works }.appRootHeader("Tags") }
                 else { ArtistsListView().readingQueueClearance() }
             },
-            settings: NavigationStack { SettingsView().readingQueueClearance() })
+            settings: SettingsSplitHost { SettingsView().readingQueueClearance() })
         .environment(\.isDisplayedAppModeActive, env.mode == .manga)
     }
 
@@ -683,7 +683,7 @@ struct ReadingQueueAccessory: ViewModifier {
     /// Half again the height of the system's accessory bar.
     static let height: CGFloat = 72
     /// About as wide as on the largest iPhone, so on an iPad it reads as a player, not a banner.
-    static let maximumWidth: CGFloat = 560
+    static let maximumWidth: CGFloat = ReadableWidth.form.rawValue
     private var visible: Bool { enabled && showsBar && !env.readingQueue.items.isEmpty && env.readingQueue.carried == nil }
     /// A wide iPad window puts the tabs along the top or in a sidebar, leaving the bottom free.
     static func tabsAtBottom(_ sizeClass: UserInterfaceSizeClass?) -> Bool { !(UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular) }
@@ -740,5 +740,28 @@ struct SafeModeComicsPlaceholder: View {
                 .accessibilityIdentifier("comics.safeMode.pools")
         }
         .accessibilityIdentifier("comics.safeMode.hidden")
+    }
+}
+
+/// A wide window starts with the tabs along the top and the sidebar closed (2026-12-08, owner): the sidebar the
+/// system opens on its own in landscape takes the grid's width before anyone asked for it. Its button still opens it.
+/// SwiftUI has no setting for this, so the tab's view looks up its tab bar controller and closes the sidebar once,
+/// before the tab first shows; later choices are the person's.
+struct SidebarStartsHidden: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Probe { Probe() }
+    func updateUIViewController(_ controller: Probe, context: Context) {}
+    final class Probe: UIViewController {
+        /// Tab bar controllers already set up, so a person's opened sidebar stays open.
+        @MainActor static var handled = Set<ObjectIdentifier>()
+        override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
+        override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); hideOnce() }
+        override func didMove(toParent parent: UIViewController?) { super.didMove(toParent: parent); hideOnce() }
+        private func hideOnce() {
+            guard #available(iOS 18.0, *) else { return }
+            var next = parent
+            while let controller = next, !(controller is UITabBarController) { next = controller.parent }
+            guard let tabs = next as? UITabBarController, Self.handled.insert(ObjectIdentifier(tabs)).inserted else { return }
+            tabs.sidebar.isHidden = true
+        }
     }
 }

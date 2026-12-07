@@ -29,8 +29,11 @@ struct ChatConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
 
-    init(chat: ChatStore, thread: UUID, source: any BooruProviding) {
-        self.chat = chat; self.source = source
+    /// Beside the list of conversations (a wide window) the tabs stay: the conversation is a column, not a page over them.
+    private let keepsTabBar: Bool
+
+    init(chat: ChatStore, thread: UUID, source: any BooruProviding, keepsTabBar: Bool = false) {
+        self.chat = chat; self.source = source; self.keepsTabBar = keepsTabBar
         _thread = State(initialValue: thread)
     }
 
@@ -46,7 +49,7 @@ struct ChatConversationView: View {
     private var canSend: Bool {
         !sending && !chat.closed && chat.state.noticeAccepted && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    private var measure: CGFloat { novel ? ChatNovelStyle.measure : 760 }
+    private var measure: CGFloat { novel ? ChatNovelStyle.measure : ReadableWidth.text.rawValue }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -54,7 +57,7 @@ struct ChatConversationView: View {
         }
         .tint(tint)
         // The chatbot area's own dock steps aside inside a conversation (§8.1).
-        .toolbar(.hidden, for: .tabBar)
+        .toolbar(keepsTabBar ? .automatic : .hidden, for: .tabBar)
         // Full covers the navigation bar too; lowering the panel (grabber, drag, the input) brings it back.
         .toolbar(panelFull ? .hidden : .automatic, for: .navigationBar)
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: panelFull)
@@ -589,7 +592,7 @@ struct ChatConversationView: View {
             .padding(.bottom, 1)
         }
         .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
-        .frame(maxWidth: 760).frame(maxWidth: .infinity)
+        .readableWidth(.text)
         .background(.bar)
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { inputTop = $0 }
     }

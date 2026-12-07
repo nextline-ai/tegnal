@@ -670,7 +670,7 @@ struct VideoSettingsView: View {
             Button(L10n.text("video.download.deleteAll"), role: .destructive) { VideoDownloads.shared.removeAll() }
         }
         .navigationTitle(L10n.text("Video Playback"))
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsTitleMode()
         .videoMiniClearance()
         .accessibilityIdentifier("video.settings")
     }
@@ -709,7 +709,7 @@ struct VideoSitesView: View {
                 Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }.accessibilityIdentifier("video.connectSite")
             } header: { Text(L10n.text("Servers")) } footer: { Text(L10n.text("video.sites.footer")) }
         }
-        .navigationTitle(L10n.text("Website Connection")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.text("Website Connection")).settingsTitleMode()
         .appSheet(item: $editing) { VideoSiteSettingsView(site: $0.site) }
         .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
         .confirmationDialog(L10n.text("Delete Server?"), isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }), titleVisibility: .visible) {

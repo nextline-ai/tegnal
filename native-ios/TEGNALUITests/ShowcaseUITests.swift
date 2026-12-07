@@ -14,6 +14,8 @@ final class ShowcaseUITests: XCTestCase {
         let assets: String?
         /// An iPhone Duo's hinge: "open" lights the large inner screen, "closed" the outer one.
         let posture: String?
+        /// "landscape" turns the device on its side for layout reviews; portrait otherwise.
+        let orientation: String?
         let scenes: [Scene]
     }
 
@@ -22,7 +24,7 @@ final class ShowcaseUITests: XCTestCase {
         try XCTSkipUnless(path != nil, "Run by the showcase capture script only")
         let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: URL(fileURLWithPath: path!)))
         continueAfterFailure = true
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = plan.orientation == "landscape" ? .landscapeLeft : .portrait
         var failed: [String] = []
         for scene in plan.scenes {
             let app = XCUIApplication()
@@ -67,6 +69,7 @@ private struct Steps {
     private static let words: [String: [String: String]] = [
         "Explore": ["ko": "탐색", "ja": "探索"], "Saved": ["ko": "저장", "ja": "保存"],
         "Tags": ["ko": "태그", "ja": "タグ"], "More": ["ko": "더보기", "ja": "その他"],
+        "Settings": ["ko": "설정", "ja": "設定"], "Chats": ["ko": "채팅", "ja": "チャット"],
     ]
     private func word(_ english: String) -> String { Self.words[english]?[language] ?? english }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
@@ -86,7 +89,10 @@ private struct Steps {
         let before = showing()
         for right in [true, false] where showing() == before {
             guard let page = right ? visiblePages().last : visiblePages().first else { break }
-            page.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.92 : 0.08, dy: 0.5)).tap(); settle(1.5)
+            // Near the screen's edge, placed from the page's own frame: a page shown alone (a cover on a wide screen) sits in
+            // the middle, where its own edge is the menu's zone rather than the page turn's.
+            let x = right ? app.frame.maxX - 30 : app.frame.minX + 30
+            page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: x - page.frame.minX, dy: 0)).tap(); settle(1.5)
         }
         return !showing().isEmpty && showing().isDisjoint(with: before)
     }
@@ -105,7 +111,11 @@ private struct Steps {
     private func tab(_ english: String) -> Bool {
         let name = word(english)
         let tab = app.tabBars.buttons[name]
-        let button = tab.waitForExistence(timeout: 5) ? tab : app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex.first(where: \.isHittable)
+        let label = NSPredicate(format: "label == %@", name)
+        // A wide iPad window on its side shows the tabs as a sidebar, whose rows are cells rather than buttons.
+        let button = tab.waitForExistence(timeout: 5) ? tab : app.buttons.matching(label).allElementsBoundByIndex.first(where: \.isHittable)
+            ?? app.cells.matching(label).allElementsBoundByIndex.first(where: \.isHittable)
+            ?? app.collectionViews.cells.containing(.staticText, identifier: name).allElementsBoundByIndex.first(where: \.isHittable)
         guard let button, button.exists else { return false }
         button.tap(); return true
     }
@@ -163,6 +173,12 @@ private struct Steps {
             guard turnPage() else { return false }
             if element("reader.menu.close").exists, element("reader.menu.close").isHittable { element("reader.menu.close").tap() }
             settle(1); return true
+        case "comics-detail":
+            // The work information of 「しおかぜ喫茶の朝 1」, for layout reviews.
+            guard wait("content.gallery.990000003", 20) else { return false }
+            element("content.gallery.990000003").tap()
+            guard wait("content.read", 10) else { return false }
+            settle(3); return true
         case "comics-translation":
             // The whole of AI translation, recorded: the feed, the work, its first page, Translate, each step of the page
             // arriving (blocks found, lettering read and erased, Korean set in), then the next page. The last screen is the shot.
@@ -197,6 +213,14 @@ private struct Steps {
             element("video.card.showcase-v08").tap()
             guard wait("video.player", 10) else { return false }
             settle(4); return true
+        case "settings":
+            guard wait("booru.createFolder", 15), tab("Settings"), wait("settings.category.browsing") else { return false }
+            settle(2); return true
+        case "chat-threads":
+            guard wait("booru.createFolder", 15), tab("Settings"), wait("booru.chatLink") else { return false }
+            element("booru.chatLink").tap()
+            guard wait("chat.area", 10), tab("Chats") else { return false }
+            settle(3); return true
         case "lab-deck":
             guard wait("lab.rate", 15) else { return false }
             settle(1.5); return true

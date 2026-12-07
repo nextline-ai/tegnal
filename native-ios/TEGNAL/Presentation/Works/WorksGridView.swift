@@ -296,6 +296,7 @@ public struct WorksGridView: View {
                     if selection.contains(work.galleryId) { selection.remove(work.galleryId) } else { selection.insert(work.galleryId) }
                 } else { open(work) }
             }
+            .hoverEffect(.highlight)
             .overlay(alignment: .topTrailing) {
                 if selecting { Image(systemName: selection.contains(work.galleryId) ? "checkmark.circle.fill" : "circle").font(.system(size: style.fontSize(22, minimum: 12))).foregroundStyle(.white, .blue).padding(style.inset(10)).allowsHitTesting(false).accessibilityHidden(true) }
             }
@@ -307,6 +308,7 @@ public struct WorksGridView: View {
             } preview: {
                 WorkContextPreview(work: work)
             }
+            .draggableWorkLink(work.galleryId)
     }
 
     private var showsCategory: Bool { categories.count > 1 || !category.isEmpty }
@@ -1159,6 +1161,7 @@ struct ScrollSearchBar: View {
                 .font(.system(size: size)).textFieldStyle(.plain)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .focused(focused).submitLabel(.search).onSubmit(submit)
+                .focusesOnSearchCommand(focused)
                 .accessibilityIdentifier(identifier)
             Button {
                 if text.isEmpty { focused.wrappedValue = false } else { text = "" }

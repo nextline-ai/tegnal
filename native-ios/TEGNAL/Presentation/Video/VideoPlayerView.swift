@@ -36,6 +36,8 @@ struct VideoPlayerOverlay: View {
     static let grabberSize = CGSize(width: 60, height: 4)
     /// How wide the left edge is where a swipe to the right goes back, as the system's back gesture does.
     static let backEdge: CGFloat = 22
+    /// Around and between the picture and the Up Next column on a wide window.
+    static let splitMargin: CGFloat = 24
 
     var body: some View {
         // Measured inside the safe area, so the notch and the home bar are known; drawn over all of the screen.
@@ -71,8 +73,18 @@ struct VideoPlayerOverlay: View {
         // The sheet (not when the picture has the whole screen): its top under the status bar, then the grabber's strip, then the
         // picture in the film shape (an upright video gets more room), then the details.
         let sheetTop: CGFloat = immersive ? 0 : safe.top + Self.sheetGap
+        // A wide window (an iPad, a Mac) keeps what plays next in a column beside the picture and its details, rather than
+        // stretching a phone's single column across the screen.
+        let split = !immersive && LayoutClass.of(width: size.width).splits
+        let side: CGFloat = LayoutClass.of(width: size.width) == .wide ? 420 : 360
         let fullVideo: CGRect = {
             if immersive { return CGRect(origin: .zero, size: size) }
+            if split {
+                let width = size.width - Self.splitMargin * 3 - side
+                let shape: CGFloat = playback.detail?.isVertical == true ? 4 / 5 : 9 / 16
+                let height = min(width * shape, size.height * 0.62)
+                return CGRect(x: Self.splitMargin, y: sheetTop + Self.grabberBand, width: width, height: height)
+            }
             let shape: CGFloat = playback.detail?.isVertical == true ? 4 / 5 : 9 / 16
             let height = min(size.width * shape, size.height * (playback.detail?.isVertical == true ? 0.6 : 0.5))
             return CGRect(x: 0, y: sheetTop + Self.grabberBand, width: size.width, height: height)
@@ -99,11 +111,25 @@ struct VideoPlayerOverlay: View {
                     .offset(y: sheetTop + progress * travel)
                     .opacity(Double(max(0, 1 - progress * 1.2)))
                     .allowsHitTesting(full)
-                VideoPlayerDetails(item: item)
-                    .frame(width: size.width, height: max(0, size.height - fullVideo.maxY))
-                    .offset(y: fullVideo.maxY + progress * travel)
-                    .opacity(Double(max(0, 1 - progress * 2.2)))
-                    .allowsHitTesting(full && progress == 0)
+                if split {
+                    // The details line up with the picture's edge (they keep their own 16 pt inset), Up Next has the column on the right.
+                    VideoPlayerDetails(item: item, parts: .main)
+                        .frame(width: fullVideo.width + 32, height: max(0, size.height - fullVideo.maxY))
+                        .offset(x: fullVideo.minX - 16, y: fullVideo.maxY + progress * travel)
+                        .opacity(Double(max(0, 1 - progress * 2.2)))
+                        .allowsHitTesting(full && progress == 0)
+                    VideoPlayerDetails(item: item, parts: .upNext)
+                        .frame(width: side + 32, height: max(0, size.height - fullVideo.minY))
+                        .offset(x: size.width - Self.splitMargin - side - 16, y: fullVideo.minY - 16 + progress * travel)
+                        .opacity(Double(max(0, 1 - progress * 2.2)))
+                        .allowsHitTesting(full && progress == 0)
+                } else {
+                    VideoPlayerDetails(item: item)
+                        .frame(width: size.width, height: max(0, size.height - fullVideo.maxY))
+                        .offset(y: fullVideo.maxY + progress * travel)
+                        .opacity(Double(max(0, 1 - progress * 2.2)))
+                        .allowsHitTesting(full && progress == 0)
+                }
             }
             miniBar(item, bar: bar, videoWidth: miniVideo.width)
                 .opacity(Double(max(0, (progress - 0.55) / 0.45)))
@@ -119,7 +145,7 @@ struct VideoPlayerOverlay: View {
                         .opacity(Double(max(0.02, 1 - progress * 5)))
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 12 * progress, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: split ? 12 : 12 * progress, style: .continuous))
                 .frame(width: video.width, height: video.height)
                 // The picture (and its poster and controls) stays inside the sheet's rounded top, at rest and while the sheet is
                 // pulled: a full-width picture would otherwise stick out at the corners. The sheet's shape, placed where the sheet
@@ -141,9 +167,26 @@ struct VideoPlayerOverlay: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .background(ScreenKeyCommands(enabled: full, commands: keyCommands(immersive: immersive, sideways: sideways)))
         .statusBarHidden(immersive)
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .accessibilityIdentifier("video.player")
+    }
+
+    // MARK: Keys
+
+    /// A hardware keyboard (an iPad's, a Mac's) plays the video as players there do.
+    private func keyCommands(immersive: Bool, sideways: Bool) -> [KeyCommand] {
+        [KeyCommand(title: L10n.text("video.key.playPause"), input: " ") { playback.togglePlay() },
+         KeyCommand(title: L10n.text("video.key.playPause"), input: "k", listed: false) { playback.togglePlay() },
+         KeyCommand(title: L10n.text("video.key.back"), input: UIKeyCommand.inputLeftArrow) { playback.skip(by: -10) },
+         KeyCommand(title: L10n.text("video.key.forward"), input: UIKeyCommand.inputRightArrow) { playback.skip(by: 10) },
+         KeyCommand(title: L10n.text("video.key.mute"), input: "m") { playback.isMuted.toggle() },
+         KeyCommand(title: L10n.text("video.key.fullScreen"), input: "f") { toggleImmersion(sideways: sideways) },
+         KeyCommand(title: L10n.text("video.key.next"), input: "n", modifiers: .shift) { playback.playNext() },
+         KeyCommand(title: L10n.text(immersive ? "video.key.exitFullScreen" : "video.key.minimize"), input: UIKeyCommand.inputEscape) {
+             if immersive { toggleImmersion(sideways: sideways) } else { playback.minimize() }
+         }]
     }
 
     // MARK: The sheet's grabber and the edge swipe
@@ -335,6 +378,8 @@ private struct VideoMiniProgress: View {
 /// With list titles translated, the translation shows first and a tap shows the original, in full.
 struct VideoDetailsHeading: View {
     let item: VideoItem
+    /// Takes the column's whole width (under the picture on a wide window) instead of a readable one.
+    var fills = false
     @State private var expanded = false
     @State private var showsOriginal = false
     @State private var titleState = FeedTitleState()
@@ -361,7 +406,7 @@ struct VideoDetailsHeading: View {
             Text(meta(playback.detail)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(.horizontal, GalleryDetailInset.label)
-        .frame(maxWidth: 760, alignment: .leading)
+        .frame(maxWidth: fills ? .infinity : ReadableWidth.text.rawValue, alignment: .leading)
         .frame(maxWidth: .infinity)
         .onChange(of: item.id) { _, _ in expanded = false; showsOriginal = false }
         .task(id: FeedTitleState.id(item.title, target: titleTarget)) {
@@ -385,6 +430,9 @@ struct VideoDetailsHeading: View {
 /// thing: its most-watched moments, who is in it, its categories and tags, and what plays next.
 struct VideoPlayerDetails: View {
     let item: VideoItem
+    /// All of it in one column, or on a wide window the details under the picture (`main`) and Up Next beside it apart.
+    var parts: Parts = .all
+    enum Parts { case all, main, upNext }
     @State private var showsAllTags = false
     private var playback: VideoPlayback { .shared }
     private var store: VideoStore { .shared }
@@ -397,8 +445,9 @@ struct VideoPlayerDetails: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
+                  if parts != .upNext {
                     VStack(alignment: .leading, spacing: 14) {
-                        VideoDetailsHeading(item: item)
+                        VideoDetailsHeading(item: item, fills: parts == .main)
                         if let uploader = detail?.item.uploader ?? item.uploader { uploaderRow(uploader) }
                         actions
                     }
@@ -421,10 +470,12 @@ struct VideoPlayerDetails: View {
                     } else if playback.phase == .loading {
                         placeholder
                     }
-                    upNext
+                  }
+                    if parts != .main { upNext }
                 }
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 28)
-                .frame(maxWidth: 760, alignment: .leading)
+                // Beside Up Next the details have the picture's width; alone they keep a readable column.
+                .frame(maxWidth: parts == .all ? ReadableWidth.text.rawValue : .infinity, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .onChange(of: item.id) { _, _ in showsAllTags = false; reader.scrollTo("top", anchor: .top) }

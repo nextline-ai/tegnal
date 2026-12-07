@@ -243,7 +243,7 @@ private struct StudyStepFrame<Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) { content }
                 .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 20)
-                .frame(maxWidth: 600).frame(maxWidth: .infinity)
+                .readableWidth(.form)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !hidden {
@@ -256,7 +256,7 @@ private struct StudyStepFrame<Content: View>: View {
                     }
                     StudyMainButton(title: L10n.text(button), action: action).disabled(!enabled).accessibilityIdentifier("study.check")
                 }
-                .frame(maxWidth: 600).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity)
+                .frame(maxWidth: ReadableWidth.form.rawValue).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity)
                 .background(StudyTheme.background)
             }
         }
@@ -1056,7 +1056,7 @@ struct StudyLessonResult: View {
                 StudySound.tap.play()
                 if page < milestones.count { page += 1 } else { done() }
             }
-            .frame(maxWidth: 560).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity)
+            .frame(maxWidth: ReadableWidth.form.rawValue).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity)
             .background(StudyTheme.background).accessibilityIdentifier("study.done")
         }
         .sensoryFeedback(.impact(weight: .heavy), trigger: stage) { _, new in (2...4).contains(new) && new - 1 <= session.stars }
@@ -1125,7 +1125,7 @@ struct StudyLessonResult: View {
                         .studyRise(stage >= 6)
                     }
                 }
-                .padding(.horizontal, 18).padding(.bottom, 20).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .padding(.horizontal, 18).padding(.bottom, 20).readableWidth(.form)
             }
             if !empty, !reduceMotion {
                 StudyConfetti(pieces: session.stars == 3 ? 140 : session.stars == 2 ? 80 : 40).allowsHitTesting(false).accessibilityHidden(true)
@@ -1227,13 +1227,13 @@ struct StudyPlacementResult: View {
                             .studyRise(shown, delay: 0.45)
                     }
                 }
-                .padding(.horizontal, 18).padding(.bottom, 20).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .padding(.horizontal, 18).padding(.bottom, 20).readableWidth(.form)
             }
             if ahead, !reduceMotion { StudyConfetti(pieces: 90).allowsHitTesting(false).accessibilityHidden(true) }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             StudyMainButton(title: L10n.text("Start Learning"), symbol: "play.fill") { StudySound.tap.play(); done() }
-                .frame(maxWidth: 560).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity)
+                .frame(maxWidth: ReadableWidth.form.rawValue).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity)
                 .background(StudyTheme.background).accessibilityIdentifier("study.done")
         }
         .sensoryFeedback(.success, trigger: shown)

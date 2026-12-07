@@ -202,6 +202,8 @@ struct TEGNALApp: App {
                 }
                 #endif
             }
+            // Every screen splits rather than stretches by the window's width class (docs/plans/large-screen.md).
+            .measuresLayoutClass()
             .task(id: launchRequest) {
                 let request = launchRequest
                 // After a settings change, visible feeds own the fresh request.
@@ -345,5 +347,6 @@ struct TEGNALApp: App {
         }
         // A new cheat-sheet edition, checked now and then while the app is away, when its alerts are on.
         .backgroundTask(.appRefresh(LabSheetAlerts.task)) { await LabSheetAlerts.check() }
+        .commands { AppCommands(env: env) }
     }
 }

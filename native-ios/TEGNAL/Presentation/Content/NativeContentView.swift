@@ -126,6 +126,7 @@ public struct NativeContentView: View {
                               savesProgress: savesProgress, images: images, readerIDs: readerSequence.ids, sequence: readerSequence, willCloseManga: willCloseManga)
                 .environment(\.discoveryContext, gallery.context)
                 .presentationDetents([.large]).presentationDragIndicator(.visible)
+                .workInformationSizing()
         }
         .appFullScreenCover(item: $presentedReader, onDismiss: {
             if let readerSearch { self.readerSearch = nil; path.append(.query(readerSearch)) }
@@ -657,6 +658,13 @@ private struct GalleryFeedView: View {
             else if isMainFeed { ExploreOpening.language = language }
         }
         .onChange(of: query.sort) { _, sort in if isMainFeed { ExploreOpening.sort = sort } }
+        // A link dropped from another app (Safari, Notes, a Split View neighbour) opens like one typed in the field.
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first(where: { ContentRoute.initial($0.absoluteString) != nil }) else { return false }
+            searchText = url.absoluteString
+            submitSearch()
+            return true
+        }
         .onChange(of: [groupsArtists, groupsUnknownArtists]) { keepTopWork(using: scrollProxy) }
         .task(id: "\(isSearchFocused):\(searchText)") {
             suggestions = []; suggesting = false
@@ -1247,6 +1255,8 @@ struct ThumbnailTaps: ViewModifier {
                 }
             }
             .onDisappear { waiting?.cancel(); waiting = nil }
+            // Every card opened by a tap answers a pointer the same way (iPad trackpad, Mac).
+            .hoverEffect(.highlight)
     }
 }
 
@@ -1623,8 +1633,75 @@ struct GalleryWorkInformation: View {
     @State private var bookmark: ContentBookmark?
     @State private var savedIDs = Set<Int64>()
     @State private var saveFeedback: WorkSaveFeedback?
+    /// Room the information is given: in a sheet that is the sheet's width, not the window's.
+    @State private var width: CGFloat = 0
+    /// Wide enough for the cover and its actions in a column of their own, beside the rest.
+    private var splits: Bool { showsCover && width >= Self.splitWidth }
+    static let splitWidth: CGFloat = 760
 
     var body: some View {
+        Group {
+            if splits { columns } else { single }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .workSaveFeedback($saveFeedback, identifier: "content.toast")
+        .appSheet(item: $bookmark) { target in
+            AddWorkSheet(initialText: String(target.id)).environment(\.discoveryContext, discovery)
+        }
+        .task {
+            guard links != nil else { return }
+            do {
+                let observation = ValueObservation.tracking { db in
+                    Set(try Int64.fetchAll(db, sql: "SELECT gallery_id FROM works"))
+                }
+                for try await ids in observation.values(in: env.database.dbWriter) { savedIDs = ids }
+            } catch { /* Saved marks are a hint, so a dropped observation keeps the last ones. */ }
+        }
+    }
+
+    /// Width of the cover column; the rest of the window holds tags, pages and related works.
+    private var leadWidth: CGFloat { width >= 1100 ? 420 : 360 }
+
+    private var columns: some View {
+        GeometryReader { viewport in
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    GalleryInformation(gallery: gallery, cover: cover, coverFinished: coverFinished,
+                        showsCover: true, read: read,
+                        bookmark: { bookmark = ContentBookmark(id: gallery.id) }, search: search,
+                        openVersion: links?.openVersion, savedIDs: savedIDs, parts: .lead,
+                        coverHeight: min(viewport.size.height * 0.6, (leadWidth - 40) / 0.72))
+                        .padding(20)
+                }
+                .scrollIndicators(.hidden)
+                .frame(width: leadWidth)
+                .accessibilityIdentifier("content.detail.lead")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
+                        GalleryInformation(gallery: gallery, cover: nil, coverFinished: true, showsCover: false, read: read,
+                            bookmark: { bookmark = ContentBookmark(id: gallery.id) }, search: search,
+                            openVersion: links?.openVersion, savedIDs: savedIDs, parts: .details)
+                        if let source = links?.source { WorkExtrasSection(galleryID: gallery.id, source: source) }
+                        GalleryDetailPreviews(gallery: gallery, images: images, enabled: previewsEnabled, select: selectPage)
+                            .frame(minHeight: previewsEnabled ? nil : viewport.size.height, alignment: .topLeading)
+                            // Beside the cover the pages are in view without scrolling, so they load once
+                            // their place shows, as they would after a scroll on a phone.
+                            .onGeometryChange(for: Bool.self) { geometry in
+                                geometry.frame(in: .named("gallery.detailViewport")).minY < viewport.size.height - 44
+                            } action: { if $0 { previewsEnabled = true } }
+                        if let links, previewsEnabled, gallery.relatedIDs?.isEmpty == false {
+                            GalleryRelatedWorks(gallery: gallery, images: images, links: links, savedIDs: savedIDs, feedback: $saveFeedback)
+                        }
+                        MangaContentControls(gallery: gallery)
+                    }.padding(.vertical, 20).padding(.trailing, 20).padding(.leading, 8)
+                }
+                .coordinateSpace(name: "gallery.detailViewport")
+                .accessibilityIdentifier("content.detail.scroll")
+            }
+        }
+    }
+
+    private var single: some View {
         GeometryReader { viewport in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -1647,19 +1724,6 @@ struct GalleryWorkInformation: View {
             }
             .coordinateSpace(name: "gallery.detailViewport")
             .accessibilityIdentifier("content.detail.scroll")
-        }
-        .workSaveFeedback($saveFeedback, identifier: "content.toast")
-        .appSheet(item: $bookmark) { target in
-            AddWorkSheet(initialText: String(target.id)).environment(\.discoveryContext, discovery)
-        }
-        .task {
-            guard links != nil else { return }
-            do {
-                let observation = ValueObservation.tracking { db in
-                    Set(try Int64.fetchAll(db, sql: "SELECT gallery_id FROM works"))
-                }
-                for try await ids in observation.values(in: env.database.dbWriter) { savedIDs = ids }
-            } catch { /* Saved marks are a hint, so a dropped observation keeps the last ones. */ }
         }
     }
 }
@@ -1778,22 +1842,30 @@ private struct GalleryInformation: View {
     let search: ((String) -> Void)?
     let openVersion: ((Int64) -> Void)?
     let savedIDs: Set<Int64>
+    /// Which part to show: all of it, or on a wide window the cover column (`lead`) and the rest (`details`) apart.
+    var parts: Parts = .all
+    var coverHeight: CGFloat = WorkDetailCover.standardHeight
+    enum Parts { case all, lead, details }
     @Environment(AppEnvironment.self) private var env
     private var suggestion: GalleryVersion? {
         gallery.suggestedVersion(for: PreferredWorkLanguage.resolved).flatMap { env.hiddenMangaGalleryIDs.contains($0.id) ? nil : $0 }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if showsCover { WorkDetailCover(image: cover, loading: !coverFinished) }
-            GalleryDetailHeading(title: gallery.title, metadata: gallery.headingMetadata)
-                .padding(.horizontal, GalleryDetailInset.label)
-            VStack(spacing: 11) {
-                GalleryDetailActions(read: read, bookmark: bookmark)
-                if let openVersion, let suggestion {
-                    GalleryVersionSuggestion(version: suggestion) { openVersion(suggestion.id) }
+            if parts != .details {
+                if showsCover { WorkDetailCover(image: cover, loading: !coverFinished, height: coverHeight) }
+                GalleryDetailHeading(title: gallery.title, metadata: gallery.headingMetadata)
+                    .padding(.horizontal, GalleryDetailInset.label)
+                VStack(spacing: 11) {
+                    GalleryDetailActions(read: read, bookmark: bookmark)
+                    if let openVersion, let suggestion {
+                        GalleryVersionSuggestion(version: suggestion) { openVersion(suggestion.id) }
+                    }
                 }
             }
-            GalleryDetailMetadata(gallery: gallery, search: search, openVersion: openVersion, savedIDs: savedIDs)
+            if parts != .lead {
+                GalleryDetailMetadata(gallery: gallery, search: search, openVersion: openVersion, savedIDs: savedIDs)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -2708,4 +2780,12 @@ struct FeedLineView<Content: View>: View, Equatable {
     @ViewBuilder let content: () -> Content
     var body: some View { content() }
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool { MainActor.assumeIsolated { lhs.key == rhs.key } }
+}
+
+extension View {
+    /// On an iPad or Mac window, work information opens as a page-sized sheet, wide enough for its cover column
+    /// and the rest side by side (docs/plans/large-screen.md); a phone keeps its full-height sheet.
+    @ViewBuilder func workInformationSizing() -> some View {
+        if #available(iOS 18.0, *) { presentationSizing(.page) } else { self }
+    }
 }

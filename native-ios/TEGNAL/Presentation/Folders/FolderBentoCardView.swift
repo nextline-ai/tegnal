@@ -119,6 +119,9 @@ struct FolderBentoFrame<Cell: View>: View {
                 .stroke(Color.white.opacity(0.15), lineWidth: style.removesPadding ? 0 : 0.5)
         )
         .shadow(color: .black.opacity(0.1), radius: style.inset(8), y: style.inset(3))
+        // A pointer (iPad trackpad, Mac) lifts the folder under it, in the card's own shape.
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: style.radius(16), style: .continuous))
+        .hoverEffect(.lift)
     }
 }
 

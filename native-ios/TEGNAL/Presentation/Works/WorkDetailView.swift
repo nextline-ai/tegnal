@@ -61,11 +61,14 @@ public struct FlowLayout: Layout {
 
 /// Reserves the thumbnail slot even during loading/failure, so actions never move under a finger.
 struct WorkDetailCover: View {
+    static let standardHeight: CGFloat = 300
     let image: UIImage?
     var loading = false
+    /// Taller in the cover column of a wide window.
+    var height: CGFloat = standardHeight
     var body: some View {
         RoundedRectangle(cornerRadius: 16).fill(Color(uiColor: .secondarySystemBackground))
-            .frame(height: 300)
+            .frame(height: height)
             .overlay {
                 CensorVeiled(image) { image in
                     if let image {

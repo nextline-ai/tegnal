@@ -43,7 +43,7 @@ struct RecapHomeView: View {
             else if let artwork { content.environment(artwork) }
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(L10n.text("Recap")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.text("Recap")).settingsTitleMode()
         .tint(TastePresentation.accent)
         .accessibilityElement(children: .contain).accessibilityIdentifier("taste.monthly")
         .toolbar {
@@ -78,7 +78,7 @@ struct RecapHomeView: View {
                 if !shelf.pastIssues.isEmpty { backIssues }
                 if shelf.issues.count >= 2 { trend }
                 privacy
-            }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 32).frame(maxWidth: 720).frame(maxWidth: .infinity)
+            }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 32).readableWidth(.text)
         }
     }
     private var masthead: some View {

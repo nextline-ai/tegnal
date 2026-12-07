@@ -107,18 +107,18 @@ struct VideoRootView: View {
                 saved: NavigationStack(path: $router.library) { tab("Saved") { VideoSavedView() } },
                 explore: NavigationStack(path: $router.explore) { tab("Explore") { VideoFeedView.exploring() } },
                 collections: NavigationStack(path: $router.tags) { tab("Tags") { VideoTagsView() } },
-                settings: NavigationStack {
+                settings: SettingsSplitHost(booru: true, video: true) {
                     SettingsHome(booru: true, video: true) {
                         // The website comes first, as in the other libraries' settings; each website's sign-in is inside it.
-                        NavigationLink { VideoSitesView() } label: {
+                        SettingsPageLink(id: "video.settings.connection") { VideoSitesView() } label: {
                             LabeledContent { Text(VideoStore.shared.selectedSite?.name ?? "").lineLimit(1) } label: {
                                 Label { Text(L10n.text("Website Connection")) } icon: { SettingsIconTile(symbol: "globe", tint: .blue) }
                             }
                         }.accessibilityIdentifier("video.settings.connection")
-                        NavigationLink { VideoSettingsView() } label: {
+                        SettingsPageLink(id: "video.settingsLink") { VideoSettingsView() } label: {
                             Label { Text(L10n.text("Video Playback")) } icon: { SettingsIconTile(symbol: "play.rectangle.fill", tint: .orange) }
                         }.accessibilityIdentifier("video.settingsLink")
-                        NavigationLink { RecapHomeView(video: true) } label: {
+                        SettingsPageLink(id: "video.recapLink") { RecapHomeView(video: true) } label: {
                             Label { Text(L10n.text("Recap")) } icon: { SettingsIconTile(symbol: "book.pages.fill", tint: .indigo) }
                         }.accessibilityIdentifier("video.recapLink")
                         // The chatbots open as their own space over everything, as from image mode's settings.

@@ -54,7 +54,7 @@ struct VideoSmartView: View {
                     .padding(.horizontal, 16)
             }
             .padding(.top, 16).padding(.bottom, 28)
-            .frame(maxWidth: 960).frame(maxWidth: .infinity)
+            .readableWidth(.media)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .tint(TastePresentation.accent)

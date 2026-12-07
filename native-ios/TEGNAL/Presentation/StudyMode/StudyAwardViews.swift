@@ -256,7 +256,7 @@ struct StudyAwardsGallery: View {
                     }
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 18).frame(maxWidth: 720).frame(maxWidth: .infinity)
+            .padding(.horizontal, 16).padding(.vertical, 18).readableWidth(.text)
         }
         .background(StudyTheme.background.ignoresSafeArea())
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -362,7 +362,7 @@ struct StudyAwardCelebration: View {
                 .studyRise(shown, delay: 0.8)
             Spacer(minLength: 20)
         }
-        .padding(.horizontal, 24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        .padding(.horizontal, 24).readableWidth(.form)
         .overlay(alignment: .top) { if !reduceMotion { StudyConfetti(pieces: 120).allowsHitTesting(false).accessibilityHidden(true) } }
         .sensoryFeedback(.success, trigger: shown)
         .onAppear { shown = true; StudySound.levelup.play() }
@@ -386,7 +386,7 @@ struct StudyAwardParade: View {
         .background(StudyTheme.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             StudyMainButton(title: L10n.text("Continue")) { StudySound.tap.play(); if page + 1 < awards.count { page += 1 } else { done() } }
-                .frame(maxWidth: 560).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity).accessibilityIdentifier("study.done")
+                .frame(maxWidth: ReadableWidth.form.rawValue).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity).accessibilityIdentifier("study.done")
         }
     }
 }

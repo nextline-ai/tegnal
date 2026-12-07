@@ -322,7 +322,6 @@ struct VideoFeedCell: View {
             .modifier(ThumbnailTaps(tap: { VideoPlayback.shared.open(item) }, doubleTap: doubleTap == .none ? nil : { VideoActions.perform(doubleTap, on: item) }))
             // The page is asked for while a second tap may still come, so playing starts no later for the wait.
             .simultaneousGesture(TapGesture().onEnded { if doubleTap != .none { let source = source, key = item.key; Task { _ = try? await source.detail(key: key) } } })
-            .hoverEffect(.highlight)
             .modifier(VideoHold(action: hold, item: item, openUploader: openUploader))
             .onGeometryChange(for: Bool.self) { proxy in
                 // The middle band of the screen: where the eye rests while scrolling.

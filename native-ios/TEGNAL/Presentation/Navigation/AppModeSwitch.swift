@@ -613,7 +613,7 @@ extension View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { LiquidGlassTitleCapsule(L10n.text(title)) }
-                ToolbarItem(placement: .principal) { AppModeSwitch().id(title) }
+                ToolbarItem(placement: .principal) { BarModeSwitch().id(title) }
             }
     }
 }

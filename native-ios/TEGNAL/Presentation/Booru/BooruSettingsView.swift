@@ -41,7 +41,7 @@ struct BooruServersView: View {
                 Button(L10n.text("Add a Server"), systemImage: "plus") { editing = .init() }.accessibilityIdentifier("booru.addServer")
                 ConnectFolderButton(kind: .images, identifier: "booru.addFolder")
             } header: { SettingsHelpLabel("Servers", help: "Add a supported image website, then select the servers you want to search. Each server keeps its own favorites and filters.") }
-        }.navigationTitle(L10n.text("Servers")).navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(L10n.text("Servers")).settingsTitleMode()
             .navigationDestination(item: $folderSettings) { id in
                 LocalFolderSettingsView(folderID: id) {
                     guard let server = store.servers.first(where: { LocalFolders.folder(server: $0)?.id == id }) else { return }
@@ -563,16 +563,16 @@ struct BooruMoreView: View {
     var body: some View {
         SettingsHome(booru: true) {
             // The servers and the places they lead come first, as an account does in the system Settings app.
-            NavigationLink { BooruServersView() } label: {
+            SettingsPageLink(id: "booru.serversLink") { BooruServersView() } label: {
                 Label { Text(L10n.text("Servers")) } icon: { SettingsIconTile(symbol: "server.rack", tint: .blue) }
             }.accessibilityIdentifier("booru.serversLink")
-            NavigationLink { ChallengeLibraryView(source: source) } label: {
+            SettingsPageLink(id: "booru.challengesLink") { ChallengeLibraryView(source: source) } label: {
                 Label { Text(L10n.text("Challenge Roulette")) } icon: { SettingsIconTile(symbol: "dice.fill", tint: .purple) }
             }.accessibilityIdentifier("booru.challengesLink")
             // The chatbots open as their own space over everything, with their own dock (§8.1).
             ChatSettingsEntry(open: $chatOpen)
             if !store.servers.isEmpty {
-                NavigationLink {
+                SettingsPageLink(id: "booru.poolsLink") {
                     if store.selectedServers.count == 1, let server = store.selectedServer { BooruPoolsView(server: server, source: source) }
                     else { BooruPoolServersView(source: source) }
                 } label: {

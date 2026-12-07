@@ -116,7 +116,7 @@ struct StudySpeedView: View {
             }
             Spacer()
             StudyMainButton(title: L10n.text("Go!"), color: StudyTheme.flame, symbol: "bolt.fill") { StudySound.combo.play(); round.start() }
-                .frame(maxWidth: 560).padding(.horizontal, 18).padding(.vertical, 10).accessibilityIdentifier("study.speed.go")
+                .frame(maxWidth: ReadableWidth.form.rawValue).padding(.horizontal, 18).padding(.vertical, 10).accessibilityIdentifier("study.speed.go")
         }
     }
 
@@ -161,7 +161,7 @@ struct StudySpeedView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 18).frame(maxWidth: 600).id(question.id)
+                .padding(.horizontal, 18).frame(maxWidth: ReadableWidth.form.rawValue).id(question.id)
                 .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
             }
             Spacer(minLength: 0)
@@ -202,7 +202,7 @@ struct StudySpeedView: View {
             }.studyRise(shown, delay: 0.6)
             Spacer()
             StudyMainButton(title: L10n.text("Continue")) { StudySound.tap.play(); dismiss() }
-                .frame(maxWidth: 560).padding(.horizontal, 18).padding(.vertical, 10).accessibilityIdentifier("study.done")
+                .frame(maxWidth: ReadableWidth.form.rawValue).padding(.horizontal, 18).padding(.vertical, 10).accessibilityIdentifier("study.done")
         }
         .overlay(alignment: .top) { if round.record { StudyConfetti(pieces: 100).allowsHitTesting(false).accessibilityHidden(true) } }
         .onAppear { shown = true }
