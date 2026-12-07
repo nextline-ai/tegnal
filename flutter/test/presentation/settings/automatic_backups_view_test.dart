@@ -5,9 +5,12 @@ import 'package:tegnal/core/backup/backup_retention.dart';
 import 'package:tegnal/core/backup/update_backup.dart';
 import 'package:tegnal/core/booru/booru_store.dart';
 import 'package:tegnal/core/storage/app_database.dart';
+import 'package:tegnal/core/support/preferences.dart';
+import 'package:tegnal/core/sync/library_drive_sync.dart';
 import 'package:tegnal/presentation/settings/automatic_backups_view.dart';
 
 import '../../core/backup/backup_test_support.dart';
+import '../../core/sync/library_drive_sync_test.dart' show FakeBackend, FakeDrive;
 
 /// The backup engine does real file work, which the test clock does not wait for: give it real time.
 Future<void> _until(WidgetTester tester, bool Function() done) async {
@@ -125,6 +128,43 @@ void main() {
     expect(find.text('Restore This Backup?'), findsNothing);
     expect(model.pendingRestore, isNull);
     expect(model.items, hasLength(1), reason: 'No safety backup was made');
+  });
+
+  testWidgets('the restore question says what the other devices do, by whether library sync is on', (tester) async {
+    // docs/features/library-data-safety.md, rule 3.
+    _phone(tester);
+    final seeded = await _seeded(tester);
+    final model = seeded.model;
+    final preferences = AppPreferences.memory();
+    final sync = LibraryDriveSync(
+      backend: FakeBackend(FakeDrive()),
+      database: AppDatabase.inMemory(preferences: preferences),
+      booru: BooruStore.inMemory(preferences: preferences),
+      defaults: preferences.defaults,
+      booruDefaults: preferences.booruDefaults,
+      directory: seeded.fixture.setup.syncRecords,
+    );
+    await tester.pumpWidget(CupertinoApp(home: AutomaticBackupsView(backups: model, hasDrive: true, sync: sync)));
+    await _until(tester, () => !model.isWorking);
+    for (final on in [true, false]) {
+      sync.enabled = on;
+      await _openMenu(tester);
+      await tester.tap(find.text('Restore…'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          'Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well. Each device asks before removing many items.',
+        ),
+        on ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.textContaining('Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries.'),
+        on ? findsNothing : findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    }
+    expect(model.pendingRestore, isNull);
   });
 
   testWidgets('a backup chosen to always keep moves outside the limit, and deleting it warns more strongly', (tester) async {

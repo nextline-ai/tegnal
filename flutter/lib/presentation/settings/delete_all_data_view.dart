@@ -76,11 +76,14 @@ class DeleteAllDataView extends StatefulWidget {
 }
 
 class _Effect {
-  const _Effect(this.icon, this.tint, this.title, this.detail);
+  const _Effect(this.icon, this.tint, this.title, this.detail, {this.more});
   final IconData icon;
   final CupertinoDynamicColor tint;
   final String title;
   final String detail;
+
+  /// A second sentence, looked up on its own and shown after [detail].
+  final String? more;
 }
 
 class _DeleteAllDataViewState extends State<DeleteAllDataView> {
@@ -484,6 +487,8 @@ class _DeleteAllDataViewState extends State<DeleteAllDataView> {
               SystemColors.red,
               'Your Other Devices Start Empty Too',
               'Google Drive Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in Google Drive is deleted.',
+              // docs/features/library-data-safety.md, rule 4.
+              more: 'Each device asks before removing many items.',
             ),
           if (hasDrive)
             _Effect(CupertinoIcons.cloud_fill, SystemColors.blue, 'Backups in Google Drive Stay', 'Automatic backups in Google Drive are not deleted.'),
@@ -527,7 +532,7 @@ class _DeleteAllDataViewState extends State<DeleteAllDataView> {
   List<String> _acknowledgments(DeleteAllDataChoice choice) => switch (choice) {
     DeleteAllDataChoice.startFresh => [
       'I understand the libraries and settings on this device will be emptied.',
-      if (_syncOn) 'I understand my other devices syncing with Google Drive will be emptied too.',
+      if (_syncOn) 'I understand my other devices syncing with this library will be emptied too.',
       'I understand I can restore the backup kept longer from Automatic Backups.',
     ],
     DeleteAllDataChoice.eraseDrive => [
@@ -573,7 +578,10 @@ class _DeleteAllDataViewState extends State<DeleteAllDataView> {
                             style: TegnalType.style(17, weight: FontWeight.w600, color: label),
                           ),
                           const SizedBox(height: 4),
-                          Text(L10n.text(effect.detail), style: TegnalType.style(15, color: secondary)),
+                          Text(
+                            [L10n.text(effect.detail), if (effect.more case final more?) L10n.text(more)].join(' '),
+                            style: TegnalType.style(15, color: secondary),
+                          ),
                         ],
                       ),
                     ),

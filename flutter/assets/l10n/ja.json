@@ -3382,7 +3382,6 @@
  "Google Drive Sync Turns Off": "Google ドライブ同期がオフになります",
  "Google Drive Sync and Keep in Google Drive are turned off on this device, so nothing is sent to Google Drive again until you turn them on.": "このデバイスでGoogle ドライブ同期とGoogle ドライブに保管がオフになり、再びオンにするまでGoogle ドライブには何も送られません。",
  "A device that still syncs sends its library back to Google Drive. Turn Google Drive Sync off there before deleting.": "同期がオンのデバイスは、自分のライブラリをGoogle ドライブに送り直します。削除する前に、そのデバイスでGoogle ドライブ同期をオフにしてください。",
- "I understand my other devices syncing with Google Drive will be emptied too.": "Google ドライブで同期しているほかのデバイスも空になることを理解しました。",
  "I understand everything TEGNAL keeps in Google Drive, backups included, will be deleted for good.": "バックアップを含め、TEGNALがGoogle ドライブに保管しているものがすべて完全に削除されることを理解しました。",
  "I understand Google Drive Sync will be turned off on this device.": "このデバイスでGoogle ドライブ同期がオフになることを理解しました。",
  "Google Drive Data Deleted": "Google ドライブのデータを削除しました",
@@ -3627,5 +3626,18 @@
  "Works tagged any of %@ go in, unless they are tagged %@.": "%1$@ のどれかのタグが付いた作品が入ります。ただし %2$@ のタグが付いた作品は除きます。",
  "Images tagged any of %@ go in, unless they are tagged %@.": "%1$@ のどれかのタグが付いた画像が入ります。ただし %2$@ のタグが付いた画像は除きます。",
  "Can't Delete '%@'": "「%@」を削除できません",
- "This folder is empty, so no works move.": "空のフォルダなので、移動する作品はありません。"
+ "This folder is empty, so no works move.": "空のフォルダなので、移動する作品はありません。",
+ "Remove Them": "ここでも削除",
+ "Keep Mine": "この端末の分を残す",
+ "Remove on Other Devices": "ほかの端末でも削除",
+ "Bring Them Back": "元に戻す",
+ "Another device removed %@ saved items that are still on this device. Remove them here too? A backup is made first. Keep Mine brings them back on every device.": "ほかの端末で、この端末にまだある保存項目が%@件削除されました。この端末でも削除しますか？削除の前にバックアップを作成します。「この端末の分を残す」を選ぶと、すべての端末に戻ります。",
+ "%@ saved items are missing from this device since the last sync. Remove them on your other devices too, or bring them back here?": "前回の同期のあと、この端末から保存項目が%@件なくなりました。ほかの端末でも削除しますか？それともこの端末に戻しますか？",
+ "Many Items Are Missing": "多くの項目がなくなっています",
+ "Items Removed on Another Device": "ほかの端末で削除された項目",
+ "Waiting for your answer. Nothing is synced until then.": "回答を待っています。それまでは何も同期されません。",
+ "Library sync is on, so your other devices follow the restored library too: what it lacks is removed there as well.": "ライブラリの同期がオンのため、ほかの端末も復元したライブラリに合わせます。バックアップにない項目はほかの端末からも削除されます。",
+ "Library sync is off, so your other devices are not changed. Turning sync on later merges the libraries.": "ライブラリの同期がオフのため、ほかの端末は変わりません。あとで同期をオンにすると、ライブラリが統合されます。",
+ "I understand my other devices syncing with this library will be emptied too.": "このライブラリを同期しているほかの端末も空になることを理解しました。",
+ "Each device asks before removing many items.": "多くの項目を削除する前に、それぞれの端末で確認します。"
 }
