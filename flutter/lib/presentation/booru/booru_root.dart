@@ -1,5 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../../core/local_folders/local_folders.dart' show LocalFolderKind;
+
 import '../../core/content/content_environment.dart';
 import '../../core/support/l10n.dart';
 import '../design/tegnal_theme.dart';
@@ -128,6 +130,7 @@ class _SetupGate extends StatelessWidget {
                 state: booru.state,
                 booru: booru.store,
                 importLinks: importLinks?.call(),
+                folderKind: LocalFolderKind.images,
                 topInset: top,
                 bottomInset: tabBarClearance(context),
               ),

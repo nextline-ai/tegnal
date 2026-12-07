@@ -30,6 +30,8 @@ import '../navigation/app_state.dart';
 import '../navigation/root_tab_view.dart';
 import '../works/search_controls.dart';
 import '../works/works_models.dart' show ScrollSearchVisibility;
+import '../../core/local_folders/local_folder_images.dart';
+import '../local_folders/local_folder_views.dart';
 import 'booru_common.dart';
 import 'booru_embedded_browser_view.dart';
 import 'booru_post_view.dart';
@@ -128,7 +130,20 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   late bool _browsing = _showsBrowser;
 
   /// `useEmbeddedBrowser && challenge == nil`: the website replaces the grid. A character's task needs the grid's pictures.
-  bool get _showsBrowser => _booru.useEmbeddedBrowser && widget.challenge == null && ChatStore.live.value?.run?.resident != true;
+  bool get _showsBrowser =>
+      _booru.useEmbeddedBrowser &&
+      widget.challenge == null &&
+      ChatStore.live.value?.run?.resident != true &&
+      // A folder on this device has no website to show.
+      !(_servers.isNotEmpty && _servers.every((server) => server.isLocalFolder));
+
+  /// Read folders again with the list, so a connected folder's tiles follow a refresh.
+  int _folderRevision = 0;
+
+  /// How many folder tiles each connected folder shows above the list, by server.
+  final _tileCounts = <String, int>{};
+
+  bool get _showsFolderTiles => _query.isEmpty && widget.header == null && _loader.firstPage <= 1;
 
   /// The chatbots' store this list follows, once it is made.
   ChatStore? _chat;
@@ -463,6 +478,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   }
 
   Future<void> _refresh() async {
+    setState(() => _folderRevision++);
     final text = _search.text.trim();
     if (_query != text) {
       setState(() => _query = text);
@@ -606,6 +622,22 @@ class _BooruFeedViewState extends State<BooruFeedView> {
                       child: ExplorePageHeader(page: _loader.firstPage, previous: () => _jump(_loader.firstPage - 1), first: () => _jump(1)),
                     ),
                   ),
+                // A connected folder's own folders, to step into, above its images.
+                if (_showsFolderTiles)
+                  for (final server in _servers.where((server) => server.isLocalFolder && (pool == null || _servers.length == 1)))
+                    SliverToBoxAdapter(
+                      child: LocalFolderTiles(
+                        key: ValueKey('folder.tiles.${server.id}'),
+                        booru: _booru,
+                        server: server,
+                        pool: pool,
+                        revision: _retry + _folderRevision,
+                        open: (context, pool) => BooruFeedView.push(context, booru: _booru, server: server, pool: pool),
+                        onCount: (count) {
+                          if (_tileCounts[server.id] != count) setState(() => _tileCounts[server.id] = count);
+                        },
+                      ),
+                    ),
                 ..._feedSlivers(context, posts, pool),
               ],
             )
@@ -815,6 +847,11 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     final pool = widget.pool;
     final hasAccessible = _loader.posts.any(_booru.store.isVisible);
+    final onlyFolders = _servers.isNotEmpty && _servers.every((server) => server.isLocalFolder);
+    // Folder tiles above the list leave out "No Posts" under them.
+    final showsTiles = _showsFolderTiles && _servers.any((server) => (_tileCounts[server.id] ?? 0) > 0);
+    final empty =
+        _loader.didLoad && !_loader.loading && _loader.errors.isEmpty && _loader.visiblePosts.isEmpty && (!_loader.hasMore || hasAccessible) && !showsTiles;
     return Column(
       children: [
         if (_loader.loading)
@@ -845,7 +882,13 @@ class _BooruFeedViewState extends State<BooruFeedView> {
               openBrowser: () => _openBrowser(server.id),
             ),
           ],
-        if (_loader.didLoad && !_loader.loading && _loader.errors.isEmpty && _loader.visiblePosts.isEmpty && (!_loader.hasMore || hasAccessible))
+        if (empty && onlyFolders && _query.isEmpty && !hasAccessible)
+          ContentUnavailable(
+            icon: CupertinoIcons.folder,
+            title: L10n.text('No Images'),
+            message: L10n.text('This folder has no images yet. Add some in the Files app, then pull to refresh.'),
+          )
+        else if (empty)
           ContentUnavailable(
             icon: CupertinoIcons.photo_on_rectangle,
             title: L10n.text(!hasAccessible ? (pool == null ? 'No Posts' : 'No Available Posts') : 'Posts Hidden'),
@@ -857,13 +900,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
                   : 'These posts match your blacklist. You can load the next page.',
             ),
           ),
-        if (pool != null &&
-            _loader.didLoad &&
-            !_loader.loading &&
-            _loader.errors.isEmpty &&
-            _loader.visiblePosts.isEmpty &&
-            (!_loader.hasMore || hasAccessible))
-          _BrowserLinkButton(title: L10n.text('Open in Browser'), onPressed: _openBrowser),
+        if (pool != null && empty && !onlyFolders) _BrowserLinkButton(title: L10n.text('Open in Browser'), onPressed: _openBrowser),
         if (_loader.hasMore)
           Padding(
             padding: const EdgeInsets.only(top: 8),

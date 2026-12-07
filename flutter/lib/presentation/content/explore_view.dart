@@ -1,4 +1,8 @@
 import 'dart:async';
+
+import '../../core/local_folders/local_folders.dart';
+import '../local_folders/local_folder_views.dart' show LocalFolderConnect;
+
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -296,6 +300,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
       _picksNoSite || widget.content.listsSeveralComicSites ? '*${widget.content.listedComicSites.join(',')}' : widget.content.mangaSiteAddress;
 
   /// Every connected website unpicked in the website menu.
+  /// Every listed site is a connected folder.
+  bool get _listsOnlyFolders => widget.content.listedComicSites.isNotEmpty && widget.content.listedComicSites.every(LocalFolders.isSite);
+
   bool get _picksNoSite => widget.content.listedComicSites.isEmpty && widget.content.comicSites.isNotEmpty;
   String? _loadedSite;
 
@@ -323,7 +330,13 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     final key = '$_feedSite|$site|${_loader.didLoad}';
     if (key == _noticeKey) return;
     _noticeKey = key;
-    if (!_loader.didLoad || _browsesArtist || _browsesTag || site.isEmpty || !widget.content.listedComicSites.contains(site) || !_readsConnectedSites) {
+    if (!_loader.didLoad ||
+        _browsesArtist ||
+        _browsesTag ||
+        site.isEmpty ||
+        LocalFolders.isSite(site) ||
+        !widget.content.listedComicSites.contains(site) ||
+        !_readsConnectedSites) {
       if (_siteNotice != null) setState(() => _siteNotice = null);
       return;
     }
@@ -744,6 +757,8 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
       onSelected: (value) => _changeQuery(_query.copyWith(sort: value)),
     );
     final layout = GridColumnsButton.comics(content: widget.content);
+    // A connected folder has no languages, categories or website orders: its works are newest first.
+    if (_listsOnlyFolders) return Row(children: [const Spacer(), layout]);
     // `ViewThatFits`: one row when it fits, otherwise category moves below.
     return LayoutBuilder(
       builder: (context, constraints) => _FitsInRow(
@@ -883,9 +898,10 @@ class ComicSiteMenu extends StatelessWidget {
     final addWork = this.addWork;
     // Image mode's server menu, listing the connected comics websites.
     return LibrarySiteMenu(
-      sites: [for (final site in content.comicSites) LibrarySite(id: site, name: site)],
+      sites: [for (final site in content.comicSites) LibrarySite(id: site, name: LocalFolders.displayName(site))],
       picking: LibrarySitesSeveral(isOn: content.listedComicSites.contains, toggle: content.toggleListedComicSite),
-      label: '${L10n.text('Website')}: ${listed.isEmpty ? L10n.text('No websites selected') : listed.join(', ')}',
+      label: '${L10n.text('Website')}: ${listed.isEmpty ? L10n.text('No websites selected') : listed.map(LocalFolders.displayName).join(', ')}',
+      connectFolder: (context) => LocalFolderConnect.comics(context, content),
       extra: [if (addWork != null) ContextMenuAction(title: L10n.text('Add Work Number'), icon: CupertinoIcons.number, onSelected: addWork)],
       style: grouped ? LibrarySiteMenuStyle.grouped : LibrarySiteMenuStyle.alone,
     );

@@ -9,6 +9,7 @@ import '../content/site_account.dart';
 import '../storage/app_database.dart';
 import '../storage/folder_rules.dart';
 import '../lab/lab_records.dart';
+import '../local_folders/local_folders.dart';
 import '../study/study_store.dart';
 import '../support/preferences.dart';
 import '../support/sql_database.dart';
@@ -478,7 +479,24 @@ class BooruStore extends ChangeNotifier implements SmartFolderLibrary {
     revision += 1;
   }
 
+  /// Connects a picked folder as one more server and shows it.
+  Future<BooruServer> connectFolder({required String location, required String name}) async {
+    final folder = await LocalFolders.add(location: location, name: name, kind: LocalFolderKind.images);
+    final server =
+        servers.where((server) => Uri.tryParse(server.baseURL)?.host == folder.siteKey).firstOrNull ??
+        // The engine is never used: a folder server is read by `LocalFolderImages`.
+        BooruServer(name: folder.name, baseURL: folder.serverURL, engine: BooruEngine.gelbooru);
+    if (!servers.any((other) => other.id == server.id)) saveServer(server);
+    // Saving the first server may already choose it; it is added to what is chosen, never toggled off.
+    if (!selectedServerIDs.contains(server.id)) setSelectedServers([...selectedServerIDs, server.id]);
+    return server;
+  }
+
   void deleteServer(BooruServer server) {
+    if (LocalFolders.isServer(server.baseURL)) {
+      final folder = LocalFolders.folderForServer(server);
+      if (folder != null) LocalFolders.remove(folder.id);
+    }
     credentials.save(const BooruCredentials(), server.id);
     database.write((db) {
       for (final payload in db.column<Uint8List>('SELECT payload FROM favorites WHERE server_id = ?', [server.id])) {

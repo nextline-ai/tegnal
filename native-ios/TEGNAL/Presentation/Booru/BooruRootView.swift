@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import SwiftUI
 
 private struct BooruBrowsingModeKey: EnvironmentKey {
@@ -75,15 +76,17 @@ struct BooruRootView: View {
 }
 
 struct BooruSetupView: View {
-    var body: some View { WebsiteSetupView() }
+    var body: some View { WebsiteSetupView(folderKind: .images) }
 }
 
 struct WebsiteSetupView: View {
     var connectionIdentifier = "booru.setupAddress"
     var mangaImportIdentifier = "website.importMangaViewer"
+    /// Offers a folder on this device in place of a website.
+    var folderKind: LocalFolder.Kind? = nil
     var body: some View {
         ScrollView {
-            WebsiteSetupContent(connectionIdentifier: connectionIdentifier, mangaImportIdentifier: mangaImportIdentifier)
+            WebsiteSetupContent(connectionIdentifier: connectionIdentifier, mangaImportIdentifier: mangaImportIdentifier, folderKind: folderKind)
                 .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }.background(Color(uiColor: .systemGroupedBackground))
     }
@@ -92,6 +95,7 @@ struct WebsiteSetupView: View {
 struct WebsiteSetupContent: View {
     var connectionIdentifier = "booru.setupAddress"
     var mangaImportIdentifier = "website.importMangaViewer"
+    var folderKind: LocalFolder.Kind? = nil
     @State private var showConnection = false
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -104,6 +108,16 @@ struct WebsiteSetupContent: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 8)
             }.buttonStyle(.borderedProminent).controlSize(.large)
                 .accessibilityIdentifier(connectionIdentifier)
+            if let folderKind {
+                ConnectFolderButton(kind: folderKind, identifier: "setup.connectFolder") {
+                    Label(L10n.text("Use a Folder on This Device"), systemImage: "folder")
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                }.buttonStyle(.bordered).controlSize(.large)
+                Text(folderKind == .comics
+                     ? L10n.text("Comics you already have: each folder of images is read as one work.")
+                     : L10n.text("Images you already have: browse the folder and the folders inside it."))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             WebsiteModeGuide()
             WebsiteImportLinks(mangaImportIdentifier: mangaImportIdentifier)
         }.appSheet(isPresented: $showConnection) { WebsiteConnectionEditor(server: nil) }
@@ -150,8 +164,12 @@ struct LibrarySiteMenu<Extra: View>: View {
     /// What VoiceOver reads: the kind of list, then what is chosen.
     let accessibilityLabel: String
     let identifier: String
+    /// Offers connecting a folder on this device as one more site of this library.
+    var connectFolder: ((URL) throws -> Void)? = nil
     @ViewBuilder var extra: () -> Extra
     @State private var connecting = false
+    @State private var choosingFolder = false
+    @State private var folderError: String?
 
     var body: some View {
         Group {
@@ -174,6 +192,13 @@ struct LibrarySiteMenu<Extra: View>: View {
             }
         }
         .appSheet(isPresented: $connecting) { WebsiteConnectionEditor(server: nil) }
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            guard case .success(let url) = result, let connectFolder else { return }
+            do { try connectFolder(url) } catch { folderError = error.localizedDescription }
+        }
+        .alert(L10n.text("Couldn’t Connect the Folder"), isPresented: Binding(get: { folderError != nil }, set: { if !$0 { folderError = nil } })) {
+            Button(L10n.text("OK"), role: .cancel) {}
+        } message: { Text(folderError ?? "") }
         .accessibilityLabel(accessibilityLabel)
         // Voice Control is told the short name before the list of what is chosen.
         .accessibilityInputLabels([accessibilityLabel.components(separatedBy: ":").first ?? accessibilityLabel, accessibilityLabel])
@@ -187,6 +212,10 @@ struct LibrarySiteMenu<Extra: View>: View {
             Divider()
             extra()
             Button(L10n.text("Connect a Website"), systemImage: "plus") { connecting = true }
+            if connectFolder != nil {
+                Button(L10n.text("Connect a Folder"), systemImage: "folder.badge.plus") { choosingFolder = true }
+                    .accessibilityIdentifier(identifier + ".connectFolder")
+            }
         } label: {
             // The same mark in every library: which websites this screen shows.
             Image(systemName: "server.rack").font(.system(size: 17, weight: .medium))
@@ -196,8 +225,10 @@ struct LibrarySiteMenu<Extra: View>: View {
 }
 
 extension LibrarySiteMenu where Extra == EmptyView {
-    init(sites: [Site], picking: Picking, compact: Bool = true, accessibilityLabel: String, identifier: String) {
-        self.init(sites: sites, picking: picking, compact: compact, accessibilityLabel: accessibilityLabel, identifier: identifier) { EmptyView() }
+    init(sites: [Site], picking: Picking, compact: Bool = true, accessibilityLabel: String, identifier: String,
+         connectFolder: ((URL) throws -> Void)? = nil) {
+        self.init(sites: sites, picking: picking, compact: compact, accessibilityLabel: accessibilityLabel, identifier: identifier,
+                  connectFolder: connectFolder) { EmptyView() }
     }
 }
 
@@ -218,7 +249,7 @@ struct BooruServerMenu: View {
                             store.perform { try store.toggleServer(server) }
                         }), compact: compact,
                         accessibilityLabel: L10n.text("Servers") + ": " + (store.selectedServerIDs.isEmpty ? L10n.text("None") : store.selectedServers.map(\.displayName).joined(separator: ", ")),
-                        identifier: "booru.server")
+                        identifier: "booru.server", connectFolder: { try store.connectFolder($0) })
     }
 }
 
@@ -378,6 +409,8 @@ struct BooruFeedView: View {
     @State private var suggesting = false
     @State private var suggestionError: String?
     @State private var retry = 0
+    /// Read folders again with the list, so a connected folder's tiles follow a refresh.
+    @State private var folderRevision = 0
     @State private var validating: BooruServer?
     @State private var accountServer: BooruServer?
     @State private var browserServerID: String?
@@ -583,6 +616,12 @@ struct BooruFeedView: View {
                     if loader.firstPage > 1 && pool == nil {
                         ExplorePageHeader(page: loader.firstPage, identifier: "booru.page", previous: { jump(to: loader.firstPage - 1) }, first: { jump(to: 1) })
                     }
+                    // A connected folder's own folders, to step into, above its images.
+                    if query.isEmpty && header == nil && loader.firstPage <= 1 {
+                        ForEach(servers.filter { $0.isLocalFolder && (pool == nil || servers.count == 1) }) { server in
+                            LocalFolderTiles(server: server, pool: pool, source: source, revision: retry + folderRevision)
+                        }
+                    }
                     BooruPostGrid(posts: visiblePosts, showsFavoriteIndicator: true, surroundingPadding: 16, topMarginScale: pool == nil ? 0.5 : 1, prefetch: {
                         if loader.hasMore && !loader.loading { Task { await load(reset: false) } }
                     }, feedback: { saveFeedback = $0 }, openArtist: groupsArtists ? { artist in searchText = artist; submit(artist) } : nil, columnsMemo: gridColumns) { viewerPosition = $0; selectedPost = $0; challenge?.select($0) }.environment(\.discoveryContext, discovery)
@@ -611,9 +650,14 @@ struct BooruFeedView: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 18))
                     }
-                    if loader.didLoad && !loader.loading && loader.errors.isEmpty && visiblePosts.isEmpty && (!loader.hasMore || hasAccessiblePosts) {
-                        ContentUnavailableView(L10n.text(!hasAccessiblePosts ? (pool == nil ? "No Posts" : "No Available Posts") : "Posts Hidden"), systemImage: "photo.on.rectangle", description: Text(L10n.text(!hasAccessiblePosts ? (pool == nil ? "Try different tags or another server." : "This website returned no posts for this pool. It may be empty or its posts may no longer be available.") : "These posts match your blacklist. You can load the next page.")))
-                        if pool != nil {
+                    if loader.didLoad && !loader.loading && loader.errors.isEmpty && visiblePosts.isEmpty && (!loader.hasMore || hasAccessiblePosts)
+                        && !(query.isEmpty && servers.contains { LocalFolderTiles.Shown.shared.count(server: $0, pool: pool) > 0 }) {
+                        if !servers.isEmpty && servers.allSatisfy(\.isLocalFolder) && query.isEmpty && hasAccessiblePosts == false {
+                            ContentUnavailableView(L10n.text("No Images"), systemImage: "folder", description: Text(L10n.text("This folder has no images yet. Add some in the Files app, then pull to refresh.")))
+                        } else {
+                            ContentUnavailableView(L10n.text(!hasAccessiblePosts ? (pool == nil ? "No Posts" : "No Available Posts") : "Posts Hidden"), systemImage: "photo.on.rectangle", description: Text(L10n.text(!hasAccessiblePosts ? (pool == nil ? "Try different tags or another server." : "This website returned no posts for this pool. It may be empty or its posts may no longer be available.") : "These posts match your blacklist. You can load the next page.")))
+                        }
+                        if pool != nil && !servers.allSatisfy(\.isLocalFolder) {
                             Button(L10n.text("Open in Browser"), systemImage: "globe") { openBrowser() }
                         }
                     }
@@ -667,6 +711,7 @@ struct BooruFeedView: View {
     }
 
     private func refresh() async {
+        folderRevision += 1
         let value = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if query != value { query = value }
         else {

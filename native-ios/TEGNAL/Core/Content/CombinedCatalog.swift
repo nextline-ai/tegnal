@@ -88,6 +88,13 @@ final class SiteContent: ContentProviding, WorkExtrasProviding, Sendable {
     }
 }
 
+/// The reader of a connected site: a connected folder's own, or the website's.
+enum ComicSource {
+    static func `for`(_ site: String) -> any ContentProviding {
+        LocalFolderContent.for(site) ?? SiteContent.for(site)
+    }
+}
+
 /// A work in a list that shows several websites: its number means something only together
 /// with the website it came from.
 struct FeedItem: Hashable, Sendable {
@@ -124,7 +131,7 @@ actor CombinedCatalog {
     /// Works left out because another website already showed them.
     private(set) var leftOut = 0
 
-    init(pageSize: Int = 24, sourceFor: @escaping SourceFor = { SiteContent.for($0) }) {
+    init(pageSize: Int = 24, sourceFor: @escaping SourceFor = { ComicSource.for($0) }) {
         self.pageSize = pageSize
         self.sourceFor = sourceFor
     }

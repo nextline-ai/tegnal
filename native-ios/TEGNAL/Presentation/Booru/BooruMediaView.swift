@@ -282,6 +282,12 @@ actor BooruThumbnailCache {
             guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { throw BooruError.invalidResponse }
             return (source, nil)
         }
+        // An image in a connected folder is read where it is.
+        if server.isLocalFolder {
+            guard let file = LocalFolders.file(for: url),
+                  let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { throw BooruError.invalidResponse }
+            return (source, nil)
+        }
         let request = await BooruBrowserSession.prepare(URLRequest(url: url), server: server)
         do {
             let (file, response) = try await session.download(for: request)
@@ -1243,6 +1249,11 @@ actor BooruViewerImageCache {
     }
     func data(url: URL, server: BooruServer) async throws -> Data {
         try Task.checkCancellation()
+        // An image in a connected folder is read where it is, never copied into the cache.
+        if server.isLocalFolder {
+            guard let file = LocalFolders.file(for: url) else { throw BooruError.invalidResponse }
+            return try await Task.detached(priority: .userInitiated) { try Data(contentsOf: file, options: .mappedIfSafe) }.value
+        }
         // A downloaded image is read from the device; the server only when its file is gone.
         if let file = DownloadedPosts.shared.file(for: url), let data = try? Data(contentsOf: file, options: .mappedIfSafe),
            let image = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary), CGImageSourceGetCount(image) > 0 {

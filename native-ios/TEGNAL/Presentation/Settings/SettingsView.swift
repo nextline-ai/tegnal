@@ -36,7 +36,7 @@ public struct SettingsView: View {
 /// All unconnected modes use the same neutral website connection flow.
 struct ComicsSetupView: View {
     var body: some View {
-        WebsiteSetupView(connectionIdentifier: "comics.enterAddress", mangaImportIdentifier: "comics.importMangaViewer")
+        WebsiteSetupView(connectionIdentifier: "comics.enterAddress", mangaImportIdentifier: "comics.importMangaViewer", folderKind: .comics)
             .navigationTitle("").navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("comics.setup")
     }
@@ -58,7 +58,8 @@ struct ComicSitesView: View {
                         Button { env.toggleListedComicSite(site) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: env.listedComicSites.contains(site) ? "checkmark.circle.fill" : "circle").foregroundStyle(.tint)
-                                Text(site).foregroundStyle(.primary)
+                                if LocalFolders.isSite(site) { Image(systemName: "folder").foregroundStyle(.secondary) }
+                                Text(LocalFolders.displayName(forSite: site)).foregroundStyle(.primary)
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                         .accessibilityAddTraits(env.listedComicSites.contains(site) ? .isSelected : [])
@@ -66,7 +67,7 @@ struct ComicSitesView: View {
                         // Each website keeps its own account and check, like an image server.
                         Button { editing = site } label: { Image(systemName: "slider.horizontal.3") }
                             .buttonStyle(.borderless)
-                            .accessibilityLabel(L10n.text("Website Settings") + " " + site)
+                            .accessibilityLabel(L10n.text("Website Settings") + " " + LocalFolders.displayName(forSite: site))
                             .accessibilityIdentifier("settings.site.settings.\(site)")
                     }
                     .swipeActions { Button(L10n.text("Delete"), role: .destructive) { env.removeComicsSite(site) } }
@@ -85,10 +86,17 @@ struct ComicSitesView: View {
             Section {
                 Button { adding = true } label: { Label(L10n.text("Add Website"), systemImage: "plus") }
                     .accessibilityIdentifier("settings.addSite")
+                ConnectFolderButton(kind: .comics, identifier: "settings.addFolder")
+            } footer: {
+                Text(L10n.text("A folder on this device shows each folder of images inside it as one work."))
             }
         }
         .navigationTitle(L10n.text("Website Connection")).navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $editing) { site in ComicSiteSettingsView(site: site) }
+        .navigationDestination(item: $editing) { site in
+            if let folder = LocalFolders.folder(site: site) {
+                LocalFolderSettingsView(folderID: folder.id) { env.removeComicsSite(site) }
+            } else { ComicSiteSettingsView(site: site) }
+        }
         .appSheet(isPresented: $adding) { WebsiteConnectionEditor(server: nil) }
         .appSheet(isPresented: $ordering) { SitePriorityView() }
     }
@@ -105,7 +113,7 @@ struct SitePriorityView: View {
                 Section {
                     ForEach(sites, id: \.self) { site in
                         HStack {
-                            Text(site)
+                            Text(LocalFolders.displayName(forSite: site))
                             Spacer()
                             if env.listedComicSites.contains(site) { Image(systemName: "checkmark").foregroundStyle(.tint) }
                         }
@@ -137,6 +145,9 @@ struct ComicsConnectionCard: View {
             Button { showConnection = true } label: {
                 Label(L10n.text("Enter Website Address"), systemImage: "link")
             }.buttonStyle(.borderedProminent).accessibilityIdentifier("comics.enterAddress")
+            ConnectFolderButton(kind: .comics, identifier: "comics.connectFolder") {
+                Label(L10n.text("Use a Folder on This Device"), systemImage: "folder")
+            }.buttonStyle(.bordered)
             WebsiteImportLinks(mangaImportIdentifier: "comics.importMangaViewer").font(.subheadline)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))

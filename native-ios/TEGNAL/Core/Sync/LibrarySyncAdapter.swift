@@ -124,8 +124,11 @@ struct LibrarySyncAdapter {
                 let sql = local == "folder_works"
                     ? "SELECT f.sync_id AS folder_id, w.gallery_id AS work_id, fw.added_at FROM folder_works fw JOIN folders f ON f.id = fw.folder_id JOIN works w ON w.id = fw.work_id"
                     : "SELECT \(columns.joined(separator: ",")) FROM \(local)"
-                result += try Row.fetchAll(db, sql: sql).map { row in
-                    LibrarySyncRow(table: table, values: Dictionary(uniqueKeysWithValues: columns.map { ($0, SyncValue(row[$0] as DatabaseValue)) }))
+                result += try Row.fetchAll(db, sql: sql).compactMap { row in
+                    let values = Dictionary(uniqueKeysWithValues: columns.map { ($0, SyncValue(row[$0] as DatabaseValue)) })
+                    // Works read from a folder on this device stay on it: other devices can't open them.
+                    if let id = (values["gallery_id"] ?? values["work_id"])?.integer, LocalFolders.isWorkID(id) { return nil }
+                    return LibrarySyncRow(table: table, values: values)
                 }
             }
             return result
@@ -133,13 +136,18 @@ struct LibrarySyncAdapter {
         rows += try booru.database.read { db -> [LibrarySyncRow] in
             let servers = try Row.fetchAll(db, sql: "SELECT payload FROM servers").map { try JSONDecoder().decode(BooruServer.self, from: $0["payload"] as Data) }
             let addresses = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0.canonicalAddress) })
+            // A folder on this device and what was saved from it stay on this device.
+            let folders = Set(servers.filter { LocalFolders.isServer($0.baseURL) }.map(\.id))
             var result: [LibrarySyncRow] = []
             for (table, columns) in Self.columns where table.hasPrefix("booru.") {
                 let local = String(table.dropFirst(6))
                 for row in try Row.fetchAll(db, sql: "SELECT \(columns.joined(separator: ",")) FROM \(local)") {
                     var values = Dictionary(uniqueKeysWithValues: columns.map { ($0, SyncValue(row[$0] as DatabaseValue)) })
+                    if let id = values["server_id"]?.string, folders.contains(id) { continue }
+                    if local == "settings", let key = values["key"]?.string, key.hasPrefix("blacklist."), folders.contains(String(key.dropFirst(10))) { continue }
                     if local == "servers", let raw = values["payload"]?.data {
                         var server = try JSONDecoder().decode(BooruServer.self, from: raw)
+                        if folders.contains(server.id) { continue }
                         server.id = server.canonicalAddress
                         values["id"] = .text(server.id); values["payload"] = .blob(try Self.encode(server))
                     }
@@ -159,7 +167,7 @@ struct LibrarySyncAdapter {
             }
             // One row per recently opened image, so opens on two devices merge. A server that
             // is no longer in the list cannot place its image on another device.
-            for entry in RecentImage.stored(in: booruDefaults) {
+            for entry in RecentImage.stored(in: booruDefaults) where !folders.contains(entry.post.serverID) {
                 guard let address = addresses[entry.post.serverID] else { continue }
                 let post = entry.post.onServer(address).cloudMetadata
                 result.append(.init(table: "recent.images", values: ["server_id": .text(address), "post_id": .integer(post.postID),
@@ -167,7 +175,7 @@ struct LibrarySyncAdapter {
             }
             return result
         }
-        for entry in RecentWork.stored(in: mangaDefaults) {
+        for entry in RecentWork.stored(in: mangaDefaults) where !LocalFolders.isWorkID(entry.id) {
             rows.append(.init(table: "recent.works", values: ["id": .integer(entry.id), "payload": .blob(try Self.encode(entry))]))
         }
         for (mode, defaults, keys) in [("manga", mangaDefaults, Self.commonPreferences), ("booru", booruDefaults, Self.booruPreferences)] {

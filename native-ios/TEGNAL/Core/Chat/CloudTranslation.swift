@@ -388,7 +388,8 @@ struct CloudTranslationClient: Sendable {
         if page.effects { body["effects"] = true }
         if page.cacheOnly { body["cacheOnly"] = true }
         if let source = page.source, source.range(of: #"^[A-Za-z][A-Za-z -]{1,40}$"#, options: .regularExpression) != nil { body["source"] = source }
-        if let work = page.work, work > 0 { body["work"] = work }
+        // A work read from a folder on this device has a number only here: shared pages never meet it.
+        if let work = page.work, work > 0, !LocalFolders.isWorkID(work) { body["work"] = work }
         if let index = page.page, index >= 0 { body["page"] = index }
         return body
     }

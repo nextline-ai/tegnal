@@ -207,10 +207,10 @@ class GalleryFeedLoader extends ChangeNotifier {
   static final _siteImages = <String, PageImageStore>{};
 
   /// The reader of a work's website: in a combined list, that website's own.
-  ContentProviding sourceFor(FeedItem item) => combinedSites == null ? source : SiteContent.of(item.site);
+  ContentProviding sourceFor(FeedItem item) => combinedSites == null ? source : ComicSource.of(item.site);
 
   PageImageStore imagesFor(FeedItem item) =>
-      combinedSites == null ? images : _siteImages.putIfAbsent(item.site, () => PageImageStore(source: SiteContent.of(item.site)));
+      combinedSites == null ? images : _siteImages.putIfAbsent(item.site, () => PageImageStore(source: ComicSource.of(item.site)));
 
   /// The preview of a number in a list of one website, where a number names one work.
   GalleryFeedPreview? preview(int id) => previews.entries.where((entry) => entry.key.id == id).firstOrNull?.value;

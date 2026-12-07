@@ -7,6 +7,9 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../works/comics_tag_row.dart' show GridColumnsButton;
 import '../../app/localization.dart';
+import '../../core/local_folders/local_folder_images.dart';
+import '../../core/local_folders/local_folders.dart';
+import '../local_folders/local_folder_views.dart';
 import '../../core/booru/booru_account.dart';
 import '../../core/content/manga_urls.dart' show ContentPreferences;
 import '../../core/video/video_playback.dart' show VideoPlayback, VideoPreferences;
@@ -697,10 +700,22 @@ class _BooruServersViewState extends State<BooruServersView> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(server.displayName),
-                              Text(
-                                Uri.tryParse(server.baseURL)?.host ?? server.baseURL,
-                                style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
-                              ),
+                              if (server.isLocalFolder)
+                                Row(
+                                  children: [
+                                    Icon(CupertinoIcons.folder, size: 13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      L10n.text('Folder on This Device'),
+                                      style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                                    ),
+                                  ],
+                                )
+                              else
+                                Text(
+                                  Uri.tryParse(server.baseURL)?.host ?? server.baseURL,
+                                  style: TegnalType.style(13, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+                                ),
                             ],
                           ),
                         ),
@@ -709,7 +724,19 @@ class _BooruServersViewState extends State<BooruServersView> {
                           label: '${L10n.text('Edit')} ${server.displayName}',
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTap: () => _edit(server),
+                            onTap: () {
+                              // A connected folder offers its own settings in place of a website's.
+                              final folder = server.isLocalFolder ? LocalFolders.folderForServer(server) : null;
+                              if (folder == null) return _edit(server);
+                              LocalFolderSettingsPage.push(
+                                context,
+                                folderID: folder.id,
+                                remove: () {
+                                  final current = _booru.store.servers.where((other) => LocalFolders.folderForServer(other)?.id == folder.id).firstOrNull;
+                                  if (current != null) _booru.store.deleteServer(current);
+                                },
+                              );
+                            },
                             child: SizedBox(width: 36, height: 36, child: Icon(CupertinoIcons.slider_horizontal_3, size: 20, color: tint)),
                           ),
                         ),
@@ -725,6 +752,17 @@ class _BooruServersViewState extends State<BooruServersView> {
                   Icon(CupertinoIcons.plus, size: 22, color: tint),
                   const SizedBox(width: 12),
                   Text(L10n.text('Add a Server'), style: TegnalType.style(17, color: tint)),
+                ],
+              ),
+            ),
+            FormRow(
+              key: const Key('booru.addFolder'),
+              onTap: () => LocalFolderConnect.images(context, _booru.store),
+              child: Row(
+                children: [
+                  Icon(CupertinoIcons.folder_badge_plus, size: 22, color: tint),
+                  const SizedBox(width: 12),
+                  Text(L10n.text('Connect a Folder'), style: TegnalType.style(17, color: tint)),
                 ],
               ),
             ),

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../support/preferences.dart';
 import '../support/swift_json.dart';
 import '../support/swift_url.dart';
+import '../local_folders/local_folders.dart';
 import 'cover_queue.dart';
 import 'fixture_content_source.dart';
 import 'gallery_content.dart';
@@ -115,6 +116,8 @@ class ContentEnvironment extends ChangeNotifier {
       }
     }
     ComicSites.remove(site);
+    final folder = LocalFolders.folderForSite(site);
+    if (folder != null) LocalFolders.remove(folder.id);
     // A removed website's account goes with it.
     SiteAccount.signOutAt(site);
     CoverFillGuard.forget();
@@ -384,6 +387,19 @@ class ContentEnvironment extends ChangeNotifier {
     // As for image servers, a site is the same with or without `www.`, and its other hosts
     // are named from the bare one.
     return host.startsWith('www.') ? host.substring(4) : host;
+  }
+
+  /// Connects a picked folder as a comics site and checks it, so Explore shows its works at once.
+  /// A folder alone is enough to use comics mode without any website.
+  Future<LocalFolder> connectComicsFolder({required String location, required String name}) async {
+    final folder = await LocalFolders.add(location: location, name: name, kind: LocalFolderKind.comics);
+    ComicSites.add(folder.siteKey);
+    isSiteVerified = true;
+    if (_mangaSiteAddress != folder.siteKey) mangaSiteAddress = folder.siteKey;
+    _chosenComicSites = null;
+    browserPreferences.remove('manga.exploreSites');
+    notifyListeners();
+    return folder;
   }
 
   bool verifySite(String input) {

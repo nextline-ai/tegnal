@@ -57,6 +57,8 @@ class MainActivity : FlutterActivity() {
     private var pendingCreate: Pair<File, MethodChannel.Result>? = null
     private var pendingOpen: MethodChannel.Result? = null
     private var pendingFolder: MethodChannel.Result? = null
+    private var pendingFolderTree: MethodChannel.Result? = null
+    private val localFolders by lazy(LazyThreadSafetyMode.NONE) { LocalFolderFiles(applicationContext) }
     private var pendingUnlock: MethodChannel.Result? = null
     /// Video mode's player: leaving the app floats it in its own window while this is set.
     private var pictureInPictureArmed = false
@@ -346,6 +348,14 @@ class MainActivity : FlutterActivity() {
                 // Downloads go where the Files app can open them without a storage permission.
                 "downloadRoot" -> result.success(downloadRoot())
                 "pickFolder" -> pickFolder(result)
+                // Folders on this device read in place (LocalFolderFiles.kt), no storage permission.
+                "pickFolderTree" -> pickFolderTree(result)
+                "folderReadable" -> localFolders.run(result) { localFolders.readable(call.argument<String>("uri") ?: "") }
+                "folderChildren" -> localFolders.run(result) { localFolders.children(call.argument<String>("uri") ?: "") }
+                "folderRead" -> localFolders.run(result) { localFolders.read(call.argument<String>("uri") ?: "") }
+                "folderThumbnail" -> localFolders.run(result) { localFolders.thumbnail(call.argument<String>("uri") ?: "", call.argument<Int>("maxPixel") ?: 480) }
+                "folderImageSizes" -> localFolders.run(result) { localFolders.sizes(call.argument<List<String>>("uris") ?: emptyList()) }
+                "releaseFolder" -> localFolders.run(result) { localFolders.release(call.argument<String>("uri") ?: ""); null }
                 else -> result.notImplemented()
             }
         }
@@ -426,6 +436,18 @@ class MainActivity : FlutterActivity() {
         }
         pendingFolder = result
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER)
+    }
+
+    /// A folder to read in place: its tree address and name come back, its read grant kept.
+    private fun pickFolderTree(result: MethodChannel.Result) {
+        if (pendingCreate != null || pendingOpen != null || pendingFolder != null || pendingFolderTree != null) {
+            result.error("busy", "Another document request is open.", null)
+            return
+        }
+        pendingFolderTree = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        startActivityForResult(intent, PICK_FOLDER_TREE)
     }
 
     private fun folderPath(tree: Uri): String? {
@@ -517,6 +539,16 @@ class MainActivity : FlutterActivity() {
                 if (path == null) result.error("unsupported", "This folder isn't on this device's storage.", null)
                 else result.success(mapOf("path" to path, "name" to File(path).name))
             }
+            PICK_FOLDER_TREE -> {
+                val result = pendingFolderTree ?: return
+                pendingFolderTree = null
+                val tree = data?.data
+                if (resultCode != Activity.RESULT_OK || tree == null) {
+                    result.success(null)
+                    return
+                }
+                localFolders.run(result) { localFolders.keep(tree) }
+            }
             else -> super.onActivityResult(requestCode, resultCode, data)
         }
     }
@@ -554,6 +586,7 @@ class MainActivity : FlutterActivity() {
         const val OPEN_DOCUMENT = 41002
         const val PICK_FOLDER = 41003
         const val CONFIRM_CREDENTIAL = 41004
+        const val PICK_FOLDER_TREE = 41005
 
         /// The launch cover never stays longer than this after the Flutter UI is displayed.
         const val LAUNCH_TIMEOUT_MILLIS = 6000L

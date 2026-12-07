@@ -11,6 +11,7 @@ import '../content/gallery_content.dart' show PageJump;
 import '../support/load_gate.dart';
 import '../support/network_bypass.dart' show BypassMode, RouteReset;
 import '../support/perf_trace.dart';
+import '../local_folders/local_folder_images.dart';
 import '../study/study_models.dart';
 import '../support/swift_json.dart';
 import 'booru_browser.dart';
@@ -477,6 +478,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<BooruBatch> posts(BooruServer server, String query, int page) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.posts(server, query, page);
     Uint8List raw;
     switch (server.engine) {
       case BooruEngine.oldGelbooru:
@@ -545,6 +548,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<List<BooruTag>> suggestions(BooruServer server, String token) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.suggestions(server, token);
     final term = token.trim().toLowerCase();
     if (term.isEmpty) return [];
     final key = _traitKey(server);
@@ -618,6 +623,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<List<BooruPool>> pools(BooruServer server, String query, int page) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.pools(server, query, page);
     if (server.engine.usesGelbooruPages) {
       final id = parseInt64(query);
       if (id != null && id > 0) {
@@ -662,6 +669,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<BooruBatch> poolPosts(BooruServer server, int poolID, int page) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.poolPosts(server, poolID, page);
     if (!server.engine.usesGelbooruPages) {
       // Danbooru needs ordpool to preserve the authored sequence.
       final term = server.engine == BooruEngine.danbooru ? 'ordpool' : 'pool';
@@ -731,6 +740,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<List<BooruNote>> notes(BooruServer server, int postID) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.notes(server, postID);
     final Uint8List raw;
     switch (server.engine) {
       case BooruEngine.oldGelbooru:
@@ -769,6 +780,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<BooruPost> details(BooruServer server, BooruPost post) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.details(server, post);
     if (post.isRemoved) throw BooruPostAccessError.removed;
     // Refresh metadata when resolving missing media or checking a failed URL.
     // Saved posts may predate removal flags or animation conversion metadata.
@@ -793,6 +806,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<List<BooruTag>> tags(BooruServer server, List<String> names) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.tags(server, names);
     final asked = {
       for (final name in names)
         if (name.isNotEmpty && !name.contains(',') && !name.contains(' ')) name,
@@ -834,6 +849,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<StudyWiki?> wiki(BooruServer server, String tag) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.wiki(server, tag);
     if (server.engine != BooruEngine.danbooru) throw const BooruError(BooruErrorKind.unsupported);
     // Searching by title answers an empty list for a tag without a page, where the page's own address answers 404.
     final raw = await _data(server, 'wiki_pages.json', [('search[title]', tag), ('only', 'title,body,other_names,is_deleted'), ('limit', '1')]);
@@ -842,6 +859,8 @@ class BooruClient implements BooruProviding {
 
   @override
   Future<List<StudyRelatedTag>> relatedTags(BooruServer server, String tag) async {
+    // A folder on this device is read from the device, never asked over the network.
+    if (server.isLocalFolder) return LocalFolderImages.shared.relatedTags(server, tag);
     if (server.engine != BooruEngine.danbooru) throw const BooruError(BooruErrorKind.unsupported);
     final raw = await _data(server, 'related_tag.json', [('query', tag), ('limit', '24')]);
     return BooruDecoder.relatedTags(raw, excluding: tag);

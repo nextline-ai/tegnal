@@ -1,3 +1,4 @@
+import '../../core/local_folders/local_folder_images.dart';
 import '../../core/addons/addon_models.dart';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -225,10 +226,11 @@ class _DetailsPageState extends State<_DetailsPage> {
                         ],
                       ),
                     ),
-                  FormRow(
-                    onTap: () => openExternalLink(_server.pageURLFor(_post)),
-                    child: Text(L10n.text('Open on Website'), style: TegnalType.style(17, color: tint)),
-                  ),
+                  if (!_server.isLocalFolder)
+                    FormRow(
+                      onTap: () => openExternalLink(_server.pageURLFor(_post)),
+                      child: Text(L10n.text('Open on Website'), style: TegnalType.style(17, color: tint)),
+                    ),
                 ],
               ),
               const SizedBox(height: 28),
@@ -268,8 +270,8 @@ class _DetailsPageState extends State<_DetailsPage> {
                   ],
                 ),
               ],
-              const SizedBox(height: 28),
-              BooruCommentsSection(server: _server, postID: _post.postID, fixture: _booru.fixture),
+              // A folder on this device has no comments.
+              if (!_server.isLocalFolder) ...[const SizedBox(height: 28), BooruCommentsSection(server: _server, postID: _post.postID, fixture: _booru.fixture)],
               const SizedBox(height: 28),
               FormSection(
                 rowColor: row,
@@ -305,18 +307,19 @@ class _DetailsPageState extends State<_DetailsPage> {
                 rowColor: row,
                 header: Text(L10n.text('Content Controls')),
                 children: [
-                  FormRow(
-                    onTap: () =>
-                        Navigator.of(context).push(CupertinoPageRoute<void>(builder: (context) => _ContentReportPage(page: _server.pageURLFor(_post)))),
-                    child: Row(
-                      children: [
-                        Icon(CupertinoIcons.flag, size: 22, color: tint),
-                        const SizedBox(width: 12),
-                        Expanded(child: Text(L10n.text('Report Content'))),
-                        Icon(CupertinoIcons.chevron_right, size: 14, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
-                      ],
+                  if (!_server.isLocalFolder)
+                    FormRow(
+                      onTap: () =>
+                          Navigator.of(context).push(CupertinoPageRoute<void>(builder: (context) => _ContentReportPage(page: _server.pageURLFor(_post)))),
+                      child: Row(
+                        children: [
+                          Icon(CupertinoIcons.flag, size: 22, color: tint),
+                          const SizedBox(width: 12),
+                          Expanded(child: Text(L10n.text('Report Content'))),
+                          Icon(CupertinoIcons.chevron_right, size: 14, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
+                        ],
+                      ),
                     ),
-                  ),
                   FormRow(
                     onTap: () => _hide('id:${_post.postID}'),
                     child: Row(

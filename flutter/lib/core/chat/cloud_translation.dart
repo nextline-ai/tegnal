@@ -9,6 +9,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 
 import '../content/manga_urls.dart' show ContentPreferences;
 import '../content/site_account.dart' show SecretStore, SiteAccount;
+import '../local_folders/local_folders.dart' show LocalFolders;
 import '../support/l10n.dart';
 import 'chat_client.dart';
 import 'chat_models.dart' show ChatDate, ChatError;
@@ -276,7 +277,8 @@ class CloudTranslationRequest {
         {'source': _cut(source, 600), 'translation': _cut(translation, 1200)},
     ],
     if (source != null && RegExp(r'^[A-Za-z][A-Za-z -]{1,40}$').hasMatch(source!)) 'source': source,
-    if (work != null && work! > 0) 'work': work,
+    // A work read from a folder on this device has a number only here: shared pages never meet it.
+    if (work != null && work! > 0 && !LocalFolders.isWorkID(work!)) 'work': work,
     if (effects) 'effects': true,
     if (cacheOnly) 'cacheOnly': true,
   };

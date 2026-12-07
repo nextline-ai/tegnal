@@ -141,6 +141,12 @@ class PageImageStore {
 
   static String _key(String hash, bool thumbnail) => '$hash:$thumbnail';
 
+  /// Pages of a folder on this device are read from it again, never copied into the cache.
+  void _diskWrite(Uint8List data, String key) {
+    if (key.startsWith('local:')) return;
+    _disk?.write(data, key);
+  }
+
   ui.Image? cachedImage(String hash, {bool thumbnail = false}) {
     final key = _key(hash, thumbnail);
     final image = _cache.remove(key);
@@ -207,7 +213,7 @@ class PageImageStore {
         final data = await source.image(page, galleryID: galleryID, thumbnail: thumbnail);
         if (!identical(_flights[key], flight)) throw const CancellationError();
         image = await PageImageDecodeQueue.shared.perform(() => decode(data, maxPixelSize: limit));
-        if (identical(_flights[key], flight)) _disk?.write(data, key);
+        if (identical(_flights[key], flight)) _diskWrite(data, key);
       }
       // Persist once per shared request, however many consumers await it.
       if (identical(_flights[key], flight)) _store(key, image);
@@ -231,7 +237,7 @@ class PageImageStore {
     final cached = await _disk?.readAsync(key);
     if (cached != null) return cached;
     final data = await source.image(page, galleryID: galleryID, thumbnail: thumbnail);
-    _disk?.write(data, key);
+    _diskWrite(data, key);
     return data;
   }
 

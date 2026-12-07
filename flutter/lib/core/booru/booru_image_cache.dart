@@ -9,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import '../content/content_errors.dart';
 import '../content/content_transport.dart';
 import '../downloads/download_store.dart';
+import '../local_folders/local_folders.dart';
 import '../storage/folder_rules.dart' show DownloadedPosts;
 import '../support/load_gate.dart';
 import '../support/network_bypass.dart' show SiteRefusing;
@@ -268,6 +269,13 @@ class BooruImageCache {
       // A shared load survives cell reuse and feeds both memory and disk caches.
       final task = () async {
         try {
+          // An image in a connected folder is read where it is, never copied into the disk cache.
+          if (LocalFolders.isServer(server.baseURL)) {
+            final data = await _readFolder(url);
+            if (captured != _generation) throw const BooruError(BooruErrorKind.invalidResponse);
+            _memory.put(key, data);
+            return data;
+          }
           // A downloaded image is read from the device; the website only when its file is gone.
           final local = isViewer ? await _readDownloaded(url) : null;
           if (local != null && captured == _generation) {
@@ -337,6 +345,18 @@ class BooruImageCache {
     } on Object {
       return null;
     }
+  }
+
+  Future<Uint8List> _readFolder(String url) async {
+    final file = await LocalFolders.fileFor(url);
+    if (file == null) throw const BooruError(BooruErrorKind.invalidResponse);
+    final small = isViewer ? null : await LocalFolders.files.thumbnail(file);
+    if (small != null) return small;
+    final data = await LocalFolders.files.read(file);
+    final transform = this.transform;
+    final prepared = transform == null ? data : await transform(data);
+    if (prepared == null) throw const BooruError(BooruErrorKind.invalidResponse);
+    return prepared;
   }
 
   Future<Uint8List?> _readKept(BooruPost post) async {

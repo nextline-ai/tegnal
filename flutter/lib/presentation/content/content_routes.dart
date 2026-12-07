@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../../core/local_folders/local_folders.dart';
 import '../../core/content/content_environment.dart';
 import '../../core/content/gallery_content.dart';
 import '../../core/content/manga_urls.dart';
@@ -47,7 +48,7 @@ class ContentRoutes {
   void openThumbnail(BuildContext context, int id) {
     final opening = MangaThumbnailOpening.stored(preferences);
     // `ContentEntryView`: the embedded browser opens the work's page on the website instead.
-    if (content.useEmbeddedBrowser && content.isSiteVerified) {
+    if (content.useEmbeddedBrowser && content.isSiteVerified && !LocalFolders.isSite(content.mangaSiteAddress) && !LocalFolders.isWorkID(id)) {
       openInAppMangaBrowser(context, opening.url(id), sheet: opening == MangaThumbnailOpening.information);
       return;
     }
@@ -59,7 +60,7 @@ class ContentRoutes {
   }
 
   void openGallery(BuildContext context, int id) {
-    if (content.useEmbeddedBrowser && content.isSiteVerified) {
+    if (content.useEmbeddedBrowser && content.isSiteVerified && !LocalFolders.isSite(content.mangaSiteAddress) && !LocalFolders.isWorkID(id)) {
       openInAppMangaBrowser(context, MangaUrls.galleryUrl(id), sheet: true);
       return;
     }
