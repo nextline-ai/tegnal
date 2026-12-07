@@ -274,6 +274,9 @@ actor BooruThumbnailCache {
     }
 
     private func imageSource(_ url: URL, server: BooruServer) async throws -> (CGImageSource, URL?) {
+        #if DEBUG
+        if let data = Showcase.data(url), let source = CGImageSourceCreateWithData(data as CFData, nil) { return (source, nil) }
+        #endif
         if let loadData {
             let data = try await loadData(url, server)
             guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { throw BooruError.invalidResponse }
@@ -376,7 +379,7 @@ struct BooruThumbnail: View {
     }
     private var isFixture: Bool {
         #if DEBUG
-        return BooruUITestSupport.enabled
+        return BooruUITestSupport.enabled && Showcase.library == nil
         #else
         return false
         #endif
@@ -662,7 +665,8 @@ struct BooruMediaView: UIViewRepresentable {
     static func document(post: BooruPost, url: URL?, identifier: String = "", active: Bool = false, muted: Bool = true, doubleTapZoom: Bool = true, veiled: Bool = false, rtl: Bool = false) -> String {
         var source = url?.absoluteString ?? ""
         #if DEBUG
-        if BooruUITestSupport.enabled {
+        if let data = Showcase.data(post.fileURL) { source = "data:image/png;base64," + data.base64EncodedString() }
+        else if BooruUITestSupport.enabled {
             var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='1200'><rect width='1600' height='1200' fill='#193655'/><path d='M0 1000 L500 250 L850 750 L1150 400 L1600 1000' fill='#65c8cf'/><text x='140' y='160' font-size='64' fill='white'>Booru · Post \(post.postID)</text></svg>"
             if ProcessInfo.processInfo.arguments.contains("--booru-long-image-test") {
                 // A strip far taller than the screen.
@@ -1274,6 +1278,9 @@ actor BooruViewerImageCache {
     }
 
     private func download(url: URL, server: BooruServer) async throws -> Data {
+        #if DEBUG
+        if let data = Showcase.data(url) { return data }
+        #endif
         try Task.checkCancellation()
         let data: Data
         if let loadData { data = try await loadData(url, server) }

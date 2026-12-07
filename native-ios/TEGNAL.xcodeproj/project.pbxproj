@@ -54,6 +54,7 @@
 		1ABBE05D79D5C9C13C455DB9 /* AppPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B51861A6F29FCDB110C7E46 /* AppPresentationTests.swift */; };
 		1BAB3E0364822B8841A33EBD /* BooruStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90951CFB4108654670E47D19 /* BooruStore.swift */; };
 		1C696DF493412FCBBB32A029 /* SiteVerificationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD47D0B1A5A6F8BFC707834 /* SiteVerificationView.swift */; };
+		1D0AA4AEA1C948AB019F8301 /* Showcase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19981F5297600A4ECDE38CC4 /* Showcase.swift */; };
 		1D969D2B78C958B0798ED32A /* ComicTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C0401F324A87CE1BB80653 /* ComicTextTests.swift */; };
 		1DB0057FD6D9CA6E63FE2672 /* MangaContentSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29A20328AB3C2EB25F4C28A /* MangaContentSource.swift */; };
 		1DB5148B6C74B4FE054C1662 /* CreatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A28BF8E50A4BB711E56482 /* CreatorView.swift */; };
@@ -211,6 +212,7 @@
 		849058A2382BD8E05FEA8998 /* WorkExtrasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD00F377CACB5E58E072CB67 /* WorkExtrasViews.swift */; };
 		85096EBCFEF8A47BA1C44E97 /* ImportHubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6986D1944A3E34C9FBF02EC3 /* ImportHubViews.swift */; };
 		85A550E6156716D88F11EC33 /* RecommendationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100946C958E7364C4F8750D6 /* RecommendationService.swift */; };
+		85D0DF3BC94F52D4F8FA6703 /* ShowcaseUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14DD9628639577EBB7D4A6EB /* ShowcaseUITests.swift */; };
 		85DB535B126C127E76AC9703 /* LabSheetAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9846BE8E3859D897D4EFA69A /* LabSheetAlerts.swift */; };
 		862F8A277CD506F620B1DEBE /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 9FF0C5C9473BFDDB140C2864 /* LaunchScreen.storyboard */; };
 		863FF53AA325FC0E9C6FFD7E /* VideoRecap.swift in Sources */ = {isa = PBXBuildFile; fileRef = E57B9C8276A600725A537256 /* VideoRecap.swift */; };
@@ -461,6 +463,7 @@
 		14A13F903C67BDDB86DE55D9 /* NativeReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeReaderView.swift; sourceTree = "<group>"; };
 		14A4679F049B9643B6474EE4 /* LibraryCloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCloudSync.swift; sourceTree = "<group>"; };
 		14C07DEE28B0107B9FBBF489 /* LibrarySyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySyncTests.swift; sourceTree = "<group>"; };
+		14DD9628639577EBB7D4A6EB /* ShowcaseUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShowcaseUITests.swift; sourceTree = "<group>"; };
 		16939590E1E132A2DEBF9F0B /* BooruLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BooruLibraryTests.swift; sourceTree = "<group>"; };
 		16AD245E827546F4ECFA8056 /* PagedCatalogSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagedCatalogSource.swift; sourceTree = "<group>"; };
 		16BCE7FE8E8D66E44AF71E09 /* StudyPathTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyPathTests.swift; sourceTree = "<group>"; };
@@ -469,6 +472,7 @@
 		18AA9FC77AA2B28669F17F9D /* ReaderTranslationSkeleton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTranslationSkeleton.swift; sourceTree = "<group>"; };
 		197423B1941CB1B93D9772AB /* UsageRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageRecorder.swift; sourceTree = "<group>"; };
 		197594C8F3B4C9644113EDB8 /* FoldersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoldersView.swift; sourceTree = "<group>"; };
+		19981F5297600A4ECDE38CC4 /* Showcase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Showcase.swift; sourceTree = "<group>"; };
 		1AB88583197C29DC2450D841 /* KeyboardUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardUITests.swift; sourceTree = "<group>"; };
 		1B51400DE771BC0681408313 /* ComicTextReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicTextReader.swift; sourceTree = "<group>"; };
 		1BE40F79AC5E1050B5034923 /* BackupContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupContainer.swift; sourceTree = "<group>"; };
@@ -1455,6 +1459,7 @@
 				B4B72C9E3988BBC793FABE4C /* LabUITests.swift */,
 				C348FAE51C11DEEDE73D7306 /* NativeContentUITests.swift */,
 				27E84FD4C97CB562B6680907 /* SettingsUITestSupport.swift */,
+				14DD9628639577EBB7D4A6EB /* ShowcaseUITests.swift */,
 				67FA82E6377CAA67C9292D3A /* StudyUITests.swift */,
 			);
 			path = TEGNALUITests;
@@ -1616,6 +1621,7 @@
 			children = (
 				DF5617874F9465142520E9A8 /* AppEnvironment.swift */,
 				B7E600AC9055A884D85C73E4 /* AppNotice.swift */,
+				19981F5297600A4ECDE38CC4 /* Showcase.swift */,
 				3BE85C47FAB9F9215F491434 /* StoreReview.swift */,
 				902CF1C3CFDCF8E2C82B9DB8 /* TEGNALApp.swift */,
 				C90FD2A8DF1B0FCE198B337C /* Siri */,
@@ -1881,6 +1887,7 @@
 				0E1C5D4297CEBEBCF3360209 /* LabUITests.swift in Sources */,
 				70C884F8F4FD8C9C8891971F /* NativeContentUITests.swift in Sources */,
 				CE706D08C2A0F00CEE1C026A /* SettingsUITestSupport.swift in Sources */,
+				85D0DF3BC94F52D4F8FA6703 /* ShowcaseUITests.swift in Sources */,
 				436510B6D1B808124FA65978 /* StudyUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2083,6 +2090,7 @@
 				971754426B22278887FD1A3B /* SettingsHome.swift in Sources */,
 				C435234B7DDC4A0E657231B7 /* SettingsSections.swift in Sources */,
 				1FAB1710AA6B014FCBFC73BB /* SettingsView.swift in Sources */,
+				1D0AA4AEA1C948AB019F8301 /* Showcase.swift in Sources */,
 				5407C57CA4295C9D0E898686 /* SiriEntities.swift in Sources */,
 				533BBA10C590FEA0BCE26926 /* SiriIntents.swift in Sources */,
 				95B7CC1282A98AE353C935AB /* SiriLibraryIndex.swift in Sources */,
