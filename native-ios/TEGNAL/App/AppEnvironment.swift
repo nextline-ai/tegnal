@@ -1406,8 +1406,10 @@ public final class AppEnvironment: @unchecked Sendable {
         state.localOnly.formUnion(plan.keepLocal)
         state.localOnly.subtract(plan.stopKeepingLocal)
         if !plan.stopIgnoring.isEmpty { state.ignored?.subtract(plan.stopIgnoring) }
-        // A work gone from the website leaves its category folders only: one the person also keeps in
-        // a folder of their own stays there, in the app only from then on.
+        // A work gone from the website that sits in a category's folder and also in a folder of the
+        // person's own leaves the category's folders only and stays there, in the app only from then
+        // on. A work only in their own folders stands for the category kept for other folders, so it
+        // follows the website as before.
         let linked = Set(folders.values)
         var managed = linked
         for other in store.syncedSites where other != site {
@@ -1418,7 +1420,8 @@ public final class AppEnvironment: @unchecked Sendable {
         managed.insert(unfiled)
         var staying = Set<Int64>()
         for case .remove(let id) in plan.local {
-            if !Set(try database.folderIDs(galleryId: id)).subtracting(managed).isEmpty { staying.insert(id) }
+            let current = Set(try database.folderIDs(galleryId: id))
+            if !current.isDisjoint(with: linked), !current.subtracting(managed).isEmpty { staying.insert(id) }
         }
         state.localOnly.formUnion(staying)
         // Recorded before the folders change, so those changes are not taken for new ones made by

@@ -505,16 +505,19 @@ extension CombinedCatalogTests {
         env.setCoverQueueActive(false)
         let db = env.database
         let category = try XCTUnwrap(db.createFolder(name: "Favorites 0").id), mine = try XCTUnwrap(db.createFolder(name: "Mine").id)
-        for id in 1...40 { _ = try db.upsertWork(galleryId: Int64(id), folderId: category, site: site) }
+        // 1 is in the category's folder and the person's own; 2 is only in their own (the category
+        // kept for other folders, 5); 3–40 only in the category's folder.
+        _ = try db.upsertWork(galleryId: 2, folderId: mine, site: site)
+        for id in [1] + Array(3...40) { _ = try db.upsertWork(galleryId: Int64(id), folderId: category, site: site) }
         try db.addWork(galleryId: 1, folderID: mine)
-        var state = SiteFavoriteFolders.State(exclusive: true)
+        var state = SiteFavoriteFolders.State(unassigned: 5, exclusive: true)
         state.folders = [0: try db.identity(ofFolder: category)]
-        state.baseline = Dictionary(uniqueKeysWithValues: (1...40).map { (Int64($0), Set([0])) })
+        state.baseline = Dictionary(uniqueKeysWithValues: (1...40).map { (Int64($0), Set([$0 == 2 ? 5 : 0])) })
         state.lastPull = Date()
         store.setState(state, for: site)
         func read(_ ids: ClosedRange<Int>?, complete: Bool = true, categories: [Int] = [0]) -> AccountFavorites {
-            var favorites = AccountFavorites(categories: categories.map { FavoriteCategory(id: $0, name: "Favorites \($0)", count: 1) },
-                                             members: Dictionary(uniqueKeysWithValues: (ids.map(Array.init) ?? []).map { (Int64($0), Set([categories[0]])) }),
+            var favorites = AccountFavorites(categories: (categories + [5]).map { FavoriteCategory(id: $0, name: "Favorites \($0)", count: $0 == 5 ? 0 : 1) },
+                                             members: Dictionary(uniqueKeysWithValues: (ids.map(Array.init) ?? []).map { (Int64($0), Set([$0 == 2 ? 5 : categories[0]])) }),
                                              exclusive: true)
             favorites.complete = complete
             return favorites
@@ -523,18 +526,21 @@ extension CombinedCatalogTests {
 
         // A: an empty read where forty were, and a read stopped at its limit, remove nothing.
         _ = try await env.syncSiteFavorites(site: site, remote: read(nil))
-        XCTAssertEqual(try saved().count, 40, "An empty read is not forty removals")
+        XCTAssertEqual(try saved().count, 39, "An empty read is not forty removals")
+        XCTAssertNotNil(try db.getWork(galleryId: 2))
         _ = try await env.syncSiteFavorites(site: site, remote: read(1...5, complete: false))
-        XCTAssertEqual(try saved().count, 40, "A read cut short is not thirty-five removals")
+        XCTAssertEqual(try saved().count, 39, "A read cut short is not thirty-five removals")
         XCTAssertEqual(store.state(for: site)?.baseline?.count, 40)
 
-        // D: gone from the website, a work leaves the category's folder but stays in the person's own.
+        // D: gone from the website, a work in a category's folder and the person's own leaves only the
+        // category's; one only in their own folders, and one only in the category's, leave the library.
         _ = try await env.syncSiteFavorites(site: site, remote: read(6...40))
         XCTAssertEqual(try saved(), Set((6...40).map(Int64.init)))
         XCTAssertNotNil(try db.getWork(galleryId: 1), "Kept in a folder of the person's own")
         XCTAssertEqual(try db.folderIDs(galleryId: 1), [mine])
-        XCTAssertNil(try db.getWork(galleryId: 2))
         XCTAssertTrue(store.state(for: site)?.localOnly.contains(1) == true, "and in the app only from then on")
+        XCTAssertNil(try db.getWork(galleryId: 2), "Only in the person's own folders, it follows the website's category for other folders")
+        XCTAssertNil(try db.getWork(galleryId: 3), "Only in the category's folder, it follows the website")
         let next = try await env.syncSiteFavorites(site: site, remote: read(6...40))
         XCTAssertEqual(next?.site, [], "It isn't sent back to the website")
 
