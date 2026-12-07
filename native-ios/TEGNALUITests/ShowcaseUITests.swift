@@ -37,7 +37,10 @@ final class ShowcaseUITests: XCTestCase {
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        // An open iPhone Duo lights its large inner screen while `main` stays the dark outer one: take the largest screen.
+        let shots = XCUIScreen.screens.map { $0.screenshot() }
+        let screenshot = shots.max { $0.image.size.width * $0.image.size.height < $1.image.size.width * $1.image.size.height } ?? XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = "showcase:" + name; attachment.lifetime = .keepAlways; add(attachment)
         let hierarchy = XCTAttachment(string: app.debugDescription)
         hierarchy.name = "hierarchy:" + name; hierarchy.lifetime = .keepAlways; add(hierarchy)
@@ -105,6 +108,42 @@ private struct Steps {
             let posts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'booru.post.'")).allElementsBoundByIndex
             for post in posts.prefix(3) where post.isHittable { post.tap() }
             settle(0.8); return true
+        case "comics-feed":
+            guard wait("content.gallery.990000001", 20) else { return false }
+            settle(3); return true
+        case "comics-reader":
+            // 「しおかぜ喫茶の朝 1」, one page past its cover: the work's first page.
+            guard wait("content.gallery.990000003", 20) else { return false }
+            element("content.gallery.990000003").tap()
+            if wait("content.read", 5) { element("content.read").tap() }
+            guard wait("reader.image", 10) else { return false }
+            settle(1.5)
+            // Past the cover to the first page: an edge tap turns it (left for right-to-left works, right for the rest).
+            // A wide screen (iPad on its side, an open iPhone Duo) shows two pages at once, the cover with page 1, so this
+            // looks at every page on screen and turns until the cover is no longer one of them.
+            let images = app.images.matching(identifier: "reader.image")
+            func visible() -> [XCUIElement] {  // the pages on screen; the pager keeps its neighbours loaded off to the side
+                images.allElementsBoundByIndex.filter { $0.exists && $0.frame.intersection(app.frame).width > 50 }.sorted { $0.frame.minX < $1.frame.minX }
+            }
+            func showing() -> Set<String> { Set(visible().map(\.label)) }
+            let cover = showing()
+            // Taps land on the outer edge of the rightmost, then the leftmost page on screen, by the page's own frame: on an
+            // open iPhone Duo a tap placed by the app's normalized frame did not reach the viewer.
+            for right in [true, false] where showing() == cover {
+                guard let page = right ? visible().last : visible().first else { break }
+                page.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.92 : 0.08, dy: 0.5)).tap(); settle(1.5)
+            }
+            guard !showing().isEmpty, showing().isDisjoint(with: cover) else { return false }
+            if element("reader.menu.close").exists, element("reader.menu.close").isHittable { element("reader.menu.close").tap() }
+            settle(1); return true
+        case "video-feed":
+            guard tab("Explore"), wait("video.card.showcase-v08", 20) else { return false }
+            settle(3); return true
+        case "video-player":
+            guard tab("Explore"), wait("video.card.showcase-v08", 20) else { return false }
+            element("video.card.showcase-v08").tap()
+            guard wait("video.player", 10) else { return false }
+            settle(4); return true
         case "lab-deck":
             guard wait("lab.rate", 15) else { return false }
             settle(1.5); return true

@@ -3,10 +3,15 @@
 
     python3 native-ios/scripts/showcase/capture.py                          # iPhone, ko/en/ja × dark/light, every ready scene
     python3 native-ios/scripts/showcase/capture.py --device ipad --languages ko --themes dark --scenes image-viewer,home
+    python3 native-ios/scripts/showcase/capture.py --device duo --posture open    # set the hinge to match first (see below)
 
 Builds once into its own DerivedData (never Xcode's), then runs one test per language × theme. Raw screenshots go to
 user_data/marketing/showcase/raw/<device>/<language>-<theme>/<scene>.png with a manifest; compose.py makes the posts from them.
 The status bar is set to 9:41, full battery and signal for the run and cleared afterwards.
+
+iPhone Duo: simctl cannot move the hinge, so set it in Simulator (or with Claude's simulator tool) before a run and name it
+with --posture closed|open; the screenshots go to raw/duo-<posture>/. The App Store takes 1398 × 2034 (closed) and
+2007 × 2853 / 2853 × 2007 (open).
 """
 from pathlib import Path
 import argparse, datetime, hashlib, json, re, shutil, subprocess, sys, tempfile
@@ -17,16 +22,19 @@ repo = Path(subprocess.check_output(['git', 'rev-parse', '--path-format=absolute
 root = repo / 'user_data' / 'marketing' / 'showcase'
 
 # Simulators by name: the App Store's 6.9" and 13" sizes. Found fresh each run, since simulators come and go.
-DEVICES = {'iphone': 'iPhone 18 Pro Max', 'ipad': 'iPad Pro 13-inch (M5)'}
+DEVICES = {'iphone': 'iPhone 18 Pro Max', 'ipad': 'iPad Pro 13-inch (M5)', 'duo': 'iPhone Duo'}
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('--device', choices=list(DEVICES), default='iphone')
+parser.add_argument('--posture', choices=['closed', 'open'], help='iPhone Duo only: the hinge position set before the run')
 parser.add_argument('--udid', help='A simulator to use instead of the one named for --device')
 parser.add_argument('--languages', default='ko,en,ja')
 parser.add_argument('--themes', default='dark,light')
 parser.add_argument('--scenes', help='Comma-separated scene ids; every ready scene by default')
 parser.add_argument('--skip-build', action='store_true', help='Reuse the last build')
 args = parser.parse_args()
+if (args.device == 'duo') != bool(args.posture): sys.exit('--posture goes with --device duo, and duo needs it')
+label = f'duo-{args.posture}' if args.posture else args.device
 
 
 def run(command, **kwargs):
@@ -50,7 +58,8 @@ not_ready = [s['id'] for s in scenes if s['status'] != 'ready']
 if not_ready: sys.exit(f'Scenes without capture steps yet: {not_ready}')
 
 assets = root / 'assets'
-if any(s.get('needs') == 'library' for s in scenes) and not (assets / 'library.json').exists():
+if (any(s.get('needs') == 'library' for s in scenes) and not (assets / 'library.json').exists()) or \
+        (any(s.get('needs') == 'catalog' for s in scenes) and not (assets / 'catalog-en.json').exists()):
     run([sys.executable, str(here / 'build_assets.py')])
 
 udid = args.udid or simulator(DEVICES[args.device])
@@ -91,7 +100,7 @@ try:
             if test.returncode: failures.append(variant)
             exported = runs / f'{variant}-attachments'
             run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', str(result), '--output-path', str(exported)], capture_output=True)
-            folder = root / 'raw' / args.device / variant
+            folder = root / 'raw' / label / variant
             folder.mkdir(parents=True, exist_ok=True)
             records = []
             for case in json.loads((exported / 'manifest.json').read_text()):
@@ -106,7 +115,7 @@ try:
                 taken = {r['scene'] for r in records}
                 records += [r for r in json.loads((folder / 'manifest.json').read_text())['files'] if r['scene'] not in taken and (folder / r['file']).exists()]
             (folder / 'manifest.json').write_text(json.dumps(dict(
-                device=DEVICES[args.device], udid=udid, language=language, theme=theme, captured=stamp, app_version=version, build=build,
+                device=DEVICES[args.device], posture=args.posture, udid=udid, language=language, theme=theme, captured=stamp, app_version=version, build=build,
                 git_head=head, uncommitted_changes=dirty, run=str(runs), files=records), ensure_ascii=False, indent=1) + '\n')
             print(f'{variant}: {len(records)}/{len(chosen)} scenes', flush=True)
 finally:

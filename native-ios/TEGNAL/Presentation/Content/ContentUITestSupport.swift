@@ -241,6 +241,7 @@ actor FixtureContentSource: ContentProviding {
     init() { shouldFail = ProcessInfo.processInfo.arguments.contains("--native-content-initial-error") }
 
     func gallery(_ id: Int64) async throws -> NativeGallery {
+        if let catalog = Showcase.catalog, let work = catalog.work(id) { return catalog.gallery(work) }
         let scrolling = ProcessInfo.processInfo.arguments.contains("--native-content-long-feed")
         let linked = ProcessInfo.processInfo.arguments.contains("--work-links-test")
         let versions = [GalleryVersion(id: 900000001, language: "english", localName: "English"), GalleryVersion(id: 900000002, language: "korean", localName: "한국어"), GalleryVersion(id: 900000003, language: "japanese", localName: "日本語")]
@@ -263,6 +264,9 @@ actor FixtureContentSource: ContentProviding {
 
     func list(_ query: GalleryQuery, offset: Int, count: Int) async throws -> GalleryBatch {
         if shouldFail { shouldFail = false; throw URLError(.notConnectedToInternet) }
+        if let catalog = Showcase.catalog, !catalog.comics.isEmpty {
+            return GalleryBatch(ids: offset == 0 ? catalog.comics.map(\.id) : [], hasMore: false, total: catalog.comics.count)
+        }
         if ProcessInfo.processInfo.arguments.contains("--taste-ui-rich") {
             return GalleryBatch(ids: offset < 48 ? (0..<24).map { Int64(900000001 + offset + $0) } : [], hasMore: offset < 24)
         }
@@ -291,6 +295,7 @@ actor FixtureContentSource: ContentProviding {
 
     func image(_ page: GalleryPage, galleryID: Int64, thumbnail: Bool) async throws -> Data {
         imageRequests += 1
+        if let data = Showcase.catalog?.image(page, galleryID: galleryID) { return data }
         if thumbnail && ProcessInfo.processInfo.arguments.contains("--native-content-long-feed") { try await Task.sleep(for: .milliseconds(180)) }
         if thumbnail && ProcessInfo.processInfo.arguments.contains("--slow-detail-cover-test") { try await Task.sleep(for: .seconds(20)) }
         if ProcessInfo.processInfo.arguments.contains("--native-content-image-error") { throw URLError(.timedOut) }

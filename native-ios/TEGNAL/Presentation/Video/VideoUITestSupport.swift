@@ -63,6 +63,9 @@ actor VideoFixtureSource: VideoProviding {
 
     func feed(_ request: VideoFeedRequest, page: Int) async throws -> VideoPage {
         try await Task.sleep(for: .milliseconds(120))
+        if let catalog = Showcase.catalog, !catalog.videos.isEmpty {
+            return VideoPage(items: page == 1 ? catalog.items : [], hasMore: false, total: catalog.videos.count)
+        }
         if ProcessInfo.processInfo.arguments.contains("--video-feed-error") { throw VideoError.blocked }
         if case .search(let text) = request.scope, text == "empty" { return VideoPage(items: [], hasMore: false, total: 0) }
         let offset = (page - 1) * 12 + request.sort.rawValue.count * 100
@@ -71,6 +74,7 @@ actor VideoFixtureSource: VideoProviding {
 
     func detail(key: String) async throws -> VideoDetail {
         try await Task.sleep(for: .milliseconds(120))
+        if let detail = Showcase.catalog?.detail(key: key) { return detail }
         let index = Int(key.dropFirst("fixture".count)) ?? 0
         if ProcessInfo.processInfo.arguments.contains("--video-removed") { throw VideoError.removed }
         var detail = VideoDetail(item: Self.item(index))
@@ -103,9 +107,9 @@ actor VideoFixtureSource: VideoProviding {
         }
     }
     func suggestions(_ text: String) async throws -> VideoSuggestions {
-        VideoSuggestions(queries: [text + " evening", text + " harbor", text + " studio"], people: Array(Self.people.prefix(2)))
+        VideoSuggestions(queries: [text + " evening", text + " harbor", text + " studio"], people: Array((Showcase.catalog?.people ?? Self.people).prefix(2)))
     }
     func trending() async throws -> [String] { ["harbor", "rooftop", "night drive"] }
-    func profile(_ person: VideoPerson) async throws -> VideoPerson { Self.people.first { $0.id == person.id } ?? person }
+    func profile(_ person: VideoPerson) async throws -> VideoPerson { ((Showcase.catalog?.people ?? []) + Self.people).first { $0.id == person.id } ?? person }
 }
 #endif

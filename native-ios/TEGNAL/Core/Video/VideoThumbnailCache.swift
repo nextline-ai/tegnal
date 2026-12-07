@@ -157,6 +157,7 @@ actor VideoThumbnailCache {
                 guard let url else { return nil }
                 #if DEBUG
                 if url.scheme == "fixture" { return VideoUITestSupport.picture(url) }
+                if let data = Showcase.data(url) { return Self.decode(data) }
                 #endif
                 guard let data = try? await gate.run({ try await load(url) }), let image = Self.decode(data) else { return nil }
                 await self.store(data, key: key)
