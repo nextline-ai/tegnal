@@ -193,7 +193,7 @@ enum VideoAccount {
 
     func refresh(env: AppEnvironment, store: VideoStore = .shared) async {
         async let favorites: Void = refreshFavorites(store: store)
-        if env.sync.enabled { await env.sync.synchronize(env: env) }
+        await env.library.synchronize(env: env)
         await favorites
     }
 

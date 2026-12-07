@@ -4074,3 +4074,4 @@
 "iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted." = "iCloud 동기화와 Google Drive 동기화가 빈 라이브러리에서 다시 시작되므로, 둘 중 하나로 동기화하는 기기도 Android, Windows, Linux를 포함해 모두 비워집니다. iCloud의 취향 기록은 삭제됩니다.";
 "Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included." = "Google Drive 동기화가 빈 라이브러리에서 다시 시작되므로, 이 동기화를 쓰는 기기도 Android, Windows, Linux를 포함해 모두 비워집니다.";
 "I understand my other devices syncing with this library will be emptied too." = "이 라이브러리를 동기화하는 다른 기기도 비워진다는 것을 이해합니다.";
+"Each device asks before removing many items." = "많은 항목을 삭제하기 전에는 각 기기에서 먼저 묻습니다.";

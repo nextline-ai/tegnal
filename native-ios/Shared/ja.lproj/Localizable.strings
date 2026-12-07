@@ -4074,3 +4074,4 @@
 "iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted." = "iCloud同期とGoogleドライブ同期が空のライブラリからやり直すため、どちらかで同期している端末もAndroid、Windows、Linuxを含めて空になります。iCloudの好みの履歴は削除されます。";
 "Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included." = "Googleドライブ同期が空のライブラリからやり直すため、この同期を使う端末もAndroid、Windows、Linuxを含めて空になります。";
 "I understand my other devices syncing with this library will be emptied too." = "このライブラリを同期しているほかの端末も空になることを理解しました。";
+"Each device asks before removing many items." = "多くの項目を削除する前に、それぞれの端末で確認します。";

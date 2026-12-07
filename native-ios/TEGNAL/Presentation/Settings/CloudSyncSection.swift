@@ -698,10 +698,11 @@ struct DeleteAllDataView: View {
             ]
             if env.sync.enabled || env.driveSync.enabled {
                 rows.append(Effect(symbol: "ipad.and.iphone", tint: .red, title: "Your Other Devices Start Empty Too",
-                                   detail: env.driveSync.enabled
+                                   detail: L10n.text(env.driveSync.enabled
                                        ? (env.sync.enabled ? "iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted."
                                                            : "Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included.")
-                                       : "iCloud Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in iCloud is deleted."))
+                                       : "iCloud Sync starts again from the empty library, so devices syncing with it are emptied as well. The taste history in iCloud is deleted.")
+                                       + " " + L10n.text("Each device asks before removing many items.")))
             }
             rows.append(Effect(symbol: "icloud.fill", tint: .blue, title: "Backups in iCloud Stay",
                                detail: "Automatic backups in iCloud Drive are not deleted."))

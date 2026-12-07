@@ -4074,3 +4074,4 @@
 "iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted." = "iCloud Sync and Google Drive sync start again from the empty library, so devices syncing with either are emptied as well, Android, Windows and Linux included. The taste history in iCloud is deleted.";
 "Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included." = "Google Drive sync starts again from the empty library, so devices syncing with it are emptied as well, Android, Windows and Linux included.";
 "I understand my other devices syncing with this library will be emptied too." = "I understand my other devices syncing with this library will be emptied too.";
+"Each device asks before removing many items." = "Each device asks before removing many items.";
