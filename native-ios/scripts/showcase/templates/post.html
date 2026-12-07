@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<style>
+  /* One template for every format: compose.py sets the canvas, the layout class and the device size. */
+  @font-face {{ font-family: Showcase; src: local("Pretendard Variable"), local("Pretendard"); }}
+  :root {{
+    --accent: {accent};
+    --accent2: {accent2};
+    --ink: {ink};
+    --sub: {sub};
+    --bg: {bg};
+    --device: {device_width}px;
+  }}
+  * {{ margin: 0; box-sizing: border-box; }}
+  html, body {{ width: {width}px; height: {height}px; overflow: hidden; background: transparent; }}
+  body {{
+    font-family: Showcase, -apple-system, "Hiragino Sans", "Apple SD Gothic Neo", sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }}
+  .canvas {{
+    position: absolute; inset: 0; overflow: hidden;
+    background:
+      radial-gradient(120% 70% at 15% 0%, color-mix(in srgb, var(--accent) 38%, transparent), transparent 60%),
+      radial-gradient(90% 60% at 100% 100%, color-mix(in srgb, var(--accent2) 30%, transparent), transparent 65%),
+      var(--bg);
+  }}
+  .web .canvas {{ background: transparent; }}
+  .caption {{ position: absolute; }}
+  .eyebrow {{ font-weight: 700; letter-spacing: .02em; color: var(--accent); }}
+  .title {{ font-weight: 800; letter-spacing: -.02em; line-height: 1.08; margin-top: .25em; }}
+  .body {{ font-weight: 500; color: var(--sub); line-height: 1.35; margin-top: .55em; }}
+  .device {{
+    position: absolute; width: var(--device);
+    padding: calc(var(--device) * .022);
+    border-radius: calc(var(--device) * {radius});
+    background: #0b0b0d;
+    box-shadow: 0 0 0 calc(var(--device) * .004) #3a3a3f inset,
+                0 calc(var(--device) * .04) calc(var(--device) * .12) rgba(0,0,0,.35);
+  }}
+  .device img {{ display: block; width: 100%; border-radius: calc(var(--device) * {screen_radius}); }}
+
+  /* Store: caption on top, the device rising from the bottom edge. */
+  .store .caption {{ left: 8%; right: 8%; top: 5.5%; text-align: center; font-size: {font}px; }}
+  .store .device {{ left: 50%; transform: translateX(-50%); top: {device_top}; }}
+  /* Square and portrait posts: caption on top, device below, cut by the bottom edge. */
+  .square .caption, .portrait .caption {{ left: 8%; right: 8%; top: 7%; text-align: left; font-size: {font}px; }}
+  .square .device, .portrait .device {{ left: 50%; transform: translateX(-50%); top: {device_top}; }}
+  /* Story: caption at the top third, device centred below it. */
+  .story .caption {{ left: 9%; right: 9%; top: 9%; text-align: center; font-size: {font}px; }}
+  .story .device {{ left: 50%; transform: translateX(-50%); top: {device_top}; }}
+  /* Wide: caption left, device right. */
+  .wide .caption {{ left: 7%; width: 44%; top: 50%; transform: translateY(-50%); font-size: {font}px; }}
+  .wide .device {{ right: 9%; top: {device_top}; }}
+  /* Web: the device alone on a transparent canvas. */
+  .web .device {{ left: 50%; top: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 calc(var(--device) * .004) #3a3a3f inset; }}
+  .web .caption {{ display: none; }}
+</style>
+</head>
+<body class="{layout}">
+  <div class="canvas">
+    <div class="caption">
+      <div class="eyebrow" style="font-size:.42em">{eyebrow}</div>
+      <div class="title">{title}</div>
+      <div class="body" style="font-size:.5em">{body}</div>
+    </div>
+    <div class="device"><img src="{image}"></div>
+  </div>
+</body>
+</html>

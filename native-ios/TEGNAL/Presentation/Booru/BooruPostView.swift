@@ -360,7 +360,10 @@ struct BooruPostView: View {
                                    localVideo: downloaded?.file, rtl: rtl, steps: longSteps)
                         .ignoresSafeArea().id("\(server.id)-\(retry)-\(censorMark)")
                     #if DEBUG
-                    if BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled {
+                    if Showcase.enabled {
+                        // The test still reads when the picture is ready; the screenshot shows nothing of it.
+                        Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel(mediaStatus).accessibilityIdentifier("booru.mediaStatus")
+                    } else if BooruUITestSupport.enabled || BooruUITestSupport.liveEnabled {
                         Text("\(post.postID):\(zoomed ? "zoomed" : "fit")").font(.caption2).foregroundStyle(.white).accessibilityIdentifier("booru.viewerState").frame(maxHeight: .infinity, alignment: .bottom).allowsHitTesting(false)
                         Text(mediaStatus).font(.caption2).foregroundStyle(.white).accessibilityIdentifier("booru.mediaStatus")
                             .accessibilityValue(post.fileURL?.absoluteString ?? "unresolved")

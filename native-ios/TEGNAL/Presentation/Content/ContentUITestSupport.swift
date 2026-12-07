@@ -220,6 +220,7 @@ enum ContentUITestSupport {
                                                              newWorks: 35, filedWorks: 40, newFolders: ["Favorites 0", "Favorites 3"])
         }
         if ProcessInfo.processInfo.arguments.contains("--icloud-off-reminder-test") { env.sync.simulateSyncLeftOffBeforeReminder() }
+        Showcase.apply(env)
         return env
     }
     static let defaults: UserDefaults = {
