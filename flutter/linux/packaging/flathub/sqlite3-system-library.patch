@@ -1,0 +1,23 @@
+Use the runtime's SQLite instead of a prebuilt library that package:sqlite3's build hook would
+download (Flathub builds offline and from source). The executable links libsqlite3, and the
+hook looks SQLite up in the process.
+
+--- a/flutter/pubspec.yaml
++++ b/flutter/pubspec.yaml
+@@ -5,2 +5,8 @@
+ environment:
+   sdk: ^3.14.0
++
++hooks:
++  user_defines:
++    sqlite3:
++      source: process
++
+--- a/flutter/linux/runner/CMakeLists.txt
++++ b/flutter/linux/runner/CMakeLists.txt
+@@ -26,1 +26,5 @@
+ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
++
++# Load the runtime's SQLite for package:sqlite3's process lookup.
++target_link_options(${BINARY_NAME} PRIVATE
++  "LINKER:--push-state,--no-as-needed,-lsqlite3,--pop-state")

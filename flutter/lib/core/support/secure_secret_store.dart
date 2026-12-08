@@ -64,7 +64,8 @@ abstract final class LinuxSecretService {
     if ((env['DBUS_SESSION_BUS_ADDRESS'] ?? '').isEmpty && bus == null) return false;
     DBusClient? client;
     try {
-      client = (bus ?? DBusClient.session)();
+      // The bus named by the environment checked above, not necessarily this process's own.
+      client = bus?.call() ?? DBusClient(DBusAddress(env['DBUS_SESSION_BUS_ADDRESS']!));
       final session = client;
       return await (() async => await session.nameHasOwner(name) || (await session.listActivatableNames()).contains(name))().timeout(const Duration(seconds: 3));
     } on Object {
