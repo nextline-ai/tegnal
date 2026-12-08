@@ -21,6 +21,7 @@ import 'package:tegnal/core/study/study_store.dart';
 import 'package:tegnal/core/support/l10n.dart';
 import 'package:tegnal/core/support/preferences.dart';
 import 'package:tegnal/core/lab/lab_course_file.dart';
+import 'package:tegnal/presentation/design/layout_metrics.dart';
 import 'package:tegnal/presentation/design/tegnal_theme.dart';
 import 'package:tegnal/presentation/lab/creator_view.dart';
 import 'package:tegnal/presentation/lab/lab_episode_view.dart';
@@ -75,9 +76,9 @@ void main() {
     mode = StudyMode.forTesting();
   });
 
-  /// A phone-sized dark screen.
-  Future<void> pump(WidgetTester tester, Widget home) async {
-    tester.view.physicalSize = const Size(1206, 2622);
+  /// A phone-sized dark screen, or one of [size] points.
+  Future<void> pump(WidgetTester tester, Widget home, {Size size = const Size(402, 874)}) async {
+    tester.view.physicalSize = size * 3;
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -209,6 +210,50 @@ void main() {
     await tester.pumpAndSettle();
     await shot(tester, '09-deck-fanned');
     expect(find.text(L10n.text('lab.deck.fold')), findsOneWidget);
+  });
+
+  testWidgets('a large tablet keeps the deck at a card\'s width and lists every season\'s cards beside it', (tester) async {
+    seed('ep03');
+    await pump(
+      tester,
+      LabRoot(booru: booru, mode: mode),
+      size: const Size(1194, 834),
+    );
+    expect(key('lab.seasons'), findsOneWidget);
+    // A tablet's tabs are a capsule at the top, as on iPad, not the phone's dock at the foot.
+    expect(key('lab.tab.topTabs'), findsOneWidget);
+    expect(find.byType(LabDock), findsNothing);
+    expect(tester.getRect(key('lab.tab.topTabs')).top, lessThan(80));
+    await tester.tap(key('lab.tab.fails'));
+    await tester.pumpAndSettle();
+    expect(mode.labTab, LabTab.fails, reason: 'The capsule switches tabs');
+    await tester.tap(key('lab.tab.deck'));
+    await tester.pumpAndSettle();
+    final course = LabStore.shared.course;
+    expect(key('lab.seasons.earned.ep01'), findsOneWidget);
+    expect(key('lab.seasons.open.ep03'), findsOneWidget, reason: 'The blank card in front plays from the panel too');
+    final locked = course.episodes.firstWhere((episode) => LabStore.shared.state(episode) == LabCardStatus.locked);
+    expect(key('lab.seasons.earned.${locked.id}'), findsNothing);
+    expect(key('lab.seasons.open.${locked.id}'), findsNothing);
+    expect(find.text(L10n.text('lab.season', ['${course.seasons.first.number}'])), findsWidgets);
+
+    // The deck stays a card's width, centred in the room left of the panel.
+    final title = tester.getRect(key('lab.deck.next.title'));
+    final start = tester.getRect(key('lab.deck.start'));
+    expect(start.right - title.left, lessThanOrEqualTo(ReadableWidth.form.value));
+    expect(start.right, lessThan(tester.getRect(key('lab.seasons')).left));
+
+    await tester.tap(key('lab.seasons.earned.ep01'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LabCardDetailView), findsOneWidget, reason: 'An engraved card opens its page, as in the deck');
+  });
+
+  testWidgets('a phone has the deck alone, without the seasons beside it', (tester) async {
+    seed('ep03');
+    await pump(tester, LabRoot(booru: booru, mode: mode));
+    expect(key('lab.seasons'), findsNothing);
+    expect(key('lab.seasons.earned.ep01'), findsNothing);
+    expect(key('lab.deck.start'), findsOneWidget);
   });
 
   testWidgets('the cheat sheet pays once for a new edition and blacks out what no card has opened', (tester) async {
@@ -352,7 +397,6 @@ void main() {
     expect(key('lab.fail.reveal'), findsNothing);
   });
 
-
   testWidgets('the gallery opens a 망작 the way it came up when it was won, quoting the trap', (tester) async {
     seed('ep02');
     final fail = LabStore.shared.course.fails.first;
@@ -401,7 +445,12 @@ void main() {
     tester.view.physicalSize = const Size(1206, 2622);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(CupertinoApp(theme: tegnalTheme(Brightness.dark), home: LabCoursesView(mode: mode, pick: () async => file)));
+    await tester.pumpWidget(
+      CupertinoApp(
+        theme: tegnalTheme(Brightness.dark),
+        home: LabCoursesView(mode: mode, pick: () async => file),
+      ),
+    );
     await tester.pump(const Duration(seconds: 1));
     expect(find.text(L10n.text('lab.courses.import')), findsOneWidget);
     await tester.ensureVisible(key('lab.courses.import'));

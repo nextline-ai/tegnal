@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../core/lab/lab_course.dart';
 import '../../core/support/l10n.dart';
 import '../design/glass.dart';
+import '../design/layout_metrics.dart';
 import '../design/tegnal_theme.dart';
 import '../home/home_stage.dart';
 import '../study_mode/study_kit.dart' show StudyMode;
@@ -96,6 +97,30 @@ String labWords(String text) => L10n.language == 'ko' ? L10n.keepingWords(text) 
 
 Color labLabel(BuildContext context) => TegnalColors.label.resolveFrom(context);
 Color labSecondary(BuildContext context) => TegnalColors.secondaryLabel.resolveFrom(context);
+
+/// The side inset of a lab page whose column, its [inset] included, grows no wider than [width] and stays centred in
+/// [extent] (iOS `.padding(.horizontal, inset).readableWidth(width)`). Every phone keeps [inset].
+/// The deck's column, its 20-point sides included: a card no wider than a form, on any window wider than a phone
+/// (iOS `LabDeckView.column`). Episodes read at the same width.
+final double labColumn = ReadableWidth.form.value + 40;
+
+/// iOS `.frame(maxWidth: width).frame(maxWidth: .infinity)`: [child] takes the room it is given up to [width] (by default
+/// [labColumn] less its 20-point sides, for content already inside them), centred. A phone's width is under it, so a
+/// phone lays out as before.
+class LabColumn extends StatelessWidget {
+  const LabColumn({super.key, required this.child, this.width, this.alignment = Alignment.topCenter});
+  final Widget child;
+  final double? width;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: alignment,
+    child: SizedBox(width: width ?? labColumn - 40, child: child),
+  );
+}
+
+double labReadableInset(double extent, ReadableWidth width, {double inset = 20}) => math.max(inset, (extent - width.value) / 2 + inset);
 
 // MARK: - Headers
 

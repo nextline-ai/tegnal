@@ -16,6 +16,7 @@ import '../../core/lab/lab_store.dart';
 import '../../core/lab/learning_courses.dart';
 import '../../core/support/l10n.dart';
 import '../design/app_sheet.dart';
+import '../design/layout_metrics.dart';
 import '../study_mode/study_kit.dart';
 import 'lab_kit.dart';
 import 'lab_obtain_ceremony.dart';
@@ -291,17 +292,24 @@ class _LabShopViewState extends State<LabShopView> with TickerProviderStateMixin
         slivers: [
           SliverSafeArea(
             bottom: false,
-            sliver: SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, labDockClearance),
-              sliver: SliverList.list(
-                children: [
-                  LabHeader(
-                    kicker: TextSpan(text: L10n.text('lab.shop.subtitle')),
-                    title: L10n.text('lab.tab.shop'),
-                  ),
-                  const SizedBox(height: 22),
-                  ...content,
-                ],
+            sliver: SliverLayoutBuilder(
+              builder: (context, constraints) => SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  labReadableInset(constraints.crossAxisExtent, ReadableWidth.text),
+                  0,
+                  labReadableInset(constraints.crossAxisExtent, ReadableWidth.text),
+                  labDockClearance,
+                ),
+                sliver: SliverList.list(
+                  children: [
+                    LabHeader(
+                      kicker: TextSpan(text: L10n.text('lab.shop.subtitle')),
+                      title: L10n.text('lab.tab.shop'),
+                    ),
+                    const SizedBox(height: 22),
+                    ...content,
+                  ],
+                ),
               ),
             ),
           ),

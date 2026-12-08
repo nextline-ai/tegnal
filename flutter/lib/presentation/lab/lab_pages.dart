@@ -85,49 +85,56 @@ class _LabSheetViewState extends State<LabSheetView> {
           ),
           SliverSafeArea(
             bottom: false,
-            sliver: SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, labDockClearance),
-              sliver: SliverList.list(
-                children: [
-                  // The page and the day it was curated, as a small red stamp beside the title.
-                  LabHeader(
-                    kicker: TextSpan(text: L10n.text('lab.sheet.subtitle')),
-                    title: L10n.text('lab.tab.sheet'),
-                    trailing: edition == null ? null : LabSheetStamp(edition: edition),
-                  ),
-                  // What reading a new edition paid, where it is seen at once.
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 300),
-                    curve: Curves.easeOutCubic,
-                    child: paid > 0
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: LabTag(
-                                key: const Key('lab.sheet.paid'),
-                                text: L10n.text('lab.sheet.paid', ['$paid', store.shop.currency.text]),
-                                color: LabPalette.gauge.resolveFrom(context),
-                              ),
-                            ),
-                          )
-                        : const SizedBox(width: double.infinity),
-                  ),
-                  const SizedBox(height: 24),
-                  if (edition != null)
-                    LabSheetBoard(edition: edition)
-                  else
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 80),
-                      child: Text(
-                        L10n.text('lab.sheet.none'),
-                        textAlign: TextAlign.center,
-                        style: LabFont.text(17, weight: FontWeight.w600, color: labSecondary(context)),
-                      ),
+            sliver: SliverLayoutBuilder(
+              builder: (context, constraints) => SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  labReadableInset(constraints.crossAxisExtent, ReadableWidth.text),
+                  0,
+                  labReadableInset(constraints.crossAxisExtent, ReadableWidth.text),
+                  labDockClearance,
+                ),
+                sliver: SliverList.list(
+                  children: [
+                    // The page and the day it was curated, as a small red stamp beside the title.
+                    LabHeader(
+                      kicker: TextSpan(text: L10n.text('lab.sheet.subtitle')),
+                      title: L10n.text('lab.tab.sheet'),
+                      trailing: edition == null ? null : LabSheetStamp(edition: edition),
                     ),
-                  // At the very foot: whether a new edition should be told when it comes out.
-                  if (LabSheetAlerts.supported) ...[const SizedBox(height: 24), const LabSheetAlertToggle()],
-                ],
+                    // What reading a new edition paid, where it is seen at once.
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeOutCubic,
+                      child: paid > 0
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: LabTag(
+                                  key: const Key('lab.sheet.paid'),
+                                  text: L10n.text('lab.sheet.paid', ['$paid', store.shop.currency.text]),
+                                  color: LabPalette.gauge.resolveFrom(context),
+                                ),
+                              ),
+                            )
+                          : const SizedBox(width: double.infinity),
+                    ),
+                    const SizedBox(height: 24),
+                    if (edition != null)
+                      LabSheetBoard(edition: edition)
+                    else
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 80),
+                        child: Text(
+                          L10n.text('lab.sheet.none'),
+                          textAlign: TextAlign.center,
+                          style: LabFont.text(17, weight: FontWeight.w600, color: labSecondary(context)),
+                        ),
+                      ),
+                    // At the very foot: whether a new edition should be told when it comes out.
+                    if (LabSheetAlerts.supported) ...[const SizedBox(height: 24), const LabSheetAlertToggle()],
+                  ],
+                ),
               ),
             ),
           ),
@@ -211,7 +218,10 @@ class _LabSheetAlertToggleState extends State<LabSheetAlertToggle> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(L10n.text('lab.sheet.alerts'), style: LabFont.text(16, weight: FontWeight.w600, color: labLabel(context))),
+                    Text(
+                      L10n.text('lab.sheet.alerts'),
+                      style: LabFont.text(16, weight: FontWeight.w600, color: labLabel(context)),
+                    ),
                     const SizedBox(height: 2),
                     Text(L10n.text('lab.sheet.alerts.detail'), style: LabFont.text(13, color: secondary)),
                   ],
@@ -230,7 +240,10 @@ class _LabSheetAlertToggleState extends State<LabSheetAlertToggle> {
               padding: EdgeInsets.zero,
               minimumSize: Size.zero,
               onPressed: LabSheetAlerts.openSettings,
-              child: Text(L10n.text('lab.sheet.alerts.settings'), style: LabFont.text(13, weight: FontWeight.w600, color: CupertinoTheme.of(context).primaryColor)),
+              child: Text(
+                L10n.text('lab.sheet.alerts.settings'),
+                style: LabFont.text(13, weight: FontWeight.w600, color: CupertinoTheme.of(context).primaryColor),
+              ),
             ),
           ],
         ],
@@ -859,49 +872,58 @@ class LabFailsView extends StatelessWidget {
         slivers: [
           SliverSafeArea(
             bottom: false,
-            sliver: SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, labDockClearance),
-              sliver: SliverMainAxisGroup(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: LabHeader(
-                      kicker: TextSpan(text: L10n.text('lab.fails.subtitle')),
-                      title: L10n.text('lab.fails.title'),
-                      trailing: Text.rich(
-                        key: const Key('lab.fails.count'),
-                        TextSpan(
-                          children: [
+            sliver: SliverLayoutBuilder(
+              builder: (context, constraints) {
+                // Up to a gallery wall's width; two frames a row on a phone, more on a wider window (SwiftUI's
+                // `.adaptive(minimum: 160)` with 14 between).
+                final inset = labReadableInset(constraints.crossAxisExtent, ReadableWidth.media);
+                final room = constraints.crossAxisExtent - inset * 2;
+                final columns = math.max(1, ((room + 14) / (160 + 14)).floor());
+                return SliverPadding(
+                  padding: EdgeInsets.fromLTRB(inset, 0, inset, labDockClearance),
+                  sliver: SliverMainAxisGroup(
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: LabHeader(
+                          kicker: TextSpan(text: L10n.text('lab.fails.subtitle')),
+                          title: L10n.text('lab.fails.title'),
+                          trailing: Text.rich(
+                            key: const Key('lab.fails.count'),
                             TextSpan(
-                              text: '$hung',
-                              style: LabFont.number(20, color: LabPalette.fail.resolveFrom(context)),
+                              children: [
+                                TextSpan(
+                                  text: '$hung',
+                                  style: LabFont.number(20, color: LabPalette.fail.resolveFrom(context)),
+                                ),
+                                TextSpan(
+                                  text: '/${fails.length}',
+                                  style: LabFont.number(20, color: labSecondary(context)),
+                                ),
+                              ],
                             ),
-                            TextSpan(
-                              text: '/${fails.length}',
-                              style: LabFont.number(20, color: labSecondary(context)),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 20)),
+                      SliverGrid.builder(
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          mainAxisSpacing: 18,
+                          crossAxisSpacing: 14,
+                          mainAxisExtent: 214,
+                        ),
+                        itemCount: fails.length,
+                        itemBuilder: (context, index) {
+                          final fail = fails[index];
+                          return store.hung(fail)
+                              ? LabPress(key: Key('lab.fail.${fail.id}'), onTap: () => _open(context, fail), child: _frame(context, fail))
+                              : _go(context, fail);
+                        },
+                      ),
+                    ],
                   ),
-                  const SliverToBoxAdapter(child: SizedBox(height: 20)),
-                  SliverGrid.builder(
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 18,
-                      crossAxisSpacing: 14,
-                      mainAxisExtent: 214,
-                    ),
-                    itemCount: fails.length,
-                    itemBuilder: (context, index) {
-                      final fail = fails[index];
-                      return store.hung(fail)
-                          ? LabPress(key: Key('lab.fail.${fail.id}'), onTap: () => _open(context, fail), child: _frame(context, fail))
-                          : _go(context, fail);
-                    },
-                  ),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ],
@@ -1141,7 +1163,12 @@ class _LabDiagnosisViewState extends State<LabDiagnosisView> {
       ListView(
         padding: EdgeInsets.fromLTRB(16, 8, 16, 90 + bottom),
         children: [
-          Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: ReadableWidth.form.value), child: const CreatorProfile(onboarding: true))),
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
+              child: const CreatorProfile(onboarding: true),
+            ),
+          ),
         ],
       ),
       Positioned(
