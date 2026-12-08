@@ -453,21 +453,72 @@ abstract final class ReaderLayout {
   static bool coverAlone(bool preference, {required int count, required String mode}) =>
       preference && ReaderLayout.count(count) == 2 && mode != ReaderMode.continuous.rawValue;
 
+  /// Pages wider than tall, by the sizes the website gave: a picture drawn across two facing pages, scanned
+  /// as one. A spread shows one by itself, as a printed book shows it across both pages. Only the website's
+  /// sizes count, never a loaded image's, so spreads stay put while pages load (a page without a size is upright).
+  static Set<int> widePages(List<GalleryPage> pages) => {
+    for (var index = 0; index < pages.length; index++)
+      if (pages[index].height > 0 && pages[index].width > pages[index].height * wideRatio) index,
+  };
+
+  /// How much wider than tall a page must be to show alone: a little, so a square page still pairs.
+  static const wideRatio = 1.15;
+
+  /// How many pages the spread starting at [start] would show with no end to the work.
+  static int _span(int start, {required int count, required bool coverAlone, required Set<int> wide}) {
+    if (coverAlone && start == 0) return 1;
+    if (wide.contains(start)) return 1;
+    var length = 1;
+    while (length < ReaderLayout.count(count) && !wide.contains(start + length)) {
+      length++;
+    }
+    return length;
+  }
+
+  /// Whether spreads follow the fixed pattern, with no wide page to break it.
+  static bool _regular(int count, Set<int> wide) => wide.isEmpty || ReaderLayout.count(count) == 1;
+
+  /// Every spread's start up to and including the one holding [page].
+  static List<int> _starts(int page, {required int count, required bool coverAlone, required Set<int> wide}) {
+    final result = <int>[];
+    var spread = 0;
+    while (spread <= page) {
+      result.add(spread);
+      spread += _span(spread, count: count, coverAlone: coverAlone, wide: wide);
+    }
+    return result;
+  }
+
   /// Where the spread holding [page] starts.
-  static int start(int page, {required int count, bool coverAlone = false}) {
+  static int start(int page, {required int count, bool coverAlone = false, Set<int> wide = const {}}) {
     final value = math.max(0, page);
+    if (!_regular(count, wide)) return _starts(value, count: count, coverAlone: coverAlone, wide: wide).last;
     if (coverAlone) return value == 0 ? 0 : (value - 1) ~/ 2 * 2 + 1;
     return value ~/ ReaderLayout.count(count) * ReaderLayout.count(count);
   }
 
-  /// How many pages the spread starting at [start] shows: the cover alone, the last spread what is left.
-  static int length(int start, {required int count, required int total, bool coverAlone = false}) {
-    final full = coverAlone && start == 0 ? 1 : ReaderLayout.count(count);
+  /// How many pages the spread starting at [start] shows: the cover or a wide page alone, the last spread what is left.
+  static int length(int start, {required int count, required int total, bool coverAlone = false, Set<int> wide = const {}}) {
+    final full = _regular(count, wide)
+        ? (coverAlone && start == 0 ? 1 : ReaderLayout.count(count))
+        : _span(math.max(0, start), count: count, coverAlone: coverAlone, wide: wide);
     return math.max(1, math.min(full, total - start));
   }
 
   /// The start of the spread [delta] spreads from the one starting at [start], not kept inside the work.
-  static int step(int start, {required int delta, required int count, bool coverAlone = false}) {
+  static int step(int start, {required int delta, required int count, bool coverAlone = false, Set<int> wide = const {}}) {
+    if (!_regular(count, wide)) {
+      if (delta >= 0) {
+        var spread = start;
+        for (var index = 0; index < delta; index++) {
+          spread += _span(spread, count: count, coverAlone: coverAlone, wide: wide);
+        }
+        return spread;
+      }
+      final all = _starts(math.max(0, start), count: count, coverAlone: coverAlone, wide: wide);
+      final at = all.lastIndexWhere((value) => value <= start) + delta;
+      return at >= 0 ? all[at] : at;
+    }
     if (!coverAlone) return start + delta * ReaderLayout.count(count);
     var spread = start;
     for (var index = 0; index < delta.abs(); index++) {
@@ -476,32 +527,41 @@ abstract final class ReaderLayout {
     return spread;
   }
 
-  static int next(int page, {required int delta, required int count, required int total, bool coverAlone = false}) {
-    final moved = step(start(page, count: count, coverAlone: coverAlone), delta: delta, count: count, coverAlone: coverAlone);
-    return math.min(math.max(0, moved), start(math.max(0, total - 1), count: count, coverAlone: coverAlone));
+  static int next(int page, {required int delta, required int count, required int total, bool coverAlone = false, Set<int> wide = const {}}) {
+    final moved = step(
+      start(page, count: count, coverAlone: coverAlone, wide: wide),
+      delta: delta,
+      count: count,
+      coverAlone: coverAlone,
+      wide: wide,
+    );
+    return math.min(math.max(0, moved), start(math.max(0, total - 1), count: count, coverAlone: coverAlone, wide: wide));
   }
 
-  static int initialPage(int initial, {required int saved, required int total, required int count, bool coverAlone = false}) {
+  static int initialPage(int initial, {required int saved, required int total, required int count, bool coverAlone = false, Set<int> wide = const {}}) {
     final preferred = initial > 1 ? initial : math.max(initial, saved);
     final page = math.min(math.max(1, preferred) - 1, math.max(0, total - 1));
-    return start(page, count: count, coverAlone: coverAlone);
+    return start(page, count: count, coverAlone: coverAlone, wide: wide);
   }
 
   /// The position of the spread starting at (or holding) [page] among all spreads, for a pager.
-  static int spreadIndex(int page, {required int count, bool coverAlone = false}) {
+  static int spreadIndex(int page, {required int count, bool coverAlone = false, Set<int> wide = const {}}) {
+    if (!_regular(count, wide)) return _starts(math.max(0, page), count: count, coverAlone: coverAlone, wide: wide).length - 1;
     final first = start(page, count: count, coverAlone: coverAlone);
     if (!coverAlone) return first ~/ ReaderLayout.count(count);
     return first == 0 ? 0 : (first + 1) ~/ 2;
   }
 
   /// The page the spread at [index] among all spreads starts on.
-  static int startOfSpread(int index, {required int count, bool coverAlone = false}) =>
-      coverAlone ? (index == 0 ? 0 : index * 2 - 1) : index * ReaderLayout.count(count);
+  static int startOfSpread(int index, {required int count, bool coverAlone = false, Set<int> wide = const {}}) {
+    if (!_regular(count, wide)) return step(0, delta: math.max(0, index), count: count, coverAlone: coverAlone, wide: wide);
+    return coverAlone ? (index == 0 ? 0 : index * 2 - 1) : index * ReaderLayout.count(count);
+  }
 
   /// How many spreads a work of [total] pages has.
-  static int spreads(int total, {required int count, bool coverAlone = false}) {
+  static int spreads(int total, {required int count, bool coverAlone = false, Set<int> wide = const {}}) {
     if (total <= 0) return 0;
-    return spreadIndex(total - 1, count: count, coverAlone: coverAlone) + 1;
+    return spreadIndex(total - 1, count: count, coverAlone: coverAlone, wide: wide) + 1;
   }
 }
 

@@ -806,6 +806,28 @@ final class GridLayoutTests: XCTestCase {
         XCTAssertEqual(ReaderLayout.initialPage(3, saved: 0, total: 6, count: 2, coverAlone: true), 1, "Page 3 opens the spread of pages 2–3")
     }
 
+    /// A page drawn across two facing pages, scanned as one wide picture, shows by itself; pairing goes on after it.
+    func testWidePagesShowAloneInTwoPageSpreads() {
+        let sizes = [(700, 1000), (700, 1000), (700, 1000), (1400, 1000), (700, 1000), (700, 1000), (1000, 1000), (700, 1000), (0, 0)]
+        let pages = sizes.enumerated().map { GalleryPage(hash: "\($0.offset)", name: "\($0.offset).jpg", width: $0.element.0, height: $0.element.1, hasAVIF: false) }
+        let wide = ReaderLayout.widePages(pages)
+        XCTAssertEqual(wide, [3], "Only the wide page; a square page and a page without a size still pair")
+        // Cover | 1–2 | 3 alone | 4–5 | 6–7 | 8
+        XCTAssertEqual((0..<9).map { ReaderLayout.start($0, count: 2, coverAlone: true, wide: wide) }, [0, 1, 1, 3, 4, 4, 6, 6, 8])
+        XCTAssertEqual([0, 1, 3, 4, 6, 8].map { ReaderLayout.length(at: $0, count: 2, total: 9, coverAlone: true, wide: wide) }, [1, 2, 1, 2, 2, 1])
+        XCTAssertEqual(ReaderLayout.step(from: 1, delta: 1, count: 2, coverAlone: true, wide: wide), 3)
+        XCTAssertEqual(ReaderLayout.step(from: 3, delta: 1, count: 2, coverAlone: true, wide: wide), 4)
+        XCTAssertEqual(ReaderLayout.step(from: 4, delta: -1, count: 2, coverAlone: true, wide: wide), 3)
+        XCTAssertEqual(ReaderLayout.step(from: 4, delta: -2, count: 2, coverAlone: true, wide: wide), 1)
+        XCTAssertEqual(ReaderLayout.step(from: 0, delta: -1, count: 2, coverAlone: true, wide: wide), -1, "No spread before the cover")
+        XCTAssertEqual(ReaderLayout.next(6, delta: 5, count: 2, total: 9, coverAlone: true, wide: wide), 8, "Kept inside the work")
+        // Without the cover alone the page before the wide one shows alone too: 0–1 | 2 | 3 | 4–5 …
+        XCTAssertEqual((0..<6).map { ReaderLayout.start($0, count: 2, wide: wide) }, [0, 0, 2, 3, 4, 4])
+        XCTAssertEqual(ReaderLayout.initialPage(5, saved: 0, total: 9, count: 2, coverAlone: true, wide: wide), 4)
+        // One page a view is unchanged.
+        XCTAssertEqual(ReaderLayout.start(3, count: 1, coverAlone: false, wide: wide), 3)
+    }
+
     /// Window widths of the devices the large-screen plan targets (docs/plans/large-screen.md).
     func testLayoutClassByWindowWidth() {
         XCTAssertEqual(LayoutClass.of(width: 440), .compact)   // iPhone Pro Max

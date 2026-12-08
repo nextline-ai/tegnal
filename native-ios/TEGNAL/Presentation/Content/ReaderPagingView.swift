@@ -812,10 +812,12 @@ struct ReaderPager: UIViewControllerRepresentable {
     var steps: ReaderPageSteps?
     /// Two-page spreads with the cover by itself (`ReaderLayout.coverAlone`).
     var coverAlone = false
+    /// Wide pages, each a spread by itself (`ReaderLayout.widePages`).
+    var wide: Set<Int> = []
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     /// Pages the spread starting at `start` shows.
-    func length(at start: Int) -> Int { ReaderLayout.length(at: start, count: count, total: gallery.pages.count, coverAlone: coverAlone) }
+    func length(at start: Int) -> Int { ReaderLayout.length(at: start, count: count, total: gallery.pages.count, coverAlone: coverAlone, wide: wide) }
     func makeUIViewController(context: Context) -> UIPageViewController {
         let controller = UIPageViewController(transitionStyle: .scroll, navigationOrientation: vertical ? .vertical : .horizontal)
         controller.view.backgroundColor = .black
@@ -881,7 +883,7 @@ struct ReaderPager: UIViewControllerRepresentable {
         /// A page laid out before the current one is being swiped back to; the current one was reached going
         /// back when the spread after it was shown just before.
         func arrivesAtEnd(_ index: Int) -> Bool {
-            let current = parent.current, spread = ReaderLayout.start(index, count: parent.count, coverAlone: parent.coverAlone)
+            let current = parent.current, spread = ReaderLayout.start(index, count: parent.count, coverAlone: parent.coverAlone, wide: parent.wide)
             if spread != current { return spread < current }
             return cameFrom.map { $0 - current == parent.length(at: current) } ?? false
         }
@@ -895,7 +897,7 @@ struct ReaderPager: UIViewControllerRepresentable {
         func adjacent(_ controller: UIViewController, offset: Int) -> UIViewController? {
             guard let current = controller as? PageController else { return nil }
             let next = ReaderLayout.step(from: current.index, delta: offset * (parent.rtl && !parent.vertical ? -1 : 1),
-                                         count: parent.count, coverAlone: parent.coverAlone)
+                                         count: parent.count, coverAlone: parent.coverAlone, wide: parent.wide)
             guard parent.gallery.pages.indices.contains(next) else { return nil }
             return page(next)
         }

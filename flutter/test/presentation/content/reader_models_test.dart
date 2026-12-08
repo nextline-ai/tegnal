@@ -331,6 +331,39 @@ void main() {
     }
   });
 
+  test('a wide page shows alone in two-page spreads; pairing goes on after it', () {
+    const sizes = [(700, 1000), (700, 1000), (700, 1000), (1400, 1000), (700, 1000), (700, 1000), (1000, 1000), (700, 1000), (0, 0)];
+    final pages = [
+      for (var index = 0; index < sizes.length; index++)
+        GalleryPage(hash: '$index', name: '$index.jpg', width: sizes[index].$1, height: sizes[index].$2, hasAVIF: false),
+    ];
+    final wide = ReaderLayout.widePages(pages);
+    expect(wide, {3}, reason: 'Only the wide page; a square page and a page without a size still pair');
+    // Cover | 1-2 | 3 alone | 4-5 | 6-7 | 8
+    expect([for (var page = 0; page < 9; page++) ReaderLayout.start(page, count: 2, coverAlone: true, wide: wide)], [0, 1, 1, 3, 4, 4, 6, 6, 8]);
+    expect(
+      [
+        for (final start in [0, 1, 3, 4, 6, 8]) ReaderLayout.length(start, count: 2, total: 9, coverAlone: true, wide: wide),
+      ],
+      [1, 2, 1, 2, 2, 1],
+    );
+    expect(ReaderLayout.step(1, delta: 1, count: 2, coverAlone: true, wide: wide), 3);
+    expect(ReaderLayout.step(4, delta: -2, count: 2, coverAlone: true, wide: wide), 1);
+    expect(ReaderLayout.step(0, delta: -1, count: 2, coverAlone: true, wide: wide), -1);
+    expect(ReaderLayout.next(6, delta: 5, count: 2, total: 9, coverAlone: true, wide: wide), 8);
+    expect([for (var page = 0; page < 6; page++) ReaderLayout.start(page, count: 2, wide: wide)], [0, 0, 2, 3, 4, 4]);
+    // The pager's spread positions.
+    expect(ReaderLayout.spreads(9, count: 2, coverAlone: true, wide: wide), 6);
+    expect([for (var index = 0; index < 6; index++) ReaderLayout.startOfSpread(index, count: 2, coverAlone: true, wide: wide)], [0, 1, 3, 4, 6, 8]);
+    expect(
+      [
+        for (final page in [0, 2, 3, 5, 7, 8]) ReaderLayout.spreadIndex(page, count: 2, coverAlone: true, wide: wide),
+      ],
+      [0, 1, 2, 3, 4, 5],
+    );
+    expect(ReaderLayout.start(3, count: 1, wide: wide), 3);
+  });
+
   test('cover alone setting defaults on and is reset with the viewer settings', () {
     final defaults = MemoryPreferences();
     expect(ReaderSettings(defaults).coverAlone, isTrue);
