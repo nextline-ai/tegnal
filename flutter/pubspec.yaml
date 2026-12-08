@@ -71,10 +71,10 @@ flutter:
 # msix_version keeps its last part 0 (the Store reserves it) and must rise with every upload.
 msix_config:
   display_name: TEGNAL
-  publisher_display_name: NextLine
-  identity_name: NextLine.TEGNAL # TODO: Package/Identity/Name from Partner Center
-  publisher: CN=00000000-0000-0000-0000-000000000000 # TODO: Package/Identity/Publisher from Partner Center
-  msix_version: 1.8.3.0
+  publisher_display_name: DEAUM
+  identity_name: 25333DEAUM.TEGNAL
+  publisher: CN=A72C5584-7008-443F-A996-2E8C27427203
+  msix_version: 1.8.4.0
   logo_path: assets/branding/app-icon.png
   capabilities: internetClient
   languages: en-us, ko-kr, ja-jp
