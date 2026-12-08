@@ -19,6 +19,9 @@ finish-args:
   - --socket=pulseaudio
   - --share=network
   - --device=dri
+  # Site sign-ins are kept with libsecret. It uses the Secret portal where the desktop has one,
+  # and the keyring (GNOME Keyring, KWallet, KeePassXC) directly where it doesn't.
+  - --talk-name=org.freedesktop.secrets
 
 cleanup:
   - /lib/pkgconfig
@@ -116,8 +119,9 @@ modules:
         version=$(grep -m1 '^version:' pubspec.yaml | cut -d' ' -f2)
         flutter build linux --release --no-pub \
           --dart-define=TEGNAL_VERSION=${version%%+*} --dart-define=TEGNAL_BUILD=${version##*+}
+      # The bundle keeps data/icons: the runner sets its window icon from there.
       - mkdir -p /app/bin && cp -a ${BUNDLE_PATH}/. /app/bin/
-      - rm -rf /app/bin/data/applications /app/bin/data/icons
+      - rm -rf /app/bin/data/applications
       - install -Dm644 linux/runner/resources/${FLATPAK_ID}.desktop -t /app/share/applications/
       - install -Dm644 linux/packaging/${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
       - |

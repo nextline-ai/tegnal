@@ -42,6 +42,7 @@ Every release also needs a new `<release>` entry in `../work.nextline.tegnal.met
 | `--share=network` | Connected sites, chat, translation, Google Drive sync |
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | Window and GPU rendering (Flutter, libmpv) |
 | `--socket=pulseaudio` | Video sound |
+| `--talk-name=org.freedesktop.secrets` | Site sign-ins in the keyring where the desktop has no Secret portal |
 
-No file system access: folders and files are opened through the file chooser portal, and secrets are
-kept through the Secret portal (libsecret detects Flatpak; the app checks `FLATPAK_ID`).
+No file system access: folders and files are opened through the file chooser portal. Secrets go
+through the Secret portal where there is one, otherwise straight to the keyring.

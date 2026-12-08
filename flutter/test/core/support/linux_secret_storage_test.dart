@@ -1,11 +1,41 @@
 import 'dart:io';
 
+import 'package:dbus/dbus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/core/support/secure_secret_store.dart';
 
+/// A desktop portal that has the Secret interface.
+class _SecretPortal extends DBusObject {
+  _SecretPortal() : super(DBusObjectPath('/org/freedesktop/portal/desktop'));
+
+  @override
+  Future<DBusMethodResponse> getProperty(String interface, String name) async =>
+      interface == 'org.freedesktop.portal.Secret' && name == 'version'
+          ? DBusGetPropertyResponse(const DBusUint32(1))
+          : DBusMethodErrorResponse.unknownProperty();
+}
+
 void main() {
-  test('Flatpak always has the secret portal', () async {
-    expect(await LinuxSecretService.reachable(environment: const {'FLATPAK_ID': 'work.nextline.tegnal'}), isTrue);
+  test('Flatpak without a session bus has neither the portal nor a keyring', () async {
+    expect(await LinuxSecretService.reachable(environment: const {'FLATPAK_ID': 'work.nextline.tegnal'}), isFalse);
+  });
+
+  test('inside Flatpak a desktop portal with the Secret interface is enough; outside it is not', () async {
+    final directory = await Directory.systemTemp.createTemp('tegnal-bus-');
+    final server = DBusServer();
+    final address = await server.listenAddress(DBusAddress.unix(path: '${directory.path}/bus'));
+    final service = DBusClient(address);
+    addTearDown(() async {
+      await service.close();
+      await server.close();
+      await directory.delete(recursive: true);
+    });
+    await service.requestName(LinuxSecretService.portal);
+    await service.registerObject(_SecretPortal());
+
+    final bus = {'DBUS_SESSION_BUS_ADDRESS': address.value};
+    expect(await LinuxSecretService.reachable(environment: {...bus, 'FLATPAK_ID': 'work.nextline.tegnal'}), isTrue);
+    expect(await LinuxSecretService.reachable(environment: bus), isFalse);
   });
 
   test('no session bus means no Secret Service', () async {
