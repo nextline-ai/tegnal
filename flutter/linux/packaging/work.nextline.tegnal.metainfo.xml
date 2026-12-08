@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- AppStream metadata for Flathub and Linux software centres. Check it with
-     `flatpak run --command=flatpak-builder-lint org.flatpak.Builder appstream <this file>`
-     and `appstreamcli validate --explain <this file>`. -->
+<!-- AppStream metadata for Flathub and Linux software centres. Check it with Flathub's linter
+     (org.flatpak.Builder's flatpak-builder-lint, "appstream" check); the commands are in
+     flathub/README.md. An XML comment can't contain two hyphens in a row. -->
 <component type="desktop-application">
   <id>work.nextline.tegnal</id>
   <metadata_license>CC0-1.0</metadata_license>

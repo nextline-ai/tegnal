@@ -111,16 +111,19 @@ modules:
         CXX: clang++
         PUB_CACHE: /run/build/tegnal/.pub-cache
     build-commands:
-      - VERSION=$(sed -n 's/^version: \([^+]*\)+\(.*\)/\1/p' pubspec.yaml);
-        BUILD=$(sed -n 's/^version: [^+]*+\(.*\)/\1/p' pubspec.yaml);
-        flutter build linux --release --no-pub
-        --dart-define=TEGNAL_VERSION=$VERSION --dart-define=TEGNAL_BUILD=$BUILD
+      # The version shown in the app comes from pubspec.yaml ("version: 1.8.4+36").
+      - |
+        version=$(grep -m1 '^version:' pubspec.yaml | cut -d' ' -f2)
+        flutter build linux --release --no-pub \
+          --dart-define=TEGNAL_VERSION=${version%%+*} --dart-define=TEGNAL_BUILD=${version##*+}
       - mkdir -p /app/bin && cp -a ${BUNDLE_PATH}/. /app/bin/
       - rm -rf /app/bin/data/applications /app/bin/data/icons
       - install -Dm644 linux/runner/resources/${FLATPAK_ID}.desktop -t /app/share/applications/
       - install -Dm644 linux/packaging/${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
-      - for size in 64 128 256 512; do install -Dm644 linux/packaging/icons/${size}x${size}/${FLATPAK_ID}.png
-        -t /app/share/icons/hicolor/${size}x${size}/apps/; done
+      - |
+        for size in 64 128 256 512; do
+          install -Dm644 linux/packaging/icons/${size}x${size}/${FLATPAK_ID}.png -t /app/share/icons/hicolor/${size}x${size}/apps/
+        done
     sources:
       - type: git
         url: https://github.com/nextline-ai/tegnal.git
