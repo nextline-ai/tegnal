@@ -36,6 +36,7 @@ struct LabCoursesView: View {
                 CreatorButton()
             }
             .padding(.horizontal, 20).padding(.bottom, 32)
+            .readableWidth(.text)
         }
         .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)

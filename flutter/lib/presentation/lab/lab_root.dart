@@ -23,9 +23,12 @@ import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
 import '../design/glass.dart';
 import '../design/grouped_form.dart';
+import '../design/layout_metrics.dart';
+import '../design/pointer_hover.dart';
 import '../design/tegnal_theme.dart';
 import '../home/home_stage.dart';
 import '../navigation/app_header.dart';
+import '../navigation/root_tab_view.dart' show TopTabBar, topTabBarHeight, topTabBarInset;
 import '../navigation/tab_navigator.dart';
 import '../settings/settings_page.dart';
 import '../study_mode/study_kit.dart';
@@ -148,7 +151,10 @@ class _LabRootState extends State<LabRoot> {
   Widget _page(LabTab tab) => switch (tab) {
     LabTab.deck => LabDeckView(play: _play, covered: _covered),
     LabTab.fails => LabFailsView(play: _play),
-    LabTab.courses => LabCoursesView(mode: mode, lessons: () => widget.booru.studyStore.lessons(round: store.tagRound).keys.toSet()),
+    LabTab.courses => LabCoursesView(
+      mode: mode,
+      lessons: () => widget.booru.studyStore.lessons(round: store.tagRound).keys.toSet(),
+    ),
     LabTab.shop => LabShopView(open: mode.open, mode: mode),
     LabTab.sheet => LabSheetView(shown: _sheetShown),
   };
@@ -160,6 +166,15 @@ class _LabRootState extends State<LabRoot> {
       final current = mode.labTab;
       _opened.add(current);
       _sheetShown.value = current == LabTab.sheet;
+      // A tablet's tabs sit in a capsule at the top, as iPadOS puts them; the pages start below it.
+      final atTop = usesTabletChrome(context);
+      final media = MediaQuery.of(context);
+      final pages = atTop
+          ? media.copyWith(
+              padding: media.padding.copyWith(top: media.padding.top + topTabBarInset),
+              viewPadding: media.viewPadding.copyWith(top: media.viewPadding.top + topTabBarInset),
+            )
+          : media;
       return ColoredBox(
         color: TegnalColors.background.resolveFrom(context),
         child: Stack(
@@ -173,21 +188,122 @@ class _LabRootState extends State<LabRoot> {
                     offstage: tab != current,
                     child: TickerMode(
                       enabled: tab == current,
-                      child: TabNavigator(active: tab == current, builder: (context) => _page(tab)),
+                      child: MediaQuery(
+                        data: pages,
+                        child: TabNavigator(active: tab == current, builder: (context) => _page(tab)),
+                      ),
                     ),
                   ),
                 ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: math.max(21, MediaQuery.paddingOf(context).bottom - 13),
-              child: LabDock(current: current, select: _select),
-            ),
+            if (atTop)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: media.padding.top + 8,
+                child: Center(
+                  child: LabTopTabs<LabTab>(
+                    items: [
+                      (LabTab.deck, L10n.text('lab.tab.deck')),
+                      (LabTab.fails, L10n.text('lab.tab.fails')),
+                      (LabTab.courses, L10n.text('lab.tab.courses')),
+                      (LabTab.shop, L10n.text('lab.tab.shop')),
+                      if (!store.course.imported) (LabTab.sheet, L10n.text('lab.tab.sheet')),
+                    ],
+                    current: current,
+                    select: _select,
+                    keyPrefix: 'lab.tab',
+                    tint: TegnalColors.tint.resolveFrom(context),
+                    badged: store.editionWaiting ? LabTab.sheet : null,
+                  ),
+                ),
+              )
+            else
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: math.max(21, MediaQuery.paddingOf(context).bottom - 13),
+                child: LabDock(current: current, select: _select),
+              ),
           ],
         ),
       );
     },
   );
+}
+
+/// A tablet's learning-mode tabs: their names in a glass capsule at the top of the window, as iPadOS shows a tab bar
+/// (and as the library's [TopTabBar]). [badged] carries the red "NEW" tag, as the cheat sheet's dock circle does.
+class LabTopTabs<T extends Enum> extends StatelessWidget {
+  const LabTopTabs({super.key, required this.items, required this.current, required this.select, required this.keyPrefix, required this.tint, this.badged});
+  final List<(T, String)> items;
+  final T current;
+  final ValueChanged<T> select;
+  final String keyPrefix;
+  final Color tint;
+  final T? badged;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = labLabel(context);
+    final selection = TegnalColors.glassSelection.resolveFrom(context);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Glass.capsule(
+          key: ValueKey('$keyPrefix.topTabs'),
+          child: SizedBox(
+            height: topTabBarHeight,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (tab, title) in items)
+                    Semantics(
+                      button: true,
+                      selected: tab == current,
+                      label: title,
+                      excludeSemantics: true,
+                      child: GestureDetector(
+                        key: ValueKey('$keyPrefix.${tab.name}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          select(tab);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOut,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          alignment: Alignment.center,
+                          decoration: ShapeDecoration(color: tab == current ? selection : const Color(0x00000000), shape: const StadiumBorder()),
+                          child: Text(title, maxLines: 1, style: TopTabBar.titleStyle(tab == current ? tint : label)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (badged != null)
+          Positioned(
+            right: -4,
+            top: -6,
+            child: IgnorePointer(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: const ShapeDecoration(color: Color(0xFFFF3B30), shape: StadiumBorder()),
+                child: Text(
+                  L10n.text('lab.new'),
+                  style: TegnalType.style(12, weight: FontWeight.w600, color: const Color(0xFFFFFFFF)),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 /// The lab's dock, as the library's floating tab bar: four tabs in a glass capsule and the cheat sheet in its own circle,
@@ -366,6 +482,9 @@ class LabDeckView extends StatefulWidget {
 
   /// True while an episode is open over the deck.
   final ValueListenable<bool> covered;
+
+  /// The deck's column, padding included: a card no wider than a form, on any window wider than a phone.
+  static double get column => labColumn;
 
   @override
   State<LabDeckView> createState() => _LabDeckViewState();
@@ -549,9 +668,10 @@ class _LabDeckViewState extends State<LabDeckView> {
       final hasType = store.offersDiagnosis;
       final stacked = earned.length + (hasType ? 1 : 0);
       final season = (next ?? earned.lastOrNull) == null ? 1 : course.seasonOf((next ?? earned.last))?.number ?? 1;
-      return SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, MediaQuery.paddingOf(context).top, 20, labDockClearance),
-        child: Column(
+      return _deckLayout(
+        context,
+        next,
+        Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             LabHeader(
@@ -709,6 +829,28 @@ class _LabDeckViewState extends State<LabDeckView> {
       );
     },
   );
+
+  /// On a wide window the deck keeps a card's width and every season's cards are listed beside it; otherwise the deck
+  /// alone, no wider than [LabDeckView.column] and centred.
+  Widget _deckLayout(BuildContext context, LabEpisode? next, Widget content) {
+    final layout = LayoutClass.of(context);
+    final deck = SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, MediaQuery.paddingOf(context).top, 20, labDockClearance),
+      child: LabColumn(child: content),
+    );
+    if (!layout.splits) return deck;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: deck),
+        Container(width: 0.5, color: TegnalColors.separator.resolveFrom(context)),
+        SizedBox(
+          width: layout == LayoutClass.wide ? 400 : 360,
+          child: LabSeasonPanel(course: store.course, shown: shown, next: next?.id, play: widget.play),
+        ),
+      ],
+    );
+  }
 
   /// A card further up the stack: smaller the further back it sits, and only its top showing above the card in front.
   /// A strip too thin to read fans the deck out rather than opening its card.
@@ -1204,6 +1346,206 @@ class LabCardDetailView extends StatelessWidget {
   );
 }
 
+// MARK: - The seasons beside the deck
+
+/// Beside the deck on a wide window: every season and its cards in order. An engraved card opens its page, an open one its
+/// episode; a locked one shows only its title, as under the deck.
+class LabSeasonPanel extends StatefulWidget {
+  const LabSeasonPanel({super.key = const Key('lab.seasons'), required this.course, required this.shown, required this.next, required this.play});
+  final LabCourse course;
+  final Set<String> shown;
+
+  /// The blank card lying in front of the deck.
+  final String? next;
+  final Future<void> Function(LabEpisode) play;
+
+  @override
+  State<LabSeasonPanel> createState() => _LabSeasonPanelState();
+}
+
+class _LabSeasonPanelState extends State<LabSeasonPanel> {
+  final GlobalKey _nextKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // The card in play shows without a search, however far down its season is.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = _nextKey.currentContext;
+      if (mounted && context != null) Scrollable.ensureVisible(context, alignment: 0.5);
+    });
+  }
+
+  @override
+  // The column starts under the window's top bar, so its rows never scroll beneath the tabs or the status bar.
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+    child: SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, usesTabletChrome(context) ? MediaQuery.paddingOf(context).bottom + 32 : labDockClearance),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (index, season) in widget.course.seasons.indexed) ...[if (index > 0) const SizedBox(height: 24), _season(context, season)],
+        ],
+      ),
+    ),
+  );
+
+  Widget _season(BuildContext context, LabSeason season) {
+    final course = widget.course;
+    final episodes = [for (final id in season.episodes) ?course.episode(id)];
+    final done = episodes.where((episode) => widget.shown.contains(episode.id)).length;
+    final secondary = labSecondary(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: MergeSemantics(
+            child: Semantics(
+              header: true,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    L10n.text('lab.season', ['${season.number}']),
+                    style: LabFont.text(13, weight: FontWeight.w700, color: labLabel(context)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      season.title.text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: LabFont.text(13, weight: FontWeight.w600, color: secondary),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '$done/${episodes.length}',
+                    style: LabFont.number(12, color: done == episodes.length ? LabPalette.pass.resolveFrom(context) : secondary),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ClipRSuperellipse(
+          borderRadius: BorderRadius.circular(18),
+          child: ColoredBox(
+            color: LabPalette.surface(context),
+            child: Column(
+              children: [
+                for (final (index, episode) in episodes.indexed) ...[
+                  if (index > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 50),
+                      child: Container(height: 0.5, color: TegnalColors.separator.resolveFrom(context)),
+                    ),
+                  _row(context, episode),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _row(BuildContext context, LabEpisode episode) {
+    final earned = widget.shown.contains(episode.id);
+    final open = !earned && LabStore.shared.state(episode) != LabCardStatus.locked;
+    final secondary = labSecondary(context);
+    final face = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          // The card itself, small: in its colours once engraved, blank paper while it waits, an outline while locked.
+          Container(
+            width: 22,
+            height: 28,
+            decoration: ShapeDecoration(
+              color: earned
+                  ? LabPalette.hex(widget.course.color(episode))
+                  : open
+                  ? LabPalette.paper
+                  : null,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(4),
+                side: earned || open ? BorderSide.none : BorderSide(color: secondary.withValues(alpha: 0.45)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(episode.digits, style: LabFont.number(11, color: secondary)),
+                const SizedBox(height: 2),
+                Text(
+                  episode.title.text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: LabFont.text(
+                    15,
+                    weight: episode.id == widget.next ? FontWeight.w600 : FontWeight.w400,
+                    color: earned || open ? labLabel(context) : secondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (earned)
+            Icon(CupertinoIcons.chevron_right, size: 13, color: TegnalColors.tertiaryLabel.resolveFrom(context))
+          else if (open)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: const ShapeDecoration(color: LabPalette.paper, shape: StadiumBorder()),
+              child: Text(
+                L10n.text('lab.card.start'),
+                style: LabFont.text(13, weight: FontWeight.w700, color: LabPalette.paperInk),
+              ),
+            )
+          else
+            Text(
+              L10n.text('lab.card.locked'),
+              style: LabFont.text(13, weight: FontWeight.w600, color: secondary),
+            ),
+        ],
+      ),
+    );
+    final rowKey = episode.id == widget.next ? _nextKey : null;
+    if (!earned && !open) return MergeSemantics(key: rowKey, child: face);
+    return KeyedSubtree(
+      key: rowKey,
+      child: Semantics(
+        button: true,
+        child: GestureDetector(
+          key: Key(earned ? 'lab.seasons.earned.${episode.id}' : 'lab.seasons.open.${episode.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            LabHaptic.tick();
+            if (earned) {
+              Navigator.of(context).push(
+                CupertinoPageRoute<void>(
+                  builder: (_) => LabCardDetailView(episode: episode, play: widget.play),
+                ),
+              );
+            } else {
+              widget.play(episode);
+            }
+          },
+          child: HoverHighlight(radius: 0, child: face),
+        ),
+      ),
+    );
+  }
+}
+
 // MARK: - Courses
 
 /// The 코스 tab, in every course alike: each course of `LearningCourses` as a card, the way the 2D course was shown before
@@ -1305,49 +1647,54 @@ class _LabCoursesViewState extends State<LabCoursesView> {
     return ListenableBuilder(
       listenable: Listenable.merge([store, _courses, _mode]),
       builder: (context, _) {
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(20, MediaQuery.paddingOf(context).top, 20, math.max(widget.bottom, MediaQuery.paddingOf(context).bottom + 24)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              LabHeader(
-                kicker: TextSpan(text: L10n.text('lab.courses.subtitle')),
-                title: L10n.text('lab.tab.courses'),
-              ),
-              for (final course in _courses.all) ...[const SizedBox(height: 20), _courseCard(context, course, store)],
-              for (final waiting in _courses.waiting) ...[const SizedBox(height: 20), _waitingCard(context, waiting)],
-              const SizedBox(height: 24),
-              LabButton(
-                key: const Key('lab.courses.import'),
-                expand: true,
-                onPressed: _reading ? null : _import,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(CupertinoIcons.square_arrow_down, size: 18, color: TegnalColors.tint.resolveFrom(context)),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        L10n.text('lab.courses.import'),
-                        style: LabFont.text(17, weight: FontWeight.w600, color: TegnalColors.tint.resolveFrom(context)),
-                      ),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final inset = labReadableInset(constraints.maxWidth, ReadableWidth.text);
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(inset, MediaQuery.paddingOf(context).top, inset, math.max(widget.bottom, MediaQuery.paddingOf(context).bottom + 24)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LabHeader(
+                    kicker: TextSpan(text: L10n.text('lab.courses.subtitle')),
+                    title: L10n.text('lab.tab.courses'),
+                  ),
+                  for (final course in _courses.all) ...[const SizedBox(height: 20), _courseCard(context, course, store)],
+                  for (final waiting in _courses.waiting) ...[const SizedBox(height: 20), _waitingCard(context, waiting)],
+                  const SizedBox(height: 24),
+                  LabButton(
+                    key: const Key('lab.courses.import'),
+                    expand: true,
+                    onPressed: _reading ? null : _import,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(CupertinoIcons.square_arrow_down, size: 18, color: TegnalColors.tint.resolveFrom(context)),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            L10n.text('lab.courses.import'),
+                            style: LabFont.text(17, weight: FontWeight.w600, color: TegnalColors.tint.resolveFrom(context)),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    L10n.text('lab.courses.importNote'),
+                    textAlign: TextAlign.center,
+                    style: LabFont.text(13, color: labSecondary(context)),
+                  ),
+                  // Since when this person has been with TEGNAL, beside who makes it.
+                  const SizedBox(height: 24),
+                  const MemberBadgeCard(),
+                  // Who made the courses, at their foot.
+                  const CreatorButton(),
+                ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                L10n.text('lab.courses.importNote'),
-                textAlign: TextAlign.center,
-                style: LabFont.text(13, color: labSecondary(context)),
-              ),
-              // Since when this person has been with TEGNAL, beside who makes it.
-              const SizedBox(height: 24),
-              const MemberBadgeCard(),
-              // Who made the courses, at their foot.
-              const CreatorButton(),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -1560,7 +1907,10 @@ class _LabCoursesViewState extends State<LabCoursesView> {
         LabShopState.newer => 'lab.shop.newer',
         _ => 'lab.shop.failed',
       };
-      return Text(L10n.text(text), style: LabFont.text(13, weight: FontWeight.w600, color: const Color(0xD9FFFFFF)));
+      return Text(
+        L10n.text(text),
+        style: LabFont.text(13, weight: FontWeight.w600, color: const Color(0xD9FFFFFF)),
+      );
     }
     final state = store.canBuy(item);
     const white = Color(0xFFFFFFFF);

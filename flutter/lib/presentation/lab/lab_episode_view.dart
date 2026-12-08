@@ -278,32 +278,35 @@ class _LabEpisodeViewState extends State<LabEpisodeView> {
         // On a short screen the choices stay in view; the chat above scrolls.
         reverse: true,
         padding: EdgeInsets.fromLTRB(20, 12, 20, 12 + MediaQuery.paddingOf(context).bottom),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight - 24 - MediaQuery.paddingOf(context).bottom),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                children: [
-                  LabBubble(text: ask, mine: true),
-                  const SizedBox(height: 10),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child: LabBubble(key: ValueKey(picked), text: choice?.fail?.reply.text ?? episode.disaster.reply.text),
-                  ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(top: 28),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 250),
-                  child: picked == null || choice == null
-                      ? KeyedSubtree(key: const ValueKey('opening'), child: _opening(context))
-                      : KeyedSubtree(key: ValueKey('verdict$picked'), child: _verdict(context, choice)),
+        // An episode reads as a phone's chat on any window: a card's width, in the middle.
+        child: LabColumn(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight - 24 - MediaQuery.paddingOf(context).bottom),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  children: [
+                    LabBubble(text: ask, mine: true),
+                    const SizedBox(height: 10),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      child: LabBubble(key: ValueKey(picked), text: choice?.fail?.reply.text ?? episode.disaster.reply.text),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.only(top: 28),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 250),
+                    child: picked == null || choice == null
+                        ? KeyedSubtree(key: const ValueKey('opening'), child: _opening(context))
+                        : KeyedSubtree(key: ValueKey('verdict$picked'), child: _verdict(context, choice)),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -415,23 +418,25 @@ class _LabEpisodeViewState extends State<LabEpisodeView> {
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    labWords(episode.tool.title.text),
-                    style: LabFont.text(22, weight: FontWeight.w700, color: labLabel(context)),
+            child: LabColumn(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      labWords(episode.tool.title.text),
+                      style: LabFont.text(22, weight: FontWeight.w700, color: labLabel(context)),
+                    ),
                   ),
-                ),
-                if (episode.tool.hint case final hint?) ...[
-                  const SizedBox(height: 4),
-                  Text(labWords(hint.text), style: LabFont.text(15, color: labSecondary(context))),
+                  if (episode.tool.hint case final hint?) ...[
+                    const SizedBox(height: 4),
+                    Text(labWords(hint.text), style: LabFont.text(15, color: labSecondary(context))),
+                  ],
+                  const SizedBox(height: 18),
+                  LabToolView(key: ValueKey(toolRun), tool: episode.tool, passed: passed, onPass: () => setState(() => passed = true)),
                 ],
-                const SizedBox(height: 18),
-                LabToolView(key: ValueKey(toolRun), tool: episode.tool, passed: passed, onPass: () => setState(() => passed = true)),
-              ],
+              ),
             ),
           ),
         ),
@@ -439,36 +444,38 @@ class _LabEpisodeViewState extends State<LabEpisodeView> {
           color: TegnalColors.background.resolveFrom(context),
           child: Padding(
             padding: EdgeInsets.fromLTRB(20, 10, 20, 10 + bottom),
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 250),
-              transitionBuilder: (child, animation) => SlideTransition(
-                position: Tween(begin: const Offset(0, 0.4), end: Offset.zero).animate(animation),
-                child: FadeTransition(opacity: animation, child: child),
-              ),
-              child: passed
-                  ? LabButton(
-                      key: const Key('lab.tool.engrave'),
-                      style: LabButtonStyle.primary,
-                      expand: true,
-                      onPressed: () => setState(() {
-                        engraving = store.engrave(episode, failsHung: hungNow.length);
-                        phase = _Phase.engrave;
-                      }),
-                      child: Text(L10n.text(store.earned(episode) && engraving == null ? 'lab.tool.finish' : 'lab.tool.engrave')),
-                    )
-                  : SizedBox(
-                      height: 52,
-                      width: double.infinity,
-                      child: CustomPaint(
-                        painter: _DashedBox(labSecondary(context).withValues(alpha: 0.4)),
-                        child: Center(
-                          child: Text(
-                            L10n.text('lab.tool.pending'),
-                            style: LabFont.text(14, weight: FontWeight.w600, color: labSecondary(context)),
+            child: LabColumn(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                transitionBuilder: (child, animation) => SlideTransition(
+                  position: Tween(begin: const Offset(0, 0.4), end: Offset.zero).animate(animation),
+                  child: FadeTransition(opacity: animation, child: child),
+                ),
+                child: passed
+                    ? LabButton(
+                        key: const Key('lab.tool.engrave'),
+                        style: LabButtonStyle.primary,
+                        expand: true,
+                        onPressed: () => setState(() {
+                          engraving = store.engrave(episode, failsHung: hungNow.length);
+                          phase = _Phase.engrave;
+                        }),
+                        child: Text(L10n.text(store.earned(episode) && engraving == null ? 'lab.tool.finish' : 'lab.tool.engrave')),
+                      )
+                    : SizedBox(
+                        height: 52,
+                        width: double.infinity,
+                        child: CustomPaint(
+                          painter: _DashedBox(labSecondary(context).withValues(alpha: 0.4)),
+                          child: Center(
+                            child: Text(
+                              L10n.text('lab.tool.pending'),
+                              style: LabFont.text(14, weight: FontWeight.w600, color: labSecondary(context)),
+                            ),
                           ),
                         ),
                       ),
-                    ),
+              ),
             ),
           ),
         ),
@@ -598,94 +605,96 @@ class _LabEngraveViewState extends State<LabEngraveView> with TickerProviderStat
             return SingleChildScrollView(
               clipBehavior: Clip.none,
               padding: EdgeInsets.fromLTRB(20, 16, 20, 100 + bottom),
-              child: Column(
-                children: [
-                  Text(
-                    '${widget.seconds ~/ 60}:${(widget.seconds % 60).toString().padLeft(2, '0')} · ${L10n.text('lab.engrave.done')}',
-                    style: LabFont.number(12, color: labSecondary(context), tracking: 1.2),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    engraving?.first == false
-                        ? L10n.text('lab.engrave.again')
-                        : L10n.text('lab.engrave.title', [labOrdinal(store.earnedCards.isEmpty ? 1 : store.earnedCards.length)]),
-                    key: const Key('lab.engrave.title'),
-                    textAlign: TextAlign.center,
-                    style: LabFont.text(24, weight: FontWeight.w700, color: labLabel(context)),
-                  ),
-                  const SizedBox(height: 22),
-                  Semantics(
-                    label: line,
-                    child: AnimatedBuilder(
-                      animation: Listenable.merge([_flip, _reveal, _sheen]),
-                      builder: (context, _) {
-                        final angle = _flip.value * 180;
-                        return SizedBox(
-                          key: const Key('lab.engrave.card'),
-                          width: height * 280 / 352,
-                          height: height,
-                          child: DecoratedBox(
-                            // The shadow follows the card's outline, never its printing.
-                            decoration: ShapeDecoration(
-                              shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(24)),
-                              shadows: [
-                                BoxShadow(
-                                  color: angle > 90 ? LabPalette.hex(color).withValues(alpha: 0.5) : const Color(0x40000000),
-                                  blurRadius: 56,
-                                  offset: const Offset(0, 16),
-                                ),
-                              ],
-                            ),
-                            child: LabFlip(
-                              angle: angle,
-                              front: LabCardFace(
-                                serial: '${episode.serial} · ${L10n.text('lab.card.blank')}',
-                                title: episode.title.text,
-                                state: LabCardState.blank,
-                                large: true,
-                              ),
-                              back: RepaintBoundary(
-                                key: _card,
-                                child: Stack(
-                                  children: [
-                                    Positioned.fill(
-                                      child: LabCardFace(
-                                        serial: episode.serial,
-                                        title: episode.title.text,
-                                        line: line,
-                                        color: color,
-                                        state: LabCardState.earned,
-                                        footer: store.course.footer(episode),
-                                        date: labStamp(store.engraved(episode) ?? LabStore.now),
-                                        engraved: _reveal.value * (count + 1),
-                                        large: true,
-                                      ),
-                                    ),
-                                    Positioned.fill(
-                                      child: ClipRSuperellipse(
-                                        borderRadius: BorderRadius.circular(24),
-                                        child: LabSheen(progress: _sheen.value),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
+              child: LabColumn(
+                child: Column(
+                  children: [
+                    Text(
+                      '${widget.seconds ~/ 60}:${(widget.seconds % 60).toString().padLeft(2, '0')} · ${L10n.text('lab.engrave.done')}',
+                      style: LabFont.number(12, color: labSecondary(context), tracking: 1.2),
                     ),
-                  ),
-                  const SizedBox(height: 22),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 500),
-                    transitionBuilder: (child, animation) => SlideTransition(
-                      position: Tween(begin: const Offset(0, 0.3), end: Offset.zero).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutBack)),
-                      child: FadeTransition(opacity: animation, child: child),
+                    const SizedBox(height: 6),
+                    Text(
+                      engraving?.first == false
+                          ? L10n.text('lab.engrave.again')
+                          : L10n.text('lab.engrave.title', [labOrdinal(store.earnedCards.isEmpty ? 1 : store.earnedCards.length)]),
+                      key: const Key('lab.engrave.title'),
+                      textAlign: TextAlign.center,
+                      style: LabFont.text(24, weight: FontWeight.w700, color: labLabel(context)),
                     ),
-                    child: engraving != null && settled ? _rows(context, engraving) : const SizedBox(width: double.infinity),
-                  ),
-                ],
+                    const SizedBox(height: 22),
+                    Semantics(
+                      label: line,
+                      child: AnimatedBuilder(
+                        animation: Listenable.merge([_flip, _reveal, _sheen]),
+                        builder: (context, _) {
+                          final angle = _flip.value * 180;
+                          return SizedBox(
+                            key: const Key('lab.engrave.card'),
+                            width: height * 280 / 352,
+                            height: height,
+                            child: DecoratedBox(
+                              // The shadow follows the card's outline, never its printing.
+                              decoration: ShapeDecoration(
+                                shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(24)),
+                                shadows: [
+                                  BoxShadow(
+                                    color: angle > 90 ? LabPalette.hex(color).withValues(alpha: 0.5) : const Color(0x40000000),
+                                    blurRadius: 56,
+                                    offset: const Offset(0, 16),
+                                  ),
+                                ],
+                              ),
+                              child: LabFlip(
+                                angle: angle,
+                                front: LabCardFace(
+                                  serial: '${episode.serial} · ${L10n.text('lab.card.blank')}',
+                                  title: episode.title.text,
+                                  state: LabCardState.blank,
+                                  large: true,
+                                ),
+                                back: RepaintBoundary(
+                                  key: _card,
+                                  child: Stack(
+                                    children: [
+                                      Positioned.fill(
+                                        child: LabCardFace(
+                                          serial: episode.serial,
+                                          title: episode.title.text,
+                                          line: line,
+                                          color: color,
+                                          state: LabCardState.earned,
+                                          footer: store.course.footer(episode),
+                                          date: labStamp(store.engraved(episode) ?? LabStore.now),
+                                          engraved: _reveal.value * (count + 1),
+                                          large: true,
+                                        ),
+                                      ),
+                                      Positioned.fill(
+                                        child: ClipRSuperellipse(
+                                          borderRadius: BorderRadius.circular(24),
+                                          child: LabSheen(progress: _sheen.value),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 500),
+                      transitionBuilder: (child, animation) => SlideTransition(
+                        position: Tween(begin: const Offset(0, 0.3), end: Offset.zero).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutBack)),
+                        child: FadeTransition(opacity: animation, child: child),
+                      ),
+                      child: engraving != null && settled ? _rows(context, engraving) : const SizedBox(width: double.infinity),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -694,34 +703,37 @@ class _LabEngraveViewState extends State<LabEngraveView> with TickerProviderStat
           left: 20,
           right: 20,
           bottom: 10 + bottom,
-          child: IgnorePointer(
-            ignoring: !settled,
-            child: AnimatedSlide(
-              offset: settled ? Offset.zero : const Offset(0, 0.4),
-              duration: const Duration(milliseconds: 500),
-              curve: Curves.easeOutBack,
-              child: AnimatedOpacity(
-                opacity: settled ? 1 : 0,
-                duration: const Duration(milliseconds: 300),
-                child: Row(
-                  children: [
-                    LabButton(
-                      key: const Key('lab.share'),
-                      label: L10n.text('lab.share'),
-                      onPressed: () => labShare(_card, episode.card.line.text),
-                      child: const Icon(CupertinoIcons.share),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: LabButton(
-                        key: const Key('lab.engrave.put'),
-                        style: LabButtonStyle.primary,
-                        expand: true,
-                        onPressed: widget.done,
-                        child: Text(L10n.text('lab.engrave.put')),
+          child: LabColumn(
+            alignment: Alignment.bottomCenter,
+            child: IgnorePointer(
+              ignoring: !settled,
+              child: AnimatedSlide(
+                offset: settled ? Offset.zero : const Offset(0, 0.4),
+                duration: const Duration(milliseconds: 500),
+                curve: Curves.easeOutBack,
+                child: AnimatedOpacity(
+                  opacity: settled ? 1 : 0,
+                  duration: const Duration(milliseconds: 300),
+                  child: Row(
+                    children: [
+                      LabButton(
+                        key: const Key('lab.share'),
+                        label: L10n.text('lab.share'),
+                        onPressed: () => labShare(_card, episode.card.line.text),
+                        child: const Icon(CupertinoIcons.share),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: LabButton(
+                          key: const Key('lab.engrave.put'),
+                          style: LabButtonStyle.primary,
+                          expand: true,
+                          onPressed: widget.done,
+                          child: Text(L10n.text('lab.engrave.put')),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -897,116 +909,119 @@ class _LabSeasonCompleteViewState extends State<LabSeasonCompleteView> with Tick
       color: TegnalColors.background.resolveFrom(context),
       child: Padding(
         padding: EdgeInsets.fromLTRB(20, 24, 20, MediaQuery.paddingOf(context).bottom + 10),
-        child: Column(
-          children: [
-            const Spacer(),
-            SizedBox(
-              height: 190,
-              child: AnimatedBuilder(
-                animation: _fan,
-                builder: (context, _) {
-                  final t = Curves.easeOutBack.transform(_fan.value);
-                  return Opacity(
-                    opacity: _fan.value.clamp(0, 1),
-                    child: Transform.scale(
-                      scale: 0.7 + 0.3 * t,
-                      child: Stack(
-                        alignment: Alignment.bottomCenter,
-                        children: [
-                          for (final (index, card) in cards.indexed)
-                            Transform.translate(
-                              offset: Offset((index - middle) * 34 * t, (index - middle).abs() * 6 * t),
-                              child: Transform.rotate(
-                                angle: (index - middle) * 9 * t * 3.1415926 / 180,
-                                alignment: Alignment.bottomCenter,
-                                child: Container(
-                                  width: 96,
-                                  height: 136,
-                                  padding: const EdgeInsets.all(10),
-                                  alignment: Alignment.topLeft,
-                                  decoration: ShapeDecoration(
-                                    color: LabPalette.hex(course.color(card)),
-                                    shape: RoundedSuperellipseBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                      side: const BorderSide(color: Color(0x2EFFFFFF), width: 0.75),
+        child: LabColumn(
+          alignment: Alignment.center,
+          child: Column(
+            children: [
+              const Spacer(),
+              SizedBox(
+                height: 190,
+                child: AnimatedBuilder(
+                  animation: _fan,
+                  builder: (context, _) {
+                    final t = Curves.easeOutBack.transform(_fan.value);
+                    return Opacity(
+                      opacity: _fan.value.clamp(0, 1),
+                      child: Transform.scale(
+                        scale: 0.7 + 0.3 * t,
+                        child: Stack(
+                          alignment: Alignment.bottomCenter,
+                          children: [
+                            for (final (index, card) in cards.indexed)
+                              Transform.translate(
+                                offset: Offset((index - middle) * 34 * t, (index - middle).abs() * 6 * t),
+                                child: Transform.rotate(
+                                  angle: (index - middle) * 9 * t * 3.1415926 / 180,
+                                  alignment: Alignment.bottomCenter,
+                                  child: Container(
+                                    width: 96,
+                                    height: 136,
+                                    padding: const EdgeInsets.all(10),
+                                    alignment: Alignment.topLeft,
+                                    decoration: ShapeDecoration(
+                                      color: LabPalette.hex(course.color(card)),
+                                      shape: RoundedSuperellipseBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                        side: const BorderSide(color: Color(0x2EFFFFFF), width: 0.75),
+                                      ),
+                                      shadows: const [BoxShadow(color: Color(0x4D000000), blurRadius: 20, offset: Offset(0, 6))],
                                     ),
-                                    shadows: const [BoxShadow(color: Color(0x4D000000), blurRadius: 20, offset: Offset(0, 6))],
+                                    child: Text(card.digits, style: LabFont.number(12, color: const Color(0xD9FFFFFF))),
                                   ),
-                                  child: Text(card.digits, style: LabFont.number(12, color: const Color(0xD9FFFFFF))),
                                 ),
                               ),
-                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              FadeTransition(
+                opacity: _settle,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 28),
+                    Text(
+                      L10n.text('lab.season.done', ['${season.number}']),
+                      key: const Key('lab.season.done'),
+                      style: LabFont.text(13, weight: FontWeight.w700, color: LabPalette.pass.resolveFrom(context), tracking: 1.4),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      season.title.text,
+                      textAlign: TextAlign.center,
+                      style: LabFont.voice(28, color: labLabel(context)),
+                    ),
+                    if (season.summary case final summary?) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        summary.text,
+                        textAlign: TextAlign.center,
+                        style: LabFont.text(15, color: secondary),
+                      ),
+                    ],
+                    const SizedBox(height: 26),
+                    Container(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: ShapeDecoration(
+                        color: FormColors.listRow.resolveFrom(context),
+                        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(20)),
+                      ),
+                      child: Row(
+                        children: [
+                          stat(L10n.text('lab.season.cards'), '${cards.length}'),
+                          stat(course.info.gauge.text, '${store.rate}%'),
+                          stat(L10n.text('lab.season.fails'), '${fails.where(store.hung).length}/${fails.length}'),
                         ],
                       ),
                     ),
-                  );
-                },
+                  ],
+                ),
               ),
-            ),
-            FadeTransition(
-              opacity: _settle,
-              child: Column(
-                children: [
-                  const SizedBox(height: 28),
-                  Text(
-                    L10n.text('lab.season.done', ['${season.number}']),
-                    key: const Key('lab.season.done'),
-                    style: LabFont.text(13, weight: FontWeight.w700, color: LabPalette.pass.resolveFrom(context), tracking: 1.4),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    season.title.text,
-                    textAlign: TextAlign.center,
-                    style: LabFont.voice(28, color: labLabel(context)),
-                  ),
-                  if (season.summary case final summary?) ...[
-                    const SizedBox(height: 10),
+              const Spacer(),
+              FadeTransition(
+                opacity: _settle,
+                child: Column(
+                  children: [
                     Text(
-                      summary.text,
+                      next == null ? L10n.text('lab.season.all') : L10n.text('lab.season.next', ['${next.number}', next.title.text]),
                       textAlign: TextAlign.center,
-                      style: LabFont.text(15, color: secondary),
+                      style: LabFont.text(14, weight: FontWeight.w600, color: secondary),
+                    ),
+                    const SizedBox(height: 10),
+                    LabButton(
+                      key: const Key('lab.season.continue'),
+                      style: LabButtonStyle.primary,
+                      expand: true,
+                      onPressed: widget.done,
+                      child: Text(L10n.text('lab.season.continue')),
                     ),
                   ],
-                  const SizedBox(height: 26),
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    decoration: ShapeDecoration(
-                      color: FormColors.listRow.resolveFrom(context),
-                      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(20)),
-                    ),
-                    child: Row(
-                      children: [
-                        stat(L10n.text('lab.season.cards'), '${cards.length}'),
-                        stat(course.info.gauge.text, '${store.rate}%'),
-                        stat(L10n.text('lab.season.fails'), '${fails.where(store.hung).length}/${fails.length}'),
-                      ],
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-            const Spacer(),
-            FadeTransition(
-              opacity: _settle,
-              child: Column(
-                children: [
-                  Text(
-                    next == null ? L10n.text('lab.season.all') : L10n.text('lab.season.next', ['${next.number}', next.title.text]),
-                    textAlign: TextAlign.center,
-                    style: LabFont.text(14, weight: FontWeight.w600, color: secondary),
-                  ),
-                  const SizedBox(height: 10),
-                  LabButton(
-                    key: const Key('lab.season.continue'),
-                    style: LabButtonStyle.primary,
-                    expand: true,
-                    onPressed: widget.done,
-                    child: Text(L10n.text('lab.season.continue')),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1099,93 +1114,96 @@ class _LabGemsViewState extends State<LabGemsView> with TickerProviderStateMixin
       color: TegnalColors.background.resolveFrom(context),
       child: Padding(
         padding: EdgeInsets.fromLTRB(20, 24, 20, MediaQuery.paddingOf(context).bottom + 10),
-        child: Column(
-          children: [
-            const Spacer(),
-            TweenAnimationBuilder<double>(
-              tween: Tween(end: _shown ? 1 : 0),
-              duration: const Duration(milliseconds: 600),
-              curve: Curves.easeOutBack,
-              builder: (context, value, child) => Opacity(
-                opacity: value.clamp(0, 1),
-                child: Transform.scale(scale: 0.6 + 0.4 * value, child: child),
-              ),
-              child: SizedBox.square(
-                dimension: 108,
-                child: ClipRSuperellipse(
-                  borderRadius: BorderRadius.circular(30),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Positioned.fill(child: ColoredBox(color: LabPalette.surface(context))),
-                      AnimatedBuilder(
-                        animation: _bounce,
-                        builder: (context, child) => Transform.scale(scale: 1 + 0.12 * math.sin(_bounce.value * math.pi), child: child),
-                        child: Icon(CupertinoIcons.rhombus_fill, size: 56, color: gauge),
-                      ),
-                      Positioned.fill(
-                        child: AnimatedBuilder(
-                          animation: _sheen,
-                          builder: (context, _) => LabSheen(progress: _sheen.value),
+        child: LabColumn(
+          alignment: Alignment.center,
+          child: Column(
+            children: [
+              const Spacer(),
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: _shown ? 1 : 0),
+                duration: const Duration(milliseconds: 600),
+                curve: Curves.easeOutBack,
+                builder: (context, value, child) => Opacity(
+                  opacity: value.clamp(0, 1),
+                  child: Transform.scale(scale: 0.6 + 0.4 * value, child: child),
+                ),
+                child: SizedBox.square(
+                  dimension: 108,
+                  child: ClipRSuperellipse(
+                    borderRadius: BorderRadius.circular(30),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Positioned.fill(child: ColoredBox(color: LabPalette.surface(context))),
+                        AnimatedBuilder(
+                          animation: _bounce,
+                          builder: (context, child) => Transform.scale(scale: 1 + 0.12 * math.sin(_bounce.value * math.pi), child: child),
+                          child: Icon(CupertinoIcons.rhombus_fill, size: 56, color: gauge),
                         ),
-                      ),
-                    ],
+                        Positioned.fill(
+                          child: AnimatedBuilder(
+                            animation: _sheen,
+                            builder: (context, _) => LabSheen(progress: _sheen.value),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 24),
-            AnimatedOpacity(
-              opacity: _shown ? 1 : 0,
-              duration: const Duration(milliseconds: 300),
-              child: Column(
-                children: [
-                  Text(
-                    store.shop.currency.text,
-                    style: LabFont.text(13, weight: FontWeight.w700, color: secondary, tracking: 1.4),
-                  ),
-                  const SizedBox(height: 2),
-                  TweenAnimationBuilder<double>(
-                    key: const Key('lab.gems.balance'),
-                    tween: Tween(begin: before.toDouble(), end: (_counted ? after : before).toDouble()),
-                    duration: const Duration(milliseconds: 1000),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, value, _) => Text('${value.round()}', style: LabFont.number(60, color: label)),
-                  ),
-                ],
-              ),
-            ),
-            AnimatedScale(
-              scale: _counted ? 1 : 0.8,
-              duration: const Duration(milliseconds: 400),
-              curve: Curves.easeOutBack,
-              child: AnimatedOpacity(
-                opacity: _counted ? 1 : 0,
+              const SizedBox(height: 24),
+              AnimatedOpacity(
+                opacity: _shown ? 1 : 0,
                 duration: const Duration(milliseconds: 300),
-                child: Container(
-                  key: const Key('lab.gems.total'),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  decoration: ShapeDecoration(color: gauge.withValues(alpha: 0.14), shape: const StadiumBorder()),
-                  child: Text('+${engraving.total}', style: LabFont.number(15, color: gauge)),
+                child: Column(
+                  children: [
+                    Text(
+                      store.shop.currency.text,
+                      style: LabFont.text(13, weight: FontWeight.w700, color: secondary, tracking: 1.4),
+                    ),
+                    const SizedBox(height: 2),
+                    TweenAnimationBuilder<double>(
+                      key: const Key('lab.gems.balance'),
+                      tween: Tween(begin: before.toDouble(), end: (_counted ? after : before).toDouble()),
+                      duration: const Duration(milliseconds: 1000),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, value, _) => Text('${value.round()}', style: LabFont.number(60, color: label)),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            const SizedBox(height: 28),
-            _ledger(context, gauge, label),
-            if (goal != null) ...[const SizedBox(height: 12), _next(context, goal, before, after, gauge, secondary, label)],
-            const Spacer(),
-            AnimatedOpacity(
-              opacity: _listed ? 1 : 0,
-              duration: const Duration(milliseconds: 300),
-              child: LabButton(
-                key: const Key('lab.gems.continue'),
-                style: LabButtonStyle.primary,
-                expand: true,
-                onPressed: widget.done,
-                child: Text(L10n.text('lab.season.continue')),
+              AnimatedScale(
+                scale: _counted ? 1 : 0.8,
+                duration: const Duration(milliseconds: 400),
+                curve: Curves.easeOutBack,
+                child: AnimatedOpacity(
+                  opacity: _counted ? 1 : 0,
+                  duration: const Duration(milliseconds: 300),
+                  child: Container(
+                    key: const Key('lab.gems.total'),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: ShapeDecoration(color: gauge.withValues(alpha: 0.14), shape: const StadiumBorder()),
+                    child: Text('+${engraving.total}', style: LabFont.number(15, color: gauge)),
+                  ),
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 28),
+              _ledger(context, gauge, label),
+              if (goal != null) ...[const SizedBox(height: 12), _next(context, goal, before, after, gauge, secondary, label)],
+              const Spacer(),
+              AnimatedOpacity(
+                opacity: _listed ? 1 : 0,
+                duration: const Duration(milliseconds: 300),
+                child: LabButton(
+                  key: const Key('lab.gems.continue'),
+                  style: LabButtonStyle.primary,
+                  expand: true,
+                  onPressed: widget.done,
+                  child: Text(L10n.text('lab.season.continue')),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

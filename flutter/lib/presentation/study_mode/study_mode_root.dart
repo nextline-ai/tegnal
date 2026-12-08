@@ -43,6 +43,8 @@ import 'study_reactions.dart';
 import 'study_speed_view.dart';
 import 'study_welcome_view.dart';
 import '../design/layout_metrics.dart';
+import '../navigation/root_tab_view.dart' show topTabBarInset;
+import '../design/pointer_hover.dart';
 
 // Learning mode's frame: its tabs, its dock and its top bar, laid over the library. Ported from `StudyModeRoot.swift`
 // and the way `AppRootTabView.swift` lays the mode over the library.
@@ -355,74 +357,100 @@ class _StudyModeRootState extends State<StudyModeRoot> {
   Widget build(BuildContext context) {
     final theme = StudyTheme.of(context);
     final media = MediaQuery.of(context);
-    final dock = _dockHeight ?? 80 + media.padding.bottom;
-    return ColoredBox(
-      color: theme.background,
-      child: DefaultTextStyle(
-        style: StudyTheme.body().copyWith(color: theme.ink),
-        child: Column(
-          children: [
-            Padding(
-              padding: EdgeInsets.only(top: media.padding.top, left: media.padding.left, right: media.padding.right),
-              child: StudyHUD(model: model, mode: mode),
-            ),
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: MediaQuery(
-                      data: media.copyWith(
-                        padding: media.padding.copyWith(top: 0, bottom: dock),
-                        viewPadding: media.viewPadding.copyWith(top: 0, bottom: dock),
-                      ),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // The tab on screen is laid last, over the ones kept underneath.
-                          for (final tab in [
-                            for (final tab in StudyTab.values)
-                              if (_opened.contains(tab) && tab != mode.tab) tab,
-                            mode.tab,
-                          ])
-                            KeyedSubtree(
-                              key: ValueKey(tab),
-                              child: _TabLayer(shown: tab == mode.tab, child: _page(tab)),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: _SizeReporter(
-                      onSize: (size) {
-                        if (_dockHeight != size.height) setState(() => _dockHeight = size.height);
-                      },
-                      // The floating glass tab bar, as the lab's and the library's, in the course's own purple.
-                      child: Padding(
-                        padding: EdgeInsets.only(bottom: math.max(21, media.padding.bottom - 13)),
-                        child: LabGlassDock<StudyTab>(
-                          items: [for (final tab in StudyTab.values) (tab, tab.title, tab.icon)],
-                          current: mode.tab,
-                          keyPrefix: 'study.dock',
-                          tint: theme.primary,
-                          select: (tab) {
-                            StudySound.tap.play();
-                            mode.tab = tab;
-                          },
+    // A tablet's tabs sit in a capsule at the top, over the bar of streak and experience, as iPadOS puts them.
+    final atTop = usesTabletChrome(context);
+    final dock = atTop ? media.padding.bottom : _dockHeight ?? 80 + media.padding.bottom;
+    final tabs = Stack(
+      children: [
+        ColoredBox(
+          color: theme.background,
+          child: DefaultTextStyle(
+            style: StudyTheme.body().copyWith(color: theme.ink),
+            child: Column(
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(top: media.padding.top + (atTop ? topTabBarInset : 0), left: media.padding.left, right: media.padding.right),
+                  child: StudyHUD(model: model, mode: mode),
+                ),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: MediaQuery(
+                          data: media.copyWith(
+                            padding: media.padding.copyWith(top: 0, bottom: dock),
+                            viewPadding: media.viewPadding.copyWith(top: 0, bottom: dock),
+                          ),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              // The tab on screen is laid last, over the ones kept underneath.
+                              for (final tab in [
+                                for (final tab in StudyTab.values)
+                                  if (_opened.contains(tab) && tab != mode.tab) tab,
+                                mode.tab,
+                              ])
+                                KeyedSubtree(
+                                  key: ValueKey(tab),
+                                  child: _TabLayer(shown: tab == mode.tab, child: _page(tab)),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
+                      if (!atTop)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: _SizeReporter(
+                            onSize: (size) {
+                              if (_dockHeight != size.height) setState(() => _dockHeight = size.height);
+                            },
+                            // The floating glass tab bar, as the lab's and the library's, in the course's own purple.
+                            child: Padding(
+                              padding: EdgeInsets.only(bottom: math.max(21, media.padding.bottom - 13)),
+                              child: LabGlassDock<StudyTab>(
+                                items: [for (final tab in StudyTab.values) (tab, tab.title, tab.icon)],
+                                current: mode.tab,
+                                keyPrefix: 'study.dock',
+                                tint: theme.primary,
+                                select: (tab) {
+                                  StudySound.tap.play();
+                                  mode.tab = tab;
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (atTop)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: media.padding.top + 8,
+            child: Center(
+              child: LabTopTabs<StudyTab>(
+                items: [for (final tab in StudyTab.values) (tab, tab.title)],
+                current: mode.tab,
+                keyPrefix: 'study.dock',
+                tint: theme.primary,
+                select: (tab) {
+                  StudySound.tap.play();
+                  mode.tab = tab;
+                },
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
+    return tabs;
   }
 }
 
@@ -664,8 +692,11 @@ class _StudyPathViewState extends State<StudyPathView> {
     final inset = MediaQuery.paddingOf(context);
     final reduce = MediaQuery.disableAnimationsOf(context);
     final cardSpring = StudySpring(widget.celebrating != null ? 0.35 : 0.3, 0.2);
-    final showsCard = current != null && !_dismissed && widget.celebrating == null;
-    return Stack(
+    final layout = LayoutClass.of(context);
+    final splits = layout.splits;
+    // Beside the path the start card has a column of its own; it rises over the foot of the path only on a narrower window.
+    final showsCard = !splits && current != null && !_dismissed && widget.celebrating == null;
+    final path = Stack(
       children: [
         Positioned.fill(
           child: SingleChildScrollView(
@@ -680,7 +711,7 @@ class _StudyPathViewState extends State<StudyPathView> {
                     // A round started over says so, and that it pays a quarter now.
                     if (model.round > 0) Padding(padding: const EdgeInsets.only(top: 14), child: _roundPill()),
                     for (final section in model.path.sections) ...[
-                      Padding(padding: const EdgeInsets.only(top: 18, bottom: 22), child: _banner(section)),
+                      Padding(key: _key(_sectionID(section)), padding: const EdgeInsets.only(top: 18, bottom: 22), child: _banner(section)),
                       if (section.lessons.isEmpty) _Locked(),
                       for (final (index, lesson) in section.lessons.indexed)
                         Padding(
@@ -690,7 +721,8 @@ class _StudyPathViewState extends State<StudyPathView> {
                         ),
                     ],
                     if (model.finished) Padding(padding: const EdgeInsets.only(top: 8), child: _startOverCard()),
-                    SizedBox(height: 190 + inset.bottom),
+                    // Room for the start card that rises over the foot of the path; beside it, it has a column of its own.
+                    SizedBox(height: (splits ? 60 : 190) + inset.bottom),
                   ],
                 ),
               ),
@@ -720,6 +752,143 @@ class _StudyPathViewState extends State<StudyPathView> {
         ),
       ],
     );
+    if (!splits) return path;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: path),
+        Container(width: 2, color: StudyTheme.of(context).line),
+        SizedBox(width: layout == LayoutClass.wide ? 400 : 360, child: _panel(current)),
+      ],
+    );
+  }
+
+  static String _sectionID(StudyPathSection section) => 'section.${section.id}';
+
+  /// Beside the path on a wide window: the lesson the learner is on with its start, then every section with how far it is
+  /// done. A section's row brings its part of the path into view.
+  Widget _panel(StudyPathLesson? current) {
+    final theme = StudyTheme.of(context);
+    final inset = MediaQuery.paddingOf(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final here = current == null ? null : model.path.sections.where((section) => section.lessons.any((lesson) => lesson.id == current.id)).firstOrNull;
+    return SingleChildScrollView(
+      key: const Key('study.path.panel'),
+      padding: EdgeInsets.fromLTRB(16, 14, 16 + inset.right, 24 + inset.bottom),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AnimatedSwitcher(
+            duration: reduce ? Duration.zero : const Duration(milliseconds: 350),
+            child: current == null
+                ? const SizedBox.shrink()
+                : Padding(key: ValueKey('panel.${current.id}'), padding: const EdgeInsets.only(bottom: 18), child: _lessonCard(current, closable: false)),
+          ),
+          ClipRSuperellipse(
+            borderRadius: BorderRadius.circular(22),
+            child: Container(
+              foregroundDecoration: ShapeDecoration(
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  side: BorderSide(color: theme.line, width: 2),
+                ),
+              ),
+              color: theme.surface,
+              child: Column(
+                children: [
+                  for (final (index, section) in model.path.sections.indexed) ...[
+                    if (index > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 58),
+                        child: Container(height: 2, color: theme.line),
+                      ),
+                    _sectionRow(section, here: section.id == here?.id),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionRow(StudyPathSection section, {required bool here}) {
+    final theme = StudyTheme.of(context);
+    final done = section.lessons.where((lesson) => model.records[lesson.id] != null).length;
+    final color = studyHex(section.color);
+    final empty = section.lessons.isEmpty;
+    final complete = !empty && done == section.lessons.length;
+    final symbol = complete
+        ? 'checkmark'
+        : empty
+        ? 'lock.fill'
+        : here
+        ? 'play.fill'
+        : 'circle.fill';
+    return Semantics(
+      key: Key('study.panel.${section.id}'),
+      button: true,
+      selected: here,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          StudySound.tap.play();
+          final target = _keys[_sectionID(section)]?.currentContext;
+          if (target == null) return;
+          final glide = StudySpring(0.6, 0.1);
+          Scrollable.ensureVisible(target, duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : glide.settle, curve: glide);
+        },
+        child: HoverHighlight(
+          radius: 0,
+          child: Container(
+            color: here ? color.withValues(alpha: 0.14) : null,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: ShapeDecoration(color: empty ? theme.sunken : color, shape: const CircleBorder()),
+                  child: Center(
+                    child: StudyIcon(symbol, size: complete || here ? 13 : 7, color: empty ? theme.muted : studyInkOn(color)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        section.title.resolved(),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: StudyTheme.body(15, here ? StudyTheme.heavy : StudyTheme.bold).copyWith(color: empty ? theme.muted : theme.ink),
+                      ),
+                      if (!empty) ...[
+                        const SizedBox(height: 5),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: StudyBar(value: done / section.lessons.length, color: color, height: 6),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '$done/${section.lessons.length}',
+                              style: StudyTheme.body(12, StudyTheme.heavy).copyWith(color: theme.muted, fontFeatures: const [FontFeature.tabularFigures()]),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// "2회차 · 보석 1/4", above the path of a round started over.
@@ -730,7 +899,10 @@ class _StudyPathViewState extends State<StudyPathView> {
       container: true,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: ShapeDecoration(color: theme.surface, shape: StadiumBorder(side: BorderSide(color: theme.line, width: 2))),
+        decoration: ShapeDecoration(
+          color: theme.surface,
+          shape: StadiumBorder(side: BorderSide(color: theme.line, width: 2)),
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -752,7 +924,10 @@ class _StudyPathViewState extends State<StudyPathView> {
       padding: const EdgeInsets.all(18),
       decoration: ShapeDecoration(
         color: theme.surface,
-        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: theme.line, width: 2)),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: theme.line, width: 2),
+        ),
       ),
       child: Column(
         children: [
@@ -819,7 +994,10 @@ class _StudyPathViewState extends State<StudyPathView> {
         padding: const EdgeInsets.all(18),
         decoration: ShapeDecoration(
           color: theme.surface,
-          shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: theme.line, width: 2)),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(color: theme.line, width: 2),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -838,7 +1016,10 @@ class _StudyPathViewState extends State<StudyPathView> {
                   ),
                 ),
                 if (course.complete(model.records))
-                  Semantics(label: L10n.text('lab.course.done'), child: Icon(CupertinoIcons.checkmark_seal_fill, size: 26, color: studyHex('1FBF8F'))),
+                  Semantics(
+                    label: L10n.text('lab.course.done'),
+                    child: Icon(CupertinoIcons.checkmark_seal_fill, size: 26, color: studyHex('1FBF8F')),
+                  ),
               ],
             ),
             const SizedBox(height: 10),
@@ -846,7 +1027,9 @@ class _StudyPathViewState extends State<StudyPathView> {
             const SizedBox(height: 10),
             Row(
               children: [
-                Expanded(child: StudyBar(value: lessons.isEmpty ? 0 : done / lessons.length, color: color, height: 10)),
+                Expanded(
+                  child: StudyBar(value: lessons.isEmpty ? 0 : done / lessons.length, color: color, height: 10),
+                ),
                 const SizedBox(width: 8),
                 Text('$done/${lessons.length}', style: StudyTheme.body(13, StudyTheme.heavy).copyWith(color: theme.muted)),
               ],
@@ -1073,8 +1256,20 @@ class _StudyPathViewState extends State<StudyPathView> {
     );
   }
 
-  /// What a tapped lesson is, and the button that starts it.
-  Widget _card(StudyPathLesson lesson) {
+  /// The start card rising over the foot of the path, no wider than a form on a tablet.
+  Widget _card(StudyPathLesson lesson) => Padding(
+    padding: const EdgeInsets.only(left: 14, right: 14, bottom: 8),
+    child: Center(
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
+        child: _lessonCard(lesson, closable: true),
+      ),
+    ),
+  );
+
+  /// What the lesson the learner is on is, and the button that starts it.
+  Widget _lessonCard(StudyPathLesson lesson, {required bool closable}) {
     final theme = StudyTheme.of(context);
     final record = model.records[lesson.id];
     final detail = switch (lesson.kind) {
@@ -1082,60 +1277,53 @@ class _StudyPathViewState extends State<StudyPathView> {
       StudyPathLessonKind.concept => studyWords(lesson.summary?.resolved() ?? L10n.text('An idea, explained from the start')),
       StudyPathLessonKind.boss => L10n.text('Put prompts together yourself'),
     };
-    return Padding(
-      padding: const EdgeInsets.only(left: 14, right: 14, bottom: 8),
-      child: Center(
-        heightFactor: 1,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
-          child: StudyCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+    return StudyCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(studyWords(lesson.title.resolved()), style: StudyTheme.title(21).copyWith(color: theme.ink)),
-                          const SizedBox(height: 4),
-                          Text(detail, style: StudyTheme.body(14, StudyTheme.medium).copyWith(color: theme.muted)),
-                        ],
-                      ),
-                    ),
-                    Semantics(
-                      button: true,
-                      label: L10n.text('Close'),
-                      excludeSemantics: true,
-                      child: GestureDetector(
-                        key: const Key('study.closeCard'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => setState(() => _dismissed = true),
-                        child: Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: StudyIcon('xmark', size: 13, color: theme.muted),
-                        ),
-                      ),
-                    ),
+                    Text(studyWords(lesson.title.resolved()), style: StudyTheme.title(21).copyWith(color: theme.ink)),
+                    const SizedBox(height: 4),
+                    Text(detail, style: StudyTheme.body(14, StudyTheme.medium).copyWith(color: theme.muted)),
                   ],
                 ),
-                if (record != null) ...[const SizedBox(height: 12), StudyStars(count: record.stars, size: 18)],
-                const SizedBox(height: 12),
-                StudyMainButton(
-                  key: const Key('study.startLesson'),
-                  title: L10n.text(record == null ? 'Start  +%@ XP' : 'Play Again  +%@ XP', ['${StudyGame.earned(mistakes: 1, bestCombo: 0)}']),
-                  symbol: 'play.fill',
-                  onPressed: () {
-                    StudySound.tap.play();
-                    widget.start(StudyLessonPlan.lesson(lesson));
-                  },
+              ),
+              // Beside the path the card stays; it closes only where it covers the path.
+              if (closable)
+                Semantics(
+                  button: true,
+                  label: L10n.text('Close'),
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    key: const Key('study.closeCard'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _dismissed = true),
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: StudyIcon('xmark', size: 13, color: theme.muted),
+                    ),
+                  ),
                 ),
-              ],
-            ),
+            ],
           ),
-        ),
+          if (record != null) ...[const SizedBox(height: 12), StudyStars(count: record.stars, size: 18)],
+          const SizedBox(height: 12),
+          StudyMainButton(
+            key: const Key('study.startLesson'),
+            title: L10n.text(record == null ? 'Start  +%@ XP' : 'Play Again  +%@ XP', ['${StudyGame.earned(mistakes: 1, bestCombo: 0)}']),
+            symbol: 'play.fill',
+            onPressed: () {
+              StudySound.tap.play();
+              widget.start(StudyLessonPlan.lesson(lesson));
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1806,7 +1994,10 @@ class _StudyLabViewState extends State<StudyLabView> {
   void _openPicture(GeneratedPicture picture) {
     final environment = _environment;
     if (environment == null) return;
-    _open(() => showGeneratorSheet<void>(context, (context) => GeneratedPictureView(environment: environment, picture: picture, removed: () => _run.forget(picture))));
+    _open(
+      () =>
+          showGeneratorSheet<void>(context, (context) => GeneratedPictureView(environment: environment, picture: picture, removed: () => _run.forget(picture))),
+    );
   }
 
   void _openGallery() {
@@ -1881,7 +2072,9 @@ class _StudyLabViewState extends State<StudyLabView> {
                       children: [
                         StudyIcon('key.fill', size: 19, color: theme.ink),
                         const SizedBox(width: 6),
-                        Expanded(child: Text(L10n.text('Connect an API Key First'), style: StudyTheme.title(19).copyWith(color: theme.ink))),
+                        Expanded(
+                          child: Text(L10n.text('Connect an API Key First'), style: StudyTheme.title(19).copyWith(color: theme.ink)),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -1918,7 +2111,10 @@ class _StudyLabViewState extends State<StudyLabView> {
     final theme = StudyTheme.of(context);
     final shown = _shown, store = _generation;
     final ratio = shown == null ? 1.0 : (shown.width <= 0 ? 1 : shown.width) / (shown.height <= 0 ? 1 : shown.height);
-    final shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: theme.line, width: 2));
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(22),
+      side: BorderSide(color: theme.line, width: 2),
+    );
     return ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 460),
       child: AspectRatio(
@@ -1939,7 +2135,12 @@ class _StudyLabViewState extends State<StudyLabView> {
                         child: GestureDetector(
                           key: const Key('generator.result'),
                           onTap: () => _openPicture(shown),
-                          child: Image.file(store.file(shown), fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (context, error, stack) => const SizedBox()),
+                          child: Image.file(
+                            store.file(shown),
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                            errorBuilder: (context, error, stack) => const SizedBox(),
+                          ),
                         ),
                       )
                     : _run.isRunning
@@ -2158,7 +2359,9 @@ class _StudyLabViewState extends State<StudyLabView> {
             children: [
               Icon(CupertinoIcons.exclamationmark_triangle_fill, size: 15, color: theme.bad),
               const SizedBox(width: 6),
-              Expanded(child: Text(error.message, style: StudyTheme.body(14, StudyTheme.semibold).copyWith(color: theme.bad))),
+              Expanded(
+                child: Text(error.message, style: StudyTheme.body(14, StudyTheme.semibold).copyWith(color: theme.bad)),
+              ),
             ],
           ),
         ] else if (spent != null && !_run.isRunning) ...[
@@ -2223,9 +2426,18 @@ class _StudyLabViewState extends State<StudyLabView> {
                     clipBehavior: Clip.antiAlias,
                     decoration: ShapeDecoration(
                       color: theme.sunken,
-                      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: theme.line, width: 1.5)),
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: theme.line, width: 1.5),
+                      ),
                     ),
-                    child: Image.file(store.file(picture), fit: BoxFit.cover, cacheWidth: 240, gaplessPlayback: true, errorBuilder: (context, error, stack) => const SizedBox()),
+                    child: Image.file(
+                      store.file(picture),
+                      fit: BoxFit.cover,
+                      cacheWidth: 240,
+                      gaplessPlayback: true,
+                      errorBuilder: (context, error, stack) => const SizedBox(),
+                    ),
                   ),
                 ),
               );
@@ -2278,7 +2490,6 @@ class StudyMeView extends StatefulWidget {
   final StudyModeModel model;
   final VoidCallback chooseServer;
   final VoidCallback? openAwards;
-
 
   /// The mode whose settings are shown; null is [StudyMode.shared].
   final StudyMode? mode;

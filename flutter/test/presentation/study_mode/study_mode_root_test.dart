@@ -22,9 +22,10 @@ import '../study/study_test_support.dart';
 
 Finder key(String name) => find.byKey(Key(name));
 
-/// A phone-sized screen with motion reduced, so that the mode's endless animations rest and the screen settles.
-Future<void> pumpMode(WidgetTester tester, Widget home) async {
-  tester.view.physicalSize = const Size(1206, 2622);
+/// A phone-sized screen (or one of [size] points) with motion reduced, so that the mode's endless animations rest and the
+/// screen settles.
+Future<void> pumpMode(WidgetTester tester, Widget home, {Size size = const Size(402, 874)}) async {
+  tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -72,7 +73,9 @@ void main() {
   Widget root() => StudyModeRoot(booru: harness.booru, mode: mode, generation: generationStore(directory));
 
   group('welcome', () {
-    testWidgets('a first visit is welcomed: a hello, who made the course, a daily goal and how much the learner knows, then the server question', (tester) async {
+    testWidgets('a first visit is welcomed: a hello, who made the course, a daily goal and how much the learner knows, then the server question', (
+      tester,
+    ) async {
       prepare(choose: false, welcomed: false);
       await pumpMode(tester, root());
       expect(find.text('Welcome to Learning Mode!'), findsOneWidget);
@@ -218,6 +221,47 @@ void main() {
       expect(find.byType(StudyPlayView), findsNothing);
       expect(nodeState(tester, 's0-order'), 'Next');
       expect(key('study.startLesson'), findsOneWidget);
+    });
+
+    testWidgets('a large tablet shows the lesson card and the sections beside the path, and a section row brings its part into view', (tester) async {
+      prepare();
+      harness.store.studyStore.earn(15, lesson: 's0-order', stars: 3);
+      await pumpMode(tester, root(), size: const Size(1194, 834));
+      expect(key('study.path.panel'), findsOneWidget);
+      // The tabs are a capsule at the top, above the bar of streak and experience.
+      expect(key('study.dock.topTabs'), findsOneWidget);
+      expect(tester.getRect(key('study.dock.topTabs')).bottom, lessThan(tester.getRect(key('study.hud.streak')).top));
+      for (final section in bundledPath.sections) {
+        expect(key('study.panel.${section.id}'), findsOneWidget);
+      }
+      final first = bundledPath.sections.first.id;
+      expect(tester.widget<Semantics>(key('study.panel.$first')).properties.selected, isTrue, reason: 'The section the learner is on');
+      expect(key('study.startLesson'), findsOneWidget, reason: 'The start card stands in the panel');
+      expect(key('study.closeCard'), findsNothing, reason: 'Beside the path the card has nothing to close');
+      expect(
+        tester.getTopLeft(key('study.startLesson')).dx,
+        greaterThan(tester.getTopLeft(key('study.section.$first')).dx),
+        reason: 'It is in the column beside the path, not over its foot',
+      );
+
+      final last = bundledPath.sections.last.id;
+      await tester.ensureVisible(key('study.panel.$last'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('study.panel.$last'));
+      await tester.pumpAndSettle();
+      final top = tester.getTopLeft(key('study.section.$last')).dy;
+      expect(top, inInclusiveRange(0, 300), reason: 'The path scrolled to the section tapped');
+    });
+
+    testWidgets('a phone keeps the closable start card over the path, with no panel', (tester) async {
+      prepare();
+      await pumpMode(tester, root(), size: const Size(393, 852));
+      expect(key('study.path.panel'), findsNothing);
+      for (final section in bundledPath.sections) {
+        expect(key('study.panel.${section.id}'), findsNothing);
+      }
+      expect(key('study.startLesson'), findsOneWidget);
+      expect(key('study.closeCard'), findsOneWidget);
     });
 
     testWidgets('a section with no lessons yet says it opens in a coming update', (tester) async {
