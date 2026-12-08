@@ -45,6 +45,41 @@ class _HomeRootState extends State<HomeRoot> {
     return scene.canStartPull(position, MediaQuery.sizeOf(context), MediaQuery.paddingOf(context));
   }
 
+  /// How far a mouse wheel or a touchpad has gone since the scene last stood still, in logical pixels:
+  /// positive toward the library, as a finger's pull up.
+  double _wheeled = 0;
+  Timer? _wheelRest;
+
+  /// A wheel notch or a touchpad swipe of about this much leaves the scene; a touchpad's drift does not.
+  static const wheelDistance = 40.0;
+
+  /// A mouse or a touchpad leaves the scene the way a finger does: down the wheel, or two fingers up, for the
+  /// library; up the wheel for learning mode. Only at the scene, once it has opened, with nothing over it.
+  void _wheel(double towardLibrary) {
+    if (!stage.atHome || stage.moving || !stage.introFinished) return;
+    if (VideoPlayback.shared.stage == VideoStage.full) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    if (_wheeled != 0 && _wheeled.sign != towardLibrary.sign) _wheeled = 0;
+    _wheeled += towardLibrary;
+    _wheelRest?.cancel();
+    _wheelRest = Timer(const Duration(milliseconds: 300), () => _wheeled = 0);
+    if (_wheeled.abs() < wheelDistance) return;
+    final realm = _wheeled > 0 ? HomeRealm.library : HomeRealm.study;
+    _wheeled = 0;
+    stage.travel?.call(realm);
+  }
+
+  void _signal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (event) => _wheel((event as PointerScrollEvent).scrollDelta.dy));
+  }
+
+  @override
+  void dispose() {
+    _wheelRest?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     // Built here, not in the listener below: a change of the stage alone then never rebuilds a place.
@@ -85,25 +120,33 @@ class _HomeRootState extends State<HomeRoot> {
       },
     );
     if (!stage.enabled) return places;
-    return RawGestureDetector(
+    return Listener(
       behavior: HitTestBehavior.translucent,
-      gestures: {
-        HomePullRecognizer: GestureRecognizerFactoryWithHandlers<HomePullRecognizer>(() => HomePullRecognizer(debugOwner: this), (recognizer) {
-          // Scroll views read the device's touch slop from here; the pull must know it to claim the finger first.
-          recognizer.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
-          recognizer.canStart = canStart;
-          recognizer.accepts = (moved) => _scene.currentState?.acceptsPull(moved) ?? false;
-          recognizer.onStart = () => _scene.currentState?.pullStarted();
-          recognizer.onUpdate = (translation) => _scene.currentState?.pullMoved(translation);
-          recognizer.onEnd = (translation, velocity, cancelled) => _scene.currentState?.pullEnded(translation, velocity, cancelled: cancelled);
-        }),
+      onPointerSignal: _signal,
+      // A touchpad's pan moves the way the fingers do: up, a negative dy, is toward the library.
+      onPointerPanZoomUpdate: (event) {
+        if (event.panDelta.dy != 0) _wheel(-event.panDelta.dy);
       },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          places,
-          HomeChrome(stage: stage),
-        ],
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        gestures: {
+          HomePullRecognizer: GestureRecognizerFactoryWithHandlers<HomePullRecognizer>(() => HomePullRecognizer(debugOwner: this), (recognizer) {
+            // Scroll views read the device's touch slop from here; the pull must know it to claim the finger first.
+            recognizer.gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+            recognizer.canStart = canStart;
+            recognizer.accepts = (moved) => _scene.currentState?.acceptsPull(moved) ?? false;
+            recognizer.onStart = () => _scene.currentState?.pullStarted();
+            recognizer.onUpdate = (translation) => _scene.currentState?.pullMoved(translation);
+            recognizer.onEnd = (translation, velocity, cancelled) => _scene.currentState?.pullEnded(translation, velocity, cancelled: cancelled);
+          }),
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            places,
+            HomeChrome(stage: stage),
+          ],
+        ),
       ),
     );
   }

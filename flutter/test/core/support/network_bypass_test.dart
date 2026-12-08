@@ -36,7 +36,8 @@ Future<ServerSocket> website({required int refusals, required int expected}) asy
         socket.destroy();
       } else {
         socket.add([0xAA, ...bytes]);
-        socket.close();
+        // Hangs up as a website does. A half-close, `close()` while still reading, is not always seen on Windows.
+        socket.flush().then((_) => socket.destroy(), onError: (Object _) => socket.destroy());
       }
     }, onError: (Object _) {});
   });

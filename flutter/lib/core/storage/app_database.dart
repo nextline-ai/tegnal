@@ -62,9 +62,17 @@ class AppDatabase implements SmartFolderLibrary {
   int get revision => dbWriter.revision;
 
   static AppDatabase open({String? path, required AppPreferences preferences}) {
-    final database = AppDatabase(SqlDatabase.open(path ?? AppStorage.localDbPath), preferences: preferences);
-    database._repairOrphanWorks();
-    return database;
+    final file = SqlDatabase.open(path ?? AppStorage.localDbPath);
+    try {
+      final database = AppDatabase(file, preferences: preferences);
+      database._repairOrphanWorks();
+      return database;
+    } catch (_) {
+      // A file that cannot be brought up to date is let go: Windows cannot replace or delete a file still open,
+      // and a restore that fails here rolls back by deleting it.
+      file.close();
+      rethrow;
+    }
   }
 
   static AppDatabase inMemory({AppPreferences? preferences}) {
