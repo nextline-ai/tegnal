@@ -273,8 +273,22 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   /// Two-page spreads with the cover by itself (`ReaderLayout.coverAlone`).
   bool get _coverAlone => ReaderLayout.coverAlone(_defaults.boolean(ReaderLayout.coverKey) ?? true, count: _pagesPerSpread, mode: _mode);
 
+  /// Pages a spread shows by themselves for being wide (`ReaderLayout.widePages`), worked out once per work.
+  Set<int> get _widePages {
+    final gallery = _gallery;
+    if (gallery == null) return const {};
+    if (!identical(_wideFor, gallery)) {
+      _wideFor = gallery;
+      _wideCache = ReaderLayout.widePages(gallery.pages);
+    }
+    return _wideCache;
+  }
+
+  Object? _wideFor;
+  Set<int> _wideCache = const {};
+
   /// Pages the current spread shows: one for the cover alone or a short last spread.
-  int get _spreadLength => ReaderLayout.length(_current, count: _pagesPerSpread, total: _gallery?.pages.length ?? 0, coverAlone: _coverAlone);
+  int get _spreadLength => ReaderLayout.length(_current, count: _pagesPerSpread, total: _gallery?.pages.length ?? 0, coverAlone: _coverAlone, wide: _widePages);
   bool get _zoomed => _zoomedPages.isNotEmpty;
   bool get _active => !_exiting && !_opening.needsConfirmation && !_sheetOpen;
   int get _prefetchCount => _defaults.integerOrNull(ReaderSettingKeys.prefetch) ?? 3;
@@ -369,7 +383,14 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       if (!mounted) return;
       if (_gallery == null) {
         setState(() {
-          _current = ReaderLayout.initialPage(_opening.initialPage, saved: 0, total: gallery.pages.length, count: _pagesPerSpread, coverAlone: _coverAlone);
+          _current = ReaderLayout.initialPage(
+            _opening.initialPage,
+            saved: 0,
+            total: gallery.pages.length,
+            count: _pagesPerSpread,
+            coverAlone: _coverAlone,
+            wide: ReaderLayout.widePages(gallery.pages),
+          );
           _gallery = gallery;
         });
         _viewing.resume();
@@ -428,7 +449,16 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (!mounted) return;
     final resolved = _opening.resolved(continuing: continuing ?? false);
     setState(() {
-      if (_gallery != null) _current = ReaderLayout.initialPage(resolved.page, saved: 0, total: _gallery!.pages.length, count: _pagesPerSpread, coverAlone: _coverAlone);
+      if (_gallery != null) {
+        _current = ReaderLayout.initialPage(
+          resolved.page,
+          saved: 0,
+          total: _gallery!.pages.length,
+          count: _pagesPerSpread,
+          coverAlone: _coverAlone,
+          wide: _widePages,
+        );
+      }
       _opening = resolved;
     });
     _saveProgress();
@@ -441,7 +471,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   }
 
   void _pageChanged(int page) {
-    final start = ReaderLayout.start(page, count: _pagesPerSpread, coverAlone: _coverAlone);
+    final start = ReaderLayout.start(page, count: _pagesPerSpread, coverAlone: _coverAlone, wide: _widePages);
     if (start == _current) return;
     setState(() {
       _current = start;
@@ -521,7 +551,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   void _move(int delta) {
     final gallery = _gallery;
     if (gallery == null) return;
-    _pageChanged(ReaderLayout.next(_current, delta: delta, count: _pagesPerSpread, total: gallery.pages.length, coverAlone: _coverAlone));
+    _pageChanged(ReaderLayout.next(_current, delta: delta, count: _pagesPerSpread, total: gallery.pages.length, coverAlone: _coverAlone, wide: _widePages));
   }
 
   void _tapped(double x) {
@@ -553,7 +583,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       if (!mounted) return;
       // Through a long page first, waiting again before each step.
       if (_stepsThroughPage(1)) return _scheduleAuto();
-      final next = ReaderLayout.next(_current, delta: 1, count: _pagesPerSpread, total: gallery.pages.length, coverAlone: _coverAlone);
+      final next = ReaderLayout.next(_current, delta: 1, count: _pagesPerSpread, total: gallery.pages.length, coverAlone: _coverAlone, wide: _widePages);
       if (next == _current) {
         _defaults.set('reader.autoAdvance', false);
       } else {
@@ -801,7 +831,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     );
     controller.dispose();
     if (page == null || !mounted) return;
-    _pageChanged(ReaderLayout.start((page - 1).clamp(0, gallery.pages.length - 1), count: _pagesPerSpread, coverAlone: _coverAlone));
+    _pageChanged(ReaderLayout.start((page - 1).clamp(0, gallery.pages.length - 1), count: _pagesPerSpread, coverAlone: _coverAlone, wide: _widePages));
   }
 
   @override
@@ -812,10 +842,10 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (media.size.width > 0 && media.size.height > 0) _viewerSize = media.size;
     final spread = '$_pagesPerSpread:$_coverAlone';
     if (_shownSpread != null && _shownSpread != spread) {
-      final aligned = ReaderLayout.start(_current, count: _pagesPerSpread, coverAlone: _coverAlone);
+      final aligned = ReaderLayout.start(_current, count: _pagesPerSpread, coverAlone: _coverAlone, wide: _widePages);
       if (aligned != _current) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) setState(() => _current = ReaderLayout.start(_current, count: _pagesPerSpread, coverAlone: _coverAlone));
+          if (mounted) setState(() => _current = ReaderLayout.start(_current, count: _pagesPerSpread, coverAlone: _coverAlone, wide: _widePages));
         });
       }
     }
@@ -1043,9 +1073,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
           _showToast(switch (outcome) {
             ReaderTranslationReportOutcome.translatedAgain => L10n.text('Translated again. Report it again if it’s still wrong.'),
             ReaderTranslationReportOutcome.sent => L10n.text('Thanks. Pages many readers report are translated again.'),
-            ReaderTranslationReportOutcome.pagesUsedUp => L10n.text(
-              "Thanks. Your AI translation pages are used up, so the page wasn't translated again.",
-            ),
+            ReaderTranslationReportOutcome.pagesUsedUp => L10n.text("Thanks. Your AI translation pages are used up, so the page wasn't translated again."),
             ReaderTranslationReportOutcome.failed => L10n.text('The report couldn’t be sent. Try again later.'),
           });
           if (outcome == ReaderTranslationReportOutcome.translatedAgain) _followTranslation();
@@ -1187,7 +1215,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     _translation.follow(
       gallery,
       index: page,
-      count: _coverAlone ? _spreadLength : _count,
+      count: scrolling ? _count : _spreadLength,
       images: widget.images,
       rtl: _rtl,
       retryCurrent: retryCurrent,
@@ -1270,6 +1298,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       gesture: _viewerGesture,
       count: _count,
       coverAlone: _coverAlone,
+      wide: _widePages,
       onZoomChanged: zoomChanged,
       isActive: _active,
       move: _move,
@@ -1682,8 +1711,7 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
             _PickerRow<BooruImageQuality>(
               key: const ValueKey('reader.settings.imageQuality'),
               title: L10n.text('Image Quality'),
-              help:
-                  'How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original.',
+              help: 'How large each picture loads in the viewer. Automatic shows the website’s viewing-size sample. Low uses smaller copies to save data. High loads a full-size copy where the website keeps one lighter than the original, and Highest always loads full size. Original loads the uploaded file. Larger pictures use more data and take longer to load. Saving and downloading always keep the original.',
               options: [for (final level in BooruImageQuality.values) (level, level.title)],
               selected: BooruImageQuality.stored(_defaults, BooruImageQuality.viewerKey),
               onSelected: (value) => _set(BooruImageQuality.viewerKey, value.rawValue),

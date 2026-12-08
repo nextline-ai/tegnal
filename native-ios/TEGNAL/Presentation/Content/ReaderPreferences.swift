@@ -474,19 +474,63 @@ enum ReaderLayout {
     static func coverAlone(_ preference: Bool, count: Int, mode: String) -> Bool {
         preference && Self.count(count) == 2 && mode != ReaderMode.continuous.rawValue
     }
+    /// Pages wider than tall, by the sizes the website gave: a picture drawn across two facing pages, scanned
+    /// as one. A spread shows one by itself, as a printed book shows it across both pages. Only the website's
+    /// sizes count, never a loaded image's, so spreads stay put while pages load (a page without a size is upright).
+    static func widePages(_ pages: [GalleryPage]) -> Set<Int> {
+        var wide = Set<Int>()
+        for (index, page) in pages.enumerated() where page.height > 0 && Double(page.width) > Double(page.height) * wideRatio {
+            wide.insert(index)
+        }
+        return wide
+    }
+    /// How much wider than tall a page must be to show alone: a little, so a square page still pairs.
+    static let wideRatio = 1.15
+    /// How many pages the spread starting at `start` would show with no end to the work.
+    private static func span(at start: Int, count: Int, coverAlone: Bool, wide: Set<Int>) -> Int {
+        if coverAlone && start == 0 { return 1 }
+        if wide.contains(start) { return 1 }
+        var length = 1
+        while length < Self.count(count), !wide.contains(start + length) { length += 1 }
+        return length
+    }
+    /// Whether spreads follow the fixed pattern, with no wide page to break it.
+    private static func regular(count: Int, wide: Set<Int>) -> Bool { wide.isEmpty || Self.count(count) == 1 }
+    /// Every spread's start up to and including the one holding `page`.
+    private static func starts(through page: Int, count: Int, coverAlone: Bool, wide: Set<Int>) -> [Int] {
+        var result: [Int] = []
+        var spread = 0
+        while spread <= page {
+            result.append(spread)
+            spread += span(at: spread, count: count, coverAlone: coverAlone, wide: wide)
+        }
+        return result
+    }
     /// Where the spread holding `page` starts.
-    static func start(_ page: Int, count: Int, coverAlone: Bool = false) -> Int {
+    static func start(_ page: Int, count: Int, coverAlone: Bool = false, wide: Set<Int> = []) -> Int {
         let page = max(0, page)
+        guard regular(count: count, wide: wide) else { return starts(through: page, count: count, coverAlone: coverAlone, wide: wide).last ?? 0 }
         if coverAlone { return page == 0 ? 0 : (page - 1) / 2 * 2 + 1 }
         return page / Self.count(count) * Self.count(count)
     }
-    /// How many pages the spread starting at `start` shows: the cover alone, the last spread what is left.
-    static func length(at start: Int, count: Int, total: Int, coverAlone: Bool = false) -> Int {
-        let full = coverAlone && start == 0 ? 1 : Self.count(count)
+    /// How many pages the spread starting at `start` shows: the cover or a wide page alone, the last spread what is left.
+    static func length(at start: Int, count: Int, total: Int, coverAlone: Bool = false, wide: Set<Int> = []) -> Int {
+        let full = regular(count: count, wide: wide) ? (coverAlone && start == 0 ? 1 : Self.count(count))
+            : span(at: max(0, start), count: count, coverAlone: coverAlone, wide: wide)
         return max(1, min(full, total - start))
     }
     /// The start of the spread `delta` spreads from the one starting at `start`, not kept inside the work.
-    static func step(from start: Int, delta: Int, count: Int, coverAlone: Bool = false) -> Int {
+    static func step(from start: Int, delta: Int, count: Int, coverAlone: Bool = false, wide: Set<Int> = []) -> Int {
+        if !regular(count: count, wide: wide) {
+            if delta >= 0 {
+                var spread = start
+                for _ in 0..<delta { spread += span(at: spread, count: count, coverAlone: coverAlone, wide: wide) }
+                return spread
+            }
+            let all = starts(through: max(0, start), count: count, coverAlone: coverAlone, wide: wide)
+            let at = (all.lastIndex { $0 <= start } ?? 0) + delta
+            return at >= 0 ? all[at] : at
+        }
         guard coverAlone else { return start + delta * Self.count(count) }
         var spread = start
         for _ in 0..<abs(delta) {
@@ -494,14 +538,14 @@ enum ReaderLayout {
         }
         return spread
     }
-    static func next(_ page: Int, delta: Int, count: Int, total: Int, coverAlone: Bool = false) -> Int {
-        let moved = step(from: start(page, count: count, coverAlone: coverAlone), delta: delta, count: count, coverAlone: coverAlone)
-        return min(max(0, moved), start(max(0, total - 1), count: count, coverAlone: coverAlone))
+    static func next(_ page: Int, delta: Int, count: Int, total: Int, coverAlone: Bool = false, wide: Set<Int> = []) -> Int {
+        let moved = step(from: start(page, count: count, coverAlone: coverAlone, wide: wide), delta: delta, count: count, coverAlone: coverAlone, wide: wide)
+        return min(max(0, moved), start(max(0, total - 1), count: count, coverAlone: coverAlone, wide: wide))
     }
-    static func initialPage(_ initial: Int, saved: Int, total: Int, count: Int, coverAlone: Bool = false) -> Int {
+    static func initialPage(_ initial: Int, saved: Int, total: Int, count: Int, coverAlone: Bool = false, wide: Set<Int> = []) -> Int {
         let preferred = initial > 1 ? initial : max(initial, saved)
         let page = min(max(1, preferred) - 1, max(0, total - 1))
-        return start(page, count: count, coverAlone: coverAlone)
+        return start(page, count: count, coverAlone: coverAlone, wide: wide)
     }
 }
 
