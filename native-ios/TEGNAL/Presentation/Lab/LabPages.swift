@@ -32,6 +32,7 @@ struct LabSheetView: View {
                 LabSheetAlertToggle()
             }
             .padding(.horizontal, 20).padding(.bottom, 32)
+            .readableWidth(.text)
         }
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { if let edition = await LabSheetSource.fetch() { store.show(edition) } }
@@ -425,7 +426,8 @@ struct LabFailsView: View {
                     (Text("\(hung.count)").foregroundColor(LabPalette.fail) + Text("/\(fails.count)").foregroundColor(.secondary))
                         .font(LabFont.number(20)).accessibilityIdentifier("lab.fails.count")
                 }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
+                // Two frames a row on a phone; a wider window hangs more of them, up to a gallery wall's width.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 14)], spacing: 18) {
                     ForEach(fails) { fail in
                         if store.hung(fail) {
                             Button { LabHaptic.tick(); open(fail) } label: { frame(fail) }.buttonStyle(LabPressStyle()).accessibilityIdentifier("lab.fail.\(fail.id)")
@@ -442,6 +444,7 @@ struct LabFailsView: View {
                 }
             }
             .padding(.horizontal, 20).padding(.bottom, 32)
+            .readableWidth(.media)
         }
         .toolbar(.hidden, for: .navigationBar)
     }

@@ -112,6 +112,8 @@ struct LabEpisodeView: View {
                 }
                 .padding(.horizontal, 20).padding(.top, 12)
                 .frame(minHeight: proxy.size.height, alignment: .top)
+                // An episode reads as a phone's chat on any window: a card's width, in the middle.
+                .frame(maxWidth: LabDeckView.column).frame(maxWidth: .infinity)
                 .animation(.easeOut(duration: 0.25), value: picked)
             }
             // On a short screen the choices stay in view; the chat above scrolls.
@@ -223,6 +225,7 @@ struct LabEpisodeView: View {
                     }
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 24)
+            .frame(maxWidth: LabDeckView.column).frame(maxWidth: .infinity)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
@@ -241,6 +244,7 @@ struct LabEpisodeView: View {
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 10)
+            .frame(maxWidth: LabDeckView.column).frame(maxWidth: .infinity)
             .background(Color(uiColor: .systemBackground))
             .animation(.snappy, value: passed)
         }
@@ -301,6 +305,7 @@ struct LabEngraveView: View {
                     }
                 }
                 .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 24)
+                .frame(maxWidth: LabDeckView.column).frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollClipDisabled()
@@ -313,6 +318,7 @@ struct LabEngraveView: View {
                     .accessibilityIdentifier("lab.engrave.put")
             }
             .padding(.horizontal, 20).padding(.vertical, 10)
+            .frame(maxWidth: LabDeckView.column).frame(maxWidth: .infinity)
             .opacity(settled ? 1 : 0)
             .offset(y: settled ? 0 : 24)
             // Not there until it shows: no tap and no VoiceOver focus on a button still invisible.
@@ -496,6 +502,7 @@ struct LabSeasonCompleteView: View {
             .padding(.horizontal, 20).padding(.bottom, 10)
             .opacity(settled ? 1 : 0)
         }
+        .frame(maxWidth: LabDeckView.column)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))
         .task {
@@ -582,6 +589,7 @@ struct LabGemsView: View {
                 .opacity(listed ? 1 : 0)
                 .accessibilityIdentifier("lab.gems.continue")
         }
+        .frame(maxWidth: LabDeckView.column)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground))
         .accessibilityElement(children: .contain)

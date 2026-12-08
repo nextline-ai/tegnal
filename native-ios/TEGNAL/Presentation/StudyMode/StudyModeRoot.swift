@@ -283,49 +283,57 @@ struct StudyPathView: View {
     /// True once the learner has closed the start card, until a lesson is finished.
     @State private var dismissed = false
     @State private var confirmingStartOver = false
+    @Environment(\.layoutClass) private var layoutClass
     private static let sway: [CGFloat] = [0, 58, 86, 58, 0, -58, -86, -58]
 
     var body: some View {
         let current = model.path.current(model.records, placed: model.placed)
         ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    if let course = model.course { courseHeader(course).padding(.top, 14) }
-                    // A round started over says so, and that it pays a quarter now.
-                    if model.round > 0 {
-                        Label(L10n.text("lab.restart.round", String(model.round + 1)), systemImage: "arrow.counterclockwise")
-                            .font(StudyTheme.body(13, .heavy)).foregroundStyle(StudyTheme.muted)
-                            .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(StudyTheme.surface, in: Capsule())
-                            .overlay { Capsule().strokeBorder(StudyTheme.line, lineWidth: 2) }
-                            .padding(.top, 14)
-                            .accessibilityIdentifier("study.path.round")
-                    }
-                    ForEach(model.path.sections) { section in
-                        banner(section).padding(.top, 18).padding(.bottom, 22)
-                        if section.lessons.isEmpty {
-                            Label(L10n.text("Opens in a coming update"), systemImage: "lock.fill")
-                                .font(StudyTheme.body(14, .bold)).foregroundStyle(StudyTheme.muted).padding(.bottom, 8)
-                        }
-                        ForEach(Array(section.lessons.enumerated()), id: \.element.id) { index, lesson in
-                            node(lesson, Color(studyHex: section.color), current: current?.id == lesson.id)
-                                .offset(x: Self.sway[index % Self.sway.count])
-                                .frame(maxWidth: .infinity)
-                                // The guide stands beside the lesson the learner is on, on the side the path leaves free.
-                                .overlay(alignment: Self.sway[index % Self.sway.count] > 0 ? .leading : .trailing) {
-                                    if current?.id == lesson.id {
-                                        StudyMascot(pose: .fullBody, size: 104).padding(.horizontal, 18)
-                                            .transition(.scale(scale: 0.2).combined(with: .opacity))
-                                    }
-                                }
-                                .animation(.spring(duration: 0.5, bounce: 0.5), value: current?.id)
-                                .padding(.bottom, 20).id(lesson.id)
-                        }
-                    }
-                    if model.finished { startOverCard.padding(.top, 8) }
-                    Color.clear.frame(height: 190)
-                }
-                .readableWidth(.form)
+            HStack(spacing: 0) {
+              ScrollView {
+                  VStack(spacing: 0) {
+                      if let course = model.course { courseHeader(course).padding(.top, 14) }
+                      // A round started over says so, and that it pays a quarter now.
+                      if model.round > 0 {
+                          Label(L10n.text("lab.restart.round", String(model.round + 1)), systemImage: "arrow.counterclockwise")
+                              .font(StudyTheme.body(13, .heavy)).foregroundStyle(StudyTheme.muted)
+                              .padding(.horizontal, 14).padding(.vertical, 7)
+                              .background(StudyTheme.surface, in: Capsule())
+                              .overlay { Capsule().strokeBorder(StudyTheme.line, lineWidth: 2) }
+                              .padding(.top, 14)
+                              .accessibilityIdentifier("study.path.round")
+                      }
+                      ForEach(model.path.sections) { section in
+                          banner(section).padding(.top, 18).padding(.bottom, 22).id(Self.sectionID(section))
+                          if section.lessons.isEmpty {
+                              Label(L10n.text("Opens in a coming update"), systemImage: "lock.fill")
+                                  .font(StudyTheme.body(14, .bold)).foregroundStyle(StudyTheme.muted).padding(.bottom, 8)
+                          }
+                          ForEach(Array(section.lessons.enumerated()), id: \.element.id) { index, lesson in
+                              node(lesson, Color(studyHex: section.color), current: current?.id == lesson.id)
+                                  .offset(x: Self.sway[index % Self.sway.count])
+                                  .frame(maxWidth: .infinity)
+                                  // The guide stands beside the lesson the learner is on, on the side the path leaves free.
+                                  .overlay(alignment: Self.sway[index % Self.sway.count] > 0 ? .leading : .trailing) {
+                                      if current?.id == lesson.id {
+                                          StudyMascot(pose: .fullBody, size: 104).padding(.horizontal, 18)
+                                              .transition(.scale(scale: 0.2).combined(with: .opacity))
+                                      }
+                                  }
+                                  .animation(.spring(duration: 0.5, bounce: 0.5), value: current?.id)
+                                  .padding(.bottom, 20).id(lesson.id)
+                          }
+                      }
+                      if model.finished { startOverCard.padding(.top, 8) }
+                      // Room for the start card that rises over the foot of the path; beside it, it has a column of its own.
+                      Color.clear.frame(height: layoutClass.splits ? 60 : 190)
+                  }
+                  .readableWidth(.form)
+              }
+              if layoutClass.splits {
+                  Rectangle().fill(StudyTheme.line).frame(width: 2).ignoresSafeArea()
+                  panel(current, proxy).frame(width: layoutClass == .wide ? 400 : 360)
+              }
             }
             .onAppear { if let current { proxy.scrollTo(current.id, anchor: .center) } }
             .onChange(of: current?.id) { _, id in if let id, celebrating == nil { withAnimation { proxy.scrollTo(id, anchor: .center) } } }
@@ -337,7 +345,7 @@ struct StudyPathView: View {
         }
         // The lesson the learner is on offers its start at once; any other stop does when tapped.
         .overlay(alignment: .bottom) {
-            if let current, !dismissed, celebrating == nil { card(current).id(current.id) }
+            if !layoutClass.splits, let current, !dismissed, celebrating == nil { card(current).id(current.id) }
         }
         .animation(.spring(duration: 0.3, bounce: 0.2), value: dismissed)
         .animation(.spring(duration: 0.35, bounce: 0.2), value: celebrating)
@@ -456,8 +464,16 @@ struct StudyPathView: View {
         }
     }
 
-    /// What a tapped lesson is, and the button that starts it.
+    /// The start card rising over the foot of the path, no wider than a form on a tablet.
     private func card(_ lesson: StudyPathLesson) -> some View {
+        lessonCard(lesson, closable: true)
+            .padding(.horizontal, 14).padding(.bottom, 8)
+            .frame(maxWidth: ReadableWidth.form.rawValue + 28)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// What the lesson the learner is on is, and the button that starts it.
+    private func lessonCard(_ lesson: StudyPathLesson, closable: Bool) -> some View {
         let record = model.records[lesson.id]
         let detail = switch lesson.kind {
         case .tags: L10n.text("New tags: %@", String(lesson.tags?.count ?? 0))
@@ -472,8 +488,11 @@ struct StudyPathView: View {
                         Text(detail).font(StudyTheme.body(14, .medium)).foregroundStyle(StudyTheme.muted)
                     }
                     Spacer()
-                    Button { dismissed = true } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .heavy)).foregroundStyle(StudyTheme.muted).padding(8) }
-                        .buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
+                    // Beside the path the card stays; it closes only where it covers the path.
+                    if closable {
+                        Button { dismissed = true } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .heavy)).foregroundStyle(StudyTheme.muted).padding(8) }
+                            .buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
+                    }
                 }
                 if let record { StudyStars(count: record.stars, size: 18) }
                 StudyMainButton(title: L10n.text(record == nil ? "Start  +%@ XP" : "Play Again  +%@ XP", String(StudyGame.earned(mistakes: 1, bestCombo: 0))), symbol: "play.fill") {
@@ -481,8 +500,72 @@ struct StudyPathView: View {
                 }.accessibilityIdentifier("study.startLesson")
             }
         }
-        .padding(.horizontal, 14).padding(.bottom, 8)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private static func sectionID(_ section: StudyPathSection) -> String { "section." + section.id }
+
+    /// Beside the path on a wide window: the lesson the learner is on with its start, then every section with how far it is
+    /// done. A section's row brings its part of the path into view.
+    private func panel(_ current: StudyPathLesson?, _ proxy: ScrollViewProxy) -> some View {
+        let here = current.flatMap { lesson in model.path.sections.first { $0.lessons.contains { $0.id == lesson.id } } }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if let current {
+                    lessonCard(current, closable: false).id("panel." + current.id)
+                        .transition(.opacity)
+                }
+                VStack(spacing: 0) {
+                    ForEach(Array(model.path.sections.enumerated()), id: \.element.id) { index, section in
+                        if index > 0 { Rectangle().fill(StudyTheme.line).frame(height: 2).padding(.leading, 58) }
+                        sectionRow(section, here: section.id == here?.id) {
+                            StudySound.tap.play()
+                            withAnimation(.spring(duration: 0.6, bounce: 0.1)) { proxy.scrollTo(Self.sectionID(section), anchor: .top) }
+                        }
+                    }
+                }
+                .background(StudyTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(StudyTheme.line, lineWidth: 2) }
+            }
+            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 24)
+            .animation(.spring(duration: 0.35, bounce: 0.2), value: current?.id)
+        }
+        .scrollIndicators(.hidden)
+        .accessibilityIdentifier("study.path.panel")
+    }
+
+    private func sectionRow(_ section: StudyPathSection, here: Bool, action: @escaping () -> Void) -> some View {
+        let done = section.lessons.filter { model.records[$0.id] != nil }.count
+        let color = Color(studyHex: section.color)
+        let complete = !section.lessons.isEmpty && done == section.lessons.count
+        return Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: complete ? "checkmark" : section.lessons.isEmpty ? "lock.fill" : here ? "play.fill" : "circle.fill")
+                    .font(.system(size: complete || here ? 13 : 7, weight: .heavy))
+                    .foregroundStyle(section.lessons.isEmpty ? StudyTheme.muted : StudyTheme.ink(on: color))
+                    .frame(width: 30, height: 30)
+                    .background(section.lessons.isEmpty ? StudyTheme.sunken : color, in: Circle())
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(section.title.resolved()).font(StudyTheme.body(15, here ? .heavy : .bold))
+                        .foregroundStyle(section.lessons.isEmpty ? StudyTheme.muted : StudyTheme.ink).lineLimit(2)
+                    if !section.lessons.isEmpty {
+                        HStack(spacing: 8) {
+                            StudyBar(value: Double(done) / Double(section.lessons.count), color: color, height: 6)
+                            Text("\(done)/\(section.lessons.count)").font(StudyTheme.body(12, .heavy)).foregroundStyle(StudyTheme.muted).monospacedDigit()
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(here ? color.opacity(0.14) : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(here ? [.isSelected, .isButton] : .isButton)
+        .accessibilityIdentifier("study.panel.\(section.id)")
     }
 }
 

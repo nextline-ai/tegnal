@@ -146,6 +146,7 @@ struct LabShopView: View {
                 LabShopContent()
             }
             .padding(.horizontal, 20).padding(.bottom, 32)
+            .readableWidth(.text)
         }
         .toolbar(.hidden, for: .navigationBar)
     }

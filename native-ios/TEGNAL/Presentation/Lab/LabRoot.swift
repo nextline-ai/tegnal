@@ -137,6 +137,7 @@ struct LabDeckView: View {
     @State private var frontHeight: CGFloat = 290
     @State private var pinned = false
     @State private var confirmingStartOver = false
+    @Environment(\.layoutClass) private var layoutClass
     @Namespace private var space
 
     private static let earnedHeight: CGFloat = 200
@@ -179,7 +180,7 @@ struct LabDeckView: View {
         let next = course.episodes.first { !shown.contains($0.id) && store.state($0) != .locked }
         let waiting = Array(course.episodes.filter { !shown.contains($0.id) && $0.id != next?.id }.prefix(3))
         let rate = course.base + earned.reduce(0) { $0 + $1.impact }
-        ScrollView {
+        deckLayout(next: next) {
             VStack(alignment: .leading, spacing: 22) {
                 LabHeader(kicker: kicker(next ?? earned.last), title: L10n.text("lab.deck.title"), below: true) {
                     LabRing(value: rate)
@@ -265,7 +266,6 @@ struct LabDeckView: View {
             }
             .padding(.horizontal, 20).padding(.bottom, 32)
         }
-        .scrollIndicators(.hidden)
         .toolbar(.hidden, for: .navigationBar)
         .alert(L10n.text("lab.restart.confirm"), isPresented: $confirmingStartOver) {
             Button(L10n.text("lab.restart.action"), role: .destructive) {
@@ -309,6 +309,25 @@ struct LabDeckView: View {
             }
         }
         .onChange(of: store.earnedIDs.count) { if !covered { withAnimation(.spring(duration: 0.6)) { shown = store.earnedIDs } } }
+    }
+
+    /// The deck's column, padding included: a card no wider than a form, on any window wider than a phone.
+    static let column: CGFloat = ReadableWidth.form.rawValue + 40
+
+    /// On a wide window the deck keeps a card's width and every season's cards are listed beside it; otherwise the deck alone.
+    @ViewBuilder private func deckLayout<Content: View>(next: LabEpisode?, @ViewBuilder _ content: () -> Content) -> some View {
+        if layoutClass.splits {
+            HStack(spacing: 0) {
+                ScrollView { content().frame(maxWidth: Self.column).frame(maxWidth: .infinity) }
+                    .scrollIndicators(.hidden)
+                Divider().ignoresSafeArea()
+                LabSeasonPanel(course: store.course, shown: shown, next: next?.id, play: play)
+                    .frame(width: layoutClass == .wide ? 400 : 360)
+            }
+        } else {
+            ScrollView { content().frame(maxWidth: Self.column).frame(maxWidth: .infinity) }
+                .scrollIndicators(.hidden)
+        }
     }
 
     /// A season's name over its cards, when the deck is fanned out.
@@ -537,6 +556,95 @@ struct LabCardDetailView: View {
         .navigationTitle("\(episode.number) / \(store.course.episodes.count)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { LabShareCard(episode: episode) } }
+    }
+}
+
+/// Beside the deck on a wide window: every season and its cards in order. An engraved card opens its page, an open one its
+/// episode; a locked one shows only its title, as under the deck.
+struct LabSeasonPanel: View {
+    let course: LabCourse
+    let shown: Set<String>
+    /// The blank card lying in front of the deck.
+    let next: String?
+    let play: (LabEpisode) -> Void
+    @State private var store = LabStore.shared
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    ForEach(course.seasons) { season($0) }
+                }
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 32)
+            }
+            .scrollIndicators(.hidden)
+            // The card in play shows without a search, however far down its season is.
+            .onAppear { if let next { proxy.scrollTo(next, anchor: .center) } }
+        }
+        .accessibilityIdentifier("lab.seasons")
+    }
+
+    private func season(_ season: LabSeason) -> some View {
+        let episodes = season.episodes.compactMap(course.episode)
+        let done = episodes.filter { shown.contains($0.id) }.count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(L10n.text("lab.season", String(season.number))).font(.system(size: 13, weight: .bold))
+                Text(season.title.text).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 8)
+                Text("\(done)/\(episodes.count)").font(LabFont.number(12))
+                    .foregroundStyle(done == episodes.count ? LabPalette.pass : Color.secondary)
+            }
+            .padding(.horizontal, 6)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(Array(episodes.enumerated()), id: \.element.id) { index, episode in
+                    if index > 0 { Divider().padding(.leading, 50) }
+                    row(episode).id(episode.id)
+                }
+            }
+            .background(LabPalette.surface(), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    @ViewBuilder private func row(_ episode: LabEpisode) -> some View {
+        let earned = shown.contains(episode.id)
+        let open = !earned && store.state(episode) != .locked
+        let face = HStack(spacing: 12) {
+            // The card itself, small: in its colours once engraved, blank paper while it waits, an outline while locked.
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(earned ? Color(labHex: course.color(episode)) : open ? LabPalette.paper : Color.clear)
+                .overlay { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.secondary.opacity(earned || open ? 0 : 0.45), lineWidth: 1) }
+                .frame(width: 22, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(episode.digits).font(LabFont.number(11)).foregroundStyle(.secondary)
+                Text(episode.title.text).font(.system(size: 15, weight: episode.id == next ? .semibold : .regular))
+                    .foregroundStyle(earned || open ? Color.primary : Color.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if earned {
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+            } else if open {
+                Text(L10n.text("lab.card.start")).font(.system(size: 13, weight: .bold)).foregroundStyle(LabPalette.paperInk)
+                    .padding(.horizontal, 12).padding(.vertical, 6).background(LabPalette.paper, in: Capsule())
+            } else {
+                Text(L10n.text("lab.card.locked")).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        if earned {
+            NavigationLink(value: episode.id) { face }.buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityIdentifier("lab.seasons.earned.\(episode.id)")
+        } else if open {
+            Button { play(episode) } label: { face }.buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityIdentifier("lab.seasons.open.\(episode.id)")
+        } else {
+            face.accessibilityElement(children: .combine)
+        }
     }
 }
 
