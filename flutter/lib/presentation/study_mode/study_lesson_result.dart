@@ -17,6 +17,7 @@ import 'study_lesson_parts.dart';
 import 'study_mode_model.dart';
 import 'study_reactions.dart';
 import '../../core/support/store_review.dart';
+import '../design/layout_metrics.dart';
 
 // The end of a lesson and the pages after it. Ported from `StudyLessonResult` in `StudyLessonView.swift` and
 // `StudyMilestoneView` in `StudyReactions.swift`.
@@ -219,7 +220,7 @@ class _StudyLessonResultState extends State<StudyLessonResult> {
             padding: EdgeInsets.only(left: 18, right: 18, top: 10, bottom: 10 + bottom),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+                constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                 child: StudyMainButton(
                   key: const Key('study.done'),
                   title: L10n.text(_chestWaiting ? 'study.chest.open' : 'Continue'),
@@ -249,7 +250,7 @@ class _StudyLessonResultState extends State<StudyLessonResult> {
             padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+                constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                 child: Padding(
                   padding: const EdgeInsets.only(left: 18, right: 18, bottom: 20),
                   child: Column(
@@ -647,7 +648,7 @@ class _StudyMilestoneViewState extends State<StudyMilestoneView> with TickerProv
                 constraints: BoxConstraints(minHeight: math.max(0, constraints.maxHeight - MediaQuery.paddingOf(context).top), minWidth: constraints.maxWidth),
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
+                    constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                     child: Padding(
                       // The spacers' least height, plus the 22 points of spacing beside them.
                       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 42),

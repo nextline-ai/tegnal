@@ -12,6 +12,7 @@ import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_rows.dart';
+import '../design/layout_metrics.dart';
 
 /// What the study screens show, read again whenever an answer may have changed it (`StudyBoard`).
 class StudyBoard extends ChangeNotifier {
@@ -462,7 +463,7 @@ class StudyBottomBar extends StatelessWidget {
           child: Center(
             heightFactor: 1,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
+              constraints: BoxConstraints(maxWidth: ReadableWidth.text.value),
               child: Row(children: children),
             ),
           ),

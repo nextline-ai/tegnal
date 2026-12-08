@@ -79,7 +79,7 @@ struct BooruMediaFailureView: View {
                             Button(L10n.text("Try Again"), action: retry).buttonStyle(.bordered)
                         }
                         }
-                    }.multilineTextAlignment(.center).frame(maxWidth: 440).frame(maxWidth: .infinity).padding(.vertical, 24)
+                    }.multilineTextAlignment(.center).readableWidth(.notice).padding(.vertical, 24)
                 }
                 .padding(.horizontal, 44).padding(.top, geometry.safeAreaInsets.top + 36).padding(.bottom, 230)
             }
@@ -699,6 +699,8 @@ struct BooruPostView: View {
         switch command {
         case .previous: step(rtl ? 1 : -1) { move($0) }
         case .next: step(rtl ? -1 : 1) { move($0) }
+        case .forward: step(1) { move($0) }
+        case .back: step(-1) { move($0) }
         case .menu: withAnimation(NativeReaderView.menuMotion) { menuVisible.toggle() }
         case .favorite: toggleFavorite()
         case .details: info = true

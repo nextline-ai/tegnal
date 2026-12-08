@@ -27,6 +27,7 @@ import '../settings/settings_rows.dart';
 import '../study_mode/study_kit.dart' show StudyIcon;
 import '../taste/taste_context.dart';
 import '../taste/taste_presentation.dart';
+import '../design/layout_metrics.dart';
 
 /// Where the Usage page reads what the libraries and learning mode already keep. Each part may be
 /// missing (in tests), and then its figures show as zero.
@@ -122,7 +123,7 @@ class _UsageDashboardState extends State<UsageDashboard> with WidgetsBindingObse
       children: [
         Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
+            constraints: BoxConstraints(maxWidth: ReadableWidth.text.value),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 2, 20, 0),
               child: Column(

@@ -150,6 +150,7 @@ struct ReaderSettingsForm: View {
     @SwiftUI.AppStorage(BooruImageQuality.viewerKey, store: ReaderPreferences.booruDefaults) private var imageQuality = BooruImageQuality.automatic
     @SwiftUI.AppStorage("booru.showNotes", store: ReaderPreferences.booruDefaults) private var showNotes = true
     @SwiftUI.AppStorage(ReaderLayout.pagesKey, store: ReaderPreferences.defaults) private var pagesPerSpread = ReaderLayout.automatic
+    @SwiftUI.AppStorage(ReaderLayout.coverKey, store: ReaderPreferences.defaults) private var coverAlone = true
     @SwiftUI.AppStorage("reader.autoAdvance", store: ReaderPreferences.defaults) private var autoAdvance = false
     @SwiftUI.AppStorage("reader.autoSeconds", store: ReaderPreferences.defaults) private var autoSeconds = 10.0
     @SwiftUI.AppStorage("reader.mode", store: ReaderPreferences.defaults) private var mode = ReaderMode.horizontal.rawValue
@@ -216,6 +217,11 @@ struct ReaderSettingsForm: View {
                                 Text(L10n.text("Automatic")).tag(ReaderLayout.automatic)
                                 ForEach(1...4, id: \.self) { Text(L10n.text("Pages: %@", String(describing: $0))).tag($0) }
                             }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("reader.settings.spread")
+                        }
+                        if mode != ReaderMode.continuous.rawValue && (pagesPerSpread == ReaderLayout.automatic || pagesPerSpread == 2) {
+                            Toggle(isOn: $coverAlone) {
+                                SettingsHelpLabel("Show the Cover Alone", help: "When two pages show side by side, the first page shows by itself and the pages after it pair up as in a printed book, so a picture drawn across two facing pages meets in the middle.")
+                            }.accessibilityIdentifier("reader.settings.coverAlone")
                         }
                     }
                     Toggle(L10n.text("Read Right to Left"), isOn: $rtl).accessibilityIdentifier("reader.settings.rtl")
@@ -462,14 +468,40 @@ enum ReaderLayout {
         return scene?.windows.first(where: \.isKeyWindow)?.bounds.size ?? scene?.screen.bounds.size ?? .zero
     }
     static func count(_ value: Int) -> Int { min(4, max(1, value)) }
-    static func start(_ page: Int, count: Int) -> Int { max(0, page) / Self.count(count) * Self.count(count) }
-    static func next(_ page: Int, delta: Int, count: Int, total: Int) -> Int {
-        min(max(0, start(page, count: count) + delta * Self.count(count)), start(max(0, total - 1), count: count))
+    static let coverKey = "reader.coverAlone"
+    /// Two-page spreads keep the cover by itself, then pair 2–3, 4–5…, as a printed book opens, so facing
+    /// pages drawn as one picture meet in the middle. Only for two pages a view in the paged modes.
+    static func coverAlone(_ preference: Bool, count: Int, mode: String) -> Bool {
+        preference && Self.count(count) == 2 && mode != ReaderMode.continuous.rawValue
     }
-    static func initialPage(_ initial: Int, saved: Int, total: Int, count: Int) -> Int {
+    /// Where the spread holding `page` starts.
+    static func start(_ page: Int, count: Int, coverAlone: Bool = false) -> Int {
+        let page = max(0, page)
+        if coverAlone { return page == 0 ? 0 : (page - 1) / 2 * 2 + 1 }
+        return page / Self.count(count) * Self.count(count)
+    }
+    /// How many pages the spread starting at `start` shows: the cover alone, the last spread what is left.
+    static func length(at start: Int, count: Int, total: Int, coverAlone: Bool = false) -> Int {
+        let full = coverAlone && start == 0 ? 1 : Self.count(count)
+        return max(1, min(full, total - start))
+    }
+    /// The start of the spread `delta` spreads from the one starting at `start`, not kept inside the work.
+    static func step(from start: Int, delta: Int, count: Int, coverAlone: Bool = false) -> Int {
+        guard coverAlone else { return start + delta * Self.count(count) }
+        var spread = start
+        for _ in 0..<abs(delta) {
+            if delta > 0 { spread = spread == 0 ? 1 : spread + 2 } else { spread = spread <= 1 ? spread - 1 : spread - 2 }
+        }
+        return spread
+    }
+    static func next(_ page: Int, delta: Int, count: Int, total: Int, coverAlone: Bool = false) -> Int {
+        let moved = step(from: start(page, count: count, coverAlone: coverAlone), delta: delta, count: count, coverAlone: coverAlone)
+        return min(max(0, moved), start(max(0, total - 1), count: count, coverAlone: coverAlone))
+    }
+    static func initialPage(_ initial: Int, saved: Int, total: Int, count: Int, coverAlone: Bool = false) -> Int {
         let preferred = initial > 1 ? initial : max(initial, saved)
         let page = min(max(1, preferred) - 1, max(0, total - 1))
-        return start(page, count: count)
+        return start(page, count: count, coverAlone: coverAlone)
     }
 }
 

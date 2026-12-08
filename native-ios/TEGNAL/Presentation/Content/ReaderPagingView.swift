@@ -810,8 +810,12 @@ struct ReaderPager: UIViewControllerRepresentable {
     var turn: ((Int) -> Void)?
     /// Long pages register here, so taps and auto-advance scroll through them before turning.
     var steps: ReaderPageSteps?
+    /// Two-page spreads with the cover by itself (`ReaderLayout.coverAlone`).
+    var coverAlone = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+    /// Pages the spread starting at `start` shows.
+    func length(at start: Int) -> Int { ReaderLayout.length(at: start, count: count, total: gallery.pages.count, coverAlone: coverAlone) }
     func makeUIViewController(context: Context) -> UIPageViewController {
         let controller = UIPageViewController(transitionStyle: .scroll, navigationOrientation: vertical ? .vertical : .horizontal)
         controller.view.backgroundColor = .black
@@ -867,7 +871,7 @@ struct ReaderPager: UIViewControllerRepresentable {
             trim(around: index)
         }
         func content(_ index: Int) -> ReaderSpreadView {
-            ReaderSpreadView(gallery: parent.gallery, images: parent.images, start: index, count: parent.count,
+            ReaderSpreadView(gallery: parent.gallery, images: parent.images, start: index, count: parent.length(at: index),
                              rtl: parent.rtl, tap: { [weak self] in self?.parent.tap($0) },
                              gesture: { [weak self] in self?.parent.gesture($0) },
                              viewport: { [weak self] in self?.parent.viewport($0, $1, $2) }, isActive: parent.isActive,
@@ -877,9 +881,9 @@ struct ReaderPager: UIViewControllerRepresentable {
         /// A page laid out before the current one is being swiped back to; the current one was reached going
         /// back when the spread after it was shown just before.
         func arrivesAtEnd(_ index: Int) -> Bool {
-            let current = parent.current, spread = ReaderLayout.start(index, count: parent.count)
+            let current = parent.current, spread = ReaderLayout.start(index, count: parent.count, coverAlone: parent.coverAlone)
             if spread != current { return spread < current }
-            return cameFrom.map { $0 - current == ReaderLayout.count(parent.count) } ?? false
+            return cameFrom.map { $0 - current == parent.length(at: current) } ?? false
         }
         func page(_ index: Int) -> PageController {
             if let existing = pages[index] { return existing }
@@ -890,7 +894,8 @@ struct ReaderPager: UIViewControllerRepresentable {
         func trim(around index: Int) { pages = pages.filter { abs($0.key - index) <= parent.count } }
         func adjacent(_ controller: UIViewController, offset: Int) -> UIViewController? {
             guard let current = controller as? PageController else { return nil }
-            let next = current.index + offset * parent.count * (parent.rtl && !parent.vertical ? -1 : 1)
+            let next = ReaderLayout.step(from: current.index, delta: offset * (parent.rtl && !parent.vertical ? -1 : 1),
+                                         count: parent.count, coverAlone: parent.coverAlone)
             guard parent.gallery.pages.indices.contains(next) else { return nil }
             return page(next)
         }

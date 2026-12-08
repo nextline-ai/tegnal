@@ -21,6 +21,7 @@ import 'recap_cover.dart';
 import 'recap_cover_art.dart';
 import 'recap_story_view.dart';
 import 'recap_style.dart';
+import '../../design/layout_metrics.dart';
 
 String _grouped(int value) => '$value'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
 
@@ -222,7 +223,7 @@ class _RecapHomeViewState extends State<RecapHomeView> {
     ];
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
+        constraints: BoxConstraints(maxWidth: ReadableWidth.text.value),
         child: ListView(
           padding: EdgeInsets.fromLTRB(20, top + 8, 20, 32 + MediaQuery.paddingOf(context).bottom),
           children: [

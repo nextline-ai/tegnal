@@ -284,7 +284,7 @@ struct OtherAppFileImportView: View {
                 }
                 kinds
             }
-            .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            .padding(24).readableWidth(.form)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
@@ -439,7 +439,7 @@ struct WebsiteImportView: View {
                 Label(L10n.text("Your password is never kept. Only the sign-in stays, on this device."), systemImage: "lock.fill")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            .padding(24).readableWidth(.form)
             // How a comics website's favorites start syncing, asked here rather than after leaving.
             .appSheet(item: Binding(get: { env.favoriteSetupOffer }, set: { _ in })) { offer in
                 SiteFavoritesSetupSheet(offer: offer, env: env)

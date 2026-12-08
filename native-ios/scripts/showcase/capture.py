@@ -22,7 +22,9 @@ repo = Path(subprocess.check_output(['git', 'rev-parse', '--path-format=absolute
 root = repo / 'user_data' / 'marketing' / 'showcase'
 
 # Simulators by name: the App Store's 6.9" and 13" sizes. Found fresh each run, since simulators come and go.
-DEVICES = {'iphone': 'iPhone 18 Pro Max', 'ipad': 'iPad Pro 13-inch (M5)', 'duo': 'iPhone Duo'}
+DEVICES = {'iphone': 'iPhone 18 Pro Max', 'ipad': 'iPad Pro 13-inch (M5)', 'duo': 'iPhone Duo',
+           # Further sizes for layout reviews (docs/plans/large-screen.md), not for the stores.
+           'ipad11': 'iPad Pro 11-inch (M5)', 'ipadmini': 'iPad mini (A20 Pro)'}
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('--device', choices=list(DEVICES), default='iphone')
@@ -31,10 +33,12 @@ parser.add_argument('--udid', help='A simulator to use instead of the one named 
 parser.add_argument('--languages', default='ko,en,ja')
 parser.add_argument('--themes', default='dark,light')
 parser.add_argument('--scenes', help='Comma-separated scene ids; every ready scene by default')
+parser.add_argument('--landscape', action='store_true', help='Turn the device on its side (left) before each scene')
+parser.add_argument('--out', help='Folder for raw/<device>/… instead of the marketing showcase folder (layout reviews)')
 parser.add_argument('--skip-build', action='store_true', help='Reuse the last build')
 args = parser.parse_args()
 if (args.device == 'duo') != bool(args.posture): sys.exit('--posture goes with --device duo, and duo needs it')
-label = f'duo-{args.posture}' if args.posture else args.device
+label = (f'duo-{args.posture}' if args.posture else args.device) + ('-landscape' if args.landscape else '')
 
 
 def run(command, **kwargs):
@@ -54,7 +58,8 @@ wanted = set(args.scenes.split(',')) if args.scenes else None
 scenes = [s for s in catalog if (s['id'] in wanted if wanted else s['status'] == 'ready')]
 missing = wanted - {s['id'] for s in scenes} if wanted else set()
 if missing: sys.exit(f'Unknown scenes: {sorted(missing)}')
-not_ready = [s['id'] for s in scenes if s['status'] != 'ready']
+# A "review" scene (layout reviews, not the stores) runs only when named.
+not_ready = [s['id'] for s in scenes if s['status'] not in ('ready', 'review')]
 if not_ready: sys.exit(f'Scenes without capture steps yet: {not_ready}')
 
 assets = root / 'assets'
@@ -89,7 +94,7 @@ try:
             if not chosen: continue
             variant = f'{language}-{theme}'
             plan = runs / f'plan-{variant}.json'
-            plan.write_text(json.dumps(dict(language=language, theme=theme, assets=str(assets), posture=args.posture,
+            plan.write_text(json.dumps(dict(language=language, theme=theme, assets=str(assets), posture=args.posture, orientation='landscape' if args.landscape else 'portrait',
                                             scenes=[dict(id=s['id'], args=s['args']) for s in chosen]), ensure_ascii=False, indent=1))
             run(['xcrun', 'simctl', 'ui', udid, 'appearance', theme])
             result = runs / f'{variant}.xcresult'
@@ -114,7 +119,7 @@ try:
                 recording.send_signal(signal.SIGINT); recording.wait()
             exported = runs / f'{variant}-attachments'
             run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', str(result), '--output-path', str(exported)], capture_output=True)
-            folder = root / 'raw' / label / variant
+            folder = (Path(args.out).resolve() if args.out else root / 'raw') / label / variant
             folder.mkdir(parents=True, exist_ok=True)
             records = []
             for case in json.loads((exported / 'manifest.json').read_text()):

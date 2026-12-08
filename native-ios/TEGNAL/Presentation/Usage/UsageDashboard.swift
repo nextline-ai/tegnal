@@ -28,10 +28,10 @@ struct UsageDashboard: View {
                 privacy(summary)
             }
             .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 32)
-            .frame(maxWidth: 720).frame(maxWidth: .infinity)
+            .readableWidth(.text)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(L10n.text("usage.title")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.text("usage.title")).settingsTitleMode()
         .tint(TastePresentation.accent)
         .accessibilityIdentifier("usage.dashboard")
         // The time still running is written down, so the page shows it.

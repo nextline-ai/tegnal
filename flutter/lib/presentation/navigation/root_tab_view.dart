@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/support/l10n.dart';
 import '../design/glass.dart';
+import '../design/layout_metrics.dart';
 import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
 import '../../core/content/reading_queue.dart';
@@ -27,6 +28,37 @@ const double _compactSideGap = 38;
 /// Up Next rides 14 pt above the bar on its side (78 pt above the bottom edge on iOS).
 const double _compactAccessoryGap = 14;
 
+/// The tabs on a tablet or a computer, as iPadOS 26 draws them in a regular-width window: a 44 pt capsule centred
+/// 8 pt below the status bar, a sidebar button at its leading end and each tab's title (no symbols), with the
+/// screen's own header row 20 pt under it. The sidebar starts closed (owner, 2026-12-08); its button opens it.
+const double topTabBarHeight = 44;
+const double _topTabBarGap = 8;
+const double _topTabBarBelow = 20;
+
+/// The room a screen's header leaves above itself for the tabs at the top.
+const double topTabBarInset = _topTabBarGap + topTabBarHeight + _topTabBarBelow;
+
+/// The sidebar the button opens: 320 wide, floating 8 pt inside the window's edges.
+const double tabSidebarWidth = 320;
+const double _sidebarGap = 8;
+
+/// Up Next sits 12 pt above the bottom edge when the tabs are at the top (iOS `ReadingQueueAccessory.tabsAtBottom`).
+const double _topTabsAccessoryGap = 12;
+
+/// Whether the tabs sit at the top ([usesTabletChrome]): a tablet or a computer window. Phones, even on
+/// their side, keep the bar at the bottom. Inside a library the answer stays the window's while the
+/// sidebar narrows its screens.
+bool tabsAtTop(BuildContext context) => _TabsAtTop.maybeOf(context) ?? usesTabletChrome(context);
+
+class _TabsAtTop extends InheritedWidget {
+  const _TabsAtTop({required super.child});
+
+  static bool? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_TabsAtTop>() != null ? true : null;
+
+  @override
+  bool updateShouldNotify(_TabsAtTop old) => false;
+}
+
 /// Whether the tabs take their sideways form: the screen is wider than it is tall.
 bool tabBarIsCompact(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
@@ -36,8 +68,10 @@ bool tabBarIsCompact(BuildContext context) {
 double _barHeight(BuildContext context) => tabBarIsCompact(context) ? compactTabBarHeight : tabBarHeight;
 
 /// Space a scrolling root screen leaves under its content for the floating tab bar, and for the
-/// Up Next bar above it while works wait.
-double tabBarClearance(BuildContext context) => _barHeight(context) + _bottomGap(context) + 16 + ReadingQueueInset.of(context);
+/// Up Next bar above it while works wait. With the tabs at the top, only the bottom edge's room.
+double tabBarClearance(BuildContext context) => tabsAtTop(context)
+    ? MediaQuery.paddingOf(context).bottom + _topTabsAccessoryGap + 16 + ReadingQueueInset.of(context)
+    : _barHeight(context) + _bottomGap(context) + 16 + ReadingQueueInset.of(context);
 
 double _bottomGap(BuildContext context) => tabBarIsCompact(context) ? _compactBottomGap : math.max(_tabBarGap, MediaQuery.paddingOf(context).bottom - 13);
 
@@ -50,16 +84,18 @@ double _compactSide(BuildContext context, double padding) => math.max(_compactSi
 
 /// The Up Next bar is about as wide as on the largest phone, so on a tablet it reads as a player
 /// rather than a banner across the screen.
-const double _queueBarMaximumWidth = 560;
-double _queueBarInset(BuildContext context) => math.max(_tabBarGap, (MediaQuery.sizeOf(context).width - _queueBarMaximumWidth) / 2);
+double _queueBarInset(BuildContext context) => math.max(_tabBarGap, (MediaQuery.sizeOf(context).width - ReadableWidth.form.value) / 2);
 
-/// Where a bar above the tabs sits: its distance from the bottom edge, and from each side.
-double rootAccessoryBottom(BuildContext context) => _bottomGap(context) + _barHeight(context) + _accessoryGap(context);
+/// Where a bar above the tabs sits: its distance from the bottom edge, and from each side. With the tabs at
+/// the top it uses the free bottom: 12 pt above the bottom edge's room.
+double rootAccessoryBottom(BuildContext context) => tabsAtTop(context)
+    ? MediaQuery.paddingOf(context).bottom + _topTabsAccessoryGap
+    : _bottomGap(context) + _barHeight(context) + _accessoryGap(context);
 double rootAccessoryInset(BuildContext context) => _queueBarInset(context);
 
 /// The root of each library: five destinations kept alive while switching, under
 /// the iOS 26 floating tab bar with Smart in its own circle.
-class RootTabView extends StatelessWidget {
+class RootTabView extends StatefulWidget {
   const RootTabView({
     super.key,
     required this.state,
@@ -92,9 +128,88 @@ class RootTabView extends StatelessWidget {
   final void Function(BuildContext context)? showQueue;
 
   @override
+  State<RootTabView> createState() => _RootTabViewState();
+}
+
+class _RootTabViewState extends State<RootTabView> {
+  /// The sidebar starts closed on a tablet (owner, 2026-12-08): open, it takes the grid's width before anyone asked.
+  bool _sidebar = false;
+
+  AppState get state => widget.state;
+  ReadingQueue? get queue => widget.queue;
+
+  @override
   Widget build(BuildContext context) {
+    if (!usesTabletChrome(context)) return GlassBackdropScope(child: _library(context));
+    final media = MediaQuery.of(context);
+    // The screens' glass and the bars over them blur one shared copy of what is behind them.
+    return GlassBackdropScope(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: _sidebar ? 1 : 0),
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+        builder: (context, open, _) {
+          // The open sidebar pushes the screens aside and takes the tabs' place, so their header rises to the top.
+          final shift = (tabSidebarWidth + _sidebarGap) * open;
+          return Stack(
+            children: [
+              Positioned(
+                left: shift,
+                top: 0,
+                right: 0,
+                bottom: 0,
+                child: MediaQuery(
+                  data: media.copyWith(
+                    size: Size(math.max(0, media.size.width - shift), media.size.height),
+                    padding: media.padding.copyWith(
+                      top: media.padding.top + topTabBarInset * (1 - open),
+                      left: open > 0 ? 0 : media.padding.left,
+                    ),
+                    viewPadding: media.viewPadding.copyWith(
+                      top: media.viewPadding.top + topTabBarInset * (1 - open),
+                      left: open > 0 ? 0 : media.viewPadding.left,
+                    ),
+                  ),
+                  child: _TabsAtTop(child: Builder(builder: _library)),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: media.padding.top + _topTabBarGap,
+                child: IgnorePointer(
+                  ignoring: _sidebar,
+                  child: Opacity(
+                    opacity: 1 - open,
+                    child: Center(
+                      child: ListenableBuilder(
+                        listenable: state,
+                        builder: (context, _) => TopTabBar(state: state, openSidebar: () => setState(() => _sidebar = true)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (open > 0)
+                Positioned(
+                  left: _sidebarGap - (tabSidebarWidth + _sidebarGap) * (1 - open),
+                  top: math.max(_sidebarGap, media.padding.top),
+                  bottom: _sidebarGap + media.padding.bottom,
+                  width: tabSidebarWidth,
+                  child: TabSidebar(state: state, close: () => setState(() => _sidebar = false)),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// The library's screens and the bars over them, laid out for [context]'s room.
+  Widget _library(BuildContext context) {
+    final atTop = tabsAtTop(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([state, ?queue, ?listenable]),
+      listenable: Listenable.merge([state, ?queue, ?widget.listenable]),
       builder: (context, _) {
         final tabs = AppTab.values;
         final queue = this.queue;
@@ -102,55 +217,57 @@ class RootTabView extends StatelessWidget {
         // The bar steps aside while a work is carried to the larger panel in its place.
         // Settings has no works to queue, and the bar would cover its lower rows, so it steps aside there.
         final showsBar = next != null && queue?.carried == null && state.tab != AppTab.settings;
-        final inset = pageInset?.call() ?? (queue == null || queue.isEmpty ? 0.0 : readingQueueBarHeight + 8);
-        // The screens' glass and the bars over them blur one shared copy of what is behind them.
-        return GlassBackdropScope(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                // Lists end above the bar and notices rise above it. The room follows the list, not
-                // a carried work, so the screen never shifts under the finger.
-                child: IndexedStack(
-                  index: tabs.indexOf(state.tab),
-                  children: [for (final tab in tabs) ReadingQueueInset(height: tab == AppTab.settings ? 0 : inset, child: pages[tab] ?? const SizedBox.shrink())],
-                ),
+        final inset = widget.pageInset?.call() ?? (queue == null || queue.isEmpty ? 0.0 : readingQueueBarHeight + 8);
+        final pages = widget.pages;
+        return Stack(
+          children: [
+            Positioned.fill(
+              // Lists end above the bar and notices rise above it. The room follows the list, not
+              // a carried work, so the screen never shifts under the finger.
+              child: IndexedStack(
+                index: tabs.indexOf(state.tab),
+                children: [for (final tab in tabs) ReadingQueueInset(height: tab == AppTab.settings ? 0 : inset, child: pages[tab] ?? const SizedBox.shrink())],
               ),
-              if (queue != null)
-                Positioned(
-                  left: _queueBarInset(context),
-                  right: _queueBarInset(context),
-                  bottom: rootAccessoryBottom(context),
-                  child: IgnorePointer(
-                    ignoring: !showsBar,
-                    child: AnimatedSlide(
-                      offset: showsBar ? Offset.zero : const Offset(0, 0.4),
-                      duration: const Duration(milliseconds: 260),
-                      curve: Curves.easeOutCubic,
-                      child: AnimatedOpacity(
-                        opacity: showsBar ? 1 : 0,
-                        duration: const Duration(milliseconds: 200),
-                        child: next == null
-                            ? const SizedBox(height: readingQueueBarHeight)
-                            : ReadingQueueBar(queue: queue, next: next, read: (id) => readQueued?.call(context, id), showList: () => showQueue?.call(context)),
-                      ),
+            ),
+            if (queue != null)
+              Positioned(
+                left: _queueBarInset(context),
+                right: _queueBarInset(context),
+                bottom: rootAccessoryBottom(context),
+                child: IgnorePointer(
+                  ignoring: !showsBar,
+                  child: AnimatedSlide(
+                    offset: showsBar ? Offset.zero : const Offset(0, 0.4),
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: showsBar ? 1 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: next == null
+                          ? const SizedBox(height: readingQueueBarHeight)
+                          : ReadingQueueBar(queue: queue, next: next, read: (id) => widget.readQueued?.call(context, id), showList: () => widget.showQueue?.call(context)),
                     ),
                   ),
                 ),
+              ),
+            if (!atTop)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: _bottomGap(context),
                 child: FloatingTabBar(state: state),
               ),
-              if (queue != null)
-                Positioned.fill(
-                  child: ReadingQueueCarryOverlay(queue: queue, bottom: _bottomGap(context) + _barHeight(context) + 4),
+            if (queue != null)
+              Positioned.fill(
+                child: ReadingQueueCarryOverlay(
+                  queue: queue,
+                  bottom: atTop ? rootAccessoryBottom(context) : _bottomGap(context) + _barHeight(context) + 4,
                 ),
-              if (showsSiteCooldown)
-                Positioned(left: 0, right: 0, bottom: rootAccessoryBottom(context) + (pageInset == null ? 0 : inset), child: const SiteCooldownNotice()),
-              if (accessory case final accessory?) Positioned.fill(child: accessory(context)),
-            ],
-          ),
+              ),
+            if (widget.showsSiteCooldown)
+              Positioned(left: 0, right: 0, bottom: rootAccessoryBottom(context) + (widget.pageInset == null ? 0 : inset), child: const SiteCooldownNotice()),
+            if (widget.accessory case final accessory?) Positioned.fill(child: accessory(context)),
+          ],
         );
       },
     );
@@ -426,6 +543,175 @@ class _TabButton extends StatelessWidget {
                   ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+/// The tabs at the top on a tablet or a computer, as iPadOS 26 draws them: one 44 pt capsule with the sidebar
+/// button at its leading end and each tab's title, the chosen one on a lighter capsule, Smart last among them.
+class TopTabBar extends StatelessWidget {
+  const TopTabBar({super.key, required this.state, required this.openSidebar});
+  final AppState state;
+  final VoidCallback openSidebar;
+
+  static const double _segmentPadding = 14;
+  static TextStyle titleStyle(Color color) => TegnalType.style(16, weight: FontWeight.w600, color: color);
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = TegnalColors.tint.resolveFrom(context);
+    final label = TegnalColors.label.resolveFrom(context);
+    final selection = TegnalColors.glassSelection.resolveFrom(context);
+    final tabs = tabSidebarItems();
+    return Glass.capsule(
+      key: const ValueKey('tabBar.topCapsule'),
+      child: SizedBox(
+        height: topTabBarHeight,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                button: true,
+                label: L10n.text('Show Sidebar'),
+                excludeSemantics: true,
+                child: GestureDetector(
+                  key: const ValueKey('tabBar.sidebarButton'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: openSidebar,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Center(child: Icon(CupertinoIcons.sidebar_left, size: 20, color: label)),
+                  ),
+                ),
+              ),
+              for (final item in tabs)
+                Semantics(
+                  button: true,
+                  selected: state.tab == item.tab,
+                  label: item.title,
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => state.tab = item.tab,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      padding: const EdgeInsets.symmetric(horizontal: _segmentPadding),
+                      alignment: Alignment.center,
+                      decoration: ShapeDecoration(color: state.tab == item.tab ? selection : const Color(0x00000000), shape: const StadiumBorder()),
+                      child: Text(item.title, maxLines: 1, style: titleStyle(state.tab == item.tab ? tint : label)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A destination as the top bar and the sidebar list it.
+class TabSidebarItem {
+  const TabSidebarItem(this.tab, this.title, this.icon);
+  final AppTab tab;
+  final String title;
+
+  /// Null for Smart, which draws its own symbol.
+  final IconData? icon;
+}
+
+List<TabSidebarItem> tabSidebarItems() => [
+  TabSidebarItem(AppTab.folders, L10n.text('Saved'), Symbols.folderFill),
+  TabSidebarItem(AppTab.works, L10n.text('Explore'), Symbols.globe),
+  TabSidebarItem(AppTab.artists, L10n.text('Tags'), Symbols.tagFill),
+  TabSidebarItem(AppTab.settings, L10n.text('Settings'), Symbols.gearshapeFill),
+  TabSidebarItem(AppTab.insights, L10n.text('Smart'), null),
+];
+
+/// The sidebar the top bar's button opens: a floating glass panel listing the tabs, each with its symbol, the
+/// chosen one filled with the tint as in the system's sidebars; its own button closes it again.
+class TabSidebar extends StatelessWidget {
+  const TabSidebar({super.key, required this.state, required this.close});
+  final AppState state;
+  final VoidCallback close;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = TegnalColors.tint.resolveFrom(context);
+    final label = TegnalColors.label.resolveFrom(context);
+    const white = Color(0xFFFFFFFF);
+    return Glass.surface(
+      key: const ValueKey('tabBar.sidebar'),
+      cornerRadius: 26,
+      child: ListenableBuilder(
+        listenable: state,
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 16),
+          children: [
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(
+                button: true,
+                label: L10n.text('Hide Sidebar'),
+                excludeSemantics: true,
+                child: GestureDetector(
+                  key: const ValueKey('tabBar.sidebarClose'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: close,
+                  child: SizedBox.square(dimension: 44, child: Icon(CupertinoIcons.sidebar_left, size: 20, color: label)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final item in tabSidebarItems())
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Semantics(
+                  button: true,
+                  selected: state.tab == item.tab,
+                  label: item.title,
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => state.tab = item.tab,
+                    child: Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: ShapeDecoration(
+                        color: state.tab == item.tab ? tint : const Color(0x00000000),
+                        shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(12))),
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 28,
+                            child: Center(
+                              child: item.icon == null
+                                  ? IntelligenceSymbol(size: 20, color: state.tab == item.tab ? white : tint)
+                                  : Icon(item.icon, size: 20, color: state.tab == item.tab ? white : tint),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              item.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TegnalType.style(17, color: state.tab == item.tab ? white : label),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

@@ -10,6 +10,8 @@ struct AppPresentationRoot<Content: View>: View {
 
     var body: some View {
         content.environment(environment).environment(environment.booru)
+            // A sheet is narrower than its window: what it shows is laid out for its own width, not the window's.
+            .measuresLayoutClass()
     }
 }
 

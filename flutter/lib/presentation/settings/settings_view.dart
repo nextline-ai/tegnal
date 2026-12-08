@@ -33,6 +33,7 @@ import '../lab/member_badge_view.dart';
 import 'settings_home.dart';
 import 'settings_page.dart';
 import 'settings_rows.dart';
+import 'settings_split.dart';
 import 'website_setup.dart';
 import '../content/feed_title_translation.dart';
 import '../../core/content/recent_works.dart';
@@ -274,7 +275,8 @@ class _SettingsViewState extends State<SettingsView> {
               left: 0,
               right: 0,
               top: 0,
-              child: RootHeader(title: L10n.text('Settings'), state: _deps.state),
+              // Beside the page column the window draws the mode switch at its own middle.
+              child: RootHeader(title: L10n.text('Settings'), state: _deps.state, showsModeSwitch: SettingsSplit.showsModeSwitch(context)),
             ),
           ],
         ),

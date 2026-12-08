@@ -39,6 +39,7 @@ import 'video_tags_view.dart';
 import '../taste/recap/recap_home_view.dart';
 import '../taste/taste_context.dart';
 import '../../core/taste/taste_models.dart';
+import '../settings/settings_split.dart';
 
 /// Video mode: the tabs every library has, with the player over them (`VideoRootView`).
 class VideoRootPages {
@@ -237,7 +238,8 @@ class VideoRootPages {
       active: _isActive(AppTab.artists),
       builder: (context) => _tab('Tags', (context) => const VideoTagsView()),
     ),
-    AppTab.settings: TabNavigator(
+    AppTab.settings: SettingsSplitHost(
+      state: state,
       active: _isActive(AppTab.settings),
       builder: (context) => BooruMoreView(
         dependencies: settings,
@@ -266,7 +268,13 @@ class VideoRootPages {
               tile: SystemColors.indigo,
               onTap: () => Navigator.of(context).push(
                 CupertinoPageRoute<void>(
-                  builder: (context) => RecapHomeView(taste: taste, mode: TasteMode.comics, video: true, onBack: () => Navigator.of(context).pop()),
+                  // Beside a split Settings list the page is its column's first, with nothing to go back to.
+                  builder: (context) => RecapHomeView(
+                    taste: taste,
+                    mode: TasteMode.comics,
+                    video: true,
+                    onBack: Navigator.canPop(context) ? () => Navigator.of(context).pop() : null,
+                  ),
                 ),
               ),
             ),

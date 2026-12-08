@@ -7,6 +7,7 @@ import '../../core/backup/automatic_backups.dart';
 import '../../core/backup/backup_container.dart';
 import '../../core/support/l10n.dart';
 import '../../core/sync/library_drive_sync.dart';
+import '../design/layout_metrics.dart';
 import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
 import '../design/glass.dart';
@@ -226,7 +227,7 @@ class _DeleteAllDataViewState extends State<DeleteAllDataView> {
                   children: [
                     Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 560),
+                        constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                         child: AnimatedSwitcher(
                           duration: const Duration(milliseconds: 250),
                           child: KeyedSubtree(
@@ -261,7 +262,7 @@ class _DeleteAllDataViewState extends State<DeleteAllDataView> {
         padding: EdgeInsets.fromLTRB(24, 12, 24, 12 + MediaQuery.paddingOf(context).bottom),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
+            constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
             child: Semantics(
               identifier: 'deleteAll.keep',
               button: true,

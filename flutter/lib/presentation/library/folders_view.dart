@@ -24,6 +24,7 @@ import 'library_routes.dart';
 import 'local_thumbnail.dart';
 import '../design/alert_dialog.dart';
 import '../booru/censor_settings_view.dart';
+import '../design/pointer_hover.dart';
 
 /// `FoldersView`: the comics library's folders as bento cards, with the saved-works search.
 class FoldersView extends StatefulWidget {
@@ -507,8 +508,11 @@ class FolderBentoFrame extends StatelessWidget {
     child: SizedBox.expand(child: child),
   );
 
+  /// A pointer (tablet trackpad, mouse) lifts the folder under it, in the card's own shape.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => HoverLift(radius: style.radius(16), child: _card(context));
+
+  Widget _card(BuildContext context) {
     final radius = BorderRadius.circular(style.radius(16));
     final shape = RoundedSuperellipseBorder(
       borderRadius: radius,

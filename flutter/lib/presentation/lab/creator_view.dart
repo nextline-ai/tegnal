@@ -9,6 +9,7 @@ import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
 import '../study_mode/study_kit.dart';
 import 'lab_kit.dart';
+import '../design/layout_metrics.dart';
 
 // Who made this: NextLine, the studio behind TEGNAL and its courses (https://nextline.work). Ported from `CreatorView.swift`.
 // Shown as a page in each built-in course's onboarding (the AI lab before its one-minute check, 2D AI 배우기 after its hello)
@@ -307,7 +308,7 @@ Future<void> showCreator(BuildContext context) => showAppSheet<void>(
                 padding: EdgeInsets.fromLTRB(24, 76 + 16, 24, 48 + media.padding.bottom),
                 children: [
                   Center(
-                    child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: const CreatorProfile(framed: false)),
+                    child: ConstrainedBox(constraints: BoxConstraints(maxWidth: ReadableWidth.form.value), child: const CreatorProfile(framed: false)),
                   ),
                 ],
               ),

@@ -31,7 +31,7 @@ public struct OnboardingView: View {
                     if step == 0 { setup }
                     else if step == 1 { ImportHub() }
                     else { tutorial }
-                }.padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                }.padding(24).readableWidth(.form)
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .safeAreaInset(edge: .bottom) {
@@ -142,10 +142,10 @@ public struct OnboardingView: View {
 struct OnboardingImportsPage: View {
     var body: some View {
         ScrollView {
-            ImportHub().padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            ImportHub().padding(24).readableWidth(.form)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(L10n.text("Import Data")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.text("Import Data")).settingsTitleMode()
         .accessibilityIdentifier("settings.page.importData")
     }
 }

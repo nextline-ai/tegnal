@@ -47,7 +47,7 @@ struct TasteReportsView: View {
                                     NavigationLink { TasteTagDetail(tag: tag, mode: mode) } label: { TasteSurface { TasteTagRow(tag: tag) } }.buttonStyle(.plain)
                                 }
                             }
-                        }.padding().frame(maxWidth: 960).frame(maxWidth: .infinity)
+                        }.padding().readableWidth(.media)
                     }
             } else if failed {
                 ContentUnavailableView {

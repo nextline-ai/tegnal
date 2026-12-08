@@ -235,7 +235,7 @@ struct StudyMilestoneView: View {
             if case .level = milestone { StudyMascot(pose: .fullBody, size: 130).studyPop(shown, delay: 0.5) }
             Spacer(minLength: 20)
         }
-        .padding(.horizontal, 24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        .padding(.horizontal, 24).readableWidth(.form)
         .overlay(alignment: .top) {
             if case .level = milestone, !reduceMotion { StudyConfetti(pieces: 110).allowsHitTesting(false).accessibilityHidden(true) }
         }
@@ -382,7 +382,7 @@ struct StudyChestPage: View {
             }
             Spacer(minLength: 8)
         }
-        .padding(.horizontal, 24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        .padding(.horizontal, 24).readableWidth(.form)
         .overlay(alignment: .top) {
             if stage >= 2, !reduceMotion { StudyConfetti(pieces: 90).allowsHitTesting(false).accessibilityHidden(true) }
         }

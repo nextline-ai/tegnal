@@ -31,6 +31,8 @@ import '../works/search_controls.dart';
 import 'video_kit.dart';
 import '../../core/usage/usage_ledger.dart';
 import '../../core/usage/usage_recorder.dart';
+import '../navigation/app_commands.dart';
+import '../design/pointer_hover.dart';
 
 /// One list of videos, read a page at a time as the person scrolls (`VideoFeedLoader`).
 /// A tube website numbers the pages of its listings, searches and people's pages (`page=N`, as
@@ -518,7 +520,7 @@ class _VideoFeedCellState extends State<VideoFeedCell> {
         void tap() => VideoPlayback.shared.open(item);
         final onDoubleTap = doubleTap == VideoCardAction.none ? null : () => VideoActions.perform(context, doubleTap, item);
         if (hold == VideoCardAction.menu) {
-          return GestureDetector(behavior: HitTestBehavior.opaque, onTap: tap, onDoubleTap: onDoubleTap, onLongPress: () => _menu(context), child: card);
+          return GestureDetector(behavior: HitTestBehavior.opaque, onTap: tap, onDoubleTap: onDoubleTap, onLongPress: () => _menu(context), child: HoverHighlight(radius: widget.style.radius(12), child: card));
         }
         // As in comics mode: a hold does its action, and moving the finger soon after the hold carries the card to Up Next.
         return Listener(
@@ -529,7 +531,7 @@ class _VideoFeedCellState extends State<VideoFeedCell> {
             onDoubleTap: onDoubleTap,
             bookmark: () => VideoActions.perform(context, hold, item),
             carry: VideoCarry.shared.carry(item),
-            child: card,
+            child: HoverHighlight(radius: widget.style.radius(12), child: card),
           ),
         );
       },
@@ -767,6 +769,9 @@ class _VideoFeedViewState extends State<VideoFeedView> {
     },
   );
   final _searchFocus = FocusNode();
+
+  /// Ctrl+F puts the keyboard in the search field while this Explore shows.
+  late final VoidCallback _stopWatchingSearch;
   final _scroll = ScrollController();
 
   /// The page a jump went to, kept for the list it was made in; any other list starts on page 1.
@@ -803,6 +808,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
   @override
   void initState() {
     super.initState();
+    _stopWatchingSearch = watchSearchCommand(this, _searchFocus);
     _loader.addListener(_changed);
     _store.addListener(_changed);
     _search.addListener(_textChanged);
@@ -833,6 +839,7 @@ class _VideoFeedViewState extends State<VideoFeedView> {
     _store.removeListener(_changed);
     _suggestionTimer?.cancel();
     _search.dispose();
+    _stopWatchingSearch();
     _searchFocus.dispose();
     _scroll.dispose();
     super.dispose();

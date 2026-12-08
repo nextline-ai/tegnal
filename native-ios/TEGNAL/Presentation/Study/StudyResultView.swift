@@ -61,7 +61,7 @@ struct StudyResultView: View {
                     Button(action: again) { Text(L10n.text("Another Round")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8) }
                         .buttonStyle(.borderedProminent).accessibilityIdentifier("study.again")
                 }
-            }.frame(maxWidth: 640).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity).background(.bar)
+            }.frame(maxWidth: ReadableWidth.text.rawValue).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity).background(.bar)
         }
         .sensoryFeedback(.success, trigger: shown)
         .onAppear {

@@ -56,7 +56,7 @@ struct BooruPoolsView: View {
                     Button(L10n.text("Load More")) { Task { await load(reset: false) } }
                 }
             }
-        }.navigationTitle(comicsMode ? "" : L10n.text("Pools")).navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(comicsMode ? "" : L10n.text("Pools")).settingsTitleMode()
             .searchable(text: $text, prompt: L10n.text(server.engine.usesGelbooruPages ? "Pool ID" : "Search Pools"))
             .onSubmit(of: .search) { query = text; reload += 1 }
             .onChange(of: text) { _, value in if value.isEmpty { query = "" } }
@@ -121,7 +121,7 @@ struct BooruPoolServersView: View {
             NavigationLink { BooruPoolsView(server: server, source: source).environment(\.booruBrowsingMode, browsingMode) } label: {
                 Label(server.displayName, systemImage: "server.rack")
             }
-        }.navigationTitle(L10n.text("Pools")).navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(L10n.text("Pools")).settingsTitleMode()
     }
 }
 

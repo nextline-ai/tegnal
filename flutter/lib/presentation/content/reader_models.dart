@@ -48,6 +48,7 @@ abstract final class ReaderSettingKeys {
   static const thumbnailQuality = BooruImageQuality.thumbnailKey; // automatic, image mode (Appearance)
   static const showNotes = 'booru.showNotes'; // true, image mode
   static const pagesPerSpread = 'reader.pagesPerSpread'; // 1
+  static const coverAlone = 'reader.coverAlone'; // true; two-page spreads show the cover by itself
   static const autoAdvance = 'reader.autoAdvance'; // false
   static const autoSeconds = 'reader.autoSeconds'; // 10.0, 2...120
   static const mode = 'reader.mode'; // horizontal
@@ -78,6 +79,7 @@ class ReaderSettings {
 
   ReaderResumeBehavior get resumeBehavior => ReaderResumeBehavior.stored(defaults);
   int get pagesPerSpread => defaults.integerOrNull(ReaderSettingKeys.pagesPerSpread) ?? 1;
+  bool get coverAlone => defaults.boolean(ReaderSettingKeys.coverAlone) ?? true;
   bool get autoAdvance => defaults.boolean(ReaderSettingKeys.autoAdvance) ?? false;
   double get autoSeconds => _number(ReaderSettingKeys.autoSeconds, 10);
   ReaderMode get mode => ReaderMode.fromRawValue(defaults.string(ReaderSettingKeys.mode)) ?? ReaderMode.horizontal;
@@ -109,7 +111,7 @@ abstract final class ReaderPreferenceDefaults {
 /// "Reset Viewer Settings": removes the viewer options only, never progress or connections.
 abstract final class ReaderPreferenceReset {
   static const keys = [
-    'reader.resumeBehavior', 'reader.pagesPerSpread', 'reader.autoAdvance', 'reader.autoSeconds', 'reader.mode', 'reader.rtl', //
+    'reader.resumeBehavior', 'reader.pagesPerSpread', 'reader.coverAlone', 'reader.autoAdvance', 'reader.autoSeconds', 'reader.mode', 'reader.rtl', //
     'reader.bottomMenu', 'reader.pageNumber', 'reader.keepAwake', 'reader.prefetch', 'reader.dimming', 'reader.tapNavigation', //
     'reader.doubleTapZoom',
     'reader.continuousTranslation',
@@ -444,15 +446,62 @@ abstract final class ReaderLayout {
   }
 
   static int count(int value) => math.min(4, math.max(1, value));
-  static int start(int page, {required int count}) => math.max(0, page) ~/ ReaderLayout.count(count) * ReaderLayout.count(count);
+  static const coverKey = ReaderSettingKeys.coverAlone;
 
-  static int next(int page, {required int delta, required int count, required int total}) =>
-      math.min(math.max(0, start(page, count: count) + delta * ReaderLayout.count(count)), start(math.max(0, total - 1), count: count));
+  /// Two-page spreads keep the cover by itself, then pair 2–3, 4–5…, as a printed book opens, so facing
+  /// pages drawn as one picture meet in the middle. Only for two pages a view in the paged modes.
+  static bool coverAlone(bool preference, {required int count, required String mode}) =>
+      preference && ReaderLayout.count(count) == 2 && mode != ReaderMode.continuous.rawValue;
 
-  static int initialPage(int initial, {required int saved, required int total, required int count}) {
+  /// Where the spread holding [page] starts.
+  static int start(int page, {required int count, bool coverAlone = false}) {
+    final value = math.max(0, page);
+    if (coverAlone) return value == 0 ? 0 : (value - 1) ~/ 2 * 2 + 1;
+    return value ~/ ReaderLayout.count(count) * ReaderLayout.count(count);
+  }
+
+  /// How many pages the spread starting at [start] shows: the cover alone, the last spread what is left.
+  static int length(int start, {required int count, required int total, bool coverAlone = false}) {
+    final full = coverAlone && start == 0 ? 1 : ReaderLayout.count(count);
+    return math.max(1, math.min(full, total - start));
+  }
+
+  /// The start of the spread [delta] spreads from the one starting at [start], not kept inside the work.
+  static int step(int start, {required int delta, required int count, bool coverAlone = false}) {
+    if (!coverAlone) return start + delta * ReaderLayout.count(count);
+    var spread = start;
+    for (var index = 0; index < delta.abs(); index++) {
+      spread = delta > 0 ? (spread == 0 ? 1 : spread + 2) : (spread <= 1 ? spread - 1 : spread - 2);
+    }
+    return spread;
+  }
+
+  static int next(int page, {required int delta, required int count, required int total, bool coverAlone = false}) {
+    final moved = step(start(page, count: count, coverAlone: coverAlone), delta: delta, count: count, coverAlone: coverAlone);
+    return math.min(math.max(0, moved), start(math.max(0, total - 1), count: count, coverAlone: coverAlone));
+  }
+
+  static int initialPage(int initial, {required int saved, required int total, required int count, bool coverAlone = false}) {
     final preferred = initial > 1 ? initial : math.max(initial, saved);
     final page = math.min(math.max(1, preferred) - 1, math.max(0, total - 1));
-    return start(page, count: count);
+    return start(page, count: count, coverAlone: coverAlone);
+  }
+
+  /// The position of the spread starting at (or holding) [page] among all spreads, for a pager.
+  static int spreadIndex(int page, {required int count, bool coverAlone = false}) {
+    final first = start(page, count: count, coverAlone: coverAlone);
+    if (!coverAlone) return first ~/ ReaderLayout.count(count);
+    return first == 0 ? 0 : (first + 1) ~/ 2;
+  }
+
+  /// The page the spread at [index] among all spreads starts on.
+  static int startOfSpread(int index, {required int count, bool coverAlone = false}) =>
+      coverAlone ? (index == 0 ? 0 : index * 2 - 1) : index * ReaderLayout.count(count);
+
+  /// How many spreads a work of [total] pages has.
+  static int spreads(int total, {required int count, bool coverAlone = false}) {
+    if (total <= 0) return 0;
+    return spreadIndex(total - 1, count: count, coverAlone: coverAlone) + 1;
   }
 }
 

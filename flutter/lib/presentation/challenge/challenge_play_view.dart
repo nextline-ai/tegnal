@@ -28,6 +28,7 @@ import 'challenge_editor_view.dart';
 import 'challenge_library_view.dart' show showChallengeError;
 import '../design/alert_dialog.dart';
 import '../../core/support/store_review.dart';
+import '../design/layout_metrics.dart';
 
 /// Opens a challenge full screen, as `appFullScreenCover` with `ChallengePlayHost` does.
 Future<void> openChallenge(BuildContext context, {required BooruContext booru, required ChallengeDefinition game}) =>
@@ -330,7 +331,7 @@ class _ChallengePlayViewState extends State<ChallengePlayView> {
               padding: EdgeInsets.fromLTRB(24, top + 24, 24, 24 + MediaQuery.paddingOf(context).bottom),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
+                  constraints: BoxConstraints(maxWidth: ReadableWidth.text.value),
                   child: Column(
                     children: [
                       if (session.ending case final ending?) ...[

@@ -94,8 +94,10 @@ import '../core/support/app_platform.dart';
 import '../presentation/design/desktop_input.dart';
 import '../presentation/home/home_root_view.dart';
 import '../presentation/home/home_stage.dart';
+import '../presentation/navigation/app_commands.dart';
 import 'app_lock.dart';
 import 'localization.dart';
+import '../presentation/settings/settings_split.dart';
 
 /// Everything the root screens share, created once at launch.
 class AppServices {
@@ -407,11 +409,15 @@ class _TegnalAppState extends State<TegnalApp> {
           supportedLocales: appLocales,
           localizationsDelegates: appLocalizationsDelegates,
           theme: tegnalTheme(brightness),
-          builder: (context, child) => ReadingQueueScope(
-            queue: widget.services.readingQueue,
-            child: AppLockGate(
-              child: AppNoticeGate(
-                child: PendingRestoreGate(backups: widget.services.backups, navigatorKey: _navigatorKey, child: child!),
+          // Keyboard commands (Ctrl+, Ctrl+1–4, Ctrl+Alt+1–3, Ctrl+Alt+L, Ctrl+F) reach every screen and sheet.
+          builder: (context, child) => AppCommandKeys(
+            state: _state,
+            child: ReadingQueueScope(
+              queue: widget.services.readingQueue,
+              child: AppLockGate(
+                child: AppNoticeGate(
+                  child: PendingRestoreGate(backups: widget.services.backups, navigatorKey: _navigatorKey, child: child!),
+                ),
               ),
             ),
           ),
@@ -594,6 +600,7 @@ class _RootState extends State<_Root> {
             },
     );
   }
+
   bool _libraryWarm = false;
   bool _libraryOpened = false;
 
@@ -720,11 +727,8 @@ class _RootState extends State<_Root> {
     ),
   );
 
-  void _openUsage(BuildContext context) => Navigator.of(context).push(
-    CupertinoPageRoute<void>(
-      builder: (_) => UsageDashboard(sources: UsageSources.of(_taste)),
-    ),
-  );
+  void _openUsage(BuildContext context) =>
+      Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => UsageDashboard(sources: UsageSources.of(_taste))));
 
   late final _booruPages = BooruRootPages(
     booru: _booru,
@@ -1025,7 +1029,8 @@ class _RootState extends State<_Root> {
                   headerActions: [ComicSiteMenu(content: services.content, grouped: true)],
                 ),
         ),
-        AppTab.settings: TabNavigator(
+        AppTab.settings: SettingsSplitHost(
+          state: state,
           active: state.mode == AppMode.manga && state.tab == AppTab.settings,
           builder: (context) => SettingsView(dependencies: _settings),
         ),

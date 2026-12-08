@@ -39,6 +39,7 @@ import '../content/reading_queue_views.dart';
 import '../../core/content/reading_queue.dart';
 
 import 'dart:io';
+import '../design/pointer_hover.dart';
 
 /// `WorksGridView`: a folder's saved works, every saved work, or a saved-works search,
 /// with the category filter, the folder's sort and grouping, selection, quick jumps and each work's menu.
@@ -617,7 +618,7 @@ class _WorksGridViewState extends State<WorksGridView> with ComicsListLayout {
             onLongPress: _selecting ? null : () => _workMenu(cardContext, work),
             child: Stack(
               children: [
-                WorkCard(work: work, style: style, marked: _selecting),
+                HoverHighlight(radius: style.radius(12), child: WorkCard(work: work, style: style, marked: _selecting)),
                 if (_selecting)
                   Positioned(
                     top: style.inset(10),

@@ -54,7 +54,7 @@ struct AddonsView: View {
             }
             officialSections
         }
-        .navigationTitle(L10n.text(mode == .comics ? "Comics Mode Add-ons" : "Image Mode Add-ons")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.text(mode == .comics ? "Comics Mode Add-ons" : "Image Mode Add-ons")).settingsTitleMode()
         .overlay { if reading { ProgressView() } }
         .refreshable { await load() }
         .task { if catalog == nil { await load() } }

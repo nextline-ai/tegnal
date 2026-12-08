@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../design/tegnal_theme.dart';
+import '../design/layout_metrics.dart';
 
 /// The viewers' quick menu glass: the same clear glass as the Up Next bar, always dark, with the
 /// device's rounded corners.
@@ -60,7 +61,7 @@ class _ViewerQuickMenuPanelState extends State<ViewerQuickMenuPanel> {
       curve: Curves.easeOutCubic,
       transform: Matrix4.translationValues(0, _pull, 0),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
+        constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
         child: ViewerPanelGlass(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),

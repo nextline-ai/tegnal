@@ -14,7 +14,7 @@ public struct SettingsView: View {
                     Label { Text(L10n.text("Website Connection")).foregroundStyle(.primary) } icon: { SettingsIconTile(symbol: "globe", tint: .blue) }
                 }.accessibilityIdentifier("settings.connection")
             } else {
-                NavigationLink { ComicSitesView() } label: {
+                SettingsPageLink(id: "settings.connection") { ComicSitesView() } label: {
                     LabeledContent { Text(env.mangaSiteAddress).lineLimit(1) } label: {
                         Label { Text(L10n.text("Website Connection")) } icon: { SettingsIconTile(symbol: "globe", tint: .blue) }
                     }
@@ -26,7 +26,7 @@ public struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { AppModeSwitch() }
+            ToolbarItem(placement: .principal) { BarModeSwitch() }
             ToolbarItem(placement: .topBarLeading) { LiquidGlassTitleCapsule(L10n.text("Settings")) }
         }
         .appSheet(isPresented: $showConnection) { WebsiteConnectionEditor(server: nil, initialAddress: env.isSiteVerified ? env.mangaSiteAddress : "") }
@@ -91,7 +91,7 @@ struct ComicSitesView: View {
                 Text(L10n.text("A folder on this device shows each folder of images inside it as one work."))
             }
         }
-        .navigationTitle(L10n.text("Website Connection")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(L10n.text("Website Connection")).settingsTitleMode()
         .navigationDestination(item: $editing) { site in
             if let folder = LocalFolders.folder(site: site) {
                 LocalFolderSettingsView(folderID: folder.id) { env.removeComicsSite(site) }

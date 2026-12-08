@@ -61,6 +61,7 @@ import '../lab/member_badge_view.dart' show MemberBadgeSection;
 import '../study/study_home_view.dart';
 import '../home/home_settings.dart';
 import '../design/ios_controls.dart';
+import '../settings/settings_split.dart';
 
 /// What the More tab shares with comics Settings.
 class BooruSettingsDependencies {
@@ -320,7 +321,8 @@ class _BooruMoreViewState extends State<BooruMoreView> {
               left: 0,
               right: 0,
               top: 0,
-              child: RootHeader(title: L10n.text('Settings'), state: _booru.state),
+              // In a split Settings the window draws the mode switch, centred over both columns.
+              child: RootHeader(title: L10n.text('Settings'), state: _booru.state, showsModeSwitch: SettingsSplit.showsModeSwitch(context)),
             ),
           ],
         ),

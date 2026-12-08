@@ -12,6 +12,7 @@ struct SettingsHome<Top: View>: View {
     @State private var query = ""
     @State private var siriPage: SettingsCategory?
     @Environment(\.displayedAppMode) private var displayedAppMode
+    @Environment(\.settingsSplit) private var split
     @State private var assistant = SettingsAssistant()
     @State private var assistantAvailable = SettingsAssistant.isAvailable
     @State private var height: CGFloat = 700
@@ -33,7 +34,7 @@ struct SettingsHome<Top: View>: View {
             if env.discordInvitationVisible, trimmedQuery.isEmpty { Section { DiscordInvitationBanner() } }
             if assistantAvailable {
                 Section {
-                    SettingsAssistantHero(assistant: assistant, suggestions: suggestionKeys.map { L10n.text($0) }, minHeight: height * 0.7,
+                    SettingsAssistantHero(assistant: assistant, suggestions: suggestionKeys.map { L10n.text($0) }, minHeight: split == nil ? height * 0.7 : 0,
                                           credits: env.chat.credits, onDevice: assistant.availableOnDevice?.name, ask: ask) { turn in
                         assistant.undo(turn, env: env, booru: booru, video: video)
                     }
@@ -84,7 +85,8 @@ struct SettingsHome<Top: View>: View {
             guard let page, displayedAppMode == nil || displayedAppMode == env.mode else { return }
             SiriNavigator.shared.settings = nil
             // Each mode opens only its own pages: video mode has none of image mode's, and the others no Video Playback.
-            siriPage = SettingsCategory.shown(video: video).contains(page) ? page : nil
+            let shown = SettingsCategory.shown(video: video).contains(page)
+            if let split { if shown { split.show(page) } } else { siriPage = shown ? page : nil }
         }
         .background(GeometryReader { proxy in
             Color.clear.onAppear { height = proxy.size.height }.onChange(of: proxy.size.height) { _, value in height = value }
@@ -117,7 +119,7 @@ struct SettingsHome<Top: View>: View {
                 Text(L10n.text("No Matching Settings")).foregroundStyle(.secondary)
             }
             ForEach(found) { item in
-                NavigationLink(value: item.category) {
+                SettingsCategoryLink(category: item.category) {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.title)
@@ -246,7 +248,7 @@ struct SettingsAssistantHero: View {
                                 .accessibilityIdentifier("settings.assistant.undo")
                         }
                         if let open = turn.open {
-                            NavigationLink(value: open) {
+                            SettingsCategoryLink(category: open, row: false) {
                                 Label(L10n.text("Open %@", open.title), systemImage: open.symbol)
                             }
                             .buttonStyle(.bordered).controlSize(.small)
@@ -385,7 +387,7 @@ struct SettingsCategoryRow: View {
     let category: SettingsCategory
     let booru: Bool
     var body: some View {
-        NavigationLink(value: category) {
+        SettingsCategoryLink(category: category) {
             LabeledContent {
                 if category == .addons {
                     let count = AddonRuntime.shared.effects.enabledCount(booru ? .images : .comics)
@@ -410,7 +412,7 @@ struct SettingsCategoryPage: View {
         switch category {
         case .playback: VideoSettingsView()
         case .viewer:
-            ReaderSettingsForm(booru: booru).navigationTitle(category.title).navigationBarTitleDisplayMode(.inline)
+            ReaderSettingsForm(booru: booru).navigationTitle(category.title).settingsTitleMode()
         case .privacy: PrivacySecurityView()
         case .network: NetworkSettingsView()
         case .importData: OnboardingImportsPage()
@@ -420,7 +422,7 @@ struct SettingsCategoryPage: View {
         default:
             List { sections }
                 .listStyle(.insetGrouped)
-                .navigationTitle(category.title).navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(category.title).settingsTitleMode()
                 .accessibilityIdentifier("settings.page." + category.rawValue)
                 .appFullScreenCover(isPresented: $showOnboarding) { OnboardingView().environment(env) }
         }

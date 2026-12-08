@@ -45,16 +45,21 @@ struct ChatArea: View {
     @State private var tab: ChatAreaTab = .characters
     @State private var characters: [ChatRoute] = []
     @State private var chats: [ChatRoute] = []
+    /// The window's width: a wide one shows 채팅 as the list beside the open conversation.
+    @State private var width: CGFloat = 0
+    /// The conversation open beside the list; the newest when none was chosen.
+    @State private var selectedThread: UUID?
+    private var splits: Bool { LayoutClass.of(width: width).splits }
 
     var body: some View {
         let chat = env.chat
         Group {
             if #available(iOS 18.0, *) {
                 TabView(selection: $tab) {
-                    Tab(L10n.text("chat.tab.characters"), systemImage: "person.2.fill", value: ChatAreaTab.characters) { charactersTab(chat) }
-                    Tab(L10n.text("chat.tab.chats"), systemImage: "bubble.left.and.bubble.right.fill", value: ChatAreaTab.chats) { chatsTab(chat) }
+                    Tab(L10n.text("chat.tab.characters"), systemImage: "person.2.fill", value: ChatAreaTab.characters) { charactersTab(chat).background(SidebarStartsHidden()) }
+                    Tab(L10n.text("chat.tab.chats"), systemImage: "bubble.left.and.bubble.right.fill", value: ChatAreaTab.chats) { chatsTab(chat).background(SidebarStartsHidden()) }
                     // Like Smart in viewing mode and the cheat sheet in the lab: the personal tab stands apart at the right end.
-                    Tab(L10n.text("chat.tab.me"), systemImage: "person.crop.circle.fill", value: ChatAreaTab.me, role: LabTab.trailingRole) { meTab(chat) }
+                    Tab(L10n.text("chat.tab.me"), systemImage: "person.crop.circle.fill", value: ChatAreaTab.me, role: LabTab.trailingRole) { meTab(chat).background(SidebarStartsHidden()) }
                 }
             } else {
                 TabView(selection: $tab) {
@@ -66,12 +71,13 @@ struct ChatArea: View {
         }
         .tint(.indigo)
         .environment(\.locale, Locale(identifier: L10n.language))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityIdentifier("chat.area")
         .overlay {
             if env.chat.playThread != nil { ChatPet(place: .chat) }
         }
         .onAppear {
-            if let opening { tab = .chats; if chats.isEmpty { chats = [.thread(opening)] } }
+            if let opening { tab = .chats; selectedThread = opening; if chats.isEmpty { chats = [.thread(opening)] } }
         }
         .onChange(of: env.chat.handoff?.token) { _, _ in
             if env.chat.handoff != nil { dismiss() }
@@ -97,7 +103,33 @@ struct ChatArea: View {
         }
     }
 
-    private func chatsTab(_ chat: ChatStore) -> some View {
+    @ViewBuilder private func chatsTab(_ chat: ChatStore) -> some View {
+        if splits { chatsSplit(chat) } else { chatsStack(chat) }
+    }
+
+    /// As Messages lays out on iPad: the conversations on the left, the one open on the right with its own pushes.
+    private func chatsSplit(_ chat: ChatStore) -> some View {
+        let open = selectedThread.flatMap { id in chat.recentThreads.contains { $0.id == id } ? id : nil } ?? chat.recentThreads.first?.id
+        return HStack(spacing: 0) {
+            NavigationStack {
+                ChatThreadsView(chat: chat, selected: Binding(get: { open }, set: { selectedThread = $0 })) { tab = .characters }
+                    .navigationTitle(L10n.text("chat.tab.chats"))
+            }
+            .frame(width: width >= 1280 ? 400 : 360)
+            Divider().ignoresSafeArea()
+            NavigationStack {
+                if let open {
+                    ChatConversationView(chat: chat, thread: open, source: source, keepsTabBar: true)
+                        .navigationDestination(for: ChatRoute.self) { destination($0, chat) }
+                } else {
+                    ContentUnavailableView(L10n.text("chat.threads.empty"), systemImage: "bubble.left.and.bubble.right")
+                }
+            }
+            .id(open)
+        }
+    }
+
+    private func chatsStack(_ chat: ChatStore) -> some View {
         NavigationStack(path: $chats) {
             ChatThreadsView(chat: chat) { tab = .characters }
                 .navigationTitle(L10n.text("chat.tab.chats"))
@@ -122,6 +154,8 @@ struct ChatArea: View {
 /// The 채팅 tab: every conversation, newest first (§8.1). Swipe to delete.
 struct ChatThreadsView: View {
     let chat: ChatStore
+    /// Set beside an open conversation (a wide window): a row shows its conversation there and is marked while it does.
+    var selected: Binding<UUID?>? = nil
     let browse: () -> Void
     @State private var deleting: ChatThread?
     var body: some View {
@@ -137,7 +171,7 @@ struct ChatThreadsView: View {
             } else {
                 List {
                     ForEach(threads) { thread in
-                        NavigationLink(value: ChatRoute.thread(thread.id)) { ChatThreadRow(chat: chat, thread: thread) }
+                        threadLink(thread)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) { chat.deleteThread(thread.id) } label: { Label(L10n.text("chat.delete"), systemImage: "trash") }
                             }
@@ -148,6 +182,19 @@ struct ChatThreadsView: View {
             }
         }
         .task { if chat.list == nil { await chat.refreshBots() } }
+    }
+
+    @ViewBuilder private func threadLink(_ thread: ChatThread) -> some View {
+        if let selected {
+            let chosen = selected.wrappedValue == thread.id
+            Button { selected.wrappedValue = thread.id } label: { ChatThreadRow(chat: chat, thread: thread) }
+                .buttonStyle(.plain)
+                .contentShape(Rectangle())
+                .listRowBackground(chosen ? AnyView(Rectangle().fill(.tint.opacity(0.18))) : AnyView(Color.clear))
+                .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
+        } else {
+            NavigationLink(value: ChatRoute.thread(thread.id)) { ChatThreadRow(chat: chat, thread: thread) }
+        }
     }
 }
 

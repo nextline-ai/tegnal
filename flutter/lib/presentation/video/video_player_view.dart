@@ -20,6 +20,7 @@ import '../content/gallery_preview_models.dart' show ArtworkTagFold, galleryLabe
 import '../content/reading_queue_views.dart' show ReadingQueuePlayButton, readingQueueBarHeight;
 import '../design/context_menu.dart';
 import '../design/glass.dart';
+import '../design/layout_metrics.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../library/folders_view.dart' show anchorOf;
@@ -143,6 +144,35 @@ class VideoSoundOnlyCover extends StatelessWidget {
 /// The player, over every tab of video mode (`VideoPlayerOverlay`). It is one view in two shapes: full,
 /// with the video on top and everything about it below, and small, a bar above the tabs. The picture is
 /// the same widget in both, so it glides between them under the finger without a break in playback.
+/// Where the picture and Up Next go on a window that splits (iOS `VideoPlayerOverlay`): the picture and its details in the
+/// left column, Up Next in a column on the right.
+class VideoSplitLayout {
+  const VideoSplitLayout({required this.side, required this.video});
+
+  /// Around and between the picture and the Up Next column.
+  static const margin = 24.0;
+
+  /// The Up Next column's width: 420 on a wide window, else 360.
+  final double side;
+
+  /// The picture's size (its width less the margins and the column, its height capped at 0.62 of the window's).
+  final Size video;
+
+  /// The split for a window of [window] size, or null when its class does not split (compact and medium keep one column).
+  static VideoSplitLayout? of(Size window, {required bool vertical}) {
+    final layoutClass = LayoutClass.ofWidth(window.width);
+    if (!layoutClass.splits) return null;
+    final side = layoutClass == LayoutClass.wide ? 420.0 : 360.0;
+    final width = window.width - margin * 3 - side;
+    final height = math.min(width * (vertical ? 4 / 5 : 9 / 16), window.height * 0.62);
+    return VideoSplitLayout(side: side, video: Size(width, height));
+  }
+}
+
+/// Which part of the details a [VideoPlayerDetails] shows: all in one column, or on a split window the details under the
+/// picture (`main`) and Up Next beside it (`upNext`) apart.
+enum VideoDetailsParts { all, main, upNext }
+
 class VideoPlayerOverlay extends StatefulWidget {
   const VideoPlayerOverlay({super.key});
 
@@ -382,152 +412,204 @@ class _VideoPlayerOverlayState extends State<VideoPlayerOverlay> with TickerProv
     // The sheet (not when the picture has the whole screen): its top under the status bar, then the grabber's strip, then the
     // picture in the film shape (an upright video gets more room), then the details.
     final sheetTop = immersive ? 0.0 : VideoPlayerOverlay.sheetTopInset(media) + VideoPlayerOverlay.sheetGap;
+    // A wide window keeps what plays next in a column beside the picture and its details.
+    final split = immersive ? null : VideoSplitLayout.of(size, vertical: vertical);
     final fullVideo = immersive
         ? Offset.zero & size
+        : split != null
+        ? Rect.fromLTWH(VideoSplitLayout.margin, sheetTop + VideoPlayerOverlay.grabberBand, split.video.width, split.video.height)
         : Rect.fromLTWH(
             0,
             sheetTop + VideoPlayerOverlay.grabberBand,
             size.width,
             math.min(size.width * (vertical ? 4 / 5 : 9 / 16), size.height * (vertical ? 0.6 : 0.5)),
           );
-    final barWidth = math.min(size.width - 42, 560.0);
+    final barWidth = math.min(size.width - 42, ReadableWidth.form.value);
     final bar = Rect.fromLTWH((size.width - barWidth) / 2, size.height - rootAccessoryBottom(context) - readingQueueBarHeight, barWidth, readingQueueBarHeight);
     final miniVideo = Rect.fromLTWH(bar.left + 14, bar.top + (bar.height - 50) / 2, 89, 50);
     final travel = math.max(1.0, size.height * 0.55);
-    return PopScope(
-      // The system back gesture puts the full player away before it leaves anything else.
-      canPop: !full,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || !full) return;
-        if (_pictureTurned) return _turnPicture(false);
-        immersive ? _toggleImmersion(sideways) : _playback.minimize();
-      },
-      child: AnimatedBuilder(
-        animation: Listenable.merge([_shape, _turn, _spin]),
-        builder: (context, _) {
-          final progress = _shape.value;
-          final video = _blend(fullVideo, miniVideo, progress);
-          // How far the picture has turned across the screen, and to which side.
-          final turn = full ? Curves.easeInOutCubic.transform(_turn.value) : 0.0;
-          final angle = _angleFrom + (_angleTo - _angleFrom) * Curves.easeInOutCubic.transform(_spin.value);
-          // The sheet follows the finger (the picture meanwhile glides to the bar).
-          final lift = progress * travel;
-          // Every child is keyed: they come and go as the shape changes, and the grabber or edge under a moving finger must stay
-          // the same widget or its drag is cut off.
-          return Stack(
-            children: [
-              if (immersive && progress < 1)
-                Positioned.fill(
-                  key: const ValueKey('shade'),
-                  child: IgnorePointer(
-                    ignoring: !full,
-                    child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 1 - progress)),
-                  ),
-                ),
-              if (!immersive && progress < 1) ...[
-                // The screen it was opened from shows dimmed above the sheet, and more of it as the sheet is pulled down.
-                Positioned.fill(
-                  key: const ValueKey('dim'),
-                  child: IgnorePointer(
-                    ignoring: !full,
-                    child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.45 * (1 - progress))),
-                  ),
-                ),
-                Positioned(
-                  key: const ValueKey('surface'),
-                  left: 0,
-                  right: 0,
-                  top: sheetTop + lift,
-                  height: math.max(0, size.height - sheetTop),
-                  child: IgnorePointer(
-                    ignoring: !full,
-                    child: Opacity(
-                      opacity: (1 - progress * 1.2).clamp(0.0, 1.0),
-                      child: const DecoratedBox(
-                        key: Key('video.sheet'),
-                        decoration: ShapeDecoration(
-                          color: Color(0xFF000000),
-                          shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(VideoPlayerOverlay.sheetRadius))),
+    return CallbackShortcuts(
+      bindings: full ? _keyBindings(immersive: immersive, sideways: sideways) : const {},
+      // A hardware keyboard plays the video; the node takes focus only when nothing else (a text field) has it, and the keys
+      // reach it only while it has it.
+      child: Focus(
+        autofocus: full,
+        canRequestFocus: full,
+        skipTraversal: true,
+        debugLabel: 'video.keys',
+        child: PopScope(
+          // The system back gesture puts the full player away before it leaves anything else.
+          canPop: !full,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop || !full) return;
+            _back(immersive: immersive, sideways: sideways);
+          },
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_shape, _turn, _spin]),
+            builder: (context, _) {
+              final progress = _shape.value;
+              final video = _blend(fullVideo, miniVideo, progress);
+              // How far the picture has turned across the screen, and to which side.
+              final turn = full ? Curves.easeInOutCubic.transform(_turn.value) : 0.0;
+              final angle = _angleFrom + (_angleTo - _angleFrom) * Curves.easeInOutCubic.transform(_spin.value);
+              // The sheet follows the finger (the picture meanwhile glides to the bar).
+              final lift = progress * travel;
+              // Every child is keyed: they come and go as the shape changes, and the grabber or edge under a moving finger must stay
+              // the same widget or its drag is cut off.
+              return Stack(
+                children: [
+                  if (immersive && progress < 1)
+                    Positioned.fill(
+                      key: const ValueKey('shade'),
+                      child: IgnorePointer(
+                        ignoring: !full,
+                        child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 1 - progress)),
+                      ),
+                    ),
+                  if (!immersive && progress < 1) ...[
+                    // The screen it was opened from shows dimmed above the sheet, and more of it as the sheet is pulled down.
+                    Positioned.fill(
+                      key: const ValueKey('dim'),
+                      child: IgnorePointer(
+                        ignoring: !full,
+                        child: ColoredBox(color: Color.fromRGBO(0, 0, 0, 0.45 * (1 - progress))),
+                      ),
+                    ),
+                    Positioned(
+                      key: const ValueKey('surface'),
+                      left: 0,
+                      right: 0,
+                      top: sheetTop + lift,
+                      height: math.max(0, size.height - sheetTop),
+                      child: IgnorePointer(
+                        ignoring: !full,
+                        child: Opacity(
+                          opacity: (1 - progress * 1.2).clamp(0.0, 1.0),
+                          child: const DecoratedBox(
+                            key: Key('video.sheet'),
+                            decoration: ShapeDecoration(
+                              color: Color(0xFF000000),
+                              shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(VideoPlayerOverlay.sheetRadius))),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              ],
-              if (!immersive && progress < 0.5)
-                Positioned(
-                  key: const ValueKey('details'),
-                  left: 0,
-                  right: 0,
-                  top: fullVideo.bottom + lift,
-                  height: math.max(0, size.height - fullVideo.bottom),
-                  child: IgnorePointer(
-                    ignoring: !full || progress > 0,
-                    child: Opacity(
-                      opacity: (1 - progress * 2.2).clamp(0.0, 1.0),
-                      child: CupertinoTheme(
-                        data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
-                        child: VideoPlayerDetails(item: item),
+                  ],
+                  if (!immersive && progress < 0.5)
+                    Positioned(
+                      key: const ValueKey('details'),
+                      // Split: the details line up with the picture's edge (they keep their own 16 inset).
+                      left: split != null ? fullVideo.left - 16 : 0,
+                      width: split != null ? fullVideo.width + 32 : null,
+                      right: split != null ? null : 0,
+                      top: fullVideo.bottom + lift,
+                      height: math.max(0, size.height - fullVideo.bottom),
+                      child: IgnorePointer(
+                        ignoring: !full || progress > 0,
+                        child: Opacity(
+                          opacity: (1 - progress * 2.2).clamp(0.0, 1.0),
+                          child: CupertinoTheme(
+                            data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
+                            child: VideoPlayerDetails(item: item, parts: split != null ? VideoDetailsParts.main : VideoDetailsParts.all),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              if (progress > 0.55)
-                Positioned(
-                  key: const ValueKey('bar'),
-                  left: bar.left + _miniDrag.dx,
-                  top: bar.top + math.max(0, _miniDrag.dy),
-                  width: bar.width,
-                  height: bar.height,
-                  child: Opacity(
-                    opacity: ((progress - 0.55) / 0.45).clamp(0.0, 1.0) * (1 - math.min(1, _miniDrag.dx.abs() / 220)),
-                    child: IgnorePointer(ignoring: _playback.stage != VideoStage.mini, child: _miniBar(item, miniVideo.width)),
-                  ),
-                ),
-              if (turn > 0)
-                // The rest of the player darkens as the picture swings out over it.
-                Positioned.fill(
-                  key: const ValueKey('turnShade'),
-                  child: IgnorePointer(child: ColoredBox(color: Color.fromRGBO(0, 0, 0, turn))),
-                ),
-              if (turn > 0)
-                _turnedPicture(item, from: video, screen: size, turn: turn, angle: angle, safe: media.viewPadding)
-              else
-                Positioned.fromRect(
-                  key: const ValueKey('picture'),
-                  rect: video,
-                  child: IgnorePointer(
-                    ignoring: !full,
-                    // The picture (and its poster and controls) stays inside the sheet's rounded top, at rest and while the sheet is
-                    // pulled: a full-width picture would otherwise stick out at the corners.
-                    child: ClipPath(
-                      clipper: _PictureClip(
-                        corner: 12 * progress,
-                        sheet: immersive ? null : Rect.fromLTWH(-video.left, sheetTop + lift - video.top, size.width, size.height * 2),
-                      ),
-                      child: _picture(
-                        item,
-                        controls: full,
-                        controlsOpacity: (1 - progress * 5).clamp(0.02, 1.0),
-                        immersive: immersive,
-                        insets: immersive ? safe : EdgeInsets.zero,
-                        toggle: () => _toggleImmersion(sideways),
-                        onPull: (distance, {required ended, velocity = 0}) =>
-                            _pulled(distance, ended: ended, velocity: velocity, immersive: immersive, sideways: sideways, travel: travel),
+                  if (split != null && progress < 0.5)
+                    Positioned(
+                      key: const ValueKey('upNext'),
+                      left: size.width - VideoSplitLayout.margin - split.side - 16,
+                      width: split.side + 32,
+                      top: fullVideo.top - 16 + lift,
+                      height: math.max(0, size.height - fullVideo.top + 16),
+                      child: IgnorePointer(
+                        ignoring: !full || progress > 0,
+                        child: Opacity(
+                          opacity: (1 - progress * 2.2).clamp(0.0, 1.0),
+                          child: CupertinoTheme(
+                            data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
+                            child: VideoPlayerDetails(item: item, parts: VideoDetailsParts.upNext),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              if (!immersive && full && turn == 0) ...[
-                _grabber(sheetTop: sheetTop, lift: lift, width: size.width, travel: travel),
-                _backEdgeStrip(sheetTop: sheetTop, height: size.height, travel: travel),
-              ],
-            ],
-          );
-        },
+                  if (progress > 0.55)
+                    Positioned(
+                      key: const ValueKey('bar'),
+                      left: bar.left + _miniDrag.dx,
+                      top: bar.top + math.max(0, _miniDrag.dy),
+                      width: bar.width,
+                      height: bar.height,
+                      child: Opacity(
+                        opacity: ((progress - 0.55) / 0.45).clamp(0.0, 1.0) * (1 - math.min(1, _miniDrag.dx.abs() / 220)),
+                        child: IgnorePointer(ignoring: _playback.stage != VideoStage.mini, child: _miniBar(item, miniVideo.width)),
+                      ),
+                    ),
+                  if (turn > 0)
+                    // The rest of the player darkens as the picture swings out over it.
+                    Positioned.fill(
+                      key: const ValueKey('turnShade'),
+                      child: IgnorePointer(child: ColoredBox(color: Color.fromRGBO(0, 0, 0, turn))),
+                    ),
+                  if (turn > 0)
+                    _turnedPicture(item, from: video, screen: size, turn: turn, angle: angle, safe: media.viewPadding)
+                  else
+                    Positioned.fromRect(
+                      key: const ValueKey('picture'),
+                      rect: video,
+                      child: IgnorePointer(
+                        ignoring: !full,
+                        // The picture (and its poster and controls) stays inside the sheet's rounded top, at rest and while the sheet is
+                        // pulled: a full-width picture would otherwise stick out at the corners.
+                        child: ClipPath(
+                          clipper: _PictureClip(
+                            corner: split != null ? 12 : 12 * progress,
+                            sheet: immersive ? null : Rect.fromLTWH(-video.left, sheetTop + lift - video.top, size.width, size.height * 2),
+                          ),
+                          child: _picture(
+                            item,
+                            controls: full,
+                            controlsOpacity: (1 - progress * 5).clamp(0.02, 1.0),
+                            immersive: immersive,
+                            insets: immersive ? safe : EdgeInsets.zero,
+                            toggle: () => _toggleImmersion(sideways),
+                            onPull: (distance, {required ended, velocity = 0}) =>
+                                _pulled(distance, ended: ended, velocity: velocity, immersive: immersive, sideways: sideways, travel: travel),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (!immersive && full && turn == 0) ...[
+                    _grabber(sheetTop: sheetTop, lift: lift, width: size.width, travel: travel),
+                    _backEdgeStrip(sheetTop: sheetTop, height: size.height, travel: travel),
+                  ],
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }
+
+  /// A step back: out of the turned picture or full screen, else the player goes small.
+  void _back({required bool immersive, required bool sideways}) {
+    if (_pictureTurned) return _turnPicture(false);
+    immersive ? _toggleImmersion(sideways) : _playback.minimize();
+  }
+
+  /// The keys of a tablet's or computer's keyboard while the full player shows.
+  Map<ShortcutActivator, VoidCallback> _keyBindings({required bool immersive, required bool sideways}) => {
+    const SingleActivator(LogicalKeyboardKey.space): _playback.togglePlay,
+    const SingleActivator(LogicalKeyboardKey.keyK): _playback.togglePlay,
+    const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _playback.skip(-10),
+    const SingleActivator(LogicalKeyboardKey.arrowRight): () => _playback.skip(10),
+    const SingleActivator(LogicalKeyboardKey.keyM): () => _playback.isMuted = !_playback.isMuted,
+    const SingleActivator(LogicalKeyboardKey.keyF): () => _toggleImmersion(sideways),
+    const SingleActivator(LogicalKeyboardKey.keyN, shift: true): _playback.playNext,
+    const SingleActivator(LogicalKeyboardKey.escape): () => _back(immersive: immersive, sideways: sideways),
+  };
 
   /// The picture with its poster while loading and, over it, the controls.
   Widget _picture(
@@ -1518,7 +1600,12 @@ Future<void> showVideoOptionsMenu(BuildContext context) {
         ),
       if (playback.item case final item?)
         // Sharing lives here, not beside Save (2026-11-30, owner).
-        ContextMenuAction(title: L10n.text('Share'), icon: CupertinoIcons.square_arrow_up, startsSection: true, onSelected: () => VideoActions.share(context, item.key)),
+        ContextMenuAction(
+          title: L10n.text('Share'),
+          icon: CupertinoIcons.square_arrow_up,
+          startsSection: true,
+          onSelected: () => VideoActions.share(context, item.key),
+        ),
       ContextMenuAction(
         title: L10n.text('Sleep Timer'),
         icon: playback.sleepsAt == null ? CupertinoIcons.moon_zzz : CupertinoIcons.moon_zzz_fill,
@@ -2052,8 +2139,11 @@ class _CountdownPainter extends CustomPainter {
 /// work: what it is and who posted it, one row of actions, then a headed section for each kind of
 /// thing: its most-watched moments, who is in it, its categories and tags, and what plays next.
 class VideoPlayerDetails extends StatefulWidget {
-  const VideoPlayerDetails({super.key, required this.item});
+  const VideoPlayerDetails({super.key, required this.item, this.parts = VideoDetailsParts.all});
   final VideoItem item;
+
+  /// All of it in one column, or on a split window the details under the picture and Up Next beside it apart.
+  final VideoDetailsParts parts;
 
   /// A long list of tags shows this many until asked for the rest.
   static const foldedTags = 12;
@@ -2366,91 +2456,93 @@ class _VideoPlayerDetailsState extends State<VideoPlayerDetails> {
           controller: _scroll,
           padding: EdgeInsets.fromLTRB(16, 16, 16, 28 + MediaQuery.paddingOf(context).bottom),
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // With list titles translated, the translation shows first; a tap shows the original, in full.
-                  FeedTitleBuilder(
-                    title: item.title,
-                    video: true,
-                    builder: (context, translated) {
-                      final hasTranslation = translated != item.title;
-                      return GestureDetector(
-                        onTap: () => setState(() {
-                          if (hasTranslation) _showsOriginal = !_showsOriginal;
-                          _expanded = !_expanded;
-                        }),
-                        child: Text(
-                          hasTranslation && !_showsOriginal ? translated : item.title,
-                          key: const Key('video.title'),
-                          maxLines: _expanded ? null : 2,
-                          overflow: _expanded ? null : TextOverflow.ellipsis,
-                          style: TegnalType.style(20, weight: FontWeight.w700),
-                        ),
-                      );
-                    },
+            if (widget.parts != VideoDetailsParts.upNext) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // With list titles translated, the translation shows first; a tap shows the original, in full.
+                    FeedTitleBuilder(
+                      title: item.title,
+                      video: true,
+                      builder: (context, translated) {
+                        final hasTranslation = translated != item.title;
+                        return GestureDetector(
+                          onTap: () => setState(() {
+                            if (hasTranslation) _showsOriginal = !_showsOriginal;
+                            _expanded = !_expanded;
+                          }),
+                          child: Text(
+                            hasTranslation && !_showsOriginal ? translated : item.title,
+                            key: const Key('video.title'),
+                            maxLines: _expanded ? null : 2,
+                            overflow: _expanded ? null : TextOverflow.ellipsis,
+                            style: TegnalType.style(20, weight: FontWeight.w700),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 6),
+                    Text(_meta(detail), style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (uploader != null) ...[_uploader(uploader), const SizedBox(height: 14)],
+              _actions(),
+              if (detail != null) ...[
+                if (_playback.peaks.isNotEmpty || detail.chapters.isNotEmpty) ...[gap, _moments(detail)],
+                if (detail.performers.isNotEmpty) ...[
+                  gap,
+                  _section(
+                    'video.cast',
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [for (final person in detail.performers) _pill(person.name, tint, () => VideoRouter.shared.openPerson(person))],
+                    ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(_meta(detail), style: TegnalType.style(15, color: TegnalColors.secondaryLabel.resolveFrom(context))),
                 ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            if (uploader != null) ...[_uploader(uploader), const SizedBox(height: 14)],
-            _actions(),
-            if (detail != null) ...[
-              if (_playback.peaks.isNotEmpty || detail.chapters.isNotEmpty) ...[gap, _moments(detail)],
-              if (detail.performers.isNotEmpty) ...[
+                if (detail.categories.isNotEmpty) ...[
+                  gap,
+                  _section(
+                    'Categories',
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final category in detail.categories)
+                          _pill(
+                            category.name,
+                            tint,
+                            () => VideoRouter.shared.openCategory(category),
+                            topic: VideoTopic(kind: VideoTopicKind.category, name: category.name, ref: category.id),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (detail.tags.isNotEmpty) ...[gap, _tags(detail.tags)],
+              ] else if (_playback.phase == VideoPhaseKind.loading) ...[
                 gap,
-                _section(
-                  'video.cast',
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [for (final person in detail.performers) _pill(person.name, tint, () => VideoRouter.shared.openPerson(person))],
+                Container(
+                  width: 120,
+                  height: 16,
+                  decoration: ShapeDecoration(
+                    color: placeholder,
+                    shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(5)),
                   ),
                 ),
-              ],
-              if (detail.categories.isNotEmpty) ...[
-                gap,
-                _section(
-                  'Categories',
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final category in detail.categories)
-                        _pill(
-                          category.name,
-                          tint,
-                          () => VideoRouter.shared.openCategory(category),
-                          topic: VideoTopic(kind: VideoTopicKind.category, name: category.name, ref: category.id),
-                        ),
-                    ],
-                  ),
+                const SizedBox(height: 12),
+                Container(
+                  height: 36,
+                  decoration: ShapeDecoration(color: placeholder, shape: const StadiumBorder()),
                 ),
               ],
-              if (detail.tags.isNotEmpty) ...[gap, _tags(detail.tags)],
-            ] else if (_playback.phase == VideoPhaseKind.loading) ...[
-              gap,
-              Container(
-                width: 120,
-                height: 16,
-                decoration: ShapeDecoration(
-                  color: placeholder,
-                  shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(5)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                height: 36,
-                decoration: ShapeDecoration(color: placeholder, shape: const StadiumBorder()),
-              ),
             ],
-            gap,
-            _upNext(),
+            if (widget.parts == VideoDetailsParts.all) gap,
+            if (widget.parts != VideoDetailsParts.main) _upNext(),
           ],
         ),
       );

@@ -42,6 +42,7 @@ import 'study_mode_model.dart';
 import 'study_reactions.dart';
 import 'study_speed_view.dart';
 import 'study_welcome_view.dart';
+import '../design/layout_metrics.dart';
 
 // Learning mode's frame: its tabs, its dock and its top bar, laid over the library. Ported from `StudyModeRoot.swift`
 // and the way `AppRootTabView.swift` lays the mode over the library.
@@ -672,7 +673,7 @@ class _StudyPathViewState extends State<StudyPathView> {
             padding: EdgeInsets.only(left: inset.left, right: inset.right),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+                constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                 child: Column(
                   children: [
                     if (model.course case final course?) Padding(padding: const EdgeInsets.only(top: 14), child: _courseHeader(course)),
@@ -1086,7 +1087,7 @@ class _StudyPathViewState extends State<StudyPathView> {
       child: Center(
         heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
+          constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
           child: StudyCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1522,7 +1523,7 @@ class StudyDexView extends StatelessWidget {
     final met = _met;
     final total = model.summary.total;
     return _Scroll(
-      maxWidth: 720,
+      maxWidth: ReadableWidth.text.value,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

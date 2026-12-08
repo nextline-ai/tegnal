@@ -8,6 +8,7 @@ import '../core/lab/lab_course.dart';
 import '../core/lab/lab_shop.dart';
 import '../core/support/l10n.dart';
 import '../presentation/lab/lab_pages.dart';
+import '../presentation/design/layout_metrics.dart';
 
 /// A notice TEGNAL can publish to ask older copies of the app to update (`v1/app/notice.json`, signed with the add-on key).
 /// It applies to the builds in the range given for this platform, between optional dates. Ported from `AppNotice.swift`;
@@ -458,7 +459,7 @@ class AppNoticeCard extends StatelessWidget {
         alignment: Alignment.bottomCenter,
         child: Container(
           key: const Key('notice.card'),
-          constraints: BoxConstraints(maxWidth: 560, maxHeight: media.size.height * 0.85),
+          constraints: BoxConstraints(maxWidth: ReadableWidth.form.value, maxHeight: media.size.height * 0.85),
           decoration: ShapeDecoration(
             color: CupertinoColors.systemGroupedBackground.resolveFrom(context),
             shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(34))),

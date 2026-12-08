@@ -205,7 +205,7 @@ struct CreatorView: View {
         NavigationStack {
             ScrollView {
                 CreatorProfile(framed: false).padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 48)
-                    .frame(maxWidth: 560).frame(maxWidth: .infinity)
+                    .readableWidth(.form)
             }
             .background(Creator.ground.ignoresSafeArea())
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Close")) { dismiss() } } }

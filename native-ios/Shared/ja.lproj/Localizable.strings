@@ -4104,3 +4104,15 @@
 "The files in the folder are not deleted. Works you saved from it stay in Saved but can’t open until you connect the folder again." = "フォルダ内のファイルは削除されません。このフォルダから保存した作品は保存済みに残りますが、フォルダを再接続するまで開けません。";
 "The files stay in this folder; TEGNAL only reads them. Lists read the folder again when you pull to refresh. What you save from a folder stays on this device: it isn’t synced to your other devices." = "ファイルはこのフォルダにそのまま残り、TEGNALは読み込むだけです。リストを引っぱって更新するとフォルダを再読み込みします。フォルダから保存した項目はこのデバイスだけに残り、ほかのデバイスとは同期されません。";
 "This folder can’t be opened. Pick a folder on this device or in iCloud Drive." = "このフォルダを開けません。このデバイスかiCloud Driveにあるフォルダを選んでください。";
+
+"Show the Cover Alone" = "表紙を単独で表示";
+"When two pages show side by side, the first page shows by itself and the pages after it pair up as in a printed book, so a picture drawn across two facing pages meets in the middle." = "2ページを並べて表示するとき、最初のページは単独で表示し、以降は本のように見開きで組んで、見開きの絵が中央でつながるようにします。";
+"Settings…" = "設定…";
+"video.key.playPause" = "再生または一時停止";
+"video.key.back" = "10秒戻る";
+"video.key.forward" = "10秒進む";
+"video.key.mute" = "消音または消音解除";
+"video.key.fullScreen" = "フルスクリーン";
+"video.key.exitFullScreen" = "フルスクリーンを終了";
+"video.key.next" = "次の動画";
+"video.key.minimize" = "プレーヤーを縮小";

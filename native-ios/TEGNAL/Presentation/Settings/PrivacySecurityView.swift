@@ -29,7 +29,7 @@ struct PrivacySecurityView: View {
             }
         }
         .navigationTitle(L10n.text("Privacy & Security"))
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsTitleMode()
         .onChange(of: captureProtection) { _, _ in ScreenCaptureGuard.shared.update() }
     }
 }
@@ -84,7 +84,7 @@ struct NetworkSettingsView: View {
         }
         .alert(L10n.text("network.reset.done"), isPresented: $routesReset) { Button(L10n.text("OK")) {} }
         .navigationTitle(L10n.text("Network"))
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsTitleMode()
         .onChange(of: [imageBypass, comicsBypass, videoBypass]) { _, _ in NetworkBypass.applyStored() }
         .onChange(of: encryptedDNS) { _, _ in EncryptedDNS.applyStored(changed: true) }
         .accessibilityIdentifier("settings.page.network")

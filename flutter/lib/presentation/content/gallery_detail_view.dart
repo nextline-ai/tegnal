@@ -48,7 +48,7 @@ class GalleryDetailActions {
   final ValueChanged<int>? openRelated;
 }
 
-/// Presents a work's details as a large sheet with a grabber, its title and a close button.
+/// Presents a work's details as a large sheet with a grabber, its title and a close button (a page sheet on a tablet).
 Future<void> showGalleryDetail(
   BuildContext context, {
   required int galleryID,
@@ -60,6 +60,8 @@ Future<void> showGalleryDetail(
 }) => showAppSheet<void>(
   context,
   grabber: true,
+  // A page sheet on a tablet, wide enough for the cover and the details side by side.
+  page: true,
   builder: (sheetContext, controller) => SheetSwipeBack(
     close: () => Navigator.of(sheetContext).pop(),
     child: RemoteGalleryView(
@@ -476,6 +478,9 @@ class GalleryWorkInformation extends StatefulWidget {
 
 class _GalleryWorkInformationState extends State<GalleryWorkInformation> {
   final _metadataKey = GlobalKey();
+  final _previewsKey = GlobalKey();
+  final _leadScroll = ScrollController();
+  bool _twoColumns = false;
   late final ScrollController _scroll = widget.scrollController ?? ScrollController();
   bool _previewsEnabled = false;
   Set<int> _savedIDs = {};
@@ -492,6 +497,7 @@ class _GalleryWorkInformationState extends State<GalleryWorkInformation> {
   void dispose() {
     _scroll.removeListener(_checkPreviews);
     if (widget.scrollController == null) _scroll.dispose();
+    _leadScroll.dispose();
     super.dispose();
   }
 
@@ -503,6 +509,7 @@ class _GalleryWorkInformationState extends State<GalleryWorkInformation> {
   /// Page previews load only after a deliberate scroll past the metadata.
   void _checkPreviews() {
     if (_previewsEnabled) return;
+    if (_twoColumns) return _checkColumnPreviews();
     final box = _metadataKey.currentContext?.findRenderObject() as RenderBox?;
     final viewport = context.findRenderObject() as RenderBox?;
     if (box == null || viewport == null) return;
@@ -511,6 +518,15 @@ class _GalleryWorkInformationState extends State<GalleryWorkInformation> {
     if (GalleryPreviewLoading.shouldLoad(metadata: frame, viewportHeight: viewport.size.height - widget.topInset)) {
       setState(() => _previewsEnabled = true);
     }
+  }
+
+  /// With two columns the previews' place shows without a scroll past the details, so they load once it is on screen.
+  void _checkColumnPreviews() {
+    final box = _previewsKey.currentContext?.findRenderObject() as RenderBox?;
+    final viewport = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || viewport == null) return;
+    final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    if (top < viewport.size.height - 44) setState(() => _previewsEnabled = true);
   }
 
   void _toggleSaved(String name, SavedCollectionKind kind) {
@@ -540,86 +556,148 @@ class _GalleryWorkInformationState extends State<GalleryWorkInformation> {
       if (SavedCollectionKind.values.where((kind) => kind.mangaKind == value.kind).firstOrNull case final kind?) kind.query(value.name, manga: true),
   };
 
+  GalleryVersion? get _suggestion {
+    final candidate = widget.actions.openVersion == null ? null : widget.gallery.suggestedVersion(PreferredWorkLanguage.resolved);
+    return candidate != null && !widget.content.hiddenMangaGalleryIDs.contains(candidate.id) ? candidate : null;
+  }
+
+  /// The cover, title and actions: the top of the single column, the whole lead column of two.
+  List<Widget> _leadChildren({double? coverHeight}) {
+    final gallery = widget.gallery;
+    final suggestion = _suggestion;
+    return [
+      if (widget.showsCover) ...[
+        WorkDetailCover(image: widget.cover, loading: !widget.coverFinished, height: coverHeight ?? WorkDetailCover.standardHeight),
+        const SizedBox(height: 22),
+      ],
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
+        child: GalleryDetailHeading(title: gallery.title, metadata: galleryHeadingMetadata(gallery)),
+      ),
+      const SizedBox(height: 22),
+      if (widget.showsRead) ...[
+        _ActionButton(prominent: true, icon: Symbols.book, label: L10n.text('Read'), onPressed: () => widget.actions.read(0, resume: true)),
+        const SizedBox(height: 11),
+      ],
+      _ActionButton(prominent: false, icon: CupertinoIcons.bookmark, label: L10n.text('Save to Library'), onPressed: () => widget.actions.save(gallery)),
+      if (suggestion != null) ...[const SizedBox(height: 11), _VersionSuggestion(version: suggestion, open: () => widget.actions.openVersion!(suggestion.id))],
+    ];
+  }
+
+  Widget _details() => _GalleryDetailMetadata(
+    gallery: widget.gallery,
+    content: widget.content,
+    savedIDs: _savedIDs,
+    savedQueries: _savedQueries,
+    favoriteArtists: {
+      for (final value in _savedTags)
+        if (value.kind == 0) MangaArtistFavorite.key(value.name),
+    },
+    search: widget.actions.search,
+    openVersion: widget.actions.openVersion,
+    toggleSaved: _toggleSaved,
+  );
+
+  Widget _previews({double bleedLeading = 20, double bleedTrailing = 20}) => GalleryDetailPreviews(
+    gallery: widget.gallery,
+    images: widget.images,
+    content: widget.content,
+    enabled: _previewsEnabled,
+    select: (page) => widget.actions.read(page, resume: false),
+    bleedLeading: bleedLeading,
+    bleedTrailing: bleedTrailing,
+  );
+
   @override
   Widget build(BuildContext context) {
     final gallery = widget.gallery;
-    final candidate = widget.actions.openVersion == null ? null : gallery.suggestedVersion(PreferredWorkLanguage.resolved);
-    final suggestion = candidate != null && !widget.content.hiddenMangaGalleryIDs.contains(candidate.id) ? candidate : null;
     return LayoutBuilder(
-      builder: (context, constraints) => ListView(
-        controller: _scroll,
-        padding: EdgeInsets.fromLTRB(20, widget.topInset + 20, 20, 20 + MediaQuery.paddingOf(context).bottom),
-        children: [
-          KeyedSubtree(
-            key: _metadataKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (widget.showsCover) ...[WorkDetailCover(image: widget.cover, loading: !widget.coverFinished), const SizedBox(height: 22)],
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: galleryLabelInset),
-                  child: GalleryDetailHeading(title: gallery.title, metadata: galleryHeadingMetadata(gallery)),
-                ),
+      builder: (context, constraints) {
+        // The information's own width decides, not the window's: a sheet is narrower than its window.
+        if (WorkInformationColumns.splits(constraints.maxWidth, showsCover: widget.showsCover)) return _columns(context, constraints);
+        _twoColumns = false;
+        return ListView(
+          controller: _scroll,
+          padding: EdgeInsets.fromLTRB(20, widget.topInset + 20, 20, 20 + MediaQuery.paddingOf(context).bottom),
+          children: [
+            KeyedSubtree(
+              key: _metadataKey,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [..._leadChildren(), const SizedBox(height: 22), _details()]),
+            ),
+            if (widget.source case final source?) WorkExtrasSection(galleryID: gallery.id, source: source, content: widget.content),
+            const SizedBox(height: 22),
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: _previewsEnabled ? 0 : constraints.maxHeight),
+              child: Align(alignment: Alignment.topLeft, child: _previews()),
+            ),
+            const SizedBox(height: 22),
+            _MangaContentControls(gallery: gallery, content: widget.content),
+          ],
+        );
+      },
+    );
+  }
+
+  /// A wide sheet or window: the cover column keeps the cover, title and actions in view and scrolls on
+  /// its own; the other column holds the details, extras, page previews and content controls.
+  Widget _columns(BuildContext context, BoxConstraints constraints) {
+    _twoColumns = true;
+    final width = constraints.maxWidth;
+    final bottom = 20 + MediaQuery.paddingOf(context).bottom;
+    if (!_previewsEnabled) {
+      // Beside the cover the previews' place can already be on screen: they load once it shows.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkPreviews();
+      });
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: WorkInformationColumns.leadWidth(width),
+          child: ListView(
+            controller: _leadScroll,
+            padding: EdgeInsets.fromLTRB(20, widget.topInset + 20, 20, bottom),
+            children: _leadChildren(
+              coverHeight: WorkInformationColumns.coverHeight(width: width, viewportHeight: constraints.maxHeight),
+            ),
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            controller: _scroll,
+            padding: EdgeInsets.fromLTRB(8, widget.topInset + 20, 20, bottom),
+            children: [
+              _details(),
+              if (widget.source case final source?) ...[
                 const SizedBox(height: 22),
-                if (widget.showsRead) ...[
-                  _ActionButton(prominent: true, icon: Symbols.book, label: L10n.text('Read'), onPressed: () => widget.actions.read(0, resume: true)),
-                  const SizedBox(height: 11),
-                ],
-                _ActionButton(
-                  prominent: false,
-                  icon: CupertinoIcons.bookmark,
-                  label: L10n.text('Save to Library'),
-                  onPressed: () => widget.actions.save(gallery),
-                ),
-                if (suggestion != null) ...[
-                  const SizedBox(height: 11),
-                  _VersionSuggestion(version: suggestion, open: () => widget.actions.openVersion!(suggestion.id)),
-                ],
-                const SizedBox(height: 22),
-                _GalleryDetailMetadata(
-                  gallery: gallery,
-                  content: widget.content,
-                  savedIDs: _savedIDs,
-                  savedQueries: _savedQueries,
-                  favoriteArtists: {
-                    for (final value in _savedTags)
-                      if (value.kind == 0) MangaArtistFavorite.key(value.name),
-                  },
-                  search: widget.actions.search,
-                  openVersion: widget.actions.openVersion,
-                  toggleSaved: _toggleSaved,
-                ),
+                WorkExtrasSection(galleryID: widget.gallery.id, source: source, content: widget.content),
               ],
-            ),
-          ),
-          if (widget.source case final source?) WorkExtrasSection(galleryID: gallery.id, source: source, content: widget.content),
-          const SizedBox(height: 22),
-          ConstrainedBox(
-            constraints: BoxConstraints(minHeight: _previewsEnabled ? 0 : constraints.maxHeight),
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: GalleryDetailPreviews(
-                gallery: gallery,
-                images: widget.images,
-                content: widget.content,
-                enabled: _previewsEnabled,
-                select: (page) => widget.actions.read(page, resume: false),
+              const SizedBox(height: 22),
+              ConstrainedBox(
+                key: _previewsKey,
+                constraints: BoxConstraints(minHeight: _previewsEnabled ? 0 : constraints.maxHeight),
+                child: Align(alignment: Alignment.topLeft, child: _previews(bleedLeading: 8, bleedTrailing: 20)),
               ),
-            ),
+              const SizedBox(height: 22),
+              _MangaContentControls(gallery: widget.gallery, content: widget.content),
+            ],
           ),
-          const SizedBox(height: 22),
-          _MangaContentControls(gallery: gallery, content: widget.content),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
 /// `WorkDetailCover`: the cover fitted inside a 300 pt rounded box.
 class WorkDetailCover extends StatelessWidget {
-  const WorkDetailCover({super.key, required this.image, this.loading = false});
+  const WorkDetailCover({super.key, required this.image, this.loading = false, this.height = standardHeight});
+  static const standardHeight = 300.0;
   final ui.Image? image;
   final bool loading;
+
+  /// Taller in the cover column of a wide window.
+  final double height;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -629,7 +707,7 @@ class WorkDetailCover extends StatelessWidget {
     child: ClipRSuperellipse(
       borderRadius: BorderRadius.circular(16),
       child: Container(
-        height: 300,
+        height: height,
         color: FormColors.row.resolveFrom(context),
         padding: image == null ? EdgeInsets.zero : const EdgeInsets.all(8),
         alignment: Alignment.center,
@@ -1285,7 +1363,20 @@ class _GalleryCopyValueState extends State<GalleryCopyValue> {
 
 /// Page previews in pages of rows, with a page picker beside the heading.
 class GalleryDetailPreviews extends StatefulWidget {
-  const GalleryDetailPreviews({super.key, required this.gallery, required this.images, required this.content, required this.enabled, required this.select});
+  const GalleryDetailPreviews({
+    super.key,
+    required this.gallery,
+    required this.images,
+    required this.content,
+    required this.enabled,
+    required this.select,
+    this.bleedLeading = 20,
+    this.bleedTrailing = 20,
+  });
+
+  /// How far the pages reach past the content's edges: the padding it sits in.
+  final double bleedLeading;
+  final double bleedTrailing;
   final NativeGallery gallery;
   final PageImageStore images;
   final ContentEnvironment content;
@@ -1306,13 +1397,18 @@ class _GalleryDetailPreviewsState extends State<GalleryDetailPreviews> {
     super.dispose();
   }
 
+  /// The overflow is centred; with lopsided padding (the right column of two) it is shifted to fit.
+  Widget _bleeding(Widget child) => widget.bleedLeading == widget.bleedTrailing
+      ? child
+      : Transform.translate(offset: Offset((widget.bleedTrailing - widget.bleedLeading) / 2, 0), child: child);
+
   @override
   Widget build(BuildContext context) {
     final content = widget.content;
     final secondary = TegnalColors.secondaryLabel.resolveFrom(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final fullWidth = constraints.maxWidth + 40;
+        final fullWidth = constraints.maxWidth + widget.bleedLeading + widget.bleedTrailing;
         final columns = GalleryPreviewLayout.columns(
           width: fullWidth,
           artworkColumns: content.mangaThumbnailColumns,
@@ -1392,21 +1488,23 @@ class _GalleryDetailPreviewsState extends State<GalleryDetailPreviews> {
                   rows: GalleryPreviewLayout.filledRows(total: total, columns: columns, rows: rows),
                   geometry: geometry,
                 ),
-                child: OverflowBox(
-                  minWidth: fullWidth,
-                  maxWidth: fullWidth,
-                  child: PageView.builder(
-                    controller: _pages,
-                    itemCount: pageCount,
-                    onPageChanged: (page) => setState(() => _selected = page),
-                    itemBuilder: (context, page) => GalleryPagePreviewGrid(
-                      gallery: widget.gallery,
-                      images: widget.images,
-                      geometry: geometry,
-                      columns: columns,
-                      removesPadding: content.mangaRemovesGridPadding,
-                      range: GalleryPreviewLayout.pageRange(page, total: total, columns: columns, rows: rows),
-                      select: widget.select,
+                child: _bleeding(
+                  OverflowBox(
+                    minWidth: fullWidth,
+                    maxWidth: fullWidth,
+                    child: PageView.builder(
+                      controller: _pages,
+                      itemCount: pageCount,
+                      onPageChanged: (page) => setState(() => _selected = page),
+                      itemBuilder: (context, page) => GalleryPagePreviewGrid(
+                        gallery: widget.gallery,
+                        images: widget.images,
+                        geometry: geometry,
+                        columns: columns,
+                        removesPadding: content.mangaRemovesGridPadding,
+                        range: GalleryPreviewLayout.pageRange(page, total: total, columns: columns, rows: rows),
+                        select: widget.select,
+                      ),
                     ),
                   ),
                 ),

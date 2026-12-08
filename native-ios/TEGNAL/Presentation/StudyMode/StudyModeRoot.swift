@@ -325,7 +325,7 @@ struct StudyPathView: View {
                     if model.finished { startOverCard.padding(.top, 8) }
                     Color.clear.frame(height: 190)
                 }
-                .frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .readableWidth(.form)
             }
             .onAppear { if let current { proxy.scrollTo(current.id, anchor: .center) } }
             .onChange(of: current?.id) { _, id in if let id, celebrating == nil { withAnimation { proxy.scrollTo(id, anchor: .center) } } }
@@ -537,7 +537,7 @@ struct StudyPracticeView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("study.shop")
             }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).readableWidth(.form)
         }
     }
 
@@ -601,7 +601,7 @@ struct StudyDexView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 8).frame(maxWidth: 720).frame(maxWidth: .infinity)
+            .padding(.horizontal, 16).padding(.top, 8).readableWidth(.text)
         }
         .appSheet(item: $opened) { tag in
             NavigationStack {
@@ -656,7 +656,7 @@ struct StudyLabView: View {
                 if !generation.pictures.isEmpty { recent }
                 more
             }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24).readableWidth(.form)
         }
         .scrollDismissesKeyboard(.interactively)
         .appSheet(item: $opened, onDismiss: closed) { tool in
@@ -1041,7 +1041,7 @@ struct StudyMeView: View {
                 StudyMainButton(title: L10n.text("Back to the Library"), color: StudyTheme.muted, symbol: "books.vertical.fill") { mode.leave() }
                     .accessibilityIdentifier("study.leave")
             }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16).readableWidth(.form)
         }
     }
 
@@ -1157,7 +1157,7 @@ struct StudyWelcomeView: View {
                             }
                         }
                         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 20)
-                        .frame(maxWidth: 560).frame(maxWidth: .infinity)
+                        .readableWidth(.form)
                     }
                     .id(page)
                     .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .move(edge: .leading).combined(with: .opacity)))
@@ -1165,7 +1165,7 @@ struct StudyWelcomeView: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     StudyMainButton(title: L10n.text(buttonTitle), symbol: page == Self.last && knowsSome == true ? "scope" : nil, action: next)
                         .disabled(page == Self.last && knowsSome == nil)
-                        .frame(maxWidth: 560).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity)
+                        .frame(maxWidth: ReadableWidth.form.rawValue).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: .infinity)
                         .background(StudyTheme.background).accessibilityIdentifier("study.welcome.next")
                 }
                 .transition(.opacity)

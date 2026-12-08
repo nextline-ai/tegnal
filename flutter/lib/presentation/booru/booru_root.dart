@@ -17,6 +17,7 @@ import 'booru_favorites_view.dart';
 import 'booru_feed_view.dart';
 import 'booru_settings_views.dart';
 import '../study/study_home_view.dart';
+import '../settings/settings_split.dart';
 
 /// `BooruRootView`: image mode's four tabs. Until a server is connected, Saved, Explore
 /// and Tags show the website setup.
@@ -98,7 +99,8 @@ class BooruRootPages {
         ),
       ),
     ),
-    AppTab.settings: TabNavigator(
+    AppTab.settings: SettingsSplitHost(
+      state: _state,
       active: _active(AppTab.settings),
       builder: (context) => BooruMoreView(dependencies: settings),
     ),

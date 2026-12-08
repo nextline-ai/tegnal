@@ -145,7 +145,7 @@ struct ChatNoticeView: View {
                     point("exclamationmark.bubble", "chat.notice.mistakes")
                 }
             }
-            .frame(maxWidth: 560, alignment: .leading).padding(24).frame(maxWidth: .infinity)
+            .frame(maxWidth: ReadableWidth.form.rawValue, alignment: .leading).padding(24).frame(maxWidth: .infinity)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .safeAreaInset(edge: .bottom) {
@@ -195,7 +195,7 @@ struct ChatBotListView: View {
                             .accessibilityIdentifier("chat.enterCode")
                         }
                     }
-                    .padding(16).frame(maxWidth: 1100).frame(maxWidth: .infinity)
+                    .padding(16).readableWidth(.media)
                 }
                 .refreshable { await chat.refreshBots() }
             } else if let error = chat.listError {

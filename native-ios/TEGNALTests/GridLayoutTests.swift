@@ -780,6 +780,47 @@ final class GridLayoutTests: XCTestCase {
         reopened.mode = .booru; XCTAssertEqual(reopened.gridColumns, 3)
         XCTAssertEqual(reopened.folderColumns, 4)
     }
+
+    /// Two-page spreads keep the cover alone and pair 2–3, 4–5…; one, three or four a view and Continuous Scroll don't.
+    func testCoverAloneSpreads() {
+        let paged = ReaderMode.horizontal.rawValue
+        XCTAssertTrue(ReaderLayout.coverAlone(true, count: 2, mode: paged))
+        XCTAssertFalse(ReaderLayout.coverAlone(true, count: 1, mode: paged))
+        XCTAssertFalse(ReaderLayout.coverAlone(true, count: 3, mode: paged))
+        XCTAssertFalse(ReaderLayout.coverAlone(true, count: 2, mode: ReaderMode.continuous.rawValue))
+        XCTAssertFalse(ReaderLayout.coverAlone(false, count: 2, mode: paged))
+        XCTAssertEqual((0..<6).map { ReaderLayout.start($0, count: 2, coverAlone: true) }, [0, 1, 1, 3, 3, 5])
+        XCTAssertEqual((0..<6).map { ReaderLayout.start($0, count: 2) }, [0, 0, 2, 2, 4, 4])
+        // Seven pages: [1] [2 3] [4 5] [6 7].
+        XCTAssertEqual(ReaderLayout.length(at: 0, count: 2, total: 7, coverAlone: true), 1)
+        XCTAssertEqual(ReaderLayout.length(at: 5, count: 2, total: 7, coverAlone: true), 2)
+        // Six pages: [1] [2 3] [4 5] [6].
+        XCTAssertEqual(ReaderLayout.length(at: 5, count: 2, total: 6, coverAlone: true), 1)
+        XCTAssertEqual(ReaderLayout.next(0, delta: 1, count: 2, total: 6, coverAlone: true), 1)
+        XCTAssertEqual(ReaderLayout.next(2, delta: 1, count: 2, total: 6, coverAlone: true), 3)
+        XCTAssertEqual(ReaderLayout.next(5, delta: 1, count: 2, total: 6, coverAlone: true), 5)
+        XCTAssertEqual(ReaderLayout.next(1, delta: -1, count: 2, total: 6, coverAlone: true), 0)
+        XCTAssertEqual(ReaderLayout.next(0, delta: -1, count: 2, total: 6, coverAlone: true), 0)
+        XCTAssertEqual(ReaderLayout.step(from: 0, delta: -1, count: 2, coverAlone: true), -1, "No spread before the cover")
+        XCTAssertEqual(ReaderLayout.step(from: 1, delta: 2, count: 2, coverAlone: true), 5)
+        XCTAssertEqual(ReaderLayout.initialPage(3, saved: 0, total: 6, count: 2, coverAlone: true), 1, "Page 3 opens the spread of pages 2–3")
+    }
+
+    /// Window widths of the devices the large-screen plan targets (docs/plans/large-screen.md).
+    func testLayoutClassByWindowWidth() {
+        XCTAssertEqual(LayoutClass.of(width: 440), .compact)   // iPhone Pro Max
+        XCTAssertEqual(LayoutClass.of(width: 466), .compact)   // iPhone Duo open, upright
+        XCTAssertEqual(LayoutClass.of(width: 678), .medium)    // iPhone Duo on its side
+        XCTAssertEqual(LayoutClass.of(width: 744), .medium)    // iPad mini upright
+        XCTAssertEqual(LayoutClass.of(width: 834), .medium)    // 11" iPad upright
+        XCTAssertEqual(LayoutClass.of(width: 1032), .regular)  // 13" iPad upright
+        XCTAssertEqual(LayoutClass.of(width: 1210), .regular)  // 11" iPad on its side
+        XCTAssertEqual(LayoutClass.of(width: 1376), .wide)     // 13" iPad on its side
+        XCTAssertFalse(LayoutClass.medium.splits)
+        XCTAssertTrue(LayoutClass.regular.splits)
+        // No width token narrows an iPhone layout.
+        XCTAssertTrue(ReadableWidth.allCases.allSatisfy { $0.rawValue >= 440 })
+    }
 }
 
 private struct LocalThumbnailProbe: UIViewRepresentable {

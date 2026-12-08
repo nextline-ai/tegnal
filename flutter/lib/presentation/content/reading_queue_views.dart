@@ -16,6 +16,7 @@ import '../design/symbols.dart';
 import '../design/tegnal_theme.dart';
 import 'content_bookmark.dart';
 import '../booru/censor_settings_view.dart';
+import '../design/layout_metrics.dart';
 
 /// Hands Up Next to every screen and route of the app.
 class ReadingQueueScope extends InheritedNotifier<ReadingQueue> {
@@ -952,7 +953,7 @@ class _ReaderQueueRowState extends State<ReaderQueueRow> with SingleTickerProvid
           child: Transform.translate(
             offset: Offset(_drag, 0),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
+              constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
               child: CupertinoTheme(
                 data: CupertinoTheme.of(context).copyWith(brightness: Brightness.dark),
                 child: ReadingQueueBar(queue: widget.queue, next: shown, read: widget.open, showList: widget.showList, dark: true),

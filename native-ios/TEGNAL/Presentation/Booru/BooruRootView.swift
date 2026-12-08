@@ -55,7 +55,7 @@ struct BooruRootView: View {
                     else { BooruSavedServersView(source: source) }
                 }.appRootHeader("Tags")
             },
-            settings: NavigationStack { BooruMoreView(source: source).appRootHeader("Settings") })
+            settings: SettingsSplitHost(booru: true) { BooruMoreView(source: source).appRootHeader("Settings") })
         .environment(\.isDisplayedAppModeActive, env.mode == .booru)
         // Above the tab bar, while a website pauses picture downloads.
         .overlay(alignment: .bottom) { SiteCooldownNotice().padding(.bottom, 96) }
@@ -87,7 +87,7 @@ struct WebsiteSetupView: View {
     var body: some View {
         ScrollView {
             WebsiteSetupContent(connectionIdentifier: connectionIdentifier, mangaImportIdentifier: mangaImportIdentifier, folderKind: folderKind)
-                .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .padding(24).readableWidth(.form)
         }.background(Color(uiColor: .systemGroupedBackground))
     }
 }
@@ -1017,7 +1017,6 @@ struct BooruPostGrid: View {
                     .contentShape(Rectangle())
                     .modifier(ThumbnailTaps(tap: { perform(.tap, post) },
                                             doubleTap: ThumbnailAction(rawValue: doubleTapAction) == ThumbnailAction.none ? nil : { perform(.doubleTap, post) }))
-                    .hoverEffect(.highlight)
                     .holdToSave { perform(.hold, post) }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { perform(.tap, post) }

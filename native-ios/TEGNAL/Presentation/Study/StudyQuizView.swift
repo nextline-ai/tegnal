@@ -72,7 +72,7 @@ struct StudyQuizView: View {
                 }
                 if answered != nil { explanation(question).id("explanation") }
             }
-            .frame(maxWidth: 640).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 24)
+            .frame(maxWidth: ReadableWidth.text.rawValue).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
         // The meaning of the right answer is the lesson, so it is brought into view once an answer is given.
@@ -86,7 +86,7 @@ struct StudyQuizView: View {
                 Button { Task { await session.advance() } } label: {
                     Text(L10n.text(session.index + 1 >= session.tags.count ? "See Results" : "Next")).font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                 }.buttonStyle(.borderedProminent).accessibilityIdentifier("study.next")
-                    .frame(maxWidth: 640).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity).background(.bar)
+                    .frame(maxWidth: ReadableWidth.text.rawValue).padding(.horizontal, 20).padding(.vertical, 12).frame(maxWidth: .infinity).background(.bar)
             }
         }
         .disabled(session.phase == .loading)

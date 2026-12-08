@@ -86,7 +86,7 @@ struct CloudSyncTurnOffView: View {
                     case .hold: hold
                     }
                 }
-                .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .padding(24).readableWidth(.form)
                 .animation(.snappy, value: step)
             }
             .background(Color(uiColor: .systemGroupedBackground))
@@ -540,7 +540,7 @@ struct DeleteAllDataView: View {
                         }
                     }
                 }
-                .padding(24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                .padding(24).readableWidth(.form)
                 .animation(.snappy, value: step)
             }
             .background(Color(uiColor: .systemGroupedBackground))

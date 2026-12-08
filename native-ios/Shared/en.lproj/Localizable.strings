@@ -4104,3 +4104,15 @@
 "The files in the folder are not deleted. Works you saved from it stay in Saved but can’t open until you connect the folder again." = "The files in the folder are not deleted. Works you saved from it stay in Saved but can’t open until you connect the folder again.";
 "The files stay in this folder; TEGNAL only reads them. Lists read the folder again when you pull to refresh. What you save from a folder stays on this device: it isn’t synced to your other devices." = "The files stay in this folder; TEGNAL only reads them. Lists read the folder again when you pull to refresh. What you save from a folder stays on this device: it isn’t synced to your other devices.";
 "This folder can’t be opened. Pick a folder on this device or in iCloud Drive." = "This folder can’t be opened. Pick a folder on this device or in iCloud Drive.";
+
+"Show the Cover Alone" = "Show the Cover Alone";
+"When two pages show side by side, the first page shows by itself and the pages after it pair up as in a printed book, so a picture drawn across two facing pages meets in the middle." = "When two pages show side by side, the first page shows by itself and the pages after it pair up as in a printed book, so a picture drawn across two facing pages meets in the middle.";
+"Settings…" = "Settings…";
+"video.key.playPause" = "Play or Pause";
+"video.key.back" = "Back 10 Seconds";
+"video.key.forward" = "Forward 10 Seconds";
+"video.key.mute" = "Mute or Unmute";
+"video.key.fullScreen" = "Full Screen";
+"video.key.exitFullScreen" = "Exit Full Screen";
+"video.key.next" = "Next Video";
+"video.key.minimize" = "Shrink Player";

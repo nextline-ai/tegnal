@@ -11,6 +11,7 @@ import '../study/study_result_view.dart' show StudyConfetti;
 import 'study_kit.dart';
 import 'study_reactions.dart';
 import '../design/announce.dart';
+import '../design/layout_metrics.dart';
 
 // The 보석 a 2D AI 배우기 lesson paid, opened from a treasure chest. Ported from `StudyChestPage`, `StudyChest` and
 // `StudyChestArt` in `StudyReactions.swift`; the chest is painted on the same 220 × 200 grid.
@@ -152,7 +153,7 @@ class _StudyChestPageState extends State<StudyChestPage> with TickerProviderStat
                 constraints: BoxConstraints(minHeight: math.max(0, constraints.maxHeight - MediaQuery.paddingOf(context).top), minWidth: constraints.maxWidth),
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
+                    constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
                       child: Column(

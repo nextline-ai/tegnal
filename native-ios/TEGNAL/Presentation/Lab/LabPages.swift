@@ -637,7 +637,7 @@ struct LabDiagnosisView: View {
     /// Who made the lab, before its first question.
     private var creator: some View {
         ScrollView {
-            CreatorProfile(onboarding: true).padding(.horizontal, 16).padding(.top, 8).frame(maxWidth: 560).frame(maxWidth: .infinity)
+            CreatorProfile(onboarding: true).padding(.horizontal, 16).padding(.top, 8).readableWidth(.form)
         }
         .safeAreaInset(edge: .bottom) {
             Button { LabHaptic.tick(); introduced = true } label: { Text(L10n.text("Continue")).frame(maxWidth: .infinity) }

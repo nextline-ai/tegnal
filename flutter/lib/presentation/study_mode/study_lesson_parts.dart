@@ -11,6 +11,7 @@ import '../design/tegnal_theme.dart';
 import '../study/study_widgets.dart';
 import 'study_kit.dart';
 import 'study_reactions.dart';
+import '../design/layout_metrics.dart';
 
 // The pieces every lesson step is built from. Ported from the "Shared pieces" of `StudyLessonView.swift`.
 
@@ -146,7 +147,7 @@ class StudyStepFrame extends StatelessWidget {
                 padding: EdgeInsets.only(bottom: hidden ? bottom : 0),
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 600),
+                    constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                     child: Padding(
                       padding: const EdgeInsets.only(left: 18, right: 18, top: 8, bottom: 20),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 18, children: children),
@@ -163,7 +164,7 @@ class StudyStepFrame extends StatelessWidget {
                 padding: EdgeInsets.only(left: 18, right: 18, top: 10, bottom: 10 + bottom),
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 600),
+                    constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       spacing: 6,

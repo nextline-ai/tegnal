@@ -43,6 +43,11 @@ struct NativeReaderView: View {
     @State private var viewerSize: CGSize = ReaderLayout.windowSize
     /// Pages shown side by side right now.
     private var pagesPerSpread: Int { ReaderLayout.resolved(pagesPreference, size: viewerSize, mode: mode) }
+    @SwiftUI.AppStorage(ReaderLayout.coverKey, store: ReaderPreferences.defaults) private var coverPreference = true
+    /// Two-page spreads with the cover by itself (`ReaderLayout.coverAlone`).
+    private var coverAlone: Bool { ReaderLayout.coverAlone(coverPreference, count: pagesPerSpread, mode: mode) }
+    /// Pages the current spread shows: one for the cover alone or a short last spread.
+    private var spreadLength: Int { ReaderLayout.length(at: currentPage, count: pagesPerSpread, total: gallery?.pages.count ?? 0, coverAlone: coverAlone) }
     @SwiftUI.AppStorage("reader.autoAdvance", store: ReaderPreferences.defaults) private var autoAdvance = false
     @SwiftUI.AppStorage("reader.autoSeconds", store: ReaderPreferences.defaults) private var autoSeconds = 10.0
     @SwiftUI.AppStorage("reader.helpHidden", store: ReaderPreferences.defaults) private var helpHidden = false
@@ -108,9 +113,11 @@ struct NativeReaderView: View {
         _opening = State(initialValue: opening)
         if let cached = source.cachedGallery(galleryID) {
             _gallery = State(initialValue: cached)
+            let mode = ReaderPreferences.defaults.string(forKey: "reader.mode") ?? ReaderMode.horizontal.rawValue
             let pages = ReaderLayout.resolved(ReaderPreferences.defaults.object(forKey: ReaderLayout.pagesKey) as? Int ?? ReaderLayout.automatic,
-                                              size: ReaderLayout.windowSize, mode: ReaderPreferences.defaults.string(forKey: "reader.mode") ?? ReaderMode.horizontal.rawValue)
-            _currentPage = State(initialValue: ReaderLayout.initialPage(opening.initialPage, saved: 0, total: cached.pages.count, count: pages))
+                                              size: ReaderLayout.windowSize, mode: mode)
+            let cover = ReaderLayout.coverAlone(ReaderPreferences.defaults.object(forKey: ReaderLayout.coverKey) as? Bool ?? true, count: pages, mode: mode)
+            _currentPage = State(initialValue: ReaderLayout.initialPage(opening.initialPage, saved: 0, total: cached.pages.count, count: pages, coverAlone: cover))
         }
     }
 
@@ -267,7 +274,7 @@ struct NativeReaderView: View {
         .alert(L10n.text("Go to Page"), isPresented: $showJump) {
             TextField(L10n.text("Page Number"), text: $jumpText).keyboardType(.numberPad)
             Button(L10n.text("Go")) {
-                if let page = Int(jumpText), let gallery { currentPage = ReaderLayout.start(min(max(page - 1, 0), gallery.pages.count - 1), count: pagesPerSpread) }
+                if let page = Int(jumpText), let gallery { currentPage = ReaderLayout.start(min(max(page - 1, 0), gallery.pages.count - 1), count: pagesPerSpread, coverAlone: coverAlone) }
             }
             Button(L10n.text("Cancel"), role: .cancel) {}
         }
@@ -309,7 +316,7 @@ struct NativeReaderView: View {
         .task(id: "\(retry):\(opening.needsConfirmation)") {
             await loadGallery()
         }
-        .task(id: "\(currentPage):\(pagesPerSpread):\(prefetch):\(gallery?.id ?? 0):\(mayPrefetch)") {
+        .task(id: "\(currentPage):\(pagesPerSpread):\(coverAlone):\(prefetch):\(gallery?.id ?? 0):\(mayPrefetch)") {
             guard !Task.isCancelled else { return }
             guard mayPrefetch, prefetch > 0, let gallery, gallery.pages.indices.contains(currentPage) else {
                 pagePrefetcher.cancel(); return
@@ -317,7 +324,7 @@ struct NativeReaderView: View {
             let allowed = await images.canPrefetch
             guard !Task.isCancelled else { return }
             if allowed {
-                pagePrefetcher.update(gallery: gallery, images: images, current: currentPage, count: prefetch, visibleCount: pagesPerSpread)
+                pagePrefetcher.update(gallery: gallery, images: images, current: currentPage, count: prefetch, visibleCount: spreadLength)
             } else { pagePrefetcher.cancel() }
         }
         .workSaveFeedback($saveFeedback, identifier: "reader.toast")
@@ -333,22 +340,22 @@ struct NativeReaderView: View {
                 try await Task.sleep(for: .seconds(min(120, max(2, autoSeconds))))
                 try Task.checkCancellation()
                 if stepsThroughPage(1) { autoSteps += 1; return }
-                let next = ReaderLayout.next(currentPage, delta: 1, count: pagesPerSpread, total: gallery.pages.count)
+                let next = ReaderLayout.next(currentPage, delta: 1, count: pagesPerSpread, total: gallery.pages.count, coverAlone: coverAlone)
                 if next == currentPage { autoAdvance = false } else { currentPage = next }
             } catch {}
         }
-        .onChange(of: "\(mode):\(rtl):\(pagesPerSpread)") { _, _ in
+        .onChange(of: "\(mode):\(rtl):\(pagesPerSpread):\(coverAlone)") { _, _ in
             viewports = [:]; zoomedPages = []; zoomed = false
             followTranslation()
         }
-        .onChange(of: pagesPerSpread) { _, count in currentPage = ReaderLayout.start(currentPage, count: count) }
+        .onChange(of: "\(pagesPerSpread):\(coverAlone)") { _, _ in currentPage = ReaderLayout.start(currentPage, count: pagesPerSpread, coverAlone: coverAlone) }
         .onChange(of: currentPage) { _, page in
-            let start = ReaderLayout.start(page, count: pagesPerSpread)
+            let start = ReaderLayout.start(page, count: pagesPerSpread, coverAlone: coverAlone)
             if start != page { currentPage = start }
             translationRequest = nil
             if mode != ReaderMode.continuous.rawValue {
                 // A page of the new spread may already have told what part of it shows (a long page, laid out as it came in).
-                let shown = start..<(start + ReaderLayout.count(pagesPerSpread))
+                let shown = start..<(start + ReaderLayout.length(at: start, count: pagesPerSpread, total: gallery?.pages.count ?? 0, coverAlone: coverAlone))
                 viewports = viewports.filter { shown.contains($0.key) }; zoomed = false; zoomedPages = []
             }
             if savesProgress && !opening.needsConfirmation { ReaderPreferences.defaults.set(page + 1, forKey: "reader_page_\(galleryID)") }
@@ -418,7 +425,7 @@ struct NativeReaderView: View {
     private var viewingActive: Bool { readerActive && gallery != nil && sheet == nil }
     private func showViewingPage() {
         guard let gallery, !gallery.pages.isEmpty else { return }
-        let isLast = currentPage + ReaderLayout.count(pagesPerSpread) >= gallery.pages.count
+        let isLast = currentPage + spreadLength >= gallery.pages.count
         viewing.show(currentPage, isLast: isLast)
         // Read to the end, a work waiting in Up Next has been read.
         if isLast {
@@ -441,8 +448,8 @@ struct NativeReaderView: View {
         } else {
             ReaderPager(gallery: gallery, images: images, vertical: mode == ReaderMode.vertical.rawValue, rtl: rtl,
                         current: $currentPage, tap: tapped, gesture: viewerGesture, count: ReaderLayout.count(pagesPerSpread), viewport: viewportChanged, isActive: readerActive,
-                        turn: accessibleTurn, steps: pageSteps)
-                .id("\(gallery.id):\(mode):\(rtl):\(pagesPerSpread)")
+                        turn: accessibleTurn, steps: pageSteps, coverAlone: coverAlone)
+                .id("\(gallery.id):\(mode):\(rtl):\(pagesPerSpread):\(coverAlone)")
         }
     }
 
@@ -457,7 +464,7 @@ struct NativeReaderView: View {
                         .background(Capsule().fill(.white.opacity(0.12)))
                 }.accessibilityLabel(L10n.text("Page %@ / %@", String(describing: currentPage + 1), String(describing: gallery?.pages.count ?? 0))).accessibilityIdentifier("reader.position")
                 ViewerQuickMenuCircle(icon: "chevron.right", label: L10n.text("Next Page")) { move(1) }
-                    .disabled(currentPage + ReaderLayout.count(pagesPerSpread) >= (gallery?.pages.count ?? 1)).accessibilityIdentifier("reader.next")
+                    .disabled(currentPage + spreadLength >= (gallery?.pages.count ?? 1)).accessibilityIdentifier("reader.next")
                 ViewerQuickMenuCircle(icon: "xmark", label: L10n.text("Close Menu")) { withAnimation(Self.menuMotion) { menuVisible = false } }
                     .accessibilityIdentifier("reader.menu.close")
             }
@@ -483,7 +490,7 @@ struct NativeReaderView: View {
                 .frame(height: 72)
                 .modifier(ReadingQueueBarBackground())
                 .environment(\.colorScheme, .dark)
-                .frame(maxWidth: 560)
+                .frame(maxWidth: ReadableWidth.form.rawValue)
                 .offset(x: queueBarDrag)
                 // Ahead of the bar's buttons, so a swipe never reads as a tap.
                 .highPriorityGesture(DragGesture(minimumDistance: 12)
@@ -596,6 +603,8 @@ struct NativeReaderView: View {
         switch command {
         case .previous: advance(rtl ? 1 : -1)
         case .next: advance(rtl ? -1 : 1)
+        case .forward: advance(1)
+        case .back: advance(-1)
         case .menu: withAnimation(Self.menuMotion) { menuVisible.toggle() }
         case .favorite: bookmark()
         case .details: sheet = .information
@@ -614,7 +623,7 @@ struct NativeReaderView: View {
         move(delta)
     }
     private func stepsThroughPage(_ delta: Int) -> Bool {
-        mode != ReaderMode.continuous.rawValue && pageSteps.step(delta, spread: currentPage, count: pagesPerSpread)
+        mode != ReaderMode.continuous.rawValue && pageSteps.step(delta, spread: currentPage, count: spreadLength)
     }
     /// VoiceOver's Next Page and Previous Page, and its three-finger swipe: the page turns and its number is read.
     private func accessibleTurn(_ delta: Int) {
@@ -626,7 +635,7 @@ struct NativeReaderView: View {
     }
     private func move(_ delta: Int) {
         guard let gallery else { return }
-        currentPage = ReaderLayout.next(currentPage, delta: delta, count: pagesPerSpread, total: gallery.pages.count)
+        currentPage = ReaderLayout.next(currentPage, delta: delta, count: pagesPerSpread, total: gallery.pages.count, coverAlone: coverAlone)
     }
     private func advanceGuide() {
         switch guide.step {
@@ -799,7 +808,7 @@ struct NativeReaderView: View {
         guard translation.isOn, let gallery else { return }
         let scrolling = mode == ReaderMode.continuous.rawValue
         let page = retryCurrent ? retryPage : currentPage
-        translation.follow(gallery: gallery, index: page, count: ReaderLayout.count(pagesPerSpread),
+        translation.follow(gallery: gallery, index: page, count: scrolling ? ReaderLayout.count(pagesPerSpread) : spreadLength,
                            images: images, rightToLeft: rtl, retryCurrent: retryCurrent,
                            visibleSpreads: scrolling ? visibleTranslationSpreads : [], prepareNext: true,
                            retryArea: retryCurrent ? viewports[page] : nil)
@@ -807,7 +816,7 @@ struct NativeReaderView: View {
     private func resolveOpening(continuing: Bool) {
         let resolved = opening.resolved(continuing: continuing)
         if let gallery {
-            currentPage = ReaderLayout.initialPage(resolved.page, saved: 0, total: gallery.pages.count, count: pagesPerSpread)
+            currentPage = ReaderLayout.initialPage(resolved.page, saved: 0, total: gallery.pages.count, count: pagesPerSpread, coverAlone: coverAlone)
         }
         opening = resolved
     }
@@ -833,7 +842,7 @@ struct NativeReaderView: View {
             else { value = try await source.gallery(galleryID) }
             try Task.checkCancellation()
             if gallery == nil {
-                currentPage = ReaderLayout.initialPage(opening.initialPage, saved: 0, total: value.pages.count, count: pagesPerSpread)
+                currentPage = ReaderLayout.initialPage(opening.initialPage, saved: 0, total: value.pages.count, count: pagesPerSpread, coverAlone: coverAlone)
                 gallery = value
                 // Opened straight into the reader, the work information that says so was skipped.
                 if let site = (source as? SiteFallbackContent)?.servingSite(for: galleryID) {
@@ -892,7 +901,7 @@ struct ViewerQuickMenuPanel<Navigation: View, Actions: View>: View {
             actions
         }
         .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 28)
-        .frame(maxWidth: 560)
+        .frame(maxWidth: ReadableWidth.form.rawValue)
         .foregroundStyle(.white).tint(.white).buttonStyle(.plain)
         .modifier(ViewerPanelGlass())
         .offset(y: pull)

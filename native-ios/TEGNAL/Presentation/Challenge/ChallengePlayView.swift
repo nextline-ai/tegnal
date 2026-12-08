@@ -33,7 +33,7 @@ struct ChallengePlayView: View {
     var body: some View {
         Group {
             if controller.session.phase == .ended {
-                ScrollView { VStack(spacing: 28) { ending }.frame(maxWidth: 640).padding(24).frame(maxWidth: .infinity) }
+                ScrollView { VStack(spacing: 28) { ending }.frame(maxWidth: ReadableWidth.text.rawValue).padding(24).frame(maxWidth: .infinity) }
             } else {
                 ChallengeReferenceView(controller: controller, source: source, header: AnyView(controls))
             }

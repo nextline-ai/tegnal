@@ -90,7 +90,7 @@ struct ChallengeLibraryView: View {
             }
         }
         .navigationTitle(L10n.text("Challenge Roulette"))
-        .navigationBarTitleDisplayMode(.inline)
+        .settingsTitleMode()
         .appSheet(item: $editing, onDismiss: reload) { game in
             ChallengeEditorView(game: game, store: store)
         }
