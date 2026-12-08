@@ -45,6 +45,8 @@ import 'site_notice_banner.dart';
 import '../booru/censor_settings_view.dart';
 import '../../core/usage/usage_ledger.dart';
 import '../../core/usage/usage_recorder.dart';
+import '../navigation/app_commands.dart';
+import '../design/pointer_hover.dart';
 
 /// Explore: the connected site's latest works with language, category and sort
 /// filters, and the shared search field above them (`GalleryFeedView`).
@@ -127,6 +129,9 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   late String _openedCategory = '';
   late final _search = TextEditingController(text: widget.initialQuery);
   final _searchFocus = FocusNode();
+
+  /// Ctrl+F puts the keyboard in the search field while this Explore shows.
+  late final VoidCallback _stopWatchingSearch;
   final _scroll = ScrollController();
   List<String> _history = [];
   List<String> _saved = [];
@@ -203,6 +208,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
   @override
   void initState() {
     super.initState();
+    _stopWatchingSearch = watchSearchCommand(this, _searchFocus);
     _scroll.addListener(_onScroll);
     _searchFocus.addListener(() {
       if (_searchFocus.hasFocus) _reloadSearches();
@@ -387,6 +393,7 @@ class _ExploreViewState extends State<ExploreView> with ComicsListLayout {
     _loader.dispose();
     _suggestionTimer?.cancel();
     _search.dispose();
+    _stopWatchingSearch();
     _searchFocus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -1150,7 +1157,7 @@ class _GalleryGridCardState extends State<_GalleryGridCard> {
         ),
       ],
     );
-    if (hold == null) return GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.open, child: card);
+    if (hold == null) return GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.open, child: HoverHighlight(radius: style.radius(12), child: card));
     // Each gesture does what Settings chose; moved after the hold, a work is still carried down
     // to Up Next.
     return ValueListenableBuilder<int>(
@@ -1165,7 +1172,7 @@ class _GalleryGridCardState extends State<_GalleryGridCard> {
           item: _item,
           image: () => widget.preview?.displayImage,
           cover: () => _cover(),
-          child: card,
+          child: HoverHighlight(radius: style.radius(12), child: card),
         ),
       ),
     );

@@ -57,6 +57,7 @@ import '../design/announce.dart';
 import '../chat/chat_pet_view.dart' show ChatHandoffCloser, ChatPet, ChatPetPlace;
 import '../../core/usage/usage_ledger.dart';
 import '../../core/usage/usage_recorder.dart';
+import '../design/layout_metrics.dart';
 
 /// The next page of a feed, handed to an open viewer.
 class BooruViewerBatch {
@@ -1495,7 +1496,7 @@ class BooruMediaFailureView extends StatelessWidget {
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(vertical: 24),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
+                  constraints: BoxConstraints(maxWidth: ReadableWidth.notice.value),
                   child: connection != null && !removed
                       ? _connectionHelp(context, connection!, page)
                       : Column(

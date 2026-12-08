@@ -14,6 +14,7 @@ import '../../core/content/website_detection.dart';
 import '../../core/local_folders/local_folders.dart';
 import '../local_folders/local_folder_views.dart';
 import '../../core/support/l10n.dart';
+import '../design/layout_metrics.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
 import '../library/folder_order_view.dart';
@@ -192,7 +193,7 @@ class WebsiteSetupView extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(24, topInset + 24, 24, bottomInset + 24),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
+            constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

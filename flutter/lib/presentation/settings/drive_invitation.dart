@@ -5,6 +5,7 @@ import '../../core/downloads/download_store.dart' show FileByteCount;
 import '../../core/storage/app_database.dart';
 import '../../core/support/l10n.dart';
 import '../../core/sync/library_drive_sync.dart';
+import '../design/layout_metrics.dart';
 import '../design/alert_dialog.dart';
 import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
@@ -462,7 +463,7 @@ class _DriveInvitationPageState extends State<DriveInvitationPage> {
               padding: EdgeInsets.fromLTRB(24, media.padding.top + 32, 24, 24 + 69 + 40 + media.padding.bottom),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
+                  constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                   child: DriveInvitationContent(footprint: widget.footprint),
                 ),
               ),

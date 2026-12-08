@@ -15,10 +15,12 @@ import '../booru/booru_common.dart';
 import '../design/alert_dialog.dart';
 import '../design/app_sheet.dart';
 import '../design/glass.dart';
+import '../design/layout_metrics.dart';
 import '../design/grouped_form.dart';
 import '../design/system_colors.dart';
 import '../design/tegnal_theme.dart';
 import '../navigation/app_header.dart' show rootBarHeight;
+import '../navigation/root_tab_view.dart' show TopTabBar, topTabBarHeight, topTabBarInset;
 import 'chat_bot_info_view.dart';
 import 'chat_conversation_view.dart';
 import 'chat_kit.dart';
@@ -76,6 +78,7 @@ class _ChatAreaState extends State<ChatArea> {
 
   @override
   void dispose() {
+    _selectedThread.dispose();
     for (final depth in _depth.values) {
       depth.dispose();
     }
@@ -95,21 +98,42 @@ class _ChatAreaState extends State<ChatArea> {
     ),
   );
 
-  void _openThread(String id) => _current?.push(
-    CupertinoPageRoute<void>(
-      builder: (context) => ChatConversationView(chat: chat, thread: id, booru: widget.booru),
-    ),
-  );
+  /// The conversation open beside the list on a wide window; the newest when none was chosen.
+  final _selectedThread = ValueNotifier<String?>(null);
+
+  /// 채팅 lays out as the list beside the open conversation: the window splits and that tab shows nothing pushed.
+  bool get _chatsSplit => LayoutClass.of(context).splits && _tab == ChatAreaTab.chats && _depth[ChatAreaTab.chats]!.value <= 1;
+
+  void _openThread(String id) {
+    if (_chatsSplit) {
+      _selectedThread.value = id;
+      return;
+    }
+    _current?.push(
+      CupertinoPageRoute<void>(
+        builder: (context) => ChatConversationView(chat: chat, thread: id, booru: widget.booru),
+      ),
+    );
+  }
 
   Widget _root(ChatAreaTab tab) => switch (tab) {
     ChatAreaTab.characters => _CharactersRoot(chat: chat, open: _openBot, showMe: () => _select(ChatAreaTab.me)),
-    ChatAreaTab.chats => ChatThreadsView(chat: chat, open: _openThread, browse: () => _select(ChatAreaTab.characters)),
+    ChatAreaTab.chats => ChatThreadsSplit(
+      chat: chat,
+      booru: widget.booru,
+      selected: _selectedThread,
+      open: _openThread,
+      browse: () => _select(ChatAreaTab.characters),
+    ),
     ChatAreaTab.me => ChatMeView(chat: chat),
   };
 
   @override
   Widget build(BuildContext context) {
     final indigo = SystemColors.indigo.resolveFrom(context);
+    // A tablet or a computer: the tabs in a capsule at the top, as iPadOS draws the area's TabView (iOS ChatArea).
+    final atTop = usesTabletChrome(context);
+    final media = MediaQuery.of(context);
     return CupertinoTheme(
       data: CupertinoTheme.of(context).copyWith(primaryColor: indigo),
       child: KeyedSubtree(
@@ -131,31 +155,71 @@ class _ChatAreaState extends State<ChatArea> {
                           child: NavigatorPopHandler<Object?>(
                             enabled: tab == _tab && _depth[tab]!.value > 1,
                             onPopWithResult: (_) => _navigators[tab]!.currentState?.maybePop(),
-                            child: Navigator(
-                              key: _navigators[tab],
-                              observers: [_depth[tab]!.observer],
-                              onGenerateRoute: (settings) => CupertinoPageRoute<void>(settings: settings, builder: (context) => _root(tab)),
+                            // Under the tabs at the top, each tab's header sits a row lower, as the library's do.
+                            child: MediaQuery(
+                              data: atTop
+                                  ? media.copyWith(
+                                      padding: media.padding.copyWith(top: media.padding.top + topTabBarInset),
+                                      viewPadding: media.viewPadding.copyWith(top: media.viewPadding.top + topTabBarInset),
+                                    )
+                                  : media,
+                              child: Navigator(
+                                key: _navigators[tab],
+                                observers: [_depth[tab]!.observer],
+                                onGenerateRoute: (settings) => CupertinoPageRoute<void>(settings: settings, builder: (context) => _root(tab)),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                // The dock steps aside once a tab has pushed something (a page or a conversation).
+                if (atTop)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: media.padding.top + 8,
+                    child: ListenableBuilder(
+                      listenable: _depth[_tab]!,
+                      builder: (context, _) {
+                        // A pushed page or conversation covers the area's top, so the tabs step aside there.
+                        final shown = _depth[_tab]!.value <= 1;
+                        return IgnorePointer(
+                          ignoring: !shown,
+                          child: AnimatedOpacity(
+                            opacity: shown ? 1 : 0,
+                            duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 200),
+                            child: Center(child: ChatTopTabs(current: _tab, select: _select, tint: indigo)),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                // The dock steps aside once a tab has pushed something (a page or a conversation). Beside an open
+                // conversation it keeps to the list's column, clear of the conversation's input.
+                if (!atTop)
                 Positioned(
                   left: 0,
                   right: 0,
                   bottom: math.max(21, MediaQuery.paddingOf(context).bottom - 13),
                   child: ListenableBuilder(
-                    listenable: _depth[_tab]!,
+                    listenable: Listenable.merge([_depth[_tab]!, chat]),
                     builder: (context, _) {
                       final shown = _depth[_tab]!.value <= 1;
-                      return IgnorePointer(
-                        ignoring: !shown,
-                        child: AnimatedSlide(
-                          offset: shown ? Offset.zero : const Offset(0, 1.6),
-                          duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 280),
-                          curve: Curves.easeOutCubic,
-                          child: ChatDock(current: _tab, select: _select, tint: indigo),
+                      final layoutClass = LayoutClass.of(context);
+                      final beside = _tab == ChatAreaTab.chats && shown && layoutClass.splits && chat.recentThreads.isNotEmpty;
+                      final duration = Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 280);
+                      return AnimatedPadding(
+                        padding: EdgeInsets.only(right: beside ? math.max(0, MediaQuery.sizeOf(context).width - ChatThreadsSplit.listWidth(layoutClass)) : 0),
+                        duration: duration,
+                        curve: Curves.easeOutCubic,
+                        child: IgnorePointer(
+                          ignoring: !shown,
+                          child: AnimatedSlide(
+                            offset: shown ? Offset.zero : const Offset(0, 1.6),
+                            duration: duration,
+                            curve: Curves.easeOutCubic,
+                            child: ChatDock(current: _tab, select: _select, tint: indigo),
+                          ),
                         ),
                       );
                     },
@@ -301,7 +365,66 @@ class ChatDock extends StatelessWidget {
 }
 
 /// Room left under a tab's content for the dock.
-double chatDockClearance(BuildContext context) => ChatDock.height + math.max(21, MediaQuery.paddingOf(context).bottom - 13) + 16;
+double chatDockClearance(BuildContext context) => usesTabletChrome(context)
+    ? MediaQuery.paddingOf(context).bottom + 16
+    : ChatDock.height + math.max(21, MediaQuery.paddingOf(context).bottom - 13) + 16;
+
+/// The area's tabs on a tablet or a computer: one capsule at the top with each tab's title, the chosen one on a
+/// lighter capsule, drawn as the library's top tabs are ([TopTabBar]).
+class ChatTopTabs extends StatelessWidget {
+  const ChatTopTabs({super.key, required this.current, required this.select, required this.tint});
+  final ChatAreaTab current;
+  final ValueChanged<ChatAreaTab> select;
+  final Color tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = TegnalColors.label.resolveFrom(context);
+    final selection = TegnalColors.glassSelection.resolveFrom(context);
+    final items = [
+      (ChatAreaTab.characters, L10n.text('chat.tab.characters')),
+      (ChatAreaTab.chats, L10n.text('chat.tab.chats')),
+      (ChatAreaTab.me, L10n.text('chat.tab.me')),
+    ];
+    return Glass.capsule(
+      key: const ValueKey('chat.topTabs'),
+      child: SizedBox(
+        height: topTabBarHeight,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (tab, title) in items)
+                Semantics(
+                  button: true,
+                  selected: tab == current,
+                  label: title,
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    key: ValueKey('chat.tab.${tab.name}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      select(tab);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      alignment: Alignment.center,
+                      decoration: ShapeDecoration(color: tab == current ? selection : const Color(0x00000000), shape: const StadiumBorder()),
+                      child: Text(title, maxLines: 1, style: TopTabBar.titleStyle(tab == current ? tint : label)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The 캐릭터 tab: the grid under a bar with the close button and the area's title.
 class _CharactersRoot extends StatelessWidget {
@@ -437,12 +560,93 @@ class ChatLargeTitlePage extends StatelessWidget {
 
 // MARK: - 채팅
 
+/// 채팅 as Messages lays out on a wide window: the conversations on the left, the one open on the right (the newest
+/// when none was chosen). The list alone on a compact or medium window, and while there is no conversation.
+class ChatThreadsSplit extends StatefulWidget {
+  const ChatThreadsSplit({super.key, required this.chat, required this.booru, required this.selected, required this.open, required this.browse});
+  final ChatStore chat;
+  final BooruContext booru;
+
+  /// The conversation chosen beside the list; kept by the area, so a conversation it opens shows here.
+  final ValueNotifier<String?> selected;
+
+  /// Opens a conversation from the list alone.
+  final ValueChanged<String> open;
+  final VoidCallback browse;
+
+  /// The list column: as wide as Settings' list, a little more on a wide window.
+  static double listWidth(LayoutClass layoutClass) => layoutClass == LayoutClass.wide ? 400 : 360;
+
+  @override
+  State<ChatThreadsSplit> createState() => _ChatThreadsSplitState();
+}
+
+class _ChatThreadsSplitState extends State<ChatThreadsSplit> {
+  /// The conversation showing beside the list, or null while there is none. Rebuilt only when it changes: the
+  /// conversation follows the store on its own, answer by answer.
+  String? _open;
+
+  @override
+  void initState() {
+    super.initState();
+    _open = _current();
+    widget.chat.addListener(_changed);
+    widget.selected.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.chat.removeListener(_changed);
+    widget.selected.removeListener(_changed);
+    super.dispose();
+  }
+
+  String? _current() {
+    final threads = widget.chat.recentThreads;
+    final chosen = widget.selected.value;
+    return threads.any((thread) => thread.id == chosen) ? chosen : threads.firstOrNull?.id;
+  }
+
+  void _changed() {
+    final open = _current();
+    if (open != _open && mounted) setState(() => _open = open);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layoutClass = LayoutClass.of(context);
+    final open = _open;
+    if (!layoutClass.splits || open == null) return ChatThreadsView(chat: widget.chat, open: widget.open, browse: widget.browse);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: ChatThreadsSplit.listWidth(layoutClass),
+          child: MeasuresLayoutClass(
+            child: ChatThreadsView(chat: widget.chat, open: (id) => widget.selected.value = id, browse: widget.browse, selected: open),
+          ),
+        ),
+        Container(width: 0.5, color: TegnalColors.separator.resolveFrom(context)),
+        Expanded(
+          child: MeasuresLayoutClass(
+            // A new conversation starts its column over.
+            child: ChatConversationView(key: ValueKey('chat.beside.$open'), chat: widget.chat, thread: open, booru: widget.booru, beside: true),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// The 채팅 tab: every conversation, newest first (§8.1). Swipe to delete.
 class ChatThreadsView extends StatefulWidget {
-  const ChatThreadsView({super.key, required this.chat, required this.open, required this.browse});
+  const ChatThreadsView({super.key, required this.chat, required this.open, required this.browse, this.selected});
   final ChatStore chat;
   final ValueChanged<String> open;
   final VoidCallback browse;
+
+  /// Beside the open conversation (a wide window): which one shows there, its row lightly tinted.
+  final String? selected;
 
   @override
   State<ChatThreadsView> createState() => _ChatThreadsViewState();
@@ -525,19 +729,28 @@ class _ChatThreadsViewState extends State<ChatThreadsView> {
               delete: () => chat.deleteThread(thread.id),
               child: Column(
                 children: [
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => widget.open(thread.id),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ChatThreadRow(chat: chat, thread: thread),
+                  Semantics(
+                    selected: widget.selected == null ? null : widget.selected == thread.id,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => widget.open(thread.id),
+                      child: ColoredBox(
+                        color: widget.selected == thread.id ? CupertinoTheme.of(context).primaryColor.withValues(alpha: 0.18) : const Color(0x00000000),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: ChatThreadRow(chat: chat, thread: thread),
+                              ),
+                              // Beside the conversation a row shows it there rather than pushing it.
+                              if (widget.selected == null) ...[
+                                const SizedBox(width: 8),
+                                Icon(CupertinoIcons.chevron_right, size: 15, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
+                              ],
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          Icon(CupertinoIcons.chevron_right, size: 15, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
-                        ],
+                        ),
                       ),
                     ),
                   ),

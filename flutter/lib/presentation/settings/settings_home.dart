@@ -33,6 +33,7 @@ import 'settings_assistant_card.dart';
 import 'settings_control.dart';
 import 'settings_on_device.dart' show GeminiNanoAssistant;
 import 'settings_rows.dart';
+import 'settings_split.dart';
 import '../design/ios_controls.dart';
 
 export 'settings_control.dart';
@@ -109,8 +110,11 @@ enum SettingsCategory {
 
 /// A row that leads with a tile, as the top level of Settings lists its pages.
 class SettingsTileRow extends StatelessWidget implements FormSeparatorInset {
-  const SettingsTileRow({super.key, required this.title, required this.tile, this.subtitle, this.value, this.onTap, this.chevron = true});
+  const SettingsTileRow({super.key, required this.title, required this.tile, this.subtitle, this.value, this.onTap, this.chevron = true, this.splitID});
   final String title;
+
+  /// The page this row opens, in a split Settings' list: marked while it shows beside the list.
+  final String? splitID;
   final String? subtitle;
   final String? value;
   final Widget tile;
@@ -121,9 +125,12 @@ class SettingsTileRow extends StatelessWidget implements FormSeparatorInset {
   double get separatorInset => settingsIconInset;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    child: FormRow(
+  Widget build(BuildContext context) {
+    final split = SettingsSplit.listOf(context);
+    final selected = split != null && splitID != null && split.isShowing(splitID!);
+    final white = const Color(0xFFFFFFFF);
+    final label = selected ? white : TegnalColors.label.resolveFrom(context);
+    final row = FormRow(
       onTap: onTap,
       minHeight: subtitle == null ? 52 : 60,
       separatorInset: separatorInset,
@@ -137,14 +144,17 @@ class SettingsTileRow extends StatelessWidget implements FormSeparatorInset {
           const SizedBox(width: 16),
           Expanded(
             child: subtitle == null
-                ? Text(title, style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context)))
+                ? Text(title, style: TegnalType.style(17, color: label))
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(title, style: TegnalType.style(17, color: TegnalColors.label.resolveFrom(context))),
+                      Text(title, style: TegnalType.style(17, color: label)),
                       const SizedBox(height: 2),
-                      Text(subtitle!, style: TegnalType.style(12, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+                      Text(
+                        subtitle!,
+                        style: TegnalType.style(12, color: selected ? white.withValues(alpha: 0.8) : TegnalColors.secondaryLabel.resolveFrom(context)),
+                      ),
                     ],
                   ),
           ),
@@ -153,15 +163,22 @@ class SettingsTileRow extends StatelessWidget implements FormSeparatorInset {
               value!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)),
+              style: TegnalType.style(17, color: selected ? white.withValues(alpha: 0.8) : TegnalColors.secondaryLabel.resolveFrom(context)),
             ),
             const SizedBox(width: 6),
           ],
-          if (chevron) Icon(CupertinoIcons.chevron_right, size: 15, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
+          // A split list's page rows are buttons that show their page beside it, without the chevron of a push.
+          if (chevron && (split == null || splitID == null))
+            Icon(CupertinoIcons.chevron_right, size: 15, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
         ],
       ),
-    ),
-  );
+    );
+    return Semantics(
+      button: true,
+      selected: split != null && splitID != null ? selected : null,
+      child: selected ? SettingsSplitSelection(child: row) : row,
+    );
+  }
 }
 
 /// `SettingsItem`: one setting or page search finds, as in iOS's `SettingsCatalog`, and the Settings Assistant changes
@@ -1145,7 +1162,24 @@ class _SettingsHomeState extends State<SettingsHome> {
   void initState() {
     super.initState();
     _query.addListener(() => setState(() {}));
+    // A split Settings opens on its first page, Explore & Search (Appearance in video mode), until one is chosen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final split = SettingsSplit.listOf(context);
+      if (split == null || split.page != null) return;
+      _open(SettingsCategory.groupsFor(video: widget.video).first.first);
+    });
   }
+
+  /// Opens a page: pushed in a single stack; in a split one shown beside the list, its row marked. Search results and
+  /// the Settings Assistant's Open buttons go through here too.
+  void _open(SettingsCategory category) {
+    final split = SettingsSplit.listOf(context);
+    if (split == null) return widget.open(category);
+    split.tapping(_splitID(category), () => widget.open(category));
+  }
+
+  static String _splitID(SettingsCategory category) => 'category.${category.name}';
 
   @override
   void dispose() {
@@ -1174,14 +1208,15 @@ class _SettingsHomeState extends State<SettingsHome> {
       builder: (context, _) => SettingsAssistantCard(
         assistant: _assistant,
         suggestions: [for (final key in _suggestionKeys) L10n.text(key)],
-        minHeight: MediaQuery.sizeOf(context).height * 0.7,
+        // Beside a page the list is a column of rows: the card keeps to its content.
+        minHeight: SettingsSplit.listOf(context) == null ? MediaQuery.sizeOf(context).height * 0.7 : 0,
         credits: chat.credits,
         onDevice: _assistant.onDevice?.name,
         onDeviceStatus: GeminiNanoAssistant.status,
         onDeviceDownload: GeminiNanoAssistant.download,
         ask: _ask,
         undo: (turn) => _assistant.undo(turn, env: env, booru: widget.booru, video: widget.video),
-        open: widget.open,
+        open: _open,
       ),
     );
   }
@@ -1221,7 +1256,8 @@ class _SettingsHomeState extends State<SettingsHome> {
     title: category.title,
     tile: _tile(category),
     value: category == SettingsCategory.addons && (widget.addonsCount ?? 0) > 0 ? '${widget.addonsCount}' : null,
-    onTap: () => widget.open(category),
+    splitID: _splitID(category),
+    onTap: () => _open(category),
   );
 
   /// Whether the home scene is in use and can be returned to.
@@ -1273,7 +1309,8 @@ class _SettingsHomeState extends State<SettingsHome> {
                   title: item.title,
                   subtitle: item.category.title,
                   tile: _tile(item.category),
-                  onTap: () => widget.open(item.category),
+                  splitID: _splitID(item.category),
+                  onTap: () => _open(item.category),
                 ),
             ],
           )

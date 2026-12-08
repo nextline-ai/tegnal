@@ -12,6 +12,7 @@ import 'study_kit.dart';
 import 'study_lesson_view.dart';
 import 'study_mode_model.dart';
 import 'study_reactions.dart';
+import '../design/layout_metrics.dart';
 
 /// What learning mode shows on a first visit and after a reset (`StudyWelcomeView`): a hello, a daily goal, and how
 /// much the learner already knows. Someone who knows some of it takes the placement test, played in place, which can
@@ -145,7 +146,7 @@ class _StudyWelcomeViewState extends State<StudyWelcomeView> {
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
+                  constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                   child: switch (_page) {
                     0 => _hello(theme),
                     // Who made the course, before the learner commits a daily goal to it.
@@ -164,7 +165,7 @@ class _StudyWelcomeViewState extends State<StudyWelcomeView> {
             padding: EdgeInsets.fromLTRB(18, 10, 18, 10 + media.padding.bottom),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+                constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                 child: StudyMainButton(
                   key: const Key('study.welcome.next'),
                   title: L10n.text(title),
@@ -503,7 +504,7 @@ class _StudyPlacementResultState extends State<StudyPlacementResult> {
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 560),
+                      constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                       child: Column(
                         spacing: 20,
                         children: [
@@ -613,7 +614,7 @@ class _StudyPlacementResultState extends State<StudyPlacementResult> {
             padding: EdgeInsets.fromLTRB(18, 10, 18, 10 + media.padding.bottom),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
+                constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                 child: StudyMainButton(
                   key: const Key('study.done'),
                   title: L10n.text('Start Learning'),

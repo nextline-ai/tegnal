@@ -3667,5 +3667,9 @@
  "The files in the folder are not deleted. Works you saved from it stay in Saved but can’t open until you connect the folder again.": "폴더 안의 파일은 지워지지 않습니다. 이 폴더에서 저장한 작품은 보관함에 남지만, 폴더를 다시 연결해야 열 수 있습니다.",
  "The files stay in this folder; TEGNAL only reads them. Lists read the folder again when you pull to refresh. What you save from a folder stays on this device: it isn’t synced to your other devices.": "파일은 이 폴더에 그대로 있고 TEGNAL은 읽기만 합니다. 목록을 당겨서 새로 고치면 폴더를 다시 읽습니다. 폴더에서 저장한 항목은 이 기기에만 남고 다른 기기와 동기화되지 않습니다.",
  "This folder can’t be opened. Pick a folder on this device or in iCloud Drive.": "이 폴더를 열 수 없습니다. 이 기기나 iCloud Drive에 있는 폴더를 고르세요.",
- "This folder can’t be opened. Pick another folder on this device.": "이 폴더를 열 수 없습니다. 이 기기의 다른 폴더를 고르세요."
+ "This folder can’t be opened. Pick another folder on this device.": "이 폴더를 열 수 없습니다. 이 기기의 다른 폴더를 고르세요.",
+ "Show the Cover Alone": "표지 따로 보기",
+ "When two pages show side by side, the first page shows by itself and the pages after it pair up as in a printed book, so a picture drawn across two facing pages meets in the middle.": "두 쪽을 나란히 볼 때 첫 쪽은 혼자 보여 주고, 그 뒤는 책처럼 짝을 지어 두 쪽에 걸친 그림이 가운데에서 이어지게 합니다.",
+ "Show Sidebar": "사이드바 보기",
+ "Hide Sidebar": "사이드바 가리기"
 }

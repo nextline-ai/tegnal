@@ -11,6 +11,7 @@ import '../../core/chat/chat_models.dart';
 import '../../core/chat/chat_store.dart';
 import '../../core/support/l10n.dart';
 import '../booru/booru_common.dart';
+import '../design/layout_metrics.dart';
 import '../design/alert_dialog.dart';
 import '../design/context_menu.dart';
 import '../design/glass.dart';
@@ -35,8 +36,12 @@ abstract final class ChatLayout {
 /// each answer, and the exercise panel over the input bar. Drawn as chat bubbles or as a novel page (§8.3); the More menu
 /// at the top right holds everything else (§8.2).
 class ChatConversationView extends StatefulWidget {
-  const ChatConversationView({super.key, required this.chat, required this.thread, required this.booru});
+  const ChatConversationView({super.key, required this.chat, required this.thread, required this.booru, this.beside = false});
   final ChatStore chat;
+
+  /// Beside the list of conversations (a wide window): a column with the chat's tabs still showing, not a page pushed over
+  /// them, so it has no way back.
+  final bool beside;
 
   /// The conversation it opens with. New conversation and the bot's own list switch it in place.
   final String thread;
@@ -351,23 +356,24 @@ class _ChatConversationViewState extends State<ChatConversationView> {
           height: rootBarHeight,
           child: Stack(
             children: [
-              Positioned(
-                left: 16,
-                top: 0,
-                child: Semantics(
-                  button: true,
-                  label: L10n.text('Back'),
-                  excludeSemantics: true,
-                  child: GestureDetector(
-                    key: const Key('chat.back'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => Navigator.of(context).maybePop(),
-                    child: Glass.circle(
-                      child: SizedBox.square(dimension: 44, child: Icon(CupertinoIcons.chevron_left, size: 22, color: label)),
+              if (!widget.beside)
+                Positioned(
+                  left: 16,
+                  top: 0,
+                  child: Semantics(
+                    button: true,
+                    label: L10n.text('Back'),
+                    excludeSemantics: true,
+                    child: GestureDetector(
+                      key: const Key('chat.back'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => Navigator.of(context).maybePop(),
+                      child: Glass.circle(
+                        child: SizedBox.square(dimension: 44, child: Icon(CupertinoIcons.chevron_left, size: 22, color: label)),
+                      ),
                     ),
                   ),
                 ),
-              ),
               Positioned(
                 left: 72,
                 right: 72,
@@ -607,7 +613,7 @@ class _ChatConversationViewState extends State<ChatConversationView> {
               child: Align(
                 alignment: Alignment.bottomCenter,
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: novel ? ChatNovelStyle.measure : 760),
+                  constraints: BoxConstraints(maxWidth: novel ? ChatNovelStyle.measure : ReadableWidth.text.value),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -774,7 +780,11 @@ class _ChatConversationViewState extends State<ChatConversationView> {
         if (carried == null) return line;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [Center(child: _resultCapsule(context, carried)), const SizedBox(height: 14), line],
+          children: [
+            Center(child: _resultCapsule(context, carried)),
+            const SizedBox(height: 14),
+            line,
+          ],
         );
       case ChatRole.assistant:
         final latest = message.id == messages.lastOrNull?.id;
@@ -1109,7 +1119,7 @@ class _ChatConversationViewState extends State<ChatConversationView> {
             padding: EdgeInsets.fromLTRB(12, 8, 12, 8 + (keyboard ? 0 : media.padding.bottom)),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
+                constraints: BoxConstraints(maxWidth: ReadableWidth.text.value),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [

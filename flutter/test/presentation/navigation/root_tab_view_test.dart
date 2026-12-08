@@ -74,7 +74,7 @@ void main() {
     expect(saved.top, greaterThan(folder.bottom - 1), reason: 'The title sits under its symbol');
   });
 
-  for (final (name, size) in [('phone', const Size(874, 402)), ('tablet', const Size(1376, 1032))]) {
+  for (final (name, size) in [('phone', const Size(874, 402))]) {
     testWidgets('On its side ($name) the bar takes the iPhone landscape form', (tester) async {
       await pumpTabs(tester, size, tab: AppTab.settings);
       final capsule = tester.getRect(find.byKey(const ValueKey('tabBar.compactCapsule')));
@@ -123,5 +123,75 @@ void main() {
     );
     expect(accessory, 78, reason: 'iOS keeps Up Next 78 pt above the bottom edge sideways');
     expect(clearance, 44 + 20 + 16);
+  });
+
+  for (final size in [const Size(1194, 834), const Size(1032, 1376), const Size(744, 1133), const Size(1376, 1032)]) {
+    testWidgets('On a tablet (${size.width.toInt()}×${size.height.toInt()}) the tabs sit in a capsule at the top centre', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+      addTearDown(tester.view.reset);
+      final state = AppState();
+      double? pageTop;
+      double? clearance;
+      double? accessory;
+      Size? pageSize;
+      final page = Builder(
+        builder: (context) {
+          pageTop = MediaQuery.paddingOf(context).top;
+          pageSize = MediaQuery.sizeOf(context);
+          clearance = tabBarClearance(context);
+          accessory = rootAccessoryBottom(context);
+          return const SizedBox.expand();
+        },
+      );
+      await tester.pumpWidget(
+        CupertinoApp(
+          home: RootTabView(state: state, pages: {for (final tab in AppTab.values) tab: tab == AppTab.folders ? page : const SizedBox.expand()}),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(FloatingTabBar), findsNothing, reason: 'No bar at the bottom');
+      final capsule = tester.getRect(find.byKey(const ValueKey('tabBar.topCapsule')));
+      expect(capsule.height, topTabBarHeight);
+      expect(capsule.top, 24 + 8, reason: '8 pt under the status bar');
+      expect(capsule.center.dx, closeTo(size.width / 2, 0.5), reason: 'Centred in the window');
+      for (final title in ['Saved', 'Explore', 'Tags', 'Settings', 'Smart']) {
+        expect(find.text(title), findsOneWidget);
+      }
+      expect(tester.getRect(find.byKey(const ValueKey('tabBar.sidebarButton'))).left, lessThan(tester.getRect(find.text('Saved')).left));
+      // The screen's header row sits under the bar, and the bottom is free for Up Next.
+      expect(pageTop, 24 + topTabBarInset);
+      expect(accessory, 20 + 12);
+      expect(clearance, 20 + 12 + 16);
+      expect(find.byKey(const ValueKey('tabBar.sidebar')), findsNothing, reason: 'The sidebar starts closed');
+
+      await tester.tap(find.text('Explore'));
+      await tester.pumpAndSettle();
+      expect(state.tab, AppTab.works);
+
+      // The button opens the sidebar, which pushes the screens aside and lists the tabs.
+      await tester.tap(find.byKey(const ValueKey('tabBar.sidebarButton')));
+      await tester.pumpAndSettle();
+      final sidebar = tester.getRect(find.byKey(const ValueKey('tabBar.sidebar')));
+      expect(sidebar.left, 8);
+      expect(sidebar.width, tabSidebarWidth);
+      expect(pageSize!.width, size.width - tabSidebarWidth - 8);
+      expect(pageTop, 24, reason: 'With the tabs in the sidebar, the header rises to the top');
+      expect(clearance, 20 + 12 + 16, reason: 'A narrower screen still knows the tabs are not at the bottom');
+      await tester.tap(find.descendant(of: find.byKey(const ValueKey('tabBar.sidebar')), matching: find.text('Tags')));
+      await tester.pumpAndSettle();
+      expect(state.tab, AppTab.artists);
+      await tester.tap(find.byKey(const ValueKey('tabBar.sidebarClose')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tabBar.sidebar')), findsNothing);
+      expect(pageSize!.width, size.width);
+    });
+  }
+
+  testWidgets('A phone on its side keeps the bottom bar, not the tablet capsule', (tester) async {
+    await pumpTabs(tester, const Size(874, 402));
+    expect(find.byKey(const ValueKey('tabBar.topCapsule')), findsNothing);
+    expect(find.byType(FloatingTabBar), findsOneWidget);
   });
 }

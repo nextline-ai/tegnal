@@ -12,6 +12,7 @@ import '../study/study_result_view.dart' show StudyConfetti;
 import 'study_kit.dart';
 import 'study_mode_model.dart';
 import 'study_reactions.dart';
+import '../design/layout_metrics.dart';
 
 // Badges are drawn, not pictured: a metal body with a bevelled rim, a sunken plate, an embossed sign and a light
 // that sweeps across. A badge not yet earned is the same shape in shadow, ringed by how far along it is.
@@ -698,7 +699,7 @@ class StudyAwardsGallery extends StatelessWidget {
                     padding: EdgeInsets.fromLTRB(16, 18, 16, 18 + media.padding.bottom),
                     child: Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 720),
+                        constraints: BoxConstraints(maxWidth: ReadableWidth.text.value),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -1310,7 +1311,7 @@ class _StudyAwardCelebrationState extends State<StudyAwardCelebration> with Tick
       children: [
         Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
+            constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24),
               child: _centered(
@@ -1458,7 +1459,7 @@ class _StudyAwardParadeState extends State<StudyAwardParade> {
             top: false,
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560 + 36),
+                constraints: BoxConstraints(maxWidth: ReadableWidth.form.value + 36),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                   child: StudyMainButton(key: const Key('study.done'), title: L10n.text('Continue'), onPressed: _continue),

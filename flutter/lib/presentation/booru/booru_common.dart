@@ -35,6 +35,7 @@ import '../works/library_site_menu.dart';
 import '../library/folder_arrangement_views.dart' show MediaGroupStrip;
 import '../content/reading_queue_views.dart';
 import '../../core/support/app_platform.dart';
+import '../design/pointer_hover.dart';
 export '../works/saved_fast_scroll.dart' show GridColumnsMemo;
 
 /// What every image-mode screen shares, created once with the root.
@@ -642,7 +643,7 @@ class BooruPostGridSliver extends StatelessWidget {
                     onTap: () => perform(ThumbnailGesture.tap),
                     onDoubleTap: ThumbnailGesture.doubleTap.action(booru: true) == ThumbnailAction.none ? null : () => perform(ThumbnailGesture.doubleTap),
                     bookmark: () => perform(ThumbnailGesture.hold),
-                    child: card,
+                    child: HoverHighlight(radius: style.radius(12), child: card),
                   );
                 },
               )
@@ -651,7 +652,7 @@ class BooruPostGridSliver extends StatelessWidget {
                 onTap: () => selection != null ? toggleSelection?.call(post) : open(post),
                 onLongPress: selection != null || hold == null ? null : () => hold!(cardContext, post),
                 child: selection == null
-                    ? card
+                    ? HoverHighlight(radius: style.radius(12), child: card)
                     : Stack(
                         children: [
                           card,

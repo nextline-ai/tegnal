@@ -30,6 +30,7 @@ import '../settings/website_setup.dart' show showWebsiteConnectionEditor;
 import '../video/video_downloads_view.dart' show VideoSignInView;
 import '../video/video_kit.dart' show VideoRouter, VideoText;
 import 'import_views.dart';
+import '../design/layout_metrics.dart';
 
 /// `ImportHub`: viewing mode's way in for an existing library, on onboarding's import page and in the
 /// import sheet: another app's file, or a website account's favorites.
@@ -483,7 +484,7 @@ class _ImportPage extends StatelessWidget {
               children: [
                 Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
+                    constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
                   ),
                 ),

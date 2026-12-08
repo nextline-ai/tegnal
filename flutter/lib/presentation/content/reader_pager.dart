@@ -37,6 +37,7 @@ class ReaderPager extends StatefulWidget {
     required this.tap,
     required this.gesture,
     required this.count,
+    this.coverAlone = false,
     required this.onZoomChanged,
     this.isActive = true,
     this.move,
@@ -54,6 +55,9 @@ class ReaderPager extends StatefulWidget {
   /// A hold, double tap or two-finger tap given an action in Gestures in the Viewer.
   final ValueChanged<ViewerGesture> gesture;
   final int count;
+
+  /// Two-page spreads with the cover by itself (`ReaderLayout.coverAlone`).
+  final bool coverAlone;
   final void Function(int index, bool zoomed) onZoomChanged;
   final bool isActive;
 
@@ -71,8 +75,9 @@ class _ReaderPagerState extends State<ReaderPager> {
   late final PageController _controller = PageController(initialPage: _spread(widget.current));
   final _zoomed = <int>{};
 
-  int _spread(int page) => page ~/ widget.count;
-  int get _spreads => (widget.gallery.pages.length + widget.count - 1) ~/ widget.count;
+  int _spread(int page) => ReaderLayout.spreadIndex(page, count: widget.count, coverAlone: widget.coverAlone);
+  int _startOf(int spread) => ReaderLayout.startOfSpread(spread, count: widget.count, coverAlone: widget.coverAlone);
+  int get _spreads => ReaderLayout.spreads(widget.gallery.pages.length, count: widget.count, coverAlone: widget.coverAlone);
 
   /// The spread shown before the current one, to tell a step back from a step on.
   int? _cameFrom;
@@ -87,16 +92,17 @@ class _ReaderPagerState extends State<ReaderPager> {
   /// when the spread after it was shown just before.
   bool _arrivesAtEnd(int index) {
     if (!mounted) return false;
-    final current = ReaderLayout.start(widget.current, count: widget.count), spread = ReaderLayout.start(index, count: widget.count);
+    final current = ReaderLayout.start(widget.current, count: widget.count, coverAlone: widget.coverAlone);
+    final spread = ReaderLayout.start(index, count: widget.count, coverAlone: widget.coverAlone);
     if (spread != current) return spread < current;
     final from = _cameFrom;
-    return from != null && from - current == ReaderLayout.count(widget.count);
+    return from != null && from > current;
   }
 
   @override
   void didUpdateWidget(ReaderPager old) {
     super.didUpdateWidget(old);
-    if (old.current != widget.current) _cameFrom = ReaderLayout.start(old.current, count: widget.count);
+    if (old.current != widget.current) _cameFrom = ReaderLayout.start(old.current, count: widget.count, coverAlone: widget.coverAlone);
     widget.longPages?.arrivesAtEnd = _arrivesAtEnd;
     final target = _spread(widget.current);
     if (_controller.hasClients && (_controller.page?.round() ?? target) != target) {
@@ -118,12 +124,12 @@ class _ReaderPagerState extends State<ReaderPager> {
       reverse: widget.rtl && !widget.vertical,
       physics: _zoomed.isEmpty ? const PageScrollPhysics() : const NeverScrollableScrollPhysics(),
       itemCount: _spreads,
-      onPageChanged: (spread) => widget.onPageChanged(spread * widget.count),
+      onPageChanged: (spread) => widget.onPageChanged(_startOf(spread)),
       itemBuilder: (context, spread) => ReaderSpreadView(
         gallery: widget.gallery,
         images: widget.images,
-        start: spread * widget.count,
-        count: widget.count,
+        start: _startOf(spread),
+        count: ReaderLayout.length(_startOf(spread), count: widget.count, total: widget.gallery.pages.length, coverAlone: widget.coverAlone),
         rtl: widget.rtl,
         horizontal: !widget.vertical,
         move: widget.move,

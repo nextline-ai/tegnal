@@ -292,4 +292,51 @@ void main() {
     expect(defaults.integer('reader_page_7'), 12);
     expect(ReaderProgress.saved(7, defaults: defaults), 12);
   });
+
+  // iOS testCoverAloneSpreads: two-page spreads keep the cover alone and pair 2-3, 4-5...
+  test('cover alone spreads', () {
+    final paged = ReaderMode.horizontal.rawValue;
+    expect(ReaderLayout.coverAlone(true, count: 2, mode: paged), isTrue);
+    expect(ReaderLayout.coverAlone(true, count: 1, mode: paged), isFalse);
+    expect(ReaderLayout.coverAlone(true, count: 3, mode: paged), isFalse);
+    expect(ReaderLayout.coverAlone(true, count: 2, mode: ReaderMode.continuous.rawValue), isFalse);
+    expect(ReaderLayout.coverAlone(false, count: 2, mode: paged), isFalse);
+    expect([for (var page = 0; page < 6; page++) ReaderLayout.start(page, count: 2, coverAlone: true)], [0, 1, 1, 3, 3, 5]);
+    expect([for (var page = 0; page < 6; page++) ReaderLayout.start(page, count: 2)], [0, 0, 2, 2, 4, 4]);
+    // Seven pages: [1] [2 3] [4 5] [6 7].
+    expect(ReaderLayout.length(0, count: 2, total: 7, coverAlone: true), 1);
+    expect(ReaderLayout.length(5, count: 2, total: 7, coverAlone: true), 2);
+    // Six pages: [1] [2 3] [4 5] [6].
+    expect(ReaderLayout.length(5, count: 2, total: 6, coverAlone: true), 1);
+    expect(ReaderLayout.next(0, delta: 1, count: 2, total: 6, coverAlone: true), 1);
+    expect(ReaderLayout.next(2, delta: 1, count: 2, total: 6, coverAlone: true), 3);
+    expect(ReaderLayout.next(5, delta: 1, count: 2, total: 6, coverAlone: true), 5);
+    expect(ReaderLayout.next(1, delta: -1, count: 2, total: 6, coverAlone: true), 0);
+    expect(ReaderLayout.next(0, delta: -1, count: 2, total: 6, coverAlone: true), 0);
+    expect(ReaderLayout.step(0, delta: -1, count: 2, coverAlone: true), -1, reason: 'No spread before the cover');
+    expect(ReaderLayout.step(1, delta: 2, count: 2, coverAlone: true), 5);
+    expect(ReaderLayout.initialPage(3, saved: 0, total: 6, count: 2, coverAlone: true), 1, reason: 'Page 3 opens the spread of pages 2-3');
+    // The pager's spread positions agree with the starts.
+    expect(ReaderLayout.spreads(7, count: 2, coverAlone: true), 4);
+    expect(ReaderLayout.spreads(6, count: 2, coverAlone: true), 4);
+    expect(ReaderLayout.spreads(7, count: 2), 4);
+    for (final total in [1, 2, 6, 7]) {
+      for (final cover in [true, false]) {
+        for (var index = 0; index < ReaderLayout.spreads(total, count: 2, coverAlone: cover); index++) {
+          final start = ReaderLayout.startOfSpread(index, count: 2, coverAlone: cover);
+          expect(ReaderLayout.spreadIndex(start, count: 2, coverAlone: cover), index);
+          expect(ReaderLayout.start(start, count: 2, coverAlone: cover), start);
+        }
+      }
+    }
+  });
+
+  test('cover alone setting defaults on and is reset with the viewer settings', () {
+    final defaults = MemoryPreferences();
+    expect(ReaderSettings(defaults).coverAlone, isTrue);
+    defaults.set(ReaderSettingKeys.coverAlone, false);
+    expect(ReaderSettings(defaults).coverAlone, isFalse);
+    ReaderPreferenceReset.reset(booru: false, defaults: defaults);
+    expect(ReaderSettings(defaults).coverAlone, isTrue);
+  });
 }

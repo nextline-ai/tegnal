@@ -6,6 +6,7 @@ import '../design/grouped_form.dart';
 import '../design/tegnal_theme.dart';
 import '../navigation/app_header.dart';
 import '../navigation/root_tab_view.dart';
+import 'settings_split.dart';
 
 /// A screen pushed from Settings: an inline title between a glass back button and
 /// optional trailing controls, over an inset-grouped list on the system background.
@@ -26,6 +27,8 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final top = media.padding.top + rootBarHeight;
+    // Beside a split Settings' list: a large title above the rows; the bar's middle is the mode switch's.
+    if (!sheet && SettingsSplit.isPageRoot(context)) return _largeTitle(context, media, top);
     return ColoredBox(
       color: (sheet ? FormColors.background : FormColors.listBackground).resolveFrom(context),
       child: Stack(
@@ -58,6 +61,51 @@ class SettingsPage extends StatelessWidget {
       ),
     );
   }
+}
+
+extension on SettingsPage {
+  Widget _largeTitle(BuildContext context, MediaQueryData media, double top) => ColoredBox(
+    color: FormColors.listBackground.resolveFrom(context),
+    child: Stack(
+      children: [
+        Positioned.fill(
+          bottom: media.viewInsets.bottom,
+          child: ListView(
+            controller: controller,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.only(top: top + 4, bottom: media.viewInsets.bottom > 0 ? 16 : tabBarClearance(context)),
+            children: [
+              // In line with the rows' cards, as a large title stands over an inset-grouped list.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: TegnalType.style(34, weight: FontWeight.w700, color: TegnalColors.label.resolveFrom(context)),
+                  ),
+                ),
+              ),
+              ...children,
+            ],
+          ),
+        ),
+        if (leading != null || trailing != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: media.padding.top,
+            height: rootBarHeight,
+            child: Stack(
+              children: [
+                if (leading != null) Positioned(left: 16, top: 0, child: leading!),
+                if (trailing != null) Positioned(right: 16, top: 0, child: trailing!),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 /// `.navigationBarTitleDisplayMode(.inline)` on a pushed screen: the back circle, the title centered.

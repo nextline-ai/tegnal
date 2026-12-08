@@ -12,6 +12,7 @@ import 'study_award_views.dart' show StudyFitText;
 import 'study_kit.dart';
 import 'study_reactions.dart';
 import '../../core/support/store_review.dart';
+import '../design/layout_metrics.dart';
 
 // A minute of quick questions on tags already met. Ported from the view part of `StudySpeedView.swift`; the round
 // itself is `StudySpeedRound` in `core/study/study_speed.dart`.
@@ -158,7 +159,7 @@ class _StudySpeedViewState extends State<StudySpeedView> {
 
   Widget _mainButton(Widget button) => Center(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 560 + 36),
+      constraints: BoxConstraints(maxWidth: ReadableWidth.form.value + 36),
       child: Padding(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10), child: button),
     ),
   );
@@ -311,7 +312,7 @@ class _StudySpeedViewState extends State<StudySpeedView> {
     return Center(
       key: ValueKey(question.id),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600),
+        constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18),
           child: Column(

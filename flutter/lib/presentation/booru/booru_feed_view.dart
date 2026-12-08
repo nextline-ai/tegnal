@@ -41,6 +41,7 @@ import '../../core/support/app_platform.dart';
 import '../content/author_runs.dart';
 import '../../core/usage/usage_ledger.dart';
 import '../../core/usage/usage_recorder.dart';
+import '../navigation/app_commands.dart';
 
 /// `BooruFeedView`: the selected servers' posts merged into one grid, with tag search,
 /// suggestions from every server, a sort menu and each server's failure on its own card.
@@ -102,6 +103,9 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   late final BooruFeedLoader _loader = BooruFeedLoader();
   late final _search = TextEditingController(text: widget.initialQuery);
   final _searchFocus = FocusNode();
+
+  /// Ctrl+F puts the keyboard in the search field while this Explore shows.
+  late final VoidCallback _stopWatchingSearch;
   final _scroll = ScrollController();
 
   /// A challenge's feed pins its search field under the bar once scrolled past its introduction.
@@ -176,6 +180,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
   @override
   void initState() {
     super.initState();
+    _stopWatchingSearch = watchSearchCommand(this, _searchFocus);
     _scroll.addListener(_onScroll);
     _searchFocus.addListener(() {
       if (_searchFocus.hasFocus) _searchBarVisible = true;
@@ -276,6 +281,7 @@ class _BooruFeedViewState extends State<BooruFeedView> {
     _loader.dispose();
     _suggestionTimer?.cancel();
     _search.dispose();
+    _stopWatchingSearch();
     _searchFocus.dispose();
     _scroll.dispose();
     super.dispose();

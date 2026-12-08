@@ -5,6 +5,7 @@ import '../design/grouped_form.dart';
 import '../design/ios_controls.dart';
 import '../design/pull_down_menu.dart';
 import '../design/tegnal_theme.dart';
+import 'settings_split.dart';
 
 /// A row title, with the setting's info button beside it when it has help.
 class SettingsTitle extends StatelessWidget {
@@ -128,11 +129,18 @@ class SettingsLinkRow extends StatelessWidget implements FormSeparatorInset {
 
   @override
   Widget build(BuildContext context) {
+    // In a split Settings' list a row that opens a page shows it beside the list, and is marked while it does.
+    final split = SettingsSplit.listOf(context);
+    final id = 'row.$title';
+    final selected = split?.isShowing(id) ?? false;
+    final tap = onTap;
+    final white = const Color(0xFFFFFFFF);
     final tint = destructive ? CupertinoColors.systemRed.resolveFrom(context) : color ?? TegnalColors.tint.resolveFrom(context);
     final enabled = onTap != null;
     final hasIcon = icon != null || symbol != null;
+    final label = selected ? white : (tinted || destructive ? tint : TegnalColors.label.resolveFrom(context));
     final row = FormRow(
-      onTap: onTap,
+      onTap: split == null || tap == null ? tap : () => split.tapping(id, tap),
       minHeight: help == null ? 52 : settingsHelpRowHeight,
       separatorInset: separatorInset,
       child: Opacity(
@@ -160,24 +168,40 @@ class SettingsLinkRow extends StatelessWidget implements FormSeparatorInset {
             ],
             Expanded(
               child: help == null
-                  ? Text(title, style: TegnalType.style(17, color: tinted || destructive ? tint : TegnalColors.label.resolveFrom(context)))
+                  ? Text(title, style: TegnalType.style(17, color: label))
                   : SettingsTitle(
                       title,
                       help: help,
-                      style: TegnalType.style(17, color: tinted || destructive ? tint : TegnalColors.label.resolveFrom(context)),
+                      style: TegnalType.style(17, color: label),
                     ),
             ),
             if (trailing != null) ...[trailing!, const SizedBox(width: 6)],
             if (value != null) ...[
-              Text(value!, style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context))),
+              if (split == null)
+                Text(value!, style: TegnalType.style(17, color: TegnalColors.secondaryLabel.resolveFrom(context)))
+              else
+                // The list column is narrow: a long address gives way to the title.
+                Flexible(
+                  child: Text(
+                    value!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TegnalType.style(17, color: selected ? white.withValues(alpha: 0.8) : TegnalColors.secondaryLabel.resolveFrom(context)),
+                  ),
+                ),
               const SizedBox(width: 6),
             ],
-            if (chevron) Icon(CupertinoIcons.chevron_right, size: 15, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
+            // A split list's rows are buttons that show their page beside it, without the chevron of a push.
+            if (chevron && split == null) Icon(CupertinoIcons.chevron_right, size: 15, color: TegnalColors.tertiaryLabel.resolveFrom(context)),
           ],
         ),
       ),
     );
-    return Semantics(button: enabled, child: row);
+    return Semantics(
+      button: enabled,
+      selected: split == null ? null : selected,
+      child: selected ? SettingsSplitSelection(child: row) : row,
+    );
   }
 }
 
@@ -351,4 +375,13 @@ class SettingsSegmentedRow<T> extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// A split Settings' list row while its page shows: filled with the accent colour, as the system Settings marks it.
+class SettingsSplitSelection extends StatelessWidget {
+  const SettingsSplitSelection({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(color: TegnalColors.tint.resolveFrom(context), child: child);
 }

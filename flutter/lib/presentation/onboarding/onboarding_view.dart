@@ -21,6 +21,7 @@ import '../settings/drive_invitation.dart';
 import '../settings/settings_view.dart' show PrivacyPolicyPage;
 import '../settings/site_account_section.dart' show SiteVerificationView;
 import '../settings/website_setup.dart';
+import '../design/layout_metrics.dart';
 
 /// `OnboardingView`: the first run's three steps, as on iOS: connect a website, import data from
 /// another viewer, and the switch between comics and images. Reopened from Settings, it ends with Done.
@@ -150,7 +151,7 @@ class _OnboardingViewState extends State<OnboardingView> {
                     padding: EdgeInsets.fromLTRB(24, media.padding.top + 60, 24, 24 + 94 + (_step == 0 || invites ? 34 : 0) + media.padding.bottom),
                     child: Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 560),
+                        constraints: BoxConstraints(maxWidth: ReadableWidth.form.value),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

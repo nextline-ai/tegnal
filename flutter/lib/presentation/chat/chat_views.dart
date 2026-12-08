@@ -10,6 +10,7 @@ import '../../core/chat/chat_models.dart';
 import '../../core/chat/chat_store.dart';
 import '../../core/lab/lab_store.dart';
 import '../../core/support/l10n.dart';
+import '../design/layout_metrics.dart';
 import '../design/app_sheet.dart';
 import '../design/grouped_form.dart';
 import '../design/system_colors.dart';
@@ -486,7 +487,7 @@ class _ChatBotListViewState extends State<ChatBotListView> {
           sliver: SliverToBoxAdapter(
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1100),
+                constraints: BoxConstraints(maxWidth: ReadableWidth.media.value),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

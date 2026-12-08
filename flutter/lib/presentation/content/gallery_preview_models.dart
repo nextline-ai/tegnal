@@ -21,6 +21,23 @@ abstract final class GalleryPreviewLoading {
   }
 }
 
+/// Work information in two columns on a wide sheet or window (iOS `GalleryWorkInformation.splits`):
+/// the cover, title and actions in a column of their own beside the details, extras and previews.
+/// Measured on the information's own width, so a narrow sheet in a big window stays one column.
+abstract final class WorkInformationColumns {
+  static const splitWidth = 760.0;
+  static const coverAspect = 0.72;
+
+  static bool splits(double width, {required bool showsCover}) => showsCover && width >= splitWidth;
+
+  /// Width of the cover column, padding included.
+  static double leadWidth(double width) => width >= 1100 ? 420 : 360;
+
+  /// The cover is as tall as its column is wide at the usual 0.72 page shape, up to 60% of the height shown.
+  static double coverHeight({required double width, required double viewportHeight}) =>
+      math.min(viewportHeight * 0.6, (leadWidth(width) - 40) / coverAspect);
+}
+
 /// Paged page-preview grids on the work information screen.
 abstract final class GalleryPreviewLayout {
   static int pageSize({required int columns, required int rows}) => math.max(1, columns) * math.max(1, rows);

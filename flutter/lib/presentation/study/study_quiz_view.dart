@@ -17,6 +17,7 @@ import 'study_result_view.dart';
 import 'study_tag_view.dart';
 import 'study_widgets.dart';
 import '../design/announce.dart';
+import '../design/layout_metrics.dart';
 
 /// Opens one round full screen over everything, as `appFullScreenCover` with `StudyQuizView` does.
 /// The future completes when the round is closed.
@@ -210,7 +211,7 @@ class _StudyQuizViewState extends State<StudyQuizView> {
               padding: EdgeInsets.fromLTRB(20, top + 12, 20, answered != null ? 12 : 24 + media.padding.bottom),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
+                  constraints: BoxConstraints(maxWidth: ReadableWidth.text.value),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

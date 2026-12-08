@@ -248,7 +248,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   /// The Pages per View setting; Automatic (0) follows the viewer's shape.
   int get _pagesPreference => _defaults.integerOrNull(ReaderLayout.pagesKey) ?? ReaderLayout.automatic;
   Size _viewerSize = _windowSize();
-  int? _shownSpread;
+  String? _shownSpread;
 
   /// Pages shown side by side right now.
   int get _pagesPerSpread => ReaderLayout.resolved(_pagesPreference, size: _viewerSize, mode: _mode);
@@ -269,6 +269,12 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   bool get _autoAdvance => _defaults.boolean('reader.autoAdvance') ?? false;
   double get _autoSeconds => (_defaults.object('reader.autoSeconds') as num?)?.toDouble() ?? 10;
   int get _count => readerSpreadCount(_pagesPerSpread);
+
+  /// Two-page spreads with the cover by itself (`ReaderLayout.coverAlone`).
+  bool get _coverAlone => ReaderLayout.coverAlone(_defaults.boolean(ReaderLayout.coverKey) ?? true, count: _pagesPerSpread, mode: _mode);
+
+  /// Pages the current spread shows: one for the cover alone or a short last spread.
+  int get _spreadLength => ReaderLayout.length(_current, count: _pagesPerSpread, total: _gallery?.pages.length ?? 0, coverAlone: _coverAlone);
   bool get _zoomed => _zoomedPages.isNotEmpty;
   bool get _active => !_exiting && !_opening.needsConfirmation && !_sheetOpen;
   int get _prefetchCount => _defaults.integerOrNull(ReaderSettingKeys.prefetch) ?? 3;
@@ -285,7 +291,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         _current >= 0 &&
         _current < gallery.pages.length &&
         widget.images.canPrefetch;
-    final key = allowed ? '${gallery.id}:$_current:$_pagesPerSpread:$_prefetchCount' : null;
+    final key = allowed ? '${gallery.id}:$_current:$_pagesPerSpread:$_coverAlone:$_prefetchCount' : null;
     if (key == _prefetchKey) return;
     _prefetchKey = key;
     if (allowed) {
@@ -318,7 +324,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   void _showViewingPage() {
     final gallery = _gallery;
     if (gallery == null || gallery.pages.isEmpty) return;
-    _viewing.show(_current, isLast: _current + _count >= gallery.pages.length);
+    _viewing.show(_current, isLast: _current + _spreadLength >= gallery.pages.length);
   }
 
   void _recordViewing() {
@@ -363,7 +369,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       if (!mounted) return;
       if (_gallery == null) {
         setState(() {
-          _current = ReaderLayout.initialPage(_opening.initialPage, saved: 0, total: gallery.pages.length, count: _pagesPerSpread);
+          _current = ReaderLayout.initialPage(_opening.initialPage, saved: 0, total: gallery.pages.length, count: _pagesPerSpread, coverAlone: _coverAlone);
           _gallery = gallery;
         });
         _viewing.resume();
@@ -422,7 +428,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     if (!mounted) return;
     final resolved = _opening.resolved(continuing: continuing ?? false);
     setState(() {
-      if (_gallery != null) _current = ReaderLayout.initialPage(resolved.page, saved: 0, total: _gallery!.pages.length, count: _pagesPerSpread);
+      if (_gallery != null) _current = ReaderLayout.initialPage(resolved.page, saved: 0, total: _gallery!.pages.length, count: _pagesPerSpread, coverAlone: _coverAlone);
       _opening = resolved;
     });
     _saveProgress();
@@ -435,7 +441,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   }
 
   void _pageChanged(int page) {
-    final start = ReaderLayout.start(page, count: _pagesPerSpread);
+    final start = ReaderLayout.start(page, count: _pagesPerSpread, coverAlone: _coverAlone);
     if (start == _current) return;
     setState(() {
       _current = start;
@@ -453,7 +459,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   void _markReadIfLast() {
     final gallery = _gallery;
     if (gallery == null || gallery.pages.isEmpty) return;
-    if (_current + _count >= gallery.pages.length) {
+    if (_current + _spreadLength >= gallery.pages.length) {
       _queue?.finished(gallery.id);
       StoreReview.shared.success('read.${gallery.id}');
     }
@@ -515,7 +521,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
   void _move(int delta) {
     final gallery = _gallery;
     if (gallery == null) return;
-    _pageChanged(ReaderLayout.next(_current, delta: delta, count: _pagesPerSpread, total: gallery.pages.length));
+    _pageChanged(ReaderLayout.next(_current, delta: delta, count: _pagesPerSpread, total: gallery.pages.length, coverAlone: _coverAlone));
   }
 
   void _tapped(double x) {
@@ -536,7 +542,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     _move(delta);
   }
 
-  bool _stepsThroughPage(int delta) => _mode != ReaderMode.continuous.rawValue && _longPages.step(delta, start: _current, count: _count);
+  bool _stepsThroughPage(int delta) => _mode != ReaderMode.continuous.rawValue && _longPages.step(delta, start: _current, count: _spreadLength);
 
   /// Turns pages at the chosen interval, pausing while anything else needs attention.
   void _scheduleAuto() {
@@ -547,7 +553,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       if (!mounted) return;
       // Through a long page first, waiting again before each step.
       if (_stepsThroughPage(1)) return _scheduleAuto();
-      final next = ReaderLayout.next(_current, delta: 1, count: _pagesPerSpread, total: gallery.pages.length);
+      final next = ReaderLayout.next(_current, delta: 1, count: _pagesPerSpread, total: gallery.pages.length, coverAlone: _coverAlone);
       if (next == _current) {
         _defaults.set('reader.autoAdvance', false);
       } else {
@@ -795,7 +801,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     );
     controller.dispose();
     if (page == null || !mounted) return;
-    _pageChanged(ReaderLayout.start((page - 1).clamp(0, gallery.pages.length - 1), count: _pagesPerSpread));
+    _pageChanged(ReaderLayout.start((page - 1).clamp(0, gallery.pages.length - 1), count: _pagesPerSpread, coverAlone: _coverAlone));
   }
 
   @override
@@ -804,12 +810,12 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     // Turning a tablet or a foldable on its side changes how many pages Automatic shows, and a
     // spread always starts on a page that lines up with it.
     if (media.size.width > 0 && media.size.height > 0) _viewerSize = media.size;
-    final spread = _pagesPerSpread;
+    final spread = '$_pagesPerSpread:$_coverAlone';
     if (_shownSpread != null && _shownSpread != spread) {
-      final aligned = ReaderLayout.start(_current, count: spread);
+      final aligned = ReaderLayout.start(_current, count: _pagesPerSpread, coverAlone: _coverAlone);
       if (aligned != _current) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) setState(() => _current = ReaderLayout.start(_current, count: _pagesPerSpread));
+          if (mounted) setState(() => _current = ReaderLayout.start(_current, count: _pagesPerSpread, coverAlone: _coverAlone));
         });
       }
     }
@@ -1181,7 +1187,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
     _translation.follow(
       gallery,
       index: page,
-      count: _count,
+      count: _coverAlone ? _spreadLength : _count,
       images: widget.images,
       rtl: _rtl,
       retryCurrent: retryCurrent,
@@ -1253,7 +1259,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       );
     }
     return ReaderPager(
-      key: ValueKey('${gallery.id}:$_mode:$_rtl:$_pagesPerSpread'),
+      key: ValueKey('${gallery.id}:$_mode:$_rtl:$_pagesPerSpread:$_coverAlone'),
       gallery: gallery,
       images: widget.images,
       vertical: _mode == ReaderMode.vertical.rawValue,
@@ -1263,6 +1269,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
       tap: _tapped,
       gesture: _viewerGesture,
       count: _count,
+      coverAlone: _coverAlone,
       onZoomChanged: zoomChanged,
       isActive: _active,
       move: _move,
@@ -1284,7 +1291,7 @@ class _NativeReaderViewState extends State<NativeReaderView> with TickerProvider
         nextLabel: L10n.text('Next Page'),
         closeLabel: L10n.text('Close Menu'),
         previous: _current == 0 ? null : () => _move(-1),
-        next: _current + _count >= math.max(1, total) ? null : () => _move(1),
+        next: _current + _spreadLength >= math.max(1, total) ? null : () => _move(1),
         jump: _jump,
         close: () {
           _setMenu(false);
@@ -1639,6 +1646,14 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
               selected: pagesPerSpread,
               onSelected: (value) => _set(ReaderLayout.pagesKey, value),
             ),
+            if (!continuous && (pagesPerSpread == ReaderLayout.automatic || pagesPerSpread == 2))
+              _ToggleRow(
+                key: const ValueKey('reader.settings.coverAlone'),
+                title: L10n.text('Show the Cover Alone'),
+                help: 'When two pages show side by side, the first page shows by itself and the pages after it pair up as in a printed book, so a picture drawn across two facing pages meets in the middle.',
+                value: _bool(ReaderLayout.coverKey, true),
+                onChanged: (value) => _set(ReaderLayout.coverKey, value),
+              ),
           ],
           _ToggleRow(title: L10n.text('Read Right to Left'), value: _bool('reader.rtl', false), onChanged: (value) => _set('reader.rtl', value)),
           _ToggleRow(

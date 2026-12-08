@@ -23,6 +23,7 @@ import '../study_mode/study_kit.dart';
 import 'creator_view.dart';
 import 'lab_kit.dart';
 import 'lab_obtain_ceremony.dart' show obtainWithCeremony;
+import '../design/layout_metrics.dart';
 
 // The cheat sheet, the 망작 gallery, the shop and the diagnosis. Ported from `LabPages.swift`.
 
@@ -1140,7 +1141,7 @@ class _LabDiagnosisViewState extends State<LabDiagnosisView> {
       ListView(
         padding: EdgeInsets.fromLTRB(16, 8, 16, 90 + bottom),
         children: [
-          Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: const CreatorProfile(onboarding: true))),
+          Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: ReadableWidth.form.value), child: const CreatorProfile(onboarding: true))),
         ],
       ),
       Positioned(
