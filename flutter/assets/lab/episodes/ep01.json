@@ -1,143 +1,265 @@
 {
   "id": "ep01",
   "number": 1,
-  "name": "뇌 바꾸기",
-  "title": "'뇌 바꾸기' 스위치, 안 누르면 손해입니다",
-  "teaser": "3대 가족여행 동선을 물었더니, 할머니가 산에 오릅니다.",
+  "name": {"ko": "뇌 바꾸기", "en": "Brain swap", "ja": "脳チェンジ"},
+  "title": {"ko": "'뇌 바꾸기' 스위치, 안 누르면 손해입니다", "en": "Skip the 'brain swap' switch and it costs you", "ja": "「脳チェンジ」スイッチ、押さないと損します"},
+  "teaser": {"ko": "3대 가족여행 동선을 물었더니, 할머니가 산에 오릅니다.", "en": "Asked for a three-generation trip plan. Grandma ends up climbing a mountain.", "ja": "三世代旅行のプランを頼んだら、おばあちゃんが山に登ることになりました。"},
   "impact": 14,
   "reward": 100,
   "disaster": {
-    "ask": [
-      "부모님, 할머니 모시고 3대가 오사카·교토 4박 5일 가요.",
-      "할머니 무릎이 안 좋으세요. 동선 짜 줘."
-    ],
-    "reply": [
-      "1일차: 오사카성 → 도톤보리",
-      "2일차: 교토 후시미 이나리, 천 개의 도리이 따라 정상까지 🏔️",
-      "3일차: 유니버설 스튜디오 하루 종일!",
-      "4일차: 나라 사슴공원 → 오사카 쇼핑",
-      "즐거운 여행 되세요! 😊"
-    ],
-    "verdict": [
-      "할머니 무릎으로,",
-      "산 정상까지."
-    ],
-    "question": "같은 질문으로 다시 해 볼 기회. 뭘 바꿀까요? 틀려도 됩니다. 망작은 전시됩니다."
+    "ask": {
+      "ko": [
+        "부모님, 할머니 모시고 3대가 오사카·교토 4박 5일 가요.",
+        "할머니 무릎이 안 좋으세요. 동선 짜 줘."
+      ],
+      "en": [
+        "We're taking my parents and grandma on a three-generation trip to Osaka and Kyoto, 5 days, 4 nights.",
+        "Grandma's knees are bad. Plan our route."
+      ],
+      "ja": [
+        "両親とおばあちゃんと、三世代で京都・大阪に4泊5日で行くんだ。",
+        "おばあちゃん、膝が悪いの。ルート考えて。"
+      ]
+    },
+    "reply": {
+      "ko": [
+        "1일차: 오사카성 → 도톤보리",
+        "2일차: 교토 후시미 이나리, 천 개의 도리이 따라 정상까지 🏔️",
+        "3일차: 유니버설 스튜디오 하루 종일!",
+        "4일차: 나라 사슴공원 → 오사카 쇼핑",
+        "즐거운 여행 되세요! 😊"
+      ],
+      "en": [
+        "Day 1: Osaka Castle → Dotonbori",
+        "Day 2: Kyoto, Fushimi Inari, follow the thousand torii gates all the way to the summit 🏔️",
+        "Day 3: Universal Studios, all day long!",
+        "Day 4: Nara Deer Park → Osaka shopping",
+        "Have a great trip! 😊"
+      ],
+      "ja": [
+        "1日目：大阪城 → 道頓堀",
+        "2日目：京都・伏見稲荷、千本鳥居をたどって山頂まで 🏔️",
+        "3日目：ユニバーサル・スタジオ、まる一日！",
+        "4日目：奈良公園 → 大阪でお買い物",
+        "楽しい旅になりますように！😊"
+      ]
+    },
+    "verdict": {
+      "ko": [
+        "할머니 무릎으로,",
+        "산 정상까지."
+      ],
+      "en": [
+        "Grandma's knees,",
+        "all the way up a mountain."
+      ],
+      "ja": [
+        "おばあちゃんの膝で、",
+        "山頂まで。"
+      ]
+    },
+    "question": {"ko": "같은 질문으로 다시 해 볼 기회. 뭘 바꿀까요? 틀려도 됩니다. 망작은 전시됩니다.", "en": "A second shot at the same question. What do you change? Wrong answers are fine. Flops go on display.", "ja": "同じ質問で、もう一度。何を変えますか？ 間違えてもOK。迷作は展示されます。"}
   },
   "choices": [
     {
-      "text": "질문을 더 길고 공손하게 다시 쓴다",
-      "verdict": "말투만 공손해졌습니다.",
-      "why": "생각하는 시간은 그대로 1초입니다. 질문을 꾸며도 뇌는 바뀌지 않습니다.",
+      "text": {"ko": "질문을 더 길고 공손하게 다시 쓴다", "en": "Rewrite the question longer and more politely", "ja": "質問をもっと長く、丁寧に書き直す"},
+      "verdict": {"ko": "말투만 공손해졌습니다.", "en": "Only the tone got polite.", "ja": "丁寧になったのは口調だけです。"},
+      "why": {"ko": "생각하는 시간은 그대로 1초입니다. 질문을 꾸며도 뇌는 바뀌지 않습니다.", "en": "Thinking time is still one second. Dressing up the question doesn't change the brain.", "ja": "考える時間は相変わらず1秒。質問を飾っても、脳は変わりません。"},
       "fail": {
-        "name": "공손한 1초 컷",
-        "reply": [
-          "물론입니다! 소중한 가족 여행을 위해 정성껏 준비했습니다 🙏",
-          "1일차: 오사카성 → 도톤보리",
-          "2일차: 후시미 이나리 정상 등반 (무릎 보호대 꼭 챙기세요!)",
-          "3일차: 유니버설 스튜디오 하루 종일!"
-        ]
+        "name": {"ko": "공손한 1초 컷", "en": "Politely instant", "ja": "丁寧な1秒回答"},
+        "reply": {
+          "ko": [
+            "물론입니다! 소중한 가족 여행을 위해 정성껏 준비했습니다 🙏",
+            "1일차: 오사카성 → 도톤보리",
+            "2일차: 후시미 이나리 정상 등반 (무릎 보호대 꼭 챙기세요!)",
+            "3일차: 유니버설 스튜디오 하루 종일!"
+          ],
+          "en": [
+            "Of course! I've prepared this with great care for your precious family trip 🙏",
+            "Day 1: Osaka Castle → Dotonbori",
+            "Day 2: Climb Fushimi Inari to the summit (don't forget your knee brace!)",
+            "Day 3: Universal Studios, all day long!"
+          ],
+          "ja": [
+            "もちろんです！大切なご家族の旅行のために、心を込めてご用意しました 🙏",
+            "1日目：大阪城 → 道頓堀",
+            "2日目：伏見稲荷の山頂まで登山（膝サポーターをお忘れなく！）",
+            "3日目：ユニバーサル・スタジオ、まる一日！"
+          ]
+        }
       }
     },
     {
-      "text": "\"너는 20년 경력 여행 전문가야\"를 앞에 붙인다",
-      "verdict": "직함은 생겼는데, 머리는 그대로입니다.",
-      "why": "역할을 붙여도 같은 기본 모델이 같은 속도로 답합니다.",
+      "text": {"ko": "\"너는 20년 경력 여행 전문가야\"를 앞에 붙인다", "en": "Put \"You're a travel expert with 20 years of experience\" in front", "ja": "頭に「あなたは経験20年の旅行の専門家です」を付ける"},
+      "verdict": {"ko": "직함은 생겼는데, 머리는 그대로입니다.", "en": "You got a job title, but the head is the same.", "ja": "肩書きはついたけど、頭はそのままです。"},
+      "why": {"ko": "역할을 붙여도 같은 기본 모델이 같은 속도로 답합니다.", "en": "Add a role and the same basic model answers at the same speed.", "ja": "役割を付けても、同じ基本モデルが同じ速さで答えるだけです。"},
       "fail": {
-        "name": "20년 경력 (1초 컷)",
-        "reply": [
-          "20년 경력 여행 전문가로서 말씀드리면, 오사카는 먹방의 도시입니다!",
-          "1일차: 도톤보리 먹방 투어 🍜",
-          "2일차: 후시미 이나리 정상 등반",
-          "전문가 팁: 편한 신발은 필수!"
-        ]
+        "name": {"ko": "20년 경력 (1초 컷)", "en": "20 years' experience (1-sec answer)", "ja": "経験20年（1秒回答）"},
+        "reply": {
+          "ko": [
+            "20년 경력 여행 전문가로서 말씀드리면, 오사카는 먹방의 도시입니다!",
+            "1일차: 도톤보리 먹방 투어 🍜",
+            "2일차: 후시미 이나리 정상 등반",
+            "전문가 팁: 편한 신발은 필수!"
+          ],
+          "en": [
+            "As a travel expert with 20 years of experience, I'd say Osaka is a city for eating!",
+            "Day 1: Dotonbori food tour 🍜",
+            "Day 2: Climb Fushimi Inari to the summit",
+            "Pro tip: comfortable shoes are a must!"
+          ],
+          "ja": [
+            "経験20年の旅行の専門家として言わせてもらうと、大阪は食い倒れの街です！",
+            "1日目：道頓堀グルメツアー 🍜",
+            "2日目：伏見稲荷の山頂まで登山",
+            "プロのコツ：歩きやすい靴は必須！"
+          ]
+        }
       }
     },
     {
-      "text": "질문창 아래에서 모델을 바꾸고 '깊게 생각'을 켠다",
+      "text": {"ko": "질문창 아래에서 모델을 바꾸고 '깊게 생각'을 켠다", "en": "Change the model under the box and turn on 'deep thinking'", "ja": "入力欄の下でモデルを切り替えて、「深く考える」をオンにする"},
       "right": true,
-      "verdict": "질문은 한 글자도 안 바꿨습니다.",
-      "why": "버튼만 바꿨습니다. 직접 눌러 보면 차이가 보입니다."
+      "verdict": {"ko": "질문은 한 글자도 안 바꿨습니다.", "en": "Not one character of the question changed.", "ja": "質問は、一文字も変えていません。"},
+      "why": {"ko": "버튼만 바꿨습니다. 직접 눌러 보면 차이가 보입니다.", "en": "You only changed the buttons. Try them yourself and you'll see the difference.", "ja": "変えたのはボタンだけ。自分で押してみれば、違いがわかります。"}
     }
   ],
   "tool": {
     "kind": "switches",
-    "title": "스위치만 바꿔 보세요",
-    "hint": "질문은 그대로입니다. 질문창 아래 두 스위치만 바꿉니다.",
-    "gauge": "답의 깊이",
-    "prompt": [
-      "부모님, 할머니 모시고 3대가 오사카·교토 4박 5일 가요.",
-      "할머니 무릎이 안 좋으세요. 동선 짜 줘."
-    ],
+    "title": {"ko": "스위치만 바꿔 보세요", "en": "Just flip the switches", "ja": "スイッチだけ切り替えてみよう"},
+    "hint": {"ko": "질문은 그대로입니다. 질문창 아래 두 스위치만 바꿉니다.", "en": "The question stays the same. Only the two switches under the box change.", "ja": "質問はそのまま。入力欄の下の2つのスイッチだけ切り替えます。"},
+    "gauge": {"ko": "답의 깊이", "en": "Depth of answer", "ja": "答えの深さ"},
+    "prompt": {
+      "ko": [
+        "부모님, 할머니 모시고 3대가 오사카·교토 4박 5일 가요.",
+        "할머니 무릎이 안 좋으세요. 동선 짜 줘."
+      ],
+      "en": [
+        "We're taking my parents and grandma on a three-generation trip to Osaka and Kyoto, 5 days, 4 nights.",
+        "Grandma's knees are bad. Plan our route."
+      ],
+      "ja": [
+        "両親とおばあちゃんと、三世代で京都・大阪に4泊5日で行くんだ。",
+        "おばあちゃん、膝が悪いの。ルート考えて。"
+      ]
+    },
     "controls": [
-      { "label": "모델", "options": ["빠른 기본", "큰 모델"] },
-      { "label": "생각", "options": ["끔", "보통", "깊게"] }
+      { "label": {"ko": "모델", "en": "Model", "ja": "モデル"}, "options": [{"ko": "빠른 기본", "en": "Fast basic", "ja": "高速版"}, {"ko": "큰 모델", "en": "Big model", "ja": "大型モデル"}] },
+      { "label": {"ko": "생각", "en": "Thinking", "ja": "思考"}, "options": [{"ko": "끔", "en": "Off", "ja": "オフ"}, {"ko": "보통", "en": "Normal", "ja": "標準"}, {"ko": "깊게", "en": "Deep", "ja": "深く"}] }
     ],
     "results": [
       {
         "when": [0, 0],
-        "meta": "생각한 시간 1초",
+        "meta": {"ko": "생각한 시간 1초", "en": "Thought for 1 second", "ja": "考えた時間 1秒"},
         "score": 15,
-        "reply": ["1일차 오사카성 → 2일차 이나리산 정상 → 3일차 유니버설 하루 종일…"],
-        "note": "할머니가 여전히 산에 오릅니다."
+        "reply": {"ko": ["1일차 오사카성 → 2일차 이나리산 정상 → 3일차 유니버설 하루 종일…"], "en": ["Day 1 Osaka Castle → Day 2 top of Mt. Inari → Day 3 Universal all day…"], "ja": ["1日目 大阪城 → 2日目 稲荷山の山頂 → 3日目 ユニバーサルまる一日…"]},
+        "note": {"ko": "할머니가 여전히 산에 오릅니다.", "en": "Grandma is still climbing the mountain.", "ja": "おばあちゃんは、やっぱり山に登ります。"}
       },
       {
         "when": [0, 1],
-        "meta": "생각한 시간 6초",
+        "meta": {"ko": "생각한 시간 6초", "en": "Thought for 6 seconds", "ja": "考えた時間 6秒"},
         "score": 35,
-        "reply": ["할머니 무릎을 생각해 이나리는 입구만 보세요.", "나머지 일정은 그대로 진행하세요!"],
-        "note": "산은 피했지만 유니버설 하루 종일은 그대로입니다."
+        "reply": {"ko": ["할머니 무릎을 생각해 이나리는 입구만 보세요.", "나머지 일정은 그대로 진행하세요!"], "en": ["With Grandma's knees in mind, only look at the entrance of Inari.", "Keep the rest of the schedule as is!"], "ja": ["おばあちゃんの膝を考えて、稲荷は入口だけ見てください。", "残りの日程はそのままどうぞ！"]},
+        "note": {"ko": "산은 피했지만 유니버설 하루 종일은 그대로입니다.", "en": "It skips the mountain, but Universal is still all day.", "ja": "山は避けたけど、ユニバーサルはまる一日のままです。"}
       },
       {
         "when": [0, 2],
-        "meta": "생각한 시간 14초",
+        "meta": {"ko": "생각한 시간 14초", "en": "Thought for 14 seconds", "ja": "考えた時間 14秒"},
         "score": 50,
-        "reply": ["이나리는 입구까지만, 유니버설은 반나절로 줄이세요.", "숙소는 날마다 옮겨도 괜찮아요."],
-        "note": "나아졌지만, 짐 들고 숙소를 매일 옮깁니다."
+        "reply": {"ko": ["이나리는 입구까지만, 유니버설은 반나절로 줄이세요.", "숙소는 날마다 옮겨도 괜찮아요."], "en": ["Only go as far as the Inari entrance, and cut Universal to half a day.", "Changing hotels every day is fine."], "ja": ["稲荷は入口まで。ユニバーサルは半日に減らしましょう。", "宿は毎日変えても大丈夫ですよ。"]},
+        "note": {"ko": "나아졌지만, 짐 들고 숙소를 매일 옮깁니다.", "en": "Better, but you're hauling bags to a new hotel every day.", "ja": "マシになったけど、荷物を持って毎日宿を移ります。"}
       },
       {
         "when": [1, 0],
-        "meta": "생각한 시간 2초",
+        "meta": {"ko": "생각한 시간 2초", "en": "Thought for 2 seconds", "ja": "考えた時間 2秒"},
         "score": 45,
-        "reply": ["숙소는 교토역 앞 한 곳으로 잡고 이나리는 입구만 보세요.", "유니버설은 하루 일정입니다."],
-        "note": "큰 모델이라 낫지만, 아직 생각을 안 했습니다."
+        "reply": {"ko": ["숙소는 교토역 앞 한 곳으로 잡고 이나리는 입구만 보세요.", "유니버설은 하루 일정입니다."], "en": ["Book one hotel in front of Kyoto Station and only look at the Inari entrance.", "Universal is a full-day plan."], "ja": ["宿は京都駅前の1か所にして、稲荷は入口だけ見てください。", "ユニバーサルは一日がかりの予定です。"]},
+        "note": {"ko": "큰 모델이라 낫지만, 아직 생각을 안 했습니다.", "en": "Better since it's a big model, but it hasn't thought yet.", "ja": "大型モデルなのでマシですが、まだ考えていません。"}
       },
       {
         "when": [1, 1],
-        "meta": "생각한 시간 12초",
+        "meta": {"ko": "생각한 시간 12초", "en": "Thought for 12 seconds", "ja": "考えた時間 12秒"},
         "score": 70,
-        "reply": [
-          "숙소 한 곳(교토역 앞). 이나리는 입구 도리이까지.",
-          "유니버설은 젊은 쪽만 따로 가고, 어르신들은 쉬는 날로."
-        ],
-        "note": "거의 다 왔습니다. 한 단계만 더."
+        "reply": {
+          "ko": [
+            "숙소 한 곳(교토역 앞). 이나리는 입구 도리이까지.",
+            "유니버설은 젊은 쪽만 따로 가고, 어르신들은 쉬는 날로."
+          ],
+          "en": [
+            "One hotel (in front of Kyoto Station). Inari only as far as the entrance torii.",
+            "Only the younger ones go to Universal; the elders get a rest day."
+          ],
+          "ja": [
+            "宿は1か所（京都駅前）。稲荷は入口の鳥居まで。",
+            "ユニバーサルは若い組だけで。お年寄りは休養日に。"
+          ]
+        },
+        "note": {"ko": "거의 다 왔습니다. 한 단계만 더.", "en": "Almost there. One more step.", "ja": "もう少し。あと一段階です。"}
       },
       {
         "when": [1, 2],
-        "meta": "생각한 시간 38초",
+        "meta": {"ko": "생각한 시간 38초", "en": "Thought for 38 seconds", "ja": "考えた時間 38秒"},
         "score": 100,
         "pass": true,
-        "reply": [
-          "· 숙소는 교토역 앞 한 곳: 짐 옮기는 날 0번",
-          "· 이나리는 입구 도리이까지만, 계단 없는 쪽으로",
-          "· 유니버설은 젊은 쪽만 따로. 그날 어르신들은 숙소 근처 온천",
-          "· 매일 오후 3시 숙소 복귀, 하루 걷기 6천 보 안쪽",
-          "· 휠체어 대여는 역과 공항에 미리 문의"
-        ],
-        "note": "같은 질문, 다른 뇌."
+        "reply": {
+          "ko": [
+            "· 숙소는 교토역 앞 한 곳: 짐 옮기는 날 0번",
+            "· 이나리는 입구 도리이까지만, 계단 없는 쪽으로",
+            "· 유니버설은 젊은 쪽만 따로. 그날 어르신들은 숙소 근처 온천",
+            "· 매일 오후 3시 숙소 복귀, 하루 걷기 6천 보 안쪽",
+            "· 휠체어 대여는 역과 공항에 미리 문의"
+          ],
+          "en": [
+            "· One hotel in front of Kyoto Station: zero days hauling bags",
+            "· Inari only as far as the entrance torii, on the side without stairs",
+            "· Universal for the younger ones only. That day, the elders go to a hot spring near the hotel",
+            "· Back at the hotel by 3 p.m. every day, under 6,000 steps a day",
+            "· Ask ahead about wheelchair rental at the station and the airport"
+          ],
+          "ja": [
+            "· 宿は京都駅前の1か所：荷物を運ぶ日はゼロ",
+            "· 稲荷は入口の鳥居まで。階段のない側から",
+            "· ユニバーサルは若い組だけ。その日お年寄りは宿の近くの温泉へ",
+            "· 毎日15時には宿に戻る。歩くのは1日6,000歩以内",
+            "· 車いすの貸し出しは、駅と空港に事前に問い合わせ"
+          ]
+        },
+        "note": {"ko": "같은 질문, 다른 뇌.", "en": "Same question, different brain.", "ja": "同じ質問、ちがう脳。"}
       }
     ]
   },
   "card": {
-    "line": "질문을 고치기 전에, 스위치부터.",
+    "line": {"ko": "질문을 고치기 전에, 스위치부터.", "en": "Before fixing the question, fix the switches.", "ja": "質問を直す前に、スイッチを。"},
     "uses": [
-      "질문창 아래(또는 위)의 모델 이름을 눌러 가장 큰 모델을 고른다.",
-      "계획·비교·계산이 섞인 질문엔 '깊게 생각'(추론)을 켠다.",
-      "어느 모델이 1등인지는 수시로 바뀐다. 그건 치트시트에 적어 둔다."
+      {
+        "ko": "질문창 아래(또는 위)의 모델 이름을 눌러 가장 큰 모델을 고른다.",
+        "en": "Tap the model name under (or above) the box and pick the biggest model.",
+        "ja": "入力欄の下（または上）のモデル名をタップして、いちばん大きなモデルを選ぶ。"
+      },
+      {
+        "ko": "계획·비교·계산이 섞인 질문엔 '깊게 생각'(추론)을 켠다.",
+        "en": "For questions that mix planning, comparing and math, turn on 'deep thinking' (reasoning).",
+        "ja": "計画・比較・計算が混ざった質問には、「深く考える」（推論）をオンにする。"
+      },
+      {
+        "ko": "어느 모델이 1등인지는 수시로 바뀐다. 그건 치트시트에 적어 둔다.",
+        "en": "Which model is number one keeps changing. Write that down on the cheat sheet.",
+        "ja": "どのモデルが1位かは、しょっちゅう変わる。それはチートシートにメモしておく。"
+      }
     ],
-    "copy": [
-      "답하기 전에 충분히 생각해 줘.",
-      "내 조건들끼리 부딪치는 지점을 먼저 짚고, 그다음 계획을 세워 줘."
-    ]
+    "copy": {
+      "ko": [
+        "답하기 전에 충분히 생각해 줘.",
+        "내 조건들끼리 부딪치는 지점을 먼저 짚고, 그다음 계획을 세워 줘."
+      ],
+      "en": [
+        "Think carefully before you answer.",
+        "First point out where my conditions clash, then make the plan."
+      ],
+      "ja": [
+        "答える前に、じっくり考えて。",
+        "まず私の条件どうしがぶつかるところを指摘して、そのあとで計画を立てて。"
+      ]
+    }
   }
 }

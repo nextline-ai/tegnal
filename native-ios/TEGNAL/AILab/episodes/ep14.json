@@ -1,78 +1,130 @@
 {
   "id": "ep14",
   "number": 14,
-  "name": "고정 설정",
-  "title": "매번 \"나 누구야\" 자기소개하는 흑우 탈출기",
-  "teaser": "37번째 자기소개. 그리고 또 서론.",
+  "name": {"ko": "고정 설정", "en": "Set it once", "ja": "固定設定"},
+  "title": {"ko": "매번 \"나 누구야\" 자기소개하는 흑우 탈출기", "en": "Stop introducing yourself to your AI every single time", "ja": "毎回「私は誰」と自己紹介するのをやめる方法"},
+  "teaser": {"ko": "37번째 자기소개. 그리고 또 서론.", "en": "Intro number 37. And another preamble.", "ja": "37回目の自己紹介。そしてまた前置き。"},
   "impact": 2,
   "reward": 100,
   "disaster": {
-    "ask": [
-      "(새 채팅 37번째) 안녕, 나는 30대 직장인이고 마케팅 일을 하고,",
-      "서론 긴 거 싫어하고 표로 정리해 주는 게 좋고…"
-    ],
-    "reply": [
-      "안녕하세요! 30대 마케터시군요 😊 무엇을 도와드릴까요?",
-      "먼저 간단히 소개해 드리자면… (서론 4줄)"
-    ],
-    "verdict": [
-      "37번째 자기소개.",
-      "그리고 또 서론."
-    ],
-    "question": "어떻게 하면 이걸 그만둘 수 있을까요?"
+    "ask": {
+      "ko": [
+        "(새 채팅 37번째) 안녕, 나는 30대 직장인이고 마케팅 일을 하고,",
+        "서론 긴 거 싫어하고 표로 정리해 주는 게 좋고…"
+      ],
+      "en": [
+        "(New chat, #37) Hi, I'm in my 30s, I work in marketing,",
+        "I hate long intros and I like things in tables…"
+      ],
+      "ja": [
+        "（新しいチャット37回目）こんにちは、30代の会社員でマーケの仕事をしてて、",
+        "前置きが長いのは苦手で、表にまとめてもらえると嬉しい…"
+      ]
+    },
+    "reply": {
+      "ko": [
+        "안녕하세요! 30대 마케터시군요 😊 무엇을 도와드릴까요?",
+        "먼저 간단히 소개해 드리자면… (서론 4줄)"
+      ],
+      "en": [
+        "Hi there! A marketer in your 30s 😊 How can I help?",
+        "Let me start with a quick introduction… (4-line preamble)"
+      ],
+      "ja": [
+        "こんにちは！30代のマーケターさんですね 😊 何かお手伝いできますか？",
+        "まず簡単にご紹介しますと… （前置き4行）"
+      ]
+    },
+    "verdict": {
+      "ko": [
+        "37번째 자기소개.",
+        "그리고 또 서론."
+      ],
+      "en": [
+        "Introduction number 37.",
+        "And another preamble."
+      ],
+      "ja": [
+        "37回目の自己紹介。",
+        "そしてまた前置き。"
+      ]
+    },
+    "question": {"ko": "어떻게 하면 이걸 그만둘 수 있을까요?", "en": "How do you make this stop?", "ja": "どうすればこれをやめられるでしょうか？"}
   },
   "choices": [
     {
-      "text": "자기소개를 메모장에 저장해 두고 매번 붙여 넣는다",
-      "verdict": "여전히 매번입니다.",
-      "why": "앱에 한 번 적어 두는 자리가 따로 있습니다.",
+      "text": {"ko": "자기소개를 메모장에 저장해 두고 매번 붙여 넣는다", "en": "Save the intro in Notes and paste it every time", "ja": "自己紹介をメモ帳に保存して、毎回貼り付ける"},
+      "verdict": {"ko": "여전히 매번입니다.", "en": "Still every single time.", "ja": "結局、毎回です。"},
+      "why": {"ko": "앱에 한 번 적어 두는 자리가 따로 있습니다.", "en": "The app has a dedicated place to write it down once.", "ja": "アプリには、一度だけ書いておく専用の場所があります。"},
       "fail": {
-        "name": "자기소개 38번째",
-        "reply": ["(복사 → 붙여 넣기 → 전송)", "안녕하세요! 30대 마케터시군요 😊 먼저 간단히…"]
+        "name": {"ko": "자기소개 38번째", "en": "Intro number 38", "ja": "自己紹介38回目"},
+        "reply": {"ko": ["(복사 → 붙여 넣기 → 전송)", "안녕하세요! 30대 마케터시군요 😊 먼저 간단히…"], "en": ["(copy → paste → send)", "Hi there! A marketer in your 30s 😊 Let me start with a quick…"], "ja": ["（コピー → 貼り付け → 送信）", "こんにちは！30代のマーケターさんですね 😊 まず簡単に…"]}
       }
     },
     {
-      "text": "알아서 기억해 주길 바라며 짧게 묻는다",
-      "verdict": "설정하지 않으면, AI는 당신을 모릅니다.",
-      "why": "기억 기능이 있어도 원하는 말투와 형식까지 챙기지는 않습니다.",
+      "text": {"ko": "알아서 기억해 주길 바라며 짧게 묻는다", "en": "Keep it short and hope it remembers", "ja": "覚えてくれるのを期待して、短く聞く"},
+      "verdict": {"ko": "설정하지 않으면, AI는 당신을 모릅니다.", "en": "If you don't set it up, the AI doesn't know you.", "ja": "設定しないと、AIはあなたを知りません。"},
+      "why": {"ko": "기억 기능이 있어도 원하는 말투와 형식까지 챙기지는 않습니다.", "en": "Even with a memory feature, it won't keep your preferred tone and format.", "ja": "記憶機能があっても、好みの口調や形式までは覚えてくれません。"},
       "fail": {
-        "name": "서론 여섯 줄",
-        "reply": ["물론이죠! 먼저 배경부터 설명드리면… (서론 6줄)"]
+        "name": {"ko": "서론 여섯 줄", "en": "Six-line preamble", "ja": "前置き6行"},
+        "reply": {"ko": ["물론이죠! 먼저 배경부터 설명드리면… (서론 6줄)"], "en": ["Sure thing! Let me start with some background… (6-line preamble)"], "ja": ["もちろんです！まず背景からご説明しますと… （前置き6行）"]}
       }
     },
     {
-      "text": "앱의 '맞춤 설정'에 한 번만 적어 둔다",
+      "text": {"ko": "앱의 '맞춤 설정'에 한 번만 적어 둔다", "en": "Write it once in the app's \"custom instructions\"", "ja": "アプリの「カスタム指示」に一度だけ書いておく"},
       "right": true,
-      "verdict": "한 번 적고, 매번 적용.",
-      "why": "원하는 성향을 골라 지침 카드를 직접 만들어 보세요."
+      "verdict": {"ko": "한 번 적고, 매번 적용.", "en": "Write it once, applied every time.", "ja": "一度書けば、毎回適用。"},
+      "why": {"ko": "원하는 성향을 골라 지침 카드를 직접 만들어 보세요.", "en": "Pick the traits you want and build your own instruction card.", "ja": "好みの性格を選んで、自分だけの指示カードを作ってみましょう。"}
     }
   ],
   "tool": {
     "kind": "chips",
     "mode": "toggle",
     "need": 2,
-    "title": "내 AI 성격 개조 카드",
-    "hint": "원하는 성향을 두 개 이상 고르세요. 바로 붙여 넣을 지침 카드가 만들어집니다.",
-    "head": "맞춤 지침",
+    "title": {"ko": "내 AI 성격 개조 카드", "en": "Remodel my AI's personality", "ja": "私のAI性格改造カード"},
+    "hint": {"ko": "원하는 성향을 두 개 이상 고르세요. 바로 붙여 넣을 지침 카드가 만들어집니다.", "en": "Pick two or more traits. You'll get an instruction card ready to paste.", "ja": "好みの性格を2つ以上選んでください。そのまま貼れる指示カードができます。"},
+    "head": {"ko": "맞춤 지침", "en": "Custom instructions", "ja": "カスタム指示"},
     "chips": [
-      { "label": "서론 금지", "line": "인사와 서론 없이 바로 답해." },
-      { "label": "억지 중립 금지", "line": "기계적 중립 대신 근거 있는 판단을 말해." },
-      { "label": "웹 검색 우선", "line": "날짜가 중요한 질문은 먼저 웹 검색해." },
-      { "label": "표 정리 선호", "line": "비교는 표 하나로 정리해." },
-      { "label": "모르면 모른다고", "line": "모르면 모른다고 하고, 출처를 붙여." },
-      { "label": "반말로 짧게", "line": "반말로 짧게 말해." }
+      { "label": {"ko": "서론 금지", "en": "No preamble", "ja": "前置きなし"}, "line": {"ko": "인사와 서론 없이 바로 답해.", "en": "Skip the greeting and preamble. Just answer.", "ja": "あいさつと前置きなしで、すぐ答えて。"} },
+      { "label": {"ko": "억지 중립 금지", "en": "No fake neutrality", "ja": "無理な中立禁止"}, "line": {"ko": "기계적 중립 대신 근거 있는 판단을 말해.", "en": "Skip robotic neutrality. Give a reasoned opinion.", "ja": "機械的な中立ではなく、根拠のある判断を言って。"} },
+      { "label": {"ko": "웹 검색 우선", "en": "Search first", "ja": "Web検索を優先"}, "line": {"ko": "날짜가 중요한 질문은 먼저 웹 검색해.", "en": "For date-sensitive questions, search the web first.", "ja": "日付が大事な質問は、先にWeb検索して。"} },
+      { "label": {"ko": "표 정리 선호", "en": "Likes tables", "ja": "表でまとめる"}, "line": {"ko": "비교는 표 하나로 정리해.", "en": "Put comparisons in one table.", "ja": "比較は表1つにまとめて。"} },
+      { "label": {"ko": "모르면 모른다고", "en": "Say \"don't know\"", "ja": "分からないと言う"}, "line": {"ko": "모르면 모른다고 하고, 출처를 붙여.", "en": "If you don't know, say so, and cite sources.", "ja": "分からないときは分からないと言って、出典を付けて。"} },
+      { "label": {"ko": "반말로 짧게", "en": "Short and casual", "ja": "タメ口で短く"}, "line": {"ko": "반말로 짧게 말해.", "en": "Keep it short and casual.", "ja": "タメ口で短く話して。"} }
     ]
   },
   "card": {
-    "line": "같은 말을 두 번 했다면, 설정에 적어라.",
+    "line": {"ko": "같은 말을 두 번 했다면, 설정에 적어라.", "en": "Said it twice? Put it in settings.", "ja": "同じことを2回言ったなら、設定に書け。"},
     "uses": [
-      "앱 설정의 '맞춤 지침'(이름은 앱마다 다름)에 내 정보와 선호를 적는다.",
-      "주제별로 프로젝트·폴더를 나눠 그 안에서 묻는다.",
-      "지침은 짧게. 길면 잡음이 된다. (카드 005)"
+      {
+        "ko": "앱 설정의 '맞춤 지침'(이름은 앱마다 다름)에 내 정보와 선호를 적는다.",
+        "en": "Write your info and preferences in the app's \"custom instructions\" (the name varies by app).",
+        "ja": "アプリの「カスタム指示」（名前はアプリごとに違う）に、自分の情報と好みを書く。"
+      },
+      {
+        "ko": "주제별로 프로젝트·폴더를 나눠 그 안에서 묻는다.",
+        "en": "Split topics into projects or folders and ask inside them.",
+        "ja": "テーマごとにプロジェクトやフォルダを分けて、その中で聞く。"
+      },
+      {
+        "ko": "지침은 짧게. 길면 잡음이 된다. (카드 005)",
+        "en": "Keep instructions short. Long ones turn into noise. (Card 005)",
+        "ja": "指示は短く。長いとノイズになる。（カード005）"
+      }
     ],
-    "copy": [
-      "나에 대해: (직업, 하는 일)",
-      "답할 때: 서론 없이 바로. 비교는 표 하나로. 날짜가 중요한 건 먼저 웹 검색. 모르면 모른다고."
-    ]
+    "copy": {
+      "ko": [
+        "나에 대해: (직업, 하는 일)",
+        "답할 때: 서론 없이 바로. 비교는 표 하나로. 날짜가 중요한 건 먼저 웹 검색. 모르면 모른다고."
+      ],
+      "en": [
+        "About me: (job, what I do)",
+        "When answering: no preamble, get straight to it. One table for comparisons. Search the web first for anything date-sensitive. If you don't know, say so."
+      ],
+      "ja": [
+        "私について：（職業、仕事の内容）",
+        "答えるとき：前置きなしで、すぐ本題。比較は表1つで。日付が大事なことは先にWeb検索。分からなければ分からないと言う。"
+      ]
+    }
   }
 }

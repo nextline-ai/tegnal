@@ -1,99 +1,215 @@
 {
   "id": "ep07",
   "number": 7,
-  "name": "예시 한 장",
-  "title": "\"센스 있게, 트렌디하게, 뭔말인지 알지?\"",
-  "teaser": "2주째 안 팔리는 당근 의자. 범인은 형용사였습니다.",
+  "name": {"ko": "예시 한 장", "en": "One example", "ja": "お手本1つ"},
+  "title": {"ko": "\"센스 있게, 트렌디하게, 뭔말인지 알지?\"", "en": "\"Make it cool, trendy, you know what I mean?\"", "ja": "「センスよく、トレンドっぽく、わかるでしょ？」"},
+  "teaser": {"ko": "2주째 안 팔리는 당근 의자. 범인은 형용사였습니다.", "en": "A chair unsold on Marketplace for two weeks. The culprit: adjectives.", "ja": "メルカリで2週間売れ残る椅子。犯人は形容詞でした。"},
   "impact": 6,
   "reward": 100,
   "disaster": {
-    "ask": ["당근에 올릴 의자 판매글, 센스 있고 트렌디하게 써 줘."],
-    "reply": [
-      "✨🪑 의자 맛집 오픈 🪑✨",
-      "앉는 순간 인생 의자 등극각?! 🔥🔥",
-      "MZ 감성 200% 충전 완료 💯 놓치면 후회각 😎"
-    ],
-    "verdict": [
-      "이 글로는,",
-      "3주째 안 팔립니다."
-    ],
-    "question": "뭘 바꿔서 다시 시켜 볼까요?"
+    "ask": {"ko": ["당근에 올릴 의자 판매글, 센스 있고 트렌디하게 써 줘."], "en": ["Write me a Marketplace listing for my chair. Make it clever and trendy."], "ja": ["メルカリに出す椅子の商品説明、センスよくトレンドっぽく書いて。"]},
+    "reply": {
+      "ko": [
+        "✨🪑 의자 맛집 오픈 🪑✨",
+        "앉는 순간 인생 의자 등극각?! 🔥🔥",
+        "MZ 감성 200% 충전 완료 💯 놓치면 후회각 😎"
+      ],
+      "en": [
+        "✨🪑 Chair Heaven Is OPEN 🪑✨",
+        "Sit down and your whole life changes?! 🔥🔥",
+        "Vibes 200% loaded 💯 Miss it and you'll regret it 😎"
+      ],
+      "ja": [
+        "✨🪑 椅子の楽園、オープン 🪑✨",
+        "座った瞬間、人生が変わる予感？！🔥🔥",
+        "エモさ200%充填完了 💯 逃したら一生後悔かも 😎"
+      ]
+    },
+    "verdict": {
+      "ko": [
+        "이 글로는,",
+        "3주째 안 팔립니다."
+      ],
+      "en": [
+        "With this listing,",
+        "it's still unsold in week three."
+      ],
+      "ja": [
+        "この文章では、",
+        "3週目も売れません。"
+      ]
+    },
+    "question": {"ko": "뭘 바꿔서 다시 시켜 볼까요?", "en": "What do you change before asking again?", "ja": "何を変えてもう一度頼みますか？"}
   },
   "choices": [
     {
-      "text": "\"더 재치 있게!\"를 붙인다",
-      "verdict": "형용사를 더할수록, 아재개그나 늘어납니다.",
-      "why": "'재치'가 뭔지 AI는 모릅니다. 그래서 제일 흔한 재치를 꺼냅니다.",
+      "text": {"ko": "\"더 재치 있게!\"를 붙인다", "en": "Add \"Make it wittier!\"", "ja": "「もっと面白く！」を足す"},
+      "verdict": {"ko": "형용사를 더할수록, 아재개그나 늘어납니다.", "en": "The more adjectives you add, the more dad jokes you get.", "ja": "形容詞を足すほど、ダジャレが増えます。"},
+      "why": {"ko": "'재치'가 뭔지 AI는 모릅니다. 그래서 제일 흔한 재치를 꺼냅니다.", "en": "The AI doesn't know what 'witty' is, so it pulls out the most common kind of witty.", "ja": "AIは「面白い」が何かを知らないので、いちばんありふれた面白さを持ってきます。"},
       "fail": {
-        "name": "재치 폭발",
-        "reply": ["의자가 의자의자 하네요 🪑😂 앉아 보면 '의자'연이 아닌 운명! 놓치면 '의자'꾸 생각날걸요?! 🤭"]
+        "name": {"ko": "재치 폭발", "en": "Wit Overload", "ja": "ギャグ爆発"},
+        "reply": {"ko": ["의자가 의자의자 하네요 🪑😂 앉아 보면 '의자'연이 아닌 운명! 놓치면 '의자'꾸 생각날걸요?! 🤭"], "en": ["Looking for a seat-sation? 🪑😂 Don't be 'chair'-ious about it, this deal won't stay put! 🤭"], "ja": ["この椅子、イスごこち最高ッス 🪑😂 イスぐ売れるから、イスっと買ってね！ 🤭"]}
       }
     },
     {
-      "text": "\"MZ 감성으로!\"를 붙인다",
-      "verdict": "AI가 생각하는 MZ가 등장했습니다.",
-      "why": "추상적인 말은 AI가 제일 못 알아듣는 잡음입니다.",
+      "text": {"ko": "\"MZ 감성으로!\"를 붙인다", "en": "Add \"Gen Z vibes!\"", "ja": "「Z世代っぽく！」を足す"},
+      "verdict": {"ko": "AI가 생각하는 MZ가 등장했습니다.", "en": "Here comes the AI's idea of Gen Z.", "ja": "AIが考えるZ世代の登場です。"},
+      "why": {"ko": "추상적인 말은 AI가 제일 못 알아듣는 잡음입니다.", "en": "Vague words are exactly the noise an AI understands least.", "ja": "あいまいな言葉は、AIがいちばん読み取れないノイズです。"},
       "fail": {
-        "name": "MZ 감성 200%",
-        "reply": ["킹정 의자 ㅇㅈ? 🫠 앉으면 갓생 시작 ✨ 퀄리티 미쳤다리 🤙"]
+        "name": {"ko": "MZ 감성 200%", "en": "Gen Z Vibes 200%", "ja": "Z世代感性200%"},
+        "reply": {"ko": ["킹정 의자 ㅇㅈ? 🫠 앉으면 갓생 시작 ✨ 퀄리티 미쳤다리 🤙"], "en": ["No cap this chair is bussin fr? 🫠 Sit down and your main character era starts ✨ quality is giving 🤙"], "ja": ["マジ神イス、ガチで？ 🫠 座ったら人生爆上がり ✨ 品質エグすぎ 🤙"]}
       }
     },
     {
-      "text": "잘 팔린 글 하나를 예시로 준다",
+      "text": {"ko": "잘 팔린 글 하나를 예시로 준다", "en": "Give one listing that sold well as an example", "ja": "よく売れた商品説明を1つ、お手本として渡す"},
       "right": true,
-      "verdict": "백 마디 형용사보다, 예시 하나.",
-      "why": "버튼을 직접 눌러 보세요."
+      "verdict": {"ko": "백 마디 형용사보다, 예시 하나.", "en": "One example beats a hundred adjectives.", "ja": "百の形容詞より、お手本1つ。"},
+      "why": {"ko": "버튼을 직접 눌러 보세요.", "en": "Press the buttons yourself.", "ja": "ボタンを自分で押してみましょう。"}
     }
   ],
   "tool": {
     "kind": "chips",
     "mode": "pick",
-    "title": "형용사 버튼의 저주",
-    "hint": "버튼을 눌러 보세요. 몇 번이든 눌러도 됩니다.",
-    "gauge": "팔릴 확률",
-    "prompt": ["의자 판매글 써 줘."],
+    "title": {"ko": "형용사 버튼의 저주", "en": "The Adjective Button Curse", "ja": "形容詞ボタンの呪い"},
+    "hint": {"ko": "버튼을 눌러 보세요. 몇 번이든 눌러도 됩니다.", "en": "Press the buttons. As many times as you like.", "ja": "ボタンを押してみましょう。何回でもOKです。"},
+    "gauge": {"ko": "팔릴 확률", "en": "Chance of selling", "ja": "売れる確率"},
+    "prompt": {"ko": ["의자 판매글 써 줘."], "en": ["Write a listing to sell my chair."], "ja": ["椅子の商品説明を書いて。"]},
     "chips": [
       {
-        "label": "더 재치 있게!",
+        "label": {"ko": "더 재치 있게!", "en": "Wittier!", "ja": "もっと面白く！"},
         "replies": [
-          ["의자가 의자의자 하네요 🪑😂"],
-          ["의자가 의자의자 하네요 🪑😂🤣 '앉'으면 '안'녕 못 해요 🤭"],
-          ["🪑😂🤣🤭 의자의자의자 🔥🔥🔥 앉을까 말까 고민은 배송만 늦출 뿐 💯💯"]
+          {
+            "ko": [
+              "의자가 의자의자 하네요 🪑😂"
+            ],
+            "en": [
+              "This chair is quite the seat-sation 🪑😂"
+            ],
+            "ja": [
+              "このイス、イスごこち最高ッス 🪑😂"
+            ]
+          },
+          {
+            "ko": [
+              "의자가 의자의자 하네요 🪑😂🤣 '앉'으면 '안'녕 못 해요 🤭"
+            ],
+            "en": [
+              "This chair is quite the seat-sation 🪑😂🤣 Why stand around? Take a seat, it's the 'chair'-ity of the century 🤭"
+            ],
+            "ja": [
+              "このイス、イスごこち最高ッス 🪑😂🤣 迷うなら今、イスっと買いなさい 🤭"
+            ]
+          },
+          {
+            "ko": [
+              "🪑😂🤣🤭 의자의자의자 🔥🔥🔥 앉을까 말까 고민은 배송만 늦출 뿐 💯💯"
+            ],
+            "en": [
+              "🪑😂🤣🤭 seat-sation seat-sation seat-sation 🔥🔥🔥 Sit on the decision too long and someone else will sit on the chair 💯💯"
+            ],
+            "ja": [
+              "🪑😂🤣🤭 イスイスイス 🔥🔥🔥 悩んでる間に、他の人にイスを取られるイス取りゲーム 💯💯"
+            ]
+          }
         ],
         "score": 10
       },
       {
-        "label": "MZ 감성!",
+        "label": {"ko": "MZ 감성!", "en": "Gen Z vibes!", "ja": "Z世代風！"},
         "replies": [
-          ["킹정 의자 ㅇㅈ? 🫠"],
-          ["킹정 의자 ㅇㅈ? 🫠 갓생 시작 ✨ 미쳤다리 🤙"],
-          ["ㄹㅇ 갓의자 🫠✨🤙 ㅇㅈ하면 개추 👍👍"]
+          {
+            "ko": [
+              "킹정 의자 ㅇㅈ? 🫠"
+            ],
+            "en": [
+              "No cap, bussin chair, fr? 🫠"
+            ],
+            "ja": [
+              "マジ神イス、ガチで？ 🫠"
+            ]
+          },
+          {
+            "ko": [
+              "킹정 의자 ㅇㅈ? 🫠 갓생 시작 ✨ 미쳤다리 🤙"
+            ],
+            "en": [
+              "No cap, bussin chair, fr? 🫠 main character era ✨ slaps so hard 🤙"
+            ],
+            "ja": [
+              "マジ神イス、ガチで？ 🫠 人生爆上がり ✨ エグすぎ 🤙"
+            ]
+          },
+          {
+            "ko": [
+              "ㄹㅇ 갓의자 🫠✨🤙 ㅇㅈ하면 개추 👍👍"
+            ],
+            "en": [
+              "lowkey the GOAT chair 🫠✨🤙 if you agree smash like 👍👍"
+            ],
+            "ja": [
+              "ガチ神イス 🫠✨🤙 わかる人はいいね押して 👍👍"
+            ]
+          }
         ],
         "score": 5
       },
       {
-        "label": "예시 1개 붙이기",
-        "attach": ["예시: 책상 팝니다. 2년 사용, 서랍 잘 열림. 모서리 찍힘 하나(사진 2). 3만 원, 저녁 7시 이후 역 앞 직거래."],
-        "replies": [[
-          "이케아 의자 팝니다. 3년 썼고 다리 흔들림 없어요.",
-          "등받이에 작은 흠집 하나(사진 3). 원가 7만 원 → 2만 원, 역 앞 직거래 가능합니다."
-        ]],
+        "label": {"ko": "예시 1개 붙이기", "en": "Attach 1 example", "ja": "お手本を1つ付ける"},
+        "attach": {"ko": ["예시: 책상 팝니다. 2년 사용, 서랍 잘 열림. 모서리 찍힘 하나(사진 2). 3만 원, 저녁 7시 이후 역 앞 직거래."], "en": ["Example: Desk for sale. 2 years old, drawers slide fine. One dent on the corner (photo 2). $30, pickup by the train station after 7 pm."], "ja": ["お手本：机、譲ります。使用2年、引き出しスムーズ。角に小さなへこみ1つ（写真2）。3,000円、19時以降に駅前で手渡し可。"]},
+        "replies": [{
+          "ko": [
+            "이케아 의자 팝니다. 3년 썼고 다리 흔들림 없어요.",
+            "등받이에 작은 흠집 하나(사진 3). 원가 7만 원 → 2만 원, 역 앞 직거래 가능합니다."
+          ],
+          "en": [
+            "IKEA chair for sale. Used 3 years, legs don't wobble.",
+            "One small scratch on the backrest (photo 3). Was $70, now $20, pickup by the train station."
+          ],
+          "ja": [
+            "IKEAの椅子です。3年使用、脚のぐらつきなし。",
+            "背もたれに小さなキズが1つ（写真3）。定価7,000円→2,000円、駅前で手渡しできます。"
+          ]
+        }],
         "score": 100,
         "pass": true
       }
     ]
   },
   "card": {
-    "line": "형용사 열 개보다, 예시 한 개.",
+    "line": {"ko": "형용사 열 개보다, 예시 한 개.", "en": "One example beats ten adjectives.", "ja": "形容詞10個より、お手本1つ。"},
     "uses": [
-      "'센스 있게, 부드럽게, 트렌디하게'는 지운다.",
-      "마음에 드는 글 하나를 '이런 느낌으로'라며 붙인다.",
-      "좋은 예가 없으면, 싫은 예를 하나 들어도 된다."
+      {
+        "ko": "'센스 있게, 부드럽게, 트렌디하게'는 지운다.",
+        "en": "Delete \"clever, smooth, trendy\".",
+        "ja": "「センスよく、なめらかに、トレンドっぽく」は消す。"
+      },
+      {
+        "ko": "마음에 드는 글 하나를 '이런 느낌으로'라며 붙인다.",
+        "en": "Paste a listing you like and say \"something like this\".",
+        "ja": "気に入った文章を1つ貼って、「こんな感じで」と頼む。"
+      },
+      {
+        "ko": "좋은 예가 없으면, 싫은 예를 하나 들어도 된다.",
+        "en": "No good example? Giving one you dislike works too.",
+        "ja": "いいお手本がなければ、嫌いな例を1つ挙げてもいい。"
+      }
     ],
-    "copy": [
-      "아래 예시와 같은 말투와 길이로 써 줘.",
-      "예시: (마음에 드는 글 붙여 넣기)",
-      "내용: (쓸 내용)"
-    ]
+    "copy": {
+      "ko": [
+        "아래 예시와 같은 말투와 길이로 써 줘.",
+        "예시: (마음에 드는 글 붙여 넣기)",
+        "내용: (쓸 내용)"
+      ],
+      "en": [
+        "Write it in the same tone and length as the example below.",
+        "Example: (paste a listing you like)",
+        "Content: (what to write about)"
+      ],
+      "ja": [
+        "下のお手本と同じ口調・長さで書いてください。",
+        "お手本：（気に入った文章を貼り付け）",
+        "内容：（書きたい内容）"
+      ]
+    }
   }
 }

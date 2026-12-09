@@ -1,80 +1,124 @@
 {
   "id": "ep13",
   "number": 13,
-  "name": "뼈대 먼저",
-  "title": "\"다 해줘!\"는 예쁜 쓰레기를 만든다.",
-  "teaser": "20년 지기 결혼식 축사에, 신랑 이름이 한 번도 안 나옵니다.",
+  "name": {"ko": "뼈대 먼저", "en": "Outline first", "ja": "骨組みから"},
+  "title": {"ko": "\"다 해줘!\"는 예쁜 쓰레기를 만든다.", "en": "\"Do it all!\" makes pretty garbage.", "ja": "「全部やって！」はきれいなゴミを生む。"},
+  "teaser": {"ko": "20년 지기 결혼식 축사에, 신랑 이름이 한 번도 안 나옵니다.", "en": "In a speech for a friend of 20 years, the groom's name never comes up.", "ja": "20年来の友人の結婚式スピーチに、新郎の名前が一度も出てきません。"},
   "impact": 2,
   "reward": 100,
   "disaster": {
-    "ask": ["친구 결혼식 축사 써 줘."],
-    "reply": [
-      "인생이라는 긴 여정에서 두 사람이 만나 하나가 되는 이 아름다운 날,",
-      "사랑은 오래 참고 온유하며… (3분 분량)"
-    ],
-    "verdict": [
-      "20년 지기인데,",
-      "이름 하나 안 나옵니다."
-    ],
-    "question": "어떻게 다시 시킬까요?"
+    "ask": {"ko": ["친구 결혼식 축사 써 줘."], "en": ["Write a wedding speech for my friend."], "ja": ["友達の結婚式のスピーチ書いて。"]},
+    "reply": {
+      "ko": [
+        "인생이라는 긴 여정에서 두 사람이 만나 하나가 되는 이 아름다운 날,",
+        "사랑은 오래 참고 온유하며… (3분 분량)"
+      ],
+      "en": [
+        "On this beautiful day when two souls become one on life's long journey,",
+        "love is patient, love is kind… (3 minutes long)"
+      ],
+      "ja": [
+        "人生という長い旅路で、二人が出会い、ひとつになる、この美しき日に、",
+        "愛は忍耐強く、愛は親切です… （3分の長さ）"
+      ]
+    },
+    "verdict": {
+      "ko": [
+        "20년 지기인데,",
+        "이름 하나 안 나옵니다."
+      ],
+      "en": [
+        "Twenty years of friendship,",
+        "and not one name."
+      ],
+      "ja": [
+        "20年来の友人なのに、",
+        "名前がひとつも出てきません。"
+      ]
+    },
+    "question": {"ko": "어떻게 다시 시킬까요?", "en": "How do you make it redo this?", "ja": "どうやり直させましょうか？"}
   },
   "choices": [
     {
-      "text": "\"길게 쓰지 마\"라고 다시 시킨다",
-      "verdict": "'하지 마'는, 무엇을 하라는지 알려 주지 않습니다.",
-      "why": "짧아졌을 뿐, 클리셰는 그대로입니다.",
+      "text": {"ko": "\"길게 쓰지 마\"라고 다시 시킨다", "en": "Tell it again: \"Don't make it long\"", "ja": "「長くしないで」とやり直させる"},
+      "verdict": {"ko": "'하지 마'는, 무엇을 하라는지 알려 주지 않습니다.", "en": "\"Don't\" doesn't tell it what to do.", "ja": "「〜しないで」は、何をすればいいかを教えてくれません。"},
+      "why": {"ko": "짧아졌을 뿐, 클리셰는 그대로입니다.", "en": "It got shorter, but the clichés are all still there.", "ja": "短くなっただけで、定型句はそのままです。"},
       "fail": {
-        "name": "짧은 클리셰",
-        "reply": ["사랑은 오래 참고 온유하며… 두 분 행복하세요!"]
+        "name": {"ko": "짧은 클리셰", "en": "Short cliché", "ja": "短い定型句"},
+        "reply": {"ko": ["사랑은 오래 참고 온유하며… 두 분 행복하세요!"], "en": ["Love is patient, love is kind… Congrats, you two!"], "ja": ["愛は忍耐強く、愛は親切です… お二人とも、お幸せに！"]}
       }
     },
     {
-      "text": "\"감동적으로\"를 붙인다",
-      "verdict": "형용사는, 클리셰를 부릅니다.",
-      "why": "카드 007에서 본 그 함정입니다.",
+      "text": {"ko": "\"감동적으로\"를 붙인다", "en": "Add \"make it touching\"", "ja": "「感動的に」と付け足す"},
+      "verdict": {"ko": "형용사는, 클리셰를 부릅니다.", "en": "Adjectives summon clichés.", "ja": "形容詞は、定型句を呼びます。"},
+      "why": {"ko": "카드 007에서 본 그 함정입니다.", "en": "It's the same trap from Card 007.", "ja": "カード007で見た、あの罠です。"},
       "fail": {
-        "name": "감동 과다",
-        "reply": ["눈물이 앞을 가리는 이 순간… 😭 두 사람의 사랑은 영원히 빛나는 별처럼… ✨"]
+        "name": {"ko": "감동 과다", "en": "Too touching", "ja": "感動しすぎ"},
+        "reply": {"ko": ["눈물이 앞을 가리는 이 순간… 😭 두 사람의 사랑은 영원히 빛나는 별처럼… ✨"], "en": ["Tears cloud my eyes at this moment… 😭 Your love will shine forever like a star… ✨"], "ja": ["涙で前が見えないこの瞬間… 😭 お二人の愛は永遠に輝く星のように… ✨"]}
       }
     },
     {
-      "text": "뼈대 3줄을 먼저 받고, 출력 틀을 정한다",
+      "text": {"ko": "뼈대 3줄을 먼저 받고, 출력 틀을 정한다", "en": "Get a 3-line outline first, then set the format", "ja": "骨組みを3行で先にもらい、出力の型を決める"},
       "right": true,
-      "verdict": "통째로 시키지 말고, 뼈대부터.",
-      "why": "스위치 두 개로 직접 바꿔 보세요."
+      "verdict": {"ko": "통째로 시키지 말고, 뼈대부터.", "en": "Don't order the whole thing. Outline first.", "ja": "丸ごと頼まず、まず骨組みから。"},
+      "why": {"ko": "스위치 두 개로 직접 바꿔 보세요.", "en": "Flip the two switches yourself.", "ja": "スイッチ2つで、自分で変えてみましょう。"}
     }
   ],
   "tool": {
     "kind": "switches",
-    "title": "축사 해체 쇼",
-    "hint": "순서와 출력 틀을 바꿔 보세요.",
-    "gauge": "살아 있는 정도",
+    "title": {"ko": "축사 해체 쇼", "en": "Speech teardown show", "ja": "スピーチ解体ショー"},
+    "hint": {"ko": "순서와 출력 틀을 바꿔 보세요.", "en": "Change the order and the output format.", "ja": "順番と出力の型を変えてみましょう。"},
+    "gauge": {"ko": "살아 있는 정도", "en": "How alive it is", "ja": "生きている度"},
     "controls": [
-      { "label": "순서", "options": ["다 해 줘", "뼈대 먼저"] },
-      { "label": "출력 틀", "options": ["정하지 않음", "길게 쓰지 마", "1분, 에피소드 1개, 끝은 건배사"] }
+      { "label": {"ko": "순서", "en": "Order", "ja": "順番"}, "options": [{"ko": "다 해 줘", "en": "Do it all", "ja": "全部やって"}, {"ko": "뼈대 먼저", "en": "Outline first", "ja": "骨組みから"}] },
+      { "label": {"ko": "출력 틀", "en": "Output format", "ja": "出力の型"}, "options": [{"ko": "정하지 않음", "en": "Not set", "ja": "決めない"}, {"ko": "길게 쓰지 마", "en": "Not too long", "ja": "長くしないで"}, {"ko": "1분, 에피소드 1개, 끝은 건배사", "en": "1 minute, 1 story, end with a toast", "ja": "1分、エピソード1つ、締めは乾杯"}] }
     ],
     "results": [
-      { "when": [0, -1], "score": 10, "reply": ["인생이라는 긴 여정에서 두 사람이 만나…"], "note": "통째로 시키면 클리셰가 나옵니다." },
-      { "when": [1, 0], "score": 50, "reply": ["뼈대: ① 20년 전 처음 만난 날 ② 신랑이 바뀐 순간 ③ 건배", "(본문은 또 3분짜리)"], "note": "뼈대는 좋은데, 길이가 정해지지 않았습니다." },
-      { "when": [1, 1], "score": 40, "reply": ["20년 친구 OO야, 결혼 축하해. 행복해라."], "note": "'짧게'가 얼마인지 몰라 한 줄이 나왔습니다." },
+      { "when": [0, -1], "score": 10, "reply": {"ko": ["인생이라는 긴 여정에서 두 사람이 만나…"], "en": ["On this beautiful journey called life, two people meet…"], "ja": ["人生という長い旅路で、二人が出会い…"]}, "note": {"ko": "통째로 시키면 클리셰가 나옵니다.", "en": "Ask for the whole thing and you get clichés.", "ja": "丸ごと頼むと、定型句が出てきます。"} },
+      { "when": [1, 0], "score": 50, "reply": {"ko": ["뼈대: ① 20년 전 처음 만난 날 ② 신랑이 바뀐 순간 ③ 건배", "(본문은 또 3분짜리)"], "en": ["Outline: ① The day we met 20 years ago ② The moment the groom changed ③ A toast", "(The full text is, again, 3 minutes long)"], "ja": ["骨組み：①20年前の出会い ②新郎が変わった瞬間 ③乾杯", "（本文はまた3分の長さ）"]}, "note": {"ko": "뼈대는 좋은데, 길이가 정해지지 않았습니다.", "en": "Good outline, but no length was set.", "ja": "骨組みはいいけれど、長さが決まっていません。"} },
+      { "when": [1, 1], "score": 40, "reply": {"ko": ["20년 친구 OO야, 결혼 축하해. 행복해라."], "en": ["To my 20-year friend ___: congrats. Be happy."], "ja": ["20年来の友達の〇〇へ。結婚おめでとう。幸せになれよ。"]}, "note": {"ko": "'짧게'가 얼마인지 몰라 한 줄이 나왔습니다.", "en": "It didn't know how long \"short\" is, so you got one line.", "ja": "「短く」がどれくらいか分からず、一行になりました。"} },
       {
         "when": [1, 2], "score": 100, "pass": true,
-        "reply": [
-          "20년 전 체육 시간, 공 대신 제 신발을 차서 날린 애가 오늘 신랑입니다.",
-          "그 신발은 아직 못 찾았는데, 대신 평생 짝을 찾았네요.",
-          "두 사람의 다음 20년을 위하여, 건배!"
-        ],
-        "note": "뼈대를 고르고, 틀은 숫자로."
+        "reply": {
+          "ko": [
+            "20년 전 체육 시간, 공 대신 제 신발을 차서 날린 애가 오늘 신랑입니다.",
+            "그 신발은 아직 못 찾았는데, 대신 평생 짝을 찾았네요.",
+            "두 사람의 다음 20년을 위하여, 건배!"
+          ],
+          "en": [
+            "Twenty years ago in gym class, a kid kicked my shoe across the field instead of the ball. He's the groom today.",
+            "I never found that shoe, but he found his perfect pair.",
+            "To the next twenty years of you two. Cheers!"
+          ],
+          "ja": [
+            "20年前の体育の時間、ボールのかわりに僕の靴を蹴り飛ばしたやつが、今日の新郎です。",
+            "あの靴は片方まだ見つかっていませんが、彼は一生のペアを見つけました。",
+            "二人の次の20年に、乾杯！"
+          ]
+        },
+        "note": {"ko": "뼈대를 고르고, 틀은 숫자로.", "en": "Pick the outline, set the format with numbers.", "ja": "骨組みを選んで、型は数字で。"}
       }
     ]
   },
   "card": {
-    "line": "통째로 말고 뼈대부터. 틀은 숫자로.",
+    "line": {"ko": "통째로 말고 뼈대부터. 틀은 숫자로.", "en": "Skeleton first. Lock the format with numbers.", "ja": "丸ごとではなく、骨組みから。型は数字で。"},
     "uses": [
-      "긴 글은 '뼈대 3줄만 먼저'로 시작한다.",
-      "'짧게' 대신 '3줄', '1분', '표 1개'처럼 숫자로 정한다.",
-      "'~하지 마' 대신 '~로 써'라고 말한다."
+      {
+        "ko": "긴 글은 '뼈대 3줄만 먼저'로 시작한다.",
+        "en": "Start long writing with \"just a 3-line outline first.\"",
+        "ja": "長い文章は「まず骨組みを3行だけ」から始める。"
+      },
+      {
+        "ko": "'짧게' 대신 '3줄', '1분', '표 1개'처럼 숫자로 정한다.",
+        "en": "Set limits with numbers, like \"3 lines,\" \"1 minute\" or \"1 table,\" not \"short.\"",
+        "ja": "「短く」ではなく「3行」「1分」「表1つ」のように、数字で決める。"
+      },
+      {
+        "ko": "'~하지 마' 대신 '~로 써'라고 말한다.",
+        "en": "Say \"write it as…\" instead of \"don't…\".",
+        "ja": "「〜しないで」ではなく「〜で書いて」と言う。"
+      }
     ],
-    "copy": ["바로 쓰지 말고 뼈대 3줄만 먼저 보여 줘. 내가 고르면, 그 뼈대로 (분량·형식)에 맞춰 써 줘."]
+    "copy": {"ko": ["바로 쓰지 말고 뼈대 3줄만 먼저 보여 줘. 내가 고르면, 그 뼈대로 (분량·형식)에 맞춰 써 줘."], "en": ["Don't write it yet. Show me just a 3-line outline first. Once I pick one, write it from that outline, matching (length, format)."], "ja": ["まだ書かないで。先に骨組みを3行だけ見せて。私が選んだら、その骨組みで（分量・形式）に合わせて書いて。"]}
   }
 }

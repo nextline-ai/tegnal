@@ -1,100 +1,168 @@
 {
   "id": "ep04",
   "number": 4,
-  "name": "하네스",
-  "title": "AI가 못 하는 건 없습니다 - 하네스란?",
-  "teaser": "\"거봐, AI 별거 없네.\" 친구의 결론은 틀렸습니다.",
+  "name": {"ko": "하네스", "en": "Harness", "ja": "ハーネス"},
+  "title": {"ko": "AI가 못 하는 건 없습니다 - 하네스란?", "en": "AI can do anything. What's a harness?", "ja": "AIにできないことはない。ハーネスって何？"},
+  "teaser": {"ko": "\"거봐, AI 별거 없네.\" 친구의 결론은 틀렸습니다.", "en": "\"See, AI is nothing special.\" The friend's conclusion was wrong.", "ja": "「ほらね、AIなんて大したことない」。友だちの結論は間違いでした。"},
   "impact": 9,
   "reward": 100,
   "disaster": {
-    "ask": ["친구 결혼식에 틀 축하 영상 30초 만들어 줘."],
-    "reply": [
-      "죄송하지만 저는 영상을 직접 만들 수 없어요.",
-      "대신 영상 콘티를 글로 써 드릴게요! 장면 1: …"
-    ],
-    "verdict": [
-      "친구: \"거봐,",
-      "AI 별거 없네.\""
-    ],
-    "question": "왜 못 했을까요?"
+    "ask": {"ko": ["친구 결혼식에 틀 축하 영상 30초 만들어 줘."], "en": ["Make a 30-second congratulations video to play at my friend's wedding."], "ja": ["友だちの結婚式で流す、30秒のお祝いムービーを作って。"]},
+    "reply": {
+      "ko": [
+        "죄송하지만 저는 영상을 직접 만들 수 없어요.",
+        "대신 영상 콘티를 글로 써 드릴게요! 장면 1: …"
+      ],
+      "en": [
+        "Sorry, I can't make videos directly.",
+        "Instead, I'll write a video storyboard in text! Scene 1: …"
+      ],
+      "ja": [
+        "申し訳ありませんが、動画を直接作ることはできません。",
+        "かわりに、動画の絵コンテを文章で書きますね！シーン1：…"
+      ]
+    },
+    "verdict": {
+      "ko": [
+        "친구: \"거봐,",
+        "AI 별거 없네.\""
+      ],
+      "en": [
+        "Friend: \"See?",
+        "AI is nothing special.\""
+      ],
+      "ja": [
+        "友だち：「ほらね、",
+        "AIなんて大したことない」"
+      ]
+    },
+    "question": {"ko": "왜 못 했을까요?", "en": "Why couldn't it do it?", "ja": "なぜできなかったのでしょう？"}
   },
   "choices": [
     {
-      "text": "아직 AI가 그만큼 똑똑하지 않아서",
-      "verdict": "같은 뇌가, 다른 데선 영상을 만듭니다.",
-      "why": "지능 문제가 아니었습니다.",
+      "text": {"ko": "아직 AI가 그만큼 똑똑하지 않아서", "en": "Because AI isn't smart enough yet", "ja": "まだAIがそこまで賢くないから"},
+      "verdict": {"ko": "같은 뇌가, 다른 데선 영상을 만듭니다.", "en": "The same brain makes videos elsewhere.", "ja": "同じ脳が、よそでは動画を作っています。"},
+      "why": {"ko": "지능 문제가 아니었습니다.", "en": "It wasn't a question of intelligence.", "ja": "知能の問題ではありませんでした。"},
       "fail": {
-        "name": "AI 회의론자 모임 회보",
-        "reply": [
-          "[이번 호 특집] AI는 아직 멀었다",
-          "· 영상도 못 만듦",
-          "· 파일도 못 고침",
-          "· 결론: 5년은 기다려야"
-        ]
+        "name": {"ko": "AI 회의론자 모임 회보", "en": "Newsletter of the AI Skeptics Club", "ja": "AI懐疑派の会・会報"},
+        "reply": {
+          "ko": [
+            "[이번 호 특집] AI는 아직 멀었다",
+            "· 영상도 못 만듦",
+            "· 파일도 못 고침",
+            "· 결론: 5년은 기다려야"
+          ],
+          "en": [
+            "[This issue's special] AI is still far off",
+            "· Can't even make a video",
+            "· Can't even edit a file",
+            "· Conclusion: wait 5 years"
+          ],
+          "ja": [
+            "【今号の特集】AIはまだまだ",
+            "· 動画も作れない",
+            "· ファイルも直せない",
+            "· 結論：あと5年は待て"
+          ]
+        }
       }
     },
     {
-      "text": "프롬프트가 부족해서. 더 자세히 쓴다",
-      "verdict": "아무리 잘 시켜도, 도구가 없으면 못 만듭니다.",
-      "why": "글은 더 좋아졌지만 영상은 여전히 없습니다.",
+      "text": {"ko": "프롬프트가 부족해서. 더 자세히 쓴다", "en": "Because the prompt wasn't good enough. Write it in more detail", "ja": "プロンプトが足りないから。もっと詳しく書く"},
+      "verdict": {"ko": "아무리 잘 시켜도, 도구가 없으면 못 만듭니다.", "en": "However well you ask, without a tool it can't make one.", "ja": "どんなに上手に頼んでも、道具がなければ作れません。"},
+      "why": {"ko": "글은 더 좋아졌지만 영상은 여전히 없습니다.", "en": "The writing got better, but there's still no video.", "ja": "文章はよくなりましたが、動画はやっぱりありません。"},
       "fail": {
-        "name": "300자 콘티",
-        "reply": [
-          "장면 1 (0~3초): 신랑 신부가 웃으며…",
-          "장면 2 (3~7초): 꽃잎이 흩날리며…",
-          "(그래서 영상은 어디에?)"
-        ]
+        "name": {"ko": "300자 콘티", "en": "The 300-word storyboard", "ja": "300字の絵コンテ"},
+        "reply": {
+          "ko": [
+            "장면 1 (0~3초): 신랑 신부가 웃으며…",
+            "장면 2 (3~7초): 꽃잎이 흩날리며…",
+            "(그래서 영상은 어디에?)"
+          ],
+          "en": [
+            "Scene 1 (0-3 sec): The bride and groom smile…",
+            "Scene 2 (3-7 sec): Petals drift down…",
+            "(So where's the video?)"
+          ],
+          "ja": [
+            "シーン1（0〜3秒）：新郎新婦が笑顔で…",
+            "シーン2（3〜7秒）：花びらが舞い散り…",
+            "（で、動画はどこ？）"
+          ]
+        }
       }
     },
     {
-      "text": "그 앱에 영상 만드는 도구가 없어서",
+      "text": {"ko": "그 앱에 영상 만드는 도구가 없어서", "en": "Because that app has no tool for making video", "ja": "そのアプリに、動画を作る道具がないから"},
       "right": true,
-      "verdict": "도구가 없었습니다.",
-      "why": "AI에게 도구를 쥐어주는걸 '하네스'라고 부릅니다. 간단하죠?"
+      "verdict": {"ko": "도구가 없었습니다.", "en": "There was no tool.", "ja": "道具がなかったのです。"},
+      "why": {"ko": "AI에게 도구를 쥐어주는걸 '하네스'라고 부릅니다. 간단하죠?", "en": "Putting a tool in the AI's hands is called a 'harness'. Simple, right?", "ja": "AIに道具を持たせることを「ハーネス」と呼びます。かんたんでしょう？"}
     }
   ],
   "tool": {
     "kind": "equip",
-    "title": "하네스(도구)를 끼우기",
-    "hint": "도구를 끼워보세요.",
-    "core": "같은 AI 모델",
+    "title": {"ko": "하네스(도구)를 끼우기", "en": "Plug in harnesses (tools)", "ja": "ハーネス（道具）を取り付けよう"},
+    "hint": {"ko": "도구를 끼워보세요.", "en": "Plug in the tools.", "ja": "道具を取り付けてみましょう。"},
+    "core": {"ko": "같은 AI 모델", "en": "The same AI model", "ja": "同じAIモデル"},
     "gear": [
-      { "id": "video", "label": "HiggsField (영상 하네스)", "symbol": "film" },
-      { "id": "files", "label": "Google Docs (문서 하네스)", "symbol": "folder" },
-      { "id": "browser", "label": "Chrome (웹브라우저 하네스)", "symbol": "globe" },
-      { "id": "polite", "label": "polite.md (말투 하네스)", "symbol": "face.smiling", "miss": "필요한 하네스(도구)만 사용하세요! 필요 없는 하네스를 너무 많이 적용하면 AI가 멍청해집니다." }
+      { "id": "video", "label": {"ko": "HiggsField (영상 하네스)", "en": "HiggsField (video harness)", "ja": "HiggsField（動画ハーネス）"}, "symbol": "film" },
+      { "id": "files", "label": {"ko": "Google Docs (문서 하네스)", "en": "Google Docs (document harness)", "ja": "Google Docs（文書ハーネス）"}, "symbol": "folder" },
+      { "id": "browser", "label": {"ko": "Chrome (웹브라우저 하네스)", "en": "Chrome (web browser harness)", "ja": "Chrome（ブラウザハーネス）"}, "symbol": "globe" },
+      { "id": "polite", "label": {"ko": "polite.md (말투 하네스)", "en": "polite.md (tone harness)", "ja": "polite.md（口調ハーネス）"}, "symbol": "face.smiling", "miss": {"ko": "필요한 하네스(도구)만 사용하세요! 필요 없는 하네스를 너무 많이 적용하면 AI가 멍청해집니다.", "en": "Use only the harnesses (tools) you need! Apply too many you don't need and the AI gets dumber.", "ja": "必要なハーネス（道具）だけ使いましょう！ いらないハーネスを付けすぎると、AIが賢くなくなります。"} }
     ],
     "missions": [
       {
-        "text": "결혼식 축하 영상 30초",
+        "text": {"ko": "결혼식 축하 영상 30초", "en": "A 30-second wedding congratulations video", "ja": "30秒の結婚式お祝いムービー"},
         "needs": ["video"],
-        "before": "죄송하지만 영상은 만들 수 없어요.",
-        "after": "영상 30초 완성. 사진 12장이 움직이는 장면으로."
+        "before": {"ko": "죄송하지만 영상은 만들 수 없어요.", "en": "Sorry, I can't make videos.", "ja": "申し訳ありませんが、動画は作れません。"},
+        "after": {"ko": "영상 30초 완성. 사진 12장이 움직이는 장면으로.", "en": "30-second video done. 12 photos turned into moving scenes.", "ja": "30秒の動画が完成。写真12枚が動くシーンになりました。"}
       },
       {
-        "text": "엑셀 47줄 정리해서 파일로 돌려주기",
+        "text": {"ko": "엑셀 47줄 정리해서 파일로 돌려주기", "en": "Clean up 47 spreadsheet rows and hand back a file", "ja": "スプレッドシート47行を整理して、ファイルで返す"},
         "needs": ["files"],
-        "before": "표를 글로 붙여 드릴게요…",
-        "after": "정리된 파일 1개, 바로 내려받기."
+        "before": {"ko": "표를 글로 붙여 드릴게요…", "en": "I'll paste the table as text…", "ja": "表を文章で貼りますね…"},
+        "after": {"ko": "정리된 파일 1개, 바로 내려받기.", "en": "1 organized file, ready to download.", "ja": "整理されたファイルが1つ。すぐダウンロードできます。"}
       },
       {
-        "text": "항공권 최저가 열 군데 비교",
+        "text": {"ko": "항공권 최저가 열 군데 비교", "en": "Compare the cheapest fares across ten sites", "ja": "最安の航空券を10サイトで比較"},
         "needs": ["browser"],
-        "before": "제가 직접 사이트에 들어갈 수는 없어요.",
-        "after": "사이트 10곳을 직접 열어 비교표 완성."
+        "before": {"ko": "제가 직접 사이트에 들어갈 수는 없어요.", "en": "I can't go to the sites myself.", "ja": "私が自分でサイトに入ることはできません。"},
+        "after": {"ko": "사이트 10곳을 직접 열어 비교표 완성.", "en": "Opened 10 sites myself and finished the comparison table.", "ja": "10サイトを自分で開いて、比較表を完成させました。"}
       }
     ]
   },
   "card": {
-    "line": "AI가 못 한다면, 뇌가 아니라 장비 탓이다.",
+    "line": {"ko": "AI가 못 한다면, 뇌가 아니라 장비 탓이다.", "en": "If AI can't do it, blame the gear, not the brain.", "ja": "AIにできないのは、脳じゃなく装備のせい。"},
     "uses": [
-      "'못 해요'를 들으면 그 일을 하는 하네스(전용 도구)를 찾는다.",
-      "같은 모델도 다른 앱에 들어가면 할 수 있는 일이 달라진다.",
-      "지금 쓸 만한 하네스는 치트시트에서 확인한다."
+      {
+        "ko": "'못 해요'를 들으면 그 일을 하는 하네스(전용 도구)를 찾는다.",
+        "en": "When you hear \"I can't,\" look for the harness (dedicated tool) that does that job.",
+        "ja": "「できません」と言われたら、その仕事をするハーネス（専用の道具）を探す。"
+      },
+      {
+        "ko": "같은 모델도 다른 앱에 들어가면 할 수 있는 일이 달라진다.",
+        "en": "The same model can do different things depending on which app it lives in.",
+        "ja": "同じモデルでも、入っているアプリが違えば、できることが変わる。"
+      },
+      {
+        "ko": "지금 쓸 만한 하네스는 치트시트에서 확인한다.",
+        "en": "Check the cheat sheet for harnesses worth using now.",
+        "ja": "いま使えるハーネスは、チートシートで確認する。"
+      }
     ],
-    "copy": [
-      "이 일을 하려면 어떤 도구(하네스)가 필요해?",
-      "너를 그 안에서 쓸 수 있는 서비스나 앱을 웹 검색해서 찾고, 연결하는 방법까지 알려 줘."
-    ]
+    "copy": {
+      "ko": [
+        "이 일을 하려면 어떤 도구(하네스)가 필요해?",
+        "너를 그 안에서 쓸 수 있는 서비스나 앱을 웹 검색해서 찾고, 연결하는 방법까지 알려 줘."
+      ],
+      "en": [
+        "What tool (harness) would I need to do this job?",
+        "Search the web for services or apps where I can use you inside it, and tell me how to connect them."
+      ],
+      "ja": [
+        "この仕事をするには、どんな道具（ハーネス）が必要？",
+        "あなたをその中で使えるサービスやアプリをウェブ検索で探して、つなぎ方まで教えて。"
+      ]
+    }
   }
 }
