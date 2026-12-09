@@ -139,8 +139,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/nextline-ai/tegnal.git
-        tag: REPLACE_WITH_RELEASE_TAG
-        commit: REPLACE_WITH_RELEASE_COMMIT
+        tag: linux-v1.8.4
+        commit: bd2315a73260fa6e430da803aa80bbc8a034a668
 
       # Use SQLite from the runtime instead of downloading package:sqlite3's prebuilt library.
       - type: patch
