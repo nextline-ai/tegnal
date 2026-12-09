@@ -24,6 +24,8 @@ env:
 
 jobs:
   build:
+    # Runs on the public repository only; the private development copy (tegnal-dev) skips it.
+    if: github.repository == 'nextline-ai/tegnal'
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
