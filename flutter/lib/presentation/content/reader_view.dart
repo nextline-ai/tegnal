@@ -1720,7 +1720,7 @@ class _ReaderSettingsViewState extends State<ReaderSettingsView> {
         ),
         const SizedBox(height: 26),
       ],
-      if (!widget.booru || AppPlatform.hasImageTranslation) ...[
+      if (AppPlatform.hasImageTranslation) ...[
         // The translation options live in Settings → Language & Translation (each mode its own); this opens them.
         FormSection(
           prominentHeader: true,

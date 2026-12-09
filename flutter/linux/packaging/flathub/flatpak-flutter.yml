@@ -1,7 +1,7 @@
 # Input for flatpak-flutter (https://github.com/TheAppgineer/flatpak-flutter), which turns it into
 # the offline build manifest Flathub builds: work.nextline.tegnal.yml plus generated/.
 # Regenerate after every release (new tag + commit below, or a pubspec.lock change):
-#   python3 flatpak-flutter.py --app-pubspec flutter flatpak-flutter.yml
+#   python3 flatpak-flutter.py flatpak-flutter.yml
 # See README.md next to this file.
 id: work.nextline.tegnal
 runtime: org.gnome.Platform
@@ -22,6 +22,9 @@ finish-args:
   # Site sign-ins are kept with libsecret. It uses the Secret portal where the desktop has one,
   # and the keyring (GNOME Keyring, KWallet, KeePassXC) directly where it doesn't.
   - --talk-name=org.freedesktop.secrets
+  # Downloads go to Downloads/TEGNAL unless a folder is picked (then through the file chooser portal).
+  # Without this the sandbox has no Downloads folder: they'd land in its private home and be lost.
+  - --filesystem=xdg-download/TEGNAL:create
 
 cleanup:
   - /lib/pkgconfig

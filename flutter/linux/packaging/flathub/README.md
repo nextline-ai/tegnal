@@ -56,6 +56,7 @@ Every release also needs a new `<release>` entry in `../work.nextline.tegnal.met
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | Window and GPU rendering (Flutter, libmpv) |
 | `--socket=pulseaudio` | Video sound |
 | `--talk-name=org.freedesktop.secrets` | Site sign-ins in the keyring where the desktop has no Secret portal |
+| `--filesystem=xdg-download/TEGNAL:create` | The default download folder, Downloads/TEGNAL (only that folder) |
 
-No file system access: folders and files are opened through the file chooser portal. Secrets go
-through the Secret portal where there is one, otherwise straight to the keyring.
+No other file system access: folders and files are opened through the file chooser portal. Secrets
+go through the Secret portal where there is one, otherwise straight to the keyring.

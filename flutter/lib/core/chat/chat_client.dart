@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
-import 'package:flutter/foundation.dart' show kReleaseMode;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kReleaseMode;
 import 'package:http/http.dart' as http;
 
 import '../content/site_account.dart' show SecretStore;
@@ -166,11 +166,11 @@ class ChatClient {
 
   Uri _url(String path) => base.resolve(path);
 
-  /// The installed build (Android's `versionCode`), set when the app starts.
+  /// The installed build (Android's `versionCode`, the same number on Windows and Linux), set when the app starts.
   static int build = 0;
 
-  /// `X-Tegnal-Client` on every request (§10.3): the platform and build, for the dashboard.
-  static String get clientTag => 'android/$build';
+  /// `X-Tegnal-Client` on every request (§10.3): the platform (`android`, `windows`, `linux`) and build, for the dashboard.
+  static String get clientTag => '${defaultTargetPlatform.name.toLowerCase()}/$build';
 
   /// `POST /v1/redeem`. Without a code it registers this device (safe bots); with one it is a tier code (switches the
   /// device's tier, opening the tester bots) or a coupon (bonus credits, once). Calling it again without a code gives

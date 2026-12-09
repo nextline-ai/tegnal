@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/addons/addon_market.dart';
@@ -27,6 +28,8 @@ class AppNotice {
     this.end,
     this.ios,
     this.android,
+    this.windows,
+    this.linux,
   });
 
   static const format = 'tegnal-app-notice';
@@ -34,8 +37,13 @@ class AppNotice {
   static const maximumBytes = 64 * 1024;
   static final url = AddonMarket.liveBase.resolve('app/notice.json');
 
-  /// Where the app is sold, for a notice that names no address.
-  static const storeURL = 'https://play.google.com/store/apps/details?id=work.nextline.tegnal';
+  /// Where the app is sold, for a notice that names no address: Google Play, the Microsoft Store
+  /// (its package family name) or Flathub.
+  static String get storeURL => switch (defaultTargetPlatform) {
+    TargetPlatform.windows => 'ms-windows-store://pdp/?PFN=25333DEAUM.TEGNAL_2acgkdh8ey3sy',
+    TargetPlatform.linux => 'https://flathub.org/apps/work.nextline.tegnal',
+    _ => 'https://play.google.com/store/apps/details?id=work.nextline.tegnal',
+  };
 
   final String id;
 
@@ -60,10 +68,22 @@ class AppNotice {
   final AppNoticePlatform? ios;
   final AppNoticePlatform? android;
 
+  /// Windows and Linux builds read only their own range: a notice for Android builds, whose numbers
+  /// they share, is not for them.
+  final AppNoticePlatform? windows;
+  final AppNoticePlatform? linux;
+
+  /// The range for the platform this app runs on.
+  AppNoticePlatform? get here => switch (defaultTargetPlatform) {
+    TargetPlatform.windows => windows,
+    TargetPlatform.linux => linux,
+    _ => android,
+  };
+
   /// True when this build is in the notice's range and [date] (today) is within its days.
   bool appliesTo(int build, {DateTime? date}) {
-    final android = this.android;
-    if (android == null || build >= android.below || build < (android.atLeast ?? 0)) return false;
+    final range = here;
+    if (range == null || build >= range.below || build < (range.atLeast ?? 0)) return false;
     final now = date ?? DateTime.now();
     final first = start == null ? null : day(start!);
     if (first != null && now.isBefore(first)) return false;
@@ -73,12 +93,12 @@ class AppNotice {
   }
 
   String get store {
-    final url = android?.url;
+    final url = here?.url;
     return url != null && url.startsWith('https://') ? url : storeURL;
   }
 
   /// An announcement opens its address only when it gives one; an update always has the store.
-  bool get opensAddress => level != AppNoticeLevel.info || (android?.url?.startsWith('https://') ?? false);
+  bool get opensAddress => level != AppNoticeLevel.info || (here?.url?.startsWith('https://') ?? false);
   bool get hasDetails => details != null && !details!.isEmpty;
 
   String get actionTitle {
@@ -124,6 +144,8 @@ class AppNotice {
     end: undated ? null : end ?? this.end,
     ios: ios,
     android: noAndroid ? null : android ?? this.android,
+    windows: windows,
+    linux: linux,
   );
 
   static AppNotice decode(List<int> data) {
@@ -157,6 +179,8 @@ class AppNotice {
         end: date('end'),
         ios: AppNoticePlatform.parse(top['ios']),
         android: AppNoticePlatform.parse(top['android']),
+        windows: AppNoticePlatform.parse(top['windows']),
+        linux: AppNoticePlatform.parse(top['linux']),
       );
     } on LabShopError {
       rethrow;
@@ -170,13 +194,13 @@ class AppNotice {
       other is AppNotice &&
       other.id == id &&
       other.level == level &&
-      other.android?.below == android?.below &&
-      other.android?.atLeast == android?.atLeast &&
+      other.here?.below == here?.below &&
+      other.here?.atLeast == here?.atLeast &&
       other.remindDays == remindDays &&
       other.start == start &&
       other.end == end;
   @override
-  int get hashCode => Object.hash(id, level, android?.below, android?.atLeast, remindDays, start, end);
+  int get hashCode => Object.hash(id, level, here?.below, here?.atLeast, remindDays, start, end);
 }
 
 enum AppNoticeLevel { required, recommended, info }
@@ -245,6 +269,8 @@ class AppNotices extends ChangeNotifier {
           message: const LabText({'ko': '테스트 알림입니다.', 'en': 'This is a test notice.'}),
           details: _sampleDetails ? const LabText({'ko': '## 새로운 점\n- 읽기 목록에서 바로 저장\n- 태그 접기', 'en': "## What's New\n- Save from Up Next\n- Folded tags"}) : null,
           android: const AppNoticePlatform(below: 1 << 31),
+          windows: const AppNoticePlatform(below: 1 << 31),
+          linux: const AppNoticePlatform(below: 1 << 31),
         ),
       );
     }
@@ -290,7 +316,7 @@ class AppNotices extends ChangeNotifier {
   }
 }
 
-/// Opens the app's page in the store: the address TEGNAL's last notice gave, else Google Play.
+/// Opens the app's page in the store: the address TEGNAL's last notice gave, else this platform's store.
 void openAppStore() => launchUrl(Uri.parse(AppNotices.shared.storeURL), mode: LaunchMode.externalApplication);
 
 /// Shows TEGNAL's update notice over the whole app: a recommended one as an alert, a required one as a screen that stays.

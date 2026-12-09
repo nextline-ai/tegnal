@@ -22,7 +22,7 @@
 
 ## 컴퓨터의 폴더
 
-사용자가 연결한 만화·이미지 폴더는 그 자리에서 읽으며 앱 안으로 복사하지 않습니다. 폴더 위치는 이 컴퓨터의 설정에만 저장하고, 미리보기 이미지는 앱 캐시에 만듭니다. 연결한 폴더의 작품과 이미지는 Google Drive 동기화 대상이 아닙니다. Flatpak 버전은 사용자가 폴더 선택 창에서 고른 폴더에만 접근할 수 있습니다.
+사용자가 연결한 만화·이미지 폴더는 그 자리에서 읽으며 앱 안으로 복사하지 않습니다. 폴더 위치는 이 컴퓨터의 설정에만 저장하고, 미리보기 이미지는 앱 캐시에 만듭니다. 연결한 폴더의 작품과 이미지는 Google Drive 동기화 대상이 아닙니다. Flatpak 버전은 사용자가 폴더 선택 창에서 고른 폴더와 기본 다운로드 폴더(`다운로드/TEGNAL`)에만 접근할 수 있습니다.
 
 ## 사이트 및 네트워크 요청
 
@@ -112,7 +112,7 @@ Taste statistics and Recap are calculated locally from saved and opened works. F
 
 ## Folders on your computer
 
-Comics and image folders you connect are read where they are, not copied into the app. Their locations are kept in this computer's settings only, and thumbnails are cached by the app. Works and images from connected folders are not included in Google Drive sync. The Flatpak version can only access folders you choose in the folder picker.
+Comics and image folders you connect are read where they are, not copied into the app. Their locations are kept in this computer's settings only, and thumbnails are cached by the app. Works and images from connected folders are not included in Google Drive sync. The Flatpak version can only access folders you choose in the folder picker and the default download folder (`Downloads/TEGNAL`).
 
 ## Websites and network requests
 

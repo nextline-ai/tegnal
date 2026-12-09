@@ -18,7 +18,7 @@ abstract interface class SecureStorage {
 }
 
 /// Android Keystore-wrapped storage (`flutter_secure_storage`), the app's keychain; on a computer the
-/// system's own (Windows Credential Manager, the Linux Secret Service). A Linux desktop without a
+/// system's own (on Windows a file encrypted with DPAPI for the Windows user, on Linux the Secret Service). A Linux desktop without a
 /// Secret Service (no keyring daemon) gets [OwnerOnlyFileStorage] instead: asking libsecret there
 /// aborts the whole app from native code.
 class KeystoreStorage implements SecureStorage {

@@ -746,15 +746,16 @@ abstract final class SettingsCatalog {
           control: SettingsControl.storedChoice(comics, TagBrowsing.preferenceKey, standard: 'all', options: languages),
         ),
       ],
-      // The viewers' translation, on this page since it left the viewer's settings.
-      SettingsItem(
-        'translation.cloud',
-        'Claude AI Translation',
-        l,
-        hint: 'on: AI translation sends page text to TEGNAL\'s translation server and Claude; off: nothing is sent there and the device translates',
-        keywords: 'translate ai claude anthropic server privacy cloud',
-        control: SettingsControl.toggle((_) => CloudTranslationSwitch.isOn, (_, value) => CloudTranslationSwitch.isOn = value),
-      ),
+      // The viewers' translation, on this page since it left the viewer's settings. Computers translate nothing.
+      if (AppPlatform.hasImageTranslation)
+        SettingsItem(
+          'translation.cloud',
+          'Claude AI Translation',
+          l,
+          hint: 'on: AI translation sends page text to TEGNAL\'s translation server and Claude; off: nothing is sent there and the device translates',
+          keywords: 'translate ai claude anthropic server privacy cloud',
+          control: SettingsControl.toggle((_) => CloudTranslationSwitch.isOn, (_, value) => CloudTranslationSwitch.isOn = value),
+        ),
       if (AppPlatform.hasImageTranslation && !booru)
         SettingsItem(
           'translation.method',
