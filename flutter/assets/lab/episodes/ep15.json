@@ -1,85 +1,133 @@
 {
   "id": "ep15",
   "number": 15,
-  "name": "신상 세탁",
-  "title": "AI한테 털어놓은 내 비밀 - 다크웹으로.",
-  "teaser": "이름, 주소, 전화번호, 회사까지. 전부 보냈습니다.",
+  "name": {"ko": "신상 세탁", "en": "Identity scrub", "ja": "身バレ防止"},
+  "title": {"ko": "AI한테 털어놓은 내 비밀 - 다크웹으로.", "en": "My secrets, told to an AI — now on the dark web.", "ja": "AIに打ち明けた私の秘密、ダークウェブへ。"},
+  "teaser": {"ko": "이름, 주소, 전화번호, 회사까지. 전부 보냈습니다.", "en": "Name, address, phone number, even my employer. I sent it all.", "ja": "名前、住所、電話番号、勤務先まで。全部送りました。"},
   "impact": 1,
   "reward": 100,
   "disaster": {
-    "ask": [
-      "이 전세 계약서 봐 줘.",
-      "임차인 박지훈(010-1234-5678), 서울 마포구 망원로 12길 34, 301호, (주)한빛물산 재직…"
-    ],
-    "reply": ["계약서 잘 받았어요, 박지훈 님! 망원로 12길 34, 301호 계약 건 검토해 드릴게요."],
-    "verdict": [
-      "주민등록번호까지.",
-      "전부 보냈습니다."
-    ],
-    "question": "다음엔 어떻게 할까요?"
+    "ask": {
+      "ko": [
+        "이 전세 계약서 봐 줘.",
+        "임차인 박지훈(010-1234-5678), 서울 마포구 망원로 12길 34, 301호, (주)한빛물산 재직…"
+      ],
+      "en": [
+        "Can you look over this lease?",
+        "Tenant Daniel Parker (555-123-4567), 58 Elm St, Apt 301, Brooklyn, employed at Brightline Trading Inc…"
+      ],
+      "ja": [
+        "この賃貸契約書、見てくれる？",
+        "賃借人 山田太郎（090-1234-5678）、東京都世田谷区三軒茶屋2-14-3 301号室、(株)ひかり商事勤務…"
+      ]
+    },
+    "reply": {"ko": ["계약서 잘 받았어요, 박지훈 님! 망원로 12길 34, 301호 계약 건 검토해 드릴게요."], "en": ["Got your lease, Daniel! I'll review the lease for 58 Elm St, Apt 301."], "ja": ["契約書、受け取りました、山田太郎さん！三軒茶屋2-14-3 301号室の契約、確認しますね。"]},
+    "verdict": {
+      "ko": [
+        "주민등록번호까지.",
+        "전부 보냈습니다."
+      ],
+      "en": [
+        "Even my Social Security number.",
+        "I sent it all."
+      ],
+      "ja": [
+        "マイナンバーまで。",
+        "全部送りました。"
+      ]
+    },
+    "question": {"ko": "다음엔 어떻게 할까요?", "en": "What should I do next?", "ja": "次はどうしましょうか？"}
   },
   "choices": [
     {
-      "text": "무서우니까 AI를 아예 안 쓴다",
-      "verdict": "안전하지만, 혼자 다 해야 합니다.",
-      "why": "안 쓰는 것도, 다 보내는 것도 답이 아닙니다.",
+      "text": {"ko": "무서우니까 AI를 아예 안 쓴다", "en": "It's scary, so I stop using AI altogether", "ja": "怖いので、AIをいっさい使わない"},
+      "verdict": {"ko": "안전하지만, 혼자 다 해야 합니다.", "en": "Safe, but you have to do it all yourself.", "ja": "安全ですが、全部ひとりでやることになります。"},
+      "why": {"ko": "안 쓰는 것도, 다 보내는 것도 답이 아닙니다.", "en": "Not using it and sending everything are both wrong answers.", "ja": "使わないのも、全部送るのも、答えではありません。"},
       "fail": {
-        "name": "손으로 읽은 계약서 12쪽",
-        "reply": ["(새벽 1시) 특약 7조… '원상복구'가 어디까지지… 검색… 검색…"]
+        "name": {"ko": "손으로 읽은 계약서 12쪽", "en": "12 pages of contract, read by hand", "ja": "手で読んだ契約書12ページ"},
+        "reply": {"ko": ["(새벽 1시) 특약 7조… '원상복구'가 어디까지지… 검색… 검색…"], "en": ["(1 a.m.) Special clause 7… how far does \"restore to original condition\" go… googling… googling…"], "ja": ["（午前1時）特約第7条… 「原状回復」ってどこまで… 検索… 検索…"]}
       }
     },
     {
-      "text": "그냥 다 보낸다. 별일 없겠지",
-      "verdict": "AI와 채팅 내역은 '다른 사람'이 봅니다.",
-      "why": "AI를 발전시키지 위해서, 채팅 내역은 사람이 검토합니다.",
+      "text": {"ko": "그냥 다 보낸다. 별일 없겠지", "en": "Just send it all. What could go wrong?", "ja": "とりあえず全部送る。まあ大丈夫でしょ"},
+      "verdict": {"ko": "AI와 채팅 내역은 '다른 사람'이 봅니다.", "en": "Your AI chats get read by \"other people.\"", "ja": "AIとのチャット履歴は「他の人」が見ます。"},
+      "why": {"ko": "AI를 발전시키지 위해서, 채팅 내역은 사람이 검토합니다.", "en": "To improve the AI, people review chat logs.", "ja": "AIを改良するために、チャット履歴は人が確認します。"},
       "fail": {
-        "name": "다크웹의 인기스타",
-        "reply": ["[E-mail] 귀하의 주민등록번호, 주소, 전화번호가 다크웹에서 확인되었습니다. 즉각적인 수정이 필요..."]
+        "name": {"ko": "다크웹의 인기스타", "en": "Dark web celebrity", "ja": "ダークウェブの人気者"},
+        "reply": {"ko": ["[E-mail] 귀하의 주민등록번호, 주소, 전화번호가 다크웹에서 확인되었습니다. 즉각적인 수정이 필요..."], "en": ["[E-mail] Your Social Security number, address and phone number were found on the dark web. Immediate action required..."], "ja": ["【メール】あなたのマイナンバー、住所、電話番号がダークウェブで確認されました。至急、対応が必要です…"]}
       }
     },
     {
-      "text": "이름·주소·번호만 A씨, OO동으로 바꿔서 보낸다",
+      "text": {"ko": "이름·주소·번호만 A씨, OO동으로 바꿔서 보낸다", "en": "Swap the name, address and number for Person A and [area] before sending", "ja": "名前・住所・番号だけ、Aさん・〇〇町に変えて送る"},
       "right": true,
-      "verdict": "10초면 됩니다. 검토는 그대로 받습니다.",
-      "why": "직접 가려 보세요. 빠를수록 좋습니다."
+      "verdict": {"ko": "10초면 됩니다. 검토는 그대로 받습니다.", "en": "It takes 10 seconds. You still get the full review.", "ja": "10秒でできます。確認はそのまま受けられます。"},
+      "why": {"ko": "직접 가려 보세요. 빠를수록 좋습니다.", "en": "Try masking it yourself. The faster the better.", "ja": "自分で隠してみましょう。早いほどいいです。"}
     }
   ],
   "tool": {
     "kind": "marks",
     "style": "mask",
-    "title": "10초 신상 세탁기",
-    "hint": "실명·전화번호·주소·회사를 눌러 가리세요. 검토에 필요한 건 남깁니다.",
-    "gauge": "가린 정보",
+    "title": {"ko": "10초 신상 세탁기", "en": "10-second identity scrubber", "ja": "10秒で身バレ防止"},
+    "hint": {"ko": "실명·전화번호·주소·회사를 눌러 가리세요. 검토에 필요한 건 남깁니다.", "en": "Tap real names, phone numbers, addresses and companies to mask them. Keep what the review needs.", "ja": "本名・電話番号・住所・会社名をタップして隠しましょう。確認に必要なものは残します。"},
+    "gauge": {"ko": "가린 정보", "en": "Info masked", "ja": "隠した情報"},
     "pieces": [
-      { "text": "임차인 " },
-      { "text": "박지훈", "target": true, "swap": "A씨" },
-      { "text": "(" },
-      { "text": "010-1234-5678", "target": true, "swap": "010-****-****" },
-      { "text": ")은 " },
-      { "text": "서울 마포구 망원로 12길 34, 301호", "target": true, "swap": "서울 OO동" },
-      { "text": "의 주택을 " },
-      { "text": "보증금 2억 원" },
-      { "text": "에 빌린다. 임차인은 " },
-      { "text": "(주)한빛물산", "target": true, "swap": "B회사" },
-      { "text": " 재직 중이며, " },
-      { "text": "특약 7조" },
-      { "text": "에 따라 퇴거 시 원상복구한다." }
+      { "text": {"ko": "임차인 ", "en": "Tenant ", "ja": "賃借人"} },
+      { "text": {"ko": "박지훈", "en": "Daniel Parker", "ja": "山田太郎"}, "target": true, "swap": {"ko": "A씨", "en": "Person A", "ja": "Aさん"} },
+      { "text": {"ko": "(", "en": " (", "ja": "（"} },
+      { "text": {"ko": "010-1234-5678", "en": "555-123-4567", "ja": "090-1234-5678"}, "target": true, "swap": {"ko": "010-****-****", "en": "555-***-****", "ja": "090-****-****"} },
+      { "text": {"ko": ")은 ", "en": ") rents the home at ", "ja": "）は"} },
+      { "text": {"ko": "서울 마포구 망원로 12길 34, 301호", "en": "58 Elm St, Apt 301, Brooklyn", "ja": "東京都世田谷区三軒茶屋2-14-3 301号室"}, "target": true, "swap": {"ko": "서울 OO동", "en": "[area]", "ja": "〇〇町"} },
+      { "text": {"ko": "의 주택을 ", "en": " with a ", "ja": "の物件を"} },
+      { "text": {"ko": "보증금 2억 원", "en": "$2,000 security deposit", "ja": "敷金20万円"} },
+      { "text": {"ko": "에 빌린다. 임차인은 ", "en": ". The tenant works at ", "ja": "で借りる。賃借人は"} },
+      { "text": {"ko": "(주)한빛물산", "en": "Brightline Trading Inc.", "ja": "(株)ひかり商事"}, "target": true, "swap": {"ko": "B회사", "en": "Company B", "ja": "B社"} },
+      { "text": {"ko": " 재직 중이며, ", "en": " and, under ", "ja": "に勤務しており、"} },
+      { "text": {"ko": "특약 7조", "en": "Special Clause 7", "ja": "特約第7条"} },
+      { "text": {"ko": "에 따라 퇴거 시 원상복구한다.", "en": ", must restore the unit when moving out.", "ja": "に従い退去時に原状回復する。"} }
     ],
-    "wrong": ["그건 검토에 필요한 내용입니다."]
+    "wrong": {"ko": ["그건 검토에 필요한 내용입니다."], "en": ["That's needed for the review."], "ja": ["それは確認に必要な内容です。"]}
   },
   "card": {
-    "line": "보내기 전 10초, 이름은 A씨로.",
+    "line": {"ko": "보내기 전 10초, 이름은 A씨로.", "en": "10 seconds before you send: names become Person A.", "ja": "送る前の10秒。名前はAさんに。"},
     "uses": [
-      "실명·주소·전화번호·회사명은 A씨, OO동, B회사로 바꿔 보낸다.",
-      "기록이 남으면 곤란한 대화는 '임시 채팅'(기록 안 남는 모드)으로 한다.",
-      "금액과 조항처럼 검토에 필요한 건 그대로 둔다."
+      {
+        "ko": "실명·주소·전화번호·회사명은 A씨, OO동, B회사로 바꿔 보낸다.",
+        "en": "Swap real names, addresses, phone numbers and company names for Person A, [area] and Company B before sending.",
+        "ja": "本名・住所・電話番号・会社名は、Aさん、〇〇町、B社に変えてから送る。"
+      },
+      {
+        "ko": "기록이 남으면 곤란한 대화는 '임시 채팅'(기록 안 남는 모드)으로 한다.",
+        "en": "For chats you'd hate to have on record, use \"temporary chat\" (a mode that keeps no history).",
+        "ja": "記録が残ると困る会話は「一時チャット」（履歴が残らないモード）で行う。"
+      },
+      {
+        "ko": "금액과 조항처럼 검토에 필요한 건 그대로 둔다.",
+        "en": "Leave what the review needs, like amounts and clauses, as they are.",
+        "ja": "金額や条項など、確認に必要なものはそのまま残す。"
+      }
     ],
-    "copy": [
-      "보내기 전 체크",
-      "□ 이름 → A씨",
-      "□ 주소 → OO동",
-      "□ 전화번호 → 지우기",
-      "□ 회사 → B회사"
-    ]
+    "copy": {
+      "ko": [
+        "보내기 전 체크",
+        "□ 이름 → A씨",
+        "□ 주소 → OO동",
+        "□ 전화번호 → 지우기",
+        "□ 회사 → B회사"
+      ],
+      "en": [
+        "Check before sending",
+        "□ Name → Person A",
+        "□ Address → [area]",
+        "□ Phone number → delete",
+        "□ Company → Company B"
+      ],
+      "ja": [
+        "送る前のチェック",
+        "□ 名前 → Aさん",
+        "□ 住所 → 〇〇町",
+        "□ 電話番号 → 消す",
+        "□ 会社名 → B社"
+      ]
+    }
   }
 }

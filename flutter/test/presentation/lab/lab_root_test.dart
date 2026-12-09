@@ -38,6 +38,14 @@ Finder key(String name) => find.byKey(Key(name));
 final _shots = Platform.environment['LAB_SHOTS'];
 final _frame = GlobalKey();
 
+/// Shows the lab's script in Korean for one test. The test font draws every letter a full em wide, so English card lines
+/// measure about twice their width on a device and overflow the large card; Korean letters are that wide anyway.
+void koreanScript() {
+  final language = L10n.language;
+  L10n.language = 'ko';
+  addTearDown(() => L10n.language = language);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late StudyMode mode;
@@ -138,6 +146,7 @@ void main() {
   });
 
   testWidgets('a first episode hangs a 망작, passes its tool and engraves its card into the deck', (tester) async {
+    koreanScript();
     await pump(tester, LabRoot(booru: booru, mode: mode));
     await shot(tester, '01-deck-empty');
     expect(key('lab.deck.next.title'), findsOneWidget);
@@ -166,10 +175,11 @@ void main() {
     await tester.tap(key('lab.choice.next'));
     await tester.pumpAndSettle();
     expect(key('lab.tool.engrave'), findsNothing);
-    // The big model and deep thinking pass the switches.
-    await tester.tap(find.text(LabText.parse('큰 모델').text).last);
+    // The big model and deep thinking pass the switches (their names in the app's language, from the script).
+    final controls = LabStore.shared.course.episodes.first.tool.controls!;
+    await tester.tap(find.text(controls[0].options[1].label.text).last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text(LabText.parse('깊게').text).last);
+    await tester.tap(find.text(controls[1].options[2].label.text).last);
     await tester.pumpAndSettle();
     await shot(tester, '04-tool');
     expect(key('lab.tool.engrave'), findsOneWidget);
@@ -213,6 +223,7 @@ void main() {
   });
 
   testWidgets('a large tablet keeps the deck at a card\'s width and lists every season\'s cards beside it', (tester) async {
+    koreanScript();
     seed('ep03');
     await pump(
       tester,

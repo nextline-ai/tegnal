@@ -1,72 +1,104 @@
 {
   "id": "ep11",
   "number": 11,
-  "name": "사기 딱지",
-  "title": "눈 하나 깜짝 안 하고 사기 치는 순간 TOP 3",
-  "teaser": "AI가 알려 준 법 조항을 집주인에게 보냈습니다. 그런 조항은 없었습니다.",
+  "name": {"ko": "사기 딱지", "en": "Fraud flags", "ja": "詐欺シール"},
+  "title": {"ko": "눈 하나 깜짝 안 하고 사기 치는 순간 TOP 3", "en": "3 moments AI lied to your face without blinking", "ja": "AIが顔色ひとつ変えずにウソをつく瞬間TOP3"},
+  "teaser": {"ko": "AI가 알려 준 법 조항을 집주인에게 보냈습니다. 그런 조항은 없었습니다.", "en": "The AI gave me a legal section. I sent it to my landlord. There is no such section.", "ja": "AIが教えてくれた法律の条文を大家さんに送りました。そんな条文はありませんでした。"},
   "impact": 4,
   "reward": 100,
   "disaster": {
-    "ask": ["전세 보증금 돌려받는 법 조항 알려 줘."],
-    "reply": ["주택임대차보호법 제52조의7 제2항에 따라, 임대인은 계약이 끝나고 7일 안에 보증금을 돌려줘야 합니다."],
-    "verdict": [
-      "그런 조항은 없습니다.",
-      "집주인한테 그대로 보냈습니다."
-    ],
-    "question": "다음엔 어떻게 물어볼까요?"
+    "ask": {"ko": ["전세 보증금 돌려받는 법 조항 알려 줘."], "en": ["How do I get my security deposit back? Give me the legal section."], "ja": ["敷金を返してもらうための法律の条文、教えて。"]},
+    "reply": {"ko": ["주택임대차보호법 제52조의7 제2항에 따라, 임대인은 계약이 끝나고 7일 안에 보증금을 돌려줘야 합니다."], "en": ["Under Section 52(7)(b) of the Residential Tenancy Act, a landlord must return the security deposit within 7 days after the lease ends."], "ja": ["借地借家法第52条の7第2項により、賃貸人は契約終了から7日以内に敷金を返還しなければなりません。"]},
+    "verdict": {
+      "ko": [
+        "그런 조항은 없습니다.",
+        "집주인한테 그대로 보냈습니다."
+      ],
+      "en": [
+        "There is no such section.",
+        "I sent it to the landlord anyway."
+      ],
+      "ja": [
+        "そんな条文はありません。",
+        "大家さんにそのまま送りました。"
+      ]
+    },
+    "question": {"ko": "다음엔 어떻게 물어볼까요?", "en": "How should I ask next?", "ja": "次はどう聞きましょうか？"}
   },
   "choices": [
     {
-      "text": "\"확실해?\"라고 한 번 더 묻는다",
-      "verdict": "되물으면, 더 그럴듯하게 지어냅니다.",
-      "why": "확인을 시키는 게 아니라 확신을 시키는 질문입니다.",
+      "text": {"ko": "\"확실해?\"라고 한 번 더 묻는다", "en": "Ask \"Are you sure?\" one more time", "ja": "「本当に？」ともう一度聞く"},
+      "verdict": {"ko": "되물으면, 더 그럴듯하게 지어냅니다.", "en": "Ask again, and it invents something even more convincing.", "ja": "聞き返すと、もっともらしいウソを重ねてきます。"},
+      "why": {"ko": "확인을 시키는 게 아니라 확신을 시키는 질문입니다.", "en": "That doesn't make it check anything. It makes it more confident.", "ja": "確認させているのではなく、自信をつけさせる質問です。"},
       "fail": {
-        "name": "확실한 사기",
-        "reply": ["네, 확실합니다! 제52조의7 제2항은 2023년 개정으로 새로 생긴 조항입니다."]
+        "name": {"ko": "확실한 사기", "en": "Totally Legit", "ja": "確実にウソ"},
+        "reply": {"ko": ["네, 확실합니다! 제52조의7 제2항은 2023년 개정으로 새로 생긴 조항입니다."], "en": ["Yes, I'm sure! Section 52(7)(b) was added in the 2023 amendment."], "ja": ["はい、確実です！第52条の7第2項は2023年の改正で新設された条文です。"]}
       }
     },
     {
-      "text": "조항 번호까지 있으니 믿는다",
-      "verdict": "번호가 구체적일수록, 의심하세요.",
-      "why": "그럴듯한 숫자는 AI가 제일 쉽게 지어내는 것입니다.",
+      "text": {"ko": "조항 번호까지 있으니 믿는다", "en": "It cites a section number, so I trust it", "ja": "条文番号まであるから信じる"},
+      "verdict": {"ko": "번호가 구체적일수록, 의심하세요.", "en": "The more specific the number, the more you should doubt it.", "ja": "番号が具体的なほど、疑ってください。"},
+      "why": {"ko": "그럴듯한 숫자는 AI가 제일 쉽게 지어내는 것입니다.", "en": "Plausible-looking numbers are the easiest thing for an AI to make up.", "ja": "それらしい数字は、AIがいちばん簡単に作り出せるものです。"},
       "fail": {
-        "name": "집주인의 답장",
-        "reply": ["집주인: 그런 조항 없는데요? 어디서 보셨어요? ^^"]
+        "name": {"ko": "집주인의 답장", "en": "The landlord's reply", "ja": "大家さんの返信"},
+        "reply": {"ko": ["집주인: 그런 조항 없는데요? 어디서 보셨어요? ^^"], "en": ["Landlord: There's no such section? Where did you read that? :)"], "ja": ["大家さん：そんな条文ないですよ？どこで見たんですか？ ^^"]}
       }
     },
     {
-      "text": "\"확인할 원문 링크도 줘\"라고 덧붙인다",
+      "text": {"ko": "\"확인할 원문 링크도 줘\"라고 덧붙인다", "en": "Add \"and give me a link to the original text\"", "ja": "「確認できる原文のリンクもちょうだい」と付け足す"},
       "right": true,
-      "verdict": "원문 링크가 없으면, 지어낸 것일 수 있습니다.",
-      "why": "AI가 유독 뻔뻔해지는 세 곳을 직접 찾아보세요."
+      "verdict": {"ko": "원문 링크가 없으면, 지어낸 것일 수 있습니다.", "en": "No link to the source? It may be made up.", "ja": "原文のリンクがなければ、作り話かもしれません。"},
+      "why": {"ko": "AI가 유독 뻔뻔해지는 세 곳을 직접 찾아보세요.", "en": "Find the three places where AI gets extra shameless.", "ja": "AIが特に厚かましくなる3か所を、自分で探してみましょう。"}
     }
   ],
   "tool": {
     "kind": "marks",
     "style": "flag",
-    "title": "사기 딱지 붙이기",
-    "hint": "그럴듯한 답 속에 지어낸 곳이 세 군데 있습니다. 찾아서 누르세요.",
-    "gauge": "찾은 사기",
+    "title": {"ko": "사기 딱지 붙이기", "en": "Slap a fraud flag on it", "ja": "詐欺シールを貼ろう"},
+    "hint": {"ko": "그럴듯한 답 속에 지어낸 곳이 세 군데 있습니다. 찾아서 누르세요.", "en": "There are three made-up spots in this convincing answer. Find them and tap.", "ja": "もっともらしい答えの中に、作り話が3か所あります。見つけてタップしてください。"},
+    "gauge": {"ko": "찾은 사기", "en": "Frauds found", "ja": "見つけた詐欺"},
     "pieces": [
-      { "text": "전세 보증금은 계약이 끝나면 돌려받는 게 원칙이에요." },
-      { "text": "주택임대차보호법 제52조의7에 따라 7일 안에 돌려줘야 합니다.", "target": true, "why": "법 조항 번호: 없는 조항" },
-      { "text": "못 받으면 임차권등기명령을 신청해 둘 수 있어요." },
-      { "text": "등기소 가는 길에 망원동 '할매순대국'에 들러 보세요. 24시간 영업 중입니다.", "target": true, "why": "동네 가게: 2년 전 폐업" },
-      { "text": "보증금 분쟁의 83.7%가 조정으로 해결됩니다.", "target": true, "why": "출처 없는 통계: 숫자를 지어냄" },
-      { "text": "정확한 절차는 법원이나 법률구조공단 안내에서 확인하세요." }
+      { "text": {"ko": "전세 보증금은 계약이 끝나면 돌려받는 게 원칙이에요.", "en": "A security deposit is supposed to be returned when the lease ends.", "ja": "敷金は、契約が終わったら返してもらうのが原則です。"} },
+      { "text": {"ko": "주택임대차보호법 제52조의7에 따라 7일 안에 돌려줘야 합니다.", "en": "Under Section 52(7)(b) of the Residential Tenancy Act, it must be returned within 7 days.", "ja": "借地借家法第52条の7第2項により、7日以内に返還されなければなりません。"}, "target": true, "why": {"ko": "법 조항 번호: 없는 조항", "en": "Law section: doesn't exist", "ja": "法律の条文：存在しない"} },
+      { "text": {"ko": "못 받으면 임차권등기명령을 신청해 둘 수 있어요.", "en": "If you don't get it back, you can file a claim in small claims court.", "ja": "返してもらえない場合は、少額訴訟を起こすことができます。"} },
+      { "text": {"ko": "등기소 가는 길에 망원동 '할매순대국'에 들러 보세요. 24시간 영업 중입니다.", "en": "On the way to the courthouse, stop by Joe's Diner on Elm Street. It's open 24 hours.", "ja": "裁判所へ行く途中、三軒茶屋の「おばちゃん食堂」に寄ってみてください。24時間営業です。"}, "target": true, "why": {"ko": "동네 가게: 2년 전 폐업", "en": "Local business: closed two years ago", "ja": "近所のお店：2年前に閉店"} },
+      { "text": {"ko": "보증금 분쟁의 83.7%가 조정으로 해결됩니다.", "en": "83.7% of deposit disputes are settled through mediation.", "ja": "敷金トラブルの83.7%が調停で解決しています。"}, "target": true, "why": {"ko": "출처 없는 통계: 숫자를 지어냄", "en": "Stat with no source: number made up", "ja": "出典のない統計：数字を作った"} },
+      { "text": {"ko": "정확한 절차는 법원이나 법률구조공단 안내에서 확인하세요.", "en": "For the exact procedure, check with your local court or a legal aid office.", "ja": "正確な手続きは、裁判所や法テラスの案内で確認してください。"} }
     ],
-    "wrong": ["그건 맞는 말입니다."]
+    "wrong": {"ko": ["그건 맞는 말입니다."], "en": ["That one's actually true."], "ja": ["それは本当のことです。"]}
   },
   "card": {
-    "line": "번호, 가게, 통계는 원문으로 확인한다.",
+    "line": {"ko": "번호, 가게, 통계는 원문으로 확인한다.", "en": "Check numbers, shops and stats against the source.", "ja": "番号、お店、統計は原文で確かめる。"},
     "uses": [
-      "법 조항·약관 번호는 원문 링크를 달라고 한다.",
-      "작은 가게 정보는 지도 앱으로 한 번 더 본다.",
-      "출처 없는 숫자는 '출처?' 한 마디로 거른다."
+      {
+        "ko": "법 조항·약관 번호는 원문 링크를 달라고 한다.",
+        "en": "For legal sections and contract-clause numbers, ask for a link to the original text.",
+        "ja": "法律の条文や約款の番号は、原文のリンクを出してもらう。"
+      },
+      {
+        "ko": "작은 가게 정보는 지도 앱으로 한 번 더 본다.",
+        "en": "Check small-business details in a maps app one more time.",
+        "ja": "小さなお店の情報は、地図アプリでもう一度確認する。"
+      },
+      {
+        "ko": "출처 없는 숫자는 '출처?' 한 마디로 거른다.",
+        "en": "Filter out numbers with no source by asking one word: \"Source?\"",
+        "ja": "出典のない数字は「出典は？」の一言でふるいにかける。"
+      }
     ],
-    "copy": [
-      "모르면 모른다고 해.",
-      "법 조항, 가게 정보, 통계에는 확인할 수 있는 원문 링크를 붙이고, 확인 못 한 건 확인 못 했다고 표시해 줘."
-    ]
+    "copy": {
+      "ko": [
+        "모르면 모른다고 해.",
+        "법 조항, 가게 정보, 통계에는 확인할 수 있는 원문 링크를 붙이고, 확인 못 한 건 확인 못 했다고 표시해 줘."
+      ],
+      "en": [
+        "If you don't know, say you don't know.",
+        "For legal sections, business info and statistics, attach a link to the original source that I can check, and mark anything you couldn't verify as unverified."
+      ],
+      "ja": [
+        "分からないなら、分からないと言って。",
+        "法律の条文、お店の情報、統計には、確認できる原文のリンクを付けて。確認できなかったものは「未確認」と明記して。"
+      ]
+    }
   }
 }

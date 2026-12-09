@@ -1,94 +1,168 @@
 {
   "id": "ep06",
   "number": 6,
-  "name": "날것 던지기",
-  "title": "질문 예쁘게 쓰지 마세요. 날것을 던져주세요.",
-  "teaser": "3분 걸려 정성껏 쓴 질문에서, 정작 필요한 건 다 빠졌습니다.",
+  "name": {"ko": "날것 던지기", "en": "Throw it raw", "ja": "生のまま投げる"},
+  "title": {"ko": "질문 예쁘게 쓰지 마세요. 날것을 던져주세요.", "en": "Don't polish your question. Throw it in raw.", "ja": "質問をキレイにしないで。生のまま投げて。"},
+  "teaser": {"ko": "3분 걸려 정성껏 쓴 질문에서, 정작 필요한 건 다 빠졌습니다.", "en": "Three minutes of careful writing, and everything that mattered got left out.", "ja": "3分かけて丁寧に書いた質問から、肝心な情報が全部抜け落ちました。"},
   "impact": 7,
   "reward": 100,
   "disaster": {
-    "ask": [
-      "안녕하세요. 저희는 친구 다섯 명이고 여름에 여행을 가려고 합니다.",
-      "날짜는 아직 정하지 못했고 장소도 여러 의견이 있는데…",
-      "(10분째 타이핑 중)"
-    ],
-    "reply": [
-      "좋은 여행 계획이네요!",
-      "원하시는 날짜, 예산, 지역, 각자의 선호를 알려 주시면 일정을 짜 드릴게요."
-    ],
-    "verdict": [
-      "10분 동안 공들여쓴 프롬프트,",
-      "정보는 0개."
-    ],
-    "question": "어떻게 다시 물어볼까요?"
+    "ask": {
+      "ko": [
+        "안녕하세요. 저희는 친구 다섯 명이고 여름에 여행을 가려고 합니다.",
+        "날짜는 아직 정하지 못했고 장소도 여러 의견이 있는데…",
+        "(10분째 타이핑 중)"
+      ],
+      "en": [
+        "Hi! There are five of us friends and we want to take a trip this summer.",
+        "We haven't picked dates yet and everyone has a different idea about where…",
+        "(typing for 10 minutes)"
+      ],
+      "ja": [
+        "こんにちは。友達5人で、夏に旅行に行こうと思っています。",
+        "日程はまだ決まっていなくて、行き先もいろいろ意見があって…",
+        "(10分間タイピング中)"
+      ]
+    },
+    "reply": {
+      "ko": [
+        "좋은 여행 계획이네요!",
+        "원하시는 날짜, 예산, 지역, 각자의 선호를 알려 주시면 일정을 짜 드릴게요."
+      ],
+      "en": [
+        "What a great trip idea!",
+        "Tell me your dates, budget, region and everyone's preferences and I'll build an itinerary."
+      ],
+      "ja": [
+        "素敵な旅行プランですね！",
+        "日程、予算、エリア、みなさんの好みを教えていただければ、スケジュールを組みますよ。"
+      ]
+    },
+    "verdict": {
+      "ko": [
+        "10분 동안 공들여쓴 프롬프트,",
+        "정보는 0개."
+      ],
+      "en": [
+        "Ten minutes of careful prompting,",
+        "zero pieces of information."
+      ],
+      "ja": [
+        "10分かけて丁寧に書いたプロンプト、",
+        "情報はゼロ。"
+      ]
+    },
+    "question": {"ko": "어떻게 다시 물어볼까요?", "en": "How should you ask again?", "ja": "どう聞き直しますか？"}
   },
   "choices": [
     {
-      "text": "더 정리해서 항목별로 깔끔하게 다시 쓴다",
-      "verdict": "깔끔하게 쓰느라, 정보가 또 빠졌습니다.",
-      "why": "정리하는 사이에 '민지는 첫날 저녁 합류' 같은 진짜 정보가 사라집니다.",
+      "text": {"ko": "더 정리해서 항목별로 깔끔하게 다시 쓴다", "en": "Tidy it up into neat bullet points and rewrite it", "ja": "もっと整理して、箇条書きでスッキリ書き直す"},
+      "verdict": {"ko": "깔끔하게 쓰느라, 정보가 또 빠졌습니다.", "en": "While being neat, the info got dropped again.", "ja": "キレイに書くうちに、また情報が落ちました。"},
+      "why": {"ko": "정리하는 사이에 '민지는 첫날 저녁 합류' 같은 진짜 정보가 사라집니다.", "en": "While you tidy up, real details like 'Maya joins on the first evening' vanish.", "ja": "整理しているうちに、「ミキは初日の夜から合流」みたいな本物の情報が消えてしまいます。"},
       "fail": {
-        "name": "정갈한 빈칸",
-        "reply": [
-          "항목별로 정리해 주셔서 감사합니다!",
-          "다만 예산과 날짜가 아직 없어요. 알려 주시면…"
-        ]
+        "name": {"ko": "정갈한 빈칸", "en": "The Tidy Blank", "ja": "整った空欄"},
+        "reply": {
+          "ko": [
+            "항목별로 정리해 주셔서 감사합니다!",
+            "다만 예산과 날짜가 아직 없어요. 알려 주시면…"
+          ],
+          "en": [
+            "Thanks for organizing this so neatly!",
+            "But I still don't have the budget or the dates. If you tell me…"
+          ],
+          "ja": [
+            "きれいに整理してくださってありがとうございます！",
+            "ただ、予算と日程がまだありません。教えていただければ…"
+          ]
+        }
       }
     },
     {
-      "text": "\"알아서 잘 짜 줘\"로 짧게 묻는다",
-      "verdict": "AI는 당신의 상황을 모릅니다.",
-      "why": "알아서 하라면, 아무도 원하지 않은 곳으로 갑니다.",
+      "text": {"ko": "\"알아서 잘 짜 줘\"로 짧게 묻는다", "en": "Ask short: \"Just plan something good\"", "ja": "「いい感じに組んで」と短く頼む"},
+      "verdict": {"ko": "AI는 당신의 상황을 모릅니다.", "en": "The AI doesn't know your situation.", "ja": "AIは、あなたの状況を知りません。"},
+      "why": {"ko": "알아서 하라면, 아무도 원하지 않은 곳으로 갑니다.", "en": "Tell it to figure it out, and it takes you somewhere nobody wanted.", "ja": "お任せにすると、誰も行きたくなかった場所に連れて行かれます。"},
       "fail": {
-        "name": "알아서 잘 짠 제주도",
-        "reply": [
-          "알아서 잘 짜 봤어요! 제주도 2박 3일 힐링 여행 🌴",
-          "(카톡방에선 부산 얘기만 했다)"
-        ]
+        "name": {"ko": "알아서 잘 짠 제주도", "en": "Hawaii, Planned for You", "ja": "お任せ沖縄"},
+        "reply": {
+          "ko": [
+            "알아서 잘 짜 봤어요! 제주도 2박 3일 힐링 여행 🌴",
+            "(카톡방에선 부산 얘기만 했다)"
+          ],
+          "en": [
+            "Planned something good for you! 3-day Hawaii healing trip 🌴",
+            "(The group chat only ever talked about Nashville.)"
+          ],
+          "ja": [
+            "いい感じに組んでみました！沖縄2泊3日のんびり旅 🌴",
+            "(LINEグループでは京都の話しかしていなかった)"
+          ]
+        }
       }
     },
     {
-      "text": "카톡방 대화를 통째로 붙여 넣는다",
+      "text": {"ko": "카톡방 대화를 통째로 붙여 넣는다", "en": "Paste the whole group chat in as it is", "ja": "グループチャットをそのまま丸ごと貼り付ける"},
       "right": true,
-      "verdict": "두서없어도, 진짜 정보가 다 들어 있습니다.",
-      "why": "날것과 사진이 정리된 문장보다 셉니다. 직접 던져 보세요."
+      "verdict": {"ko": "두서없어도, 진짜 정보가 다 들어 있습니다.", "en": "Messy, but all the real info is in there.", "ja": "ぐちゃぐちゃでも、本物の情報が全部入っています。"},
+      "why": {"ko": "날것과 사진이 정리된 문장보다 셉니다. 직접 던져 보세요.", "en": "Raw material and photos beat tidy sentences. Try throwing it yourself.", "ja": "生の素材と写真は、整った文章より強い。自分で投げてみましょう。"}
     }
   ],
   "tool": {
     "kind": "equip",
-    "title": "10초만에 완벽한 프롬프트 만들기",
-    "hint": "질문창에 자료를 끌어다 넣어 보세요. 예쁘게 정리하지 않아도 됩니다.",
-    "core": "질문창",
+    "title": {"ko": "10초만에 완벽한 프롬프트 만들기", "en": "The perfect prompt in 10 seconds", "ja": "10秒で完璧なプロンプトを作る"},
+    "hint": {"ko": "질문창에 자료를 끌어다 넣어 보세요. 예쁘게 정리하지 않아도 됩니다.", "en": "Drag material into the question box. No need to tidy it up.", "ja": "質問ボックスに資料をドラッグしてみましょう。キレイに整えなくて大丈夫です。"},
+    "core": {"ko": "질문창", "en": "Question box", "ja": "質問ボックス"},
     "gear": [
-      { "id": "chat", "label": "카톡방 채팅을 통째로 복사", "symbol": "bubble.left.and.bubble.right" },
-      { "id": "photo", "label": "대충 찍은 관리비 고지서 사진", "symbol": "camera" },
-      { "id": "tidy", "label": "3분 걸려 정리한 문장", "symbol": "text.alignleft", "miss": "정리하다 예산 얘기가 빠졌습니다." }
+      { "id": "chat", "label": {"ko": "카톡방 채팅을 통째로 복사", "en": "Copy the whole group chat", "ja": "グループチャットを丸ごとコピー"}, "symbol": "bubble.left.and.bubble.right" },
+      { "id": "photo", "label": {"ko": "대충 찍은 관리비 고지서 사진", "en": "A sloppy photo of the utility bill", "ja": "適当に撮った管理費の明細写真"}, "symbol": "camera" },
+      { "id": "tidy", "label": {"ko": "3분 걸려 정리한 문장", "en": "A sentence I spent 3 minutes polishing", "ja": "3分かけて整えた一文"}, "symbol": "text.alignleft", "miss": {"ko": "정리하다 예산 얘기가 빠졌습니다.", "en": "While polishing, the budget got cut.", "ja": "整えるうちに、予算の話が抜けました。"} }
     ],
     "missions": [
       {
-        "text": "친구 다섯 명 여행 일정, 10초 만에",
+        "text": {"ko": "친구 다섯 명 여행 일정, 10초 만에", "en": "A trip plan for five friends, in 10 seconds", "ja": "友達5人の旅行プラン、10秒で"},
         "needs": ["chat"],
-        "before": "날짜와 예산을 알려 주세요.",
-        "after": "8월 둘째 주, 부산 2박, 1인 25만 원, 민지는 첫날 저녁 합류. 카톡에 다 있었습니다."
+        "before": {"ko": "날짜와 예산을 알려 주세요.", "en": "Please tell me your dates and budget.", "ja": "日程と予算を教えてください。"},
+        "after": {"ko": "8월 둘째 주, 부산 2박, 1인 25만 원, 민지는 첫날 저녁 합류. 카톡에 다 있었습니다.", "en": "Second week of August, Nashville, 2 nights, $250 each, Maya joins the first evening. It was all in the chat.", "ja": "8月の第2週、京都2泊、1人3万円、ミキは初日の夜から合流。全部チャットに書いてありました。"}
       },
       {
-        "text": "관리비에서 내가 손해 보는 항목 찾기",
+        "text": {"ko": "관리비에서 내가 손해 보는 항목 찾기", "en": "Find the line items where I'm losing money on my building fees", "ja": "管理費で自分が損している項目を探す"},
         "needs": ["photo"],
-        "before": "관리비 내역을 입력해 주세요.",
-        "after": "공용 전기료가 지난달보다 2.3배. 관리사무소에 물어볼 문장까지."
+        "before": {"ko": "관리비 내역을 입력해 주세요.", "en": "Please enter your fee details.", "ja": "管理費の明細を入力してください。"},
+        "after": {"ko": "공용 전기료가 지난달보다 2.3배. 관리사무소에 물어볼 문장까지.", "en": "Shared electricity is 2.3x last month's. Includes a line to send the management office.", "ja": "共用部の電気代が先月の2.3倍。管理会社に聞く文面つき。"}
       }
     ]
   },
   "card": {
-    "line": "정리하지 말고, 날것 그대로 던져라.",
+    "line": {"ko": "정리하지 말고, 날것 그대로 던져라.", "en": "Don't tidy it. Throw it in raw.", "ja": "整理しないで、生のまま投げる。"},
     "uses": [
-      "카톡, 메모, 메일은 다듬지 말고 통째로 붙여 넣는다.",
-      "종이와 화면은 사진이나 캡처 한 장으로 보낸다.",
-      "다 던진 다음, 원하는 것은 마지막에 한 줄만 쓴다."
+      {
+        "ko": "카톡, 메모, 메일은 다듬지 말고 통째로 붙여 넣는다.",
+        "en": "Paste chats, notes and emails whole, without polishing them.",
+        "ja": "チャット、メモ、メールは整えずに、そのまま貼り付ける。"
+      },
+      {
+        "ko": "종이와 화면은 사진이나 캡처 한 장으로 보낸다.",
+        "en": "Send paper and screens as a photo or a single screenshot.",
+        "ja": "紙や画面は、写真かスクリーンショット1枚で送る。"
+      },
+      {
+        "ko": "다 던진 다음, 원하는 것은 마지막에 한 줄만 쓴다.",
+        "en": "After throwing it all in, write only what you want, in one line at the end.",
+        "ja": "全部投げたら、やってほしいことは最後に1行だけ書く。"
+      }
     ],
-    "copy": [
-      "(카톡·메모·사진을 그대로 붙여 넣고)",
-      "위 내용으로 ___ 해 줘. 빠진 정보가 있으면 먼저 물어봐."
-    ]
+    "copy": {
+      "ko": [
+        "(카톡·메모·사진을 그대로 붙여 넣고)",
+        "위 내용으로 ___ 해 줘. 빠진 정보가 있으면 먼저 물어봐."
+      ],
+      "en": [
+        "(Paste the chat, notes or photos as they are)",
+        "Using the above, please ___. If any info is missing, ask me first."
+      ],
+      "ja": [
+        "(チャット・メモ・写真をそのまま貼り付けて)",
+        "上の内容をもとに、___してください。足りない情報があれば、先に質問してください。"
+      ]
+    }
   }
 }

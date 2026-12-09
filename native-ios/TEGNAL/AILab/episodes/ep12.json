@@ -1,100 +1,134 @@
 {
   "id": "ep12",
   "number": 12,
-  "name": "면접 당하기",
-  "title": "AI한테 '면접 당하기'",
-  "teaser": "문서 작업만 하는 대학생에게, 게이밍 노트북이 추천됐습니다.",
+  "name": {"ko": "면접 당하기", "en": "Get interviewed", "ja": "面接される"},
+  "title": {"ko": "AI한테 '면접 당하기'", "en": "Let the AI interview you", "ja": "AIに「面接される」"},
+  "teaser": {"ko": "문서 작업만 하는 대학생에게, 게이밍 노트북이 추천됐습니다.", "en": "A student who only writes documents got a gaming laptop recommended.", "ja": "文書作業しかしない大学生に、ゲーミングノートPCがおすすめされました。"},
   "impact": 2,
   "reward": 100,
   "disaster": {
-    "ask": ["노트북 추천해 줘."],
-    "reply": [
-      "인기 노트북 TOP 5를 추천해 드릴게요!",
-      "1. 고성능 게이밍 노트북 (289만 원)",
-      "2. 프리미엄 크리에이터 노트북 (320만 원)…"
-    ],
-    "verdict": [
-      "문서 작업만 하는",
-      "대학생이었습니다."
-    ],
-    "question": "뭘 써야 할지 모를 때, 어떻게 물을까요?"
+    "ask": {"ko": ["노트북 추천해 줘."], "en": ["Recommend me a laptop."], "ja": ["ノートPCおすすめして。"]},
+    "reply": {
+      "ko": [
+        "인기 노트북 TOP 5를 추천해 드릴게요!",
+        "1. 고성능 게이밍 노트북 (289만 원)",
+        "2. 프리미엄 크리에이터 노트북 (320만 원)…"
+      ],
+      "en": [
+        "Here are the top 5 popular laptops!",
+        "1. High-performance gaming laptop ($2,199)",
+        "2. Premium creator laptop ($2,499)…"
+      ],
+      "ja": [
+        "人気ノートPC TOP5をご紹介します！",
+        "1. ハイスペックゲーミングノート（29万8千円）",
+        "2. プレミアムクリエイターノート（32万円）…"
+      ]
+    },
+    "verdict": {
+      "ko": [
+        "문서 작업만 하는",
+        "대학생이었습니다."
+      ],
+      "en": [
+        "It was a college student",
+        "who only writes documents."
+      ],
+      "ja": [
+        "文書作業しかしない",
+        "大学生でした。"
+      ]
+    },
+    "question": {"ko": "뭘 써야 할지 모를 때, 어떻게 물을까요?", "en": "When you don't know what to ask for, how do you ask?", "ja": "何を頼めばいいか分からないとき、どう聞きましょうか？"}
   },
   "choices": [
     {
-      "text": "\"가성비 좋은 걸로\"를 붙인다",
-      "verdict": "AI는 내 가성비 기준을 모릅니다.",
-      "why": "무엇을 하는 누구 기준인지가 없습니다.",
+      "text": {"ko": "\"가성비 좋은 걸로\"를 붙인다", "en": "Add \"good value\"", "ja": "「コスパのいいやつで」と付け足す"},
+      "verdict": {"ko": "AI는 내 가성비 기준을 모릅니다.", "en": "The AI doesn't know your idea of good value.", "ja": "AIは、あなたの「コスパ」の基準を知りません。"},
+      "why": {"ko": "무엇을 하는 누구 기준인지가 없습니다.", "en": "There's no \"who does what\" in it.", "ja": "何をする誰のための基準なのかがありません。"},
       "fail": {
-        "name": "가성비 TOP 5",
-        "reply": ["가성비 노트북 TOP 5! 1. 게이밍 노트북 (179만 원, 가성비 최강)…"]
+        "name": {"ko": "가성비 TOP 5", "en": "Best Value TOP 5", "ja": "コスパ最強TOP5"},
+        "reply": {"ko": ["가성비 노트북 TOP 5! 1. 게이밍 노트북 (179만 원, 가성비 최강)…"], "en": ["Best-value laptops TOP 5! 1. Gaming laptop ($1,399, unbeatable value)…"], "ja": ["コスパ最強ノートPC TOP5！ 1. ゲーミングノート（18万円、コスパ最強）…"]}
       }
     },
     {
-      "text": "스펙 용어를 공부해서 조건을 다 써 넣는다",
-      "verdict": "뭘 알아야 할지 모를 땐, 공부보다 질문받기.",
-      "why": "필요한 걸 아는 쪽은 AI입니다. 물어보게 하면 됩니다.",
+      "text": {"ko": "스펙 용어를 공부해서 조건을 다 써 넣는다", "en": "Study the spec jargon and type in every requirement", "ja": "スペック用語を勉強して、条件を全部書き込む"},
+      "verdict": {"ko": "뭘 알아야 할지 모를 땐, 공부보다 질문받기.", "en": "When you don't know what you need to know, don't study. Get quizzed.", "ja": "何を知るべきか分からないときは、勉強より質問してもらうこと。"},
+      "why": {"ko": "필요한 걸 아는 쪽은 AI입니다. 물어보게 하면 됩니다.", "en": "The AI knows what it needs to know. Just make it ask.", "ja": "必要なことを知っているのはAIの側です。聞いてもらえばいいのです。"},
       "fail": {
-        "name": "램과 SSD 공부 3일차",
-        "reply": ["(3일째 '노트북 고르는 법' 영상 시청 중)", "아직 질문 못 함."]
+        "name": {"ko": "램과 SSD 공부 3일차", "en": "RAM and SSD, Day 3", "ja": "RAMとSSDの勉強3日目"},
+        "reply": {"ko": ["(3일째 '노트북 고르는 법' 영상 시청 중)", "아직 질문 못 함."], "en": ["(Day 3 of watching \"how to pick a laptop\" videos)", "Still haven't asked a single question."], "ja": ["（3日連続で「ノートPCの選び方」動画を視聴中）", "まだ質問できていない。"]}
       }
     },
     {
-      "text": "\"나한테 먼저 질문해줘.\"",
+      "text": {"ko": "\"나한테 먼저 질문해줘.\"", "en": "\"Ask me questions first.\"", "ja": "「先に私に質問して。」"},
       "right": true,
-      "verdict": "자판기 대신, 맞춤 비서.",
-      "why": "AI가 질문 세 개를 했습니다. 답해 보세요."
+      "verdict": {"ko": "자판기 대신, 맞춤 비서.", "en": "Not a vending machine. A personal assistant.", "ja": "自販機ではなく、専属アシスタント。"},
+      "why": {"ko": "AI가 질문 세 개를 했습니다. 답해 보세요.", "en": "The AI asked three questions. Go ahead and answer.", "ja": "AIが質問を3つしてきました。答えてみましょう。"}
     }
   ],
   "tool": {
     "kind": "switches",
-    "title": "자판기 vs 맞춤 비서",
-    "hint": "AI가 질문 세 개를 했습니다. 모두 답하면 추천이 바뀝니다.",
-    "gauge": "딱 맞는 정도",
+    "title": {"ko": "자판기 vs 맞춤 비서", "en": "Vending machine vs. personal assistant", "ja": "自販機 vs 専属アシスタント"},
+    "hint": {"ko": "AI가 질문 세 개를 했습니다. 모두 답하면 추천이 바뀝니다.", "en": "The AI asked three questions. Answer them all and the recommendation changes.", "ja": "AIが質問を3つしてきました。全部答えると、おすすめが変わります。"},
+    "gauge": {"ko": "딱 맞는 정도", "en": "Fit score", "ja": "ぴったり度"},
     "controls": [
       {
-        "label": "주로 뭐 해요?",
+        "label": {"ko": "주로 뭐 해요?", "en": "What do you mostly do?", "ja": "主に何をする？"},
         "unset": true,
         "options": [
-          { "label": "문서·강의", "line": "문서·강의용이면 성능은 중간이면 충분" },
-          { "label": "사진·영상 편집", "line": "편집하려면 디스플레이와 메모리가 먼저" },
-          { "label": "게임", "line": "게임이면 그래픽 카드 성능이 1순위" }
+          { "label": {"ko": "문서·강의", "en": "Docs & notes", "ja": "文書・授業"}, "line": {"ko": "문서·강의용이면 성능은 중간이면 충분", "en": "For docs and classes, mid-range performance is plenty", "ja": "文書や授業用なら、性能は中くらいで十分"} },
+          { "label": {"ko": "사진·영상 편집", "en": "Editing", "ja": "写真・動画編集"}, "line": {"ko": "편집하려면 디스플레이와 메모리가 먼저", "en": "For editing, display and memory come first", "ja": "編集するなら、ディスプレイとメモリが先"} },
+          { "label": {"ko": "게임", "en": "Gaming", "ja": "ゲーム"}, "line": {"ko": "게임이면 그래픽 카드 성능이 1순위", "en": "For gaming, graphics card power is priority one", "ja": "ゲームなら、グラフィックカードの性能が最優先"} }
         ]
       },
       {
-        "label": "들고 다녀요?",
+        "label": {"ko": "들고 다녀요?", "en": "Carry it around?", "ja": "持ち歩く？"},
         "unset": true,
         "options": [
-          { "label": "매일", "line": "매일 들면 1.3kg 이하" },
-          { "label": "거의 안 들고 다님", "line": "무게는 신경 쓰지 않아도 됨" }
+          { "label": {"ko": "매일", "en": "Every day", "ja": "毎日"}, "line": {"ko": "매일 들면 1.3kg 이하", "en": "If carried daily, 3 lb or lighter", "ja": "毎日持ち歩くなら1.3kg以下"} },
+          { "label": {"ko": "거의 안 들고 다님", "en": "Rarely", "ja": "ほぼ持ち歩かない"}, "line": {"ko": "무게는 신경 쓰지 않아도 됨", "en": "Weight doesn't matter", "ja": "重さは気にしなくていい"} }
         ]
       },
       {
-        "label": "예산은?",
+        "label": {"ko": "예산은?", "en": "Budget?", "ja": "予算は？"},
         "unset": true,
         "options": [
-          { "label": "100만 원 안쪽", "line": "100만 원 안쪽" },
-          { "label": "200만 원까지", "line": "200만 원까지" },
-          { "label": "상관없음", "line": "예산 제한 없음" }
+          { "label": {"ko": "100만 원 안쪽", "en": "Under $750", "ja": "10万円以内"}, "line": {"ko": "100만 원 안쪽", "en": "Under $750", "ja": "10万円以内"} },
+          { "label": {"ko": "200만 원까지", "en": "Up to $1,500", "ja": "20万円まで"}, "line": {"ko": "200만 원까지", "en": "Up to $1,500", "ja": "20万円まで"} },
+          { "label": {"ko": "상관없음", "en": "No limit", "ja": "上限なし"}, "line": {"ko": "예산 제한 없음", "en": "No budget limit", "ja": "予算の上限なし"} }
         ]
       }
     ],
     "results": [
-      { "when": [-1, -1, -1], "meta": "자판기", "score": 20, "reply": ["인기 노트북 TOP 5를 추천해 드릴게요! 1. 게이밍 노트북…"] }
+      { "when": [-1, -1, -1], "meta": {"ko": "자판기", "en": "Vending machine", "ja": "自販機"}, "score": 20, "reply": {"ko": ["인기 노트북 TOP 5를 추천해 드릴게요! 1. 게이밍 노트북…"], "en": ["Here are the top 5 popular laptops! 1. Gaming laptop…"], "ja": ["人気ノートPC TOP5をご紹介します！ 1. ゲーミングノート…"]} }
     ],
     "compose": {
-      "meta": "맞춤 비서",
-      "head": "당신에게 맞는 기준:",
-      "tail": "→ 이 조건에 맞는 후보 3개를 지금 판매가로 찾아 드릴게요.",
+      "meta": {"ko": "맞춤 비서", "en": "Personal assistant", "ja": "専属アシスタント"},
+      "head": {"ko": "당신에게 맞는 기준:", "en": "Here's what fits you:", "ja": "あなたに合う基準："},
+      "tail": {"ko": "→ 이 조건에 맞는 후보 3개를 지금 판매가로 찾아 드릴게요.", "en": "→ I'll find 3 candidates that match, at today's prices.", "ja": "→ この条件に合う候補を3つ、今の価格で探しますね。"},
       "score": 100
     }
   },
   "card": {
-    "line": "모를 땐, 질문받아라.",
+    "line": {"ko": "모를 땐, 질문받아라.", "en": "When you don't know, get quizzed.", "ja": "分からないときは、質問してもらえ。"},
     "uses": [
-      "막막하면 '먼저 질문 3개만 해 줘'로 시작한다.",
-      "질문엔 짧게만 답해도 된다.",
-      "가전·보험·여행처럼 고를 게 많은 일에 특히 잘 듣는다."
+      {
+        "ko": "막막하면 '먼저 질문 3개만 해 줘'로 시작한다.",
+        "en": "When you're stuck, start with \"ask me 3 questions first.\"",
+        "ja": "困ったら「まず質問を3つだけして」で始める。"
+      },
+      {
+        "ko": "질문엔 짧게만 답해도 된다.",
+        "en": "Short answers to its questions are fine.",
+        "ja": "質問には短く答えるだけでOK。"
+      },
+      {
+        "ko": "가전·보험·여행처럼 고를 게 많은 일에 특히 잘 듣는다.",
+        "en": "Works especially well for choices with lots of options, like appliances, insurance and travel.",
+        "ja": "家電、保険、旅行のように選択肢が多いものには、特によく効く。"
+      }
     ],
-    "copy": ["답하기 전에 내 상황을 파악할 질문 3개만 먼저 해 줘. 내가 답하면, 그다음에 추천해 줘."]
+    "copy": {"ko": ["답하기 전에 내 상황을 파악할 질문 3개만 먼저 해 줘. 내가 답하면, 그다음에 추천해 줘."], "en": ["Before you answer, ask me just 3 questions to understand my situation. After I answer, then give your recommendation."], "ja": ["答える前に、私の状況を知るための質問を3つだけ先にして。私が答えたら、そのあとでおすすめして。"]}
   }
 }

@@ -1,45 +1,45 @@
 {
-  "title": "1분 AI 습관 진단",
-  "intro": "네 문제만 답하면, 덱의 첫 장이 당신 카드가 됩니다.",
+  "title": {"ko": "1분 AI 습관 진단", "en": "One-minute AI habit check", "ja": "1分AI習慣診断"},
+  "intro": {"ko": "네 문제만 답하면, 덱의 첫 장이 당신 카드가 됩니다.", "en": "Answer four questions and the first card in your deck becomes yours.", "ja": "4つ答えるだけで、デッキの最初の1枚があなたのカードになります。"},
   "questions": [
     {
-      "text": "AI 앱 질문창 아래 모델·'생각' 버튼, 마지막으로 바꿔 본 게 언제예요?",
+      "text": {"ko": "AI 앱 질문창 아래 모델·'생각' 버튼, 마지막으로 바꿔 본 게 언제예요?", "en": "Under the box in your AI app there are model and 'thinking' buttons. When did you last change them?", "ja": "AIアプリの入力欄の下にある、モデルや「思考」のボタン。最後に切り替えたのはいつ？"},
       "options": [
-        { "text": "그런 버튼이 있어요?", "type": "default" },
-        { "text": "가끔 바꿔요" },
-        { "text": "질문마다 골라요" }
+        { "text": {"ko": "그런 버튼이 있어요?", "en": "There are buttons like that?", "ja": "そんなボタンあるの？"}, "type": "default" },
+        { "text": {"ko": "가끔 바꿔요", "en": "Now and then", "ja": "たまに切り替えます"} },
+        { "text": {"ko": "질문마다 골라요", "en": "I pick one for every question", "ja": "質問ごとに選びます"} }
       ]
     },
     {
-      "text": "요즘 나온 폰 가격을 AI한테 물을 때?",
+      "text": {"ko": "요즘 나온 폰 가격을 AI한테 물을 때?", "en": "When you ask an AI about the price of a newly released phone?", "ja": "最近出たスマホの値段をAIに聞くとき？"},
       "options": [
-        { "text": "그냥 물어봐요", "type": "search" },
-        { "text": "'검색해서'를 붙여요" }
+        { "text": {"ko": "그냥 물어봐요", "en": "I just ask", "ja": "そのまま聞きます"}, "type": "search" },
+        { "text": {"ko": "'검색해서'를 붙여요", "en": "I add 'search the web'", "ja": "「検索して」を付けます"} }
       ]
     },
     {
-      "text": "제대로 된 답이 필요할 때, 첫 줄은?",
+      "text": {"ko": "제대로 된 답이 필요할 때, 첫 줄은?", "en": "When you need a really good answer, what's your first line?", "ja": "ちゃんとした答えがほしいとき、最初の1行は？"},
       "options": [
-        { "text": "\"너는 10년차 전문가야\"", "type": "role" },
-        { "text": "인터넷에서 찾은 만능 프롬프트 붙여 넣기", "type": "copy" },
-        { "text": "내 상황을 그냥 적어요" }
+        { "text": {"ko": "\"너는 10년차 전문가야\"", "en": "\"You are a 10-year expert\"", "ja": "「あなたは経験10年の専門家です」"}, "type": "role" },
+        { "text": {"ko": "인터넷에서 찾은 만능 프롬프트 붙여 넣기", "en": "Paste a miracle prompt I found online", "ja": "ネットで見つけた万能プロンプトを貼る"}, "type": "copy" },
+        { "text": {"ko": "내 상황을 그냥 적어요", "en": "Just describe my situation", "ja": "自分の状況をそのまま書く"} }
       ]
     },
     {
-      "text": "AI가 \"그건 못 해요\"라고 하면?",
+      "text": {"ko": "AI가 \"그건 못 해요\"라고 하면?", "en": "What do you do when the AI says \"I can't do that\"?", "ja": "AIに「それはできません」と言われたら？"},
       "options": [
-        { "text": "역시 아직 멀었구나", "type": "doubt" },
-        { "text": "그걸 하는 다른 도구를 찾아봐요" }
+        { "text": {"ko": "역시 아직 멀었구나", "en": "Guess it's still not there yet", "ja": "やっぱりまだまだだな、と思う"}, "type": "doubt" },
+        { "text": {"ko": "그걸 하는 다른 도구를 찾아봐요", "en": "Look for another tool that does it", "ja": "それができる別のツールを探す"} }
       ]
     }
   ],
   "types": [
-    { "id": "role", "name": "역할극 신봉자", "line": "\"너는 10년차 전문가야\"로 시작한다.", "episodes": ["ep09", "ep05"] },
-    { "id": "copy", "name": "30줄 프롬프트 복붙러", "line": "길고 화려할수록 좋은 줄 안다.", "episodes": ["ep05", "ep07"] },
-    { "id": "search", "name": "검색 패스 신뢰파", "line": "AI가 다 알고 있을 거라 믿는다.", "episodes": ["ep02", "ep11"] },
-    { "id": "default", "name": "기본값 순정파", "line": "스위치는 공장 출고 그대로.", "episodes": ["ep01"] },
-    { "id": "doubt", "name": "\"설마 그게 돼?\" 회의파", "line": "시켜 보기 전에 포기한다.", "episodes": ["ep03", "ep04"] },
-    { "id": "almost", "name": "반쯤 고수", "line": "기본기는 있다. 남은 건 습관.", "episodes": ["ep08", "ep13"] }
+    { "id": "role", "name": {"ko": "역할극 신봉자", "en": "The role-play believer", "ja": "役になりきらせ教"}, "line": {"ko": "\"너는 10년차 전문가야\"로 시작한다.", "en": "Starts with \"You are a 10-year expert.\"", "ja": "「あなたは経験10年の専門家です」から始める。"}, "episodes": ["ep09", "ep05"] },
+    { "id": "copy", "name": {"ko": "30줄 프롬프트 복붙러", "en": "The 30-line copy-paster", "ja": "30行コピペ職人"}, "line": {"ko": "길고 화려할수록 좋은 줄 안다.", "en": "Thinks longer and fancier means better.", "ja": "長くて派手なほどいいと思っている。"}, "episodes": ["ep05", "ep07"] },
+    { "id": "search", "name": {"ko": "검색 패스 신뢰파", "en": "The search-pass truster", "ja": "検索なしで信じる派"}, "line": {"ko": "AI가 다 알고 있을 거라 믿는다.", "en": "Believes the AI already knows everything.", "ja": "AIは何でも知っていると信じている。"}, "episodes": ["ep02", "ep11"] },
+    { "id": "default", "name": {"ko": "기본값 순정파", "en": "The factory-default purist", "ja": "初期設定そのまま派"}, "line": {"ko": "스위치는 공장 출고 그대로.", "en": "Every switch stays as it left the factory.", "ja": "スイッチはぜんぶ工場出荷のまま。"}, "episodes": ["ep01"] },
+    { "id": "doubt", "name": {"ko": "\"설마 그게 돼?\" 회의파", "en": "The \"no way that works\" skeptic", "ja": "「まさか、できないでしょ」派"}, "line": {"ko": "시켜 보기 전에 포기한다.", "en": "Gives up before even trying.", "ja": "試す前にあきらめる。"}, "episodes": ["ep03", "ep04"] },
+    { "id": "almost", "name": {"ko": "반쯤 고수", "en": "Half a pro", "ja": "半分もう達人"}, "line": {"ko": "기본기는 있다. 남은 건 습관.", "en": "Solid basics. What's left is habit.", "ja": "基本はできている。あとは習慣だけ。"}, "episodes": ["ep08", "ep13"] }
   ],
   "fallback": "almost"
 }

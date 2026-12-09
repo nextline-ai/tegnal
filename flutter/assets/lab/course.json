@@ -2,8 +2,8 @@
   "format": "tegnal-lab-course",
   "version": 1,
   "id": "ai-lab",
-  "title": "AI 실험실",
-  "gauge": "AI 성능",
+  "title": {"ko": "AI 실험실", "en": "AI Lab", "ja": "AIラボ"},
+  "gauge": {"ko": "AI 성능", "en": "AI Performance", "ja": "AI性能"},
   "base": 10,
   "rewards": {
     "fail": 20,
@@ -17,31 +17,31 @@
   "seasons": [
     {
       "number": 1,
-      "title": "1분 만에 AI 지능 2배 올리는 치트키",
-      "summary": "프롬프트 고민 없이, 버튼과 말 한 마디로.",
+      "title": {"ko": "1분 만에 AI 지능 2배 올리는 치트키", "en": "Double your AI's IQ in one minute: the cheat codes", "ja": "1分でAIの賢さが2倍になるチートキー"},
+      "summary": {"ko": "프롬프트 고민 없이, 버튼과 말 한 마디로.", "en": "No prompt-crafting. Just a button and a few words.", "ja": "プロンプトは悩まず、ボタンとひと言で。"},
       "order": "fixed",
       "episodes": ["ep01", "ep02", "ep03", "ep04"]
     },
     {
       "number": 2,
-      "title": "프롬프트의 90%, 컨텍스트 엔지니어링",
-      "summary": "무엇을 넣고, 무엇을 빼는가.",
+      "title": {"ko": "프롬프트의 90%, 컨텍스트 엔지니어링", "en": "90% of prompting is context engineering", "ja": "プロンプトの9割は、コンテキスト設計"},
+      "summary": {"ko": "무엇을 넣고, 무엇을 빼는가.", "en": "What goes in, and what stays out.", "ja": "何を入れて、何を外すか。"},
       "order": "fixed",
       "opensAfter": 1,
       "episodes": ["ep05", "ep06", "ep07", "ep08"]
     },
     {
       "number": 3,
-      "title": "가짜 전문가 거르고, AI 다중인격 참교육하기",
-      "summary": "사기꾼 팁, 아부, 억지 중립, 거짓말.",
+      "title": {"ko": "가짜 전문가 거르고, AI 다중인격 참교육하기", "en": "Dodge fake experts and teach your AI's split personalities a lesson", "ja": "にせ専門家を見抜いて、AIの多重人格をしつけ直す"},
+      "summary": {"ko": "사기꾼 팁, 아부, 억지 중립, 거짓말.", "en": "Scammy tips, flattery, forced neutrality, lies.", "ja": "詐欺っぽい裏ワザ、おべっか、無理な中立、ウソ。"},
       "order": "fixed",
       "opensAfter": 2,
       "episodes": ["ep09", "ep10", "ep11"]
     },
     {
       "number": 4,
-      "title": "고수처럼 굴리기",
-      "summary": "티키타카와 습관 자동화.",
+      "title": {"ko": "고수처럼 굴리기", "en": "Using it like a pro", "ja": "達人みたいに使いこなす"},
+      "summary": {"ko": "티키타카와 습관 자동화.", "en": "Back-and-forth rhythm and automated habits.", "ja": "テンポのいいやり取りと、習慣の自動化。"},
       "order": "fixed",
       "opensAfter": 3,
       "episodes": ["ep12", "ep13", "ep14", "ep15"]

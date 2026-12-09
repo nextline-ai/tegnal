@@ -1,97 +1,169 @@
 {
   "id": "ep03",
   "number": 3,
-  "name": "일단 던지기",
-  "title": "AI를 얕보는 순간 인생이 꼬입니다.",
-  "teaser": "영수증 47장을 손으로 옮긴 다음에야 물어봤습니다.",
+  "name": {"ko": "일단 던지기", "en": "Just throw it in", "ja": "とりあえず投げる"},
+  "title": {"ko": "AI를 얕보는 순간 인생이 꼬입니다.", "en": "The moment you underestimate AI, your life gets tangled.", "ja": "AIをなめた瞬間、人生がこじれます。"},
+  "teaser": {"ko": "영수증 47장을 손으로 옮긴 다음에야 물어봤습니다.", "en": "Typed 47 receipts in by hand, and only then asked.", "ja": "レシート47枚を手で入力してから、聞いてみました。"},
   "impact": 10,
   "reward": 100,
   "disaster": {
-    "ask": [
-      "(새벽 2시, 영수증 47장 손으로 옮긴 뒤)",
-      "AI는 그냥 다음 단어 맞히는 기계라며? 이런 건 못 하지?"
-    ],
-    "reply": [
-      "영수증 사진 47장을 한 번에 올려 주시면",
-      "날짜·가게·금액·분류로 표를 만들어 드릴 수 있어요."
-    ],
-    "verdict": [
-      "3시간 걸려 다 옮긴 다음에,",
-      "물어봤습니다."
-    ],
-    "question": "AI한테 처음 일을 맡길 때, 어디서부터 시작할까요?"
+    "ask": {
+      "ko": [
+        "(새벽 2시, 영수증 47장 손으로 옮긴 뒤)",
+        "AI는 그냥 다음 단어 맞히는 기계라며? 이런 건 못 하지?"
+      ],
+      "en": [
+        "(2 a.m., after typing in 47 receipts by hand)",
+        "Isn't AI just a machine that guesses the next word? Bet it can't do this kind of thing."
+      ],
+      "ja": [
+        "（午前2時、レシート47枚を手で入力したあと）",
+        "AIって、次の単語を当てるだけの機械なんでしょ？ こういうのは無理だよね？"
+      ]
+    },
+    "reply": {
+      "ko": [
+        "영수증 사진 47장을 한 번에 올려 주시면",
+        "날짜·가게·금액·분류로 표를 만들어 드릴 수 있어요."
+      ],
+      "en": [
+        "If you upload all 47 receipt photos at once,",
+        "I can make you a table of date, shop, amount and category."
+      ],
+      "ja": [
+        "レシートの写真47枚を一度にアップしてくだされば、",
+        "日付・お店・金額・分類の表を作れますよ。"
+      ]
+    },
+    "verdict": {
+      "ko": [
+        "3시간 걸려 다 옮긴 다음에,",
+        "물어봤습니다."
+      ],
+      "en": [
+        "Three hours after typing it all in,",
+        "you asked."
+      ],
+      "ja": [
+        "3時間かけて全部入力してから、",
+        "聞いてみました。"
+      ]
+    },
+    "question": {"ko": "AI한테 처음 일을 맡길 때, 어디서부터 시작할까요?", "en": "Where do you start when you give an AI work for the first time?", "ja": "AIに初めて仕事を任せるとき、どこから始めますか？"}
   },
   "choices": [
     {
-      "text": "확실히 되는 것만 시킨다 (번역, 요약)",
-      "verdict": "안 시킨 일은, 영원히 못 하는 일로 남습니다.",
-      "why": "되는지 안 되는지는 시켜 봐야 압니다.",
+      "text": {"ko": "확실히 되는 것만 시킨다 (번역, 요약)", "en": "Only ask for things that surely work (translation, summaries)", "ja": "確実にできること（翻訳、要約）だけ頼む"},
+      "verdict": {"ko": "안 시킨 일은, 영원히 못 하는 일로 남습니다.", "en": "The jobs you never ask for stay jobs it can't do, forever.", "ja": "頼まなかった仕事は、永遠に「できない仕事」のままです。"},
+      "why": {"ko": "되는지 안 되는지는 시켜 봐야 압니다.", "en": "You only find out whether it works by asking.", "ja": "できるかどうかは、頼んでみないとわかりません。"},
       "fail": {
-        "name": "안전제일 사용자의 하루",
-        "reply": [
-          "오늘 AI에게 맡긴 일: 이메일 한 줄 번역.",
-          "오늘 손으로 한 일: 영수증 47장, 계약서 12쪽 정독, 가구 배치 그림 3장, 일본어 민원 메일 사전 찾으며 쓰기."
-        ]
+        "name": {"ko": "안전제일 사용자의 하루", "en": "A day in the life of a play-it-safe user", "ja": "安全第一ユーザーの一日"},
+        "reply": {
+          "ko": [
+            "오늘 AI에게 맡긴 일: 이메일 한 줄 번역.",
+            "오늘 손으로 한 일: 영수증 47장, 계약서 12쪽 정독, 가구 배치 그림 3장, 일본어 민원 메일 사전 찾으며 쓰기."
+          ],
+          "en": [
+            "What I gave the AI today: translating one email line.",
+            "What I did by hand today: 47 receipts, reading a 12-page contract line by line, 3 furniture layout sketches, and a complaint email in Spanish, written with a dictionary open."
+          ],
+          "ja": [
+            "今日AIに任せたこと：メールの一文を翻訳。",
+            "今日手でやったこと：レシート47枚、契約書12ページの精読、家具の配置図3枚、辞書を引きながら書く英語のクレームメール。"
+          ]
+        }
       }
     },
     {
-      "text": "AI 원리부터 공부한다 (다음 단어 예측)",
-      "verdict": "원리를 알아도, 안 시키면 끝입니다.",
-      "why": "'다음 단어 맞히기' 비유는 지금의 AI를 너무 작게 보이게 합니다.",
+      "text": {"ko": "AI 원리부터 공부한다 (다음 단어 예측)", "en": "Study how AI works first (next-word prediction)", "ja": "まずAIの仕組みを勉強する（次の単語の予測）"},
+      "verdict": {"ko": "원리를 알아도, 안 시키면 끝입니다.", "en": "Even if you know how it works, if you never ask, that's the end.", "ja": "仕組みを知っていても、頼まなければそれまでです。"},
+      "why": {"ko": "'다음 단어 맞히기' 비유는 지금의 AI를 너무 작게 보이게 합니다.", "en": "The 'guess the next word' comparison makes today's AI look far too small.", "ja": "「次の単語を当てる」というたとえは、いまのAIをあまりに小さく見せてしまいます。"},
       "fail": {
-        "name": "철수와 사과",
-        "reply": [
-          "철수가 사과를… [먹는다 92%] [입는다 0.1%]",
-          "(3주 뒤) 그래서 영수증은 아직 손으로 정리 중."
-        ]
+        "name": {"ko": "철수와 사과", "en": "Tom and the apple", "ja": "太郎とりんご"},
+        "reply": {
+          "ko": [
+            "철수가 사과를… [먹는다 92%] [입는다 0.1%]",
+            "(3주 뒤) 그래서 영수증은 아직 손으로 정리 중."
+          ],
+          "en": [
+            "Tom ate an… [apple 92%] [shirt 0.1%]",
+            "(3 weeks later) So the receipts are still being sorted by hand."
+          ],
+          "ja": [
+            "太郎はりんごを… [食べる 92%] [着る 0.1%]",
+            "（3週間後）で、レシートはまだ手で整理中。"
+          ]
+        }
       }
     },
     {
-      "text": "일단 다 된다고 치고 던져 본다",
+      "text": {"ko": "일단 다 된다고 치고 던져 본다", "en": "Assume it can do everything and just throw it in", "ja": "とりあえず何でもできると思って投げてみる"},
       "right": true,
-      "verdict": "안 되면, 그때 알면 됩니다.",
-      "why": "어디까지 되는지 직접 찍어 보세요."
+      "verdict": {"ko": "안 되면, 그때 알면 됩니다.", "en": "If it can't, you'll find out then.", "ja": "できなければ、そのときわかります。"},
+      "why": {"ko": "어디까지 되는지 직접 찍어 보세요.", "en": "Stamp it yourself and see how far it goes.", "ja": "どこまでできるか、自分で押して確かめましょう。"}
     }
   ],
   "tool": {
     "kind": "stamps",
-    "title": "설마 이것도 돼?",
-    "hint": "다섯 장에 도장을 찍어 보세요. 찍고 나면 정답이 보입니다.",
-    "stamps": ["된다", "안 된다"],
+    "title": {"ko": "설마 이것도 돼?", "en": "Wait, it can do this too?", "ja": "えっ、これもできるの？"},
+    "hint": {"ko": "네 장에 도장을 찍어 보세요. 찍고 나면 정답이 보입니다.", "en": "Stamp the four cards. Once you've stamped them, you'll see the answers.", "ja": "4枚のカードにスタンプを押してみましょう。押し終わると答えが見えます。"},
+    "stamps": [{"ko": "된다", "en": "Works", "ja": "できる"}, {"ko": "안 된다", "en": "Doesn't", "ja": "できない"}],
     "items": [
       {
-        "text": "영수증 사진 47장 → 가계부 표",
+        "text": {"ko": "영수증 사진 47장 → 가계부 표", "en": "47 receipt photos → an expense sheet", "ja": "レシート写真47枚 → 家計簿の表"},
         "answer": 0,
-        "reveal": "사진을 한꺼번에 올리면 날짜·금액·분류 표로 나온다."
+        "reveal": {"ko": "사진을 한꺼번에 올리면 날짜·금액·분류 표로 나온다.", "en": "Upload the photos all at once and you get a table of date, amount and category.", "ja": "写真をまとめてアップすると、日付・金額・分類の表になって出てきます。"}
       },
       {
-        "text": "적당히 흥얼거린 멜로디 → 전문가 수준의 노래",
+        "text": {"ko": "적당히 흥얼거린 멜로디 → 전문가 수준의 노래", "en": "A rough hummed melody → a pro-quality song", "ja": "適当に鼻歌で歌ったメロディ → プロ級の曲"},
         "answer": 0,
-        "reveal": "흥얼거린걸 녹음하면 멋진 노래로 만들어준다."
+        "reveal": {"ko": "흥얼거린걸 녹음하면 멋진 노래로 만들어준다.", "en": "Record your humming and it turns it into a great song.", "ja": "鼻歌を録音すれば、すてきな曲に仕上げてくれます。"}
       },
       {
-        "text": "방 사진 한 장 → 방 전체를 3D 모델링하고 치수를 기반으로 가구 배치",
+        "text": {"ko": "방 사진 한 장 → 방 전체를 3D 모델링하고 치수를 기반으로 가구 배치", "en": "One photo of a room → a full 3D model of the room, with furniture laid out to the measurements", "ja": "部屋の写真1枚 → 部屋全体を3Dモデル化し、寸法をもとに家具を配置"},
         "answer": 0,
-        "reveal": "사진을 보고 동선까지 따져 배치안을 낸다."
+        "reveal": {"ko": "사진을 보고 동선까지 따져 배치안을 낸다.", "en": "It looks at the photo, works out the walking paths too, and proposes a layout.", "ja": "写真を見て、動線まで考えて配置案を出してくれます。"}
       },
       {
-        "text": "3개월 걸릴 초대형 프로젝트 → 하루만에 끝내기",
+        "text": {"ko": "3개월 걸릴 초대형 프로젝트 → 하루만에 끝내기", "en": "A giant project that would take 3 months → done in a day", "ja": "3か月かかる大型プロジェクト → 1日で終わらせる"},
         "answer": 0,
-        "reveal": "AI는 인간보다 수십~수백배 빠르고, 24시간 지치지 않는다."
+        "reveal": {"ko": "AI는 인간보다 수십~수백배 빠르고, 24시간 지치지 않는다.", "en": "AI is tens to hundreds of times faster than a human, and never tires, 24 hours a day.", "ja": "AIは人間の何十倍、何百倍も速く、24時間疲れません。"}
       }
     ],
-    "summary": "네 개 모두 됩니다."
+    "summary": {"ko": "네 개 모두 됩니다.", "en": "All four work.", "ja": "4つとも、できます。"}
   },
   "card": {
-    "line": "일단 된다고 치고, 던져라.",
+    "line": {"ko": "일단 된다고 치고, 던져라.", "en": "Assume it works, and throw it in.", "ja": "できると思って、投げてみよう。"},
     "uses": [
-      "'이것도 될까?' 싶으면 묻지 말고 그냥 시킨다.",
-      "사진·파일·녹음도 던진다. 글로 옮길 필요 없다.",
-      "안 되면 그때 이유를 묻는다. 대개 방법을 알려 준다."
+      {
+        "ko": "'이것도 될까?' 싶으면 묻지 말고 그냥 시킨다.",
+        "en": "If you wonder 'can it do this too?', don't ask, just hand it over.",
+        "ja": "「これもできるかな？」と思ったら、聞かずにそのまま頼む。"
+      },
+      {
+        "ko": "사진·파일·녹음도 던진다. 글로 옮길 필요 없다.",
+        "en": "Throw in photos, files and recordings too. No need to turn them into text.",
+        "ja": "写真もファイルも録音も、そのまま投げる。文字に直さなくていい。"
+      },
+      {
+        "ko": "안 되면 그때 이유를 묻는다. 대개 방법을 알려 준다.",
+        "en": "If it can't, ask why then. It usually tells you a way.",
+        "ja": "できなければ、そのとき理由を聞く。たいてい方法を教えてくれる。"
+      }
     ],
-    "copy": [
-      "이 일을 너한테 맡기고 싶어: (하려는 일)",
-      "할 수 있는 데까지 해 주고, 못 하는 부분은 어떻게 하면 되는지 알려 줘."
-    ]
+    "copy": {
+      "ko": [
+        "이 일을 너한테 맡기고 싶어: (하려는 일)",
+        "할 수 있는 데까지 해 주고, 못 하는 부분은 어떻게 하면 되는지 알려 줘."
+      ],
+      "en": [
+        "I want to hand this job over to you: (the job)",
+        "Do as much as you can, and tell me how to handle the parts you can't."
+      ],
+      "ja": [
+        "この仕事をあなたに任せたいです：（やりたいこと）",
+        "できるところまでやって、できない部分はどうすればいいか教えてください。"
+      ]
+    }
   }
 }

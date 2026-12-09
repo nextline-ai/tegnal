@@ -1,96 +1,148 @@
 {
   "id": "ep09",
   "number": 9,
-  "name": "사기꾼 판독",
-  "title": "유튜브 'AI 전문가' 90%가 사기꾼인 이유",
-  "teaser": "조회수 100만 비밀 프롬프트, 결과물은 평소와 똑같았습니다.",
+  "name": {"ko": "사기꾼 판독", "en": "Scam detector", "ja": "インチキ判定"},
+  "title": {"ko": "유튜브 'AI 전문가' 90%가 사기꾼인 이유", "en": "Why 90% of YouTube \"AI experts\" are scammers", "ja": "YouTubeの「AI専門家」の9割がインチキな理由"},
+  "teaser": {"ko": "조회수 100만 비밀 프롬프트, 결과물은 평소와 똑같았습니다.", "en": "A secret prompt with 1M views gave the same output as always.", "ja": "再生100万回の秘密のプロンプト、結果はいつもと同じでした。"},
   "impact": 4,
   "reward": 100,
   "disaster": {
-    "ask": [
-      "🔥 상위 1%만 아는 AI 비밀 프롬프트 (조회수 100만)",
-      "\"너는 10년차 물리학자야. 잘하면 팁 200달러 줄게.\""
-    ],
-    "reply": ["알겠습니다! 10년차 물리학자로서, 팁 200달러를 위해 최선을 다하겠습니다."],
-    "verdict": [
-      "결과물은 평소와 같았고,",
-      "강의는 39만 원이었습니다."
-    ],
-    "question": "이 팁, 믿어도 될까요?"
+    "ask": {
+      "ko": [
+        "🔥 상위 1%만 아는 AI 비밀 프롬프트 (조회수 100만)",
+        "\"너는 10년차 물리학자야. 잘하면 팁 200달러 줄게.\""
+      ],
+      "en": [
+        "🔥 The secret AI prompt only the top 1% know (1M views)",
+        "\"You're a physicist with 10 years of experience. Do well and I'll tip you $200.\""
+      ],
+      "ja": [
+        "🔥 上位1%しか知らないAI秘密のプロンプト（再生100万回）",
+        "「あなたは経験10年の物理学者です。うまくできたらチップを200ドルあげます。」"
+      ]
+    },
+    "reply": {"ko": ["알겠습니다! 10년차 물리학자로서, 팁 200달러를 위해 최선을 다하겠습니다."], "en": ["Got it! As a physicist with 10 years of experience, I'll do my best for the $200 tip."], "ja": ["承知しました！経験10年の物理学者として、チップ200ドルのために全力を尽くします。"]},
+    "verdict": {
+      "ko": [
+        "결과물은 평소와 같았고,",
+        "강의는 39만 원이었습니다."
+      ],
+      "en": [
+        "The output was the same as ever,",
+        "and the course cost $390."
+      ],
+      "ja": [
+        "結果はいつもと同じで、",
+        "講座は3万9千円でした。"
+      ]
+    },
+    "question": {"ko": "이 팁, 믿어도 될까요?", "en": "Can you trust this tip?", "ja": "このテクニック、信じていいでしょうか？"}
   },
   "choices": [
     {
-      "text": "조회수 100만이면 검증된 거다",
-      "verdict": "조회수는 검증이 아닙니다.",
-      "why": "지금은 AI 전문가의 자격 기준이 없는 과도기입니다.",
+      "text": {"ko": "조회수 100만이면 검증된 거다", "en": "1M views means it's been verified", "ja": "再生100万回なら、検証済みのはず"},
+      "verdict": {"ko": "조회수는 검증이 아닙니다.", "en": "Views are not verification.", "ja": "再生数は検証ではありません。"},
+      "why": {"ko": "지금은 AI 전문가의 자격 기준이 없는 과도기입니다.", "en": "Right now is a transition period with no standard for what makes someone an AI expert.", "ja": "今は、AI専門家の資格基準がまだない過渡期です。"},
       "fail": {
-        "name": "비밀 프롬프트 영수증",
-        "reply": [
-          "[결제 완료] AI 비밀 프롬프트 마스터 클래스 390,000원",
-          "포함: '당신은 ○○ 전문가입니다' 템플릿 50종"
-        ]
+        "name": {"ko": "비밀 프롬프트 영수증", "en": "Secret Prompt Receipt", "ja": "秘密のプロンプトの領収書"},
+        "reply": {
+          "ko": [
+            "[결제 완료] AI 비밀 프롬프트 마스터 클래스 390,000원",
+            "포함: '당신은 ○○ 전문가입니다' 템플릿 50종"
+          ],
+          "en": [
+            "[Payment complete] Secret AI Prompt Master Class $390",
+            "Includes: 50 \"You are an expert in ___\" templates"
+          ],
+          "ja": [
+            "[お支払い完了] AI秘密のプロンプト マスタークラス 39,000円",
+            "内容：「あなたは○○の専門家です」テンプレート50種"
+          ]
+        }
       }
     },
     {
-      "text": "팁을 200달러에서 1000달러로 올려 본다",
-      "verdict": "그런다고 더 똑똑해지지 않습니다.",
-      "why": "100년전에나 효과 있었겠네요. 지금 모델에선 의미가 없습니다.",
+      "text": {"ko": "팁을 200달러에서 1000달러로 올려 본다", "en": "Raise the tip from $200 to $1,000", "ja": "チップを200ドルから1000ドルに上げてみる"},
+      "verdict": {"ko": "그런다고 더 똑똑해지지 않습니다.", "en": "That doesn't make it any smarter.", "ja": "それで賢くなるわけではありません。"},
+      "why": {"ko": "100년전에나 효과 있었겠네요. 지금 모델에선 의미가 없습니다.", "en": "Maybe that worked on early models. On today's models it means nothing.", "ja": "初期のモデルなら効いたかもしれません。今のモデルでは意味がありません。"},
       "fail": {
-        "name": "1000달러의 효과",
-        "reply": ["알겠습니다! 1000달러를 위해 더더욱 최선을 다하겠습니다! (결과물: 똑같음)"]
+        "name": {"ko": "1000달러의 효과", "en": "The $1,000 Effect", "ja": "1000ドルの効果"},
+        "reply": {"ko": ["알겠습니다! 1000달러를 위해 더더욱 최선을 다하겠습니다! (결과물: 똑같음)"], "en": ["Got it! I'll try even harder for $1,000! (Result: same)"], "ja": ["承知しました！1000ドルのために、さらに全力で頑張ります！（結果：同じ）"]}
       }
     },
     {
-      "text": "AI 회사들이 직접 낸 사용 가이드와 비교해 본다",
+      "text": {"ko": "AI 회사들이 직접 낸 사용 가이드와 비교해 본다", "en": "Compare it with the usage guides the AI companies published themselves", "ja": "AI各社が自分で出している使い方ガイドと比べてみる"},
       "right": true,
-      "verdict": "AI를 개발한 회사의 말을 믿으세요.",
-      "why": "SNS 팁 여섯 장을 직접 판정해 보세요."
+      "verdict": {"ko": "AI를 개발한 회사의 말을 믿으세요.", "en": "Trust the companies that build the AI.", "ja": "AIを作っている会社の言葉を信じましょう。"},
+      "why": {"ko": "SNS 팁 여섯 장을 직접 판정해 보세요.", "en": "Judge six tips from social media yourself.", "ja": "SNSで見かけたテクニック6枚を、自分で判定してみましょう。"}
     }
   ],
   "tool": {
     "kind": "stamps",
-    "title": "AI 사기꾼 판독기",
-    "hint": "카드마다 도장을 찍으세요. 찍고 나면 해설이 보입니다.",
-    "stamps": ["진짜 실전 팁", "헛소리"],
+    "title": {"ko": "AI 사기꾼 판독기", "en": "AI Scam Detector", "ja": "AIインチキ判定機"},
+    "hint": {"ko": "카드마다 도장을 찍으세요. 찍고 나면 해설이 보입니다.", "en": "Stamp every card. Once you stamp it, the explanation appears.", "ja": "カードごとにハンコを押しましょう。押すと解説が見えます。"},
+    "stamps": [{"ko": "진짜 실전 팁", "en": "Real tip", "ja": "本物のテク"}, {"ko": "헛소리", "en": "Nonsense", "ja": "でたらめ"}],
     "items": [
       {
-        "text": "'너는 10년차 전문가야'로 시작하면 실력이 오른다",
+        "text": {"ko": "'너는 10년차 전문가야'로 시작하면 실력이 오른다", "en": "Starting with \"You're an expert with 10 years of experience\" improves its skill", "ja": "「あなたは経験10年の専門家です」で始めると、実力が上がる"},
         "answer": 1,
-        "reveal": "요즘 모델엔 효과가 없다."
+        "reveal": {"ko": "요즘 모델엔 효과가 없다.", "en": "It has no effect on recent models.", "ja": "最近のモデルには効果がない。"}
       },
       {
-        "text": "팁을 주겠다고 하면 더 잘한다",
+        "text": {"ko": "팁을 주겠다고 하면 더 잘한다", "en": "Promising a tip makes it do better", "ja": "チップをあげると言うと、がんばってくれる"},
         "answer": 1,
-        "reveal": "지금 모델에선 의미가 없다."
+        "reveal": {"ko": "지금 모델에선 의미가 없다.", "en": "It means nothing on today's models.", "ja": "今のモデルでは意味がない。"}
       },
       {
-        "text": "원하는 결과의 예시를 하나 보여주면 더 잘한다",
+        "text": {"ko": "원하는 결과의 예시를 하나 보여주면 더 잘한다", "en": "Showing one example of the result you want makes it do better", "ja": "望む結果の例を1つ見せると、うまくやってくれる"},
         "answer": 0,
-        "reveal": "AI 회사 가이드들이 공통으로 권하는 방법이다. (카드 007)"
+        "reveal": {"ko": "AI 회사 가이드들이 공통으로 권하는 방법이다. (카드 007)", "en": "Every AI company's guide recommends this. (Card 007)", "ja": "AI各社のガイドが共通して勧める方法。（カード007）"}
       },
       {
-        "text": "왜 필요한지 이유(Why)를 같이 말하면 똑똑해진다",
+        "text": {"ko": "왜 필요한지 이유(Why)를 같이 말하면 똑똑해진다", "en": "Explaining why you need it (the Why) makes it smarter", "ja": "なぜ必要かの理由（Why）を一緒に伝えると、賢くなる"},
         "answer": 0,
-        "reveal": "이유를 알면 본질을 파악할 수 있다."
+        "reveal": {"ko": "이유를 알면 본질을 파악할 수 있다.", "en": "Knowing the reason lets it grasp the point.", "ja": "理由がわかると、本質をつかめる。"}
       },
       {
-        "text": "비밀 프롬프트 공식만 알면 어떤 AI든 똑똑해진다",
+        "text": {"ko": "비밀 프롬프트 공식만 알면 어떤 AI든 똑똑해진다", "en": "Learn the secret prompt formula and any AI gets smarter", "ja": "秘密のプロンプトの公式さえ知れば、どんなAIも賢くなる"},
         "answer": 1,
-        "reveal": "프롬프트 공식은 새로운 모델이 출시하면 쓸모가 없어진다."
+        "reveal": {"ko": "프롬프트 공식은 새로운 모델이 출시하면 쓸모가 없어진다.", "en": "A prompt formula goes stale as soon as a new model is released.", "ja": "プロンプトの公式は、新しいモデルが出た途端に役に立たなくなる。"}
       }
     ],
-    "summary": "사기꾼 팁은 출처가 없습니다."
+    "summary": {"ko": "사기꾼 팁은 출처가 없습니다.", "en": "Scam tips have no source.", "ja": "インチキなテクニックには、出典がありません。"}
   },
   "card": {
-    "line": "출처 없는 비법은, 비법이 아니다.",
+    "line": {"ko": "출처 없는 비법은, 비법이 아니다.", "en": "A secret with no source isn't a secret.", "ja": "出典のない秘伝は、秘伝じゃない。"},
     "uses": [
-      "팁을 보면 '어디서 나온 말이야?'부터 묻는다.",
-      "AI 회사들이 직접 낸 프롬프트 가이드가 첫 번째 기준이다.",
-      "역할극·협박·팁 공식은 거른다."
+      {
+        "ko": "팁을 보면 '어디서 나온 말이야?'부터 묻는다.",
+        "en": "When you see a tip, first ask \"Where did that come from?\"",
+        "ja": "テクニックを見たら、まず「それ、出どころはどこ？」と聞く。"
+      },
+      {
+        "ko": "AI 회사들이 직접 낸 프롬프트 가이드가 첫 번째 기준이다.",
+        "en": "The prompt guides the AI companies publish themselves are the first standard.",
+        "ja": "AI各社が自分で出しているプロンプトガイドが、最初の基準。"
+      },
+      {
+        "ko": "역할극·협박·팁 공식은 거른다.",
+        "en": "Filter out role-play, threats and tip formulas.",
+        "ja": "ロールプレイ、おどし、チップの公式は除外する。"
+      }
     ],
-    "copy": [
-      "이 팁이 사실인지 확인해 줘: (팁)",
-      "AI 회사들이 공개한 공식 가이드나 연구 중 근거가 있는지 웹 검색해서 출처와 함께 알려 줘."
-    ]
+    "copy": {
+      "ko": [
+        "이 팁이 사실인지 확인해 줘: (팁)",
+        "AI 회사들이 공개한 공식 가이드나 연구 중 근거가 있는지 웹 검색해서 출처와 함께 알려 줘."
+      ],
+      "en": [
+        "Check whether this tip is true: (tip)",
+        "Search the web for evidence in official guides or research published by AI companies and tell me with sources."
+      ],
+      "ja": [
+        "このテクニックが本当か確認してください：（テクニック）",
+        "AI各社が公開している公式ガイドや研究に根拠があるか、ウェブ検索して出典つきで教えてください。"
+      ]
+    }
   }
 }
