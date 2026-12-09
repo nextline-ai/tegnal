@@ -275,7 +275,9 @@ void main() {
     await shot(tester, '10-sheet');
     expect(key('lab.sheet.section.models'), findsOneWidget);
     expect(key('lab.sheet.locked.harness'), findsOneWidget);
-    expect(key('lab.sheet.paid'), findsOneWidget);
+    // What reading it pays is up to the edition's writer: an edition that only translates pays nothing, and says nothing.
+    final reward = LabEdition.bundled!.reward ?? LabStore.shared.main.info.rewards.edition;
+    expect(key('lab.sheet.paid'), reward > 0 ? findsOneWidget : findsNothing);
     expect(LabStore.shared.editionWaiting, isFalse);
     // A row opens its details: the pick and why, then its own writing rendered from Markdown.
     await tester.tap(key('lab.sheet.row.models.0'));
