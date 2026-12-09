@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/lab/lab_goods.dart';
+import '../../core/support/app_platform.dart';
 
 /// The night colours at the head and foot of the illustration, which the sky and the ground continue.
 /// A home scene bought in the shop may bring colours of its own (`HomeScenes`).
@@ -19,11 +20,22 @@ abstract final class HomePalette {
 
 /// How the picture sits on a screen. A phone shows all of it. A tablet or a desktop window is another
 /// shape, so the picture fills it and closes in on the word TEGNAL.
+///
+/// Windows and Linux have a wide (16:9) cut of the app's own scene (`home_*_wide`, from
+/// `design/illust/magic-hour/video/magic_hour_splash_pc*.mp4`); a scene bought in the shop is tall everywhere.
 abstract final class HomeFraming {
-  static const pictureSize = Size(1206, 2622);
+  static const tallSize = Size(1206, 2622), wideSize = Size(1920, 1080);
+
+  /// Whether the scene on screen is the wide one.
+  static bool get wide => AppPlatform.isDesktop && HomeScenes.chosen == null;
+
+  static Size get pictureSize => wide ? wideSize : tallSize;
 
   /// The middle of the word TEGNAL, as a share of the picture's width and height.
-  static const focus = Offset(0.5, 0.388);
+  static Offset get focus => wide ? const Offset(0.5, 0.405) : const Offset(0.5, 0.388);
+
+  /// The app's own scene file for [name] (`home_intro.mp4`, `home_poster.jpg`, ...), wide where it is.
+  static String asset(String name) => 'assets/home/${wide ? name.replaceFirst('.', '_wide.') : name}';
 
   /// Where the whole picture lies so that it covers a screen of this size with its focus in the middle,
   /// or as near the middle as the picture's own edges allow.
@@ -50,8 +62,11 @@ abstract final class HomeFraming {
 ///   3. `adb exec-out screencap -p > blur.png`, scale it to 603 × 1311 (`sips -Z 1311`) and save it as JPEG;
 ///   4. write it to `flutter/assets/home/home_blur.jpg` and to `flutter/android/app/src/main/res/drawable-nodpi/home_blur.jpg`
 ///      (the Android launch cover), then `wm size reset` and `wm density reset`.
+/// `home_blur_wide.jpg`, the desktop one, the same way from a 16:9 window of a profile build (release builds
+/// don't hold the blur): `flutter build linux --profile --dart-define=TEGNAL_FIXTURE=on --dart-define=TEGNAL_HOME=blur`,
+/// size the window to 1600 × 900, capture it and scale it to 960 × 540.
 abstract final class HomeStill {
-  static const asset = 'assets/home/home_blur.jpg';
+  static String get asset => HomeFraming.asset('home_blur.jpg');
   static ui.Image? image;
 
   static Future<void> load() async {
@@ -119,7 +134,7 @@ class HomeFilm extends ChangeNotifier {
     final file = HomeScenes.file(role);
     return file != null
         ? VideoPlayerController.file(file, videoPlayerOptions: _quietOptions)
-        : VideoPlayerController.asset('assets/home/home_$role.mp4', videoPlayerOptions: _quietOptions);
+        : VideoPlayerController.asset(HomeFraming.asset('home_$role.mp4'), videoPlayerOptions: _quietOptions);
   }
 
   Future<void> load() async {
@@ -314,7 +329,7 @@ class HomeSceneView extends StatelessWidget {
                   // A scene bought in the shop has no clear poster of its own; its still stands under its film.
                   final still = HomeScenes.file('still');
                   return Image(
-                    image: still != null ? FileImage(still) : const AssetImage('assets/home/home_poster.jpg'),
+                    image: still != null ? FileImage(still) : AssetImage(HomeFraming.asset('home_poster.jpg')),
                     fit: BoxFit.fill,
                     gaplessPlayback: true,
                   );
@@ -404,7 +419,7 @@ class HomeSceneView extends StatelessWidget {
                         child: CustomSingleChildLayout(
                           delegate: _FrameLayout(frame),
                           child: image == null
-                              ? const Image(image: AssetImage(HomeStill.asset), fit: BoxFit.fill)
+                              ? Image(image: AssetImage(HomeStill.asset), fit: BoxFit.fill)
                               : RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
                         ),
                       ),
@@ -446,10 +461,15 @@ class _Film extends StatelessWidget {
       final loop = film.loop, intro = film.intro;
       return Stack(
         fit: StackFit.expand,
-        children: [if (loop != null && loop.value.isInitialized) VideoPlayer(loop), if (intro != null && intro.value.isInitialized) VideoPlayer(intro)],
+        children: [if (loop != null && loop.value.isInitialized) _frame(loop), if (intro != null && intro.value.isInitialized) _frame(intro)],
       );
     },
   );
+
+  /// On Windows and Linux the player's frames come without alpha (media_kit), so the picture under
+  /// them would show through and add up to white; they stand on black there.
+  static Widget _frame(VideoPlayerController controller) =>
+      AppPlatform.isDesktop ? ColoredBox(color: const Color(0xFF000000), child: VideoPlayer(controller)) : VideoPlayer(controller);
 }
 
 /// The scene's music. Everything it plays is media: the volume buttons set it and the silent setting

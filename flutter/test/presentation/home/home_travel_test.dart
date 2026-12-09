@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tegnal/presentation/home/home_media.dart';
 import 'package:tegnal/presentation/home/home_travel.dart';
@@ -97,6 +98,31 @@ void main() {
     }
   });
 
+  test('Windows and Linux show the wide cut of the scene', () {
+    expect(HomeFraming.wide, isFalse);
+    expect(HomeFraming.asset('home_loop.mp4'), 'assets/home/home_loop.mp4');
+    for (final platform in [TargetPlatform.windows, TargetPlatform.linux]) {
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        expect(HomeFraming.wide, isTrue);
+        expect(HomeFraming.asset('home_intro.mp4'), 'assets/home/home_intro_wide.mp4');
+        expect(HomeFraming.asset('home_blur.jpg'), 'assets/home/home_blur_wide.jpg');
+        // A 16:9 window shows the whole picture; other shapes are covered with the word in the middle.
+        expect(HomeFraming.frame(const Size(1600, 900)), const Rect.fromLTWH(0, 0, 1600, 900));
+        for (final size in const [Size(1280, 1024), Size(2560, 1080)]) {
+          final frame = HomeFraming.frame(size);
+          expect(frame.width / frame.height, closeTo(16 / 9, 0.001));
+          expect(frame.left, lessThanOrEqualTo(0));
+          expect(frame.right, greaterThanOrEqualTo(size.width - 0.5));
+          expect(frame.bottom, greaterThanOrEqualTo(size.height - 0.5));
+          expect(frame.left + frame.width * HomeFraming.focus.dx, closeTo(size.width / 2, 0.5));
+        }
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    }
+  });
+
   test('the world finds every drawing and film', () {
     for (final realm in HomeRealm.values) {
       for (final plane in HomeWorld.planes(realm)) {
@@ -113,7 +139,7 @@ void main() {
     for (final art in HomeArt.sizes.keys) {
       expect(File(HomeArt.path(art)).existsSync(), isTrue, reason: '${HomeArt.path(art)} is missing');
     }
-    for (final name in ['home_intro.mp4', 'home_loop.mp4', 'home_theme.mp3', 'home_blur.jpg', 'home_poster.jpg']) {
+    for (final name in ['home_intro.mp4', 'home_loop.mp4', 'home_theme.mp3', 'home_blur.jpg', 'home_poster.jpg', 'home_intro_wide.mp4', 'home_loop_wide.mp4', 'home_blur_wide.jpg', 'home_poster_wide.jpg']) {
       expect(File('assets/home/$name').existsSync(), isTrue, reason: '$name is missing');
     }
   });
